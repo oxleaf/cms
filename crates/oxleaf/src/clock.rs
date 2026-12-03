@@ -1,0 +1,261 @@
+//! The app clock (docs/spec/harness.md 4.1).
+//!
+//! [`OxleafServiceProvider`](crate::OxleafServiceProvider) registers exactly one `Arc<dyn Clock>`
+//! in the app's container, and every Oxleaf module gets the time from it. Outside test mode it
+//! is the [`SystemClock`]; in test mode (cargo feature `testing` and `OXLEAF_TEST_MODE=1`) it is
+//! a `TestClock`.
+//!
+//! Every value a clock returns is truncated to whole milliseconds, so a time survives the round
+//! trip through both databases unchanged. Time may move backwards in test mode: nothing in
+//! Oxleaf may assume that it only grows.
+//!
+//! This file and `testing/bench.rs` are the only ones under `crates/oxleaf/src` that read the
+//! wall clock.
+
+use std::future::Future;
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
+use std::time::SystemTime;
+
+use chrono::{DateTime, Utc};
+
+/// The source of the current time for one app.
+pub trait Clock: Send + Sync {
+    /// The current time, truncated to whole milliseconds.
+    fn now(&self) -> DateTime<Utc>;
+}
+
+/// The wall clock. Used unless test mode is on.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> DateTime<Utc> {
+        truncate_to_millis(DateTime::<Utc>::from(SystemTime::now()))
+    }
+}
+
+/// The current time of the running app, from the container's `Arc<dyn Clock>`.
+///
+/// # Panics
+///
+/// Panics outside an app (a request, a console command, a job or `Application::scope`), and in
+/// an app that did not add `OxleafServiceProvider`.
+#[track_caller]
+pub fn now() -> DateTime<Utc> {
+    // The provider registers the clock as a finished instance, never through a factory, so the
+    // container hands it out on the first poll and this function can stay synchronous.
+    let resolve = pin!(laravel::resolve::<dyn Clock>());
+    match resolve.poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(Ok(clock)) => clock.now(),
+        Poll::Ready(Err(error)) => {
+            panic!(
+                "oxleaf::clock::now() found no app clock; add OxleafServiceProvider to the app: {error}"
+            )
+        }
+        Poll::Pending => {
+            panic!(
+                "oxleaf::clock::now() needs the app clock registered as an instance, not through a factory"
+            )
+        }
+    }
+}
+
+/// Drops everything below a millisecond.
+pub(crate) fn truncate_to_millis(at: DateTime<Utc>) -> DateTime<Utc> {
+    // `timestamp_millis` rounds towards the past, also before 1970, and every time a `DateTime`
+    // can hold fits back into one.
+    DateTime::from_timestamp_millis(at.timestamp_millis()).unwrap_or(at)
+}
+
+/// Where a `TestClock` starts when `OXLEAF_TEST_NOW` is not set: the now of the fixtures.
+#[cfg(feature = "testing")]
+pub const FIXTURE_NOW: &str = "2026-12-01T12:00:00Z";
+
+/// The message that stops the boot when `OXLEAF_TEST_NOW` cannot be parsed.
+#[cfg(feature = "testing")]
+pub(crate) const INVALID_TEST_NOW: &str = "oxleaf: OXLEAF_TEST_NOW is not an RFC 3339 UTC time";
+
+/// The clock of test mode (cargo feature `testing`). It stands still until it is moved.
+#[cfg(feature = "testing")]
+#[derive(Debug)]
+pub struct TestClock {
+    at: std::sync::Mutex<DateTime<Utc>>,
+}
+
+#[cfg(feature = "testing")]
+impl TestClock {
+    /// A clock that stands at `at`.
+    pub fn new(at: DateTime<Utc>) -> TestClock {
+        TestClock {
+            at: std::sync::Mutex::new(at),
+        }
+    }
+
+    /// Moves the clock to `at`, forwards or backwards.
+    pub fn set(&self, at: DateTime<Utc>) {
+        *self.lock() = at;
+    }
+
+    /// Moves the clock forwards by `by`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the result is a time `chrono` cannot hold.
+    pub fn advance(&self, by: std::time::Duration) {
+        let mut at = self.lock();
+        *at = chrono::TimeDelta::from_std(by)
+            .ok()
+            .and_then(|by| at.checked_add_signed(by))
+            .expect("TestClock::advance moved the clock out of range");
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, DateTime<Utc>> {
+        // The guarded value is one plain time, so a poisoned lock still holds a usable one.
+        self.at
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+#[cfg(feature = "testing")]
+impl Clock for TestClock {
+    fn now(&self) -> DateTime<Utc> {
+        truncate_to_millis(*self.lock())
+    }
+}
+
+/// Where the test clock starts: the value of `OXLEAF_TEST_NOW` (an RFC 3339 time with the `Z`
+/// suffix) when it is set, else [`FIXTURE_NOW`].
+///
+/// # Errors
+///
+/// Returns [`INVALID_TEST_NOW`] when the value is not such a time.
+#[cfg(feature = "testing")]
+pub(crate) fn test_clock_start(test_now: Option<&str>) -> Result<DateTime<Utc>, &'static str> {
+    let value = test_now.unwrap_or(FIXTURE_NOW);
+    if !value.ends_with('Z') {
+        return Err(INVALID_TEST_NOW);
+    }
+    DateTime::parse_from_rfc3339(value)
+        .map(|at| truncate_to_millis(at.with_timezone(&Utc)))
+        .map_err(|_| INVALID_TEST_NOW)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(text: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(text)
+            .expect("a valid time")
+            .with_timezone(&Utc)
+    }
+
+    #[test]
+    fn truncation_drops_what_is_below_a_millisecond() {
+        assert_eq!(
+            truncate_to_millis(at("2027-01-05T08:30:00.123456Z")),
+            at("2027-01-05T08:30:00.123Z")
+        );
+        assert_eq!(
+            truncate_to_millis(at("2027-01-05T08:30:00.999999999Z")),
+            at("2027-01-05T08:30:00.999Z")
+        );
+        assert_eq!(
+            truncate_to_millis(at("2027-01-05T08:30:00Z")),
+            at("2027-01-05T08:30:00Z")
+        );
+    }
+
+    #[test]
+    fn truncation_rounds_towards_the_past_before_1970() {
+        assert_eq!(
+            truncate_to_millis(at("1969-12-31T23:59:59.999900Z")),
+            at("1969-12-31T23:59:59.999Z")
+        );
+    }
+
+    #[test]
+    fn the_system_clock_returns_whole_milliseconds_near_the_wall_clock() {
+        let before = SystemTime::now();
+        let now = SystemClock.now();
+        let after = SystemTime::now();
+
+        assert_eq!(now.timestamp_subsec_nanos() % 1_000_000, 0);
+        // Truncation can move the value up to a millisecond before `before`.
+        assert!(now >= truncate_to_millis(DateTime::<Utc>::from(before)));
+        assert!(now <= DateTime::<Utc>::from(after));
+    }
+
+    #[cfg(feature = "testing")]
+    mod test_clock {
+        use std::time::Duration;
+
+        use super::super::*;
+        use super::at;
+
+        #[test]
+        fn it_stands_still_until_it_is_moved() {
+            let clock = TestClock::new(at(FIXTURE_NOW));
+
+            assert_eq!(clock.now(), at("2026-12-01T12:00:00Z"));
+            std::thread::sleep(Duration::from_millis(5));
+            assert_eq!(clock.now(), at("2026-12-01T12:00:00Z"));
+
+            clock.advance(Duration::from_secs(90));
+            assert_eq!(clock.now(), at("2026-12-01T12:01:30Z"));
+        }
+
+        #[test]
+        fn set_may_move_it_backwards() {
+            let clock = TestClock::new(at(FIXTURE_NOW));
+
+            clock.set(at("2020-02-29T00:00:00Z"));
+
+            assert_eq!(clock.now(), at("2020-02-29T00:00:00Z"));
+        }
+
+        #[test]
+        fn it_returns_whole_milliseconds_and_keeps_smaller_steps() {
+            let clock = TestClock::new(at("2027-01-05T08:30:00.123456Z"));
+            assert_eq!(clock.now(), at("2027-01-05T08:30:00.123Z"));
+
+            // Two steps of 600 microseconds add up to more than one millisecond.
+            clock.advance(Duration::from_micros(600));
+            clock.advance(Duration::from_micros(600));
+            assert_eq!(clock.now(), at("2027-01-05T08:30:00.124Z"));
+
+            clock.set(at("2027-01-05T08:30:00.000999Z"));
+            assert_eq!(clock.now(), at("2027-01-05T08:30:00Z"));
+        }
+
+        #[test]
+        fn the_start_is_the_fixture_now_unless_a_time_is_given() {
+            assert_eq!(test_clock_start(None), Ok(at("2026-12-01T12:00:00Z")));
+            assert_eq!(
+                test_clock_start(Some("2027-01-05T08:30:00.123456Z")),
+                Ok(at("2027-01-05T08:30:00.123Z"))
+            );
+        }
+
+        #[test]
+        fn a_start_that_is_not_an_rfc_3339_utc_time_is_refused() {
+            for value in [
+                "yesterday",
+                "",
+                "2027-01-05",
+                "2027-01-05T08:30:00",
+                "2027-01-05T08:30:00+01:00",
+                "2027-01-05T08:30:00+00:00",
+                "2027-13-05T08:30:00Z",
+            ] {
+                assert_eq!(
+                    test_clock_start(Some(value)),
+                    Err("oxleaf: OXLEAF_TEST_NOW is not an RFC 3339 UTC time"),
+                    "{value:?}"
+                );
+            }
+        }
+    }
+}

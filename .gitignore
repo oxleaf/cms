@@ -1,0 +1,24 @@
+# Cargo's one target directory; target/harness/ is the harness's working directory.
+target/
+
+# pnpm
+node_modules/
+
+# Local environment files (.env.example is committed).
+.env
+
+# Build output
+crates/oxleaf/admin-dist/*
+!crates/oxleaf/admin-dist/.gitkeep
+packages/*/dist/
+public/build/
+bootstrap/ssr/
+
+# Run-time storage of the fixture apps
+fixtures/starter/storage/
+fixtures/inertia-react/storage/
+fixtures/minijinja/storage/
+fixtures/site-c/storage/
+
+# macOS
+.DS_Store

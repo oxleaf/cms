@@ -1,0 +1,51 @@
+# The Cargo workspace (docs/spec/harness.md 2.2).
+#
+# Members are listed one by one: a new workspace crate is a change to the spec. Every dependency
+# requirement in the repository is exact (`=x.y.z`); no run changes a pin.
+
+[workspace]
+resolver = "3"
+members = [
+  "crates/oxleaf",
+  "crates/oxleaf-macros",
+  "fixtures/starter",
+  "fixtures/inertia-react",
+  "fixtures/minijinja",
+  "fixtures/site-c",
+]
+exclude = ["fixtures/experiments"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+repository = "https://github.com/oxleaf/cms"
+
+[workspace.dependencies]
+laravel-rust = { version = "=0.1.4", default-features = false }
+inertia-laravel-rust = "=0.1.1"
+chrono = { version = "=0.4.45", default-features = false, features = ["std"] }
+# The test kit `oxleaf::testing` (docs/spec/harness.md 4): JSON values in its signatures, the
+# template key (SHA-256), its own runtime for cleanup and benchmarks, and the `Service` trait
+# through which a request reaches the app's router without a socket. The framework switches
+# `preserve_order` on for every build; naming it here states that Oxleaf relies on it: a JSON
+# object keeps the key order it was read with.
+serde_json = { version = "=1.0.154", features = ["preserve_order"] }
+sha2 = "=0.11.3"
+tokio = { version = "=1.54.1", default-features = false, features = ["rt", "net", "time"] }
+tower-service = "=0.3.3"
+# The compile-fail runner (docs/spec/harness.md 3.5); the version of tests/harness/versions.json.
+trybuild = "=1.0.126"
+
+# These profile settings are part of what the benchmark gates measure. A change to
+# `[profile.release]` is made here and in the starter kit's own manifest together.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+debug = false
+strip = "symbols"

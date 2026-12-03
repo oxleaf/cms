@@ -1,0 +1,33 @@
+{
+  "name": "@oxleaf/react",
+  "version": "0.1.0",
+  "description": "React components for sites built on the Oxleaf CMS, with the Inertia entry @oxleaf/react/inertia.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/oxleaf/cms",
+    "directory": "packages/react"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./inertia": {
+      "types": "./dist/inertia/index.d.ts",
+      "default": "./dist/inertia/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@oxleaf/core": "workspace:*"
+  }
+}

@@ -1,0 +1,15 @@
+[package]
+name = "oxleaf-macros"
+description = "Procedural macros of the Oxleaf CMS, re-exported by the crate `oxleaf`."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["cms", "oxleaf", "laravel", "macros"]
+
+# This crate depends on nothing in `crates/oxleaf` (docs/spec/architecture.md 1.2).
+[lib]
+proc-macro = true
+bench = false

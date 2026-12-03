@@ -1,0 +1,29 @@
+# A fixture app (docs/spec/harness.md 2.2), made from the Laravel Rust application skeleton
+# (laravel/rust at the commit of tests/harness/versions.json).
+
+[package]
+name = "fixture-inertia-react"
+description = "Fixture app: the fixture site rendered with Inertia React."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "fixture_inertia_react"
+path = "src/lib.rs"
+bench = false
+
+[[bin]]
+name = "inertia-react"
+path = "src/main.rs"
+bench = false
+
+[features]
+# The test kit and the test-mode endpoints; the gates build the binary with it.
+testing = ["oxleaf/testing"]
+
+[dependencies]
+laravel-rust = { workspace = true }
+oxleaf = { version = "=0.1.0", path = "../../crates/oxleaf", features = ["inertia"] }

@@ -1,0 +1,66 @@
+[package]
+name = "oxleaf"
+description = "A lightweight, agent-first CMS for Laravel Rust."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["cms", "laravel", "content", "inertia", "mcp"]
+
+[lib]
+bench = false
+
+# docs/spec/architecture.md 1.3. `oxleaf` depends on `laravel-rust` without its default features
+# and switches framework features on through its own.
+[features]
+default = ["postgres", "sqlite", "mcp"]
+# The Postgres storage implementation.
+postgres = ["laravel-rust/database-postgres"]
+# The SQLite storage implementation.
+sqlite = ["laravel-rust/database-sqlite"]
+# `oxleaf::mcp`. The `rmcp` dependency arrives with the module.
+mcp = []
+# `oxleaf::render::inertia`.
+inertia = ["laravel-rust/inertia"]
+# `oxleaf::render::minijinja`.
+minijinja = ["laravel-rust/minijinja"]
+# `oxleaf::testing`: the test kit and the test-mode endpoints. The framework's own test support
+# needs no feature. The kit builds apps on both databases (docs/spec/harness.md 3.2), so it
+# switches both storage implementations on.
+testing = [
+  "postgres",
+  "sqlite",
+  "dep:serde_json",
+  "dep:sha2",
+  "dep:tokio",
+  "dep:tower-service",
+]
+
+[dependencies]
+chrono = { workspace = true }
+laravel-rust = { workspace = true }
+# The exact requirement keeps the two crates in step; the path is for the monorepo.
+oxleaf-macros = { version = "=0.1.0", path = "../oxleaf-macros" }
+# Only the test kit uses these four.
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+tower-service = { workspace = true, optional = true }
+
+[dev-dependencies]
+trybuild = { workspace = true }
+
+# The one integration-test binary of the crate (docs/spec/harness.md 3.1). Its tests build apps
+# with the test kit.
+[[test]]
+name = "ac"
+required-features = ["testing"]
+
+# The benchmark gates (docs/spec/harness.md 8.1). The target registers its benchmarks with the
+# runner of the test kit, so it needs no libtest harness.
+[[bench]]
+name = "gates"
+harness = false
+required-features = ["testing"]

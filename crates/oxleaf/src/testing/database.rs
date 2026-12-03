@@ -1,0 +1,953 @@
+//! One database per test (docs/spec/harness.md 3.4).
+//!
+//! The first test of a test binary builds a template: a database with every migration run.
+//! Later tests copy it. A template is identified by `<seed>_<key>`; the key changes whenever the
+//! test binary is rebuilt. An app without a seed copies the template `empty_<key>`.
+//!
+//! | | Template | One test's database |
+//! |---|---|---|
+//! | SQLite | `target/harness/templates/<seed>_<key>.sqlite` | `target/harness/db/t_<12 hex>.sqlite` |
+//! | Postgres | the database `oxleaf_tpl_<seed>_<key>` | the database `oxleaf_t_<12 hex>` |
+
+use std::collections::BTreeSet;
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use laravel::db::sqlx::postgres::PgConnection;
+use laravel::db::sqlx::sqlite::SqliteConnection;
+use laravel::db::sqlx::{self, AssertSqlSafe, Connection as _};
+
+use super::{Db, paths};
+
+/// The variable that holds the URL of the harness's Postgres cluster.
+const PG_URL_VARIABLE: &str = "OXLEAF_TEST_PG_URL";
+
+/// The advisory lock the kit holds on the maintenance database around every statement that
+/// creates, renames or drops a template: Postgres refuses two concurrent copies of one template.
+const ADVISORY_LOCK: i64 = 7301;
+
+/// The seed name of the template without content.
+const EMPTY_SEED: &str = "empty";
+
+/// What a database name of one test starts with, and a template's.
+const TEST_PREFIX: &str = "oxleaf_t_";
+const TEMPLATE_PREFIX: &str = "oxleaf_tpl_";
+
+/// The length of a template key and of a test database's random name.
+const KEY_LENGTH: usize = 12;
+
+/// The database of one app. Dropping the value removes the database.
+pub(crate) struct TestDb {
+    db: Db,
+    id: String,
+    place: Place,
+}
+
+enum Place {
+    Sqlite { path: PathBuf },
+    Postgres { name: String, maintenance: String },
+}
+
+impl TestDb {
+    /// A new database for one app: a copy of the template `empty_<key>`, which is built first
+    /// when this test binary has none yet.
+    ///
+    /// # Panics
+    ///
+    /// Panics with `OXLEAF_TEST_PG_URL is not set; run: pnpm harness pg start` when a Postgres
+    /// database is asked for and the variable is not set, and when the database cannot be
+    /// reached or the template cannot be built.
+    pub(crate) async fn create(db: Db) -> Self {
+        let key = paths::template_key();
+        match db {
+            Db::Sqlite => {
+                report_version(db, sqlite_version).await;
+                let (id, path) = copy_sqlite_template(EMPTY_SEED, key).await;
+                Self {
+                    db,
+                    id,
+                    place: Place::Sqlite { path },
+                }
+            }
+            Db::Postgres => {
+                let maintenance = std::env::var(PG_URL_VARIABLE).unwrap_or_else(|_| {
+                    panic!("OXLEAF_TEST_PG_URL is not set; run: pnpm harness pg start")
+                });
+                let mut connection = connect(&maintenance).await;
+                report_version(db, async || postgres_version(&mut connection).await).await;
+                let id = paths::random_hex();
+                let name = format!("{TEST_PREFIX}{id}");
+                copy_postgres_template(&mut connection, &maintenance, EMPTY_SEED, key, &name).await;
+                let _ = connection.close().await;
+                Self {
+                    db,
+                    id,
+                    place: Place::Postgres { name, maintenance },
+                }
+            }
+        }
+    }
+
+    pub(crate) const fn db(&self) -> Db {
+        self.db
+    }
+
+    /// The random part of the database's name; the app's other directories carry it too.
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// The value of `DATABASE_URL` for the app.
+    pub(crate) fn url(&self) -> String {
+        match &self.place {
+            Place::Sqlite { path } => sqlite_url(path),
+            Place::Postgres { name, maintenance } => database_url(maintenance, name),
+        }
+    }
+}
+
+impl Drop for TestDb {
+    fn drop(&mut self) {
+        match &self.place {
+            Place::Sqlite { path } => remove_sqlite_files(path),
+            Place::Postgres { name, maintenance } => {
+                let (name, maintenance) = (name.clone(), maintenance.clone());
+                // On a thread of its own, with its own runtime: `drop` cannot wait for a future
+                // on the test's runtime. What a crashed test leaves behind is removed by
+                // `pnpm harness pg sweep`.
+                let _ = std::thread::spawn(move || {
+                    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                    else {
+                        return;
+                    };
+                    runtime.block_on(async {
+                        if let Ok(mut connection) = PgConnection::connect(&maintenance).await {
+                            let _ = drop_database(&mut connection, &name).await;
+                            let _ = connection.close().await;
+                        }
+                    });
+                })
+                .join();
+            }
+        }
+    }
+}
+
+// --- The database version for the Rust gates -------------------------------------------------
+
+/// Writes the version of the database this process uses to
+/// `target/harness/reports/database-version-<db>.txt`, once per process. The Rust gates copy it
+/// into their report (`summary.database_version`).
+async fn report_version(db: Db, version: impl AsyncFnOnce() -> String) {
+    static REPORTED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+    if REPORTED[db as usize].swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let reports = paths::harness_subdirectory("reports");
+    let file = reports.join(format!("database-version-{}.txt", db.name()));
+    // Many test processes write the same text; each replaces the file in one step.
+    let scratch = reports.join(format!(
+        "database-version-{}.txt.{}.tmp",
+        db.name(),
+        paths::random_hex()
+    ));
+    if std::fs::write(&scratch, format!("{}\n", version().await)).is_ok() {
+        let _ = std::fs::rename(&scratch, &file);
+    }
+    let _ = std::fs::remove_file(&scratch);
+}
+
+async fn sqlite_version() -> String {
+    let mut connection = SqliteConnection::connect("sqlite::memory:")
+        .await
+        .unwrap_or_else(|error| panic!("cannot open an in-memory SQLite database: {error}"));
+    let version: String = sqlx::query_scalar("SELECT sqlite_version()")
+        .fetch_one(&mut connection)
+        .await
+        .unwrap_or_else(|error| panic!("cannot read the SQLite version: {error}"));
+    let _ = connection.close().await;
+    version
+}
+
+async fn postgres_version(connection: &mut PgConnection) -> String {
+    sqlx::query_scalar("SHOW server_version")
+        .fetch_one(connection)
+        .await
+        .unwrap_or_else(|error| panic!("cannot read the Postgres version: {error}"))
+}
+
+// --- Template locks and stale templates -------------------------------------------------------
+
+/// The exclusive file lock that guards building a template:
+/// `target/harness/templates/<seed>_<key>.lock`. nextest runs every test in its own process, so
+/// the processes of one test binary meet here.
+///
+/// The file's first line is the path of the test executable the key belongs to. It tells a
+/// stale template (the executable was rebuilt or is gone) from the template of another test
+/// binary that is in use right now.
+struct TemplateLock {
+    _file: File,
+}
+
+impl TemplateLock {
+    fn acquire(templates: &Path, seed: &str, key: &str) -> Self {
+        let path = lock_path(templates, seed, key);
+        let file = open_lock_file(&path)
+            .unwrap_or_else(|error| panic!("cannot open {}: {error}", path.display()));
+        file.lock()
+            .unwrap_or_else(|error| panic!("cannot lock {}: {error}", path.display()));
+        Self { _file: file }
+    }
+}
+
+fn lock_path(templates: &Path, seed: &str, key: &str) -> PathBuf {
+    templates.join(format!("{seed}_{key}.lock"))
+}
+
+/// Opens the lock file, creating it with its owner line in one step: the file is written under
+/// another name and linked into place, so no process ever sees it without that line.
+fn open_lock_file(path: &Path) -> std::io::Result<File> {
+    let open = || OpenOptions::new().read(true).write(true).open(path);
+    if let Ok(file) = open() {
+        return Ok(file);
+    }
+    let executable = std::env::current_exe()?;
+    let scratch = path.with_extension(format!("lock.{}.tmp", paths::random_hex()));
+    File::create(&scratch)?.write_all(format!("{}\n", executable.display()).as_bytes())?;
+    // Fails when another process linked its file first; that file is as good as this one.
+    let _ = std::fs::hard_link(&scratch, path);
+    let _ = std::fs::remove_file(&scratch);
+    open()
+}
+
+/// Decides whether the templates of another key may be removed (rule 8 of section 3.4).
+///
+/// `None`: they are in use. A test binary is building them right now, or the test executable
+/// the key belongs to still exists unchanged, so its tests will copy them again. `Some`: they
+/// are stale; the value holds that key's lock, when it has a lock file, while the caller removes
+/// them.
+fn claim_stale(templates: &Path, seed: &str, other_key: &str) -> Option<Option<File>> {
+    let path = lock_path(templates, seed, other_key);
+    let Ok(mut file) = OpenOptions::new().read(true).write(true).open(&path) else {
+        // Nothing says whose templates these are.
+        return Some(None);
+    };
+    if file.try_lock().is_err() {
+        return None;
+    }
+    let mut owner = String::new();
+    let _ = file.read_to_string(&mut owner);
+    let executable = owner.lines().next().unwrap_or_default();
+    if paths::key_of(Path::new(executable)).as_deref() == Some(other_key) {
+        None
+    } else {
+        Some(Some(file))
+    }
+}
+
+/// The key in the rest of a template's name after `<seed>_`: twelve lower-case hex characters,
+/// followed by nothing or by `separator`.
+fn key_in(rest: &str, separator: char) -> Option<&str> {
+    let key = rest.get(..KEY_LENGTH)?;
+    let is_key = key
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    let ends = rest[KEY_LENGTH..]
+        .chars()
+        .next()
+        .is_none_or(|next| next == separator);
+    (is_key && ends).then_some(key)
+}
+
+/// Removes the SQLite templates, asset templates and lock files of `seed` with another key than
+/// `own`, unless they are in use.
+fn remove_stale_files(templates: &Path, seed: &str, own: &str) {
+    let prefix = format!("{seed}_");
+    let keys: BTreeSet<String> = std::fs::read_dir(templates)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let key = key_in(name.to_str()?.strip_prefix(&prefix)?, '.')?;
+            (key != own).then(|| key.to_owned())
+        })
+        .collect();
+    for other in keys {
+        let Some(_claim) = claim_stale(templates, seed, &other) else {
+            continue;
+        };
+        let stem = format!("{seed}_{other}");
+        remove_sqlite_files(&templates.join(format!("{stem}.sqlite")));
+        remove_sqlite_files(&templates.join(format!("{stem}.sqlite.build")));
+        let _ = std::fs::remove_dir_all(templates.join(format!("{stem}.assets")));
+        // Last: without its lock file, what is left of this key anywhere counts as stale.
+        let _ = std::fs::remove_file(lock_path(templates, seed, &other));
+    }
+}
+
+/// Drops the template databases of `seed` with another key than `own`, unless they are in use.
+async fn remove_stale_databases(
+    connection: &mut PgConnection,
+    templates: &Path,
+    seed: &str,
+    own: &str,
+) {
+    let prefix = format!("{TEMPLATE_PREFIX}{seed}_");
+    let names: Vec<String> =
+        sqlx::query_scalar("SELECT datname::text FROM pg_database ORDER BY datname")
+            .fetch_all(&mut *connection)
+            .await
+            .unwrap_or_default();
+    for name in names {
+        let Some(other) = name
+            .strip_prefix(&prefix)
+            .and_then(|rest| key_in(rest, '_'))
+        else {
+            continue;
+        };
+        if other == own {
+            continue;
+        }
+        let Some(_claim) = claim_stale(templates, seed, other) else {
+            continue;
+        };
+        let _ = with_advisory_lock(connection, &drop_statement(&name)).await;
+        let _ = std::fs::remove_file(lock_path(templates, seed, other));
+    }
+}
+
+// --- SQLite -----------------------------------------------------------------------------------
+
+/// `sqlite://<absolute path>?mode=rwc`, the form the framework's `DATABASE_URL` takes.
+fn sqlite_url(path: &Path) -> String {
+    let mut encoded = String::new();
+    for character in path.to_string_lossy().chars() {
+        match character {
+            '%' => encoded.push_str("%25"),
+            '?' => encoded.push_str("%3F"),
+            '#' => encoded.push_str("%23"),
+            ' ' => encoded.push_str("%20"),
+            other => encoded.push(other),
+        }
+    }
+    format!("sqlite://{encoded}?mode=rwc")
+}
+
+/// Removes a SQLite database file and what SQLite may have left beside it.
+fn remove_sqlite_files(path: &Path) {
+    let _ = std::fs::remove_file(path);
+    for suffix in ["-journal", "-wal", "-shm"] {
+        let mut beside = path.as_os_str().to_owned();
+        beside.push(suffix);
+        let _ = std::fs::remove_file(beside);
+    }
+}
+
+/// Builds the SQLite template of this test binary when it is missing, and returns its path.
+async fn sqlite_template(seed: &str, key: &str) -> PathBuf {
+    let templates = paths::harness_subdirectory("templates");
+    let template = templates.join(format!("{seed}_{key}.sqlite"));
+    if template.is_file() {
+        return template;
+    }
+    let _lock = TemplateLock::acquire(&templates, seed, key);
+    if template.is_file() {
+        // Another test of this binary built it while this one waited for the lock.
+        return template;
+    }
+    // The key is new: the templates an older build of this binary left are of no use any more.
+    remove_stale_files(&templates, seed, key);
+    // Built under another name and renamed, so a template that exists is always complete.
+    let building = templates.join(format!("{seed}_{key}.sqlite.build"));
+    remove_sqlite_files(&building);
+    super::app::migrate(Db::Sqlite, &sqlite_url(&building)).await;
+    std::fs::rename(&building, &template).unwrap_or_else(|error| {
+        panic!(
+            "cannot move the template to {}: {error}",
+            template.display()
+        )
+    });
+    template
+}
+
+/// Copies the template to `target/harness/db/t_<12 random hex>.sqlite`.
+async fn copy_sqlite_template(seed: &str, key: &str) -> (String, PathBuf) {
+    let databases = paths::harness_subdirectory("db");
+    let mut attempts = 0;
+    loop {
+        attempts += 1;
+        let template = sqlite_template(seed, key).await;
+        let id = paths::random_hex();
+        let path = databases.join(format!("t_{id}.sqlite"));
+        if path.exists() {
+            continue;
+        }
+        match std::fs::copy(&template, &path) {
+            Ok(_) => return (id, path),
+            // The template went away between the check and the copy; build it again, once.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && attempts < 2 => {}
+            Err(error) => panic!(
+                "cannot copy the template {} to {}: {error}",
+                template.display(),
+                path.display()
+            ),
+        }
+    }
+}
+
+// --- Postgres ---------------------------------------------------------------------------------
+
+async fn connect(maintenance: &str) -> PgConnection {
+    PgConnection::connect(maintenance).await.unwrap_or_else(|error| {
+        panic!("cannot connect to the Postgres cluster of {PG_URL_VARIABLE}: {error}; run: pnpm harness pg start")
+    })
+}
+
+/// The cluster's URL with another database name.
+fn database_url(maintenance: &str, name: &str) -> String {
+    let (base, query) = match maintenance.split_once('?') {
+        Some((base, query)) => (base, Some(query)),
+        None => (maintenance, None),
+    };
+    let authority_end = base.find("://").map_or(0, |at| at + 3);
+    let server = match base[authority_end..].find('/') {
+        Some(slash) => &base[..authority_end + slash],
+        None => base,
+    };
+    match query {
+        Some(query) => format!("{server}/{name}?{query}"),
+        None => format!("{server}/{name}"),
+    }
+}
+
+/// A database name as an SQL identifier.
+fn identifier(name: &str) -> String {
+    assert!(
+        !name.is_empty()
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'),
+        "{name:?} is not a database name of the test kit"
+    );
+    format!("\"{name}\"")
+}
+
+fn drop_statement(name: &str) -> String {
+    // A database a pool still holds sessions on is dropped all the same.
+    format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", identifier(name))
+}
+
+async fn drop_database(connection: &mut PgConnection, name: &str) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(AssertSqlSafe(drop_statement(name)))
+        .execute(connection)
+        .await
+        .map(|_| ())
+}
+
+/// Runs one statement while holding `pg_advisory_lock(7301)` on the maintenance database.
+async fn with_advisory_lock(
+    connection: &mut PgConnection,
+    statement: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_lock($1)")
+        .bind(ADVISORY_LOCK)
+        .execute(&mut *connection)
+        .await?;
+    let result = sqlx::raw_sql(AssertSqlSafe(statement.to_owned()))
+        .execute(&mut *connection)
+        .await
+        .map(|_| ());
+    let unlocked = sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(ADVISORY_LOCK)
+        .execute(&mut *connection)
+        .await
+        .map(|_| ());
+    result.and(unlocked)
+}
+
+async fn database_exists(connection: &mut PgConnection, name: &str) -> bool {
+    sqlx::query_scalar::<_, i32>("SELECT 1 FROM pg_database WHERE datname = $1")
+        .bind(name)
+        .fetch_optional(connection)
+        .await
+        .unwrap_or_else(|error| {
+            panic!("cannot list the databases of the Postgres cluster: {error}")
+        })
+        .is_some()
+}
+
+/// Builds the Postgres template of this test binary when it is missing, and returns its name.
+async fn postgres_template(
+    connection: &mut PgConnection,
+    maintenance: &str,
+    seed: &str,
+    key: &str,
+) -> String {
+    let template = format!("{TEMPLATE_PREFIX}{seed}_{key}");
+    if database_exists(connection, &template).await {
+        return template;
+    }
+    let templates = paths::harness_subdirectory("templates");
+    let _lock = TemplateLock::acquire(&templates, seed, key);
+    if database_exists(connection, &template).await {
+        // Another test of this binary built it while this one waited for the lock.
+        return template;
+    }
+    // The key is new: the templates an older build of this binary left are of no use any more.
+    remove_stale_databases(connection, &templates, seed, key).await;
+    // Built under another name and renamed, so a template that exists is always complete.
+    let building = format!("{template}_build");
+    let built = async {
+        with_advisory_lock(connection, &drop_statement(&building)).await?;
+        with_advisory_lock(
+            connection,
+            &format!("CREATE DATABASE {}", identifier(&building)),
+        )
+        .await
+    }
+    .await;
+    if let Err(error) = built {
+        panic!("cannot create the template database {building}: {error}");
+    }
+    super::app::migrate(Db::Postgres, &database_url(maintenance, &building)).await;
+    let rename = format!(
+        "ALTER DATABASE {} RENAME TO {}",
+        identifier(&building),
+        identifier(&template)
+    );
+    if let Err(error) = with_advisory_lock(connection, &rename).await {
+        panic!("cannot rename the template database {building}: {error}");
+    }
+    template
+}
+
+/// Creates the database `name` as a copy of the template.
+async fn copy_postgres_template(
+    connection: &mut PgConnection,
+    maintenance: &str,
+    seed: &str,
+    key: &str,
+    name: &str,
+) {
+    let mut attempts = 0;
+    loop {
+        attempts += 1;
+        let template = postgres_template(connection, maintenance, seed, key).await;
+        let copy = format!(
+            "CREATE DATABASE {} TEMPLATE {}",
+            identifier(name),
+            identifier(&template)
+        );
+        match with_advisory_lock(connection, &copy).await {
+            Ok(()) => return,
+            // The template went away between the check and the copy (`pg sweep`); build it
+            // again, once. `3D000` is "the database does not exist".
+            Err(sqlx::Error::Database(error))
+                if error.code().as_deref() == Some("3D000") && attempts < 2 => {}
+            Err(error) => {
+                panic!("cannot create the database {name} from the template {template}: {error}")
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_database_url_keeps_the_server_and_the_options_and_names_another_database() {
+        assert_eq!(
+            database_url(
+                "postgres://oxleaf@127.0.0.1:54329/postgres",
+                "oxleaf_t_0123456789ab"
+            ),
+            "postgres://oxleaf@127.0.0.1:54329/oxleaf_t_0123456789ab"
+        );
+        assert_eq!(
+            database_url(
+                "postgres://oxleaf@127.0.0.1:54419/postgres?sslmode=disable",
+                "x"
+            ),
+            "postgres://oxleaf@127.0.0.1:54419/x?sslmode=disable"
+        );
+        assert_eq!(
+            database_url("postgres://oxleaf@127.0.0.1:54329", "x"),
+            "postgres://oxleaf@127.0.0.1:54329/x"
+        );
+    }
+
+    #[test]
+    fn a_sqlite_url_escapes_what_would_end_the_path() {
+        assert_eq!(
+            sqlite_url(Path::new("/tmp/a b/t_1?#%.sqlite")),
+            "sqlite:///tmp/a%20b/t_1%3F%23%25.sqlite?mode=rwc"
+        );
+    }
+
+    #[test]
+    fn a_key_is_twelve_lower_case_hex_characters_before_the_separator() {
+        assert_eq!(key_in("0123456789ab.sqlite", '.'), Some("0123456789ab"));
+        assert_eq!(key_in("0123456789ab", '_'), Some("0123456789ab"));
+        assert_eq!(key_in("0123456789ab_build", '_'), Some("0123456789ab"));
+        assert_eq!(key_in("0123456789abc.sqlite", '.'), None);
+        assert_eq!(key_in("0123456789AB.sqlite", '.'), None);
+        assert_eq!(key_in("big_0123456789ab.sqlite", '.'), None);
+        assert_eq!(key_in("0123", '.'), None);
+    }
+
+    #[test]
+    #[should_panic(expected = "is not a database name of the test kit")]
+    fn a_name_with_a_quote_is_no_identifier() {
+        let _ = identifier("x\"; DROP DATABASE postgres; --");
+    }
+
+    /// A directory under `target/harness/tmp`, removed when the value is dropped.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new() -> Self {
+            let directory = paths::harness_subdirectory("tmp")
+                .join(format!("templates_{}", paths::random_hex()));
+            std::fs::create_dir_all(&directory).expect("a scratch directory");
+            Self(directory)
+        }
+
+        fn write(&self, name: &str, content: &str) {
+            let path = self.0.join(name);
+            std::fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
+            std::fs::write(path, content).expect("a file");
+        }
+
+        fn names(&self) -> Vec<String> {
+            let mut names: Vec<String> = std::fs::read_dir(&self.0)
+                .expect("the scratch directory")
+                .map(|entry| {
+                    entry
+                        .expect("an entry")
+                        .file_name()
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect();
+            names.sort();
+            names
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn this_executable() -> String {
+        std::env::current_exe()
+            .expect("the test executable")
+            .display()
+            .to_string()
+    }
+
+    #[test]
+    fn a_template_with_another_key_is_removed_unless_a_test_binary_still_uses_it() {
+        let templates = Scratch::new();
+        let own = "aaaaaaaaaaaa";
+        let live = paths::template_key();
+        assert_ne!(own, live);
+
+        // This binary's own templates.
+        templates.write("empty_aaaaaaaaaaaa.sqlite", "own");
+        templates.write(
+            "empty_aaaaaaaaaaaa.lock",
+            &format!("{}\n", this_executable()),
+        );
+        // Nothing says whose these are.
+        templates.write("empty_000000000000.sqlite", "stale");
+        templates.write("empty_000000000000.sqlite-journal", "stale");
+        templates.write("empty_000000000000.sqlite.build", "stale");
+        templates.write("empty_000000000000.assets/a/b.txt", "stale");
+        // The test executable is gone.
+        templates.write("empty_111111111111.sqlite", "stale");
+        templates.write("empty_111111111111.lock", "/no/such/test/executable\n");
+        // The test executable was rebuilt: its key is another one now.
+        templates.write("empty_222222222222.sqlite", "stale");
+        templates.write(
+            "empty_222222222222.lock",
+            &format!("{}\n", this_executable()),
+        );
+        // Another test binary, unchanged since it built its template.
+        templates.write(&format!("empty_{live}.sqlite"), "in use");
+        templates.write(
+            &format!("empty_{live}.lock"),
+            &format!("{}\n", this_executable()),
+        );
+        // Another test binary that is building its template right now: it holds the lock.
+        templates.write("empty_333333333333.sqlite.build", "in use");
+        templates.write("empty_333333333333.lock", "/no/such/test/executable\n");
+        let building =
+            File::open(templates.0.join("empty_333333333333.lock")).expect("the lock file");
+        building.lock().expect("the lock");
+        // Other seeds, and a name that only looks like this seed's.
+        templates.write("ux_000000000000.sqlite", "another seed");
+        templates.write("empty_big_000000000000.sqlite", "another seed");
+        templates.write("empty_notes.txt", "not a template");
+
+        remove_stale_files(&templates.0, "empty", own);
+
+        let mut expected = vec![
+            "empty_333333333333.lock".to_owned(),
+            "empty_333333333333.sqlite.build".to_owned(),
+            "empty_aaaaaaaaaaaa.lock".to_owned(),
+            "empty_aaaaaaaaaaaa.sqlite".to_owned(),
+            "empty_big_000000000000.sqlite".to_owned(),
+            "empty_notes.txt".to_owned(),
+            format!("empty_{live}.lock"),
+            format!("empty_{live}.sqlite"),
+            "ux_000000000000.sqlite".to_owned(),
+        ];
+        expected.sort();
+        assert_eq!(templates.names(), expected);
+
+        // Once the build is over, that template is judged by its owner like any other.
+        drop(building);
+        remove_stale_files(&templates.0, "empty", own);
+        assert!(
+            !templates
+                .names()
+                .iter()
+                .any(|name| name.starts_with("empty_333333333333"))
+        );
+    }
+
+    #[test]
+    fn a_lock_file_names_its_test_executable_from_the_moment_it_exists() {
+        let templates = Scratch::new();
+
+        let lock = TemplateLock::acquire(&templates.0, "empty", "aaaaaaaaaaaa");
+
+        assert_eq!(templates.names(), ["empty_aaaaaaaaaaaa.lock"]);
+        assert_eq!(
+            std::fs::read_to_string(templates.0.join("empty_aaaaaaaaaaaa.lock"))
+                .expect("the lock file"),
+            format!("{}\n", this_executable())
+        );
+        // While it is held, nobody else can claim the key's templates.
+        assert!(claim_stale(&templates.0, "empty", "aaaaaaaaaaaa").is_none());
+        drop(lock);
+        // Afterwards the owner decides: this executable has another key than `aaaaaaaaaaaa`.
+        assert!(claim_stale(&templates.0, "empty", "aaaaaaaaaaaa").is_some());
+        // And a key without a lock file belongs to nobody.
+        assert!(matches!(
+            claim_stale(&templates.0, "empty", "bbbbbbbbbbbb"),
+            Some(None)
+        ));
+    }
+
+    /// The number of rows of the `migrations` table of a SQLite file.
+    async fn migrations_in(path: &Path) -> i64 {
+        let mut connection = SqliteConnection::connect(&sqlite_url(path))
+            .await
+            .expect("the SQLite file opens");
+        let rows = sqlx::query_scalar("SELECT COUNT(*) FROM migrations")
+            .fetch_one(&mut connection)
+            .await
+            .expect("the migrations table exists");
+        let _ = connection.close().await;
+        rows
+    }
+
+    #[laravel::test]
+    async fn a_new_key_builds_its_sqlite_template_once_and_removes_the_stale_one() {
+        // A seed name of its own keeps this test apart from every other test's templates.
+        let seed = format!("kit{}", paths::random_hex());
+        let key = paths::template_key();
+        let templates = paths::harness_subdirectory("templates");
+        let stale = templates.join(format!("{seed}_000000000000.sqlite"));
+        std::fs::write(&stale, "stale").expect("a stale template");
+
+        // Two tests of one binary ask at the same time, each on its own thread and runtime.
+        let builders: Vec<_> = (0..2)
+            .map(|_| {
+                let seed = seed.clone();
+                std::thread::spawn(move || {
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .expect("a runtime")
+                        .block_on(sqlite_template(&seed, key))
+                })
+            })
+            .collect();
+        let built: Vec<PathBuf> = builders
+            .into_iter()
+            .map(|builder| builder.join().expect("the template is built"))
+            .collect();
+
+        let template = templates.join(format!("{seed}_{key}.sqlite"));
+        assert_eq!(built, [template.clone(), template.clone()]);
+        assert!(!stale.exists(), "the stale template is still there");
+        assert!(
+            !templates
+                .join(format!("{seed}_{key}.sqlite.build"))
+                .exists()
+        );
+        assert_eq!(migrations_in(&template).await, 0);
+
+        // A later test finds the template and builds nothing.
+        let before = std::fs::metadata(&template)
+            .expect("the template")
+            .modified()
+            .expect("a time");
+        assert_eq!(sqlite_template(&seed, key).await, template);
+        let after = std::fs::metadata(&template)
+            .expect("the template")
+            .modified()
+            .expect("a time");
+        assert_eq!(before, after);
+
+        // A test's database is a copy under target/harness/db.
+        let (id, copy) = copy_sqlite_template(&seed, key).await;
+        assert_eq!(
+            copy,
+            paths::harness_dir()
+                .join("db")
+                .join(format!("t_{id}.sqlite"))
+        );
+        assert_eq!(migrations_in(&copy).await, 0);
+
+        remove_sqlite_files(&copy);
+        remove_sqlite_files(&template);
+        let _ = std::fs::remove_file(lock_path(&templates, &seed, key));
+    }
+
+    async fn names_like(connection: &mut PgConnection, prefix: &str) -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT datname::text FROM pg_database WHERE starts_with(datname::text, $1) ORDER BY datname",
+        )
+            .bind(prefix)
+            .fetch_all(connection)
+            .await
+            .expect("the databases are listed")
+    }
+
+    #[laravel::test]
+    async fn a_new_key_builds_its_postgres_template_and_drops_the_stale_one() {
+        crate::testing::skip_unless_db!(Db::Postgres);
+        let maintenance = std::env::var(PG_URL_VARIABLE).expect("the cluster's URL");
+        let mut connection = connect(&maintenance).await;
+        // A seed name of its own keeps this test apart from every other test's templates.
+        let seed = format!("kit{}", paths::random_hex());
+        let key = paths::template_key();
+        let prefix = format!("{TEMPLATE_PREFIX}{seed}_");
+        let scratch = Scratch::new();
+
+        let create = async |connection: &mut PgConnection, key: &str| {
+            let statement = format!("CREATE DATABASE {}", identifier(&format!("{prefix}{key}")));
+            with_advisory_lock(connection, &statement)
+                .await
+                .expect("a template database");
+        };
+
+        // Nothing says whose the first is. The second is a half-built template of a test
+        // executable that is gone. The third is in use: its lock file names an executable that
+        // still has that key.
+        create(&mut connection, "000000000000").await;
+        create(&mut connection, "111111111111_build").await;
+        create(&mut connection, key).await;
+        scratch.write(
+            &format!("{seed}_111111111111.lock"),
+            "/no/such/test/executable\n",
+        );
+        scratch.write(
+            &format!("{seed}_{key}.lock"),
+            &format!("{}\n", this_executable()),
+        );
+
+        remove_stale_databases(&mut connection, &scratch.0, &seed, "aaaaaaaaaaaa").await;
+
+        assert_eq!(
+            names_like(&mut connection, &prefix).await,
+            [format!("{prefix}{key}")]
+        );
+        assert_eq!(scratch.names(), [format!("{seed}_{key}.lock")]);
+
+        // Now the real thing: this binary has no template of the seed yet, and one is stale.
+        drop_database(&mut connection, &format!("{prefix}{key}"))
+            .await
+            .expect("the database is dropped");
+        create(&mut connection, "000000000000").await;
+
+        let template = postgres_template(&mut connection, &maintenance, &seed, key).await;
+
+        assert_eq!(template, format!("{prefix}{key}"));
+        // Building it dropped the template without an owner and left no half-built database.
+        assert_eq!(
+            names_like(&mut connection, &prefix).await,
+            std::slice::from_ref(&template)
+        );
+
+        // A test's database is a copy of it, with every migration run.
+        let name = format!("{TEST_PREFIX}{}", paths::random_hex());
+        copy_postgres_template(&mut connection, &maintenance, &seed, key, &name).await;
+        let mut copy = connect(&database_url(&maintenance, &name)).await;
+        let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM migrations")
+            .fetch_one(&mut copy)
+            .await
+            .expect("the migrations table exists");
+        assert_eq!(rows, 0);
+        let _ = copy.close().await;
+
+        drop_database(&mut connection, &name)
+            .await
+            .expect("the copy is dropped");
+        drop_database(&mut connection, &template)
+            .await
+            .expect("the template is dropped");
+        assert!(names_like(&mut connection, &prefix).await.is_empty());
+        assert!(!database_exists(&mut connection, &name).await);
+        let _ = std::fs::remove_file(lock_path(
+            &paths::harness_subdirectory("templates"),
+            &seed,
+            key,
+        ));
+        let _ = connection.close().await;
+    }
+
+    #[laravel::test]
+    async fn a_copy_builds_the_postgres_template_again_when_it_was_swept() {
+        crate::testing::skip_unless_db!(Db::Postgres);
+        let maintenance = std::env::var(PG_URL_VARIABLE).expect("the cluster's URL");
+        let mut connection = connect(&maintenance).await;
+        let seed = format!("kit{}", paths::random_hex());
+        let key = paths::template_key();
+        let template = postgres_template(&mut connection, &maintenance, &seed, key).await;
+
+        // `pnpm harness pg sweep` drops templates between two runs.
+        drop_database(&mut connection, &template)
+            .await
+            .expect("the template is dropped");
+        let name = format!("{TEST_PREFIX}{}", paths::random_hex());
+        copy_postgres_template(&mut connection, &maintenance, &seed, key, &name).await;
+
+        assert!(database_exists(&mut connection, &name).await);
+        assert!(database_exists(&mut connection, &template).await);
+
+        drop_database(&mut connection, &name)
+            .await
+            .expect("the copy is dropped");
+        drop_database(&mut connection, &template)
+            .await
+            .expect("the template is dropped");
+        let _ = std::fs::remove_file(lock_path(
+            &paths::harness_subdirectory("templates"),
+            &seed,
+            key,
+        ));
+        let _ = connection.close().await;
+    }
+}

@@ -1,0 +1,14 @@
+error[E0277]: expected an `Fn(&mut Oxleaf)` closure, found `{integer}`
+ --> tests/compile-fail/ac_harn_25_missing_configure.rs:7:59
+  |
+7 |     let _ = oxleaf::testing::TestApp::builder().configure(42);
+  |                                                 --------- ^^ expected an `Fn(&mut Oxleaf)` closure, found `{integer}`
+  |                                                 |
+  |                                                 required by a bound introduced by this call
+  |
+  = help: the trait `for<'a> Fn(&'a mut Oxleaf)` is not implemented for `{integer}`
+note: required by a bound in `TestAppBuilder::configure`
+ --> src/testing/app.rs
+  |
+  |     pub fn configure(mut self, f: impl Fn(&mut Oxleaf) + Send + Sync + 'static) -> Self {
+  |                                        ^^^^^^^^^^^^^^^ required by this bound in `TestAppBuilder::configure`

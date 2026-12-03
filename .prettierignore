@@ -1,0 +1,16 @@
+# Design documents, specs, run records and the workflow scripts: a build slice never reformats them.
+docs/
+.claude/
+AGENTS.md
+CLAUDE.md
+
+# Dependencies, lockfiles and build output.
+node_modules/
+target/
+pnpm-lock.yaml
+Cargo.lock
+crates/oxleaf/admin-dist/
+packages/*/dist/
+public/build/
+bootstrap/ssr/
+storage/

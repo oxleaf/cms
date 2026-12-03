@@ -1,0 +1,26 @@
+{
+  "name": "oxleaf-workspace",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@12.25.1",
+  "engines": {
+    "node": ">=26.14.0 <27"
+  },
+  "scripts": {
+    "harness": "node tests/harness/cli.ts",
+    "format:check": "prettier --check .",
+    "lint": "pnpm -r --if-present run lint",
+    "typecheck": "pnpm -r --if-present run typecheck",
+    "test": "pnpm -r --if-present run test",
+    "build": "pnpm --filter @oxleaf/admin build && pnpm --filter \"./packages/*\" build && pnpm --filter \"./fixtures/*\" --if-present build"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.65.2",
+    "jsdom": "31.0.1",
+    "prettier": "3.10.1",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}
