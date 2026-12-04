@@ -1,0 +1,1169 @@
+//! Permission evaluation (docs/spec/editorial-access.md 12.3 to 12.11): [`Access`], the one place
+//! where a permission rule is implemented. The dispatcher and every read ask it
+//! (docs/spec/actions.md 3.4); nothing else checks a permission.
+//!
+//! `Access` reads the principal's user and role assignments at every call and caches nothing, so
+//! a role change, a deactivation or a new assignment applies to the next call (12.11). It reads
+//! committed state on the app's default connection outside any transaction (`storage::Reader`),
+//! because the dispatcher authorizes with the action's `Tx` already open; only
+//! [`read_scope`](Access::read_scope) reads through the `Tx` it is given.
+//!
+//! Panel-limited access needs the panels that include a leaf (content-model.md 8.5): the panel
+//! paths of the leaf's group are resolved on the group's first site, and the leaf's place comes
+//! from its stored lineage, so a leaf in the trash is evaluated at its kept parent and position.
+
+use std::collections::HashMap;
+use std::fmt;
+
+use serde::Serialize;
+
+use super::{AssignmentInput, Capability, LeafAction, PanelLimit, Roles, Scope, UserStatus, store};
+use crate::action::{Actor, Error, ErrorData, ErrorKind, Principal, Source};
+use crate::id::{LeafId, UserId};
+use crate::query::{ReadScope, ScopeRule, TreeSet};
+use crate::schema::{LeafPlace, PanelKind, PanelRoot};
+use crate::site::SiteRegistry;
+use crate::site::panel_paths::{self, StoredPanelPaths};
+use crate::storage::{Exec, ParentRef, Reader, Shared, StoredPlace, Tx};
+
+/// Permission evaluation: a singleton of the app's container (`app.resolve::<Access>()`),
+/// registered by `OxleafServiceProvider`.
+///
+/// Every method that returns a `Result` fails with `PermissionDenied`, whose payload names the
+/// permission (a leaf action or capability in its wire form) and the site where one applies;
+/// `Internal` or `Unavailable` only when the database fails. The `system` actor and a principal
+/// with the source `scheduler` pass every check (12.4 step 2, 12.10), except that `trash.empty`
+/// is for a user actor only (12.7). An agent token is denied everything until its store exists
+/// (editorial-access.md 13.3, built by the agent token slice).
+pub struct Access {
+    reader: Reader,
+}
+
+impl fmt::Debug for Access {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Access").finish_non_exhaustive()
+    }
+}
+
+/// What a principal sees (12.9): the sites it may access and the install-wide capabilities it
+/// holds. `session_get` returns it as `access`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AccessSummary {
+    /// The sites the principal may access, in group order, then site order.
+    pub sites: Vec<SiteAccess>,
+    /// The install-wide capabilities held, in the order of 12.1.
+    pub capabilities: Vec<Capability>,
+}
+
+/// What a principal may do on one site (12.9).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SiteAccess {
+    pub site: String,
+    pub site_group: String,
+    /// The union over the assignments that cover the site, `view` included, in the order of
+    /// 12.1.
+    pub leaf_actions: Vec<LeafAction>,
+    /// The scoped capabilities held on the site, in the order of 12.1.
+    pub capabilities: Vec<Capability>,
+    /// The panels the principal may view on the site, in declared order.
+    pub panels: Vec<PanelAccess>,
+}
+
+/// One panel a principal may view on a site, with the leaf actions the assignments that reach it
+/// allow (12.9).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PanelAccess {
+    pub panel: String,
+    pub leaf_actions: Vec<LeafAction>,
+}
+
+/// Which leaves of a site list reads return for a principal (12.9).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ViewFilter {
+    /// No assignment covers the site.
+    Nothing,
+    /// An assignment that covers the site has no panel limit.
+    All,
+    /// The union of the panels the assignments that cover the site name, in declared order.
+    Panels(Vec<String>),
+}
+
+impl Access {
+    /// Permission evaluation over the committed state of an app's database.
+    pub(crate) fn new(reader: Reader) -> Access {
+        Access { reader }
+    }
+
+    /// The schema description, the sites and the roles of the app.
+    fn shared(&self) -> &Shared {
+        self.reader.shared()
+    }
+
+    /// What the principal holds now, read from committed state.
+    async fn holder(&self, principal: &Principal) -> Result<Holder, Error> {
+        holder(&mut self.reader.exec(), &self.shared().roles, principal).await
+    }
+
+    /// Whether the principal may perform a leaf action on a leaf on a site (12.4): the site
+    /// belongs to the leaf's group, and an assignment of the active user whose scope covers the
+    /// site allows the action, with no panel limit or naming a panel that includes the leaf. A
+    /// leaf in the trash is evaluated at its kept parent and position.
+    ///
+    /// # Errors
+    ///
+    /// `PermissionDenied` with the action and the site, also for an unknown leaf or site.
+    pub async fn leaf(
+        &self,
+        p: &Principal,
+        action: LeafAction,
+        leaf: LeafId,
+        site: &str,
+    ) -> Result<(), Error> {
+        if self.leaf_allows(p, leaf, site, &[action]).await? {
+            Ok(())
+        } else {
+            Err(denied_leaf(action, site))
+        }
+    }
+
+    /// Whether the principal may perform a leaf action on a leaf that does not exist yet (12.4,
+    /// "Prospective leaf"): a leaf of `content_type` under `parent` on `site`. `parent` `None` is
+    /// the root that fits the content type (the root leaf's place, or directly under `/_data`):
+    /// a root is included by no panel, so only an assignment without a panel limit allows it.
+    ///
+    /// # Errors
+    ///
+    /// `PermissionDenied` with the action and the site, also for an unknown site, an unknown
+    /// parent and a parent of another site group.
+    pub async fn leaf_at(
+        &self,
+        p: &Principal,
+        action: LeafAction,
+        parent: Option<LeafId>,
+        content_type: &str,
+        site: &str,
+    ) -> Result<(), Error> {
+        let denied = || denied_leaf(action, site);
+        let shared = self.shared();
+        let Some(group) = shared.sites.group_of(site) else {
+            return Err(denied());
+        };
+        let holder = self.holder(p).await?;
+        let grants = match &holder {
+            Holder::Nothing => return Err(denied()),
+            Holder::Everything => None,
+            Holder::Grants(grants) => {
+                if matches!(need(grants, action, site, &shared.sites), Need::No) {
+                    return Err(denied());
+                }
+                Some(grants.as_slice())
+            }
+        };
+        let parent = match parent {
+            Some(parent) => match crate::storage::place(&mut self.reader.exec(), parent).await? {
+                Some(place) if place.site_group == group.handle() => Some(place),
+                _ => return Err(denied()),
+            },
+            None => None,
+        };
+        let Some(grants) = grants else {
+            return Ok(());
+        };
+        let ancestors: Vec<LeafId> = parent
+            .iter()
+            .flat_map(|parent| std::iter::once(parent.id).chain(parent.ancestors.iter().copied()))
+            .collect();
+        let prospective = parent.as_ref().map(|parent| LeafPlace {
+            id: LeafId::new(),
+            content_type,
+            ancestors: &ancestors,
+            under_data: parent.under_data,
+        });
+        let mut panels = Panels::new(shared, group.handle());
+        if panels
+            .allows(
+                &mut self.reader.exec(),
+                grants,
+                action,
+                site,
+                prospective.as_ref(),
+            )
+            .await?
+        {
+            Ok(())
+        } else {
+            Err(denied())
+        }
+    }
+
+    /// Whether the principal may write a leaf's document on a site with `UpdateLeaf` (12.5):
+    /// `edit` allows every change; `translate` allows a change that leaves every shared field as
+    /// stored (`changes_shared` false).
+    ///
+    /// # Errors
+    ///
+    /// `PermissionDenied` with the permission `edit` and the site.
+    pub async fn update(
+        &self,
+        p: &Principal,
+        leaf: LeafId,
+        site: &str,
+        changes_shared: bool,
+    ) -> Result<(), Error> {
+        let wanted: &[LeafAction] = if changes_shared {
+            &[LeafAction::Edit]
+        } else {
+            &[LeafAction::Edit, LeafAction::Translate]
+        };
+        if self.leaf_allows(p, leaf, site, wanted).await? {
+            Ok(())
+        } else {
+            Err(denied_leaf(LeafAction::Edit, site))
+        }
+    }
+
+    /// The subtree rule of move and reorder (12.6): `move` on every leaf of the subtree on every
+    /// site where that leaf is enabled; for a move (`new_parent` `Some`) also `move` on the new
+    /// parent on every site where the leaf or a descendant is enabled. `None` is a reorder,
+    /// `Some(None)` a move to the root, which no panel includes. Leaves in the trash under
+    /// another item are skipped. A subtree enabled on no site is evaluated on the sites where its
+    /// leaf has a document.
+    ///
+    /// # Errors
+    ///
+    /// `PermissionDenied` with the permission `move` and the first site where it is missing.
+    pub async fn subtree_move(
+        &self,
+        p: &Principal,
+        leaf: LeafId,
+        new_parent: Option<Option<LeafId>>,
+    ) -> Result<(), Error> {
+        let action = LeafAction::Move;
+        let holder = self.holder(p).await?;
+        if matches!(holder, Holder::Nothing) {
+            return Err(denied_subtree(action, None));
+        }
+        let members = crate::storage::subtree(&mut self.reader.exec(), leaf).await?;
+        let Some(root) = members.first() else {
+            return Err(denied_subtree(action, None));
+        };
+        let shared = self.shared();
+        let group = root.site_group.clone();
+        // S: the sites of the group on which the leaf or one of its descendants is enabled.
+        let mut pairs: Vec<(&StoredPlace, String)> = members
+            .iter()
+            .flat_map(|member| {
+                member
+                    .enabled_sites()
+                    .map(move |site| (member, site.to_owned()))
+            })
+            .collect();
+        let mut sites: Vec<String> = group_sites(&shared.sites, &group)
+            .into_iter()
+            .filter(|site| pairs.iter().any(|(_, enabled)| enabled == site))
+            .collect();
+        if sites.is_empty() {
+            sites = root.document_sites().map(str::to_owned).collect();
+            pairs = sites.iter().map(|site| (root, site.clone())).collect();
+        }
+        let parent = match new_parent {
+            Some(Some(parent)) => {
+                match crate::storage::place(&mut self.reader.exec(), parent).await? {
+                    Some(place) if place.site_group == group => Some(Some(place)),
+                    _ => return Err(denied_subtree(action, None)),
+                }
+            }
+            Some(None) => Some(None),
+            None => None,
+        };
+        let grants = match &holder {
+            Holder::Everything => return Ok(()),
+            Holder::Nothing => return Err(denied_subtree(action, None)),
+            Holder::Grants(grants) => grants,
+        };
+        if pairs.is_empty() {
+            return Err(denied_subtree(action, None));
+        }
+        let mut panels = Panels::new(shared, &group);
+        for (member, site) in &pairs {
+            let place = member.place();
+            if !panels
+                .allows(&mut self.reader.exec(), grants, action, site, Some(&place))
+                .await?
+            {
+                return Err(denied_subtree(action, Some(site)));
+            }
+        }
+        if let Some(parent) = &parent {
+            let place = parent.as_ref().map(StoredPlace::place);
+            for site in &sites {
+                if !panels
+                    .allows(
+                        &mut self.reader.exec(),
+                        grants,
+                        action,
+                        site,
+                        place.as_ref(),
+                    )
+                    .await?
+                {
+                    return Err(denied_subtree(action, Some(site)));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The subtree rule of delete and restore (12.6): `delete` on every leaf of the subtree on
+    /// every site where that leaf has a document. For a leaf in the trash (a restore) the subtree
+    /// is the leaves that carry its trash mark; otherwise leaves in the trash under another item
+    /// are skipped.
+    ///
+    /// # Errors
+    ///
+    /// `PermissionDenied` with the permission `delete` and the first site where it is missing.
+    pub async fn subtree_delete(&self, p: &Principal, leaf: LeafId) -> Result<(), Error> {
+        let action = LeafAction::Delete;
+        let holder = self.holder(p).await?;
+        let grants = match &holder {
+            Holder::Nothing => return Err(denied_subtree(action, None)),
+            Holder::Everything => None,
+            Holder::Grants(grants) => Some(grants),
+        };
+        let members = crate::storage::subtree(&mut self.reader.exec(), leaf).await?;
+        let Some(root) = members.first() else {
+            return Err(denied_subtree(action, None));
+        };
+        let Some(grants) = grants else {
+            return Ok(());
+        };
+        let pairs: Vec<(&StoredPlace, &str)> = members
+            .iter()
+            .flat_map(|member| member.document_sites().map(move |site| (member, site)))
+            .collect();
+        if pairs.is_empty() {
+            return Err(denied_subtree(action, None));
+        }
+        let mut panels = Panels::new(self.shared(), &root.site_group);
+        for (member, site) in pairs {
+            let place = member.place();
+            if !panels
+                .allows(&mut self.reader.exec(), grants, action, site, Some(&place))
+                .await?
+            {
+                return Err(denied_subtree(action, Some(site)));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the principal holds a capability (12.7): a scoped one (`redirects.*`) on `site`,
+    /// through an assignment whose role has it and whose scope covers the site, whatever its
+    /// panel limit; an install-wide one through any assignment, whatever its scope. A scoped
+    /// capability asked without a site is not held. `trash.empty` is for a user actor only.
+    ///
+    /// # Errors
+    ///
+    /// `PermissionDenied` with the capability and the site, when one was given.
+    pub async fn capability(
+        &self,
+        p: &Principal,
+        capability: Capability,
+        site: Option<&str>,
+    ) -> Result<(), Error> {
+        let denied = || denied_capability(capability, site);
+        if capability == Capability::TrashEmpty && !matches!(p.actor(), Actor::User { .. }) {
+            return Err(denied());
+        }
+        let held = match self.holder(p).await? {
+            Holder::Everything => true,
+            Holder::Nothing => false,
+            Holder::Grants(grants) => holds(&grants, capability, site, &self.shared().sites),
+        };
+        if held { Ok(()) } else { Err(denied()) }
+    }
+
+    /// Whether the principal may edit the alt text of assets for a site (12.7): it holds
+    /// `assets.edit`, and an assignment whose scope covers the site allows `edit` or `translate`.
+    ///
+    /// # Errors
+    ///
+    /// `PermissionDenied` with the site and the permission `assets.edit`, or `translate` when
+    /// only the leaf action on the site is missing.
+    pub async fn alt_text(&self, p: &Principal, site: &str) -> Result<(), Error> {
+        let grants = match self.holder(p).await? {
+            Holder::Everything => return Ok(()),
+            Holder::Nothing => return Err(denied_capability(Capability::AssetsEdit, Some(site))),
+            Holder::Grants(grants) => grants,
+        };
+        let sites = &self.shared().sites;
+        if !holds(&grants, Capability::AssetsEdit, None, sites) {
+            return Err(denied_capability(Capability::AssetsEdit, Some(site)));
+        }
+        let on_site = grants.iter().any(|grant| {
+            grant.covers(site, sites)
+                && (grant.allows(LeafAction::Edit) || grant.allows(LeafAction::Translate))
+        });
+        if on_site {
+            Ok(())
+        } else {
+            Err(denied_leaf(LeafAction::Translate, site))
+        }
+    }
+
+    /// Whether the principal may give or take away an assignment (12.8, no escalation): for
+    /// every site the scope covers, every leaf action of the role held there through an
+    /// assignment without a panel limit (or, for a panel limit, per panel through an assignment
+    /// that is unrestricted or names it), `edit` counting as `translate`; every scoped capability
+    /// of the role held on those sites; every install-wide capability of the role held. The
+    /// `system` actor is not bound by the rule. A role, site group or site that is not registered gives nothing, so it is not
+    /// refused here: the action reports it as `InvalidInput`.
+    ///
+    /// # Errors
+    ///
+    /// `PermissionDenied` with the reason `escalation`, the first permission the principal does
+    /// not hold and its site; for an agent token or a user who is not active, with the permission
+    /// `users.manage`.
+    pub async fn assignable(
+        &self,
+        p: &Principal,
+        assignment: &AssignmentInput,
+    ) -> Result<(), Error> {
+        let grants = match self.holder(p).await? {
+            Holder::Everything => return Ok(()),
+            Holder::Nothing => return Err(denied_capability(Capability::UsersManage, None)),
+            Holder::Grants(grants) => grants,
+        };
+        let shared = self.shared();
+        let Some(role) = shared.roles.get(&assignment.role) else {
+            return Ok(());
+        };
+        let covered = scope_sites(&assignment.scope, &shared.sites);
+        for site in &covered {
+            for &action in role.leaf_actions() {
+                // `edit` allows everything `translate` does (12.5), so whoever holds `edit` gives
+                // `translate` without escalating: the fixture's Administrator, whose role has no
+                // `translate`, "can assign everything" (12.8).
+                let held = |grant: &&Grant| {
+                    grant.covers(site, &shared.sites)
+                        && (grant.allows(action)
+                            || (action == LeafAction::Translate && grant.allows(LeafAction::Edit)))
+                };
+                let ok = match &assignment.panels {
+                    PanelLimit::All => grants.iter().filter(held).any(Grant::unrestricted),
+                    PanelLimit::Only(panels) => panels
+                        .iter()
+                        .all(|panel| grants.iter().filter(held).any(|grant| grant.names(panel))),
+                };
+                if !ok {
+                    return Err(escalation(action.as_str(), Some(site)));
+                }
+            }
+        }
+        for &capability in role.capabilities() {
+            if capability.is_scoped() {
+                for site in &covered {
+                    if !holds(&grants, capability, Some(site), &shared.sites) {
+                        return Err(escalation(capability.as_str(), Some(site)));
+                    }
+                }
+            } else if !holds(&grants, capability, None, &shared.sites) {
+                return Err(escalation(capability.as_str(), None));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the principal may list the leaves of a site group through the picker reads
+    /// (12.9, reference access): it may access at least one site of the group.
+    pub async fn can_reference(&self, p: &Principal, site_group: &str) -> bool {
+        let shared = self.shared();
+        let Some(group) = shared.sites.group(site_group) else {
+            return false;
+        };
+        match self.holder(p).await {
+            Ok(Holder::Everything) => true,
+            Ok(Holder::Grants(grants)) => group.sites().iter().any(|site| {
+                grants
+                    .iter()
+                    .any(|grant| grant.covers(site.handle(), &shared.sites))
+            }),
+            Ok(Holder::Nothing) | Err(_) => false,
+        }
+    }
+
+    /// Which leaves of a site list reads return for the principal (12.9): `All` when an
+    /// assignment that covers the site and allows `view` has no panel limit; else `Panels` with
+    /// the union of the panels such assignments name; `Nothing` when none covers the site.
+    pub async fn view_filter(&self, p: &Principal, site: &str) -> ViewFilter {
+        match self.holder(p).await {
+            Ok(holder) => view_filter(&holder, site, self.shared()),
+            Err(_) => ViewFilter::Nothing,
+        }
+    }
+
+    /// The view filter of a site as the read scope that storage evaluates inside its read
+    /// statements (12.11, storage.md 10.7), read through `tx`: `Nothing` is `ReadScope::none()`,
+    /// `All` one rule over the whole site, `Panels` one rule per panel whose root resolves.
+    ///
+    /// # Errors
+    ///
+    /// `PermissionDenied` (permission `view`, the site) for an agent token until its store
+    /// exists; `Internal` when the database fails.
+    pub async fn read_scope(
+        &self,
+        p: &Principal,
+        site: &str,
+        tx: &mut Tx,
+    ) -> Result<ReadScope, Error> {
+        if matches!(p.actor(), Actor::Token { .. }) && p.source() != Source::Scheduler {
+            return Err(denied_leaf(LeafAction::View, site));
+        }
+        let shared = self.shared();
+        let holder = holder(&mut tx.framework(), &shared.roles, p).await?;
+        let rule = |include: TreeSet, exclude: Vec<TreeSet>, content_types: Option<Vec<String>>| {
+            ScopeRule {
+                site: site.to_owned(),
+                include,
+                exclude,
+                content_types,
+            }
+        };
+        let panels = match view_filter(&holder, site, shared) {
+            ViewFilter::Nothing => return Ok(ReadScope::none()),
+            ViewFilter::All => {
+                return Ok(ReadScope::any_of(vec![rule(
+                    TreeSet::All,
+                    Vec::new(),
+                    None,
+                )]));
+            }
+            ViewFilter::Panels(panels) => panels,
+        };
+        let Some(group) = shared.sites.group_of(site).map(|group| group.handle()) else {
+            return Ok(ReadScope::none());
+        };
+        let paths = panel_paths::load(&mut tx.framework(), group).await?;
+        let mut rules = Vec::new();
+        for handle in &panels {
+            let Some(def) = shared
+                .schema
+                .panels(group)
+                .iter()
+                .find(|def| def.handle == *handle)
+            else {
+                continue;
+            };
+            let Some(resolved) = shared.schema.resolve_panel(group, handle, &paths) else {
+                continue;
+            };
+            let content_types = def
+                .content_type
+                .clone()
+                .map(|content_type| vec![content_type]);
+            match (def.kind, resolved.root) {
+                (PanelKind::Single, Some(PanelRoot::Leaf(root))) => {
+                    rules.push(rule(TreeSet::Leaf(root), Vec::new(), None));
+                }
+                (PanelKind::List, Some(PanelRoot::Leaf(root))) => rules.push(rule(
+                    TreeSet::ChildrenOf(ParentRef::Leaf(root)),
+                    Vec::new(),
+                    content_types,
+                )),
+                (PanelKind::List, Some(PanelRoot::Data)) => rules.push(rule(
+                    TreeSet::ChildrenOf(ParentRef::DataRoot),
+                    Vec::new(),
+                    content_types,
+                )),
+                (PanelKind::Tree, Some(PanelRoot::Leaf(root))) => rules.push(rule(
+                    TreeSet::SubtreeOf(root),
+                    resolved
+                        .excluded
+                        .iter()
+                        .map(|branch| TreeSet::DescendantsOf(branch.leaf))
+                        .collect(),
+                    None,
+                )),
+                // A root that resolves to nothing gives no rule; a tree or single panel never
+                // has `/_data` as its root (content-model.md 8.4).
+                (_, None) | (PanelKind::Tree | PanelKind::Single, Some(PanelRoot::Data)) => {}
+            }
+        }
+        Ok(ReadScope::any_of(rules))
+    }
+
+    /// What the principal sees (12.9): the sites it may access, in group order and then site
+    /// order, each with its leaf actions, its scoped capabilities and the panels it may view;
+    /// and the install-wide capabilities it holds. Empty for an agent token until its store
+    /// exists, for a user who is not active, and when the database fails.
+    pub async fn summary(&self, p: &Principal) -> AccessSummary {
+        let holder = self.holder(p).await.unwrap_or(Holder::Nothing);
+        let shared = self.shared();
+        let user_actor = matches!(p.actor(), Actor::User { .. });
+        let grants = match &holder {
+            Holder::Nothing => {
+                return AccessSummary {
+                    sites: Vec::new(),
+                    capabilities: Vec::new(),
+                };
+            }
+            Holder::Everything => None,
+            Holder::Grants(grants) => Some(grants.as_slice()),
+        };
+        let mut sites = Vec::new();
+        for group in shared.sites.groups() {
+            for site in group.sites() {
+                let handle = site.handle();
+                let covering: Vec<&Grant> = grants.map_or_else(Vec::new, |grants| {
+                    grants
+                        .iter()
+                        .filter(|grant| grant.covers(handle, &shared.sites))
+                        .collect()
+                });
+                if grants.is_some() && covering.is_empty() {
+                    continue;
+                }
+                let actions_of = |reaching: &[&Grant]| -> Vec<LeafAction> {
+                    if grants.is_none() {
+                        return LeafAction::ALL.to_vec();
+                    }
+                    LeafAction::ALL
+                        .into_iter()
+                        .filter(|action| reaching.iter().any(|grant| grant.allows(*action)))
+                        .collect()
+                };
+                let panels = shared
+                    .schema
+                    .panels(group.handle())
+                    .iter()
+                    .filter_map(|def| {
+                        let reaching: Vec<&Grant> = covering
+                            .iter()
+                            .copied()
+                            .filter(|grant| grant.names(&def.handle))
+                            .collect();
+                        let leaf_actions = actions_of(&reaching);
+                        (!leaf_actions.is_empty()).then(|| PanelAccess {
+                            panel: def.handle.clone(),
+                            leaf_actions,
+                        })
+                    })
+                    .collect();
+                sites.push(SiteAccess {
+                    site: handle.to_owned(),
+                    site_group: group.handle().to_owned(),
+                    leaf_actions: actions_of(&covering),
+                    capabilities: Capability::ALL
+                        .into_iter()
+                        .filter(|capability| capability.is_scoped())
+                        .filter(|capability| {
+                            grants.is_none()
+                                || covering.iter().any(|grant| grant.holds(*capability))
+                        })
+                        .collect(),
+                    panels,
+                });
+            }
+        }
+        let capabilities = Capability::ALL
+            .into_iter()
+            .filter(|capability| !capability.is_scoped())
+            .filter(|capability| *capability != Capability::TrashEmpty || user_actor)
+            .filter(|capability| {
+                grants.is_none_or(|grants| grants.iter().any(|grant| grant.holds(*capability)))
+            })
+            .collect();
+        AccessSummary {
+            sites,
+            capabilities,
+        }
+    }
+
+    /// Whether one of the wanted leaf actions is allowed on a stored leaf on a site (12.4).
+    async fn leaf_allows(
+        &self,
+        p: &Principal,
+        leaf: LeafId,
+        site: &str,
+        wanted: &[LeafAction],
+    ) -> Result<bool, Error> {
+        let shared = self.shared();
+        let Some(group) = shared.sites.group_of(site) else {
+            return Ok(false);
+        };
+        let holder = self.holder(p).await?;
+        let grants = match &holder {
+            Holder::Nothing => return Ok(false),
+            Holder::Everything => None,
+            Holder::Grants(grants) => {
+                if wanted
+                    .iter()
+                    .all(|action| matches!(need(grants, *action, site, &shared.sites), Need::No))
+                {
+                    return Ok(false);
+                }
+                Some(grants.as_slice())
+            }
+        };
+        // Step 1: the site belongs to the leaf's site group.
+        let Some(place) = crate::storage::place(&mut self.reader.exec(), leaf).await? else {
+            return Ok(false);
+        };
+        if place.site_group != group.handle() {
+            return Ok(false);
+        }
+        let Some(grants) = grants else {
+            return Ok(true);
+        };
+        let mut panels = Panels::new(shared, group.handle());
+        let leaf_place = place.place();
+        for &action in wanted {
+            if panels
+                .allows(
+                    &mut self.reader.exec(),
+                    grants,
+                    action,
+                    site,
+                    Some(&leaf_place),
+                )
+                .await?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+// --- What a principal holds --------------------------------------------------------------------
+
+/// What a principal holds at the moment of one call: read afresh at every call, never cached.
+pub(super) enum Holder {
+    /// The `system` actor, and a principal with the source `scheduler` (12.4 step 2, 12.10).
+    Everything,
+    /// An agent token until its store exists, a user who is not `active`, an unknown user.
+    Nothing,
+    /// The assignments of an active user whose roles are registered; an assignment whose role is
+    /// no longer registered grants nothing (12.1).
+    Grants(Vec<Grant>),
+}
+
+impl Holder {
+    /// Whether the principal may access the site (12.2): an assignment covers it.
+    pub(super) fn may_access(&self, site: &str, sites: &SiteRegistry) -> bool {
+        match self {
+            Holder::Everything => sites.site(site).is_some(),
+            Holder::Nothing => false,
+            Holder::Grants(grants) => grants.iter().any(|grant| grant.covers(site, sites)),
+        }
+    }
+}
+
+/// One assignment as it applies: its scope, its panel limit, and the leaf actions (`view`
+/// implied) and capabilities of its registered role.
+pub(super) struct Grant {
+    scope: Scope,
+    panels: PanelLimit,
+    leaf_actions: Vec<LeafAction>,
+    capabilities: Vec<Capability>,
+}
+
+impl Grant {
+    /// The scope covers the site: it is that site, or the site group the site belongs to (12.2).
+    fn covers(&self, site: &str, sites: &SiteRegistry) -> bool {
+        match &self.scope {
+            Scope::Site(scoped) => scoped == site,
+            Scope::SiteGroup(group) => sites.group_of(site).is_some_and(|of| of.handle() == group),
+        }
+    }
+
+    fn allows(&self, action: LeafAction) -> bool {
+        self.leaf_actions.contains(&action)
+    }
+
+    fn holds(&self, capability: Capability) -> bool {
+        self.capabilities.contains(&capability)
+    }
+
+    /// The assignment has no panel limit.
+    fn unrestricted(&self) -> bool {
+        self.panels == PanelLimit::All
+    }
+
+    /// The assignment reaches the panel: it has no panel limit or names the panel.
+    fn names(&self, panel: &str) -> bool {
+        match &self.panels {
+            PanelLimit::All => true,
+            PanelLimit::Only(panels) => panels.iter().any(|named| named == panel),
+        }
+    }
+}
+
+/// What a principal holds, read through `exec` (12.4 steps 2 and 3, D-5 of the slice plan).
+async fn holder(
+    exec: &mut Exec<'_>,
+    roles: &Roles,
+    principal: &Principal,
+) -> Result<Holder, Error> {
+    match (*principal.actor(), principal.source()) {
+        (Actor::System, _) | (_, Source::Scheduler) => Ok(Holder::Everything),
+        (Actor::Token { .. }, _) => Ok(Holder::Nothing),
+        (Actor::User { user }, _) => user_holder(exec, roles, user).await,
+    }
+}
+
+/// What a user holds: nothing unless the user is `active`; otherwise the assignments whose roles
+/// are registered.
+pub(super) async fn user_holder(
+    exec: &mut Exec<'_>,
+    roles: &Roles,
+    user: UserId,
+) -> Result<Holder, Error> {
+    let Some(record) = store::find_user_in(exec, user).await? else {
+        return Ok(Holder::Nothing);
+    };
+    if record.status != UserStatus::Active {
+        return Ok(Holder::Nothing);
+    }
+    let grants = store::assignments_in(exec, user)
+        .await?
+        .into_iter()
+        .filter_map(|assignment| {
+            let role = roles.get(&assignment.role)?;
+            Some(Grant {
+                scope: assignment.scope,
+                panels: assignment.panels,
+                leaf_actions: role.leaf_actions().to_vec(),
+                capabilities: role.capabilities().to_vec(),
+            })
+        })
+        .collect();
+    Ok(Holder::Grants(grants))
+}
+
+/// Whether the assignments hold a capability: a scoped one on the site, an install-wide one
+/// anywhere (12.7).
+fn holds(
+    grants: &[Grant],
+    capability: Capability,
+    site: Option<&str>,
+    sites: &SiteRegistry,
+) -> bool {
+    if capability.is_scoped() {
+        site.is_some_and(|site| {
+            grants
+                .iter()
+                .any(|grant| grant.covers(site, sites) && grant.holds(capability))
+        })
+    } else {
+        grants.iter().any(|grant| grant.holds(capability))
+    }
+}
+
+/// The view filter of a site (12.9), over the assignments that cover the site and allow `view`.
+fn view_filter(holder: &Holder, site: &str, shared: &Shared) -> ViewFilter {
+    let grants = match holder {
+        Holder::Everything => return ViewFilter::All,
+        Holder::Nothing => return ViewFilter::Nothing,
+        Holder::Grants(grants) => grants,
+    };
+    let viewing: Vec<&Grant> = grants
+        .iter()
+        .filter(|grant| grant.covers(site, &shared.sites) && grant.allows(LeafAction::View))
+        .collect();
+    if viewing.is_empty() {
+        return ViewFilter::Nothing;
+    }
+    if viewing.iter().any(|grant| grant.unrestricted()) {
+        return ViewFilter::All;
+    }
+    let group = shared
+        .sites
+        .group_of(site)
+        .map_or("", |group| group.handle());
+    ViewFilter::Panels(
+        shared
+            .schema
+            .panels(group)
+            .iter()
+            .map(|def| def.handle.as_str())
+            .filter(|panel| viewing.iter().any(|grant| grant.names(panel)))
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
+/// The sites of a group in group order; none for an unknown group.
+fn group_sites(sites: &SiteRegistry, group: &str) -> Vec<String> {
+    sites.group(group).map_or_else(Vec::new, |group| {
+        group
+            .sites()
+            .iter()
+            .map(|site| site.handle().to_owned())
+            .collect()
+    })
+}
+
+/// The sites a scope covers, in group order; none for an unknown site or group.
+fn scope_sites(scope: &Scope, sites: &SiteRegistry) -> Vec<String> {
+    match scope {
+        Scope::Site(site) => sites
+            .site(site)
+            .map(|site| vec![site.handle().to_owned()])
+            .unwrap_or_default(),
+        Scope::SiteGroup(group) => group_sites(sites, group),
+    }
+}
+
+// --- Panel-limited access ----------------------------------------------------------------------
+
+/// Which assignments could allow a leaf action on a site (12.4 step 5).
+enum Need<'g> {
+    /// None covers the site and allows the action.
+    No,
+    /// One of them has no panel limit.
+    Yes,
+    /// Only assignments with a panel limit: one of them must name a panel that includes the leaf.
+    Panels(Vec<&'g Grant>),
+}
+
+fn need<'g>(grants: &'g [Grant], action: LeafAction, site: &str, sites: &SiteRegistry) -> Need<'g> {
+    let candidates: Vec<&Grant> = grants
+        .iter()
+        .filter(|grant| grant.covers(site, sites) && grant.allows(action))
+        .collect();
+    if candidates.is_empty() {
+        Need::No
+    } else if candidates.iter().any(|grant| grant.unrestricted()) {
+        Need::Yes
+    } else {
+        Need::Panels(candidates)
+    }
+}
+
+/// The panels that include the leaves of one call (12.4 step 4), in one site group: its panel
+/// paths are resolved when a panel limit first needs them, and each leaf's panels once.
+struct Panels<'a> {
+    shared: &'a Shared,
+    group: &'a str,
+    paths: Option<StoredPanelPaths>,
+    including: HashMap<LeafId, Vec<String>>,
+}
+
+impl<'a> Panels<'a> {
+    fn new(shared: &'a Shared, group: &'a str) -> Panels<'a> {
+        Panels {
+            shared,
+            group,
+            paths: None,
+            including: HashMap::new(),
+        }
+    }
+
+    /// Step 5 of 12.4 on one site for the leaf at `place`; `None` is a root (the tree root or
+    /// `/_data` as a parent), which no panel includes.
+    async fn allows(
+        &mut self,
+        exec: &mut Exec<'_>,
+        grants: &[Grant],
+        action: LeafAction,
+        site: &str,
+        place: Option<&LeafPlace<'_>>,
+    ) -> Result<bool, Error> {
+        match need(grants, action, site, &self.shared.sites) {
+            Need::No => Ok(false),
+            Need::Yes => Ok(true),
+            Need::Panels(candidates) => {
+                let Some(place) = place else {
+                    return Ok(false);
+                };
+                let including = self.including(exec, place).await?;
+                Ok(candidates
+                    .iter()
+                    .any(|grant| including.iter().any(|panel| grant.names(panel))))
+            }
+        }
+    }
+
+    /// The handles of the panels of the group that include the leaf (any including panel
+    /// counts, D-EDIT-65).
+    async fn including(
+        &mut self,
+        exec: &mut Exec<'_>,
+        place: &LeafPlace<'_>,
+    ) -> Result<&[String], Error> {
+        if !self.including.contains_key(&place.id) {
+            if self.paths.is_none() {
+                self.paths = Some(panel_paths::load(exec, self.group).await?);
+            }
+            let Some(paths) = &self.paths else {
+                return Ok(&[]);
+            };
+            let handles = self
+                .shared
+                .schema
+                .panels_including(self.group, place, paths)
+                .into_iter()
+                .map(|def| def.handle.clone())
+                .collect();
+            self.including.insert(place.id, handles);
+        }
+        Ok(self.including.get(&place.id).map_or(&[][..], Vec::as_slice))
+    }
+}
+
+// --- Errors ------------------------------------------------------------------------------------
+
+fn permission_denied(
+    message: String,
+    permission: &str,
+    site: Option<&str>,
+    reason: Option<&str>,
+) -> Error {
+    Error::new(
+        ErrorKind::PermissionDenied,
+        message,
+        ErrorData::PermissionDenied {
+            permission: Some(permission.to_owned()),
+            site: site.map(str::to_owned),
+            reason: reason.map(str::to_owned),
+        },
+    )
+}
+
+fn denied_leaf(action: LeafAction, site: &str) -> Error {
+    permission_denied(
+        format!("The principal may not {action} the leaf on the site {site}."),
+        action.as_str(),
+        Some(site),
+        None,
+    )
+}
+
+fn denied_subtree(action: LeafAction, site: Option<&str>) -> Error {
+    let on = site.map_or_else(String::new, |site| format!(" on the site {site}"));
+    permission_denied(
+        format!("The principal may not {action} the leaf with its subtree{on}."),
+        action.as_str(),
+        site,
+        None,
+    )
+}
+
+fn denied_capability(capability: Capability, site: Option<&str>) -> Error {
+    let on = site.map_or_else(String::new, |site| format!(" on the site {site}"));
+    permission_denied(
+        format!("The principal does not hold {capability}{on}."),
+        capability.as_str(),
+        site,
+        None,
+    )
+}
+
+fn escalation(permission: &str, site: Option<&str>) -> Error {
+    let on = site.map_or_else(String::new, |site| format!(" on the site {site}"));
+    permission_denied(
+        format!("The assignment gives {permission}{on}, which the principal does not hold."),
+        permission,
+        site,
+        Some("escalation"),
+    )
+}
+
+#[cfg(all(test, feature = "testing"))]
+mod kit_tests {
+    use super::*;
+    use crate::testing::{Fixture, TestApp};
+
+    #[laravel::test]
+    async fn the_system_actor_passes_every_check_but_trash_empty() {
+        let app = TestApp::fixture(Fixture::Ux).await;
+        let access = app.resolve::<Access>();
+        let system = Principal::system_cli();
+        let leaf = |name: &str| LeafId::from_uuid(app.id(name)).expect("never nil");
+        let about = leaf("leaf.about");
+
+        assert_eq!(
+            access
+                .leaf(&system, LeafAction::Translate, about, "demo-nl")
+                .await,
+            Ok(())
+        );
+        // The site must still belong to the leaf's site group (12.4 step 1).
+        assert!(
+            access
+                .leaf(&system, LeafAction::View, leaf("leaf.bHome"), "demo-en")
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            access
+                .leaf_at(&system, LeafAction::Edit, None, "page", "demo-en")
+                .await,
+            Ok(())
+        );
+        assert_eq!(access.update(&system, about, "demo-en", true).await, Ok(()));
+        assert_eq!(
+            access.subtree_move(&system, about, Some(None)).await,
+            Ok(())
+        );
+        assert_eq!(access.subtree_delete(&system, about).await, Ok(()));
+        assert_eq!(
+            access
+                .capability(&system, Capability::UsersManage, None)
+                .await,
+            Ok(())
+        );
+        assert_eq!(
+            access
+                .capability(&system, Capability::RedirectsManage, Some("brand-b-en"))
+                .await,
+            Ok(())
+        );
+        // `trash.empty` is for a user actor only (12.7).
+        assert!(
+            access
+                .capability(&system, Capability::TrashEmpty, None)
+                .await
+                .is_err()
+        );
+        assert_eq!(access.alt_text(&system, "brand-b-en").await, Ok(()));
+        assert_eq!(
+            access
+                .assignable(
+                    &system,
+                    &AssignmentInput {
+                        role: "administrator".to_owned(),
+                        scope: Scope::SiteGroup("demo".to_owned()),
+                        panels: PanelLimit::All,
+                    },
+                )
+                .await,
+            Ok(())
+        );
+        assert!(access.can_reference(&system, "brand-b").await);
+        assert!(!access.can_reference(&system, "no-such-group").await);
+        assert_eq!(
+            access.view_filter(&system, "demo-en").await,
+            ViewFilter::All
+        );
+        let summary = access.summary(&system).await;
+        assert_eq!(
+            summary
+                .sites
+                .iter()
+                .map(|site| site.site.as_str())
+                .collect::<Vec<_>>(),
+            ["demo-en", "demo-nl", "brand-b-en"]
+        );
+        assert_eq!(summary.sites[0].leaf_actions, LeafAction::ALL);
+        assert_eq!(summary.sites[0].panels.len(), 5);
+        assert!(!summary.capabilities.contains(&Capability::TrashEmpty));
+        assert!(summary.capabilities.contains(&Capability::UsersManage));
+
+        let mut tx = app.storage().begin().await.expect("a transaction");
+        let scope = access.read_scope(&system, "demo-en", &mut tx).await;
+        tx.rollback().await.expect("the rollback");
+        assert!(scope.is_ok(), "{scope:?}");
+    }
+}

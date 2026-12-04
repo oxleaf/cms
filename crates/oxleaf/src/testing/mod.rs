@@ -14,6 +14,7 @@
 //!             ox.site_group("main", |group| {
 //!                 group.site("main-en", |site| site.locale("en"));
 //!             });
+//!             ox.role(oxleaf::testing::admin_role());
 //!         })
 //!         .route("GET", "/ping", 200, "pong")
 //!         .build()
@@ -26,7 +27,8 @@
 //! Every app the kit builds has its own database, copied from a template with every migration
 //! run, and its own clock. The database is removed when the last handle of the app is dropped.
 //! A site whose `OXLEAF_SITE_<HANDLE>_URL` the test does not set gets a default origin
-//! (docs/spec/harness.md 4.2).
+//! (docs/spec/harness.md 4.2). Every app wires the guard in its `with_auth` as `oxleaf:install`
+//! writes it, unless the test builds it `without_guard()`.
 //! The kit needs a Tokio runtime with the I/O and time drivers, such as the one of
 //! `#[laravel::test]`.
 //!
@@ -38,22 +40,36 @@ pub mod bench;
 pub mod compile_fail;
 mod database;
 mod ids;
+pub(crate) mod mail;
 mod outcome;
 mod paths;
 mod query;
 mod request;
 pub mod seed;
 mod storage;
+mod users;
 pub mod ux;
 
 pub use self::app::{BootFailure, CommandOutput, TestApp, TestAppBuilder, TestStore};
 pub use self::ids::fixture_id;
+pub use self::mail::CapturedMail;
 pub use self::outcome::outcome;
 pub use self::query::TestDatabase;
 pub use self::request::{TestRequest, TestResponse};
 pub use self::storage::framework_execute;
+pub use self::users::{Acting, SeedUser};
+/// The password of every user the kit provisions as active (docs/spec/harness.md 7.4).
+pub use self::ux::FIXTURE_PASSWORD;
 /// The now of the fixtures: where the clock of every app the kit builds starts.
 pub use crate::clock::FIXTURE_NOW;
+
+/// The default role `admin` of the test schemas (docs/spec/content-model.md 13): every leaf
+/// action and every capability. A registration needs a role that holds `users.manage` to boot
+/// (docs/spec/editorial-access.md 12.1). An addition to the kit of docs/spec/harness.md 4.2.
+#[must_use]
+pub fn admin_role() -> crate::auth::Role {
+    crate::auth::Role::test_admin()
+}
 
 /// The seeds that live in the crate (docs/spec/harness.md 7): `TestApp::fixture(Fixture::Ux)`.
 ///
@@ -95,9 +111,9 @@ impl Fixture {
         }
     }
 
-    /// The symbolic names the seed's content uses, with their UUIDs: the seed run through a
-    /// writer that writes nothing.
-    pub(crate) async fn names(self) -> std::collections::BTreeMap<String, uuid::Uuid> {
+    /// The symbolic names the seed's content uses, with their UUIDs, and its users: the seed run
+    /// through a writer that writes nothing.
+    pub(crate) async fn names(self) -> seed::Known {
         let names = seed::Names::default();
         self.load(&mut seed::SeedWriter::names_only(&names)).await;
         names

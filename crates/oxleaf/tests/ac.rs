@@ -16,19 +16,26 @@ mod ftype;
 mod harn;
 #[path = "ac/host.rs"]
 mod host;
+#[path = "ac/ident.rs"]
+mod ident;
 #[path = "ac/index.rs"]
 mod index;
+#[path = "ac/install.rs"]
+mod install;
 #[path = "ac/msite.rs"]
 mod msite;
 #[path = "ac/panel.rs"]
 mod panel;
+#[path = "ac/rbac.rs"]
+mod rbac;
 #[path = "ac/relidx.rs"]
 mod relidx;
 #[path = "ac/rtext.rs"]
 mod rtext;
 #[path = "ac/schema.rs"]
 mod schema;
-/// The test schemas of docs/spec/content-model.md 13, shared by the modules of every prefix.
+/// The test schemas of the specs (content-model.md 13 and the "Test schemas" sections), shared
+/// by the modules of every prefix.
 #[path = "ac/schemas/mod.rs"]
 mod schemas;
 #[path = "ac/store.rs"]

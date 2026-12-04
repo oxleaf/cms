@@ -2,7 +2,7 @@
 
 Oxleaf is a lightweight, agent-first CMS for [Laravel Rust](https://laravel.com/rust). A site is a
 Laravel Rust app that depends on this crate, describes its content model, sites, panels and roles
-in code, and switches Oxleaf on with one service provider:
+in code, and switches Oxleaf on with one service provider and the registration of Oxleaf's guard:
 
 ```rust
 // src/app.rs
@@ -10,6 +10,7 @@ Application::configure()
     .with_providers(|providers| {
         providers.add(oxleaf::OxleafServiceProvider::new(crate::oxleaf::configure));
     })
+    .with_auth(|auth, _| oxleaf::auth::register_guard(auth))
 ```
 
 Sites render through Inertia (cargo feature `inertia`) or minijinja views (cargo feature

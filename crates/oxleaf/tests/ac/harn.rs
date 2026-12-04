@@ -7,12 +7,23 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Duration;
 
-use oxleaf::clock::Clock as _;
-use oxleaf::testing::{Db, FIXTURE_NOW, TestApp, TestAppBuilder, current_db};
+use chrono::{DateTime, Utc};
+use oxleaf::action::{Principal, Source};
+use oxleaf::clock::Clock;
+use oxleaf::id::UserId;
+use oxleaf::testing::{
+    Db, FIXTURE_NOW, Fixture, TestApp, TestAppBuilder, current_db, fixture_id, framework_execute,
+};
 use serde_json::{Value, json};
+
+use crate::schemas::harness_mini;
 
 /// Set in a process that a test of this file started: it names what that process has to do.
 const CHILD_ROLE: &str = "OXLEAF_KIT_CHILD";
+
+/// The migrations every app's database has run: the six of docs/spec/storage.md 3.10 and the
+/// four of docs/spec/editorial-access.md 11.1 (block `30`).
+const OXLEAF_MIGRATIONS: u64 = 10;
 
 /// The repository root: two directories above this crate.
 fn workspace_root() -> PathBuf {
@@ -48,7 +59,171 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
+fn at(text: &str) -> DateTime<Utc> {
+    text.parse().expect("an RFC 3339 time")
+}
+
 // --- ACs ---------------------------------------------------------------------------------------
+
+#[laravel::test]
+async fn ac_harn_16_an_app_runs_on_the_database_of_the_process_at_a_supported_version() {
+    let app = harness_mini::builder().build().await;
+
+    let named = match std::env::var("OXLEAF_TEST_DB").as_deref() {
+        Ok("postgres") => Db::Postgres,
+        Ok("sqlite") | Err(_) => Db::Sqlite,
+        Ok(other) => panic!("OXLEAF_TEST_DB is {other:?}"),
+    };
+    assert_eq!(app.db(), named);
+    match app.db() {
+        Db::Sqlite => {
+            let rows = app
+                .database()
+                .query("SELECT sqlite_version() AS version", &[])
+                .await;
+            let version = rows[0]["version"].as_str().expect("a version");
+            let mut parts = version
+                .split('.')
+                .map(|part| part.parse::<u32>().expect("a number"));
+            let (major, minor) = (parts.next().expect("major"), parts.next().expect("minor"));
+            assert!((major, minor) >= (3, 35), "SQLite {version}");
+
+            // An FTS5 table in a scratch transaction, rolled back.
+            let mut tx = app.storage().begin().await.expect("a transaction");
+            framework_execute(
+                &mut tx,
+                "CREATE VIRTUAL TABLE harn_scratch USING fts5(body)",
+                &[],
+            )
+            .await;
+            let inserted = framework_execute(
+                &mut tx,
+                "INSERT INTO harn_scratch (body) VALUES ($1)",
+                &[json!("scratch")],
+            )
+            .await;
+            assert_eq!(inserted, 1);
+            tx.rollback()
+                .await
+                .expect("the scratch transaction rolls back");
+            let left = app
+                .database()
+                .query(
+                    "SELECT name FROM sqlite_master WHERE name = $1",
+                    &[json!("harn_scratch")],
+                )
+                .await;
+            assert!(left.is_empty(), "{left:?}");
+        }
+        Db::Postgres => {
+            let rows = app
+                .database()
+                .query(
+                    "SELECT current_setting('server_version_num')::integer AS version",
+                    &[],
+                )
+                .await;
+            let version = rows[0]["version"].as_i64().expect("a number");
+            assert!(version >= 140_000, "server_version_num {version}");
+        }
+    }
+}
+
+#[laravel::test]
+async fn ac_harn_18_a_postgres_database_is_dropped_with_the_last_handle() {
+    oxleaf::testing::skip_unless_db!(Db::Postgres);
+    use laravel::db::sqlx::{self, Connection as _};
+
+    let app = harness_mini::builder().build().await;
+    let name = database_name(&app).await;
+    assert!(name.starts_with("oxleaf_t_"), "{name}");
+
+    drop(app);
+
+    let maintenance = std::env::var("OXLEAF_TEST_PG_URL").expect("the cluster's URL");
+    let mut connection = sqlx::postgres::PgConnection::connect(&maintenance)
+        .await
+        .expect("the maintenance database answers");
+    let found: Option<i32> = sqlx::query_scalar("SELECT 1 FROM pg_database WHERE datname = $1")
+        .bind(&name)
+        .fetch_optional(&mut connection)
+        .await
+        .expect("the databases are listed");
+    let _ = connection.close().await;
+    assert_eq!(found, None, "{name} is still there");
+}
+
+#[laravel::test]
+async fn ac_harn_19_the_sqlite_file_and_the_asset_directory_go_with_the_last_handle() {
+    oxleaf::testing::skip_unless_db!(Db::Sqlite);
+    let app = harness_mini::builder().build().await;
+    let file = PathBuf::from(database_name(&app).await);
+    let assets = app.asset_root().to_path_buf();
+    let harness = workspace_root().join("target/harness");
+    assert!(file.starts_with(&harness), "{}", file.display());
+    assert!(assets.starts_with(&harness), "{}", assets.display());
+    assert!(file.is_file(), "{}", file.display());
+    assert!(assets.is_dir(), "{}", assets.display());
+
+    drop(app);
+
+    assert!(!file.exists(), "{} is still there", file.display());
+    assert!(!assets.exists(), "{} is still there", assets.display());
+}
+
+#[laravel::test]
+async fn ac_harn_26_a_request_handler_reads_the_app_clock_the_test_moves() {
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .route("GET", "/clock", 200, "")
+        .build()
+        .await;
+    let now = async || {
+        let response = app.request("GET", "/clock").send().await;
+        assert_eq!(response.status, 200, "{}", response.text());
+        response.header("oxleaf-test-now").map(str::to_owned)
+    };
+
+    assert_eq!(now().await.as_deref(), Some("2026-12-01T12:00:00Z"));
+    app.clock().advance(Duration::from_secs(90));
+    assert_eq!(now().await.as_deref(), Some("2026-12-01T12:01:30Z"));
+}
+
+#[laravel::test]
+async fn ac_harn_27_the_test_clock_starts_at_oxleaf_test_now_in_whole_milliseconds() {
+    let app = harness_mini::builder()
+        .env("OXLEAF_TEST_NOW", "2027-01-05T08:30:00.123456Z")
+        .build()
+        .await;
+
+    let now = app.clock().now();
+
+    assert_eq!(now, at("2027-01-05T08:30:00.123Z"));
+    assert_eq!(
+        now.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
+        "2027-01-05T08:30:00.123Z"
+    );
+    // The container's clock is the same one.
+    assert_eq!(
+        app.resolve::<dyn Clock>().now(),
+        at("2027-01-05T08:30:00.123Z")
+    );
+}
+
+#[laravel::test]
+async fn ac_harn_30_outside_test_mode_the_container_holds_the_system_clock() {
+    let app = harness_mini::builder()
+        .env("OXLEAF_TEST_MODE", "0")
+        .build()
+        .await;
+    let clock = app.resolve::<dyn Clock>();
+
+    let first = clock.now();
+    std::thread::sleep(Duration::from_millis(20));
+    let second = clock.now();
+
+    assert!(second > first, "{second} is not later than {first}");
+}
 
 #[laravel::test]
 async fn ac_harn_21_an_unknown_test_database_panics() {
@@ -75,6 +250,62 @@ async fn ac_harn_21_an_unknown_test_database_panics() {
         "{stderr}"
     );
     assert!(!stderr.contains("child: build returned"), "{stderr}");
+}
+
+#[laravel::test]
+async fn ac_harn_28_an_unparsable_test_now_is_a_boot_failure() {
+    let failure = harness_mini::builder()
+        .env("OXLEAF_TEST_NOW", "yesterday")
+        .try_build()
+        .await
+        .err()
+        .expect("the app does not boot");
+
+    assert!(
+        failure
+            .message
+            .contains("OXLEAF_TEST_NOW is not an RFC 3339 UTC time"),
+        "{}",
+        failure.message
+    );
+}
+
+#[laravel::test]
+async fn ac_harn_36_a_site_origin_that_is_not_http_is_a_site_error() {
+    let failure = harness_mini::builder()
+        .env("OXLEAF_SITE_LAB_EN_URL", "ftp://lab.test")
+        .try_build()
+        .await
+        .err()
+        .expect("the app does not boot");
+
+    assert!(
+        failure
+            .site_errors
+            .iter()
+            .any(|error| error.site.as_deref() == Some("lab-en")),
+        "{:#?}",
+        failure.site_errors
+    );
+}
+
+#[laravel::test]
+async fn ac_harn_37_an_app_built_without_the_guard_is_a_boot_failure() {
+    // The kit wires the guard by default: the same registration boots.
+    let _guarded = harness_mini::builder().build().await;
+
+    let failure = harness_mini::builder()
+        .without_guard()
+        .try_build()
+        .await
+        .err()
+        .expect("the app does not boot");
+
+    assert!(
+        failure.message.contains("oxleaf::auth::register_guard"),
+        "{}",
+        failure.message
+    );
 }
 
 #[test]
@@ -111,13 +342,376 @@ fn ac_harn_64_outcome_reads_what_the_harness_prints() {
 
 // --- The kit itself ----------------------------------------------------------------------------
 
+#[laravel::test]
+async fn a_seed_user_is_provisioned_and_a_test_acts_as_it_by_any_of_its_names() {
+    let app = harness_mini::builder().build().await;
+    let uma = UserId::from_uuid(fixture_id("user.uma")).expect("never nil");
+
+    assert_eq!(app.id("user.uma"), uma.as_uuid());
+    let rows = app
+        .database()
+        .query(
+            "SELECT id, name, email, email_key, admin_language, theme, status, version, \
+             created_at, updated_at, last_sign_in_at, updated_by_kind, updated_by_user_id, \
+             password_hash FROM oxleaf_users",
+            &[],
+        )
+        .await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let row = &rows[0];
+    assert_eq!(row["id"], json!(uma.to_string()));
+    assert_eq!(row["name"], json!("Uma Lab"));
+    assert_eq!(row["email"], json!("uma@lab.test"));
+    assert_eq!(row["email_key"], json!("uma@lab.test"));
+    assert_eq!(row["admin_language"], json!("en"));
+    assert_eq!(row["theme"], json!("system"));
+    assert_eq!(row["status"], json!("active"));
+    assert_eq!(row["version"], json!(1));
+    assert_eq!(row["created_at"], json!("2026-12-01T12:00:00.000Z"));
+    assert_eq!(row["updated_at"], json!("2026-12-01T12:00:00.000Z"));
+    assert_eq!(row["last_sign_in_at"], Value::Null);
+    assert_eq!(row["updated_by_kind"], json!("system"));
+    assert_eq!(row["updated_by_user_id"], Value::Null);
+    let hash = row["password_hash"].as_str().expect("a hash");
+    assert!(
+        hash.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"),
+        "{hash}"
+    );
+    assert!(!hash.contains(oxleaf::testing::FIXTURE_PASSWORD));
+
+    let assignments = app
+        .database()
+        .query(
+            "SELECT user_id, role, site_group, site, CAST(panels AS TEXT) AS panels, created_at \
+             FROM oxleaf_role_assignments",
+            &[],
+        )
+        .await;
+    assert_eq!(
+        assignments
+            .into_iter()
+            .map(Value::Object)
+            .collect::<Vec<_>>(),
+        [json!({
+            "user_id": uma.to_string(), "role": "all", "site_group": "lab", "site": null,
+            "panels": null, "created_at": "2026-12-01T12:00:00.000Z"
+        })]
+    );
+
+    for name in ["uma", "Uma Lab", "uma-lab", "UMA@lab.test"] {
+        assert_eq!(
+            app.as_user(name).principal(),
+            &Principal::admin(uma),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        app.as_user("uma").source(Source::Cli).principal(),
+        &Principal::cli_user(uma)
+    );
+    assert_eq!(
+        app.as_principal(Principal::cli_user(uma))
+            .principal()
+            .source(),
+        Source::Cli
+    );
+}
+
+#[laravel::test]
+#[should_panic(expected = "unknown user: nobody")]
+async fn acting_as_a_user_the_app_does_not_know_panics() {
+    let app = harness_mini::builder().build().await;
+
+    let _ = app.as_user("nobody");
+}
+
+#[laravel::test]
+async fn the_ux_fixture_holds_the_users_the_invitation_and_the_last_used_sites() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let users = app
+        .database()
+        .query(
+            "SELECT id, name, email, admin_language, status, created_at, last_sign_in_at, \
+             version, password_hash IS NULL AS no_password FROM oxleaf_users ORDER BY email_key",
+            &[],
+        )
+        .await;
+    let found: Vec<Value> = users
+        .iter()
+        .map(|row| {
+            json!([
+                row["name"],
+                row["email"],
+                row["admin_language"],
+                row["status"],
+                row["created_at"],
+                row["last_sign_in_at"],
+                row["version"],
+                // A boolean on Postgres, 0 or 1 on SQLite.
+                row["no_password"] == json!(true) || row["no_password"] == json!(1),
+            ])
+        })
+        .collect();
+    let created = "2026-11-10T08:00:00.000Z";
+    let signed_in = "2026-11-30T09:00:00.000Z";
+    assert_eq!(
+        found,
+        [
+            json!([
+                "Ada Admin",
+                "ada@oxleaf.test",
+                "en",
+                "active",
+                created,
+                signed_in,
+                1,
+                false
+            ]),
+            json!([
+                "Bob Brand",
+                "bob@oxleaf.test",
+                "en",
+                "active",
+                created,
+                signed_in,
+                1,
+                false
+            ]),
+            json!([
+                "Dirk Deactivated",
+                "dirk@oxleaf.test",
+                "en",
+                "deactivated",
+                created,
+                "2026-11-01T09:00:00.000Z",
+                1,
+                false
+            ]),
+            json!([
+                "Eddie Editor",
+                "eddie@oxleaf.test",
+                "en",
+                "active",
+                created,
+                signed_in,
+                1,
+                false
+            ]),
+            json!([
+                "Ivy Invited",
+                "ivy@oxleaf.test",
+                "en",
+                "invited",
+                "2026-11-30T16:00:00.000Z",
+                null,
+                1,
+                true
+            ]),
+            json!([
+                "Nora News",
+                "nora@oxleaf.test",
+                "en",
+                "active",
+                created,
+                signed_in,
+                1,
+                false
+            ]),
+            json!([
+                "Paula Publisher",
+                "paula@oxleaf.test",
+                "en",
+                "active",
+                created,
+                signed_in,
+                1,
+                false
+            ]),
+            json!([
+                "Tess Translator",
+                "tess@oxleaf.test",
+                "nl",
+                "active",
+                created,
+                signed_in,
+                1,
+                false
+            ]),
+        ]
+    );
+    for row in &users {
+        let email = row["email"].as_str().expect("an email");
+        let fixture_name = email.split('@').next().expect("a local part");
+        assert_eq!(
+            row["id"],
+            json!(fixture_id(&format!("user.{fixture_name}")).to_string())
+        );
+        assert_eq!(
+            app.as_user(fixture_name).principal(),
+            &Principal::admin(
+                UserId::from_uuid(app.id(&format!("user.{fixture_name}"))).expect("never nil")
+            )
+        );
+    }
+
+    let assignments = app
+        .database()
+        .query(
+            "SELECT u.email AS email, a.role AS role, a.site_group AS site_group, a.site AS site, \
+             CAST(a.panels AS TEXT) AS panels FROM oxleaf_role_assignments a \
+             JOIN oxleaf_users u ON u.id = a.user_id ORDER BY u.email_key, a.role, a.site_group",
+            &[],
+        )
+        .await;
+    let found: Vec<Value> = assignments
+        .iter()
+        .map(|row| {
+            json!([
+                row["email"],
+                row["role"],
+                row["site_group"],
+                row["site"],
+                row["panels"]
+            ])
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            json!(["ada@oxleaf.test", "administrator", "brand-b", null, null]),
+            json!(["ada@oxleaf.test", "administrator", "demo", null, null]),
+            json!(["bob@oxleaf.test", "publisher", "brand-b", null, null]),
+            json!(["dirk@oxleaf.test", "editor", "demo", null, null]),
+            json!(["eddie@oxleaf.test", "editor", "demo", null, null]),
+            json!(["ivy@oxleaf.test", "editor", "demo", null, null]),
+            json!(["nora@oxleaf.test", "editor", "demo", null, "[\"news\"]"]),
+            json!(["paula@oxleaf.test", "publisher", "demo", null, null]),
+            json!(["tess@oxleaf.test", "translator", "demo", "demo-nl", null]),
+            json!(["tess@oxleaf.test", "viewer", "demo", "demo-en", null]),
+        ]
+    );
+
+    let invitations = app
+        .database()
+        .query(
+            "SELECT user_id, token_hash, created_at, expires_at FROM oxleaf_invitations",
+            &[],
+        )
+        .await;
+    assert_eq!(
+        invitations
+            .into_iter()
+            .map(Value::Object)
+            .collect::<Vec<_>>(),
+        [json!({
+            "user_id": fixture_id("user.ivy").to_string(),
+            "token_hash": sha256_hex(oxleaf::testing::ux::FIXTURE_IVY_INVITATION_TOKEN),
+            "created_at": "2026-11-30T16:00:00.000Z",
+            "expires_at": "2026-12-07T16:00:00.000Z",
+        })]
+    );
+
+    let last_sites = app
+        .database()
+        .query(
+            "SELECT user_id, last_site, CASE WHEN sidebar_collapsed THEN 1 ELSE 0 END AS collapsed, \
+             CAST(recent_leaves AS TEXT) AS recent FROM oxleaf_ui_state ORDER BY last_site, user_id",
+            &[],
+        )
+        .await;
+    let mut found: Vec<Value> = last_sites
+        .into_iter()
+        .map(|row| {
+            json!([
+                row["user_id"],
+                row["last_site"],
+                row["collapsed"],
+                row["recent"]
+            ])
+        })
+        .collect();
+    found.sort_by_key(Value::to_string);
+    let mut expected = vec![
+        json!([fixture_id("user.ada").to_string(), "demo-en", 0, "[]"]),
+        json!([fixture_id("user.nora").to_string(), "demo-en", 0, "[]"]),
+        json!([fixture_id("user.tess").to_string(), "demo-nl", 0, "[]"]),
+    ];
+    expected.sort_by_key(Value::to_string);
+    assert_eq!(found, expected);
+
+    // The seed ends with the clock at the fixtures' now, and no session exists.
+    assert_eq!(app.clock().now(), at(FIXTURE_NOW));
+    assert_eq!(app.database().count("oxleaf_sessions").await, 0);
+    assert_eq!(app.database().count("oxleaf_password_resets").await, 0);
+    assert_eq!(app.database().count("oxleaf_throttles").await, 0);
+}
+
+/// The lowercase hex SHA-256 of a text: how a secret is stored (editorial-access.md 11.1).
+fn sha256_hex(text: &str) -> String {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+#[laravel::test]
+async fn an_app_built_over_a_store_shares_its_asset_directory_until_the_last_holder_drops() {
+    let first = harness_mini::builder().build().await;
+    let assets = first.asset_root().to_path_buf();
+    let hex = database_name(&first).await;
+    // The directory carries the hex of the database's name.
+    let id = match first.db() {
+        Db::Sqlite => Path::new(&hex)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .and_then(|stem| stem.strip_prefix("t_"))
+            .expect("t_<hex>.sqlite")
+            .to_owned(),
+        Db::Postgres => hex
+            .strip_prefix("oxleaf_t_")
+            .expect("oxleaf_t_<hex>")
+            .to_owned(),
+    };
+    assert_eq!(
+        assets,
+        workspace_root().join(format!("target/harness/assets/t_{id}"))
+    );
+
+    let store = first.store();
+    let second = TestApp::builder()
+        .configure(harness_mini::configure)
+        .reuse(&store)
+        .build()
+        .await;
+    assert_eq!(second.asset_root(), assets.as_path());
+    // The users stay known in the app built over the store.
+    assert_eq!(
+        second.as_user("uma").principal(),
+        first.as_user("uma").principal()
+    );
+
+    drop(first);
+    drop(second);
+    assert!(
+        assets.is_dir(),
+        "the store still holds {}",
+        assets.display()
+    );
+    drop(store);
+    assert!(!assets.exists(), "{} is still there", assets.display());
+}
+
 /// The registration of the kit's own tests: one site group with one site, which the kit gives
-/// its default origin. An app without a site group does not boot (`site.no_groups`,
-/// docs/spec/multisite.md 2.4).
+/// its default origin, and the default role `admin`. An app without a site group does not boot
+/// (`site.no_groups`, docs/spec/multisite.md 2.4), nor one in which no role holds `users.manage`
+/// (docs/spec/editorial-access.md 12.1).
 fn one_site_group(ox: &mut oxleaf::Oxleaf) {
     ox.site_group("kit", |group| {
         group.site("kit-en", |site| site.locale("en"));
     });
+    crate::schemas::admin_role(ox);
 }
 
 /// An app of the kit's own tests: [`one_site_group`].
@@ -198,8 +792,9 @@ async fn an_app_runs_on_the_database_of_the_process_with_the_defaults_of_the_kit
     }
 
     // Every migration ran on the template the database was copied from: the six storage
-    // migrations of docs/spec/storage.md 3.10.
-    assert_eq!(app.database().count("migrations").await, 6);
+    // migrations of docs/spec/storage.md 3.10 and the four user migrations of
+    // docs/spec/editorial-access.md 11.1.
+    assert_eq!(app.database().count("migrations").await, OXLEAF_MIGRATIONS);
 }
 
 #[laravel::test]
@@ -385,6 +980,10 @@ async fn a_console_command_runs_in_the_test_process() {
             "2026_12_02_100004_oxleaf_indexes",
             "2026_12_02_100005_oxleaf_relations",
             "2026_12_02_100006_oxleaf_search",
+            "2026_12_02_300001_oxleaf_users",
+            "2026_12_02_300002_oxleaf_sessions",
+            "2026_12_02_300003_oxleaf_invitations",
+            "2026_12_02_300004_oxleaf_ui_state",
         ],
         "{status:?}"
     );
@@ -551,7 +1150,7 @@ async fn the_database_is_gone_after_the_last_handle_drops() {
     let database = app.database();
     drop(app);
     assert!(database_exists(&witness, db, &name).await);
-    assert_eq!(database.count("migrations").await, 6);
+    assert_eq!(database.count("migrations").await, OXLEAF_MIGRATIONS);
     drop(database);
     assert!(database_exists(&witness, db, &name).await);
     assert_eq!(clone.request("GET", "/missing").send().await.status, 404);
@@ -562,7 +1161,10 @@ async fn the_database_is_gone_after_the_last_handle_drops() {
         "{name} is still there"
     );
     // The other app is untouched.
-    assert_eq!(witness.database().count("migrations").await, 6);
+    assert_eq!(
+        witness.database().count("migrations").await,
+        OXLEAF_MIGRATIONS
+    );
 }
 
 #[laravel::test]

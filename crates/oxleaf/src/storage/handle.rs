@@ -15,6 +15,7 @@ use super::{
     StorageError, StorageRead, StorageStats, StoredLeaf, TargetRow, Tx, UsageList, UsageQuery,
     Variant,
 };
+use crate::auth::Roles;
 use crate::clock::Clock;
 use crate::id::LeafId;
 use crate::query::{Found, QuerySpec};
@@ -48,6 +49,7 @@ impl Handle {
         schema: Arc<SchemaDescription>,
         sites: Arc<SiteRegistry>,
         clock: Arc<dyn Clock>,
+        roles: Arc<Roles>,
     ) -> Result<Handle, StorageError> {
         let connection = connection.outside_transaction();
         let engine = match backend {
@@ -66,7 +68,7 @@ impl Handle {
             }
         };
         Ok(Handle {
-            shared: Arc::new(Shared::new(backend, schema, sites, clock)),
+            shared: Arc::new(Shared::new(backend, schema, sites, clock, roles)),
             connection,
             engine,
             supported: OnceCell::new(),

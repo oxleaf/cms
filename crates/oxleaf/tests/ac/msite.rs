@@ -675,6 +675,7 @@ async fn the_kit_gives_every_site_a_default_origin_by_group() {
             ox.site_group("third", |group| {
                 group.site("third-en", |site| site.locale("en"));
             });
+            crate::schemas::admin_role(ox);
         })
         .build()
         .await;
@@ -705,6 +706,7 @@ async fn a_site_variable_the_test_sets_is_used_and_an_empty_one_is_unset() {
                 .site("first-en", |site| site.locale("en"))
                 .site("first-nl", |site| site.locale("nl").prefix("/nl"));
         });
+        crate::schemas::admin_role(ox);
     };
 
     let app = TestApp::builder()

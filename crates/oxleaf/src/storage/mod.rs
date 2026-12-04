@@ -25,9 +25,11 @@ mod index_state;
 mod limits;
 mod maintenance;
 mod moves;
+mod places;
 mod plan;
 #[cfg(feature = "postgres")]
 mod postgres;
+mod reader;
 mod reads;
 mod rebuild;
 mod revisions;
@@ -47,7 +49,13 @@ pub use self::backend::Backend;
 pub use self::contract::{Storage, StorageRead};
 pub use self::document::{DocKind, Document, ENVELOPE_FORMAT, Fields, Variant};
 pub use self::error::StorageError;
+/// The parameters and rows of the other modules' statements inside a `Tx` (`Tx::framework`) or
+/// on committed state (`Reader`), and what a `Tx` shares with its storage handle.
+pub(crate) use self::exec::{Bind, Exec, Row, Shared};
+/// Where stored leaves sit, for permission evaluation (docs/spec/editorial-access.md 12.4, 12.6).
+pub(crate) use self::places::{StoredPlace, leaves_at, place, subtree};
 pub use self::plan::{INDEX_PLAN_VERSION, IndexPlan, IndexedField};
+pub(crate) use self::reader::Reader;
 pub use self::rebuild::{RebuildOptions, RebuildReport, RebuiltType, rebuild};
 pub use self::shapes::{
     DocStats, DraftWrite, IndexKind, IndexStatus, IndexValue, LeafSummary, LocalizationState,
@@ -82,15 +90,42 @@ pub fn open(
     sites: std::sync::Arc<crate::site::SiteRegistry>,
     clock: std::sync::Arc<dyn crate::clock::Clock>,
 ) -> Result<std::sync::Arc<dyn Storage>, StorageError> {
+    open_with_roles(connection, schema, sites, clock, std::sync::Arc::default())
+}
+
+/// [`open`] with the roles the app registered, which the transactions carry for the auth
+/// module's writes (`oxleaf::auth::provision`). `OxleafServiceProvider` builds the app's storage
+/// with it.
+///
+/// # Errors
+///
+/// As [`open`].
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub(crate) fn open_with_roles(
+    connection: laravel::db::AnyConnection,
+    schema: std::sync::Arc<crate::schema::SchemaDescription>,
+    sites: std::sync::Arc<crate::site::SiteRegistry>,
+    clock: std::sync::Arc<dyn crate::clock::Clock>,
+    roles: std::sync::Arc<crate::auth::Roles>,
+) -> Result<std::sync::Arc<dyn Storage>, StorageError> {
+    let backend = backend_of(&connection)?;
+    let handle = handle::Handle::open(backend, connection, schema, sites, clock, roles)?;
+    Ok(std::sync::Arc::new(handle))
+}
+
+/// The backend of a connection's driver.
+///
+/// # Errors
+///
+/// `StorageError::UnsupportedDatabase` for a driver other than Postgres and SQLite.
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+fn backend_of(connection: &laravel::db::AnyConnection) -> Result<Backend, StorageError> {
     use laravel::db::Driver;
 
-    let driver = match connection.driver() {
+    Backend::from_driver(match connection.driver() {
         Driver::Postgres => "postgres",
         Driver::Sqlite => "sqlite",
         Driver::MySql => "mysql",
         Driver::MariaDb => "mariadb",
-    };
-    let backend = Backend::from_driver(driver)?;
-    let handle = handle::Handle::open(backend, connection, schema, sites, clock)?;
-    Ok(std::sync::Arc::new(handle))
+    })
 }

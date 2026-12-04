@@ -4,7 +4,8 @@
 //! Sites: the group `lab` with `lab-en` (`en`, no prefix), `lab-nl` (`nl`, `/nl`) and `lab-de`
 //! (`de`, `/de`); the group `solo` with `solo-en` (`en`). The kit gives the sites its default
 //! origins. Content types: `folder` (`Folder`), `item` (`Item`) and `datum` (`Datum`). No field
-//! has a default other than `flag`. No role is needed: the ACs call storage directly.
+//! has a default other than `flag`. No role is needed, the ACs call storage directly, so `Lab`
+//! has the default role `admin` (content-model.md 13) that every app needs to boot.
 //!
 //! The content `Lab/base` is written by [`write_base`] through the primitives of storage.md
 //! sections 6 and 7; [`base_app`] gives an app that holds it.
@@ -143,7 +144,8 @@ pub struct ItemV2 {
     pub blocks: Blocks<LabBlock>,
 }
 
-/// The sites of `Lab`; `with_fr` adds `lab-fr` after `lab-de` (`LabSites4`).
+/// The sites of `Lab`, and the default role `admin`; `with_fr` adds `lab-fr` after `lab-de`
+/// (`LabSites4`).
 fn sites(ox: &mut Oxleaf, with_fr: bool) {
     ox.site_group("lab", |group| {
         group.site("lab-en", |site| site.locale("en"));
@@ -156,6 +158,7 @@ fn sites(ox: &mut Oxleaf, with_fr: bool) {
     ox.site_group("solo", |group| {
         group.site("solo-en", |site| site.locale("en"));
     });
+    super::admin_role(ox);
 }
 
 /// The schema `Lab`.

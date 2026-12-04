@@ -122,6 +122,16 @@ impl Tx {
         let state = self.state.get_mut();
         Exec::transaction(&mut state.handle, &state.shared)
     }
+
+    /// Runs another module's statements inside the transaction: the users, sessions and other
+    /// tables of the auth module (docs/spec/editorial-access.md 11.1). They are not storage's
+    /// own, so `Storage::statements_executed` does not count them (13.2). `Exec::backend` and
+    /// `Exec::shared` give the forms that differ per database, the clock, the sites and the
+    /// roles.
+    pub(crate) fn framework(&mut self) -> Exec<'_> {
+        let state = self.state.get_mut();
+        Exec::uncounted_transaction(&mut state.handle, &state.shared)
+    }
 }
 
 // --- The tree and localizations (section 6) ------------------------------------------------------

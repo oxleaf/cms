@@ -1,0 +1,149 @@
+//! Role assignments (docs/spec/editorial-access.md 12.2): a role on a scope, limited to panels or
+//! not.
+
+use serde::de::{self, Deserializer, SeqAccess, Visitor};
+use serde::ser::Serializer;
+use serde::{Deserialize, Serialize};
+
+use crate::id::AssignmentId;
+
+/// Where an assignment applies: a whole site group, or one site.
+///
+/// JSON: `{ "site_group": "demo" }` or `{ "site": "demo-nl" }`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scope {
+    SiteGroup(String),
+    Site(String),
+}
+
+/// Which panels an assignment's leaf actions are limited to: every panel, or the named panels of
+/// the scope's site group. It restricts the leaf actions of the assignment and nothing else.
+///
+/// JSON: `"all"` or `["news", "pages"]`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum PanelLimit {
+    All,
+    Only(Vec<String>),
+}
+
+/// One stored assignment of a user: its identifier, the role handle, the scope and the panel
+/// limit. JSON: `{ "id", "role", "scope", "panels" }`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoleAssignment {
+    pub id: AssignmentId,
+    pub role: String,
+    pub scope: Scope,
+    pub panels: PanelLimit,
+}
+
+/// An assignment as an input names it (editorial-access.md 11.6): a role handle, a scope and a
+/// panel limit. JSON: `{ "role", "scope", "panels" }`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct AssignmentInput {
+    pub role: String,
+    pub scope: Scope,
+    pub panels: PanelLimit,
+}
+
+impl Serialize for PanelLimit {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            PanelLimit::All => serializer.serialize_str("all"),
+            PanelLimit::Only(panels) => panels.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for PanelLimit {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<PanelLimit, D::Error> {
+        struct LimitVisitor;
+
+        impl<'de> Visitor<'de> for LimitVisitor {
+            type Value = PanelLimit;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(r#""all" or an array of panel handles"#)
+            }
+
+            fn visit_str<E: de::Error>(self, text: &str) -> Result<PanelLimit, E> {
+                if text == "all" {
+                    Ok(PanelLimit::All)
+                } else {
+                    Err(E::invalid_value(de::Unexpected::Str(text), &self))
+                }
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<PanelLimit, A::Error> {
+                let mut panels = Vec::new();
+                while let Some(panel) = seq.next_element::<String>()? {
+                    panels.push(panel);
+                }
+                Ok(PanelLimit::Only(panels))
+            }
+        }
+
+        deserializer.deserialize_any(LimitVisitor)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn scopes_and_panel_limits_have_the_json_forms_of_12_2() {
+        let forms = [
+            (
+                AssignmentInput {
+                    role: "editor".to_owned(),
+                    scope: Scope::SiteGroup("demo".to_owned()),
+                    panels: PanelLimit::All,
+                },
+                json!({ "role": "editor", "scope": { "site_group": "demo" }, "panels": "all" }),
+            ),
+            (
+                AssignmentInput {
+                    role: "translator".to_owned(),
+                    scope: Scope::Site("demo-nl".to_owned()),
+                    panels: PanelLimit::Only(vec!["news".to_owned(), "pages".to_owned()]),
+                },
+                json!({ "role": "translator", "scope": { "site": "demo-nl" }, "panels": ["news", "pages"] }),
+            ),
+        ];
+
+        for (input, form) in forms {
+            assert_eq!(serde_json::to_value(&input).expect("serializes"), form);
+            assert_eq!(
+                serde_json::from_value::<AssignmentInput>(form).expect("reads"),
+                input
+            );
+        }
+        assert_eq!(
+            serde_json::from_value::<PanelLimit>(json!([])).expect("reads"),
+            PanelLimit::Only(Vec::new())
+        );
+        assert!(serde_json::from_value::<PanelLimit>(json!("some")).is_err());
+        assert!(serde_json::from_value::<Scope>(json!({ "group": "demo" })).is_err());
+    }
+
+    #[test]
+    fn a_stored_assignment_carries_its_identifier() {
+        let id: AssignmentId = "5e1a0000-0000-4000-8000-000000000002"
+            .parse()
+            .expect("an id");
+        let assignment = RoleAssignment {
+            id,
+            role: "editor".to_owned(),
+            scope: Scope::SiteGroup("demo".to_owned()),
+            panels: PanelLimit::Only(vec!["news".to_owned()]),
+        };
+
+        assert_eq!(
+            serde_json::to_value(&assignment).expect("serializes"),
+            json!({ "id": id.to_string(), "role": "editor", "scope": { "site_group": "demo" }, "panels": ["news"] })
+        );
+    }
+}

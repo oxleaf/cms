@@ -4,23 +4,30 @@
 //! The storage slice loads the leaves part of docs/spec/slices.md 3.2: all 44 leaves in the tree
 //! of completion 1, their localizations, working drafts and live versions, the scheduled
 //! snapshot of `leaf.spring` (`demo-en`), every revision of admin-ux.md 4.5 and the default
-//! revisions of completion 9, and `leaf.oldPromo` in the trash at the storage level. The users,
-//! the audit entries, the token, the assets, the schedule rows, the redirects and the trash items
-//! are later parts; asset references are fixture ids without asset rows.
+//! revisions of completion 9, and `leaf.oldPromo` in the trash at the storage level. The users
+//! slice adds the part "Users, the invitation of `ivy`, the stored last used site": the eight
+//! users of admin-ux.md 4.8 (completion 11), through `oxleaf::auth::provision`. The audit
+//! entries, the token, the assets, the schedule rows, the redirects and the trash items are later
+//! parts; asset references are fixture ids without asset rows.
 //!
 //! The writes follow the history the fixture describes, oldest first, with the app clock at
-//! each recorded time; the clock ends at `FIXTURE_NOW` (harness.md 7.1 rule 5):
+//! each recorded time; the clock ends at `FIXTURE_NOW` (harness.md 7.1 rule 5). The users come
+//! before the leaves they wrote, so every stamp takes its name from `oxleaf_users`; the names are
+//! the ones the leaves part stored before.
 //!
 //! | Time | Who | What |
 //! |---|---|---|
+//! | 2026-11-10 08:00 | | every user but `ivy`, and the stored last used sites of `ada`, `tess` and `nora` |
 //! | 2026-11-10 09:00 | `ada`, CLI | every localization that admin-ux.md 4.5 does not list, in tree order (a leaf on the first of those sites, then the others) |
 //! | 2026-11-10 09:05 | `ada`, CLI | the publish of each of them that has a live version |
 //! | 2026-11-10 09:10 | `ada`, CLI | the save of `leaf.about` (`demo-nl`): its quote |
 //! | 2026-11-12 10:00 | `paula`, Admin | `leaf.oldPromo` to the trash |
 //! | 2026-11-20 to 11-29 | as 4.5 | `leaf.services`, `leaf.helloOxleaf` and `leaf.spring` on `demo-en` |
+//! | 2026-11-30 16:00 | | `ivy`, invited, and her invitation (expires 2026-12-07 16:00) |
 
-use super::leaves;
+use super::{FIXTURE_IVY_INVITATION_TOKEN, leaves};
 use crate::action::Source;
+use crate::testing::SeedUser;
 use crate::testing::seed::{By, SeedWriter};
 
 const ADA: By = By::User("user.ada");
@@ -175,8 +182,134 @@ fn first_day() -> Vec<FirstDay> {
     leaves
 }
 
-/// Loads the leaves part of the UX seed into an app with the UX registration and no content.
+/// One user of admin-ux.md 4.8: symbolic name, the user, status, last sign-in.
+type FixtureUser = (&'static str, SeedUser, &'static str, Option<&'static str>);
+
+/// The users of admin-ux.md 4.8 in its order, with the statuses and last sign-ins of completion
+/// 11. Every assignment is to all panels except `nora`'s, which is limited to News.
+fn users() -> Vec<FixtureUser> {
+    let user = |name, email, admin_language, assignments| SeedUser {
+        name,
+        email,
+        admin_language,
+        assignments,
+    };
+    let signed_in = Some("2026-11-30T09:00:00Z");
+    vec![
+        (
+            "user.ada",
+            user(
+                "Ada Admin",
+                "ada@oxleaf.test",
+                "en",
+                vec![
+                    ("administrator", "demo", None),
+                    ("administrator", "brand-b", None),
+                ],
+            ),
+            "active",
+            signed_in,
+        ),
+        (
+            "user.paula",
+            user(
+                "Paula Publisher",
+                "paula@oxleaf.test",
+                "en",
+                vec![("publisher", "demo", None)],
+            ),
+            "active",
+            signed_in,
+        ),
+        (
+            "user.eddie",
+            user(
+                "Eddie Editor",
+                "eddie@oxleaf.test",
+                "en",
+                vec![("editor", "demo", None)],
+            ),
+            "active",
+            signed_in,
+        ),
+        (
+            "user.tess",
+            user(
+                "Tess Translator",
+                "tess@oxleaf.test",
+                "nl",
+                vec![("translator", "demo-nl", None), ("viewer", "demo-en", None)],
+            ),
+            "active",
+            signed_in,
+        ),
+        (
+            "user.bob",
+            user(
+                "Bob Brand",
+                "bob@oxleaf.test",
+                "en",
+                vec![("publisher", "brand-b", None)],
+            ),
+            "active",
+            signed_in,
+        ),
+        (
+            "user.ivy",
+            user(
+                "Ivy Invited",
+                "ivy@oxleaf.test",
+                "en",
+                vec![("editor", "demo", None)],
+            ),
+            "invited",
+            None,
+        ),
+        (
+            "user.dirk",
+            user(
+                "Dirk Deactivated",
+                "dirk@oxleaf.test",
+                "en",
+                vec![("editor", "demo", None)],
+            ),
+            "deactivated",
+            Some("2026-11-01T09:00:00Z"),
+        ),
+        (
+            "user.nora",
+            user(
+                "Nora News",
+                "nora@oxleaf.test",
+                "en",
+                vec![("editor", "demo", Some(vec!["news"]))],
+            ),
+            "active",
+            signed_in,
+        ),
+    ]
+}
+
+/// The stored last used sites of admin-ux.md 4.8; the other users have none.
+const LAST_SITES: [(&str, &str); 3] = [
+    ("user.ada", "demo-en"),
+    ("user.tess", "demo-nl"),
+    ("user.nora", "demo-en"),
+];
+
+/// Loads the UX seed's parts into an app with the UX registration and no content.
 pub(crate) async fn load(seed: &mut SeedWriter<'_>) {
+    // Completion 11: every user was created at 2026-11-10T08:00:00Z, `ivy` later.
+    let mut users = users();
+    let ivy = users.remove(5);
+    seed.at("2026-11-10T08:00:00Z");
+    for (name, user, status, last_sign_in_at) in users {
+        seed.user(name, user, status, last_sign_in_at).await;
+    }
+    for (user, site) in LAST_SITES {
+        seed.ui_state(user, site).await;
+    }
+
     // 2026-11-10: `ada` through the CLI (completion 9). Sibling order is the order of the
     // `leaf` calls under one parent.
     let leaves = first_day();
@@ -285,12 +418,36 @@ pub(crate) async fn load(seed: &mut SeedWriter<'_>) {
     )
     .await;
 
+    // admin-ux.md 4.8: `ivy`'s invitation, sent 2026-11-30T16:00:00Z, expires 2026-12-07T16:00:00Z.
+    let (name, user, status, last_sign_in_at) = ivy;
+    seed.at("2026-11-30T16:00:00Z");
+    seed.user(name, user, status, last_sign_in_at).await;
+    seed.invitation(name, FIXTURE_IVY_INVITATION_TOKEN, "2026-12-07T16:00:00Z")
+        .await;
+
     seed.at(crate::clock::FIXTURE_NOW);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_users_are_the_eight_of_admin_ux_4_8_with_ivy_sixth() {
+        let users = users();
+
+        assert_eq!(users.len(), 8);
+        assert_eq!(users[5].0, "user.ivy");
+        assert_eq!(users[5].2, "invited");
+        for (name, user, _, _) in &users {
+            assert_eq!(*name, user.symbolic_name());
+            assert_eq!(
+                Some(user.name),
+                crate::testing::ux::people::user_name(name),
+                "{name}"
+            );
+        }
+    }
 
     #[test]
     fn the_first_day_holds_44_leaves() {

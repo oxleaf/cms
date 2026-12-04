@@ -1,0 +1,185 @@
+//! Forgotten passwords (docs/spec/editorial-access.md 11.5): `password_forgot` mails a reset
+//! link, `password_reset_check` tells the public reset screen whether its token is still good,
+//! and `password_reset` sets the new password.
+//!
+//! None of them is an action (docs/spec/architecture.md 5.4): no write-log entry. Like
+//! `sign_in`, they get the app's storage from the app context: call them inside a request
+//! handler, a console command, a job or `Application::scope`.
+
+use chrono::TimeDelta;
+use serde_json::json;
+
+use super::mail::{self, Recipient};
+use super::store::{self, TokenRecord, TokenTable};
+use super::throttle::{self, FORGOT};
+use super::{UserStatus, password, secret, session};
+use crate::action::{Error, ErrorData, ErrorKind};
+use crate::id::UserId;
+use crate::storage::Tx;
+
+/// A reset token works for 60 minutes after `password_forgot` stored it (11.5).
+const RESET_LIFETIME: TimeDelta = TimeDelta::minutes(60);
+
+/// Mails a password reset link (11.5, 11.8).
+///
+/// For an `active` user with that email (trimmed, without case), and while the limit
+/// `forgot:{email}` (3 mails within 60 minutes) allows, it stores a reset token that expires 60
+/// minutes later and hands the reset mail to the mailer, in one transaction. An unknown email, an
+/// `invited` or a `deactivated` user, and a request over the limit get no mail and the same
+/// answer, so the result never tells whether an address has an account.
+///
+/// # Errors
+///
+/// `Unavailable` when the mail cannot be handed to the mailer; nothing is stored then.
+/// `Internal` when the database fails.
+///
+/// # Panics
+///
+/// Panics outside an app (a request, a console command, a job or `Application::scope`).
+pub async fn password_forgot(email: &str) -> Result<(), Error> {
+    let email_key = store::email_key(email);
+    let throttle_key = throttle::forgot_key(&email_key);
+    let storage = session::storage().await?;
+    let mut tx = storage.begin().await?;
+    let now = tx.shared().clock.now();
+
+    let user = store::find_user_by_email_key(&mut tx, &email_key).await?;
+    let Some(user) = user.filter(|user| user.status == UserStatus::Active) else {
+        tx.rollback().await?;
+        return Ok(());
+    };
+    if throttle::exceeded(&mut tx, &throttle_key, FORGOT, now)
+        .await?
+        .is_some()
+    {
+        tx.rollback().await?;
+        return Ok(());
+    }
+
+    let token = secret::Secret::generate()?;
+    store::insert_password_reset(
+        &mut tx,
+        uuid::Uuid::new_v4(),
+        user.id,
+        &token.hash,
+        now,
+        now + RESET_LIFETIME,
+    )
+    .await?;
+    throttle::hit(&mut tx, &throttle_key, FORGOT, now).await?;
+    if let Err(error) =
+        mail::send_password_reset(&mut tx, Recipient::from(&user), &token.token).await
+    {
+        tx.rollback().await?;
+        return Err(error);
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Whether a reset token would be accepted now (11.5): it was stored, is not used, has not
+/// expired, and its user is `active`. It changes nothing.
+///
+/// # Errors
+///
+/// `Internal` when the database fails.
+///
+/// # Panics
+///
+/// As [`password_forgot`].
+pub async fn password_reset_check(token: &str) -> Result<bool, Error> {
+    if !secret::is_well_formed(token) {
+        return Ok(false);
+    }
+    let storage = session::storage().await?;
+    let mut tx = storage.begin().await?;
+    let now = tx.shared().clock.now();
+    let reset = find(&mut tx, token, false).await?;
+    tx.rollback().await?;
+    Ok(reset.is_some_and(|reset| reset.status == UserStatus::Active && now < reset.expires_at))
+}
+
+/// Sets a new password with a reset token (11.5).
+///
+/// The password rules come first (path `password`). On success the user's password hash is
+/// replaced, every reset token and every session of the user is deleted and the user's sign-in
+/// throttle is removed; no session is started.
+///
+/// # Errors
+///
+/// - `ValidationFailed` for a password shorter than 12 or longer than 128 characters; the token
+///   still works.
+/// - `Conflict` with reason `token_invalid` for an unknown or used token, or one whose user is not
+///   `active`; with reason `token_expired` at or past the token's `expires_at`.
+/// - `Internal` when the database fails.
+///
+/// # Panics
+///
+/// As [`password_forgot`].
+pub async fn password_reset(token: &str, password: &str) -> Result<(), Error> {
+    password::check(password, "password")?;
+    if !secret::is_well_formed(token) {
+        return Err(token_invalid());
+    }
+    let storage = session::storage().await?;
+    let mut tx = storage.begin().await?;
+    let now = tx.shared().clock.now();
+    let reset = match find(&mut tx, token, true).await? {
+        Some(reset) if reset.status == UserStatus::Active => reset,
+        _ => {
+            tx.rollback().await?;
+            return Err(token_invalid());
+        }
+    };
+    if now >= reset.expires_at {
+        tx.rollback().await?;
+        return Err(token_expired());
+    }
+
+    let hash = password::hash(password)?;
+    store::set_password_hash(&mut tx, reset.user, &hash).await?;
+    store::delete_tokens_of(&mut tx, TokenTable::PasswordResets, reset.user).await?;
+    session::end_sessions(&mut tx, reset.user).await?;
+    throttle::clear(&mut tx, &throttle::sign_in_key(&reset.email_key)).await?;
+    audit_user_updated(&mut tx, reset.user, "password_reset").await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// The reset whose token is `token`, with its user.
+async fn find(tx: &mut Tx, token: &str, lock: bool) -> Result<Option<TokenRecord>, Error> {
+    store::find_token(tx, TokenTable::PasswordResets, &secret::hash(token), lock).await
+}
+
+/// The audit entry of a password set through a token: code `user_updated`, the user as actor and
+/// target, source `admin`, details `{ "change": <change> }` (11.5, 11.6; architecture.md 5.4).
+///
+/// The audit log is built by a later slice (S-08, D-3 of the S-07 plan): this is the one place
+/// where `password_reset` and `invitation_accept` write the entry, inside their transaction. Until
+/// then it writes nothing.
+pub(super) async fn audit_user_updated(
+    _tx: &mut Tx,
+    _user: UserId,
+    _change: &'static str,
+) -> Result<(), Error> {
+    Ok(())
+}
+
+pub(super) fn token_invalid() -> Error {
+    conflict("token_invalid", "The token is unknown, used or replaced.")
+}
+
+pub(super) fn token_expired() -> Error {
+    conflict("token_expired", "The token has expired.")
+}
+
+fn conflict(reason: &str, message: &str) -> Error {
+    Error::new(
+        ErrorKind::Conflict,
+        message,
+        ErrorData::Conflict {
+            reason: reason.to_owned(),
+            details: json!({}),
+        },
+    )
+}

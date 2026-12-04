@@ -13,6 +13,9 @@
 //!     ox.site_group("demo", |group| {
 //!         group.site("demo-en", |site| site.locale("en"));
 //!     });
+//!     for role in Role::defaults() {
+//!         ox.role(role);
+//!     }
 //! }
 //! ```
 //!
@@ -25,6 +28,7 @@ extern crate self as oxleaf;
 
 pub mod action;
 pub mod audit;
+pub mod auth;
 pub mod clock;
 pub mod editorial;
 pub mod id;
@@ -52,20 +56,24 @@ pub use oxleaf_macros::*;
 pub use schema::Panel;
 pub use seo::Seo;
 
+use crate::auth::Role;
 use crate::schema::{ContentType, SchemaBuilder};
 use crate::site::SiteGroupBuilder;
 
 /// What a site registers: the value `configure` in `src/oxleaf.rs` receives.
 ///
 /// Everything registered on it is fixed at boot; nothing in the admin, the CLI or MCP changes it
-/// at runtime. The registration methods of the other modules (`role`, `transform`, `renderer`, …)
-/// arrive with the slices that build them.
+/// at runtime. The registration methods of the other modules (`transform`, `renderer`, …) arrive
+/// with the slices that build them.
 #[derive(Debug)]
 pub struct Oxleaf {
     /// The registered content types, in registration order, each once.
     pub(crate) content_types: Vec<RegisteredType>,
     /// The site groups in declaration order.
     pub(crate) site_groups: Vec<SiteGroupBuilder>,
+    /// The roles in registration order (docs/spec/editorial-access.md 12.1). They are not part
+    /// of the schema description.
+    pub(crate) roles: Vec<Role>,
     /// The canonical JSON of `load_description`, which replaces the registered types.
     #[cfg(feature = "testing")]
     pub(crate) description: Option<String>,
@@ -83,6 +91,7 @@ impl Oxleaf {
         Self {
             content_types: Vec::new(),
             site_groups: Vec::new(),
+            roles: Vec::new(),
             #[cfg(feature = "testing")]
             description: None,
         }
@@ -115,6 +124,13 @@ impl Oxleaf {
         let mut group = SiteGroupBuilder::new(handle);
         define(&mut group);
         self.site_groups.push(group);
+        self
+    }
+
+    /// Registers a role (docs/spec/editorial-access.md 12.1), once per role. Roles keep their
+    /// registration order; boot check 4 validates them.
+    pub fn role(&mut self, role: Role) -> &mut Self {
+        self.roles.push(role);
         self
     }
 

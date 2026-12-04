@@ -14,6 +14,7 @@
 mod error;
 mod host;
 mod origin;
+pub(crate) mod panel_paths;
 mod registry;
 mod validate;
 

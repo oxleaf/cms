@@ -18,6 +18,7 @@ use chrono::{DateTime, Utc};
 use super::Backend;
 use super::index_state::CurrentScopes;
 use super::plan::{IndexPlan, layout_fingerprint};
+use crate::auth::Roles;
 use crate::clock::Clock;
 use crate::schema::SchemaDescription;
 use crate::site::SiteRegistry;
@@ -32,6 +33,11 @@ pub(crate) struct Shared {
     pub(crate) schema: Arc<SchemaDescription>,
     pub(crate) sites: Arc<SiteRegistry>,
     pub(crate) clock: Arc<dyn Clock>,
+    /// The roles the app registered (docs/spec/editorial-access.md 12.1). Not storage's own: the
+    /// auth module checks role handles against them when it writes users inside a `Tx`
+    /// (`oxleaf::auth::provision`), which needs no app context. Empty for a handle that
+    /// `oxleaf::storage::open` built.
+    pub(crate) roles: Arc<Roles>,
     /// The index plan of the schema description, built once at boot (8.4).
     pub(crate) plan: IndexPlan,
     /// The site layout fingerprint of the registry (8.6).
@@ -49,6 +55,7 @@ impl Shared {
         schema: Arc<SchemaDescription>,
         sites: Arc<SiteRegistry>,
         clock: Arc<dyn Clock>,
+        roles: Arc<Roles>,
     ) -> Shared {
         let plan = IndexPlan::from_schema(&schema);
         let layout = layout_fingerprint(&sites);
@@ -57,6 +64,7 @@ impl Shared {
             schema,
             sites,
             clock,
+            roles,
             plan,
             layout,
             current_scopes: CurrentScopes::default(),
@@ -255,6 +263,19 @@ mod framework {
                 target: Target::Transaction(transaction),
                 shared,
                 counted: true,
+            }
+        }
+
+        /// Statements of another module inside the transaction of a `Tx`, not counted
+        /// (`Tx::framework`).
+        pub(crate) fn uncounted_transaction(
+            transaction: &'a mut AnyTransaction<'static>,
+            shared: &'a Shared,
+        ) -> Exec<'a> {
+            Exec {
+                target: Target::Transaction(transaction),
+                shared,
+                counted: false,
             }
         }
 
@@ -500,6 +521,13 @@ mod none {
             match *transaction {}
         }
 
+        pub(crate) fn uncounted_transaction(
+            transaction: &'a mut Transaction,
+            _shared: &'a Shared,
+        ) -> Exec<'a> {
+            match *transaction {}
+        }
+
         pub(crate) fn shared(&self) -> &'a Shared {
             match self.never {}
         }
@@ -635,6 +663,7 @@ mod tests {
                 ox.site_group("main", |group| {
                     group.site("main-en", |site| site.locale("en"));
                 });
+                ox.role(crate::testing::admin_role());
             })
             .build()
             .await;

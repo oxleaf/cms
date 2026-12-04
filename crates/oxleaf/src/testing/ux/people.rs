@@ -2,9 +2,10 @@
 //! 4.9): the symbolic name and the display name of every user, and of the content agent its
 //! token name and owner.
 //!
-//! Users have no rows before the users slice; until then a stamp takes its names from this
-//! table (docs/spec/harness.md 7.2: "every `Stamp` a seed writes carries the `StampNames` of its
-//! actor").
+//! A stamp takes a user's name from `oxleaf_users` (docs/spec/harness.md 7.2: "every `Stamp` a
+//! seed writes carries the `StampNames` of its actor"). This table names a user without a row (a
+//! test schema that seeds as a user of the UX fixture without provisioning it), and the content
+//! agent until the token store exists.
 
 /// The eight users of admin-ux.md 4.8: (symbolic name, name).
 pub(crate) const USERS: [(&str, &str); 8] = [

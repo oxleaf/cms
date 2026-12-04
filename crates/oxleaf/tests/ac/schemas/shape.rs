@@ -74,7 +74,8 @@ pub fn configure(ox: &mut Oxleaf) {
     configure_sites(ox);
 }
 
-/// The two site groups alone, for an app that loads its content model as a description.
+/// The two site groups alone, with the default role `admin`, for an app that loads its content
+/// model as a description.
 pub fn configure_sites(ox: &mut Oxleaf) {
     ox.site_group("brand-a", |group| {
         group.site("a-main", |site| site.locale("nl"));
@@ -84,6 +85,7 @@ pub fn configure_sites(ox: &mut Oxleaf) {
         group.site("b-main", |site| site.locale("nl"));
         group.site("b-shop", |site| site.locale("nl"));
     });
+    super::admin_role(ox);
 }
 
 /// Distinct addresses for the four sites: without them all four share one host and prefix.

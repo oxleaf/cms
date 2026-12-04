@@ -1,9 +1,12 @@
 //! The action layer (docs/spec/actions.md).
 //!
-//! The storage slice brings only the shared error type of actions.md 4.1: [`Error`],
-//! [`ErrorKind`] (re-exported at the crate root), [`ErrorData`] and [`InputIssue`], and the
-//! [`Source`] of a write (2.1). The action trait, the registries, the dispatcher, principals,
-//! events and the write log arrive with the slices that own them.
+//! The storage slice brings the shared error type of actions.md 4.1: [`Error`], [`ErrorKind`]
+//! (re-exported at the crate root), [`ErrorData`] and [`InputIssue`], and the [`Source`] of a
+//! write (2.1). The users slice brings the [`Principal`] and its [`Actor`] (2.1), which
+//! permission evaluation takes. The action trait, the registries, the dispatcher, events and the
+//! write log arrive with the slices that own them.
+
+mod principal;
 
 use std::fmt;
 
@@ -13,6 +16,8 @@ use serde_json::{Map, Value, json};
 use crate::audit::ActorRef;
 use crate::schema::Problem;
 use crate::storage::Version;
+
+pub use self::principal::{Actor, Principal};
 
 /// The one typed error of every failed action or read (docs/spec/actions.md 4.1).
 #[derive(Clone, Debug, PartialEq)]
@@ -137,9 +142,6 @@ pub struct InputIssue {
 
 /// The channel of a write (docs/spec/actions.md 2.1, architecture.md 5.6). Wire form: `admin`,
 /// `cli`, `mcp`, `scheduler`.
-///
-/// The storage slice brings the type alone, for the seed writer of the test kit
-/// (docs/spec/harness.md 7.2); principals arrive with the action layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
     Admin,

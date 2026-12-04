@@ -63,6 +63,16 @@ unicode-properties = "=0.1.5"
 # fed to `uuid::Builder::from_sha1_bytes`; already in the lockfile, so uuid's `v5` feature (which
 # would add `sha1_smol`) stays off.
 sha1 = "=0.11.0"
+# Admin passwords as Argon2id hashes (docs/spec/editorial-access.md 11.5; "Framework assumptions to
+# verify" #5, fallback: the framework's hasher is bcrypt with a 72-byte cap). Pure Rust. Without
+# the default features: the salt comes from `getrandom` below, so `password-hash` needs no RNG of
+# its own; `alloc` and `password-hash` give the PHC string.
+argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "password-hash"] }
+# The random bytes of the auth secrets and of the password salts (editorial-access.md 11.1, 11.5);
+# the version uuid already locks.
+getrandom = "=0.4.3"
+# Unpadded base64url of the auth secrets (editorial-access.md 11.1); argon2 already depends on it.
+base64ct = { version = "=1.7.3", features = ["alloc"] }
 
 # These profile settings are part of what the benchmark gates measure. A change to
 # `[profile.release]` is made here and in the starter kit's own manifest together.
@@ -71,6 +81,15 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Argon2id with 19 MiB and 2 iterations takes about 200 ms per hash unoptimized, and the test kit
+# hashes `FIXTURE_PASSWORD` for every user it provisions and every sign-in it checks. Only the dev
+# profile changes; the release profile is untouched.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
 
 [profile.release]
 debug = false

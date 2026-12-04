@@ -1,8 +1,7 @@
 //! Building an app in a test (docs/spec/harness.md 4.2) and the handle to it (4.3).
 
-use std::collections::BTreeMap;
 use std::future::Future as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use laravel::Application;
@@ -13,11 +12,16 @@ use laravel::testing::MakesConsoleRequests;
 use serde_json::Value;
 
 use super::database::TestDb;
+use super::mail::{CapturedMail, Mailbox};
 use super::query::TestDatabase;
 use super::request::TestRequest;
-use super::seed::{Names, SeedWriter, Target};
+use super::seed::{Known, Names, SeedWriter, Target};
+use super::users::{self, Acting, SeedUser};
 use super::{Db, Fixture, current_db, paths};
+use crate::action::Principal;
+use crate::auth::UserStatus;
 use crate::clock::TestClock;
+use crate::id::UserId;
 use crate::schema::SchemaDescription;
 use crate::site::{AdminOrigin, SiteRegistry};
 use crate::storage::Storage;
@@ -57,26 +61,54 @@ struct Inner {
     app: Application,
     /// `None` when the test switched test mode off.
     clock: Option<Inject<TestClock>>,
+    /// The mails the app handed to its mailer; `None` when the test switched test mode off.
+    mailbox: Option<Arc<Mailbox>>,
     /// The app's sites; the kit's requests take their hosts from it.
     sites: Arc<SiteRegistry>,
     /// The app's storage, built at boot.
     storage: Arc<dyn Storage>,
-    /// The symbolic names of the app's seed and of what tests seeded through `seed()`.
+    /// The symbolic names of the app's seed and of what tests seeded through `seed()`, and the
+    /// users tests act as.
     names: Names,
     _directory: Directory,
     /// Shared with the [`TestStore`]s of the app and the apps built over them with `reuse`.
     database: Arc<TestDb>,
+    /// Shared like the database.
+    assets: Arc<AssetDirectory>,
 }
 
-/// The database of an app, kept alive for an app built over it with
-/// [`TestAppBuilder::reuse`]: another registration (schema, sites) on the same stored content
-/// (docs/spec/harness.md 4.3 rule 11). The database is removed when the last app and the last
-/// store that hold it are dropped. The kit has no asset disk yet; the store will keep it too.
+/// The database and the asset directory of an app, kept alive for an app built over them with
+/// [`TestAppBuilder::reuse`]: another registration (schema, sites, roles) on the same stored
+/// content (docs/spec/harness.md 4.3 rule 11). Both are removed when the last app and the last
+/// store that hold them are dropped.
 #[derive(Clone)]
 pub struct TestStore {
     database: Arc<TestDb>,
-    /// The symbolic names the earlier app knew, so `id` answers the same in the new one.
-    names: BTreeMap<String, uuid::Uuid>,
+    assets: Arc<AssetDirectory>,
+    /// The symbolic names and users the earlier app knew, so `id` and `as_user` answer the same
+    /// in the new one.
+    names: Known,
+}
+
+/// The asset directory of one app (docs/spec/harness.md 3.4 rule 5):
+/// `target/harness/assets/t_<the hex of its database>/`, handed to the app as
+/// `OXLEAF_ASSETS_LOCAL_ROOT`. It is empty: the seeds have no asset disk content before the asset
+/// slice. Dropping the value removes the directory.
+struct AssetDirectory(PathBuf);
+
+impl AssetDirectory {
+    fn create(id: &str) -> Self {
+        let path = paths::harness_subdirectory("assets").join(format!("t_{id}"));
+        std::fs::create_dir_all(&path)
+            .unwrap_or_else(|error| panic!("cannot create {}: {error}", path.display()));
+        Self(path)
+    }
+}
+
+impl Drop for AssetDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// The base path of one app: an empty directory of its own, so no `.env` file of the repository
@@ -111,6 +143,11 @@ pub struct TestAppBuilder {
     reuse: Option<TestStore>,
     env: Vec<(String, String)>,
     routes: Vec<Route>,
+    /// Whether the app's `with_auth` calls `oxleaf::auth::register_guard`, as `oxleaf:install`
+    /// writes it (docs/spec/harness.md 15.2). `without_guard` leaves it out.
+    guard: bool,
+    /// The users to provision once the app has booted.
+    users: Vec<SeedUser>,
 }
 
 #[derive(Clone)]
@@ -181,6 +218,8 @@ impl TestApp {
             reuse: None,
             env: Vec::new(),
             routes: Vec::new(),
+            guard: true,
+            users: Vec::new(),
         }
     }
 
@@ -206,6 +245,7 @@ impl TestApp {
             .names
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .names
             .get(name)
             .copied()
             .unwrap_or_else(|| panic!("unknown fixture name: {name}"))
@@ -250,6 +290,34 @@ impl TestApp {
         })
     }
 
+    /// The mails the app handed to its mailer, oldest first (docs/spec/harness.md 5.7): in test
+    /// mode the app's default mailer captures every mail, and none is sent.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the test built the app with test mode off: its mail goes to the app's own
+    /// default mailer.
+    #[must_use]
+    pub fn mailbox(&self) -> Vec<CapturedMail> {
+        self.mailbox_of_test_mode().mails()
+    }
+
+    /// Makes the next hand-off of a mail to the app's mailer fail: the operation that sends it
+    /// gets the error, and the mail is not captured. Later hand-offs succeed again.
+    ///
+    /// # Panics
+    ///
+    /// As [`mailbox`](Self::mailbox).
+    pub fn fail_next_mail(&self) {
+        self.mailbox_of_test_mode().fail_next();
+    }
+
+    fn mailbox_of_test_mode(&self) -> &Mailbox {
+        self.inner.mailbox.as_deref().unwrap_or_else(|| {
+            panic!("the app has no mailbox: it was built with OXLEAF_TEST_MODE other than 1")
+        })
+    }
+
     /// A singleton of the app's container: the schema description and the other services
     /// Oxleaf registers at boot. `app.resolve::<SchemaDescription>()`.
     ///
@@ -285,12 +353,13 @@ impl TestApp {
         &self.inner.sites
     }
 
-    /// The app's database and stored content, for an app built over them with
+    /// The app's database, asset directory and stored content, for an app built over them with
     /// [`TestAppBuilder::reuse`]: `TestApp::builder().configure(…).reuse(&app.store())`.
     #[must_use]
     pub fn store(&self) -> TestStore {
         TestStore {
             database: Arc::clone(&self.inner.database),
+            assets: Arc::clone(&self.inner.assets),
             names: self
                 .inner
                 .names
@@ -304,6 +373,49 @@ impl TestApp {
     #[must_use]
     pub fn database(&self) -> TestDatabase {
         TestDatabase::new(self.clone())
+    }
+
+    /// The asset directory the kit made for this app, `target/harness/assets/t_<hex>/`, which the
+    /// app gets as `OXLEAF_ASSETS_LOCAL_ROOT` unless the test sets that variable itself. It is
+    /// removed when the last handle of the app (and of a [`TestStore`] of it) is dropped. An
+    /// addition to the kit of docs/spec/harness.md 4.3.
+    #[must_use]
+    pub fn asset_root(&self) -> &Path {
+        &self.inner.assets.0
+    }
+
+    /// Acts as a user the app knows from its seed or from [`TestAppBuilder::user`], with the
+    /// source `admin`: `app.as_user("ada")`. The user is named by the fixture name (the
+    /// lower-case first word of the name), the lower-case whole name, its kebab-case form, or the
+    /// email in any case. A user who cannot sign in (`ivy`, `dirk`) still yields a principal.
+    ///
+    /// # Panics
+    ///
+    /// Panics with `unknown user: <name>` when the app knows no such user.
+    #[must_use]
+    pub fn as_user(&self, name: &str) -> Acting<'_> {
+        let user = {
+            let known = self
+                .inner
+                .names
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            users::resolve_user(&known.users, name)
+        };
+        Acting::new(self, Principal::admin(user))
+    }
+
+    /// Acts as any principal: `app.as_principal(Principal::cli_user(user))`.
+    #[must_use]
+    pub fn as_principal(&self, principal: Principal) -> Acting<'_> {
+        Acting::new(self, principal)
+    }
+
+    /// Runs `f` inside the app, as a request handler or a console command runs: code that gets
+    /// the app's services from the app context (`oxleaf::clock::now()`, the free functions of
+    /// `oxleaf::auth`) works inside it. An addition to the kit of docs/spec/harness.md 4.3.
+    pub async fn scope<T>(&self, f: impl AsyncFnOnce() -> T) -> T {
+        self.inner.app.scope(f).await
     }
 
     /// A request to the app. It goes through the app's whole HTTP layer, global middleware
@@ -422,6 +534,23 @@ impl TestAppBuilder {
         self.add_route(method, path, Answer::Fixed { status, body }, true)
     }
 
+    /// Leave out the call to `oxleaf::auth::register_guard` that every app of the kit makes in
+    /// its `with_auth`, as `oxleaf:install` writes it. Boot check 5 then stops the app
+    /// (docs/spec/starter-hosting.md 3.2).
+    pub fn without_guard(mut self) -> Self {
+        self.guard = false;
+        self
+    }
+
+    /// A user with role assignments, created through `oxleaf::auth::provision` once the app has
+    /// booted and before it is returned: active, with the password `FIXTURE_PASSWORD`, created
+    /// at the app clock's time, its identifier `fixture_id("user.<fixture name>")`. The builder
+    /// panics when provisioning refuses the user.
+    pub fn user(mut self, user: SeedUser) -> Self {
+        self.users.push(user);
+        self
+    }
+
     fn add_route(mut self, method: &str, path: &str, answer: Answer, admin_origin: bool) -> Self {
         let method = Method::from_bytes(method.as_bytes())
             .unwrap_or_else(|_| panic!("{method:?} is not an HTTP method"));
@@ -459,21 +588,27 @@ impl TestAppBuilder {
     ///
     /// Panics as [`build`](Self::build) does for the two database variables.
     pub async fn try_build(self) -> Result<TestApp, BootFailure> {
-        let (database, directory, names) = match &self.reuse {
+        let (database, assets, directory, names) = match &self.reuse {
             Some(store) => {
                 let database = Arc::clone(&store.database);
                 let directory =
                     Directory::create(&format!("t_{}_{}", database.id(), paths::random_hex()));
-                (database, directory, store.names.clone())
+                (
+                    database,
+                    Arc::clone(&store.assets),
+                    directory,
+                    store.names.clone(),
+                )
             }
             None => {
                 let database = TestDb::create(self.db.unwrap_or_else(current_db), self.seed).await;
+                let assets = AssetDirectory::create(database.id());
                 let directory = Directory::create(&format!("t_{}", database.id()));
                 let names = match self.seed {
                     Some(seed) => seed.names().await,
-                    None => BTreeMap::new(),
+                    None => Known::default(),
                 };
-                (Arc::new(database), directory, names)
+                (Arc::new(database), Arc::new(assets), directory, names)
             }
         };
 
@@ -504,33 +639,60 @@ impl TestAppBuilder {
 
         let mut environment = default_environment();
         environment.extend(site_defaults);
+        environment.push((
+            "OXLEAF_ASSETS_LOCAL_ROOT".to_owned(),
+            assets.0.to_string_lossy().into_owned(),
+        ));
         environment.extend(self.env);
         environment.extend(database_environment(database.db(), &database.url()));
 
         let provider = OxleafServiceProvider::with_registration(registration);
-        let app = create(&directory, environment, provider, self.routes)
+        let app = create(&directory, environment, provider, self.routes, self.guard)
             .map_err(|error| BootFailure::new(error.to_string(), None))?;
         app.boot()
             .await
             .map_err(|error| BootFailure::new(format!("{error:#}"), Some(&error)))?;
-        let clock = if test_mode {
-            Some(app.resolve::<TestClock>().await)
+        let (clock, mailbox) = if test_mode {
+            (
+                Some(app.resolve::<TestClock>().await),
+                Some(app.resolve::<Mailbox>().await.into()),
+            )
         } else {
-            None
+            (None, None)
         };
         // The provider registers the sites and builds the storage whenever the app boots.
-        let sites = app.resolve::<SiteRegistry>().await.into();
-        let storage = app.resolve::<dyn Storage>().await.into();
+        let sites: Arc<SiteRegistry> = app.resolve::<SiteRegistry>().await.into();
+        let storage: Arc<dyn Storage> = app.resolve::<dyn Storage>().await.into();
+
+        let mut names = names;
+        for user in &self.users {
+            let symbolic = user.symbolic_name();
+            let id = super::fixture_id(&symbolic);
+            users::provision_user(
+                &storage,
+                &sites,
+                UserId::from_uuid(id).expect("a fixture id is never nil"),
+                user,
+                UserStatus::Active,
+                Some(super::ux::FIXTURE_PASSWORD),
+                None,
+            )
+            .await;
+            names.names.insert(symbolic, id);
+            names.know_user(id, user);
+        }
 
         Ok(TestApp {
             inner: Arc::new(Inner {
                 app,
                 clock,
+                mailbox,
                 sites,
                 storage,
                 names: Mutex::new(names),
                 _directory: directory,
                 database,
+                assets,
             }),
         })
     }
@@ -584,13 +746,16 @@ fn site_defaults(
 }
 
 /// The registration of the app that builds a template: one site group with one site, because
-/// an app without a site group does not boot (`site.no_groups`, docs/spec/multisite.md 2.4). The
-/// migrations do not depend on the registration (harness.md 3.4 rule 6).
+/// an app without a site group does not boot (`site.no_groups`, docs/spec/multisite.md 2.4), and
+/// the default role `admin` of the test schemas, because an app in which no role holds
+/// `users.manage` does not boot (docs/spec/editorial-access.md 12.1). The app wires the guard.
+/// The migrations do not depend on the registration (harness.md 3.4 rule 6).
 fn template_registration() -> Oxleaf {
     let mut registration = Oxleaf::new();
     registration.site_group("template", |group| {
         group.site("template", |site| site.locale("en"));
     });
+    registration.role(crate::auth::Role::test_admin());
     registration
 }
 
@@ -613,13 +778,16 @@ fn last_value<'a>(environment: &'a [(String, String)], key: &str) -> Option<&'a 
 
 /// Assembles the framework application. Not async: the framework's builder holds callbacks that
 /// cannot move between threads, and it must not live across an await of the kit's futures.
+/// With `guard`, its `with_auth` calls `oxleaf::auth::register_guard` as `oxleaf:install` writes
+/// it.
 fn create(
     directory: &Directory,
     environment: Vec<(String, String)>,
     provider: OxleafServiceProvider,
     routes: Vec<Route>,
+    guard: bool,
 ) -> Result<Application, StartupError> {
-    Application::configure()
+    let builder = Application::configure()
         .for_testing(&directory.0)
         .with_envs(environment)
         .with_providers(move |providers| {
@@ -644,8 +812,13 @@ fn create(
                     }
                 }
             });
-        })
-        .try_create()
+        });
+    let builder = if guard {
+        builder.with_auth(|auth, _| crate::auth::register_guard(auth))
+    } else {
+        builder
+    };
+    builder.try_create()
 }
 
 /// The response of a kit route, with the app clock and the URL as the handler saw them.
@@ -679,6 +852,7 @@ pub(crate) async fn migrate(db: Db, url: &str) {
         environment,
         OxleafServiceProvider::with_registration(registration),
         Vec::new(),
+        true,
     )
     .unwrap_or_else(|error| panic!("the template's app cannot be created: {error}"));
 
@@ -716,6 +890,7 @@ pub(crate) async fn load_seed(db: Db, url: &str, seed: Fixture) {
         environment,
         OxleafServiceProvider::with_registration(registration),
         Vec::new(),
+        true,
     )
     .unwrap_or_else(|error| panic!("the {} seed's app cannot be created: {error}", seed.name()));
     app.boot()

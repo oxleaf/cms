@@ -7,10 +7,16 @@
 //! The derives share their names with the traits they implement (`ContentType` is both); the
 //! two live in different namespaces. Each module adds its registration types (`Role`,
 //! `Transform`, …) here when it arrives.
+//!
+//! The leaf actions are exported by their bare names too, so a role reads as in
+//! architecture.md 2: `Role::new("editor").allow([View, Edit])`. No name of
+//! `laravel::prelude` is among them, so a file may import both preludes.
 
 pub use crate::Oxleaf;
 pub use crate::Panel;
 pub use crate::Seo;
+pub use crate::auth::LeafAction::{Delete, Edit, Move, Publish, Translate, View};
+pub use crate::auth::{Capability, LeafAction, Role};
 pub use crate::id::{AssetId, LeafId};
 pub use crate::schema::{
     AnyLeaf, Block, BlockSet, Blocks, ContentType, Email, FieldGroup, Item, Label, Link, List,

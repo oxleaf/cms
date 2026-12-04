@@ -1,0 +1,406 @@
+//! Provisioning (docs/spec/editorial-access.md 11.11): creating users and invitations without an
+//! acting user, for `oxleaf:user` (docs/spec/starter-hosting.md) and for seeds
+//! (docs/spec/harness.md 7.1).
+//!
+//! Both functions run inside the caller's `Tx`: they check the form rules of 11.6 (and the
+//! password rule of 11.5) but no permission, write no audit entry and send no mail. The actor of
+//! the user's first version is the `system` actor (12.10), and every time comes from the app
+//! clock. They need no app context: the clock, the sites, the panels and the roles come with the
+//! `Tx`.
+//!
+//! ```ignore
+//! let mut tx = app.storage().begin().await?;
+//! let user = oxleaf::auth::provision::user(&mut tx, ProvisionUser {
+//!     id: None,
+//!     name: "Zoe".to_owned(),
+//!     email: "zoe@oxleaf.test".to_owned(),
+//!     admin_language: AdminLanguage::En,
+//!     password: Some(password),
+//!     status: UserStatus::Active,
+//!     assignments: vec![AssignmentInput { role: "manager".to_owned(), scope: Scope::SiteGroup("g".to_owned()), panels: PanelLimit::All }],
+//!     last_sign_in_at: None,
+//! }).await?;
+//! tx.commit().await?;
+//! ```
+//!
+//! `provision::token` (section 13) arrives with the agent tokens.
+
+use std::fmt;
+
+use chrono::{DateTime, Utc};
+use serde_json::json;
+use sha2::{Digest as _, Sha256};
+
+use super::store::{self, UserRecord};
+use super::{AdminLanguage, AssignmentInput, PanelLimit, RoleAssignment, Scope, Theme, UserStatus};
+use super::{password, secret};
+use crate::action::{Error, ErrorData, ErrorKind, InputIssue};
+use crate::id::{AssignmentId, UserId};
+use crate::schema::{Email, FieldPath, Problem, Tier};
+use crate::storage::{Shared, Tx};
+
+/// The most characters a user's name has, after trimming (11.6).
+const NAME_MAX: u32 = 120;
+
+/// The message keys of the user form rules of 11.6 that are this spec's own.
+const EMAIL_TAKEN: &str = "users.emailTaken";
+const ROLES_REQUIRED: &str = "users.rolesRequired";
+const CHOOSE_PANEL: &str = "users.choosePanel";
+
+/// A user to create without an acting user (11.11).
+#[derive(Clone, PartialEq, Eq)]
+pub struct ProvisionUser {
+    /// A fixed identifier (a seed's `fixture_id("user.<name>")`); a new random one when `None`.
+    pub id: Option<UserId>,
+    pub name: String,
+    pub email: String,
+    pub admin_language: AdminLanguage,
+    /// The password; `None` for a user without one (an invited user).
+    pub password: Option<String>,
+    pub status: UserStatus,
+    pub assignments: Vec<AssignmentInput>,
+    pub last_sign_in_at: Option<DateTime<Utc>>,
+}
+
+/// The `Debug` form leaves the password out (11.5).
+impl fmt::Debug for ProvisionUser {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProvisionUser")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("email", &self.email)
+            .field("admin_language", &self.admin_language)
+            .field("has_password", &self.password.is_some())
+            .field("status", &self.status)
+            .field("assignments", &self.assignments)
+            .field("last_sign_in_at", &self.last_sign_in_at)
+            .finish()
+    }
+}
+
+/// Creates a user with its role assignments inside `tx`, and returns its identifier.
+///
+/// The user gets version 1, the theme `system`, `created_at` and `updated_at` from the app
+/// clock, and the `system` actor as the actor of that version. The password is stored as its
+/// Argon2id hash. Assignments that are equal in role, scope and panels are stored once; a panel
+/// named twice in one limit counts once. An assignment's identifier is derived from the user's
+/// identifier and its place in the stored list, so a seed that provisions the same user stores
+/// the same rows (docs/spec/harness.md 7.1 rule 1).
+///
+/// # Errors
+///
+/// - `InvalidInput` for a role, site group, site or panel handle that is not registered, or a
+///   panel that is not one of the scope's site group (11.6).
+/// - `ValidationFailed` with the problems of the form rules, in this order: `name` (1 to 120
+///   characters after trimming: `validation.required`, `validation.maxLength`), `email`
+///   (`validation.email`, then `users.emailTaken`), `password` (`auth.passwordTooShort`,
+///   `auth.passwordTooLong`), `assignments` (`users.rolesRequired`), `assignments.{index}.panels`
+///   (`users.choosePanel`).
+/// - `Internal` when the database fails.
+pub async fn user(tx: &mut Tx, input: ProvisionUser) -> Result<UserId, Error> {
+    let shared = tx.shared();
+    let resolved = resolve(&input.assignments, &shared)?;
+
+    let mut problems = Vec::new();
+    let name = input.name.trim().to_owned();
+    let length = name.chars().count();
+    if length == 0 {
+        problems.push(Problem::new(
+            FieldPath::from("name"),
+            "validation.required",
+            Tier::Save,
+        ));
+    } else if length > NAME_MAX as usize {
+        problems.push(
+            Problem::new(FieldPath::from("name"), "validation.maxLength", Tier::Save)
+                .with("max", NAME_MAX),
+        );
+    }
+    let email = Email::try_from(input.email.as_str()).ok();
+    match &email {
+        None => problems.push(Problem::new(
+            FieldPath::from("email"),
+            "validation.email",
+            Tier::Save,
+        )),
+        Some(email) => {
+            if store::email_key_taken(tx, &store::email_key(email.as_str())).await? {
+                problems.push(Problem::new(
+                    FieldPath::from("email"),
+                    EMAIL_TAKEN,
+                    Tier::Save,
+                ));
+            }
+        }
+    }
+    if let Some(password) = &input.password {
+        problems.extend(password::problem(password, "password"));
+    }
+    if input.assignments.is_empty() {
+        problems.push(Problem::new(
+            FieldPath::from("assignments"),
+            ROLES_REQUIRED,
+            Tier::Save,
+        ));
+    }
+    for (index, assignment) in input.assignments.iter().enumerate() {
+        if matches!(&assignment.panels, PanelLimit::Only(panels) if panels.is_empty()) {
+            problems.push(Problem::new(
+                FieldPath::from(format!("assignments.{index}.panels")),
+                CHOOSE_PANEL,
+                Tier::Save,
+            ));
+        }
+    }
+    let Some(email) = email.filter(|_| problems.is_empty()) else {
+        return Err(Error::new(
+            ErrorKind::ValidationFailed,
+            "The user breaks the form rules.",
+            ErrorData::ValidationFailed { problems },
+        ));
+    };
+
+    let id = input.id.unwrap_or_else(UserId::new);
+    let now = shared.clock.now();
+    let password_hash = input.password.as_deref().map(password::hash).transpose()?;
+    store::insert_user(
+        tx,
+        &UserRecord {
+            id,
+            name,
+            email: email.as_str().to_owned(),
+            email_key: store::email_key(email.as_str()),
+            password_hash,
+            admin_language: input.admin_language,
+            theme: Theme::System,
+            status: input.status,
+            last_sign_in_at: input.last_sign_in_at,
+            version: 1,
+            created_at: now,
+            updated_at: now,
+        },
+    )
+    .await?;
+    for (index, (site_group, assignment)) in resolved.into_iter().enumerate() {
+        let stored = RoleAssignment {
+            id: assignment_id(id, index),
+            role: assignment.role,
+            scope: assignment.scope,
+            panels: assignment.panels,
+        };
+        store::insert_assignment(tx, id, &site_group, &stored, now).await?;
+    }
+    Ok(id)
+}
+
+/// Stores the pending invitation of an invited user inside `tx`, replacing an earlier one, and
+/// returns its token: `token` when one is given (a seed's fixed token), else a new secret of
+/// 43 characters. The token is stored only as its hash; `created_at` comes from the app clock.
+///
+/// # Errors
+///
+/// - `InvalidInput` for a given token that is not 43 characters of unpadded base64url.
+/// - `NotFound` (resource `user`) for an unknown user.
+/// - `Conflict` with reason `not_invited` for a user who is not `invited`.
+/// - `Internal` when the database fails or the system has no random bytes.
+pub async fn invitation(
+    tx: &mut Tx,
+    user: UserId,
+    token: Option<&str>,
+    expires_at: DateTime<Utc>,
+) -> Result<String, Error> {
+    if let Some(token) = token
+        && !secret::is_well_formed(token)
+    {
+        return Err(invalid(
+            "/token",
+            "format",
+            "A token has 43 characters of unpadded base64url.",
+        ));
+    }
+    let Some(record) = store::find_user(tx, user).await? else {
+        return Err(Error::new(
+            ErrorKind::NotFound,
+            "No user has this identifier.",
+            ErrorData::NotFound {
+                resource: "user".to_owned(),
+                id: Some(user.to_string()),
+            },
+        ));
+    };
+    if record.status != UserStatus::Invited {
+        return Err(Error::new(
+            ErrorKind::Conflict,
+            "The user is not invited.",
+            ErrorData::Conflict {
+                reason: "not_invited".to_owned(),
+                details: json!({}),
+            },
+        ));
+    }
+    let secret = match token {
+        Some(token) => secret::Secret::from_token(token.to_owned()),
+        None => secret::Secret::generate()?,
+    };
+    let now = tx.shared().clock.now();
+    store::replace_invitation(
+        tx,
+        derived_uuid("oxleaf.invitation", secret.hash.as_bytes()),
+        user,
+        &secret.hash,
+        now,
+        crate::clock::truncate_to_millis(expires_at),
+    )
+    .await?;
+    Ok(secret.token)
+}
+
+/// Checks the handles of the assignments against the registration and returns, for each
+/// assignment that is not equal to an earlier one, the handle of its scope's site group and the
+/// assignment with each panel named once.
+fn resolve(
+    assignments: &[AssignmentInput],
+    shared: &Shared,
+) -> Result<Vec<(String, AssignmentInput)>, Error> {
+    let mut resolved: Vec<(String, AssignmentInput)> = Vec::new();
+    for (index, assignment) in assignments.iter().enumerate() {
+        let at = |member: &str| format!("/assignments/{index}/{member}");
+        if shared.roles.get(&assignment.role).is_none() {
+            return Err(invalid(
+                &at("role"),
+                "enum",
+                &format!("No role {:?} is registered.", assignment.role),
+            ));
+        }
+        let site_group = match &assignment.scope {
+            Scope::SiteGroup(handle) => shared
+                .sites
+                .group(handle)
+                .map(|group| group.handle().to_owned())
+                .ok_or_else(|| {
+                    invalid(
+                        &at("scope/site_group"),
+                        "enum",
+                        &format!("No site group {handle:?} is registered."),
+                    )
+                })?,
+            Scope::Site(handle) => shared
+                .sites
+                .group_of(handle)
+                .map(|group| group.handle().to_owned())
+                .ok_or_else(|| {
+                    invalid(
+                        &at("scope/site"),
+                        "enum",
+                        &format!("No site {handle:?} is registered."),
+                    )
+                })?,
+        };
+        let panels = match &assignment.panels {
+            PanelLimit::All => PanelLimit::All,
+            PanelLimit::Only(panels) => {
+                let known = shared.schema.panels(&site_group);
+                let mut once: Vec<String> = Vec::new();
+                for (n, panel) in panels.iter().enumerate() {
+                    if !known.iter().any(|def| def.handle == *panel) {
+                        return Err(invalid(
+                            &at(&format!("panels/{n}")),
+                            "enum",
+                            &format!("The site group {site_group:?} has no panel {panel:?}."),
+                        ));
+                    }
+                    if !once.contains(panel) {
+                        once.push(panel.clone());
+                    }
+                }
+                PanelLimit::Only(once)
+            }
+        };
+        let assignment = AssignmentInput {
+            role: assignment.role.clone(),
+            scope: assignment.scope.clone(),
+            panels,
+        };
+        if !resolved.iter().any(|(_, earlier)| *earlier == assignment) {
+            resolved.push((site_group, assignment));
+        }
+    }
+    Ok(resolved)
+}
+
+fn invalid(pointer: &str, code: &str, message: &str) -> Error {
+    Error::new(
+        ErrorKind::InvalidInput,
+        message,
+        ErrorData::InvalidInput {
+            issues: vec![InputIssue {
+                pointer: pointer.to_owned(),
+                code: code.to_owned(),
+                message: message.to_owned(),
+            }],
+        },
+    )
+}
+
+/// The identifier of the assignment at `index` of a provisioned user's stored list.
+fn assignment_id(user: UserId, index: usize) -> AssignmentId {
+    let mut name = user.as_bytes().to_vec();
+    name.extend_from_slice(&u64::try_from(index).unwrap_or(u64::MAX).to_be_bytes());
+    AssignmentId::from_uuid(derived_uuid("oxleaf.assignment", &name))
+        .unwrap_or_else(|_| AssignmentId::new())
+}
+
+/// A UUID of version 8 (custom) from the SHA-256 of a domain and a name: the same input always
+/// gives the same identifier, and two domains never meet.
+fn derived_uuid(domain: &str, name: &[u8]) -> uuid::Uuid {
+    let digest = Sha256::new()
+        .chain_update(domain.as_bytes())
+        .chain_update([0])
+        .chain_update(name)
+        .finalize();
+    let mut bytes = [0_u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x80;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    uuid::Uuid::from_bytes(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn derived_identifiers_are_stable_custom_uuids() {
+        let user: UserId = "0b7c0000-0000-4000-8000-000000000001"
+            .parse()
+            .expect("an id");
+
+        let first = assignment_id(user, 0);
+        assert_eq!(first, assignment_id(user, 0));
+        assert_ne!(first, assignment_id(user, 1));
+        assert_eq!(first.as_uuid().get_version_num(), 8);
+        assert_eq!(first.as_uuid().get_variant(), uuid::Variant::RFC4122);
+        assert_ne!(
+            derived_uuid("oxleaf.invitation", b"x"),
+            derived_uuid("oxleaf.assignment", b"x")
+        );
+    }
+
+    #[test]
+    fn the_debug_form_leaves_the_password_out() {
+        let input = ProvisionUser {
+            id: None,
+            name: "Zoe".to_owned(),
+            email: "zoe@oxleaf.test".to_owned(),
+            admin_language: AdminLanguage::En,
+            password: Some("oxleaf-fixture-password-1".to_owned()),
+            status: UserStatus::Active,
+            assignments: Vec::new(),
+            last_sign_in_at: None,
+        };
+
+        let debug = format!("{input:?}");
+        assert!(!debug.contains("oxleaf-fixture-password-1"), "{debug}");
+        assert!(debug.contains("has_password: true"), "{debug}");
+    }
+}

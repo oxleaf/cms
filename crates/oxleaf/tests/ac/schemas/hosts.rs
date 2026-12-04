@@ -142,6 +142,7 @@ impl HostsSchema {
                 }
             });
         }
+        super::admin_role(ox);
     }
 }
 

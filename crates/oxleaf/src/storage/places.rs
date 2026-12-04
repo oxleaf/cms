@@ -1,0 +1,205 @@
+//! Where stored leaves sit, for permission evaluation (docs/spec/editorial-access.md 12.4, 12.6)
+//! and panel inclusion (docs/spec/content-model.md 8.5).
+//!
+//! Crate-private reads of the tree that the auth module runs through the `Exec` of a `Tx`
+//! (`Tx::framework`) or of the committed-state [`Reader`](super::Reader). Unlike the set reads of
+//! the contract they also answer for leaves in the trash: a leaf in the trash is evaluated at its
+//! kept parent and position (editorial-access.md 12.4), so its ancestors come from the stored
+//! lineage, trashed ancestors included.
+
+use super::exec::{Bind, Exec, Row};
+use super::rows::{leaf_id, opt_leaf_id};
+use super::{LocalizationState, StorageError};
+use crate::id::LeafId;
+use crate::schema::LeafPlace;
+
+/// One stored leaf as permission evaluation needs it: its tree, its place and its state per site.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StoredPlace {
+    pub(crate) id: LeafId,
+    pub(crate) site_group: String,
+    pub(crate) content_type: String,
+    /// The parent first, then upwards, without the `/_data` system node; leaves in the trash
+    /// included.
+    pub(crate) ancestors: Vec<LeafId>,
+    /// The leaf descends from `/_data` (its `area` is `data`).
+    pub(crate) under_data: bool,
+    /// The trash item the leaf was trashed with; `None` in the tree.
+    pub(crate) trashed_in: Option<LeafId>,
+    /// The leaf's own state on every declared site of its group, in group order (placeholders
+    /// are `Absent`).
+    pub(crate) sites: Vec<(String, LocalizationState)>,
+}
+
+impl StoredPlace {
+    /// The place as panel inclusion takes it (content-model.md 8.5).
+    pub(crate) fn place(&self) -> LeafPlace<'_> {
+        LeafPlace {
+            id: self.id,
+            content_type: &self.content_type,
+            ancestors: &self.ancestors,
+            under_data: self.under_data,
+        }
+    }
+
+    /// The sites on which the leaf is enabled, in group order.
+    pub(crate) fn enabled_sites(&self) -> impl Iterator<Item = &str> {
+        self.sites
+            .iter()
+            .filter(|(_, state)| *state == LocalizationState::Enabled)
+            .map(|(site, _)| site.as_str())
+    }
+
+    /// The sites on which the leaf has a document (a localization, enabled or disabled), in
+    /// group order.
+    pub(crate) fn document_sites(&self) -> impl Iterator<Item = &str> {
+        self.sites
+            .iter()
+            .filter(|(_, state)| *state != LocalizationState::Absent)
+            .map(|(site, _)| site.as_str())
+    }
+}
+
+/// The columns of a place: the leaf `l` and one of its localization rows `c`.
+const PLACE_COLUMNS: &str =
+    "l.id, l.site_group, l.content_type, l.area, l.lineage, l.trashed_in, c.site, c.state";
+
+/// Where a leaf sits, in the tree or in the trash; `None` for an unknown or purged leaf. One
+/// statement.
+pub(crate) async fn place(
+    exec: &mut Exec<'_>,
+    leaf: LeafId,
+) -> Result<Option<StoredPlace>, StorageError> {
+    let sql = format!(
+        "SELECT {PLACE_COLUMNS} FROM oxleaf_leaves l \
+         LEFT JOIN oxleaf_localizations c ON c.leaf_id = l.id WHERE l.id = $1"
+    );
+    let rows = exec.fetch_all(&sql, vec![leaf.into()]).await?;
+    Ok(collect(exec, &rows)?.into_iter().next())
+}
+
+/// The leaf and every leaf below it that shares its trash mark, the leaf first, then by depth:
+/// for a leaf in the tree its descendants that are not in the trash (those trashed with another
+/// item are skipped, editorial-access.md 12.6); for a trash item its leaves that carry the item's
+/// mark. Empty for an unknown leaf. One statement.
+pub(crate) async fn subtree(
+    exec: &mut Exec<'_>,
+    leaf: LeafId,
+) -> Result<Vec<StoredPlace>, StorageError> {
+    let sql = format!(
+        "SELECT {PLACE_COLUMNS} FROM oxleaf_leaves r \
+         JOIN oxleaf_leaves l ON l.site_group = r.site_group \
+         AND l.lineage >= r.lineage AND l.lineage < (r.lineage || '~') \
+         AND (l.trashed_in = r.trashed_in OR (l.trashed_in IS NULL AND r.trashed_in IS NULL)) \
+         LEFT JOIN oxleaf_localizations c ON c.leaf_id = l.id \
+         WHERE r.id = $1 ORDER BY l.depth, l.seq"
+    );
+    let rows = exec.fetch_all(&sql, vec![leaf.into()]).await?;
+    collect(exec, &rows)
+}
+
+/// The leaves, not in the trash, whose effective path on `site` is one of `paths`: what
+/// `resolve_path(site, path, Variant::Draft)` answers for each path, in one statement and
+/// without the documents. A path that resolves to nothing is left out.
+pub(crate) async fn leaves_at(
+    exec: &mut Exec<'_>,
+    site: &str,
+    paths: &[String],
+) -> Result<Vec<(String, LeafId)>, StorageError> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let list: Vec<String> = (0..paths.len()).map(|i| format!("${}", i + 2)).collect();
+    let mut binds: Vec<Bind> = vec![site.into()];
+    binds.extend(paths.iter().map(|path| Bind::from(path.as_str())));
+    let sql = format!(
+        "SELECT c.path, c.leaf_id FROM oxleaf_localizations c \
+         WHERE c.site = $1 AND NOT c.trashed AND c.state <> 'absent' AND c.path IN ({})",
+        list.join(", ")
+    );
+    exec.fetch_all(&sql, binds)
+        .await?
+        .iter()
+        .map(|row| Ok((row.text("path")?, leaf_id(row, "leaf_id")?)))
+        .collect()
+}
+
+/// The places of the rows, one per leaf in the order of their first row, each with its sites in
+/// the group's site order. Rows of a site the registry no longer declares are left out.
+fn collect(exec: &Exec<'_>, rows: &[Row]) -> Result<Vec<StoredPlace>, StorageError> {
+    let sites = &exec.shared().sites;
+    let mut places: Vec<StoredPlace> = Vec::new();
+    for row in rows {
+        let id = leaf_id(row, "id")?;
+        if places.last().is_none_or(|place| place.id != id) {
+            places.push(StoredPlace {
+                id,
+                site_group: row.text("site_group")?,
+                content_type: row.text("content_type")?,
+                ancestors: ancestors(&row.text("lineage")?)?,
+                under_data: row.text("area")? == "data",
+                trashed_in: opt_leaf_id(row, "trashed_in")?,
+                sites: Vec::new(),
+            });
+        }
+        let Some(site) = row.opt_text("site")? else {
+            continue;
+        };
+        let state = row.text("state")?;
+        let state =
+            LocalizationState::from_stored(&state).ok_or_else(|| StorageError::Database {
+                message: format!("a stored localization holds the unknown state {state:?}"),
+            })?;
+        if let Some(place) = places.last_mut() {
+            place.sites.push((site, state));
+        }
+    }
+    for place in &mut places {
+        let order: Vec<&str> = sites
+            .group(&place.site_group)
+            .map(|group| group.sites().iter().map(|site| site.handle()).collect())
+            .unwrap_or_default();
+        place
+            .sites
+            .retain(|(site, _)| order.contains(&site.as_str()));
+        place
+            .sites
+            .sort_by_key(|(site, _)| order.iter().position(|declared| declared == site));
+    }
+    Ok(places)
+}
+
+/// The ancestors in a stored lineage (`{root}/{parent}/{leaf}/`): the parent first, then
+/// upwards, without the leaf itself.
+fn ancestors(lineage: &str) -> Result<Vec<LeafId>, StorageError> {
+    let ids: Vec<LeafId> = lineage
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .map_err(|_| StorageError::Database {
+            message: format!("a stored lineage is not a list of leaf ids: {lineage:?}"),
+        })?;
+    let mut above = ids
+        .split_last()
+        .map_or_else(Vec::new, |(_, above)| above.to_vec());
+    above.reverse();
+    Ok(above)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ancestors_of_a_lineage_start_with_the_parent() {
+        let [root, parent, leaf] = [LeafId::new(), LeafId::new(), LeafId::new()];
+
+        assert_eq!(
+            ancestors(&format!("{root}/{parent}/{leaf}/")).expect("a lineage"),
+            [parent, root]
+        );
+        assert_eq!(ancestors(&format!("{root}/")).expect("a lineage"), []);
+        assert!(ancestors("not-an-id/").is_err());
+    }
+}

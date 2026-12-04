@@ -133,6 +133,11 @@ macro_rules! identifier {
     };
 }
 
+/// The same API for an identifier that another module owns (`oxleaf::auth::SessionId`). The
+/// invoking module imports what the expansion names: `std::fmt`, `std::str::FromStr`,
+/// `uuid::Uuid`, `crate::id::IdError` and `crate::id::parse_uuid`.
+pub(crate) use identifier;
+
 identifier! {
     /// The identifier of a leaf, the same on every site of its group.
     LeafId

@@ -1,14 +1,23 @@
-//! The test schemas of docs/spec/content-model.md 13, of docs/spec/multisite.md and of
-//! docs/spec/storage.md ("Test schemas"), and the variants the ACs name.
+//! The test schemas of docs/spec/content-model.md 13, of docs/spec/multisite.md, of
+//! docs/spec/storage.md and of docs/spec/editorial-access.md ("Test schemas"), `HarnessMini` of
+//! docs/spec/harness.md 14.1, and the variants the ACs name.
 //!
 //! Unless a schema says otherwise it has one site group `main` with the sites `main-en` (locale
-//! `en`) and `main-nl` (locale `nl`, prefix `/nl`), and no panels.
+//! `en`) and `main-nl` (locale `nl`, prefix `/nl`), the role `admin` with every leaf action and
+//! every capability (content-model.md 13), and no panels.
+//!
+//! An app boots only when a registered role holds `users.manage` (editorial-access.md 12.1).
+//! Every registration here that defines no roles of its own registers `admin` through
+//! [`admin_role`]: [`main_group`] and [`main_group_with`] do, and the schemas with other site
+//! groups call it themselves.
 
 pub mod bare;
+pub mod harness_mini;
 pub mod hosts;
 pub mod kitchen;
 pub mod kitchen_shelf;
 pub mod lab;
+pub mod mini_note;
 pub mod note_memo;
 pub mod page_landing;
 pub mod recursive;
@@ -31,16 +40,26 @@ pub async fn describe(configure: fn(&mut Oxleaf)) -> Arc<SchemaDescription> {
     app.resolve::<SchemaDescription>()
 }
 
-/// The default site group of a test schema: `main` with `main-en` and `main-nl` at `/nl`.
+/// The default site group of a test schema, `main` with `main-en` and `main-nl` at `/nl`, and
+/// the default role `admin`.
 pub fn main_group(ox: &mut Oxleaf) {
     main_group_with(ox, |_| {});
 }
 
-/// The default site group with more declarations in it, such as its panels.
+/// The default site group with more declarations in it, such as its panels, and the default
+/// role `admin`.
 pub fn main_group_with(ox: &mut Oxleaf, more: impl FnOnce(&mut SiteGroupBuilder)) {
     ox.site_group("main", |group| {
         group.site("main-en", |site| site.locale("en"));
         group.site("main-nl", |site| site.locale("nl").prefix("/nl"));
         more(group);
     });
+    admin_role(ox);
+}
+
+/// The default role of a test schema (content-model.md 13): `admin`, with every leaf action and
+/// every capability. The one helper through which every registration without roles of its own
+/// gets a role that holds `users.manage`.
+pub fn admin_role(ox: &mut Oxleaf) {
+    ox.role(oxleaf::testing::admin_role());
 }

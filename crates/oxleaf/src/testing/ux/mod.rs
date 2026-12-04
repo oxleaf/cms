@@ -8,10 +8,13 @@
 //!
 //! An app built from `Fixture::Ux` gets the origins of admin-ux.md 4.1 (`brand-b-en` at
 //! `http://brand-b.localhost:8000`); a test that registers [`configure`] itself sets that
-//! site's variable. The registration has no renderer. The seed loads the parts whose modules
-//! exist (docs/spec/slices.md 3.2): from the storage slice on, the leaves. The roles,
-//! transforms, asset settings and the later parts of the seed arrive with the slices that build
-//! their modules.
+//! site's variable. The registration has no renderer. The registration and the seed hold the
+//! parts whose modules exist (docs/spec/slices.md 3.2): from the storage slice on, the leaves;
+//! from the users slice on, the roles, the eight users of admin-ux.md 4.8, the invitation of
+//! `ivy` and the stored last used sites. The transforms, asset settings and the later parts of
+//! the seed arrive with the slices that build their modules.
+//!
+//! The constants of harness.md 7.4 are defined here once; `tests/e2e/fixture.ts` repeats them.
 //!
 //! The module is declared with the derives of `oxleaf-macros` inside this crate, so compiling it
 //! is the check of docs/spec/harness.md 16 #8.
@@ -28,10 +31,32 @@ pub use self::schema::{
 
 use crate::prelude::*;
 
-/// The registration of the UX fixture: [`content_types`] and [`site_groups`].
+/// The now of the fixtures (harness.md 7.4): where every app's test clock starts.
+pub use crate::clock::FIXTURE_NOW;
+
+/// The password of every seeded user that has one (harness.md 7.4).
+pub const FIXTURE_PASSWORD: &str = "oxleaf-fixture-password-1";
+
+/// The secret of `token.contentAgent` (harness.md 7.4): `oxl_` and 43 characters. The token
+/// itself arrives with the agent tokens.
+pub const FIXTURE_AGENT_TOKEN: &str = "oxl_fixtureAgentTokenFixtureAgentTokenFixtureAA";
+
+/// The token of `ivy`'s pending invitation (harness.md 7.4): 43 characters.
+pub const FIXTURE_IVY_INVITATION_TOKEN: &str = "fixtureInvitationTokenFixtureInvitationToke";
+
+/// The registration of the UX fixture: [`content_types`], [`site_groups`] and [`roles`].
 pub fn configure(ox: &mut Oxleaf) {
     content_types(ox);
     site_groups(ox);
+    roles(ox);
+}
+
+/// The five roles of admin-ux.md 4.7, in that order: the staged seed part "Registration: roles"
+/// (docs/spec/slices.md 3.2).
+pub fn roles(ox: &mut Oxleaf) {
+    for role in Role::defaults() {
+        ox.role(role);
+    }
 }
 
 /// The content types of admin-ux.md 4.2; the blocks, field groups and options are what they

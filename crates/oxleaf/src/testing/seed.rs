@@ -20,8 +20,14 @@
 //! be stored panics: a seed that does not fit the app is a broken test.
 //!
 //! The storage slice builds the storage-level calls: `at`, `source`, `leaf`, `localize`, `save`,
-//! `publish` and `trash_leaf`. Users, invitations, tokens, the stored last site, schedules,
-//! assets, folders, redirects and audit entries arrive with the slices that build their stores.
+//! `publish` and `trash_leaf`. The users slice adds `user`, `invitation` and `ui_state`, written
+//! through `oxleaf::auth::provision` and the auth module's store. Tokens, schedules, assets,
+//! folders, redirects and audit entries arrive with the slices that build their stores.
+//!
+//! A stamp names its actor with the name `oxleaf_users` holds for the user (for a token: for its
+//! owner). A user without a row (a test schema that seeds as a user of the UX fixture without
+//! provisioning it) is named from the table of the UX fixture's people, and so is a token, whose
+//! store does not exist yet.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -31,7 +37,9 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::fixture_id;
+use super::users::{self, KnownUser, SeedUser};
 use crate::action::Source;
+use crate::auth::UserStatus;
 use crate::clock::TestClock;
 use crate::id::{AssetId, LeafId, RevisionId, TokenId, UserId};
 use crate::schema::{ApplyError, AssetFacts, Fields, LeafFacts, RefLookup, SchemaDescription};
@@ -48,8 +56,28 @@ pub enum By {
     Token(&'static str),
 }
 
-/// The names a seed remembered, with their UUIDs.
-pub(crate) type Names = Mutex<BTreeMap<String, Uuid>>;
+/// What an app knows by name: the symbolic names of its seed and of what tests seeded, with
+/// their UUIDs, and the users a test acts as.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Known {
+    pub(crate) names: BTreeMap<String, Uuid>,
+    pub(crate) users: Vec<KnownUser>,
+}
+
+impl Known {
+    /// Remembers a user under its identifier, replacing what was known of that identifier.
+    pub(crate) fn know_user(&mut self, id: Uuid, user: &SeedUser) {
+        self.users.retain(|known| known.id != id);
+        self.users.push(KnownUser {
+            id,
+            name: user.name.to_owned(),
+            email: user.email.to_owned(),
+        });
+    }
+}
+
+/// What a seed remembered, shared with the app it seeds.
+pub(crate) type Names = Mutex<Known>;
 
 /// Writes a seed into an app (docs/spec/harness.md 7.2). Get one with
 /// [`TestApp::seed`](super::TestApp::seed).
@@ -155,7 +183,7 @@ impl<'a> SeedWriter<'a> {
         let leaf = self.leaf_id(name);
         let parent = parent.map(|parent| self.leaf_id(parent));
         let fields = self.substitute(fields);
-        let stamp = self.stamp(by);
+        self.remember_actor(by);
         let number = self.count(leaf, site);
         let Some(target) = &self.target else {
             self.remember_revision(name, site, number);
@@ -182,6 +210,7 @@ impl<'a> SeedWriter<'a> {
         };
 
         let mut tx = begin(target, name).await;
+        let stamp = self.stamp(&mut tx, by).await;
         tx.create_leaf(NewLeaf {
             id: leaf,
             site_group,
@@ -226,7 +255,7 @@ impl<'a> SeedWriter<'a> {
         let name = leaf;
         let leaf = self.leaf_id(name);
         let fields = self.substitute(fields);
-        let stamp = self.stamp(by);
+        self.remember_actor(by);
         let number = self.count(leaf, site);
         let Some(target) = &self.target else {
             self.remember_revision(name, site, number);
@@ -234,6 +263,7 @@ impl<'a> SeedWriter<'a> {
         };
 
         let mut tx = begin(target, name).await;
+        let stamp = self.stamp(&mut tx, by).await;
         let content_type = content_type_of(&mut tx, leaf, name).await;
         let document = Document {
             slug: slug.to_owned(),
@@ -274,7 +304,7 @@ impl<'a> SeedWriter<'a> {
         let name = leaf;
         let leaf = self.leaf_id(name);
         let fields = self.substitute(fields);
-        let stamp = self.stamp(by);
+        self.remember_actor(by);
         let counted = self.count(leaf, site);
         let Some(target) = &self.target else {
             self.remember_revision(name, site, counted);
@@ -282,6 +312,7 @@ impl<'a> SeedWriter<'a> {
         };
 
         let mut tx = begin(target, name).await;
+        let stamp = self.stamp(&mut tx, by).await;
         let number = next_revision(&mut tx, leaf, site, name).await;
         let stored = tx
             .load(leaf, site, Variant::Draft)
@@ -334,7 +365,7 @@ impl<'a> SeedWriter<'a> {
     pub async fn publish(&mut self, leaf: &str, site: &str, by: By) {
         let name = leaf;
         let leaf = self.leaf_id(name);
-        let stamp = self.stamp(by);
+        self.remember_actor(by);
         let counted = self.count(leaf, site);
         let Some(target) = &self.target else {
             self.remember_revision(name, site, counted);
@@ -342,6 +373,7 @@ impl<'a> SeedWriter<'a> {
         };
 
         let mut tx = begin(target, name).await;
+        let stamp = self.stamp(&mut tx, by).await;
         let number = next_revision(&mut tx, leaf, site, name).await;
         let had_snapshot = tx
             .head(leaf, site)
@@ -394,7 +426,7 @@ impl<'a> SeedWriter<'a> {
     ) {
         let name = leaf;
         let leaf = self.leaf_id(name);
-        let stamp = self.stamp(by);
+        self.remember_actor(by);
         let details = json!({
             "publish_at": publish_at.map(wire_time),
             "unpublish_at": unpublish_at.map(wire_time),
@@ -406,6 +438,7 @@ impl<'a> SeedWriter<'a> {
         };
 
         let mut tx = begin(target, name).await;
+        let stamp = self.stamp(&mut tx, by).await;
         let number = next_revision(&mut tx, leaf, site, name).await;
         tx.snapshot_scheduled(leaf, site, stamp.clone())
             .await
@@ -438,16 +471,95 @@ impl<'a> SeedWriter<'a> {
     pub async fn trash_leaf(&mut self, leaf: &str, by: By) {
         let name = leaf;
         let leaf = self.leaf_id(name);
-        let stamp = self.stamp(by);
+        self.remember_actor(by);
         let Some(target) = &self.target else {
             return;
         };
 
         let mut tx = begin(target, name).await;
+        let stamp = self.stamp(&mut tx, by).await;
         tx.trash(leaf, stamp)
             .await
             .unwrap_or_else(|error| panic!("seed: trashing {name}: {error}"));
         commit(tx, name).await;
+    }
+
+    // --- Users -----------------------------------------------------------------------------
+
+    /// A user with role assignments, through `oxleaf::auth::provision::user`, created now on the
+    /// app clock: `name` is its symbolic name (`user.ada`), `status` `invited`, `active` or
+    /// `deactivated`. An invited user has no password; every other one has `FIXTURE_PASSWORD`.
+    /// `last_sign_in_at` is an RFC 3339 time or `None`. Tests act as the user with
+    /// `app.as_user(…)`.
+    ///
+    /// # Panics
+    ///
+    /// Panics for an unknown status or time, and when provisioning refuses the user.
+    pub async fn user(
+        &mut self,
+        name: &str,
+        user: SeedUser,
+        status: &str,
+        last_sign_in_at: Option<&str>,
+    ) {
+        let uuid = self.remember(name);
+        self.names
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .know_user(uuid, &user);
+        let Some(target) = &self.target else {
+            return;
+        };
+        let status: UserStatus = status
+            .parse()
+            .unwrap_or_else(|_| panic!("seed: unknown status {status:?} of {name}"));
+        let password = (status != UserStatus::Invited).then_some(super::ux::FIXTURE_PASSWORD);
+        users::provision_user(
+            &target.storage,
+            &target.sites,
+            UserId::from_uuid(uuid).expect("never nil"),
+            &user,
+            status,
+            password,
+            last_sign_in_at.map(parse_time),
+        )
+        .await;
+    }
+
+    /// The pending invitation of an invited user, with a fixed token, created now on the app
+    /// clock, through `oxleaf::auth::provision::invitation`.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a time that is not RFC 3339, and when provisioning refuses the invitation.
+    pub async fn invitation(&mut self, user: &str, token: &str, expires_at: &str) {
+        let id = UserId::from_uuid(self.remember(user)).expect("never nil");
+        let Some(target) = &self.target else {
+            return;
+        };
+        let expires_at = parse_time(expires_at);
+        let mut tx = begin(target, user).await;
+        crate::auth::provision::invitation(&mut tx, id, Some(token), expires_at)
+            .await
+            .unwrap_or_else(|error| panic!("seed: the invitation of {user}: {error}"));
+        commit(tx, user).await;
+    }
+
+    /// The stored last used site of a user (docs/spec/editorial-access.md 11.10).
+    ///
+    /// # Panics
+    ///
+    /// Panics when the user has no row.
+    pub async fn ui_state(&mut self, user: &str, last_site: &str) {
+        let id = UserId::from_uuid(self.remember(user)).expect("never nil");
+        let Some(target) = &self.target else {
+            return;
+        };
+        let mut tx = begin(target, user).await;
+        crate::auth::store::put_last_site(&mut tx, id, last_site)
+            .await
+            .unwrap_or_else(|error| panic!("seed: the UI state of {user}: {error}"));
+        commit(tx, user).await;
     }
 
     // --- Names and stamps -------------------------------------------------------------------
@@ -458,8 +570,24 @@ impl<'a> SeedWriter<'a> {
         self.names
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .names
             .insert(name.to_owned(), id);
         id
+    }
+
+    /// Remembers the names a stamp by `by` uses: the user, or the token and its owner.
+    fn remember_actor(&self, by: By) {
+        match by {
+            By::User(user) => {
+                self.remember(user);
+            }
+            By::Token(token) => {
+                self.remember(token);
+                if let Some((_, owner)) = super::ux::people::token(token) {
+                    self.remember(owner);
+                }
+            }
+        }
     }
 
     fn leaf_id(&self, name: &str) -> LeafId {
@@ -489,15 +617,15 @@ impl<'a> SeedWriter<'a> {
         }
     }
 
-    /// The stamp of a write by `by` now: the actor with its names (docs/spec/harness.md 7.2),
-    /// the writer's source and the app clock's time.
-    fn stamp(&self, by: By) -> Stamp {
+    /// The stamp of a write by `by` now, read through `tx`: the actor with its names
+    /// (docs/spec/harness.md 7.2), the writer's source and the app clock's time.
+    async fn stamp(&self, tx: &mut Tx, by: By) -> Stamp {
         let (actor, names) = match by {
             By::User(user) => {
                 let id = UserId::from_uuid(self.remember(user)).expect("never nil");
                 let names = StampNames {
                     user: Some(id),
-                    name: super::ux::people::user_name(user).map(str::to_owned),
+                    name: user_name(tx, user, id).await,
                     token_name: None,
                 };
                 (StampActor::User(id), names)
@@ -506,9 +634,10 @@ impl<'a> SeedWriter<'a> {
                 let id = TokenId::from_uuid(self.remember(token)).expect("never nil");
                 let (label, owner) = super::ux::people::token(token)
                     .unwrap_or_else(|| panic!("seed: unknown token {token:?}"));
+                let owner_id = UserId::from_uuid(self.remember(owner)).expect("never nil");
                 let names = StampNames {
-                    user: Some(UserId::from_uuid(self.remember(owner)).expect("never nil")),
-                    name: super::ux::people::user_name(owner).map(str::to_owned),
+                    user: Some(owner_id),
+                    name: user_name(tx, owner, owner_id).await,
                     token_name: Some(label.to_owned()),
                 };
                 (StampActor::Token(id), names)
@@ -599,6 +728,24 @@ async fn next_revision(tx: &mut Tx, leaf: LeafId, site: &str, name: &str) -> u32
         .unwrap_or_else(|error| panic!("seed: reading {name} on {site}: {error}"))
         .map_or(0, |head| head.last_revision);
     last + 1
+}
+
+/// The name a stamp stores for a user: the one `oxleaf_users` holds, else the one of the UX
+/// fixture's people.
+async fn user_name(tx: &mut Tx, symbolic: &str, id: UserId) -> Option<String> {
+    let stored = crate::auth::store::user_name(tx, id)
+        .await
+        .unwrap_or_else(|error| panic!("seed: reading the name of {symbolic}: {error}"));
+    stored.or_else(|| super::ux::people::user_name(symbolic).map(str::to_owned))
+}
+
+/// A time of a seed: RFC 3339, truncated to whole milliseconds.
+fn parse_time(time: &str) -> DateTime<Utc> {
+    crate::clock::truncate_to_millis(
+        DateTime::parse_from_rfc3339(time)
+            .unwrap_or_else(|error| panic!("seed time {time:?} is not RFC 3339: {error}"))
+            .with_timezone(&Utc),
+    )
 }
 
 /// The time of a schedule in its wire form: RFC 3339 UTC with `Z` and whole seconds.
