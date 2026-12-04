@@ -852,7 +852,9 @@ impl<T: RelTarget> SealedFieldValue for Option<Rel<T>> {
 
     fn __read(value: &Value) -> Option<Self> {
         read::nullable(value, |value| {
-            read::identifier(value).map(|id| Rel::new(LeafId::new(id)))
+            read::identifier(value)
+                .and_then(|id| LeafId::from_uuid(id).ok())
+                .map(Rel::new)
         })
     }
 
@@ -885,7 +887,8 @@ impl<T: RelTarget> SealedFieldValue for Vec<Rel<T>> {
     fn __read(value: &Value) -> Option<Self> {
         read::identifiers(value).map(|ids| {
             ids.into_iter()
-                .map(|id| Rel::new(LeafId::new(id)))
+                .filter_map(|id| LeafId::from_uuid(id).ok())
+                .map(Rel::new)
                 .collect()
         })
     }
@@ -928,7 +931,9 @@ impl SealedFieldValue for Option<AssetId> {
     }
 
     fn __read(value: &Value) -> Option<Self> {
-        read::nullable(value, |value| read::identifier(value).map(AssetId::new))
+        read::nullable(value, |value| {
+            read::identifier(value).and_then(|id| AssetId::from_uuid(id).ok())
+        })
     }
 
     fn __zero() -> Self {
@@ -957,7 +962,11 @@ impl SealedFieldValue for Vec<AssetId> {
     }
 
     fn __read(value: &Value) -> Option<Self> {
-        read::identifiers(value).map(|ids| ids.into_iter().map(AssetId::new).collect())
+        read::identifiers(value).map(|ids| {
+            ids.into_iter()
+                .filter_map(|id| AssetId::from_uuid(id).ok())
+                .collect()
+        })
     }
 
     fn __zero() -> Self {

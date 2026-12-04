@@ -2,9 +2,9 @@
 //! 6).
 //!
 //! The tests whose names start with `ac_` are the checks of their ACs. The others test what the
-//! ACs stand on and the functions whose ACs belong to later slices (`title_of`, `value_at`,
-//! `indexed_keys`, `shared_keys`, `schema_path`); they carry no AC ID. Every test runs on both
-//! databases.
+//! ACs stand on and the functions the UX fixture's ACs check again on its documents (`title_of`,
+//! `value_at`, `indexed_keys`, `shared_keys`, `schema_path`); they carry no AC ID. Every test
+//! runs on both databases.
 
 use std::collections::BTreeSet;
 use std::str::FromStr;
@@ -14,6 +14,8 @@ use oxleaf::schema::{
     Applied, ApplyError, AssetFacts, FieldPath, Fields, LeafFacts, MESSAGE_KEYS, Problem,
     RefLookup, RefTarget, RefVia, Reference, SchemaDescription, SchemaError, Tier,
 };
+use oxleaf::storage::Variant;
+use oxleaf::testing::{Fixture, TestApp};
 use serde_json::{Value, json};
 
 use crate::schemas::kitchen::{self, InnerBlock, KBlock, Kitchen, Mode, Person, Tag, TestLookup};
@@ -1112,6 +1114,87 @@ fn reference(field: &str, schema: &str, target: RefTarget, via: RefVia) -> Refer
         target,
         via,
     }
+}
+
+/// The working draft of a leaf of the UX fixture on a site.
+async fn ux_draft(app: &TestApp, leaf: &str, site: &str) -> Fields {
+    let id = LeafId::from_uuid(app.id(leaf)).expect("a fixture id is never nil");
+    app.storage()
+        .load(id, site, Variant::Draft)
+        .await
+        .expect("load reads")
+        .unwrap_or_else(|| panic!("{leaf} has no working draft on {site}"))
+        .document
+        .fields
+}
+
+#[laravel::test]
+async fn ac_ftype_16_the_main_menu_references_its_four_links_in_order() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let description = app.resolve::<SchemaDescription>();
+    let draft = ux_draft(&app, "leaf.mainMenu", "demo-en").await;
+
+    let references = description
+        .references("menu", &draft)
+        .expect("menu is known");
+
+    let expected: Vec<Reference> = ["leaf.home", "leaf.about", "leaf.news", "leaf.contact"]
+        .iter()
+        .enumerate()
+        .map(|(i, target)| {
+            reference(
+                &format!("items.{}.link", app.id(&format!("uid.menuItem{}", i + 1))),
+                "items.link",
+                RefTarget::Leaf(LeafId::from_uuid(app.id(target)).expect("never nil")),
+                RefVia::Link,
+            )
+        })
+        .collect();
+    assert_eq!(references, expected);
+}
+
+#[laravel::test]
+async fn ac_ftype_17_indexed_and_shared_keys_of_article_and_kitchen() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let ux = app.resolve::<SchemaDescription>();
+    let kitchen = describe(kitchen::configure).await;
+    let keys = |keys: Vec<oxleaf::schema::FieldKey<'_>>| {
+        keys.into_iter().map(|key| key.key).collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        keys(ux.indexed_keys("article")),
+        ["published_at", "category"]
+    );
+    assert_eq!(
+        keys(ux.shared_keys("article")),
+        ["published_at", "category", "featured", "hero_image"]
+    );
+    assert_eq!(
+        keys(kitchen.indexed_keys("kitchen")),
+        ["title", "starts_at", "meta.keywords"]
+    );
+    assert_eq!(
+        keys(kitchen.shared_keys("kitchen")),
+        ["starts_at", "meta.score"]
+    );
+    let document = doc(json!({ "meta": { "keywords": "k" } }));
+    assert_eq!(
+        kitchen.value_at(&document, "meta.keywords"),
+        Some(&json!("k"))
+    );
+    assert_eq!(kitchen.value_at(&document, "meta.score"), None);
+}
+
+#[laravel::test]
+async fn ac_ftype_18_title_of_reads_the_title_field_of_the_dutch_drafts() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let description = app.resolve::<SchemaDescription>();
+    let hello = ux_draft(&app, "leaf.helloOxleaf", "demo-nl").await;
+    let menu = ux_draft(&app, "leaf.mainMenu", "demo-nl").await;
+
+    assert_eq!(description.title_of("article", &hello), "Hallo Oxleaf");
+    assert_eq!(description.title_of("menu", &menu), "Hoofdmenu");
 }
 
 #[laravel::test]

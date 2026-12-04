@@ -368,7 +368,7 @@ pub(crate) fn link(value: &Value) -> Option<Option<Link>> {
     };
     let link = match object.get("type").and_then(Value::as_str)? {
         "page" => Link::Page {
-            leaf: LeafId::new(object.get("leaf").and_then(identifier)?),
+            leaf: LeafId::from_uuid(object.get("leaf").and_then(identifier)?).ok()?,
             text,
         },
         "url" => Link::Url {

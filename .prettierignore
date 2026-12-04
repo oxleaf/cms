@@ -4,6 +4,10 @@ docs/
 AGENTS.md
 CLAUDE.md
 
+# Golden files that tests compare byte for byte: the storage parity dump is canonical JSON
+# (docs/spec/storage.md 2.5, 12.2), one line without white space.
+crates/oxleaf/tests/golden/
+
 # Dependencies, lockfiles and build output.
 node_modules/
 target/

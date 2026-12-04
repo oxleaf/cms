@@ -1,0 +1,1339 @@
+//! Queries in their data form (docs/spec/storage.md 10): `StorageRead::find` and `count` on both
+//! databases.
+//!
+//! A query is checked completely before any statement runs (10.8): `SiteRequired`,
+//! `UnknownSite`, `UnknownContentType`, then every filter (`UnknownField`, `NotIndexed`,
+//! `TypeMismatch`), every order key (`UnknownField`, `NotIndexed`, `NotSortable`) and every key of
+//! `values`, then the limits and variant rules (`InvalidQuery`), and last `IndexStale`, which
+//! reads `oxleaf_index_state` again before it fails (8.6).
+//!
+//! One statement selects, filters, orders and cuts the summaries: published and working-draft
+//! reads (10.5) with their placeholders, filters on the typed index rows and on the relation
+//! index (10.3; a leaf appears at most once), the order of 10.6 (missing values last through an
+//! explicit `IS NULL` term, `seq` last), tree sets and the read scope (10.7); `values` join the
+//! index and relation rows of the page to that statement. A document read adds one statement for
+//! the documents (13.2). Deciding whether an index key may be used reads `oxleaf_index_state` at
+//! most once per process while the scope stays current, as uncounted bookkeeping. No statement
+//! evaluates a condition on the JSON of a document (D-STORE-13).
+
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Utc};
+
+use super::exec::{Bind, Exec, Row, Shared};
+use super::limits::{
+    MAX_IDS, MAX_IN_VALUES, MAX_ORDER_KEYS, MAX_SEARCH_QUERY_CHARS, MAX_SEARCH_QUERY_TOKENS,
+    MAX_TEXT_INDEX_CHARS,
+};
+use super::rows::{self, SUMMARY_FROM, summary, summary_columns};
+use super::{
+    Backend, Document, IndexKind, IndexValue, LeafSummary, ParentRef, StorageError, StoredLeaf,
+    Variant, index_state,
+};
+use crate::id::{AssetId, LeafId};
+use crate::query::{
+    Filter, Found, Load, OrderBy, QueryError, QuerySpec, ReadScope, ScopeRule, SystemKey, TreeSet,
+};
+use crate::schema::{FieldDef, FieldKind};
+
+// --- Statements ------------------------------------------------------------------------------------
+
+/// A statement's bound parameters while its text is built: each `bind` returns the placeholder
+/// of the value it appended.
+pub(crate) struct Statement {
+    backend: Backend,
+    pub(crate) binds: Vec<Bind>,
+}
+
+impl Statement {
+    pub(crate) fn new(backend: Backend) -> Statement {
+        Statement {
+            backend,
+            binds: Vec::new(),
+        }
+    }
+
+    /// Appends a parameter and returns its placeholder.
+    pub(crate) fn bind(&mut self, value: impl Into<Bind>) -> String {
+        self.binds.push(value.into());
+        format!("${}", self.binds.len())
+    }
+
+    /// Appends a time, truncated to milliseconds (2.2 rule 2), and returns its placeholder.
+    pub(crate) fn time(&mut self, at: DateTime<Utc>) -> String {
+        self.binds.push(Bind::Time(Some(super::time::truncate(at))));
+        self.backend.time_param(self.binds.len())
+    }
+
+    /// `IN (…)` over the values, or `None` when there are none (the condition is then false).
+    pub(crate) fn list<T: Into<Bind>>(
+        &mut self,
+        items: impl IntoIterator<Item = T>,
+    ) -> Option<String> {
+        let placeholders: Vec<String> = items.into_iter().map(|item| self.bind(item)).collect();
+        (!placeholders.is_empty()).then(|| format!("IN ({})", placeholders.join(", ")))
+    }
+}
+
+/// A condition that is never true.
+pub(crate) const NOTHING: &str = "1 = 0";
+
+/// `<column> IN (…)`, or a false condition for no values.
+pub(crate) fn in_list<T: Into<Bind>>(
+    st: &mut Statement,
+    column: &str,
+    items: impl IntoIterator<Item = T>,
+) -> String {
+    match st.list(items) {
+        Some(list) => format!("{column} {list}"),
+        None => NOTHING.to_owned(),
+    }
+}
+
+/// The `LIMIT`/`OFFSET` clause; the numbers are written into the text (they are integers).
+pub(crate) fn limit_clause(backend: Backend, limit: Option<u32>, offset: u32) -> String {
+    match (limit, offset, backend) {
+        (None, 0, _) => String::new(),
+        (Some(limit), 0, _) => format!(" LIMIT {limit}"),
+        (Some(limit), offset, _) => format!(" LIMIT {limit} OFFSET {offset}"),
+        (None, offset, Backend::Postgres) => format!(" OFFSET {offset}"),
+        (None, offset, Backend::Sqlite) => format!(" LIMIT -1 OFFSET {offset}"),
+    }
+}
+
+// --- Tree sets and scopes (10.7) ---------------------------------------------------------------
+
+/// The condition that the leaf `l` is in a tree set, evaluated on parent and lineage, so it holds
+/// for placeholders too. A set that names an unknown leaf or a leaf in the trash selects nothing;
+/// the condition is then false or `NULL`, which both mean "not in the set".
+pub(crate) fn tree_condition(st: &mut Statement, set: &TreeSet) -> String {
+    // The lineage of a named leaf outside the trash (with a suffix), or NULL.
+    fn lineage(st: &mut Statement, leaf: LeafId, suffix: &str) -> String {
+        format!(
+            "(SELECT t.lineage{suffix} FROM oxleaf_leaves t WHERE t.id = {} AND t.trashed_in IS NULL)",
+            st.bind(leaf)
+        )
+    }
+    match set {
+        TreeSet::All => "1 = 1".to_owned(),
+        TreeSet::SiteTree => "l.area = 'site'".to_owned(),
+        TreeSet::DataTree => "l.area = 'data'".to_owned(),
+        TreeSet::Leaf(leaf) => format!("l.id = {}", st.bind(*leaf)),
+        TreeSet::ChildrenOf(ParentRef::SiteRoot) => {
+            "(l.parent_id IS NULL AND l.area = 'site')".to_owned()
+        }
+        TreeSet::ChildrenOf(ParentRef::DataRoot) => {
+            "(l.parent_id IS NULL AND l.area = 'data')".to_owned()
+        }
+        TreeSet::ChildrenOf(ParentRef::Leaf(parent)) => format!(
+            "l.parent_id = (SELECT t.id FROM oxleaf_leaves t WHERE t.id = {} \
+             AND t.trashed_in IS NULL)",
+            st.bind(*parent)
+        ),
+        TreeSet::DescendantsOf(leaf) => {
+            let low = lineage(st, *leaf, "");
+            let high = lineage(st, *leaf, " || '~'");
+            format!("(l.lineage > {low} AND l.lineage < {high})")
+        }
+        TreeSet::SubtreeOf(leaf) => {
+            let low = lineage(st, *leaf, "");
+            let high = lineage(st, *leaf, " || '~'");
+            format!("(l.lineage >= {low} AND l.lineage < {high})")
+        }
+    }
+}
+
+/// The condition of a read scope over the localization `c` and its leaf `l`, for reads on the
+/// given sites; `None` for no restriction. A leaf on site `S` is in scope when a rule for `S` has
+/// it in `include`, in none of `exclude`, and of one of its content types when given.
+pub(crate) fn scope_condition(
+    st: &mut Statement,
+    scope: &ReadScope,
+    sites: &[&str],
+) -> Option<String> {
+    let rules = scope.rules()?;
+    let rules: Vec<String> = rules
+        .iter()
+        .filter(|rule| sites.contains(&rule.site.as_str()))
+        .map(|rule| rule_condition(st, rule))
+        .collect();
+    if rules.is_empty() {
+        return Some(NOTHING.to_owned());
+    }
+    Some(format!("({})", rules.join(" OR ")))
+}
+
+fn rule_condition(st: &mut Statement, rule: &ScopeRule) -> String {
+    let mut parts = vec![
+        format!("c.site = {}", st.bind(rule.site.as_str())),
+        tree_condition(st, &rule.include),
+    ];
+    for set in &rule.exclude {
+        // An excluded set that is NULL (an unknown leaf) excludes nothing.
+        parts.push(format!(
+            "NOT COALESCE({}, {NOTHING})",
+            tree_condition(st, set)
+        ));
+    }
+    if let Some(content_types) = &rule.content_types {
+        parts.push(in_list(
+            st,
+            "c.content_type",
+            content_types.iter().map(String::as_str),
+        ));
+    }
+    format!("({})", parts.join(" AND "))
+}
+
+// --- Search terms (11.4) -------------------------------------------------------------------------
+
+/// The terms of a search query: its first 16 tokens, and the key of the whole query.
+pub(crate) struct Terms {
+    pub(crate) tokens: Vec<String>,
+    pub(crate) key: String,
+}
+
+impl Terms {
+    /// The terms of `q`; `InvalidQuery` for more than 200 scalar values.
+    pub(crate) fn parse(q: &str) -> Result<Terms, StorageError> {
+        if q.chars().count() > MAX_SEARCH_QUERY_CHARS {
+            return Err(invalid(format!(
+                "a search query holds at most {MAX_SEARCH_QUERY_CHARS} characters"
+            )));
+        }
+        let mut tokens = crate::search::tokens(q);
+        let key = tokens.join(" ");
+        tokens.truncate(MAX_SEARCH_QUERY_TOKENS);
+        Ok(Terms { tokens, key })
+    }
+}
+
+/// Which columns of a search document a query token may match in (11.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Profile {
+    /// Title and text: `search_leaves` and `matching`.
+    Leaves,
+    /// Title and extra: `AssetProfile::Palette`.
+    Palette,
+    /// Title and text: `AssetProfile::Library`.
+    Library,
+}
+
+/// The join of `oxleaf_search` (unaliased, so SQLite's `MATCH` can name it) to the search
+/// document `sd`.
+pub(crate) fn search_join(backend: Backend) -> &'static str {
+    match backend {
+        Backend::Postgres => "JOIN oxleaf_search ON oxleaf_search.doc_id = sd.id",
+        Backend::Sqlite => "JOIN oxleaf_search ON oxleaf_search.rowid = sd.id",
+    }
+}
+
+/// The condition that the search document matches every token in a column of the profile
+/// (11.4): on Postgres a `tsquery` of prefix terms joined by `&`, cast from text; on SQLite an
+/// FTS5 `MATCH` of prefix terms joined by `AND` with a column filter. A token consists of letters
+/// and digits only, so neither form needs escaping.
+pub(crate) fn match_condition(st: &mut Statement, terms: &Terms, profile: Profile) -> String {
+    match st.backend {
+        Backend::Postgres => {
+            let all = terms
+                .tokens
+                .iter()
+                .map(|token| format!("'{token}':*"))
+                .collect::<Vec<_>>()
+                .join(" & ");
+            let mut condition =
+                format!("oxleaf_search.all_tsv @@ CAST({} AS tsquery)", st.bind(all));
+            // `all_tsv` holds the extra column of an asset too: check each token's columns.
+            let other = match profile {
+                Profile::Leaves => return condition,
+                Profile::Palette => "extra_tsv",
+                Profile::Library => "text_tsv",
+            };
+            for token in &terms.tokens {
+                let term = st.bind(format!("'{token}':*"));
+                condition.push_str(&format!(
+                    " AND (oxleaf_search.title_tsv @@ CAST({term} AS tsquery) \
+                     OR oxleaf_search.{other} @@ CAST({term} AS tsquery))"
+                ));
+            }
+            condition
+        }
+        Backend::Sqlite => {
+            let columns = match profile {
+                Profile::Leaves | Profile::Library => "c_title c_text",
+                Profile::Palette => "c_title c_extra",
+            };
+            let expression = terms
+                .tokens
+                .iter()
+                .map(|token| format!("{{{columns}}} : \"{token}\"*"))
+                .collect::<Vec<_>>()
+                .join(" AND ");
+            format!("oxleaf_search MATCH {}", st.bind(expression))
+        }
+    }
+}
+
+/// The match tier of 11.5 as a number (0 `Exact`, 1 `Prefix`, 2 `Title`, 3 `Text`), computed in
+/// the statement the same way on both databases.
+pub(crate) fn tier_expression(st: &mut Statement, terms: &Terms) -> String {
+    let key = st.bind(terms.key.as_str());
+    let chars = terms.key.chars().count();
+    let title = match st.backend {
+        Backend::Postgres => {
+            let all = terms
+                .tokens
+                .iter()
+                .map(|token| format!("'{token}':*"))
+                .collect::<Vec<_>>()
+                .join(" & ");
+            format!(
+                "oxleaf_search.title_tsv @@ CAST({} AS tsquery)",
+                st.bind(all)
+            )
+        }
+        // The title column holds storage's tokens separated by single spaces, so a title token
+        // starts with `token` exactly when " <title>" contains " <token>".
+        Backend::Sqlite => terms
+            .tokens
+            .iter()
+            .map(|token| {
+                format!(
+                    "instr(' ' || oxleaf_search.c_title, {}) > 0",
+                    st.bind(format!(" {token}"))
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" AND "),
+    };
+    format!(
+        "CASE WHEN sd.title_key = {key} THEN 0 WHEN substr(sd.title_key, 1, {chars}) = {key} \
+         THEN 1 WHEN {title} THEN 2 ELSE 3 END"
+    )
+}
+
+/// The tier of a stored tier number.
+pub(crate) fn tier_of(row: &Row) -> Result<crate::search::MatchTier, StorageError> {
+    use crate::search::MatchTier;
+    match row.int("tier")? {
+        0 => Ok(MatchTier::Exact),
+        1 => Ok(MatchTier::Prefix),
+        2 => Ok(MatchTier::Title),
+        _ => Ok(MatchTier::Text),
+    }
+}
+
+// --- Checking a query (10.8) ---------------------------------------------------------------------
+
+fn query(error: QueryError) -> StorageError {
+    StorageError::Query(error)
+}
+
+pub(crate) fn invalid(reason: String) -> StorageError {
+    query(QueryError::InvalidQuery { reason })
+}
+
+/// What a query is checked for: `count` ignores order, limit, offset, the terminal and what a
+/// summary is filled with.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    Find,
+    Count,
+}
+
+/// A typed index table, by the kind of its values.
+const fn table(kind: IndexKind) -> &'static str {
+    match kind {
+        IndexKind::Text => "oxleaf_index_text",
+        IndexKind::Number => "oxleaf_index_number",
+        IndexKind::Bool => "oxleaf_index_bool",
+        IndexKind::DateTime => "oxleaf_index_datetime",
+    }
+}
+
+const fn kind_name(kind: IndexKind) -> &'static str {
+    match kind {
+        IndexKind::Text => "text",
+        IndexKind::Number => "number",
+        IndexKind::Bool => "boolean",
+        IndexKind::DateTime => "date-time",
+    }
+}
+
+/// A filter on a typed index table, checked.
+#[derive(Clone, Debug)]
+enum Op {
+    Eq(IndexValue),
+    In(Vec<IndexValue>),
+    Gt(IndexValue),
+    Gte(IndexValue),
+    Lt(IndexValue),
+    Lte(IndexValue),
+    Between(IndexValue, IndexValue),
+    Null,
+    NotNull,
+}
+
+impl Op {
+    fn values(&self) -> Vec<&IndexValue> {
+        match self {
+            Op::Eq(value) | Op::Gt(value) | Op::Gte(value) | Op::Lt(value) | Op::Lte(value) => {
+                vec![value]
+            }
+            Op::In(values) => values.iter().collect(),
+            Op::Between(low, high) => vec![low, high],
+            Op::Null | Op::NotNull => Vec::new(),
+        }
+    }
+}
+
+/// The operators a kind allows (8.2) and how the error names them.
+fn allows(kind: IndexKind, op: &Op) -> Result<(), &'static str> {
+    let allowed = match kind {
+        IndexKind::Text => matches!(op, Op::Eq(_) | Op::In(_) | Op::Null | Op::NotNull),
+        IndexKind::Bool => matches!(op, Op::Eq(_) | Op::Null | Op::NotNull),
+        IndexKind::Number | IndexKind::DateTime => true,
+    };
+    if allowed {
+        return Ok(());
+    }
+    Err(match kind {
+        IndexKind::Text => "text with eq, in, null or not_null",
+        IndexKind::Bool => "boolean with eq, null or not_null",
+        IndexKind::Number | IndexKind::DateTime => "",
+    })
+}
+
+const fn value_fits(kind: IndexKind, value: &IndexValue) -> bool {
+    matches!(
+        (kind, value),
+        (IndexKind::Text, IndexValue::Text(_))
+            | (IndexKind::Number, IndexValue::Number(_))
+            | (IndexKind::Bool, IndexValue::Bool(_))
+            | (IndexKind::DateTime, IndexValue::DateTime(_))
+    )
+}
+
+/// A checked filter.
+#[derive(Clone, Debug)]
+enum Condition {
+    Typed {
+        kind: IndexKind,
+        field: String,
+        op: Op,
+    },
+    Refs {
+        field: Option<String>,
+        target_kind: &'static str,
+        targets: Vec<uuid::Uuid>,
+    },
+}
+
+/// A checked order key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Order {
+    Typed { kind: IndexKind, field: String },
+    Relation { field: String },
+    System(SystemKey),
+}
+
+/// A query after its checks.
+struct Checked<'s> {
+    site: &'s str,
+    conditions: Vec<Condition>,
+    order: Vec<(Order, bool)>,
+    /// The content types whose index state the read depends on (8.6).
+    indexed_types: Vec<String>,
+    /// The search tokens of `matching`; `None` restricts nothing.
+    terms: Option<Terms>,
+}
+
+/// The field at an index key (8.1): field handles through embedded structs only.
+fn field_at<'a>(shared: &'a Shared, content_type: &str, key: &str) -> Option<&'a FieldDef> {
+    let schema = &shared.schema;
+    let mut segments = key.split('.');
+    let mut field = schema.content_type(content_type)?.field(segments.next()?)?;
+    for segment in segments {
+        let FieldKind::Struct { group } = &field.kind else {
+            return None;
+        };
+        field = schema.group(group)?.field(segment)?;
+    }
+    Some(field)
+}
+
+/// The content types a key is checked against; empty when the query is not restricted to any.
+fn content_types(spec: &QuerySpec) -> &[String] {
+    spec.content_types.as_deref().unwrap_or(&[])
+}
+
+fn unknown_field(field: &str, content_type: &str) -> QueryError {
+    QueryError::UnknownField {
+        field: field.to_owned(),
+        content_type: content_type.to_owned(),
+    }
+}
+
+/// `NotIndexed` for a field of the content type, `UnknownField` otherwise.
+fn not_resolved(shared: &Shared, content_type: &str, key: &str) -> QueryError {
+    match field_at(shared, content_type, key) {
+        Some(_) => QueryError::NotIndexed {
+            field: key.to_owned(),
+            content_type: content_type.to_owned(),
+        },
+        None => unknown_field(key, content_type),
+    }
+}
+
+/// The kind of the typed index table of a key in every content type of the query (10.3).
+fn typed_kind(shared: &Shared, types: &[String], key: &str) -> Result<IndexKind, QueryError> {
+    if types.is_empty() {
+        // Without content types no key names an index (10.3).
+        return Err(unknown_field(key, ""));
+    }
+    let mut kinds = Vec::with_capacity(types.len());
+    for content_type in types {
+        let field = shared
+            .plan
+            .fields(content_type)
+            .iter()
+            .find(|field| field.key == key);
+        match field {
+            Some(field) => match field.kind {
+                Some(kind) => kinds.push(kind),
+                None => {
+                    return Err(QueryError::TypeMismatch {
+                        field: key.to_owned(),
+                        expected: "an indexed text, number, boolean or date-time field".to_owned(),
+                    });
+                }
+            },
+            None => return Err(not_resolved(shared, content_type, key)),
+        }
+    }
+    let kind = kinds[0];
+    if kinds.iter().any(|other| *other != kind) {
+        return Err(QueryError::TypeMismatch {
+            field: key.to_owned(),
+            expected: kind_name(kind).to_owned(),
+        });
+    }
+    Ok(kind)
+}
+
+/// A key of `where_rel`, `where_asset` or a reference value: a relation, asset, link or rich text
+/// field in every content type of the query. Without content types the key is read as given.
+fn check_reference_key(shared: &Shared, types: &[String], key: &str) -> Result<(), QueryError> {
+    for content_type in types {
+        match field_at(shared, content_type, key) {
+            Some(field)
+                if matches!(
+                    field.kind,
+                    FieldKind::Relation { .. }
+                        | FieldKind::Asset { .. }
+                        | FieldKind::Link { .. }
+                        | FieldKind::RichText(_)
+                ) => {}
+            Some(_) => {
+                return Err(QueryError::TypeMismatch {
+                    field: key.to_owned(),
+                    expected: "a relation, asset, link or rich text field".to_owned(),
+                });
+            }
+            None => return Err(unknown_field(key, content_type)),
+        }
+    }
+    Ok(())
+}
+
+fn check_filter(
+    shared: &Shared,
+    types: &[String],
+    filter: &Filter,
+) -> Result<Condition, QueryError> {
+    let (key, op) = match filter {
+        Filter::Eq(key, value) => (key, Op::Eq(value.clone())),
+        Filter::In(key, values) => (key, Op::In(values.clone())),
+        Filter::Gt(key, value) => (key, Op::Gt(value.clone())),
+        Filter::Gte(key, value) => (key, Op::Gte(value.clone())),
+        Filter::Lt(key, value) => (key, Op::Lt(value.clone())),
+        Filter::Lte(key, value) => (key, Op::Lte(value.clone())),
+        Filter::Between(key, low, high) => (key, Op::Between(low.clone(), high.clone())),
+        Filter::Null(key) => (key, Op::Null),
+        Filter::NotNull(key) => (key, Op::NotNull),
+        Filter::Rel { field, targets } => {
+            if let Some(key) = field {
+                check_reference_key(shared, types, key)?;
+            }
+            return Ok(Condition::Refs {
+                field: field.clone(),
+                target_kind: "leaf",
+                targets: targets.iter().map(LeafId::as_uuid).collect(),
+            });
+        }
+        Filter::Asset { field, asset } => {
+            if let Some(key) = field {
+                check_reference_key(shared, types, key)?;
+            }
+            return Ok(Condition::Refs {
+                field: field.clone(),
+                target_kind: "asset",
+                targets: vec![asset.as_uuid()],
+            });
+        }
+    };
+    let kind = typed_kind(shared, types, key)?;
+    if op
+        .values()
+        .into_iter()
+        .any(|value| !value_fits(kind, value))
+    {
+        return Err(QueryError::TypeMismatch {
+            field: key.clone(),
+            expected: kind_name(kind).to_owned(),
+        });
+    }
+    allows(kind, &op).map_err(|expected| QueryError::TypeMismatch {
+        field: key.clone(),
+        expected: expected.to_owned(),
+    })?;
+    Ok(Condition::Typed {
+        kind,
+        field: key.clone(),
+        op,
+    })
+}
+
+/// How an order key resolves in one content type (10.6), the first hit winning: a sortable index
+/// key, a single relation field, a system key.
+fn order_in(shared: &Shared, content_type: &str, key: &str) -> Result<Order, QueryError> {
+    let indexed = shared
+        .plan
+        .fields(content_type)
+        .iter()
+        .find(|field| field.key == key);
+    if let Some(field) = indexed
+        && let Some(kind) = field.kind
+        && !field.multi
+    {
+        return Ok(Order::Typed {
+            kind,
+            field: key.to_owned(),
+        });
+    }
+    let field = field_at(shared, content_type, key);
+    if let Some(field) = field
+        && let FieldKind::Relation {
+            multiple: false, ..
+        } = field.kind
+    {
+        return Ok(Order::Relation {
+            field: key.to_owned(),
+        });
+    }
+    if let Some(system) = system_key(key) {
+        return Ok(Order::System(system));
+    }
+    let not_sortable = indexed.is_some()
+        || field.is_some_and(|field| {
+            matches!(
+                field.kind,
+                FieldKind::Relation { multiple: true, .. } | FieldKind::Asset { .. }
+            )
+        });
+    if not_sortable {
+        return Err(QueryError::NotSortable {
+            field: key.to_owned(),
+        });
+    }
+    Err(not_resolved(shared, content_type, key))
+}
+
+fn system_key(key: &str) -> Option<SystemKey> {
+    [
+        SystemKey::Title,
+        SystemKey::Position,
+        SystemKey::Depth,
+        SystemKey::Path,
+        SystemKey::UpdatedAt,
+        SystemKey::PublishedAt,
+        SystemKey::CreatedAt,
+    ]
+    .into_iter()
+    .find(|system| system.as_str() == key)
+}
+
+fn check_order(shared: &Shared, types: &[String], by: &OrderBy) -> Result<Order, QueryError> {
+    let key = match by {
+        OrderBy::System(system) => return Ok(Order::System(*system)),
+        OrderBy::Key(key) => key,
+    };
+    if types.is_empty() {
+        // Without content types only system keys resolve.
+        return system_key(key)
+            .map(Order::System)
+            .ok_or_else(|| unknown_field(key, ""));
+    }
+    let mut resolved: Option<Order> = None;
+    for content_type in types {
+        let order = order_in(shared, content_type, key)?;
+        match &resolved {
+            None => resolved = Some(order),
+            Some(first) if *first == order => {}
+            Some(_) => {
+                return Err(QueryError::InvalidQuery {
+                    reason: format!(
+                        "the order key {key} does not resolve the same way in every content type"
+                    ),
+                });
+            }
+        }
+    }
+    resolved.ok_or_else(|| unknown_field(key, ""))
+}
+
+/// A key of `values`: an index key with a typed table, or a relation or asset field (10.4).
+fn check_value_key(shared: &Shared, types: &[String], key: &str) -> Result<(), QueryError> {
+    for content_type in types {
+        let indexed = shared
+            .plan
+            .fields(content_type)
+            .iter()
+            .find(|field| field.key == key);
+        if indexed.is_some_and(|field| field.kind.is_some()) {
+            continue;
+        }
+        match field_at(shared, content_type, key) {
+            Some(field)
+                if matches!(
+                    field.kind,
+                    FieldKind::Relation { .. } | FieldKind::Asset { .. }
+                ) => {}
+            Some(_) if indexed.is_some() => {
+                return Err(QueryError::TypeMismatch {
+                    field: key.to_owned(),
+                    expected: "an indexed text, number, boolean or date-time field, or a \
+                               relation or asset field"
+                        .to_owned(),
+                });
+            }
+            _ => return Err(not_resolved(shared, content_type, key)),
+        }
+    }
+    Ok(())
+}
+
+/// Every check of 10.8 that needs no statement, in its order.
+fn check<'s>(
+    shared: &Shared,
+    spec: &'s QuerySpec,
+    purpose: Purpose,
+) -> Result<Checked<'s>, StorageError> {
+    let site = spec
+        .site
+        .as_deref()
+        .ok_or(StorageError::Query(QueryError::SiteRequired))?;
+    if shared.sites.site(site).is_none() {
+        return Err(StorageError::UnknownSite {
+            site: site.to_owned(),
+        });
+    }
+    for content_type in content_types(spec) {
+        if shared.schema.content_type(content_type).is_none() {
+            return Err(StorageError::UnknownContentType {
+                content_type: content_type.clone(),
+            });
+        }
+    }
+    let types = content_types(spec);
+
+    let conditions = spec
+        .filters
+        .iter()
+        .map(|filter| check_filter(shared, types, filter))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(query)?;
+    let order = match purpose {
+        Purpose::Count => Vec::new(),
+        Purpose::Find => spec
+            .order
+            .iter()
+            .map(|key| Ok((check_order(shared, types, &key.by)?, key.descending)))
+            .collect::<Result<Vec<_>, QueryError>>()
+            .map_err(query)?,
+    };
+    if purpose == Purpose::Find {
+        for key in &spec.values {
+            check_value_key(shared, types, key).map_err(query)?;
+        }
+    }
+
+    // InvalidQuery: the limits of 2.6 and the rules of the variants (10.5, 10.8).
+    if purpose == Purpose::Find && spec.order.len() > MAX_ORDER_KEYS {
+        return Err(invalid(format!(
+            "a query has at most {MAX_ORDER_KEYS} order keys"
+        )));
+    }
+    if spec.ids.as_ref().is_some_and(|ids| ids.len() > MAX_IDS) {
+        return Err(invalid(format!("ids takes at most {MAX_IDS} identifiers")));
+    }
+    if spec
+        .filters
+        .iter()
+        .any(|filter| matches!(filter, Filter::In(_, values) if values.len() > MAX_IN_VALUES))
+    {
+        return Err(invalid(format!(
+            "where_in takes at most {MAX_IN_VALUES} values"
+        )));
+    }
+    if spec.variant == Variant::Live {
+        let draft_only = [
+            (spec.statuses.is_some(), "where_status"),
+            (spec.matching.is_some(), "matching"),
+            (spec.include_absent, "include_absent"),
+        ];
+        if let Some((_, option)) = draft_only.iter().find(|(set, _)| *set) {
+            return Err(invalid(format!("{option} is only for working-draft reads")));
+        }
+    }
+    if purpose == Purpose::Find && spec.include_absent && spec.load == Load::Documents {
+        return Err(invalid(
+            "include_absent is only for reads of summaries".to_owned(),
+        ));
+    }
+    let terms = match &spec.matching {
+        None => None,
+        Some(q) => Some(Terms::parse(q)?).filter(|terms| !terms.tokens.is_empty()),
+    };
+
+    let uses_index = conditions
+        .iter()
+        .any(|condition| matches!(condition, Condition::Typed { .. }))
+        || order
+            .iter()
+            .any(|(order, _)| matches!(order, Order::Typed { .. }));
+    let indexed_types = if uses_index {
+        types.to_vec()
+    } else {
+        Vec::new()
+    };
+    Ok(Checked {
+        site,
+        conditions,
+        order,
+        indexed_types,
+        terms,
+    })
+}
+
+/// `IndexStale` for a stale content type the read filters or orders on (8.6, TC-STORAGE-04).
+async fn require_current(exec: &mut Exec<'_>, checked: &Checked<'_>) -> Result<(), StorageError> {
+    for content_type in &checked.indexed_types {
+        index_state::require_current(exec, content_type).await?;
+    }
+    Ok(())
+}
+
+// --- The statement of a query --------------------------------------------------------------------
+
+/// A filter value, bound by its kind; text is cut to 255 scalar values as the index holds it.
+fn bind_value(st: &mut Statement, value: &IndexValue) -> String {
+    match value {
+        IndexValue::Text(text) => {
+            st.bind(text.chars().take(MAX_TEXT_INDEX_CHARS).collect::<String>())
+        }
+        IndexValue::Number(number) => st.bind(*number),
+        IndexValue::Bool(flag) => st.bind(*flag),
+        IndexValue::DateTime(at) => st.time(*at),
+        IndexValue::Leaf(leaf) => st.bind(*leaf),
+        IndexValue::Asset(asset) => st.bind(*asset),
+    }
+}
+
+/// The SQL of a checked filter over the localization `c`, reading the rows of `variant`.
+fn condition_sql(st: &mut Statement, condition: &Condition, variant: &str, site: &str) -> String {
+    match condition {
+        Condition::Typed { kind, field, op } => {
+            // The test on the row's value; empty for null and not_null.
+            let compare = |st: &mut Statement, operator: &str, value: &IndexValue| {
+                format!(" AND x.value {operator} {}", bind_value(st, value))
+            };
+            let test = match op {
+                Op::Null | Op::NotNull => String::new(),
+                Op::In(values) if values.is_empty() => return NOTHING.to_owned(),
+                Op::In(values) => {
+                    let list: Vec<String> =
+                        values.iter().map(|value| bind_value(st, value)).collect();
+                    format!(" AND x.value IN ({})", list.join(", "))
+                }
+                Op::Eq(value) => compare(st, "=", value),
+                Op::Gt(value) => compare(st, ">", value),
+                Op::Gte(value) => compare(st, ">=", value),
+                Op::Lt(value) => compare(st, "<", value),
+                Op::Lte(value) => compare(st, "<=", value),
+                Op::Between(low, high) => {
+                    let low = compare(st, ">=", low);
+                    let high = compare(st, "<=", high);
+                    format!("{low}{high}")
+                }
+            };
+            let exists = format!(
+                "EXISTS (SELECT 1 FROM {} x WHERE x.leaf_id = c.leaf_id AND x.site = c.site \
+                 AND x.variant = {variant} AND x.field = {}{test})",
+                table(*kind),
+                st.bind(field.as_str())
+            );
+            match op {
+                // No row: the document has no value for the key.
+                Op::Null => format!("NOT {exists}"),
+                _ => exists,
+            }
+        }
+        Condition::Refs {
+            field,
+            target_kind,
+            targets,
+        } => {
+            let Some(list) = st.list(targets.iter().copied()) else {
+                return NOTHING.to_owned();
+            };
+            let field = match field {
+                Some(field) => format!(" AND r.field_key = {}", st.bind(field.as_str())),
+                None => String::new(),
+            };
+            format!(
+                "c.leaf_id IN (SELECT r.source_leaf_id FROM oxleaf_relations r \
+                 WHERE r.target_id {list} AND r.target_kind = '{target_kind}'{field} \
+                 AND r.site = {} AND r.variant = {variant})",
+                st.bind(site)
+            )
+        }
+    }
+}
+
+/// The `WHERE` conditions of a query over the localization `c` and its leaf `l`.
+fn conditions(
+    st: &mut Statement,
+    spec: &QuerySpec,
+    checked: &Checked<'_>,
+    variant: &str,
+) -> Vec<String> {
+    let mut all = vec![format!("c.site = {}", st.bind(checked.site))];
+    all.push("NOT c.trashed".to_owned());
+    match spec.variant {
+        Variant::Live => {
+            all.push("c.state = 'enabled' AND c.reachable AND c.live_hash IS NOT NULL".to_owned())
+        }
+        Variant::Draft if spec.include_absent && checked.conditions.is_empty() => {}
+        // A placeholder has no document: it matches no filter of 10.3 (TC-STORAGE-03).
+        Variant::Draft => all.push("c.state <> 'absent'".to_owned()),
+    }
+    if let Some(types) = &spec.content_types {
+        all.push(in_list(
+            st,
+            "c.content_type",
+            types.iter().map(String::as_str),
+        ));
+    }
+    if let Some(ids) = &spec.ids {
+        all.push(in_list(st, "c.leaf_id", ids.iter().copied()));
+    }
+    if let Some(tree) = &spec.tree {
+        all.push(tree_condition(st, tree));
+    }
+    if let Some(scope) = scope_condition(st, &spec.scope, &[checked.site]) {
+        all.push(scope);
+    }
+    if let Some(statuses) = &spec.statuses {
+        all.push(in_list(
+            st,
+            "c.status",
+            statuses.iter().map(|status| status.as_str()),
+        ));
+    }
+    if let Some(terms) = &checked.terms {
+        let site = st.bind(checked.site);
+        let matches = match_condition(st, terms, Profile::Leaves);
+        all.push(format!(
+            "c.leaf_id IN (SELECT sd.leaf_id FROM oxleaf_search_docs sd {} \
+             WHERE sd.kind = 'leaf' AND sd.site = {site} AND {matches})",
+            search_join(st.backend)
+        ));
+    }
+    for condition in &checked.conditions {
+        all.push(condition_sql(st, condition, variant, checked.site));
+    }
+    all
+}
+
+/// One term of an `ORDER BY` list: an expression and whether it is descending.
+type OrderTerm = (String, bool);
+
+/// The text of an `ORDER BY` list.
+fn order_list(terms: &[OrderTerm]) -> String {
+    terms
+        .iter()
+        .map(|(expression, descending)| {
+            if *descending {
+                format!("{expression} DESC")
+            } else {
+                expression.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The joins and the `ORDER BY` terms of a query (10.6): each key with missing values last through
+/// an explicit `IS NULL` term, then `seq`; without keys `position`, then `seq`.
+fn order_sql(
+    st: &mut Statement,
+    spec: &QuerySpec,
+    checked: &Checked<'_>,
+    variant: &str,
+) -> (String, Vec<OrderTerm>) {
+    let mut joins = String::new();
+    let mut terms: Vec<OrderTerm> = Vec::new();
+    if checked.order.is_empty() {
+        let terms = vec![
+            ("l.position".to_owned(), false),
+            ("l.seq".to_owned(), false),
+        ];
+        return (joins, terms);
+    }
+    for (n, (order, descending)) in checked.order.iter().enumerate() {
+        let descending = *descending;
+        match order {
+            Order::Typed { kind, field } => {
+                let alias = format!("o{n}");
+                joins.push_str(&format!(
+                    " LEFT JOIN {} {alias} ON {alias}.leaf_id = c.leaf_id AND {alias}.site = c.site \
+                     AND {alias}.variant = {variant} AND {alias}.field = {} AND {alias}.ord = 0",
+                    table(*kind),
+                    st.bind(field.as_str())
+                ));
+                if *kind == IndexKind::Text {
+                    // The sort key, then the exact value (8.3); descending reverses both.
+                    terms.push((format!("{alias}.sort_key IS NULL"), false));
+                    terms.push((format!("{alias}.sort_key"), descending));
+                    terms.push((format!("{alias}.value"), descending));
+                } else {
+                    terms.push((format!("{alias}.value IS NULL"), false));
+                    terms.push((format!("{alias}.value"), descending));
+                }
+            }
+            Order::Relation { field } => {
+                // The title key of the target's row on the same site, for the same variant; a
+                // target missing, in the trash or (published) without a live version has none.
+                let reference = format!("r{n}");
+                let target = format!("t{n}");
+                let (live, key) = match spec.variant {
+                    Variant::Draft => (String::new(), "title_key"),
+                    Variant::Live => (
+                        format!(" AND {target}.live_hash IS NOT NULL"),
+                        "live_title_key",
+                    ),
+                };
+                joins.push_str(&format!(
+                    " LEFT JOIN oxleaf_relations {reference} ON {reference}.source_leaf_id = c.leaf_id \
+                     AND {reference}.site = c.site AND {reference}.variant = {variant} \
+                     AND {reference}.field_key = {} AND {reference}.target_kind = 'leaf' \
+                     LEFT JOIN oxleaf_localizations {target} ON {target}.leaf_id = {reference}.target_id \
+                     AND {target}.site = c.site AND NOT {target}.trashed{live}",
+                    st.bind(field.as_str())
+                ));
+                terms.push((format!("{target}.{key} IS NULL"), false));
+                terms.push((format!("{target}.{key}"), descending));
+            }
+            Order::System(system) => {
+                let column = match (system, spec.variant) {
+                    (SystemKey::Title, Variant::Draft) => "c.title_key",
+                    (SystemKey::Title, Variant::Live) => "c.live_title_key",
+                    (SystemKey::Position, _) => "l.position",
+                    (SystemKey::Depth, _) => "l.depth",
+                    (SystemKey::Path, _) => "c.path",
+                    (SystemKey::UpdatedAt, Variant::Draft) => "dd.written_at",
+                    (SystemKey::UpdatedAt, Variant::Live) => "dl.written_at",
+                    (SystemKey::PublishedAt, _) => "c.published_at",
+                    (SystemKey::CreatedAt, _) => "l.created_at",
+                };
+                terms.push((format!("{column} IS NULL"), false));
+                terms.push((column.to_owned(), descending));
+            }
+        }
+    }
+    terms.push(("l.seq".to_owned(), false));
+    (joins, terms)
+}
+
+/// The number of children outside the trash, the same on every site (10.4).
+const CHILD_COUNT: &str = ", (SELECT count(*) FROM oxleaf_leaves k WHERE k.site_group = l.site_group \
+     AND k.area = l.area AND k.parent_id = c.leaf_id AND k.trashed_in IS NULL) AS child_count";
+
+// --- find and count ------------------------------------------------------------------------------
+
+/// `StorageRead::find` (10.9).
+pub(crate) async fn find(exec: &mut Exec<'_>, spec: &QuerySpec) -> Result<Found, StorageError> {
+    let shared = exec.shared();
+    let backend = exec.backend();
+    let checked = check(shared, spec, Purpose::Find)?;
+    require_current(exec, &checked).await?;
+
+    let mut st = Statement::new(backend);
+    let variant = st.bind(spec.variant.as_str());
+    let conditions = conditions(&mut st, spec, &checked, &variant);
+    let (joins, order) = order_sql(&mut st, spec, &checked, &variant);
+    let columns = format!(
+        "{}{}",
+        summary_columns(backend),
+        if spec.child_count { CHILD_COUNT } else { "" }
+    );
+    let from_where = format!("{SUMMARY_FROM}{joins} WHERE {}", conditions.join(" AND "));
+    let cut = limit_clause(backend, spec.limit, spec.offset);
+    let summaries = if spec.values.is_empty() {
+        let sql = format!(
+            "SELECT {columns} {from_where} ORDER BY {}{cut}",
+            order_list(&order)
+        );
+        let rows = exec.fetch_all(&sql, st.binds).await?;
+        rows.iter()
+            .map(|row| summary_of(row, spec.child_count))
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        // The page and the values of its leaves in one statement (13.2: a summaries read is
+        // one statement): the page is cut in a CTE that also selects its order terms, the
+        // value rows are joined to it, and the outer order repeats the page's.
+        let keys: String = order
+            .iter()
+            .enumerate()
+            .map(|(n, (expression, _))| format!(", {expression} AS k{n}"))
+            .collect();
+        let outer: Vec<OrderTerm> = order
+            .iter()
+            .enumerate()
+            .map(|(n, (_, descending))| (format!("page.k{n}"), *descending))
+            .collect();
+        let values = values_union(&mut st, spec, checked.site);
+        let sql = format!(
+            "WITH page AS MATERIALIZED (SELECT {columns}{keys} {from_where} ORDER BY {}{cut}) \
+             SELECT page.*, v.field AS value_field, v.vkind AS value_kind, v.vtext AS value_text, \
+             v.vnum AS value_number, v.vbool AS value_bool, v.vtarget AS value_target \
+             FROM page LEFT JOIN ({values}) v ON v.leaf_id = page.id \
+             ORDER BY {}, v.field, v.ord",
+            order_list(&order),
+            order_list(&outer),
+        );
+        let rows = exec.fetch_all(&sql, st.binds).await?;
+        summaries_with_values(&rows, spec.child_count)?
+    };
+
+    if spec.load == Load::Summaries || summaries.is_empty() {
+        return Ok(Found {
+            summaries,
+            documents: Vec::new(),
+        });
+    }
+    let mut documents = load_documents(exec, spec.variant, checked.site, &summaries).await?;
+    let mut kept = Vec::with_capacity(summaries.len());
+    let mut stored = Vec::with_capacity(summaries.len());
+    for leaf in summaries {
+        // A document removed between the two statements (outside a `Tx`) drops its row.
+        if let Some((document, hash, written_at)) = documents.remove(&leaf.id.as_uuid()) {
+            stored.push(StoredLeaf {
+                summary: leaf.clone(),
+                variant: spec.variant,
+                document,
+                hash,
+                written_at,
+            });
+            kept.push(leaf);
+        }
+    }
+    Ok(Found {
+        summaries: kept,
+        documents: stored,
+    })
+}
+
+/// `StorageRead::count` (10.9): the rows `find` would return, ignoring order, limit and offset.
+pub(crate) async fn count(exec: &mut Exec<'_>, spec: &QuerySpec) -> Result<u64, StorageError> {
+    let shared = exec.shared();
+    let checked = check(shared, spec, Purpose::Count)?;
+    require_current(exec, &checked).await?;
+
+    let mut st = Statement::new(exec.backend());
+    let variant = st.bind(spec.variant.as_str());
+    let conditions = conditions(&mut st, spec, &checked, &variant);
+    let sql = format!(
+        "SELECT count(*) AS n FROM oxleaf_localizations c JOIN oxleaf_leaves l ON l.id = c.leaf_id \
+         WHERE {}",
+        conditions.join(" AND ")
+    );
+    let n = exec
+        .fetch_optional(&sql, st.binds)
+        .await?
+        .map_or(Ok(0), |row| row.int("n"))?;
+    Ok(u64::try_from(n).unwrap_or(0))
+}
+
+/// The documents of the variant read for the leaves of a result, by leaf: one statement.
+async fn load_documents(
+    exec: &mut Exec<'_>,
+    variant: Variant,
+    site: &str,
+    summaries: &[LeafSummary],
+) -> Result<BTreeMap<uuid::Uuid, (Document, String, DateTime<Utc>)>, StorageError> {
+    let backend = exec.backend();
+    let mut st = Statement::new(backend);
+    let site_sql = st.bind(site);
+    let variant_sql = st.bind(variant.as_str());
+    let ids = in_list(&mut st, "d.leaf_id", summaries.iter().map(|leaf| leaf.id));
+    let sql = format!(
+        "SELECT d.leaf_id, {}, d.hash, {} FROM oxleaf_documents d \
+         WHERE d.site = {site_sql} AND d.variant = {variant_sql} AND {ids}",
+        backend.json_column("d.body"),
+        backend.time_column("d.written_at"),
+    );
+    let mut documents = BTreeMap::new();
+    for row in exec.fetch_all(&sql, st.binds).await? {
+        let leaf = rows::leaf_id(&row, "leaf_id")?;
+        let document = Document::from_envelope(&row.text("body")?).map_err(|error| {
+            query(QueryError::Decode {
+                leaf,
+                site: site.to_owned(),
+                message: error.to_string(),
+            })
+        })?;
+        documents.insert(
+            leaf.as_uuid(),
+            (document, row.text("hash")?, row.time("written_at")?),
+        );
+    }
+    Ok(documents)
+}
+
+/// A summary from a row of a summaries read, with its child count when the read asked for it.
+fn summary_of(row: &Row, child_count: bool) -> Result<LeafSummary, StorageError> {
+    let mut leaf = summary(row)?;
+    if child_count {
+        leaf.child_count = Some(rows::number(row, "child_count")?);
+    }
+    Ok(leaf)
+}
+
+/// The value rows of the leaves of the CTE `page` for the keys of `spec.values` (10.4), over the
+/// four index tables and the relation index, as `(leaf_id, field, ord, vkind, vtext, vnum, vbool,
+/// vtarget)`.
+fn values_union(st: &mut Statement, spec: &QuerySpec, site: &str) -> String {
+    let backend = st.backend;
+    let site_sql = st.bind(site);
+    let variant_sql = st.bind(spec.variant.as_str());
+    let keys = st
+        .list(spec.values.iter().map(String::as_str))
+        .unwrap_or_else(|| NOTHING.to_owned());
+    let ids = "IN (SELECT page.id FROM page)";
+    let (null_text, null_number, null_bool, null_uuid) = match backend {
+        Backend::Postgres => (
+            "CAST(NULL AS text)",
+            "CAST(NULL AS double precision)",
+            "CAST(NULL AS boolean)",
+            "CAST(NULL AS uuid)",
+        ),
+        Backend::Sqlite => ("NULL", "NULL", "NULL", "NULL"),
+    };
+    let time = match backend {
+        Backend::Postgres => {
+            "to_char(x.value AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
+        }
+        Backend::Sqlite => "x.value",
+    };
+    let index = |table: &str, kind: &str, text: &str, number: &str, flag: &str| {
+        format!(
+            "SELECT x.leaf_id AS leaf_id, x.field AS field, x.ord AS ord, '{kind}' AS vkind, \
+             {text} AS vtext, {number} AS vnum, {flag} AS vbool, {null_uuid} AS vtarget \
+             FROM {table} x WHERE x.site = {site_sql} AND x.variant = {variant_sql} \
+             AND x.field {keys} AND x.leaf_id {ids}"
+        )
+    };
+    let branches = [
+        index(
+            "oxleaf_index_text",
+            "text",
+            "x.value",
+            null_number,
+            null_bool,
+        ),
+        index(
+            "oxleaf_index_number",
+            "number",
+            null_text,
+            "x.value",
+            null_bool,
+        ),
+        index(
+            "oxleaf_index_datetime",
+            "datetime",
+            time,
+            null_number,
+            null_bool,
+        ),
+        index(
+            "oxleaf_index_bool",
+            "bool",
+            null_text,
+            null_number,
+            "x.value",
+        ),
+        format!(
+            "SELECT r.source_leaf_id, r.field_key, r.ord, r.target_kind, {null_text}, \
+             {null_number}, {null_bool}, r.target_id FROM oxleaf_relations r \
+             WHERE r.site = {site_sql} AND r.variant = {variant_sql} \
+             AND r.field_key {keys} AND r.source_leaf_id {ids}"
+        ),
+    ];
+    branches.join(" UNION ALL ")
+}
+
+/// The summaries of a read with values: the rows of one leaf are adjacent (the page's order is
+/// total) and ordered by field and `ord`, so each value is appended in stored order; a leaf
+/// without a value for a key has no entry for it (10.4).
+fn summaries_with_values(
+    rows: &[Row],
+    child_count: bool,
+) -> Result<Vec<LeafSummary>, StorageError> {
+    let corrupt = |what: &str| StorageError::Database {
+        message: format!("an index row holds {what}"),
+    };
+    let mut summaries: Vec<LeafSummary> = Vec::new();
+    for row in rows {
+        let id = rows::leaf_id(row, "id")?;
+        if summaries.last().is_none_or(|leaf| leaf.id != id) {
+            summaries.push(summary_of(row, child_count)?);
+        }
+        let Some(kind) = row.opt_text("value_kind")? else {
+            continue;
+        };
+        let value = match kind.as_str() {
+            "text" => IndexValue::Text(row.text("value_text")?),
+            "number" => IndexValue::Number(row.float("value_number")?),
+            "datetime" => IndexValue::DateTime(super::time::from_text(&row.text("value_text")?)?),
+            "bool" => IndexValue::Bool(row.bool("value_bool")?),
+            "leaf" => IndexValue::Leaf(
+                LeafId::from_uuid(row.uuid("value_target")?)
+                    .map_err(|_| corrupt("the nil UUID"))?,
+            ),
+            "asset" => IndexValue::Asset(
+                AssetId::from_uuid(row.uuid("value_target")?)
+                    .map_err(|_| corrupt("the nil UUID"))?,
+            ),
+            other => return Err(corrupt(&format!("the value kind {other:?}"))),
+        };
+        if let Some(leaf) = summaries.last_mut() {
+            leaf.values
+                .entry(row.text("value_field")?)
+                .or_default()
+                .push(value);
+        }
+    }
+    Ok(summaries)
+}

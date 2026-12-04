@@ -37,18 +37,74 @@ mod app;
 pub mod bench;
 pub mod compile_fail;
 mod database;
+mod ids;
 mod outcome;
 mod paths;
 mod query;
 mod request;
+pub mod seed;
+mod storage;
 pub mod ux;
 
-pub use self::app::{BootFailure, CommandOutput, TestApp, TestAppBuilder};
+pub use self::app::{BootFailure, CommandOutput, TestApp, TestAppBuilder, TestStore};
+pub use self::ids::fixture_id;
 pub use self::outcome::outcome;
 pub use self::query::TestDatabase;
 pub use self::request::{TestRequest, TestResponse};
+pub use self::storage::framework_execute;
 /// The now of the fixtures: where the clock of every app the kit builds starts.
 pub use crate::clock::FIXTURE_NOW;
+
+/// The seeds that live in the crate (docs/spec/harness.md 7): `TestApp::fixture(Fixture::Ux)`.
+///
+/// `Bench10k` arrives with the query slice, which builds its seed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Fixture {
+    /// The UX fixture of docs/spec/admin-ux.md section 4 (harness.md 7.4).
+    Ux,
+}
+
+impl Fixture {
+    /// The seed's name: the prefix of its templates and the value of `OXLEAF_FIXTURE`.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Fixture::Ux => "ux",
+        }
+    }
+
+    /// The seed's registration.
+    pub(crate) fn configure(self, ox: &mut crate::Oxleaf) {
+        match self {
+            Fixture::Ux => ux::configure(ox),
+        }
+    }
+
+    /// The default origin the kit gives a site of the seed's registration, where it is not the
+    /// one of a test schema (harness.md 4.2).
+    pub(crate) fn origin(self, site: &str) -> Option<&'static str> {
+        match (self, site) {
+            (Fixture::Ux, "brand-b-en") => Some("http://brand-b.localhost:8000"),
+            (Fixture::Ux, _) => None,
+        }
+    }
+
+    /// Loads the seed's content through `writer`.
+    pub(crate) async fn load(self, writer: &mut seed::SeedWriter<'_>) {
+        match self {
+            Fixture::Ux => ux::seed::load(writer).await,
+        }
+    }
+
+    /// The symbolic names the seed's content uses, with their UUIDs: the seed run through a
+    /// writer that writes nothing.
+    pub(crate) async fn names(self) -> std::collections::BTreeMap<String, uuid::Uuid> {
+        let names = seed::Names::default();
+        self.load(&mut seed::SeedWriter::names_only(&names)).await;
+        names
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
 
 /// The environment variable that selects the database of every app the kit builds in a process.
 const TEST_DB_VARIABLE: &str = "OXLEAF_TEST_DB";

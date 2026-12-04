@@ -1,5 +1,5 @@
-//! The test schemas of docs/spec/content-model.md 13 and of docs/spec/multisite.md ("Test
-//! schemas"), and the variants the ACs name.
+//! The test schemas of docs/spec/content-model.md 13, of docs/spec/multisite.md and of
+//! docs/spec/storage.md ("Test schemas"), and the variants the ACs name.
 //!
 //! Unless a schema says otherwise it has one site group `main` with the sites `main-en` (locale
 //! `en`) and `main-nl` (locale `nl`, prefix `/nl`), and no panels.
@@ -8,6 +8,7 @@ pub mod bare;
 pub mod hosts;
 pub mod kitchen;
 pub mod kitchen_shelf;
+pub mod lab;
 pub mod note_memo;
 pub mod page_landing;
 pub mod recursive;

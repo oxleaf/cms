@@ -1,0 +1,662 @@
+//! The seed writer (docs/spec/harness.md 7.2): how a seed writes its content, below the
+//! dispatcher, through the functions the owning modules provide for it.
+//!
+//! ```ignore
+//! use oxleaf::testing::seed::By;
+//!
+//! let mut seed = app.seed();
+//! seed.at("2026-11-10T09:00:00Z");
+//! seed.leaf("leaf.lab.a", "note", None, "lab-en", "a", json!({ "title": "A" }), By::User("user.uma")).await;
+//! seed.publish("leaf.lab.a", "lab-en", By::User("user.uma")).await;
+//! ```
+//!
+//! Every name a seed passes is a symbolic name: the writer derives its UUID with
+//! [`fixture_id`](super::fixture_id) and remembers it, so [`TestApp::id`](super::TestApp::id)
+//! knows it. Inside `fields`, a string `"@id:<name>"` becomes the UUID of that name.
+//!
+//! Each call is one transaction of its own and stores what the action it stands for stores
+//! (docs/spec/editorial-access.md 3, 5, 6, 7): the same documents, versions, revisions with
+//! their events and details, revision pointers, actors, sources and times. A call that cannot
+//! be stored panics: a seed that does not fit the app is a broken test.
+//!
+//! The storage slice builds the storage-level calls: `at`, `source`, `leaf`, `localize`, `save`,
+//! `publish` and `trash_leaf`. Users, invitations, tokens, the stored last site, schedules,
+//! assets, folders, redirects and audit entries arrive with the slices that build their stores.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use chrono::{DateTime, Utc};
+use serde_json::{Map, Value, json};
+use uuid::Uuid;
+
+use super::fixture_id;
+use crate::action::Source;
+use crate::clock::TestClock;
+use crate::id::{AssetId, LeafId, RevisionId, TokenId, UserId};
+use crate::schema::{ApplyError, AssetFacts, Fields, LeafFacts, RefLookup, SchemaDescription};
+use crate::site::SiteRegistry;
+use crate::storage::{
+    DocKind, Document, DraftWrite, NewLeaf, NewLocalization, NewRevision, ParentRef, PublishFrom,
+    Stamp, StampActor, StampNames, StampSource, Storage, StorageRead as _, Tx, Variant,
+};
+
+/// Who a seed call is made by: a symbolic name, `"user.ada"` or `"token.contentAgent"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    User(&'static str),
+    Token(&'static str),
+}
+
+/// The names a seed remembered, with their UUIDs.
+pub(crate) type Names = Mutex<BTreeMap<String, Uuid>>;
+
+/// Writes a seed into an app (docs/spec/harness.md 7.2). Get one with
+/// [`TestApp::seed`](super::TestApp::seed).
+pub struct SeedWriter<'a> {
+    /// Where the writes go; `None` when the writer only learns the names of a seed.
+    target: Option<Target<'a>>,
+    names: &'a Names,
+    source: StampSource,
+    /// The number of revisions of each localization this writer created, for a writer without
+    /// a target (it cannot ask the storage).
+    revisions: HashMap<(Uuid, String), u32>,
+}
+
+/// The app a seed is written into.
+pub(crate) struct Target<'a> {
+    pub(crate) storage: Arc<dyn Storage>,
+    pub(crate) clock: &'a TestClock,
+    pub(crate) schema: Arc<SchemaDescription>,
+    pub(crate) sites: Arc<SiteRegistry>,
+}
+
+/// A reference lookup that knows no target: a seed's references are stored as given
+/// (docs/spec/content-model.md 5.4, "a target the lookup does not know is not a problem here").
+struct KnowsNothing;
+
+impl RefLookup for KnowsNothing {
+    fn leaf(&self, _id: LeafId) -> Option<LeafFacts> {
+        None
+    }
+
+    fn asset(&self, _id: AssetId) -> Option<AssetFacts> {
+        None
+    }
+}
+
+impl<'a> SeedWriter<'a> {
+    /// A writer that writes into `target` and remembers names in `names`.
+    pub(crate) fn new(target: Target<'a>, names: &'a Names) -> Self {
+        Self {
+            target: Some(target),
+            names,
+            source: StampSource::Cli,
+            revisions: HashMap::new(),
+        }
+    }
+
+    /// A writer that writes nothing and only remembers the names a seed uses: how an app built
+    /// from a seed's template learns them.
+    pub(crate) fn names_only(names: &'a Names) -> Self {
+        Self {
+            target: None,
+            names,
+            source: StampSource::Cli,
+            revisions: HashMap::new(),
+        }
+    }
+
+    /// Moves the app clock; every later write is stamped with this time.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `time` is not an RFC 3339 time.
+    pub fn at(&mut self, time: &str) -> &mut Self {
+        let at: DateTime<Utc> = DateTime::parse_from_rfc3339(time)
+            .unwrap_or_else(|error| panic!("seed time {time:?} is not RFC 3339: {error}"))
+            .with_timezone(&Utc);
+        if let Some(target) = &self.target {
+            target.clock.set(crate::clock::truncate_to_millis(at));
+        }
+        self
+    }
+
+    /// The source recorded on later writes and revisions: Admin, Cli or Mcp. A new writer
+    /// starts with Cli.
+    pub fn source(&mut self, source: Source) -> &mut Self {
+        self.source = source.into();
+        self
+    }
+
+    /// A new leaf with its localization and working draft on one site, and revision 1
+    /// ("created"), as `CreateLeaf` stores them. `parent` `None` puts the leaf at the root that
+    /// fits its content type: the root leaf `/` for a routable type, `/_data` for another. The
+    /// leaf becomes the last child of its parent.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the site, the content type or the parent is unknown, when the fields do not
+    /// pass the save tier of the app's schema, and when storage refuses the write.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the signature of docs/spec/harness.md 7.2"
+    )]
+    pub async fn leaf(
+        &mut self,
+        name: &str,
+        content_type: &str,
+        parent: Option<&str>,
+        site: &str,
+        slug: &str,
+        fields: Value,
+        by: By,
+    ) {
+        let leaf = self.leaf_id(name);
+        let parent = parent.map(|parent| self.leaf_id(parent));
+        let fields = self.substitute(fields);
+        let stamp = self.stamp(by);
+        let number = self.count(leaf, site);
+        let Some(target) = &self.target else {
+            self.remember_revision(name, site, number);
+            return;
+        };
+        let def = target
+            .schema
+            .content_type(content_type)
+            .unwrap_or_else(|| panic!("seed: unknown content type {content_type:?} of {name}"));
+        let parent = match parent {
+            Some(parent) => ParentRef::Leaf(parent),
+            None if def.routable => ParentRef::SiteRoot,
+            None => ParentRef::DataRoot,
+        };
+        let site_group = target
+            .sites
+            .group_of(site)
+            .unwrap_or_else(|| panic!("seed: unknown site {site:?} of {name}"))
+            .handle()
+            .to_owned();
+        let document = Document {
+            slug: slug.to_owned(),
+            fields: applied(&target.schema, content_type, None, fields, name),
+        };
+
+        let mut tx = begin(target, name).await;
+        tx.create_leaf(NewLeaf {
+            id: leaf,
+            site_group,
+            content_type: content_type.to_owned(),
+            parent,
+            index: None,
+            stamp: stamp.clone(),
+        })
+        .await
+        .unwrap_or_else(|error| panic!("seed: creating {name} on {site}: {error}"));
+        tx.create_localization(
+            leaf,
+            site,
+            NewLocalization {
+                document,
+                stamp: stamp.clone(),
+            },
+        )
+        .await
+        .unwrap_or_else(|error| panic!("seed: localizing {name} on {site}: {error}"));
+        self.append(
+            &mut tx,
+            leaf,
+            name,
+            site,
+            number,
+            "created",
+            json!({}),
+            &stamp,
+        )
+        .await;
+        commit(tx, name).await;
+    }
+
+    /// The leaf on another site of its group: localization, working draft, revision 1
+    /// ("created").
+    ///
+    /// # Panics
+    ///
+    /// As [`leaf`](Self::leaf).
+    pub async fn localize(&mut self, leaf: &str, site: &str, slug: &str, fields: Value, by: By) {
+        let name = leaf;
+        let leaf = self.leaf_id(name);
+        let fields = self.substitute(fields);
+        let stamp = self.stamp(by);
+        let number = self.count(leaf, site);
+        let Some(target) = &self.target else {
+            self.remember_revision(name, site, number);
+            return;
+        };
+
+        let mut tx = begin(target, name).await;
+        let content_type = content_type_of(&mut tx, leaf, name).await;
+        let document = Document {
+            slug: slug.to_owned(),
+            fields: applied(&target.schema, &content_type, None, fields, name),
+        };
+        tx.create_localization(
+            leaf,
+            site,
+            NewLocalization {
+                document,
+                stamp: stamp.clone(),
+            },
+        )
+        .await
+        .unwrap_or_else(|error| panic!("seed: localizing {name} on {site}: {error}"));
+        self.append(
+            &mut tx,
+            leaf,
+            name,
+            site,
+            number,
+            "created",
+            json!({}),
+            &stamp,
+        )
+        .await;
+        commit(tx, name).await;
+    }
+
+    /// A partial update of the working draft (a patch of top-level fields, as `UpdateLeaf`
+    /// takes it) and a revision "updated". The slug stays. Shared fields are not synced to the
+    /// group's other sites: a seed that changes one writes each site itself.
+    ///
+    /// # Panics
+    ///
+    /// As [`leaf`](Self::leaf), and when the leaf has no working draft on the site.
+    pub async fn save(&mut self, leaf: &str, site: &str, fields: Value, by: By) {
+        let name = leaf;
+        let leaf = self.leaf_id(name);
+        let fields = self.substitute(fields);
+        let stamp = self.stamp(by);
+        let counted = self.count(leaf, site);
+        let Some(target) = &self.target else {
+            self.remember_revision(name, site, counted);
+            return;
+        };
+
+        let mut tx = begin(target, name).await;
+        let number = next_revision(&mut tx, leaf, site, name).await;
+        let stored = tx
+            .load(leaf, site, Variant::Draft)
+            .await
+            .unwrap_or_else(|error| panic!("seed: reading {name} on {site}: {error}"))
+            .unwrap_or_else(|| panic!("seed: {name} has no working draft on {site}"));
+        let content_type = stored.summary.content_type.clone();
+        let document = Document {
+            slug: stored.document.slug,
+            fields: applied(
+                &target.schema,
+                &content_type,
+                Some(&stored.document.fields),
+                fields,
+                name,
+            ),
+        };
+        tx.write_draft(
+            leaf,
+            site,
+            DraftWrite {
+                expected: None,
+                document,
+                stamp: stamp.clone(),
+            },
+        )
+        .await
+        .unwrap_or_else(|error| panic!("seed: saving {name} on {site}: {error}"));
+        self.append(
+            &mut tx,
+            leaf,
+            name,
+            site,
+            number,
+            "updated",
+            json!({}),
+            &stamp,
+        )
+        .await;
+        commit(tx, name).await;
+    }
+
+    /// The working draft becomes the live version, with `published_at` the current time; a
+    /// revision "published" whose number the working draft and the live version both point to
+    /// (docs/spec/editorial-access.md 5.1). A pending scheduled snapshot is removed.
+    ///
+    /// # Panics
+    ///
+    /// When the leaf has no localization on the site, and when storage refuses the write.
+    pub async fn publish(&mut self, leaf: &str, site: &str, by: By) {
+        let name = leaf;
+        let leaf = self.leaf_id(name);
+        let stamp = self.stamp(by);
+        let counted = self.count(leaf, site);
+        let Some(target) = &self.target else {
+            self.remember_revision(name, site, counted);
+            return;
+        };
+
+        let mut tx = begin(target, name).await;
+        let number = next_revision(&mut tx, leaf, site, name).await;
+        let had_snapshot = tx
+            .head(leaf, site)
+            .await
+            .unwrap_or_else(|error| panic!("seed: reading {name} on {site}: {error}"))
+            .is_some_and(|head| head.has_scheduled);
+        tx.publish(leaf, site, PublishFrom::Draft, stamp.clone())
+            .await
+            .unwrap_or_else(|error| panic!("seed: publishing {name} on {site}: {error}"));
+        // editorial-access.md 5.1 rule 6 (TC-EDITORIAL-03): the leaf is live now.
+        if had_snapshot {
+            tx.clear_scheduled(leaf, site)
+                .await
+                .unwrap_or_else(|error| panic!("seed: unscheduling {name} on {site}: {error}"));
+        }
+        self.append(
+            &mut tx,
+            leaf,
+            name,
+            site,
+            number,
+            "published",
+            json!({}),
+            &stamp,
+        )
+        .await;
+        tx.set_revision_pointer(leaf, site, DocKind::Live, Some(number))
+            .await
+            .unwrap_or_else(|error| panic!("seed: pointing the live version of {name}: {error}"));
+        commit(tx, name).await;
+    }
+
+    /// The scheduled snapshot of a localization and its revision "scheduled", as `ScheduleLeaf`
+    /// with `publish_at` stores them (docs/spec/editorial-access.md 6.2 rule 3): the snapshot is
+    /// a copy of the working draft, the revision carries `{ "publish_at", "unpublish_at" }`, and
+    /// the working draft and the snapshot both point to it. The schedule row is the schedule
+    /// store's, which builds `SeedWriter::schedule` on this step.
+    ///
+    /// # Panics
+    ///
+    /// When a time is not RFC 3339, when the leaf has no localization on the site, and when
+    /// storage refuses the write.
+    pub(crate) async fn scheduled_snapshot(
+        &mut self,
+        leaf: &str,
+        site: &str,
+        publish_at: Option<&str>,
+        unpublish_at: Option<&str>,
+        by: By,
+    ) {
+        let name = leaf;
+        let leaf = self.leaf_id(name);
+        let stamp = self.stamp(by);
+        let details = json!({
+            "publish_at": publish_at.map(wire_time),
+            "unpublish_at": unpublish_at.map(wire_time),
+        });
+        let counted = self.count(leaf, site);
+        let Some(target) = &self.target else {
+            self.remember_revision(name, site, counted);
+            return;
+        };
+
+        let mut tx = begin(target, name).await;
+        let number = next_revision(&mut tx, leaf, site, name).await;
+        tx.snapshot_scheduled(leaf, site, stamp.clone())
+            .await
+            .unwrap_or_else(|error| panic!("seed: scheduling {name} on {site}: {error}"));
+        self.append(
+            &mut tx,
+            leaf,
+            name,
+            site,
+            number,
+            "scheduled",
+            details,
+            &stamp,
+        )
+        .await;
+        tx.set_revision_pointer(leaf, site, DocKind::Scheduled, Some(number))
+            .await
+            .unwrap_or_else(|error| {
+                panic!("seed: pointing the scheduled snapshot of {name}: {error}")
+            });
+        commit(tx, name).await;
+    }
+
+    /// Moves a leaf and its subtree to the trash, at the storage level (docs/spec/storage.md
+    /// 6.7). The trash item is the trash store's.
+    ///
+    /// # Panics
+    ///
+    /// When storage refuses the write.
+    pub async fn trash_leaf(&mut self, leaf: &str, by: By) {
+        let name = leaf;
+        let leaf = self.leaf_id(name);
+        let stamp = self.stamp(by);
+        let Some(target) = &self.target else {
+            return;
+        };
+
+        let mut tx = begin(target, name).await;
+        tx.trash(leaf, stamp)
+            .await
+            .unwrap_or_else(|error| panic!("seed: trashing {name}: {error}"));
+        commit(tx, name).await;
+    }
+
+    // --- Names and stamps -------------------------------------------------------------------
+
+    /// The UUID of a symbolic name, remembered.
+    fn remember(&self, name: &str) -> Uuid {
+        let id = fixture_id(name);
+        self.names
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(name.to_owned(), id);
+        id
+    }
+
+    fn leaf_id(&self, name: &str) -> LeafId {
+        LeafId::from_uuid(self.remember(name)).expect("a fixture id is never nil")
+    }
+
+    /// `fields` with every string `"@id:<name>"` replaced by the UUID of that name.
+    fn substitute(&self, fields: Value) -> Value {
+        match fields {
+            Value::String(text) => match text.strip_prefix("@id:") {
+                Some(name) => Value::String(self.remember(name).to_string()),
+                None => Value::String(text),
+            },
+            Value::Array(items) => Value::Array(
+                items
+                    .into_iter()
+                    .map(|item| self.substitute(item))
+                    .collect(),
+            ),
+            Value::Object(members) => Value::Object(
+                members
+                    .into_iter()
+                    .map(|(key, value)| (key, self.substitute(value)))
+                    .collect::<Map<String, Value>>(),
+            ),
+            other => other,
+        }
+    }
+
+    /// The stamp of a write by `by` now: the actor with its names (docs/spec/harness.md 7.2),
+    /// the writer's source and the app clock's time.
+    fn stamp(&self, by: By) -> Stamp {
+        let (actor, names) = match by {
+            By::User(user) => {
+                let id = UserId::from_uuid(self.remember(user)).expect("never nil");
+                let names = StampNames {
+                    user: Some(id),
+                    name: super::ux::people::user_name(user).map(str::to_owned),
+                    token_name: None,
+                };
+                (StampActor::User(id), names)
+            }
+            By::Token(token) => {
+                let id = TokenId::from_uuid(self.remember(token)).expect("never nil");
+                let (label, owner) = super::ux::people::token(token)
+                    .unwrap_or_else(|| panic!("seed: unknown token {token:?}"));
+                let names = StampNames {
+                    user: Some(UserId::from_uuid(self.remember(owner)).expect("never nil")),
+                    name: super::ux::people::user_name(owner).map(str::to_owned),
+                    token_name: Some(label.to_owned()),
+                };
+                (StampActor::Token(id), names)
+            }
+        };
+        let at = match &self.target {
+            Some(target) => crate::clock::Clock::now(target.clock),
+            None => DateTime::<Utc>::UNIX_EPOCH,
+        };
+        Stamp {
+            actor,
+            source: self.source,
+            at,
+            names,
+        }
+    }
+
+    // --- Revisions --------------------------------------------------------------------------
+
+    /// The UUID of revision `number` of a leaf on a site, remembered under its symbolic name
+    /// `revision.<leaf name without "leaf.">.<site>.<number>` (docs/spec/harness.md 7.4).
+    fn remember_revision(&self, leaf: &str, site: &str, number: u32) -> Uuid {
+        let short = leaf.strip_prefix("leaf.").unwrap_or(leaf);
+        self.remember(&format!("revision.{short}.{site}.{number}"))
+    }
+
+    /// The number of the next revision of a localization by the writer's own count: the number
+    /// itself for a writer without a target, which cannot ask the storage, and for a
+    /// localization that is being created (it has no revision yet).
+    fn count(&mut self, leaf: LeafId, site: &str) -> u32 {
+        let counted = self
+            .revisions
+            .entry((leaf.as_uuid(), site.to_owned()))
+            .or_insert(0);
+        *counted += 1;
+        *counted
+    }
+
+    /// Appends revision `number` of a localization from its working draft, as `record_revision`
+    /// does (docs/spec/editorial-access.md 7.2): the event, the details (`{}` when there are
+    /// none), the stamp, no autosave run; the working draft then points to it. Its id is the
+    /// UUID of `revision.<leaf name>.<site>.<number>`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "every member of the revision is given"
+    )]
+    async fn append(
+        &self,
+        tx: &mut Tx,
+        leaf: LeafId,
+        name: &str,
+        site: &str,
+        number: u32,
+        event: &str,
+        details: Value,
+        stamp: &Stamp,
+    ) {
+        let id = self.remember_revision(name, site, number);
+        let appended = tx
+            .append_revision(
+                leaf,
+                site,
+                NewRevision {
+                    id: RevisionId::from_uuid(id).expect("never nil"),
+                    event: event.to_owned(),
+                    from: DocKind::Draft,
+                    details: Some(details),
+                    autosave_run: None,
+                    stamp: stamp.clone(),
+                },
+            )
+            .await
+            .unwrap_or_else(|error| panic!("seed: revision {number} of {name} on {site}: {error}"));
+        assert_eq!(
+            appended, number,
+            "seed: the revision of {name} on {site} got another number"
+        );
+    }
+}
+
+/// The number the next revision of an existing localization gets: `last_revision + 1`, read
+/// through `tx`. A writer that created the localization itself has counted the same number;
+/// one that writes into content it did not create (a test's seed on the UX fixture) has not.
+async fn next_revision(tx: &mut Tx, leaf: LeafId, site: &str, name: &str) -> u32 {
+    let last = tx
+        .head(leaf, site)
+        .await
+        .unwrap_or_else(|error| panic!("seed: reading {name} on {site}: {error}"))
+        .map_or(0, |head| head.last_revision);
+    last + 1
+}
+
+/// The time of a schedule in its wire form: RFC 3339 UTC with `Z` and whole seconds.
+fn wire_time(time: &str) -> String {
+    DateTime::parse_from_rfc3339(time)
+        .unwrap_or_else(|error| panic!("seed time {time:?} is not RFC 3339: {error}"))
+        .with_timezone(&Utc)
+        .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
+}
+
+/// The stored document of a seed's fields: `apply` on the stored working draft, or on a new
+/// document (every field at its default), at the save tier of the app's schema.
+fn applied(
+    schema: &SchemaDescription,
+    content_type: &str,
+    stored: Option<&Fields>,
+    fields: Value,
+    name: &str,
+) -> Fields {
+    let Value::Object(input) = fields else {
+        panic!("seed: the fields of {name} are not a JSON object")
+    };
+    match schema.apply(content_type, stored, &input, &KnowsNothing) {
+        Ok(applied) => applied.document,
+        Err(ApplyError::Invalid(problems)) => panic!(
+            "seed does not fit this app's schema: {name}: {}",
+            problems
+                .first()
+                .map(|problem| format!("{} at {}", problem.key, problem.path))
+                .unwrap_or_default()
+        ),
+        Err(ApplyError::Schema(error)) => {
+            panic!("seed does not fit this app's schema: {name}: {error}")
+        }
+    }
+}
+
+async fn begin(target: &Target<'_>, name: &str) -> Tx {
+    target
+        .storage
+        .begin()
+        .await
+        .unwrap_or_else(|error| panic!("seed: no transaction for {name}: {error}"))
+}
+
+async fn commit(tx: Tx, name: &str) {
+    tx.commit()
+        .await
+        .unwrap_or_else(|error| panic!("seed: committing {name}: {error}"));
+}
+
+/// The content type of a stored leaf, from any of its localizations.
+async fn content_type_of(tx: &mut Tx, leaf: LeafId, name: &str) -> String {
+    tx.localizations(leaf)
+        .await
+        .unwrap_or_else(|error| panic!("seed: reading {name}: {error}"))
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| panic!("seed: no leaf {name}"))
+        .content_type
+}

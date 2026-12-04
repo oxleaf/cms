@@ -1,8 +1,12 @@
 //! One database per test (docs/spec/harness.md 3.4).
 //!
-//! The first test of a test binary builds a template: a database with every migration run.
-//! Later tests copy it. A template is identified by `<seed>_<key>`; the key changes whenever the
-//! test binary is rebuilt. An app without a seed copies the template `empty_<key>`.
+//! The first test of a test binary that asks for a seed builds a template: a database with every
+//! migration run and the seed loaded. Later tests copy it. A template is identified by
+//! `<seed>_<key>`; the key changes whenever the test binary is rebuilt. An app without a seed
+//! copies the template `empty_<key>`, an app built from `Fixture::Ux` the template `ux_<key>`.
+//!
+//! The seeds of the storage slice have no asset disk content yet, so a template has no
+//! `<seed>_<key>.assets/` directory (rule 5); the asset slice adds it.
 //!
 //! | | Template | One test's database |
 //! |---|---|---|
@@ -19,7 +23,7 @@ use laravel::db::sqlx::postgres::PgConnection;
 use laravel::db::sqlx::sqlite::SqliteConnection;
 use laravel::db::sqlx::{self, AssertSqlSafe, Connection as _};
 
-use super::{Db, paths};
+use super::{Db, Fixture, paths};
 
 /// The variable that holds the URL of the harness's Postgres cluster.
 const PG_URL_VARIABLE: &str = "OXLEAF_TEST_PG_URL";
@@ -51,20 +55,22 @@ enum Place {
 }
 
 impl TestDb {
-    /// A new database for one app: a copy of the template `empty_<key>`, which is built first
-    /// when this test binary has none yet.
+    /// A new database for one app: a copy of the template of `seed` (`empty_<key>` without a
+    /// seed, `ux_<key>` for the UX fixture), which is built first when this test binary has
+    /// none yet.
     ///
     /// # Panics
     ///
     /// Panics with `OXLEAF_TEST_PG_URL is not set; run: pnpm harness pg start` when a Postgres
     /// database is asked for and the variable is not set, and when the database cannot be
     /// reached or the template cannot be built.
-    pub(crate) async fn create(db: Db) -> Self {
+    pub(crate) async fn create(db: Db, seed: Option<Fixture>) -> Self {
         let key = paths::template_key();
+        let name = seed.map_or(EMPTY_SEED, Fixture::name);
         match db {
             Db::Sqlite => {
                 report_version(db, sqlite_version).await;
-                let (id, path) = copy_sqlite_template(EMPTY_SEED, key).await;
+                let (id, path) = copy_sqlite_template(name, seed, key).await;
                 Self {
                     db,
                     id,
@@ -78,13 +84,17 @@ impl TestDb {
                 let mut connection = connect(&maintenance).await;
                 report_version(db, async || postgres_version(&mut connection).await).await;
                 let id = paths::random_hex();
-                let name = format!("{TEST_PREFIX}{id}");
-                copy_postgres_template(&mut connection, &maintenance, EMPTY_SEED, key, &name).await;
+                let database = format!("{TEST_PREFIX}{id}");
+                copy_postgres_template(&mut connection, &maintenance, (name, seed), key, &database)
+                    .await;
                 let _ = connection.close().await;
                 Self {
                     db,
                     id,
-                    place: Place::Postgres { name, maintenance },
+                    place: Place::Postgres {
+                        name: database,
+                        maintenance,
+                    },
                 }
             }
         }
@@ -321,6 +331,14 @@ async fn remove_stale_databases(
     }
 }
 
+/// Fills a new template database: every migration, then the seed's content (rule 1).
+async fn build_template(db: Db, url: &str, seed: Option<Fixture>) {
+    super::app::migrate(db, url).await;
+    if let Some(seed) = seed {
+        super::app::load_seed(db, url, seed).await;
+    }
+}
+
 // --- SQLite -----------------------------------------------------------------------------------
 
 /// `sqlite://<absolute path>?mode=rwc`, the form the framework's `DATABASE_URL` takes.
@@ -348,8 +366,9 @@ fn remove_sqlite_files(path: &Path) {
     }
 }
 
-/// Builds the SQLite template of this test binary when it is missing, and returns its path.
-async fn sqlite_template(seed: &str, key: &str) -> PathBuf {
+/// Builds the SQLite template `<seed>_<key>` of this test binary when it is missing, and returns
+/// its path. `fixture` is the seed whose content it holds (none for `empty`).
+async fn sqlite_template(seed: &str, fixture: Option<Fixture>, key: &str) -> PathBuf {
     let templates = paths::harness_subdirectory("templates");
     let template = templates.join(format!("{seed}_{key}.sqlite"));
     if template.is_file() {
@@ -365,7 +384,7 @@ async fn sqlite_template(seed: &str, key: &str) -> PathBuf {
     // Built under another name and renamed, so a template that exists is always complete.
     let building = templates.join(format!("{seed}_{key}.sqlite.build"));
     remove_sqlite_files(&building);
-    super::app::migrate(Db::Sqlite, &sqlite_url(&building)).await;
+    build_template(Db::Sqlite, &sqlite_url(&building), fixture).await;
     std::fs::rename(&building, &template).unwrap_or_else(|error| {
         panic!(
             "cannot move the template to {}: {error}",
@@ -376,12 +395,16 @@ async fn sqlite_template(seed: &str, key: &str) -> PathBuf {
 }
 
 /// Copies the template to `target/harness/db/t_<12 random hex>.sqlite`.
-async fn copy_sqlite_template(seed: &str, key: &str) -> (String, PathBuf) {
+async fn copy_sqlite_template(
+    seed: &str,
+    fixture: Option<Fixture>,
+    key: &str,
+) -> (String, PathBuf) {
     let databases = paths::harness_subdirectory("db");
     let mut attempts = 0;
     loop {
         attempts += 1;
-        let template = sqlite_template(seed, key).await;
+        let template = sqlite_template(seed, fixture, key).await;
         let id = paths::random_hex();
         let path = databases.join(format!("t_{id}.sqlite"));
         if path.exists() {
@@ -481,11 +504,13 @@ async fn database_exists(connection: &mut PgConnection, name: &str) -> bool {
         .is_some()
 }
 
-/// Builds the Postgres template of this test binary when it is missing, and returns its name.
+/// Builds the Postgres template `oxleaf_tpl_<seed>_<key>` of this test binary when it is
+/// missing, and returns its name. `fixture` is the seed whose content it holds (none for
+/// `empty`).
 async fn postgres_template(
     connection: &mut PgConnection,
     maintenance: &str,
-    seed: &str,
+    (seed, fixture): (&str, Option<Fixture>),
     key: &str,
 ) -> String {
     let template = format!("{TEMPLATE_PREFIX}{seed}_{key}");
@@ -514,7 +539,7 @@ async fn postgres_template(
     if let Err(error) = built {
         panic!("cannot create the template database {building}: {error}");
     }
-    super::app::migrate(Db::Postgres, &database_url(maintenance, &building)).await;
+    build_template(Db::Postgres, &database_url(maintenance, &building), fixture).await;
     let rename = format!(
         "ALTER DATABASE {} RENAME TO {}",
         identifier(&building),
@@ -530,7 +555,7 @@ async fn postgres_template(
 async fn copy_postgres_template(
     connection: &mut PgConnection,
     maintenance: &str,
-    seed: &str,
+    seed: (&str, Option<Fixture>),
     key: &str,
     name: &str,
 ) {
@@ -748,6 +773,10 @@ mod tests {
         ));
     }
 
+    /// The migrations `OxleafServiceProvider` registers: the six storage files of
+    /// docs/spec/storage.md 3.10. A template has run every one of them.
+    const OXLEAF_MIGRATIONS: i64 = 6;
+
     /// The number of rows of the `migrations` table of a SQLite file.
     async fn migrations_in(path: &Path) -> i64 {
         let mut connection = SqliteConnection::connect(&sqlite_url(path))
@@ -779,7 +808,7 @@ mod tests {
                         .enable_all()
                         .build()
                         .expect("a runtime")
-                        .block_on(sqlite_template(&seed, key))
+                        .block_on(sqlite_template(&seed, None, key))
                 })
             })
             .collect();
@@ -796,14 +825,14 @@ mod tests {
                 .join(format!("{seed}_{key}.sqlite.build"))
                 .exists()
         );
-        assert_eq!(migrations_in(&template).await, 0);
+        assert_eq!(migrations_in(&template).await, OXLEAF_MIGRATIONS);
 
         // A later test finds the template and builds nothing.
         let before = std::fs::metadata(&template)
             .expect("the template")
             .modified()
             .expect("a time");
-        assert_eq!(sqlite_template(&seed, key).await, template);
+        assert_eq!(sqlite_template(&seed, None, key).await, template);
         let after = std::fs::metadata(&template)
             .expect("the template")
             .modified()
@@ -811,14 +840,14 @@ mod tests {
         assert_eq!(before, after);
 
         // A test's database is a copy under target/harness/db.
-        let (id, copy) = copy_sqlite_template(&seed, key).await;
+        let (id, copy) = copy_sqlite_template(&seed, None, key).await;
         assert_eq!(
             copy,
             paths::harness_dir()
                 .join("db")
                 .join(format!("t_{id}.sqlite"))
         );
-        assert_eq!(migrations_in(&copy).await, 0);
+        assert_eq!(migrations_in(&copy).await, OXLEAF_MIGRATIONS);
 
         remove_sqlite_files(&copy);
         remove_sqlite_files(&template);
@@ -882,7 +911,7 @@ mod tests {
             .expect("the database is dropped");
         create(&mut connection, "000000000000").await;
 
-        let template = postgres_template(&mut connection, &maintenance, &seed, key).await;
+        let template = postgres_template(&mut connection, &maintenance, (&seed, None), key).await;
 
         assert_eq!(template, format!("{prefix}{key}"));
         // Building it dropped the template without an owner and left no half-built database.
@@ -893,13 +922,13 @@ mod tests {
 
         // A test's database is a copy of it, with every migration run.
         let name = format!("{TEST_PREFIX}{}", paths::random_hex());
-        copy_postgres_template(&mut connection, &maintenance, &seed, key, &name).await;
+        copy_postgres_template(&mut connection, &maintenance, (&seed, None), key, &name).await;
         let mut copy = connect(&database_url(&maintenance, &name)).await;
         let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM migrations")
             .fetch_one(&mut copy)
             .await
             .expect("the migrations table exists");
-        assert_eq!(rows, 0);
+        assert_eq!(rows, OXLEAF_MIGRATIONS);
         let _ = copy.close().await;
 
         drop_database(&mut connection, &name)
@@ -925,14 +954,14 @@ mod tests {
         let mut connection = connect(&maintenance).await;
         let seed = format!("kit{}", paths::random_hex());
         let key = paths::template_key();
-        let template = postgres_template(&mut connection, &maintenance, &seed, key).await;
+        let template = postgres_template(&mut connection, &maintenance, (&seed, None), key).await;
 
         // `pnpm harness pg sweep` drops templates between two runs.
         drop_database(&mut connection, &template)
             .await
             .expect("the template is dropped");
         let name = format!("{TEST_PREFIX}{}", paths::random_hex());
-        copy_postgres_template(&mut connection, &maintenance, &seed, key, &name).await;
+        copy_postgres_template(&mut connection, &maintenance, (&seed, None), key, &name).await;
 
         assert!(database_exists(&mut connection, &name).await);
         assert!(database_exists(&mut connection, &template).await);

@@ -197,8 +197,9 @@ async fn an_app_runs_on_the_database_of_the_process_with_the_defaults_of_the_kit
         }
     }
 
-    // Every migration ran on the template the database was copied from.
-    assert_eq!(app.database().count("migrations").await, 0);
+    // Every migration ran on the template the database was copied from: the six storage
+    // migrations of docs/spec/storage.md 3.10.
+    assert_eq!(app.database().count("migrations").await, 6);
 }
 
 #[laravel::test]
@@ -364,11 +365,29 @@ async fn a_request_carries_the_host_of_the_admin_origin_unless_the_test_names_an
 async fn a_console_command_runs_in_the_test_process() {
     let app = kit_app().build().await;
 
-    // A framework command that reads this app's database: nothing is left to migrate.
+    // A framework command that reads this app's database: every migration ran.
     let status = app.command(&["migrate:status"]).await;
     assert_eq!(status.exit_code, 0, "{status:?}");
-    assert_eq!(status.stdout, "", "{status:?}");
-    assert_eq!(status.stderr, "No migrations found.\n", "{status:?}");
+    assert_eq!(status.stderr, "", "{status:?}");
+    let ran: Vec<&str> = status
+        .stdout
+        .lines()
+        .skip(1)
+        .filter(|line| line.ends_with(" ran"))
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    assert_eq!(
+        ran,
+        [
+            "2026_12_02_100001_oxleaf_trees",
+            "2026_12_02_100002_oxleaf_localizations",
+            "2026_12_02_100003_oxleaf_documents",
+            "2026_12_02_100004_oxleaf_indexes",
+            "2026_12_02_100005_oxleaf_relations",
+            "2026_12_02_100006_oxleaf_search",
+        ],
+        "{status:?}"
+    );
 
     let list = app.command(&["list"]).await;
     assert_eq!(list.exit_code, 0, "{list:?}");
@@ -532,7 +551,7 @@ async fn the_database_is_gone_after_the_last_handle_drops() {
     let database = app.database();
     drop(app);
     assert!(database_exists(&witness, db, &name).await);
-    assert_eq!(database.count("migrations").await, 0);
+    assert_eq!(database.count("migrations").await, 6);
     drop(database);
     assert!(database_exists(&witness, db, &name).await);
     assert_eq!(clone.request("GET", "/missing").send().await.status, 404);
@@ -543,7 +562,7 @@ async fn the_database_is_gone_after_the_last_handle_drops() {
         "{name} is still there"
     );
     // The other app is untouched.
-    assert_eq!(witness.database().count("migrations").await, 0);
+    assert_eq!(witness.database().count("migrations").await, 6);
 }
 
 #[laravel::test]

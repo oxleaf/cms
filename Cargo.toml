@@ -43,14 +43,26 @@ uuid = { version = "=1.29.3", default-features = false, features = ["std", "v4"]
 proc-macro2 = "=1.0.107"
 quote = "=1.0.47"
 syn = { version = "=2.0.119", features = ["full"] }
-# The test kit `oxleaf::testing` (docs/spec/harness.md 4): the template key (SHA-256), its own
-# runtime for cleanup and benchmarks, and the `Service` trait through which a request reaches the
-# app's router without a socket.
+# SHA-256: content hashes, digests and fingerprints of storage (docs/spec/storage.md 4.3, 8.4,
+# 8.6) and the test kit's template key. Tokio: storage's transaction state and SQLite write lock
+# (`sync`, docs/spec/storage.md 5.5), and the test kit's own runtime for cleanup and benchmarks.
+# Tower: the `Service` trait through which a request of the test kit reaches the app's router
+# without a socket (docs/spec/harness.md 4).
 sha2 = "=0.11.3"
 tokio = { version = "=1.54.1", default-features = false, features = ["rt", "net", "time"] }
 tower-service = "=0.3.3"
 # The compile-fail runner (docs/spec/harness.md 3.5); the version of tests/harness/versions.json.
 trybuild = "=1.0.126"
+# The storage contract (docs/spec/storage.md 5.1): `Storage` and `StorageRead` are object safe
+# (`Arc<dyn Storage>`) with async methods.
+async-trait = "=0.1.92"
+# Search tokens (docs/spec/storage.md 11.2): NFKD (step 3) and the general category Mark (step 4).
+unicode-normalization = "=0.1.26"
+unicode-properties = "=0.1.5"
+# SHA-1 for the version 5 UUIDs of `oxleaf::testing::fixture_id` (docs/spec/harness.md 7.1 rule 2),
+# fed to `uuid::Builder::from_sha1_bytes`; already in the lockfile, so uuid's `v5` feature (which
+# would add `sha1_smol`) stays off.
+sha1 = "=0.11.0"
 
 # These profile settings are part of what the benchmark gates measure. A change to
 # `[profile.release]` is made here and in the starter kit's own manifest together.

@@ -6,16 +6,24 @@
 
 #[path = "ac/bench.rs"]
 mod bench;
+#[path = "ac/dbpar.rs"]
+mod dbpar;
+#[path = "ac/fixt.rs"]
+mod fixt;
 #[path = "ac/ftype.rs"]
 mod ftype;
 #[path = "ac/harn.rs"]
 mod harn;
 #[path = "ac/host.rs"]
 mod host;
+#[path = "ac/index.rs"]
+mod index;
 #[path = "ac/msite.rs"]
 mod msite;
 #[path = "ac/panel.rs"]
 mod panel;
+#[path = "ac/relidx.rs"]
+mod relidx;
 #[path = "ac/rtext.rs"]
 mod rtext;
 #[path = "ac/schema.rs"]
@@ -23,6 +31,8 @@ mod schema;
 /// The test schemas of docs/spec/content-model.md 13, shared by the modules of every prefix.
 #[path = "ac/schemas/mod.rs"]
 mod schemas;
+#[path = "ac/store.rs"]
+mod store;
 
 /// Runs the crate's compile-fail cases (docs/spec/harness.md 3.5): every
 /// `tests/compile-fail/ac_*.rs` must fail to compile with the output of its `.stderr` snapshot,

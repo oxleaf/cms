@@ -1,8 +1,9 @@
 //! Building an app in a test (docs/spec/harness.md 4.2) and the handle to it (4.3).
 
+use std::collections::BTreeMap;
 use std::future::Future as _;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use laravel::Application;
 use laravel::container::Inject;
@@ -14,9 +15,12 @@ use serde_json::Value;
 use super::database::TestDb;
 use super::query::TestDatabase;
 use super::request::TestRequest;
-use super::{Db, current_db, paths};
+use super::seed::{Names, SeedWriter, Target};
+use super::{Db, Fixture, current_db, paths};
 use crate::clock::TestClock;
+use crate::schema::SchemaDescription;
 use crate::site::{AdminOrigin, SiteRegistry};
+use crate::storage::Storage;
 use crate::{Oxleaf, OxleafServiceProvider};
 
 /// The fixed test key of every app the kit builds: the 32 bytes `oxleaf-fixed-test-key-0123456789`.
@@ -55,8 +59,24 @@ struct Inner {
     clock: Option<Inject<TestClock>>,
     /// The app's sites; the kit's requests take their hosts from it.
     sites: Arc<SiteRegistry>,
+    /// The app's storage, built at boot.
+    storage: Arc<dyn Storage>,
+    /// The symbolic names of the app's seed and of what tests seeded through `seed()`.
+    names: Names,
     _directory: Directory,
-    database: TestDb,
+    /// Shared with the [`TestStore`]s of the app and the apps built over them with `reuse`.
+    database: Arc<TestDb>,
+}
+
+/// The database of an app, kept alive for an app built over it with
+/// [`TestAppBuilder::reuse`]: another registration (schema, sites) on the same stored content
+/// (docs/spec/harness.md 4.3 rule 11). The database is removed when the last app and the last
+/// store that hold it are dropped. The kit has no asset disk yet; the store will keep it too.
+#[derive(Clone)]
+pub struct TestStore {
+    database: Arc<TestDb>,
+    /// The symbolic names the earlier app knew, so `id` answers the same in the new one.
+    names: BTreeMap<String, uuid::Uuid>,
 }
 
 /// The base path of one app: an empty directory of its own, so no `.env` file of the repository
@@ -82,7 +102,13 @@ impl Drop for Directory {
 #[must_use = "a builder does nothing until `build` or `try_build` is called"]
 pub struct TestAppBuilder {
     configure: Option<Configure>,
+    /// The fixture whose registration `configure` is, when it came from `fixture`.
+    registration_of: Option<Fixture>,
+    /// The seed whose content the app's database starts with.
+    seed: Option<Fixture>,
     db: Option<Db>,
+    /// The database of an earlier app to build over, instead of a copy of a template.
+    reuse: Option<TestStore>,
     env: Vec<(String, String)>,
     routes: Vec<Route>,
 }
@@ -149,10 +175,60 @@ impl TestApp {
     pub fn builder() -> TestAppBuilder {
         TestAppBuilder {
             configure: None,
+            registration_of: None,
+            seed: None,
             db: None,
+            reuse: None,
             env: Vec::new(),
             routes: Vec::new(),
         }
+    }
+
+    /// An app built from a seed that lives in the crate: its registration and its content.
+    /// `TestApp::builder().fixture(f).build().await`.
+    ///
+    /// # Panics
+    ///
+    /// As [`TestAppBuilder::build`].
+    pub async fn fixture(f: Fixture) -> TestApp {
+        TestApp::builder().fixture(f).build().await
+    }
+
+    /// The UUID of a symbolic name of the app's seed, or of a name a test seeded through
+    /// [`seed`](Self::seed): `app.id("leaf.about")` (docs/spec/harness.md 7.1 rule 2).
+    ///
+    /// # Panics
+    ///
+    /// Panics with `unknown fixture name: <name>` for a name no seed of this app used.
+    #[must_use]
+    pub fn id(&self, name: &str) -> uuid::Uuid {
+        self.inner
+            .names
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(name)
+            .copied()
+            .unwrap_or_else(|| panic!("unknown fixture name: {name}"))
+    }
+
+    /// A writer that seeds content into this app below the dispatcher (docs/spec/harness.md
+    /// 7.2). Each of its calls is one committed transaction; the names it uses become known to
+    /// [`id`](Self::id).
+    ///
+    /// # Panics
+    ///
+    /// Panics when the app was built with test mode off: a seed moves the app clock.
+    #[must_use]
+    pub fn seed(&self) -> SeedWriter<'_> {
+        SeedWriter::new(
+            Target {
+                storage: self.storage(),
+                clock: self.clock(),
+                schema: self.resolve::<SchemaDescription>(),
+                sites: Arc::clone(&self.inner.sites),
+            },
+            &self.inner.names,
+        )
     }
 
     /// The database this app runs on.
@@ -197,9 +273,31 @@ impl TestApp {
         }
     }
 
+    /// The app's storage: the one `Arc<dyn Storage>` of its container (docs/spec/storage.md 5).
+    /// `app.storage().begin()` gives the transaction of one action.
+    #[must_use]
+    pub fn storage(&self) -> Arc<dyn Storage> {
+        Arc::clone(&self.inner.storage)
+    }
+
     /// The app's sites, as the provider built them at boot.
     pub(crate) fn sites(&self) -> &SiteRegistry {
         &self.inner.sites
+    }
+
+    /// The app's database and stored content, for an app built over them with
+    /// [`TestAppBuilder::reuse`]: `TestApp::builder().configure(…).reuse(&app.store())`.
+    #[must_use]
+    pub fn store(&self) -> TestStore {
+        TestStore {
+            database: Arc::clone(&self.inner.database),
+            names: self
+                .inner
+                .names
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
+        }
     }
 
     /// Read access to the app's database.
@@ -231,15 +329,45 @@ impl TestApp {
 }
 
 impl TestAppBuilder {
-    /// The registration of the app, as a site writes it in `oxleaf.rs`.
+    /// The schema, sites and panels of a seed that lives in the crate, and its content
+    /// (docs/spec/harness.md 4.2). The roles, transforms and later parts of the seed arrive with
+    /// the slices that build their modules.
+    pub fn fixture(mut self, f: Fixture) -> Self {
+        self.configure = Some(Arc::new(move |ox: &mut Oxleaf| f.configure(ox)));
+        self.registration_of = Some(f);
+        self.seed = Some(f);
+        self
+    }
+
+    /// The registration of the app, as a site writes it in `oxleaf.rs`. Replaces a fixture's
+    /// registration; its content stays.
     pub fn configure(mut self, f: impl Fn(&mut Oxleaf) + Send + Sync + 'static) -> Self {
         self.configure = Some(Arc::new(f));
+        self.registration_of = None;
+        self
+    }
+
+    /// Load a seed's content into an app whose registration came from `configure`. The content
+    /// is written by handle (docs/spec/harness.md 7.1 rule 6), so the registration needs the
+    /// seed's content type and site handles.
+    pub fn seed(mut self, f: Fixture) -> Self {
+        self.seed = Some(f);
         self
     }
 
     /// Use this database whatever `OXLEAF_TEST_DB` says (for tests of the kit itself).
     pub fn db(mut self, db: Db) -> Self {
         self.db = Some(db);
+        self
+    }
+
+    /// Build over the database of an earlier app ([`TestApp::store`]): another registration on
+    /// the same content (docs/spec/harness.md 4.3 rule 11). No template is copied, no seed is
+    /// loaded (a `seed` or `fixture` content is ignored) and no stored row changes; the app's
+    /// migrations have already run on that database. The earlier app may stay alive beside the
+    /// new one.
+    pub fn reuse(mut self, store: &TestStore) -> Self {
+        self.reuse = Some(store.clone());
         self
     }
 
@@ -331,8 +459,23 @@ impl TestAppBuilder {
     ///
     /// Panics as [`build`](Self::build) does for the two database variables.
     pub async fn try_build(self) -> Result<TestApp, BootFailure> {
-        let database = TestDb::create(self.db.unwrap_or_else(current_db)).await;
-        let directory = Directory::create(&format!("t_{}", database.id()));
+        let (database, directory, names) = match &self.reuse {
+            Some(store) => {
+                let database = Arc::clone(&store.database);
+                let directory =
+                    Directory::create(&format!("t_{}_{}", database.id(), paths::random_hex()));
+                (database, directory, store.names.clone())
+            }
+            None => {
+                let database = TestDb::create(self.db.unwrap_or_else(current_db), self.seed).await;
+                let directory = Directory::create(&format!("t_{}", database.id()));
+                let names = match self.seed {
+                    Some(seed) => seed.names().await,
+                    None => BTreeMap::new(),
+                };
+                (Arc::new(database), directory, names)
+            }
+        };
 
         // `configure` runs once, here: the default site origins need the site handles before the
         // app exists, and the provider takes the finished registration.
@@ -341,11 +484,28 @@ impl TestAppBuilder {
             configure(&mut registration);
         }
 
+        // With `OXLEAF_FIXTURE` the provider registers the fixture's sites instead of the
+        // registration's (harness.md 7.3), and they get the fixture's default origins.
+        let mut chosen = default_environment();
+        chosen.extend(self.env.iter().cloned());
+        let test_mode = last_value(&chosen, "OXLEAF_TEST_MODE") == Some("1");
+        let switched = match last_value(&chosen, "OXLEAF_FIXTURE") {
+            Some("ux" | "bench-10k") if test_mode => Some(Fixture::Ux),
+            _ => None,
+        };
+        let site_defaults = match switched {
+            Some(fixture) => {
+                let mut sites = Oxleaf::new();
+                fixture.configure(&mut sites);
+                site_defaults(&sites, &self.env, Some(fixture))
+            }
+            None => site_defaults(&registration, &self.env, self.registration_of),
+        };
+
         let mut environment = default_environment();
-        environment.extend(site_defaults(&registration, &self.env));
+        environment.extend(site_defaults);
         environment.extend(self.env);
         environment.extend(database_environment(database.db(), &database.url()));
-        let test_mode = last_value(&environment, "OXLEAF_TEST_MODE") == Some("1");
 
         let provider = OxleafServiceProvider::with_registration(registration);
         let app = create(&directory, environment, provider, self.routes)
@@ -358,14 +518,17 @@ impl TestAppBuilder {
         } else {
             None
         };
-        // The provider registers the sites whenever the app boots.
+        // The provider registers the sites and builds the storage whenever the app boots.
         let sites = app.resolve::<SiteRegistry>().await.into();
+        let storage = app.resolve::<dyn Storage>().await.into();
 
         Ok(TestApp {
             inner: Arc::new(Inner {
                 app,
                 clock,
                 sites,
+                storage,
+                names: Mutex::new(names),
                 _directory: directory,
                 database,
             }),
@@ -390,9 +553,15 @@ fn default_environment() -> Vec<(String, String)> {
 
 /// The default origin of every site whose variable the test does not set (harness.md 4.2): the
 /// sites of the first site group get `http://localhost:8000`, those of the n-th further group
-/// `http://group<n>.localhost:8000` (the second group's sites `http://group1.localhost:8000`).
-/// A site whose handle is not a type handle gets none: the provider does not read its variable.
-fn site_defaults(registration: &Oxleaf, set: &[(String, String)]) -> Vec<(String, String)> {
+/// `http://group<n>.localhost:8000` (the second group's sites `http://group1.localhost:8000`),
+/// unless the registration is a fixture's that gives the site its own (`brand-b-en` of the UX
+/// fixture: `http://brand-b.localhost:8000`). A site whose handle is not a type handle gets
+/// none: the provider does not read its variable.
+fn site_defaults(
+    registration: &Oxleaf,
+    set: &[(String, String)],
+    fixture: Option<Fixture>,
+) -> Vec<(String, String)> {
     let mut defaults: Vec<(String, String)> = Vec::new();
     for (n, group) in registration.site_groups().iter().enumerate() {
         let origin = match n {
@@ -406,7 +575,8 @@ fn site_defaults(registration: &Oxleaf, set: &[(String, String)]) -> Vec<(String
             let variable = crate::site::url_variable(site.handle());
             let named = |(name, _): &(String, String)| *name == variable;
             if !set.iter().any(named) && !defaults.iter().any(named) {
-                defaults.push((variable, origin.clone()));
+                let own = fixture.and_then(|fixture| fixture.origin(site.handle()));
+                defaults.push((variable, own.map_or_else(|| origin.clone(), str::to_owned)));
             }
         }
     }
@@ -502,7 +672,7 @@ pub(crate) async fn migrate(db: Db, url: &str) {
     let directory = Directory::create(&format!("template_{}", paths::random_hex()));
     let registration = template_registration();
     let mut environment = default_environment();
-    environment.extend(site_defaults(&registration, &[]));
+    environment.extend(site_defaults(&registration, &[], None));
     environment.extend(database_environment(db, url));
     let app = create(
         &directory,
@@ -527,6 +697,51 @@ pub(crate) async fn migrate(db: Db, url: &str) {
         .await;
 }
 
+/// Loads a seed into the database at `url`, whose migrations have run: the second step of
+/// building a seed's template (section 3.4 rule 1). The app has the seed's registration and
+/// its default origins, in test mode; the seed writes through its storage.
+///
+/// # Panics
+///
+/// Panics when the app does not boot or the seed cannot be stored.
+pub(crate) async fn load_seed(db: Db, url: &str, seed: Fixture) {
+    let directory = Directory::create(&format!("template_{}", paths::random_hex()));
+    let mut registration = Oxleaf::new();
+    seed.configure(&mut registration);
+    let mut environment = default_environment();
+    environment.extend(site_defaults(&registration, &[], Some(seed)));
+    environment.extend(database_environment(db, url));
+    let app = create(
+        &directory,
+        environment,
+        OxleafServiceProvider::with_registration(registration),
+        Vec::new(),
+    )
+    .unwrap_or_else(|error| panic!("the {} seed's app cannot be created: {error}", seed.name()));
+    app.boot()
+        .await
+        .unwrap_or_else(|error| panic!("the {} seed's app does not boot: {error:#}", seed.name()));
+
+    let clock = app.resolve::<TestClock>().await;
+    let names = Names::default();
+    let mut writer = SeedWriter::new(
+        Target {
+            storage: app.resolve::<dyn Storage>().await.into(),
+            clock: &clock,
+            schema: app.resolve::<SchemaDescription>().await.into(),
+            sites: app.resolve::<SiteRegistry>().await.into(),
+        },
+        &names,
+    );
+    seed.load(&mut writer).await;
+    drop(writer);
+    // Every session must be gone before the template is renamed and copied.
+    app.resolve::<laravel::db::DatabaseManager>()
+        .await
+        .shutdown()
+        .await;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -539,11 +754,18 @@ mod tests {
         assert_send(&TestApp::builder().build());
         assert_send(&TestApp::builder().try_build());
         assert_send(&migrate(Db::Sqlite, "sqlite::memory:"));
+        assert_send(&load_seed(Db::Sqlite, "sqlite::memory:", Fixture::Ux));
+        assert_send(&TestApp::fixture(Fixture::Ux));
         fn uses(app: &TestApp) {
             assert_send(&app.command(&["list"]));
             assert_send(&app.request("GET", "/").send());
             assert_send(&async { app.database().query("SELECT 1", &[]).await });
             assert_send(&async { app.database().count("migrations").await });
+            assert_send(&async {
+                let mut seed = app.seed();
+                seed.publish("leaf.x", "x-en", super::super::seed::By::User("user.x"))
+                    .await;
+            });
         }
         let _ = uses;
     }
@@ -587,7 +809,7 @@ mod tests {
         // The test names `first-nl`'s variable, with the empty value that leaves it unset.
         let set = vec![(crate::site::url_variable("first-nl"), String::new())];
 
-        let defaults = site_defaults(&registration, &set);
+        let defaults = site_defaults(&registration, &set, None);
 
         let expected = [
             ("first-en", "http://localhost:8000"),

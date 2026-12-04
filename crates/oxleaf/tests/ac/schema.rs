@@ -14,7 +14,7 @@ use oxleaf::prelude::{AssetId, ContentType as _, LeafId};
 use oxleaf::schema::{
     AssetFacts, FieldKind, FieldType, LeafFacts, RefLookup, SchemaDescription, SchemaError,
 };
-use oxleaf::testing::{BootFailure, TestApp};
+use oxleaf::testing::{BootFailure, Fixture, TestApp};
 use serde_json::{Value, json};
 
 use crate::schemas::describe;
@@ -56,7 +56,227 @@ fn content_type_field<'a>(description: &'a Value, content_type: &str, field: &st
     )
 }
 
+/// "Given the UX fixture": the description of an app built from `Fixture::Ux`, and its JSON.
+async fn ux() -> (Arc<SchemaDescription>, Value) {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let description = app.resolve::<SchemaDescription>();
+    let json = description.to_value();
+    (description, json)
+}
+
+/// The JSON of the field `field` of the block `block`.
+fn block_field<'a>(description: &'a Value, block: &str, field: &str) -> &'a Value {
+    by_handle(&by_handle(&description["blocks"], block)["fields"], field)
+}
+
 // --- ACs ---------------------------------------------------------------------------------------
+
+#[laravel::test]
+async fn ac_schema_03_labels_name_only_the_languages_they_declare() {
+    let (_, json) = ux().await;
+
+    assert_eq!(
+        content_type_field(&json, "article", "title")["label"],
+        json!({ "en": "Title", "nl": "Titel" })
+    );
+    let site_name = &content_type_field(&json, "settings", "site_name")["label"];
+    assert_eq!(site_name, &json!({ "en": "Site name" }));
+    assert!(site_name.get("nl").is_none());
+}
+
+#[laravel::test]
+async fn ac_schema_04_a_plural_label_is_declared_or_derived() {
+    let (_, json) = ux().await;
+
+    assert_eq!(
+        by_handle(&json["content_types"], "article")["label_plural"],
+        json!({ "en": "Articles", "nl": "Artikelen" })
+    );
+    assert_eq!(
+        by_handle(&json["blocks"], "column")["label_plural"]["en"],
+        "Columns"
+    );
+}
+
+#[laravel::test]
+async fn ac_schema_05_a_struct_field_takes_its_groups_label_and_a_list_its_humanized_handle() {
+    let (_, json) = ux().await;
+
+    assert_eq!(
+        content_type_field(&json, "article", "seo")["label"],
+        json!({ "en": "SEO" })
+    );
+    assert_eq!(
+        content_type_field(&json, "menu", "items")["label"],
+        json!({ "en": "Items" })
+    );
+}
+
+#[laravel::test]
+async fn ac_schema_06_registering_the_content_types_brings_what_they_reach() {
+    let (description, json) = ux().await;
+
+    assert_eq!(
+        handles(&json["content_types"]),
+        ["article", "category", "menu", "page", "settings"]
+    );
+    assert_eq!(
+        handles(&json["blocks"]),
+        [
+            "column", "columns", "cta", "gallery", "hero", "image", "quote", "text"
+        ]
+    );
+    assert_eq!(
+        handles(&json["groups"]),
+        ["menu-item", "seo", "social-link"]
+    );
+    assert_eq!(description.blocks().len(), 8);
+    assert_eq!(description.groups().len(), 3);
+}
+
+#[laravel::test]
+async fn ac_schema_07_a_blocks_field_lists_its_blocks_and_picker_groups_in_order() {
+    let (_, json) = ux().await;
+
+    let options = &content_type_field(&json, "page", "blocks")["options"];
+    assert_eq!(
+        options["blocks"],
+        json!([
+            "hero", "columns", "text", "quote", "cta", "image", "gallery"
+        ])
+    );
+    let groups: Vec<(&str, &Value)> = options["groups"]
+        .as_array()
+        .expect("groups")
+        .iter()
+        .map(|group| {
+            (
+                group["handle"].as_str().expect("a handle"),
+                &group["blocks"],
+            )
+        })
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            ("layout", &json!(["hero", "columns"])),
+            ("content", &json!(["text", "quote", "cta"])),
+            ("media", &json!(["image", "gallery"])),
+        ]
+    );
+    let columns = &block_field(&json, "columns", "columns")["options"];
+    assert_eq!(columns["blocks"], json!(["column"]));
+    assert_eq!(columns["groups"], json!([]));
+}
+
+#[laravel::test]
+async fn ac_schema_32_routability_page_and_preview_target_are_described() {
+    let (_, json) = ux().await;
+    let content_type = |handle: &str| by_handle(&json["content_types"], handle).clone();
+
+    let menu = content_type("menu");
+    assert_eq!(menu["routable"], false);
+    assert_eq!(menu["page"], Value::Null);
+    assert_eq!(menu["preview"], json!({ "target": "path", "path": "/" }));
+    assert_eq!(
+        content_type("settings")["preview"],
+        json!({ "target": "none", "path": null })
+    );
+    let article = content_type("article");
+    assert_eq!(article["routable"], true);
+    assert_eq!(article["page"], "Article");
+    assert_eq!(article["preview"], json!({ "target": "own", "path": null }));
+}
+
+#[laravel::test]
+async fn ac_schema_33_children_keep_their_declaration_order() {
+    let (_, json) = ux().await;
+
+    assert_eq!(
+        by_handle(&json["content_types"], "page")["children"],
+        json!(["page", "article", "category"])
+    );
+    assert_eq!(
+        by_handle(&json["content_types"], "article")["children"],
+        json!([])
+    );
+}
+
+#[laravel::test]
+async fn ac_schema_34_allows_child_follows_roots_routability_and_children() {
+    use oxleaf::schema::ParentKind;
+
+    let (description, _) = ux().await;
+
+    assert!(description.allows_child(ParentKind::TreeRoot, "page"));
+    assert!(description.allows_child(ParentKind::DataRoot, "settings"));
+    assert!(description.allows_child(ParentKind::Leaf("page"), "article"));
+    assert!(!description.allows_child(ParentKind::TreeRoot, "settings"));
+    assert!(!description.allows_child(ParentKind::DataRoot, "page"));
+    assert!(!description.allows_child(ParentKind::Leaf("article"), "page"));
+    assert!(!description.allows_child(ParentKind::Leaf("page"), "no-such-type"));
+}
+
+#[laravel::test]
+async fn ac_schema_35_a_type_without_a_title_field_gets_the_implicit_one_first() {
+    let (_, json) = ux().await;
+    let content_type = |handle: &str| by_handle(&json["content_types"], handle).clone();
+
+    let article = content_type("article");
+    assert_eq!(article["title"], "title");
+    assert!(
+        article["fields"]
+            .as_array()
+            .expect("fields")
+            .iter()
+            .all(|field| field["implicit"] == false)
+    );
+    let menu = content_type("menu");
+    assert_eq!(menu["title"], "title");
+    assert_eq!(handles(&menu["fields"]), ["title", "items"]);
+    let title = by_handle(&menu["fields"], "title");
+    assert_eq!(title["implicit"], true);
+    assert_eq!(title["type"], "text");
+    assert_eq!(title["required"], true);
+    assert_eq!(title["label"], json!({ "en": "Title", "nl": "Titel" }));
+    assert_eq!(title["options"], json!({ "multiline": false, "max": 120 }));
+    assert_eq!(
+        handles(&content_type("settings")["fields"]),
+        ["title", "site_name", "contact_email", "social_links"]
+    );
+}
+
+#[laravel::test]
+async fn ac_schema_38_indexed_shared_and_required_are_described_per_field() {
+    let (_, json) = ux().await;
+    let flags = |field: &str| {
+        let field = content_type_field(&json, "article", field);
+        (
+            field["indexed"].clone(),
+            field["shared"].clone(),
+            field["required"].clone(),
+        )
+    };
+
+    assert_eq!(
+        flags("published_at"),
+        (json!(true), json!(true), json!(true))
+    );
+    let (indexed, shared, _) = flags("featured");
+    assert_eq!((indexed, shared), (json!(false), json!(true)));
+    let (indexed, shared, _) = flags("summary");
+    assert_eq!((indexed, shared), (json!(false), json!(false)));
+}
+
+#[laravel::test]
+async fn ac_schema_40_the_canonical_json_reads_back_to_itself() {
+    let (description, _) = ux().await;
+    let json = description.to_json();
+
+    let read = SchemaDescription::from_json(&json).expect("the canonical JSON reads back");
+
+    assert_eq!(read.to_json(), json);
+}
 
 #[laravel::test]
 async fn ac_schema_01_kitchen_registers_its_types_and_what_they_reach() {

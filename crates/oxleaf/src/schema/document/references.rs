@@ -56,7 +56,9 @@ impl Check<'_> {
     ) -> Option<Value> {
         let refs = self.refs;
         let wrong_target = |id: Uuid| {
-            refs.leaf(LeafId::new(id))
+            LeafId::from_uuid(id)
+                .ok()
+                .and_then(|id| refs.leaf(id))
                 .is_some_and(|facts| !to.contains(&facts.content_type))
         };
         let keys = Keys {
@@ -81,8 +83,9 @@ impl Check<'_> {
         let refs = self.refs;
         let wrong_target = |id: Uuid| {
             !accept.is_empty()
-                && refs
-                    .asset(AssetId::new(id))
+                && AssetId::from_uuid(id)
+                    .ok()
+                    .and_then(|id| refs.asset(id))
                     .is_some_and(|facts| !accept.contains(&facts.kind))
         };
         let keys = Keys {
@@ -280,11 +283,8 @@ pub(crate) fn parse_link(object: &Map<String, Value>, with_text: bool) -> LinkIn
         LinkType::Page => match object.get("leaf") {
             None | Some(Value::Null) => None,
             Some(Value::String(leaf)) if leaf.is_empty() => None,
-            Some(leaf) => match read::identifier(leaf) {
-                Some(id) => Some(Link::Page {
-                    leaf: LeafId::new(id),
-                    text,
-                }),
+            Some(leaf) => match read::identifier(leaf).and_then(|id| LeafId::from_uuid(id).ok()) {
+                Some(id) => Some(Link::Page { leaf: id, text }),
                 None => return LinkInput::Malformed,
             },
         },
@@ -480,7 +480,9 @@ mod tests {
                 json!({ "type": "page", "leaf": "9B2C7C1E-5A0D-4A53-8F0E-2F3F1C6F7A10", "text": "", "new_tab": "x" })
             ),
             LinkInput::Complete(Link::Page {
-                leaf: LeafId::parse("9b2c7c1e-5a0d-4a53-8f0e-2f3f1c6f7a10").expect("a UUID"),
+                leaf: "9b2c7c1e-5a0d-4a53-8f0e-2f3f1c6f7a10"
+                    .parse()
+                    .expect("a UUID"),
                 text: None
             })
         );
@@ -578,7 +580,7 @@ mod tests {
         );
         assert_eq!(
             target_problem(&Link::Page {
-                leaf: LeafId::new(Uuid::nil()),
+                leaf: LeafId::from_uuid(Uuid::from_u128(1)).expect("not nil"),
                 text: None
             }),
             None

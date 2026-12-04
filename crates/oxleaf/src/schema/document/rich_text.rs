@@ -520,12 +520,13 @@ impl Walk<'_, '_> {
                 let asset = object
                     .get("attrs")
                     .and_then(|attrs| attrs.get("asset"))
-                    .and_then(read::identifier);
+                    .and_then(read::identifier)
+                    .and_then(|asset| AssetId::from_uuid(asset).ok());
                 if let Some(asset) = asset
                     && self
                         .check
                         .refs
-                        .asset(AssetId::new(asset))
+                        .asset(asset)
                         .is_some_and(|facts| facts.kind != AssetKind::Image)
                 {
                     return Err(Violation::Rule(ASSET_TYPE));
@@ -639,8 +640,9 @@ pub(crate) fn references<F: FnMut(RefTarget, RefVia)>(node: &Value, found: &mut 
                 .get("attrs")
                 .and_then(|attrs| attrs.get("asset"))
                 .and_then(read::identifier)
+                .and_then(|asset| AssetId::from_uuid(asset).ok())
             {
-                found(RefTarget::Asset(AssetId::new(asset)), RefVia::RichTextImage);
+                found(RefTarget::Asset(asset), RefVia::RichTextImage);
             }
         }
         Some(Node::Text) => {

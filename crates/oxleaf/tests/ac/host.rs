@@ -5,7 +5,7 @@
 //! the framework assumptions this section rests on (FA-2, FA-3) and the kit's requests.
 
 use oxleaf::site::{HostMatch, HostResolution, SiteContext, SiteRegistry};
-use oxleaf::testing::{TestApp, TestResponse};
+use oxleaf::testing::{Fixture, TestApp, TestResponse};
 use serde_json::{Value, json};
 
 use crate::schemas::hosts::{Hosts, probe};
@@ -45,6 +45,40 @@ async fn registry() -> std::sync::Arc<SiteRegistry> {
 }
 
 // --- ACs ---------------------------------------------------------------------------------------
+
+#[laravel::test]
+async fn ac_host_19_the_ux_fixture_resolves_its_sites_by_host_and_prefix() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let registry = app.resolve::<SiteRegistry>();
+    let host_of = |site: &str| registry.site(site).expect("a site").host_key().to_owned();
+    let demo = host_of("demo-nl");
+    let brand_b = host_of("brand-b-en");
+
+    let dutch = site_context(registry.resolve(&demo, "/nl/over-ons"));
+    assert_eq!(
+        (
+            dutch.site.handle(),
+            dutch.site_group.handle(),
+            dutch.locale.as_str(),
+            dutch.path.as_str()
+        ),
+        ("demo-nl", "demo", "nl", "/over-ons")
+    );
+    let english = site_context(registry.resolve(&demo, "/about"));
+    assert_eq!(
+        (
+            english.site.handle(),
+            english.locale.as_str(),
+            english.path.as_str()
+        ),
+        ("demo-en", "en", "/about")
+    );
+    let brand = site_context(registry.resolve(&brand_b, "/about"));
+    assert_eq!(
+        (brand.site.handle(), brand.site_group.handle()),
+        ("brand-b-en", "brand-b")
+    );
+}
 
 #[laravel::test]
 async fn ac_host_01_a_host_and_path_resolve_to_the_root_site() {

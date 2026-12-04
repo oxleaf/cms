@@ -28,6 +28,13 @@ pub struct OxleafServiceProvider {
     configure: Option<Configure>,
     /// What `configure` registered. It is filled once, in the first phase, and fixed afterwards.
     registration: OnceLock<Oxleaf>,
+    /// What `OXLEAF_FIXTURE` asks for, read in the `config` phase (docs/spec/harness.md 7.3).
+    #[cfg(feature = "testing")]
+    fixture: OnceLock<FixtureSetting>,
+    /// The registration of the fixture `OXLEAF_FIXTURE` names; it takes the place of the app's
+    /// own.
+    #[cfg(feature = "testing")]
+    fixture_registration: OnceLock<Oxleaf>,
     /// What the environment says about the clock, read in the `config` phase.
     clock: OnceLock<ClockSetting>,
     /// The site variables, `OXLEAF_ADMIN_URL` and `APP_URL`, read in the `config` phase.
@@ -73,12 +80,43 @@ impl ClockSetting {
     }
 }
 
+/// What `OXLEAF_FIXTURE` asks for (docs/spec/harness.md 7.3). The variable is read only with the
+/// cargo feature `testing` and test mode on.
+#[cfg(feature = "testing")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum FixtureSetting {
+    /// Unset or empty, or test mode is off: the app's own registration.
+    None,
+    /// `ux` or `bench-10k`: the registration of `oxleaf::testing::ux::configure`.
+    Ux,
+    /// Anything else: the boot stops.
+    Unknown(String),
+}
+
+#[cfg(feature = "testing")]
+impl FixtureSetting {
+    fn from_env(env: &Env) -> Self {
+        if env.get::<String>("OXLEAF_TEST_MODE").as_deref() != Some("1") {
+            return Self::None;
+        }
+        match env.get::<String>("OXLEAF_FIXTURE").as_deref() {
+            None | Some("") => Self::None,
+            Some("ux" | "bench-10k") => Self::Ux,
+            Some(other) => Self::Unknown(other.to_owned()),
+        }
+    }
+}
+
 impl OxleafServiceProvider {
     /// The provider of a configured site. `configure` is the function of the app's `src/oxleaf.rs`.
     pub fn new(configure: impl Fn(&mut Oxleaf) + Send + Sync + 'static) -> Self {
         Self {
             configure: Some(Box::new(configure)),
             registration: OnceLock::new(),
+            #[cfg(feature = "testing")]
+            fixture: OnceLock::new(),
+            #[cfg(feature = "testing")]
+            fixture_registration: OnceLock::new(),
             clock: OnceLock::new(),
             site_environment: OnceLock::new(),
             schema: OnceLock::new(),
@@ -94,6 +132,8 @@ impl OxleafServiceProvider {
         Self {
             configure: None,
             registration: OnceLock::from(registration),
+            fixture: OnceLock::new(),
+            fixture_registration: OnceLock::new(),
             clock: OnceLock::new(),
             site_environment: OnceLock::new(),
             schema: OnceLock::new(),
@@ -101,8 +141,18 @@ impl OxleafServiceProvider {
         }
     }
 
-    /// What `configure` registered; the first call runs it.
+    /// The app's registration: the fixture's when `OXLEAF_FIXTURE` names one, else what
+    /// `configure` registered.
     fn registration(&self) -> &Oxleaf {
+        #[cfg(feature = "testing")]
+        if let Some(fixture) = self.fixture_registration.get() {
+            return fixture;
+        }
+        self.own_registration()
+    }
+
+    /// What `configure` registered; the first call runs it.
+    fn own_registration(&self) -> &Oxleaf {
         self.registration.get_or_init(|| {
             let mut oxleaf = Oxleaf::new();
             if let Some(configure) = &self.configure {
@@ -116,6 +166,18 @@ impl OxleafServiceProvider {
 impl ServiceProvider for OxleafServiceProvider {
     fn config(&self, _config: &mut Config, env: &Env) {
         self.clock.get_or_init(|| ClockSetting::from_env(env));
+        // `OXLEAF_FIXTURE=ux` replaces the registration with the UX fixture's. Of the app's own
+        // `configure` only the delivery registration is kept (docs/spec/harness.md 7.3); Oxleaf
+        // has none yet, so `configure` runs, once, and nothing of it is kept.
+        #[cfg(feature = "testing")]
+        if *self.fixture.get_or_init(|| FixtureSetting::from_env(env)) == FixtureSetting::Ux {
+            let _own = self.own_registration();
+            self.fixture_registration.get_or_init(|| {
+                let mut fixture = Oxleaf::new();
+                crate::testing::ux::configure(&mut fixture);
+                fixture
+            });
+        }
         // The names of the site variables come from the registration, so `configure` runs here,
         // in the first phase: exactly once, and everything it registers is fixed afterwards.
         // The variables are read once, at boot (docs/spec/starter-hosting.md 8.2 rule 1).
@@ -174,14 +236,40 @@ impl ServiceProvider for OxleafServiceProvider {
                 crate::clock::test_clock_start(None).expect("FIXTURE_NOW is an RFC 3339 UTC time"),
             ),
         };
-        app.instance_as::<dyn Clock>(clock);
+        app.instance_as::<dyn Clock>(Arc::clone(&clock));
+
+        // The content tables (docs/spec/storage.md 3.10): `migrate` runs them with the app's own
+        // migrations, in file name order.
+        #[cfg(any(feature = "postgres", feature = "sqlite"))]
+        app.migrations()
+            .add(laravel::db::migrations!("database/migrations"));
+
+        // Exactly one `Arc<dyn Storage>` (docs/spec/storage.md 5.1, FA-8), built on first
+        // resolution from the default connection. `boot` builds it, so handlers, commands and
+        // jobs get the finished instance. Without a valid description or valid sites the boot
+        // stops (checks 2 and 3) and there is no storage.
+        #[cfg(any(feature = "postgres", feature = "sqlite"))]
+        if let (Ok(schema), Ok(sites)) = (schema, sites) {
+            let (schema, sites) = (Arc::clone(schema), Arc::clone(sites));
+            app.singleton_as::<dyn crate::storage::Storage, _, _>(move |container| {
+                let (schema, sites, clock) =
+                    (Arc::clone(&schema), Arc::clone(&sites), Arc::clone(&clock));
+                async move { open_storage(&container, schema, sites, clock).await }
+            });
+        }
     }
 
-    async fn boot(&self, _app: &Container) -> laravel::Result<()> {
+    async fn boot(&self, app: &Container) -> laravel::Result<()> {
         // Check 1: the environment variables parse.
         #[cfg(feature = "testing")]
         if self.clock.get() == Some(&ClockSetting::InvalidTestNow) {
             return Err(laravel::Error::msg(crate::clock::INVALID_TEST_NOW));
+        }
+        #[cfg(feature = "testing")]
+        if let Some(FixtureSetting::Unknown(value)) = self.fixture.get() {
+            return Err(laravel::Error::msg(format!(
+                "oxleaf: unknown fixture \"{value}\""
+            )));
         }
 
         // Check 2: the content model is valid. The error carries the typed `SchemaErrors`; its
@@ -197,8 +285,70 @@ impl ServiceProvider for OxleafServiceProvider {
             return Err(laravel::Error::from(errors.clone()));
         }
 
+        // Check 4: the storage opens on the default connection: any driver other than Postgres
+        // and SQLite stops the boot with `UnsupportedDatabase` (docs/spec/storage.md 5.1). No
+        // connection is opened here (the database's version is checked on first use), so
+        // `migrate` can run before the database exists. An app that defines no database
+        // connection at all has no storage.
+        #[cfg(any(feature = "postgres", feature = "sqlite"))]
+        {
+            let manager = app.resolve::<laravel::db::DatabaseManager>().await?;
+            let name = manager.default_connection_name();
+            if manager.connection_names().contains(&name) {
+                app.resolve::<dyn crate::storage::Storage>().await?;
+            }
+        }
+        #[cfg(not(any(feature = "postgres", feature = "sqlite")))]
+        let _ = app;
+
         Ok(())
     }
+}
+
+/// Builds the app's storage from its default database connection (docs/spec/storage.md 5.1).
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+async fn open_storage(
+    container: &Container,
+    schema: Arc<SchemaDescription>,
+    sites: Arc<SiteRegistry>,
+    clock: Arc<dyn Clock>,
+) -> laravel::Result<Arc<dyn crate::storage::Storage>> {
+    use crate::storage::StorageError;
+
+    let manager = container.resolve::<laravel::db::DatabaseManager>().await?;
+    let connection = match manager.default_connection() {
+        Ok(connection) => connection,
+        // A driver whose framework feature is off: name it as the configuration does.
+        Err(error) => {
+            let name = manager.default_connection_name();
+            let driver = manager
+                .configuration(&name)
+                .ok()
+                .and_then(|config| driver_of(&config.source));
+            return Err(match driver {
+                Some(driver) => storage_error(StorageError::UnsupportedDatabase { driver }),
+                None => error,
+            });
+        }
+    };
+    crate::storage::open(connection, schema, sites, clock).map_err(storage_error)
+}
+
+/// The driver a database URL names: its scheme (`postgres`, `sqlite`, `mysql`, ...).
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+fn driver_of(source: &laravel::config::database::Source) -> Option<String> {
+    match source {
+        laravel::config::database::Source::Url(url) => url
+            .split_once(':')
+            .map(|(scheme, _)| scheme.to_ascii_lowercase()),
+        _ => None,
+    }
+}
+
+/// A storage error that stops the boot, with Oxleaf's prefix.
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+fn storage_error(error: crate::storage::StorageError) -> laravel::Error {
+    laravel::Error::msg(format!("oxleaf: {error}"))
 }
 
 /// Registers the test clock under its own type too, so that the test kit and the test-mode
@@ -365,6 +515,23 @@ mod tests {
 
         assert!(
             format!("{error:#}").contains("oxleaf: OXLEAF_TEST_NOW is not an RFC 3339 UTC time"),
+            "{error:#}"
+        );
+    }
+
+    #[cfg(any(feature = "postgres", feature = "sqlite"))]
+    #[laravel::test]
+    async fn a_database_other_than_postgres_and_sqlite_stops_the_boot() {
+        let app = app(&[
+            ("DB_CONNECTION", "mysql"),
+            ("DATABASE_URL", "mysql://oxleaf@127.0.0.1:1/app"),
+        ])
+        .create();
+
+        let error = app.boot().await.expect_err("the boot stops");
+
+        assert!(
+            format!("{error:#}").contains("oxleaf: unsupported database mysql"),
             "{error:#}"
         );
     }

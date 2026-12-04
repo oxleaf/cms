@@ -1,0 +1,1087 @@
+//! FIXT: the fixtures (docs/spec/harness.md 7).
+//!
+//! The tests whose names start with `ac_` are the checks of their ACs. The others test what the
+//! ACs stand on: the leaves part of the UX seed (docs/spec/slices.md 3.2) against
+//! docs/spec/admin-ux.md 4.4, 4.5 and 4.12, the seed writer and the `OXLEAF_FIXTURE` switch;
+//! they carry no AC ID. Every test runs on both databases.
+
+use chrono::{DateTime, Utc};
+use oxleaf::editorial::Status;
+use oxleaf::id::{AssetId, LeafId, RevisionId, TokenId, UserId};
+use oxleaf::schema::{AssetFacts, LeafFacts, RefLookup, SchemaDescription, Tier};
+use oxleaf::storage::{LocalizationState, ParentRef, StampActor, StampNames, StampSource, Variant};
+use oxleaf::testing::seed::By;
+use oxleaf::testing::{Fixture, TestApp, fixture_id};
+use serde_json::{Value, json};
+
+use crate::schemas::lab;
+
+/// The leaf of a symbolic name of the UX seed.
+fn leaf(app: &TestApp, name: &str) -> LeafId {
+    LeafId::from_uuid(app.id(name)).expect("a fixture id is never nil")
+}
+
+fn at(text: &str) -> DateTime<Utc> {
+    text.parse().expect("a time")
+}
+
+/// A user actor of the UX seed with the names its stamps carry.
+fn user(name: &str, display: &str) -> (StampActor, StampNames) {
+    let id = UserId::from_uuid(fixture_id(name)).expect("never nil");
+    (
+        StampActor::User(id),
+        StampNames {
+            user: Some(id),
+            name: Some(display.to_owned()),
+            token_name: None,
+        },
+    )
+}
+
+/// The content agent with the names its stamps carry.
+fn content_agent() -> (StampActor, StampNames) {
+    (
+        StampActor::Token(TokenId::from_uuid(fixture_id("token.contentAgent")).expect("never nil")),
+        StampNames {
+            user: Some(UserId::from_uuid(fixture_id("user.paula")).expect("never nil")),
+            name: Some("Paula Publisher".to_owned()),
+            token_name: Some("Content agent".to_owned()),
+        },
+    )
+}
+
+/// A lookup that knows no target: the save tier is checked without it.
+struct KnowsNothing;
+
+impl RefLookup for KnowsNothing {
+    fn leaf(&self, _id: LeafId) -> Option<LeafFacts> {
+        None
+    }
+
+    fn asset(&self, _id: AssetId) -> Option<AssetFacts> {
+        None
+    }
+}
+
+/// The 44 leaves of the UX seed (admin-ux.md 4.4 and 4.12) in tree order.
+fn ux_leaves() -> Vec<String> {
+    let mut names: Vec<String> = [
+        "leaf.home",
+        "leaf.about",
+        "leaf.team",
+        "leaf.services",
+        "leaf.contact",
+        "leaf.spring",
+        "leaf.longPage",
+        "leaf.news",
+        "leaf.helloOxleaf",
+        "leaf.releaseNotes",
+        "leaf.winterSale",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    names.extend((1..=22).map(|n| format!("leaf.generated{n:02}")));
+    names.extend(
+        [
+            "leaf.oldPromo",
+            "leaf.categories",
+            "leaf.catProduct",
+            "leaf.catEngineering",
+            "leaf.catCommunity",
+            "leaf.mainMenu",
+            "leaf.settings",
+            "leaf.bHome",
+            "leaf.bAbout",
+            "leaf.bNews",
+            "leaf.bSettings",
+        ]
+        .map(str::to_owned),
+    );
+    names
+}
+
+// --- ACs ---------------------------------------------------------------------------------------
+
+#[laravel::test]
+async fn ac_fixt_13_fixture_ids_are_fixed_version_5_uuids_that_the_app_knows() {
+    let about = fixture_id("leaf.about");
+    let again = fixture_id("leaf.about");
+    let team = fixture_id("leaf.team");
+
+    assert_eq!(about, again);
+    assert_ne!(about, team);
+    for id in [about, again, team] {
+        assert_eq!(id.get_version_num(), 5, "{id}");
+        // The RFC 9562 variant: the first hex digit of the fourth group is 8, 9, a or b.
+        assert!(
+            matches!(id.to_string().as_bytes()[19], b'8' | b'9' | b'a' | b'b'),
+            "{id}"
+        );
+    }
+    let app = TestApp::fixture(Fixture::Ux).await;
+    assert_eq!(app.id("leaf.about"), about);
+}
+
+#[laravel::test]
+async fn ac_fixt_16_an_unknown_fixture_stops_the_boot() {
+    let failure = TestApp::builder()
+        .env("OXLEAF_FIXTURE", "moon")
+        .try_build()
+        .await
+        .err()
+        .expect("the app does not boot");
+
+    assert!(
+        failure.message.contains(r#"unknown fixture "moon""#),
+        "{}",
+        failure.message
+    );
+}
+
+// --- What the ACs stand on: the leaves of the UX seed ----------------------------------------
+
+/// admin-ux.md 4.4 and 4.12 "Brand B leaves": path, title and status per site; `None` where the
+/// leaf has no localization ("—", disabled).
+type Row = Option<(String, String, Status)>;
+
+fn row(path: &str, title: &str, status: Status) -> Row {
+    Some((path.to_owned(), title.to_owned(), status))
+}
+
+fn status_table() -> Vec<(String, &'static str, Row)> {
+    use Status::{Changed, Draft, Published, Scheduled};
+    let mut rows: Vec<(String, &'static str, Row)> = Vec::new();
+    let mut both = |name: &str, en: Row, nl: Row| {
+        rows.push((name.to_owned(), "demo-en", en));
+        rows.push((name.to_owned(), "demo-nl", nl));
+    };
+    both(
+        "leaf.home",
+        row("/", "Home", Published),
+        row("/", "Home", Published),
+    );
+    both(
+        "leaf.about",
+        row("/about", "About us", Published),
+        row("/over-ons", "Over ons", Changed),
+    );
+    both("leaf.team", row("/about/team", "Team", Published), None);
+    both(
+        "leaf.services",
+        row("/services", "Services", Changed),
+        row("/diensten", "Diensten", Published),
+    );
+    both(
+        "leaf.contact",
+        row("/contact", "Contact", Draft),
+        row("/contact", "Contact", Draft),
+    );
+    both(
+        "leaf.spring",
+        row("/spring-campaign", "Spring campaign", Scheduled),
+        row("/lente-actie", "Lenteactie", Draft),
+    );
+    both(
+        "leaf.longPage",
+        row("/long-page", "Long page", Published),
+        None,
+    );
+    both(
+        "leaf.news",
+        row("/news", "News", Published),
+        row("/nieuws", "Nieuws", Published),
+    );
+    both(
+        "leaf.categories",
+        row("/categories", "Categories", Published),
+        row("/categorieen", "Categorieën", Published),
+    );
+    both(
+        "leaf.catProduct",
+        row("/categories/product", "Product", Published),
+        row("/categorieen/product", "Product", Published),
+    );
+    both(
+        "leaf.catEngineering",
+        row("/categories/engineering", "Engineering", Published),
+        row("/categorieen/techniek", "Techniek", Published),
+    );
+    both(
+        "leaf.catCommunity",
+        row("/categories/community", "Community", Published),
+        None,
+    );
+    both(
+        "leaf.helloOxleaf",
+        row("/news/hello-oxleaf", "Hello Oxleaf", Changed),
+        row("/nieuws/hallo-oxleaf", "Hallo Oxleaf", Published),
+    );
+    both(
+        "leaf.releaseNotes",
+        row("/news/release-notes-0-1", "Release notes 0.1", Draft),
+        None,
+    );
+    both(
+        "leaf.winterSale",
+        row("/news/winter-sale", "Winter sale", Published),
+        row("/nieuws/winteractie", "Winteractie", Published),
+    );
+    for n in 1..=22 {
+        both(
+            &format!("leaf.generated{n:02}"),
+            row(
+                &format!("/news/generated-article-{n:02}"),
+                &format!("Generated article {n:02}"),
+                Published,
+            ),
+            None,
+        );
+    }
+    both(
+        "leaf.mainMenu",
+        row("/_data/main-menu", "Main menu", Published),
+        row("/_data/main-menu", "Hoofdmenu", Published),
+    );
+    both(
+        "leaf.settings",
+        row("/_data/settings", "Settings", Published),
+        row("/_data/settings", "Instellingen", Published),
+    );
+    for (name, path, title) in [
+        ("leaf.bHome", "/", "Brand B home"),
+        ("leaf.bAbout", "/about", "About Brand B"),
+        ("leaf.bNews", "/news", "News"),
+        ("leaf.bSettings", "/_data/settings", "Settings"),
+    ] {
+        rows.push((name.to_owned(), "brand-b-en", row(path, title, Published)));
+    }
+    rows
+}
+
+#[laravel::test]
+async fn the_ux_seed_holds_the_paths_titles_and_statuses_of_admin_ux_4_4() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let storage = app.storage();
+
+    for (name, site, row) in status_table() {
+        let head = storage
+            .head(leaf(&app, &name), site)
+            .await
+            .expect("head reads")
+            .unwrap_or_else(|| panic!("{name} has no row on {site}"));
+        match row {
+            Some((path, title, status)) => {
+                assert_eq!(head.state, LocalizationState::Enabled, "{name} on {site}");
+                assert_eq!(
+                    head.path.as_deref(),
+                    Some(path.as_str()),
+                    "{name} on {site}"
+                );
+                assert_eq!(head.title, title, "{name} on {site}");
+                assert_eq!(head.status, status, "{name} on {site}");
+                assert!(head.reachable, "{name} on {site}");
+                assert_eq!(head.trashed_in, None, "{name} on {site}");
+            }
+            None => {
+                assert_eq!(head.state, LocalizationState::Absent, "{name} on {site}");
+                assert_eq!(head.status, Status::Disabled, "{name} on {site}");
+            }
+        }
+    }
+}
+
+#[laravel::test]
+async fn the_ux_seed_has_the_tree_of_completion_1() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let storage = app.storage();
+    let check = async |name: &str, site: &str, parent: ParentRef, position: u32, depth: u32| {
+        let head = storage
+            .head(leaf(&app, name), site)
+            .await
+            .expect("head reads")
+            .unwrap_or_else(|| panic!("{name} has no row on {site}"));
+        assert_eq!(
+            (head.parent, head.position, head.depth),
+            (parent, position, depth),
+            "{name} on {site}"
+        );
+        assert_eq!(
+            head.site_group,
+            if site == "brand-b-en" {
+                "brand-b"
+            } else {
+                "demo"
+            }
+        );
+    };
+    let home = ParentRef::Leaf(leaf(&app, "leaf.home"));
+    let news = ParentRef::Leaf(leaf(&app, "leaf.news"));
+    let categories = ParentRef::Leaf(leaf(&app, "leaf.categories"));
+    let b_home = ParentRef::Leaf(leaf(&app, "leaf.bHome"));
+
+    check("leaf.home", "demo-en", ParentRef::SiteRoot, 0, 1).await;
+    for (position, name) in [
+        "leaf.about",
+        "leaf.services",
+        "leaf.contact",
+        "leaf.spring",
+        "leaf.longPage",
+        "leaf.news",
+        "leaf.categories",
+    ]
+    .iter()
+    .enumerate()
+    {
+        check(name, "demo-en", home, position as u32, 2).await;
+    }
+    let about = ParentRef::Leaf(leaf(&app, "leaf.about"));
+    check("leaf.team", "demo-en", about, 0, 3).await;
+    let mut children: Vec<String> = ["leaf.helloOxleaf", "leaf.releaseNotes", "leaf.winterSale"]
+        .map(str::to_owned)
+        .to_vec();
+    children.extend((1..=22).map(|n| format!("leaf.generated{n:02}")));
+    // `leaf.oldPromo`, the last child, keeps its position in the trash.
+    children.push("leaf.oldPromo".to_owned());
+    for (position, name) in children.iter().enumerate() {
+        check(name, "demo-en", news, position as u32, 3).await;
+    }
+    for (position, name) in [
+        "leaf.catProduct",
+        "leaf.catEngineering",
+        "leaf.catCommunity",
+    ]
+    .iter()
+    .enumerate()
+    {
+        check(name, "demo-en", categories, position as u32, 3).await;
+    }
+    check("leaf.mainMenu", "demo-nl", ParentRef::DataRoot, 0, 1).await;
+    check("leaf.settings", "demo-nl", ParentRef::DataRoot, 1, 1).await;
+    check("leaf.bHome", "brand-b-en", ParentRef::SiteRoot, 0, 1).await;
+    check("leaf.bAbout", "brand-b-en", b_home, 0, 2).await;
+    check("leaf.bNews", "brand-b-en", b_home, 1, 2).await;
+    check("leaf.bSettings", "brand-b-en", ParentRef::DataRoot, 0, 1).await;
+}
+
+#[laravel::test]
+async fn the_ux_seed_has_the_revisions_of_admin_ux_4_5() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let storage = app.storage();
+    let ada = user("user.ada", "Ada Admin");
+    let paula = user("user.paula", "Paula Publisher");
+    let eddie = user("user.eddie", "Eddie Editor");
+    let agent = content_agent();
+    type Expected<'a> = (
+        u32,
+        &'a str,
+        &'a (StampActor, StampNames),
+        StampSource,
+        &'a str,
+    );
+    let cases: [(&str, &str, Vec<Expected<'_>>); 5] = [
+        (
+            "services",
+            "demo-en",
+            vec![
+                (
+                    3,
+                    "updated",
+                    &eddie,
+                    StampSource::Admin,
+                    "2026-11-28T14:00:00Z",
+                ),
+                (
+                    2,
+                    "published",
+                    &paula,
+                    StampSource::Admin,
+                    "2026-11-20T09:30:00Z",
+                ),
+                (
+                    1,
+                    "created",
+                    &ada,
+                    StampSource::Admin,
+                    "2026-11-20T09:00:00Z",
+                ),
+            ],
+        ),
+        (
+            "helloOxleaf",
+            "demo-en",
+            vec![
+                (
+                    3,
+                    "updated",
+                    &agent,
+                    StampSource::Mcp,
+                    "2026-11-27T07:15:00Z",
+                ),
+                (
+                    2,
+                    "published",
+                    &paula,
+                    StampSource::Admin,
+                    "2026-11-21T08:30:00Z",
+                ),
+                (
+                    1,
+                    "created",
+                    &ada,
+                    StampSource::Admin,
+                    "2026-11-21T08:00:00Z",
+                ),
+            ],
+        ),
+        (
+            "spring",
+            "demo-en",
+            vec![
+                (
+                    2,
+                    "scheduled",
+                    &paula,
+                    StampSource::Admin,
+                    "2026-11-29T09:00:00Z",
+                ),
+                (
+                    1,
+                    "created",
+                    &paula,
+                    StampSource::Admin,
+                    "2026-11-29T08:45:00Z",
+                ),
+            ],
+        ),
+        (
+            "about",
+            "demo-nl",
+            vec![
+                (3, "updated", &ada, StampSource::Cli, "2026-11-10T09:10:00Z"),
+                (
+                    2,
+                    "published",
+                    &ada,
+                    StampSource::Cli,
+                    "2026-11-10T09:05:00Z",
+                ),
+                (1, "created", &ada, StampSource::Cli, "2026-11-10T09:00:00Z"),
+            ],
+        ),
+        (
+            "home",
+            "demo-en",
+            vec![
+                (
+                    2,
+                    "published",
+                    &ada,
+                    StampSource::Cli,
+                    "2026-11-10T09:05:00Z",
+                ),
+                (1, "created", &ada, StampSource::Cli, "2026-11-10T09:00:00Z"),
+            ],
+        ),
+    ];
+    for (name, site, expected) in cases {
+        let id = leaf(&app, &format!("leaf.{name}"));
+        let revisions = storage.revisions(id, site).await.expect("revisions read");
+        let found: Vec<_> = revisions
+            .iter()
+            .map(|meta| {
+                (
+                    meta.number,
+                    meta.event.as_str(),
+                    (&meta.actor, &meta.actor_names),
+                    meta.source,
+                    meta.created_at,
+                )
+            })
+            .collect();
+        let wanted: Vec<_> = expected
+            .iter()
+            .map(|(number, event, (actor, names), source, time)| {
+                (*number, *event, (actor, names), *source, at(time))
+            })
+            .collect();
+        assert_eq!(found, wanted, "{name} on {site}");
+        for meta in &revisions {
+            let symbol = format!("revision.{name}.{site}.{}", meta.number);
+            assert_eq!(meta.id.as_uuid(), app.id(&symbol), "{symbol}");
+            assert_eq!(meta.autosave_run, None, "{symbol}");
+            let details = if meta.event == "scheduled" {
+                json!({ "publish_at": "2026-12-08T09:00:00Z", "unpublish_at": null })
+            } else {
+                json!({})
+            };
+            assert_eq!(meta.details, Some(details), "{symbol}");
+        }
+    }
+    assert_eq!(
+        RevisionId::from_uuid(app.id("revision.services.demo-en.3")).expect("never nil"),
+        RevisionId::from_uuid(fixture_id("revision.services.demo-en.3")).expect("never nil")
+    );
+}
+
+#[laravel::test]
+async fn the_ux_seed_sets_the_revision_pointers_and_stamps_the_actions_would_set() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let storage = app.storage();
+    let head = async |name: &str, site: &str| {
+        storage
+            .head(leaf(&app, name), site)
+            .await
+            .expect("head reads")
+            .expect("a row")
+    };
+
+    // (draft, live, scheduled) pointers and the last revision.
+    let pointers = [
+        ("leaf.services", "demo-en", Some(3), Some(2), None, 3),
+        ("leaf.helloOxleaf", "demo-en", Some(3), Some(2), None, 3),
+        ("leaf.spring", "demo-en", Some(2), None, Some(2), 2),
+        ("leaf.about", "demo-nl", Some(3), Some(2), None, 3),
+        ("leaf.home", "demo-en", Some(2), Some(2), None, 2),
+        ("leaf.contact", "demo-en", Some(1), None, None, 1),
+        ("leaf.spring", "demo-nl", Some(1), None, None, 1),
+    ];
+    for (name, site, draft, live, scheduled, last) in pointers {
+        let head = head(name, site).await;
+        assert_eq!(
+            (
+                head.draft_revision,
+                head.live_revision,
+                head.scheduled_revision,
+                head.last_revision
+            ),
+            (draft, live, scheduled, last),
+            "{name} on {site}"
+        );
+    }
+
+    let services = head("leaf.services", "demo-en").await;
+    let (eddie, eddie_names) = user("user.eddie", "Eddie Editor");
+    assert_eq!(services.draft_actor, Some(eddie));
+    assert_eq!(services.draft_actor_names, eddie_names);
+    assert_eq!(services.draft_updated_at, Some(at("2026-11-28T14:00:00Z")));
+    assert_eq!(services.published_at, Some(at("2026-11-20T09:30:00Z")));
+    // Created, then saved once: version 2.
+    assert_eq!(services.version, oxleaf::storage::Version::new(2));
+    let hello = head("leaf.helloOxleaf", "demo-en").await;
+    let (agent, agent_names) = content_agent();
+    assert_eq!(hello.draft_actor, Some(agent));
+    assert_eq!(hello.draft_actor_names, agent_names);
+    assert_eq!(hello.live_title.as_deref(), Some("Hello Oxleaf"));
+    let spring = head("leaf.spring", "demo-en").await;
+    assert!(spring.has_scheduled);
+    assert!(!spring.has_live);
+    let home = head("leaf.home", "demo-en").await;
+    assert_eq!(home.published_at, Some(at("2026-11-10T09:05:00Z")));
+    assert_eq!(home.version, Some(oxleaf::storage::Version::FIRST));
+}
+
+#[laravel::test]
+async fn leaf_old_promo_is_in_the_trash_as_it_was_published() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let storage = app.storage();
+    let old_promo = leaf(&app, "leaf.oldPromo");
+
+    let head = storage
+        .head(old_promo, "demo-en")
+        .await
+        .expect("head reads")
+        .expect("a trashed leaf still answers a point read");
+    assert_eq!(head.trashed_in, Some(old_promo));
+    assert_eq!(head.status, Status::Published);
+    assert_eq!(head.title, "Old promo");
+    assert_eq!(head.path.as_deref(), Some("/news/old-promo"));
+    let nl = storage
+        .head(old_promo, "demo-nl")
+        .await
+        .expect("head reads")
+        .expect("a placeholder");
+    assert_eq!(nl.state, LocalizationState::Absent);
+    assert!(
+        storage
+            .load(old_promo, "demo-en", Variant::Draft)
+            .await
+            .expect("load reads")
+            .is_none()
+    );
+    let revisions = storage
+        .revisions(old_promo, "demo-en")
+        .await
+        .expect("revisions read");
+    let events: Vec<&str> = revisions.iter().map(|meta| meta.event.as_str()).collect();
+    assert_eq!(events, ["published", "created"]);
+    let trashed = app
+        .database()
+        .query(
+            "SELECT id FROM oxleaf_leaves WHERE trashed_in IS NOT NULL",
+            &[],
+        )
+        .await;
+    assert_eq!(trashed.len(), 1);
+}
+
+#[laravel::test]
+async fn the_ux_seed_writes_44_leaves_and_ends_at_fixture_now() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let database = app.database();
+
+    assert_eq!(database.count("oxleaf_leaves").await, 44);
+    // 40 leaves of `demo` on two sites and 4 of `brand-b` on one; 57 are localizations.
+    assert_eq!(database.count("oxleaf_localizations").await, 84);
+    let absent = database
+        .query(
+            "SELECT leaf_id FROM oxleaf_localizations WHERE state = 'absent'",
+            &[],
+        )
+        .await;
+    assert_eq!(absent.len(), 27);
+    // 57 working drafts, 52 live versions, 1 scheduled snapshot.
+    assert_eq!(database.count("oxleaf_documents").await, 110);
+    // 57 created, 52 published, 3 updated, 1 scheduled.
+    assert_eq!(database.count("oxleaf_revisions").await, 113);
+    assert_eq!(
+        oxleaf::clock::Clock::now(app.clock()),
+        at(oxleaf::testing::FIXTURE_NOW)
+    );
+    for name in ux_leaves() {
+        assert_eq!(app.id(&name), fixture_id(&name), "{name}");
+    }
+}
+
+#[laravel::test]
+async fn every_document_of_the_ux_seed_passes_the_save_tier_and_every_live_version_both() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let storage = app.storage();
+    let description = app.resolve::<SchemaDescription>();
+
+    let mut checked = 0;
+    for name in ux_leaves() {
+        let id = leaf(&app, &name);
+        for summary in storage.localizations(id).await.expect("localizations read") {
+            if summary.state == LocalizationState::Absent {
+                continue;
+            }
+            let site = summary.site.as_str();
+            // A trashed leaf has no set read: its documents are its revisions.
+            let documents = if summary.trashed_in.is_some() {
+                let revisions = storage.revisions(id, site).await.expect("revisions read");
+                let mut documents = Vec::new();
+                for meta in revisions {
+                    let revision = storage
+                        .revision(id, site, meta.number)
+                        .await
+                        .expect("revision reads")
+                        .expect("a revision");
+                    documents.push((revision.document, meta.event == "published"));
+                }
+                documents
+            } else {
+                let mut documents = vec![(
+                    storage
+                        .load(id, site, Variant::Draft)
+                        .await
+                        .expect("load reads")
+                        .expect("a working draft")
+                        .document,
+                    false,
+                )];
+                if summary.has_live {
+                    documents.push((
+                        storage
+                            .load(id, site, Variant::Live)
+                            .await
+                            .expect("load reads")
+                            .expect("a live version")
+                            .document,
+                        true,
+                    ));
+                }
+                documents
+            };
+            for (document, live) in documents {
+                let problems = description
+                    .problems(&summary.content_type, &document.fields, &KnowsNothing)
+                    .expect("a known content type");
+                let blocking: Vec<_> = problems
+                    .iter()
+                    .filter(|problem| live || problem.tier == Tier::Save)
+                    .collect();
+                assert!(blocking.is_empty(), "{name} on {site}: {blocking:?}");
+                // Every field of the content type is in the document: blank plus values.
+                let def = description
+                    .content_type(&summary.content_type)
+                    .expect("a content type");
+                for field in &def.fields {
+                    assert!(
+                        document.fields.contains_key(&field.handle),
+                        "{name} on {site} lacks {}",
+                        field.handle
+                    );
+                }
+                checked += 1;
+            }
+        }
+    }
+    // 57 working drafts and 52 live versions; the trashed leaf's two revisions stand for its
+    // draft and its live version.
+    assert_eq!(checked, 109);
+}
+
+#[laravel::test]
+async fn every_revision_of_the_ux_seed_has_the_id_of_its_symbolic_name() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let storage = app.storage();
+
+    let mut revisions = 0;
+    for name in ux_leaves() {
+        let id = leaf(&app, &name);
+        let short = name.strip_prefix("leaf.").expect("a leaf name");
+        for summary in storage.localizations(id).await.expect("localizations read") {
+            let site = summary.site.as_str();
+            for meta in storage.revisions(id, site).await.expect("revisions read") {
+                let symbol = format!("revision.{short}.{site}.{}", meta.number);
+                assert_eq!(meta.id.as_uuid(), app.id(&symbol), "{symbol}");
+                assert_eq!(meta.id.as_uuid(), fixture_id(&symbol), "{symbol}");
+                revisions += 1;
+            }
+        }
+    }
+    assert_eq!(revisions, 113);
+}
+
+#[laravel::test]
+async fn the_ux_seed_gives_blocks_their_fixed_uids_on_every_site() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let storage = app.storage();
+    let about = leaf(&app, "leaf.about");
+    let uids = |document: &oxleaf::storage::Document| -> Vec<String> {
+        document.fields["blocks"]
+            .as_array()
+            .expect("blocks")
+            .iter()
+            .map(|block| block["_uid"].as_str().expect("a uid").to_owned())
+            .collect()
+    };
+    let expected: Vec<String> = [
+        "uid.aboutHero",
+        "uid.aboutText",
+        "uid.aboutColumns",
+        "uid.aboutQuote",
+        "uid.aboutCta",
+    ]
+    .iter()
+    .map(|name| app.id(name).to_string())
+    .collect();
+
+    for site in ["demo-en", "demo-nl"] {
+        for variant in [Variant::Draft, Variant::Live] {
+            let stored = storage
+                .load(about, site, variant)
+                .await
+                .expect("load reads")
+                .expect("a document");
+            assert_eq!(uids(&stored.document), expected, "{site} {variant:?}");
+        }
+    }
+    let quote =
+        |document: &oxleaf::storage::Document| document.fields["blocks"][3]["quote"].clone();
+    let nl_draft = storage
+        .load(about, "demo-nl", Variant::Draft)
+        .await
+        .expect("load reads")
+        .expect("a draft");
+    let nl_live = storage
+        .load(about, "demo-nl", Variant::Live)
+        .await
+        .expect("load reads")
+        .expect("a live version");
+    assert_eq!(
+        quote(&nl_draft.document),
+        json!("Snel in gebruik, snel live.")
+    );
+    assert_ne!(quote(&nl_draft.document), quote(&nl_live.document));
+    assert_eq!(
+        nl_draft.document.fields["blocks"][0]["heading"],
+        "Over Oxleaf"
+    );
+    assert_eq!(
+        nl_draft.document.fields["blocks"][4]["link"]["leaf"],
+        json!(app.id("leaf.contact").to_string())
+    );
+
+    let long_page = storage
+        .load(leaf(&app, "leaf.longPage"), "demo-en", Variant::Draft)
+        .await
+        .expect("load reads")
+        .expect("a draft");
+    let blocks = long_page.document.fields["blocks"]
+        .as_array()
+        .expect("blocks");
+    assert_eq!(blocks.len(), 60);
+    assert_eq!(blocks[4]["_type"], "columns");
+    assert_eq!(blocks[5]["_type"], "image");
+    assert_eq!(
+        blocks[5]["image"],
+        json!(app.id("asset.heroMountains").to_string())
+    );
+    assert_eq!(
+        blocks[4]["columns"][0]["_uid"],
+        json!(app.id("uid.longPage05.col1").to_string())
+    );
+}
+
+#[laravel::test]
+#[should_panic(expected = "unknown fixture name: leaf.nope")]
+async fn an_unknown_name_panics() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let _ = app.id("leaf.nope");
+}
+
+#[laravel::test]
+async fn an_app_without_a_seed_knows_no_name_and_holds_no_leaf() {
+    let app = TestApp::builder()
+        .configure(oxleaf::testing::ux::configure)
+        .env(
+            "OXLEAF_SITE_BRAND_B_EN_URL",
+            "http://brand-b.localhost:8000",
+        )
+        .build()
+        .await;
+
+    assert_eq!(app.database().count("oxleaf_leaves").await, 0);
+    let unknown = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.id("leaf.about")));
+    assert!(unknown.is_err());
+}
+
+#[laravel::test]
+async fn a_seed_loads_into_an_app_whose_registration_came_from_configure() {
+    let app = TestApp::builder()
+        .configure(oxleaf::testing::ux::configure)
+        .env(
+            "OXLEAF_SITE_BRAND_B_EN_URL",
+            "http://brand-b.localhost:8000",
+        )
+        .seed(Fixture::Ux)
+        .build()
+        .await;
+
+    assert_eq!(app.database().count("oxleaf_leaves").await, 44);
+    assert_eq!(app.id("leaf.services"), fixture_id("leaf.services"));
+}
+
+#[laravel::test]
+async fn a_fixture_app_gives_brand_b_its_own_origin() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let registry = app.resolve::<oxleaf::site::SiteRegistry>();
+
+    let origin = |site: &str| registry.site(site).expect("a site").origin().to_owned();
+    assert_eq!(origin("demo-en"), "http://localhost:8000");
+    assert_eq!(origin("demo-nl"), "http://localhost:8000");
+    assert_eq!(origin("brand-b-en"), "http://brand-b.localhost:8000");
+}
+
+// --- What the ACs stand on: the seed writer ---------------------------------------------------
+
+#[laravel::test]
+async fn a_test_seeds_a_leaf_through_the_seed_writer() {
+    let app = TestApp::builder().configure(lab::configure).build().await;
+    let ada = By::User("user.ada");
+    let agent = By::Token("token.contentAgent");
+
+    {
+        let mut seed = app.seed();
+        seed.at("2026-11-10T09:00:00Z");
+        seed.leaf(
+            "leaf.lab.root",
+            "folder",
+            None,
+            "lab-en",
+            "",
+            json!({ "title": "Root" }),
+            ada,
+        )
+        .await;
+        seed.leaf(
+            "leaf.lab.conf",
+            "datum",
+            None,
+            "lab-en",
+            "conf",
+            json!({ "name": "Conf", "value": "@id:leaf.lab.root" }),
+            ada,
+        )
+        .await;
+        seed.at("2026-11-10T09:05:00Z");
+        seed.publish("leaf.lab.root", "lab-en", ada).await;
+        seed.localize(
+            "leaf.lab.root",
+            "lab-nl",
+            "",
+            json!({ "title": "Wortel" }),
+            ada,
+        )
+        .await;
+        seed.source(oxleaf::action::Source::Mcp)
+            .at("2026-11-11T10:00:00Z");
+        seed.save(
+            "leaf.lab.root",
+            "lab-en",
+            json!({ "title": "Root 2" }),
+            agent,
+        )
+        .await;
+    }
+
+    let storage = app.storage();
+    let root = LeafId::from_uuid(app.id("leaf.lab.root")).expect("never nil");
+    assert_eq!(root.as_uuid(), fixture_id("leaf.lab.root"));
+    let head = storage
+        .head(root, "lab-en")
+        .await
+        .expect("head reads")
+        .expect("a row");
+    assert_eq!(head.status, Status::Changed);
+    assert_eq!(head.title, "Root 2");
+    assert_eq!(head.live_title.as_deref(), Some("Root"));
+    assert_eq!(head.parent, ParentRef::SiteRoot);
+    assert_eq!(head.published_at, Some(at("2026-11-10T09:05:00Z")));
+    assert_eq!(
+        (head.draft_revision, head.live_revision),
+        (Some(3), Some(2))
+    );
+    let revisions = storage.revisions(root, "lab-en").await.expect("revisions");
+    let found: Vec<_> = revisions
+        .iter()
+        .map(|meta| {
+            (
+                meta.number,
+                meta.event.as_str(),
+                meta.source,
+                meta.created_at,
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (3, "updated", StampSource::Mcp, at("2026-11-11T10:00:00Z")),
+            (2, "published", StampSource::Cli, at("2026-11-10T09:05:00Z")),
+            (1, "created", StampSource::Cli, at("2026-11-10T09:00:00Z")),
+        ]
+    );
+    assert_eq!(revisions[0].actor_names, content_agent().1);
+    assert_eq!(
+        revisions[0].id.as_uuid(),
+        fixture_id("revision.lab.root.lab-en.3")
+    );
+    let nl = storage
+        .head(root, "lab-nl")
+        .await
+        .expect("head reads")
+        .expect("a row");
+    assert_eq!((nl.status, nl.title.as_str()), (Status::Draft, "Wortel"));
+
+    // `"@id:<name>"` became the UUID of the name; the datum sits under `/_data`.
+    let conf = LeafId::from_uuid(app.id("leaf.lab.conf")).expect("never nil");
+    let stored = storage
+        .load(conf, "lab-en", Variant::Draft)
+        .await
+        .expect("load reads")
+        .expect("a draft");
+    assert_eq!(stored.summary.parent, ParentRef::DataRoot);
+    assert_eq!(
+        stored.document.fields["value"],
+        Value::String(root.to_string())
+    );
+    assert_eq!(app.id("user.ada"), fixture_id("user.ada"));
+    // The clock stands where the seed left it.
+    assert_eq!(
+        oxleaf::clock::Clock::now(app.clock()),
+        at("2026-11-11T10:00:00Z")
+    );
+}
+
+#[laravel::test]
+#[should_panic(expected = "seed does not fit this app's schema")]
+async fn a_seed_whose_fields_the_schema_rejects_panics() {
+    let app = TestApp::builder().configure(lab::configure).build().await;
+
+    app.seed()
+        .leaf(
+            "leaf.lab.root",
+            "folder",
+            None,
+            "lab-en",
+            "",
+            json!({ "title": "Root", "nope": 1 }),
+            By::User("user.ada"),
+        )
+        .await;
+}
+
+// --- What the ACs stand on: `OXLEAF_FIXTURE` --------------------------------------------------
+
+#[laravel::test]
+async fn oxleaf_fixture_ux_registers_the_ux_fixture_in_place_of_the_apps_own() {
+    for value in ["ux", "bench-10k"] {
+        let app = TestApp::builder()
+            .configure(lab::configure)
+            .env("OXLEAF_FIXTURE", value)
+            .build()
+            .await;
+
+        let description = app.resolve::<SchemaDescription>();
+        let handles: Vec<&str> = description
+            .content_types()
+            .iter()
+            .map(|def| def.handle.as_str())
+            .collect();
+        assert_eq!(
+            handles,
+            ["article", "category", "menu", "page", "settings"],
+            "{value}"
+        );
+        let registry = app.resolve::<oxleaf::site::SiteRegistry>();
+        let sites: Vec<&str> = registry.sites().map(|site| site.handle()).collect();
+        assert_eq!(sites, ["demo-en", "demo-nl", "brand-b-en"], "{value}");
+        assert_eq!(
+            registry.site("brand-b-en").expect("brand-b-en").origin(),
+            "http://brand-b.localhost:8000"
+        );
+        // The variable switches the registration, not the content.
+        assert_eq!(app.database().count("oxleaf_leaves").await, 0);
+    }
+}
+
+#[laravel::test]
+async fn oxleaf_fixture_is_ignored_when_empty_or_outside_test_mode() {
+    let empty = TestApp::builder()
+        .configure(lab::configure)
+        .env("OXLEAF_FIXTURE", "")
+        .build()
+        .await;
+    assert!(
+        empty
+            .resolve::<SchemaDescription>()
+            .content_type("folder")
+            .is_some()
+    );
+
+    let off = TestApp::builder()
+        .configure(lab::configure)
+        .env("OXLEAF_TEST_MODE", "0")
+        .env("OXLEAF_FIXTURE", "moon")
+        .try_build()
+        .await
+        .unwrap_or_else(|failure| panic!("{}", failure.message));
+    assert!(
+        off.resolve::<SchemaDescription>()
+            .content_type("folder")
+            .is_some()
+    );
+}

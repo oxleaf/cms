@@ -1,19 +1,25 @@
-//! The UX fixture's registration (docs/spec/harness.md 7.4 "Registration"; the fixture itself is
-//! docs/spec/admin-ux.md section 4): its content types, site groups, sites and panels.
+//! The UX fixture (docs/spec/harness.md 7.4; the fixture itself is docs/spec/admin-ux.md
+//! section 4): its registration (content types, site groups, sites and panels) and its seed.
 //!
 //! ```ignore
-//! let app = TestApp::builder().configure(oxleaf::testing::ux::configure).build().await;
+//! let app = TestApp::fixture(Fixture::Ux).await;
+//! let about = app.id("leaf.about");
 //! ```
 //!
-//! A test gives `brand-b-en` its origin of admin-ux.md 4.1 (`http://brand-b.localhost:8000`)
-//! through its site variable; the kit's default for the second group is another one. It
-//! registers no renderer. The roles, transforms, asset settings, constants, the seed and the
-//! `OXLEAF_FIXTURE` switch arrive with the slices that build their modules.
+//! An app built from `Fixture::Ux` gets the origins of admin-ux.md 4.1 (`brand-b-en` at
+//! `http://brand-b.localhost:8000`); a test that registers [`configure`] itself sets that
+//! site's variable. The registration has no renderer. The seed loads the parts whose modules
+//! exist (docs/spec/slices.md 3.2): from the storage slice on, the leaves. The roles,
+//! transforms, asset settings and the later parts of the seed arrive with the slices that build
+//! their modules.
 //!
 //! The module is declared with the derives of `oxleaf-macros` inside this crate, so compiling it
 //! is the check of docs/spec/harness.md 16 #8.
 
+mod leaves;
+pub(crate) mod people;
 mod schema;
+pub(crate) mod seed;
 
 pub use self::schema::{
     Article, Category, Column, ColumnContent, ColumnSet, Columns, Cta, Format, Gallery, Hero,

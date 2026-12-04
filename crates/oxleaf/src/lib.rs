@@ -23,13 +23,19 @@
 // too, where `oxleaf::Seo` is declared with them (docs/spec/harness.md 16 #8).
 extern crate self as oxleaf;
 
+pub mod action;
+pub mod audit;
 pub mod clock;
+pub mod editorial;
 pub mod id;
 pub mod install;
 pub mod prelude;
+pub mod query;
 pub mod schema;
+pub mod search;
 mod seo;
 pub mod site;
+pub mod storage;
 #[cfg(feature = "testing")]
 pub mod testing;
 
@@ -39,6 +45,7 @@ pub mod __private;
 
 use std::any::TypeId;
 
+pub use action::{Error, ErrorKind};
 pub use install::OxleafServiceProvider;
 // The macros of `oxleaf-macros`; sites never depend on that crate directly.
 pub use oxleaf_macros::*;

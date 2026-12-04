@@ -1,0 +1,187 @@
+//! Admin search (docs/spec/storage.md 11.4 to 11.6): `StorageRead::search_leaves` and
+//! `search_assets` on both databases.
+//!
+//! The query is tokenized with storage's own `tokens` (at most 200 scalar values, the first 16
+//! tokens used); every token is a prefix term that must match in a column of the search profile.
+//! On Postgres the terms are a `tsquery` cast from text, on SQLite an FTS5 `MATCH` expression
+//! with a column filter. Results are ranked by the discrete match tier of 11.5, which the
+//! statement computes the same way on both databases, never by an engine score. A query without
+//! tokens matches nothing and executes no statement.
+
+use super::StorageError;
+use super::exec::Exec;
+use super::find::{
+    Profile, Statement, Terms, in_list, invalid, limit_clause, match_condition, scope_condition,
+    search_join, tier_expression, tier_of,
+};
+use super::limits::PER_PAGE;
+use super::rows::{SUMMARY_COPIES, summary, summary_columns};
+use crate::id::AssetId;
+use crate::search::{AssetHit, AssetProfile, AssetSearch, LeafHit, LeafSearch, SearchPage};
+
+/// The most hits `search_assets` returns.
+const MAX_ASSET_HITS: u32 = 10_000;
+
+/// `StorageRead::search_leaves` (11.6): working-draft summaries of leaves outside the trash whose
+/// search document on one of `sites` matches, restricted by the scope and the content types in
+/// the same statement; placeholders only with `include_absent`. `total` counts every match before
+/// `limit` and `offset`. Two statements: the total, then the page (none when the page is empty).
+pub(crate) async fn search_leaves(
+    exec: &mut Exec<'_>,
+    spec: &LeafSearch,
+) -> Result<SearchPage<LeafHit>, StorageError> {
+    let shared = exec.shared();
+    let backend = exec.backend();
+    let terms = Terms::parse(&spec.q)?;
+    if !PER_PAGE.contains(&spec.limit) {
+        return Err(invalid(format!(
+            "the limit of a search is {} to {}",
+            PER_PAGE.start(),
+            PER_PAGE.end()
+        )));
+    }
+    for site in &spec.sites {
+        if shared.sites.site(site).is_none() {
+            return Err(StorageError::UnknownSite { site: site.clone() });
+        }
+    }
+    for content_type in spec.content_types.iter().flatten() {
+        if shared.schema.content_type(content_type).is_none() {
+            return Err(StorageError::UnknownContentType {
+                content_type: content_type.clone(),
+            });
+        }
+    }
+    let empty = SearchPage {
+        items: Vec::new(),
+        total: 0,
+    };
+    if terms.tokens.is_empty() || spec.sites.is_empty() {
+        return Ok(empty);
+    }
+
+    // The total: the same joins and conditions, without the stored copies and the order.
+    let mut st = Statement::new(backend);
+    let conditions = leaf_conditions(&mut st, spec, &terms);
+    let sql = format!(
+        "SELECT count(*) AS n FROM oxleaf_search_docs sd {} \
+         JOIN oxleaf_localizations c ON c.leaf_id = sd.leaf_id AND c.site = sd.site \
+         JOIN oxleaf_leaves l ON l.id = c.leaf_id WHERE {conditions}",
+        search_join(backend)
+    );
+    let total = exec
+        .fetch_optional(&sql, st.binds)
+        .await?
+        .map_or(Ok(0), |row| row.int("n"))?;
+    let total = u64::try_from(total).unwrap_or(0);
+    if total <= u64::from(spec.offset) {
+        return Ok(SearchPage {
+            items: Vec::new(),
+            total,
+        });
+    }
+
+    // The page, in the order of 11.5: the tier, the newest document first, the position of the
+    // hit's site in `sites`, then `seq`.
+    let mut st = Statement::new(backend);
+    let tier = tier_expression(&mut st, &terms);
+    let conditions = leaf_conditions(&mut st, spec, &terms);
+    let site_order = spec
+        .sites
+        .iter()
+        .enumerate()
+        .map(|(position, site)| format!(" WHEN {} THEN {position}", st.bind(site.as_str())))
+        .collect::<String>();
+    let sql = format!(
+        "SELECT {}, {tier} AS tier FROM oxleaf_search_docs sd {} \
+         JOIN oxleaf_localizations c ON c.leaf_id = sd.leaf_id AND c.site = sd.site \
+         JOIN oxleaf_leaves l ON l.id = c.leaf_id{SUMMARY_COPIES} WHERE {conditions} \
+         ORDER BY tier, sd.updated_at DESC, CASE c.site{site_order} END, l.seq{}",
+        summary_columns(backend),
+        search_join(backend),
+        limit_clause(backend, Some(spec.limit), spec.offset),
+    );
+    let items = exec
+        .fetch_all(&sql, st.binds)
+        .await?
+        .iter()
+        .map(|row| {
+            Ok(LeafHit {
+                leaf: summary(row)?,
+                tier: tier_of(row)?,
+            })
+        })
+        .collect::<Result<Vec<_>, StorageError>>()?;
+    Ok(SearchPage { items, total })
+}
+
+/// The conditions of a leaf search over the search document `sd`, the localization `c` and the
+/// leaf `l`.
+fn leaf_conditions(st: &mut Statement, spec: &LeafSearch, terms: &Terms) -> String {
+    let mut all = vec![
+        "sd.kind = 'leaf'".to_owned(),
+        in_list(st, "sd.site", spec.sites.iter().map(String::as_str)),
+        match_condition(st, terms, Profile::Leaves),
+        "NOT c.trashed".to_owned(),
+    ];
+    if !spec.include_absent {
+        all.push("c.state <> 'absent'".to_owned());
+    }
+    if let Some(types) = &spec.content_types {
+        all.push(in_list(
+            st,
+            "c.content_type",
+            types.iter().map(String::as_str),
+        ));
+    }
+    let sites: Vec<&str> = spec.sites.iter().map(String::as_str).collect();
+    if let Some(scope) = scope_condition(st, &spec.scope, &sites) {
+        all.push(scope);
+    }
+    all.join(" AND ")
+}
+
+/// `StorageRead::search_assets` (11.6): the matching assets in rank order: the tier, the newest
+/// document first, the title key, then the insertion order of the search document. One
+/// statement.
+pub(crate) async fn search_assets(
+    exec: &mut Exec<'_>,
+    spec: &AssetSearch,
+) -> Result<Vec<AssetHit>, StorageError> {
+    let backend = exec.backend();
+    let terms = Terms::parse(&spec.q)?;
+    if terms.tokens.is_empty() {
+        return Ok(Vec::new());
+    }
+    let limit = spec
+        .limit
+        .map_or(MAX_ASSET_HITS, |limit| limit.min(MAX_ASSET_HITS));
+    let profile = match spec.profile {
+        AssetProfile::Palette => Profile::Palette,
+        AssetProfile::Library => Profile::Library,
+    };
+    let mut st = Statement::new(backend);
+    let tier = tier_expression(&mut st, &terms);
+    let matches = match_condition(&mut st, &terms, profile);
+    let sql = format!(
+        "SELECT sd.asset_id, {tier} AS tier FROM oxleaf_search_docs sd {} \
+         WHERE sd.kind = 'asset' AND {matches} \
+         ORDER BY tier, sd.updated_at DESC, sd.title_key, sd.id{}",
+        search_join(backend),
+        limit_clause(backend, Some(limit), 0),
+    );
+    exec.fetch_all(&sql, st.binds)
+        .await?
+        .iter()
+        .map(|row| {
+            let asset =
+                AssetId::from_uuid(row.uuid("asset_id")?).map_err(|_| StorageError::Database {
+                    message: "an asset search document holds the nil UUID".to_owned(),
+                })?;
+            Ok(AssetHit {
+                asset,
+                tier: tier_of(row)?,
+            })
+        })
+        .collect()
+}

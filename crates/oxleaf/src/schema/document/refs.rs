@@ -133,23 +133,19 @@ impl SchemaDescription {
             let schema = schema.child(&field.handle);
             match &field.kind {
                 FieldKind::Relation { .. } => {
-                    for id in identifiers(value) {
-                        found.add(
-                            &path,
-                            &schema,
-                            RefTarget::Leaf(LeafId::new(id)),
-                            RefVia::Relation,
-                        );
+                    for id in identifiers(value)
+                        .into_iter()
+                        .filter_map(|id| LeafId::from_uuid(id).ok())
+                    {
+                        found.add(&path, &schema, RefTarget::Leaf(id), RefVia::Relation);
                     }
                 }
                 FieldKind::Asset { .. } => {
-                    for id in identifiers(value) {
-                        found.add(
-                            &path,
-                            &schema,
-                            RefTarget::Asset(AssetId::new(id)),
-                            RefVia::Asset,
-                        );
+                    for id in identifiers(value)
+                        .into_iter()
+                        .filter_map(|id| AssetId::from_uuid(id).ok())
+                    {
+                        found.add(&path, &schema, RefTarget::Asset(id), RefVia::Asset);
                     }
                 }
                 FieldKind::Link { .. } => {

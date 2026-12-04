@@ -7,7 +7,7 @@
 use oxleaf::Oxleaf;
 use oxleaf::schema::SchemaDescription;
 use oxleaf::site::{Site, SiteConfigError, SiteGroup, SiteRegistry};
-use oxleaf::testing::TestApp;
+use oxleaf::testing::{Fixture, TestApp};
 use serde_json::Value;
 
 use crate::schemas::hosts::{Doc, GroupDef, Hosts};
@@ -26,7 +26,49 @@ fn has_site_error(errors: &[SiteConfigError], code: &str, site: &str) -> bool {
         .any(|error| error.code == code && error.site.as_deref() == Some(site))
 }
 
+/// A site as AC-MSITE-01 names it: handle, name, locale, prefix.
+type SiteFacts<'a> = (&'a str, &'a str, &'a str, &'a str);
+
 // --- ACs ---------------------------------------------------------------------------------------
+
+#[laravel::test]
+async fn ac_msite_01_the_ux_fixture_has_two_groups_and_three_sites_in_order() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let registry = app.resolve::<SiteRegistry>();
+
+    let groups: Vec<(&str, &str, Vec<SiteFacts<'_>>)> = registry
+        .groups()
+        .iter()
+        .map(|group| {
+            let sites = group
+                .sites()
+                .iter()
+                .map(|site| (site.handle(), site.name(), site.locale(), site.prefix()))
+                .collect();
+            (group.handle(), group.name(), sites)
+        })
+        .collect();
+    assert_eq!(
+        groups,
+        [
+            (
+                "demo",
+                "Oxleaf Demo",
+                vec![
+                    ("demo-en", "English", "en", ""),
+                    ("demo-nl", "Nederlands", "nl", "/nl"),
+                ]
+            ),
+            (
+                "brand-b",
+                "Brand B",
+                vec![("brand-b-en", "Brand B", "en", "")]
+            ),
+        ]
+    );
+    let sites: Vec<&str> = registry.sites().map(Site::handle).collect();
+    assert_eq!(sites, ["demo-en", "demo-nl", "brand-b-en"]);
+}
 
 #[laravel::test]
 async fn ac_msite_02_a_site_takes_its_origin_from_its_variable() {

@@ -151,11 +151,11 @@ fn options(description: &Value, field: &str) -> Value {
 }
 
 fn leaf(id: &str) -> RefTarget {
-    RefTarget::Leaf(LeafId::parse(id).expect("a UUID"))
+    RefTarget::Leaf(id.parse::<LeafId>().expect("a UUID"))
 }
 
 fn asset(id: &str) -> RefTarget {
-    RefTarget::Asset(AssetId::parse(id).expect("a UUID"))
+    RefTarget::Asset(id.parse::<AssetId>().expect("a UUID"))
 }
 
 fn reference(field: &str, target: RefTarget, via: RefVia) -> Reference {

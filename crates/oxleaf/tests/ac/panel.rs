@@ -4,8 +4,8 @@
 //! The tests whose names start with `ac_` are the checks of their ACs. The others test what the
 //! ACs stand on; they carry no AC ID. Every test runs on both databases.
 //!
-//! The ACs of this prefix that read the UX fixture are checked with the slice that wires it
-//! (S-06); `the_ux_registration_boots` here only shows that its registration compiles and boots.
+//! The ACs that read the UX fixture use "the UX anchors" of content-model.md 8.6: a `PanelPaths`
+//! for the group `demo` built from the fixture's ids (`app.id(…)`).
 
 use std::sync::Arc;
 
@@ -16,8 +16,8 @@ use oxleaf::schema::{
     SchemaDescription, SchemaError,
 };
 use oxleaf::site::SiteRegistry;
-use oxleaf::testing::TestApp;
-use serde_json::json;
+use oxleaf::testing::{Fixture, TestApp};
+use serde_json::{Value, json};
 
 use crate::schemas::kitchen::{Kitchen, Level, Person, Tag};
 use crate::schemas::{self, titled};
@@ -89,7 +89,9 @@ fn people() -> Panel {
 }
 
 fn leaf(n: u8) -> LeafId {
-    LeafId::parse(&format!("00000000-0000-4000-8000-0000000000{n:02}")).expect("a leaf id")
+    format!("00000000-0000-4000-8000-0000000000{n:02}")
+        .parse()
+        .expect("a leaf id")
 }
 
 /// A `PanelPaths` that finds a leaf at the paths it maps, in the group `main` only.
@@ -120,7 +122,351 @@ fn handles<'a>(panels: &[&'a PanelDef]) -> Vec<&'a str> {
     panels.iter().map(|panel| panel.handle.as_str()).collect()
 }
 
+/// The UX fixture: its app, its description and the leaf of a symbolic name.
+struct Ux {
+    app: TestApp,
+    description: Arc<SchemaDescription>,
+}
+
+impl Ux {
+    async fn new() -> Self {
+        let app = TestApp::fixture(Fixture::Ux).await;
+        let description = app.resolve::<SchemaDescription>();
+        Self { app, description }
+    }
+
+    fn leaf(&self, name: &str) -> LeafId {
+        LeafId::from_uuid(self.app.id(name)).expect("a fixture id is never nil")
+    }
+
+    /// "The UX anchors": `/`, `/news`, `/categories`, `/_data/main-menu` and `/_data/settings`
+    /// of the group `demo`, and nothing else.
+    fn anchors(&self) -> UxPaths {
+        UxPaths(vec![
+            ("/", self.leaf("leaf.home")),
+            ("/news", self.leaf("leaf.news")),
+            ("/categories", self.leaf("leaf.categories")),
+            ("/_data/main-menu", self.leaf("leaf.mainMenu")),
+            ("/_data/settings", self.leaf("leaf.settings")),
+        ])
+    }
+
+    /// The ancestors of a fixture leaf, the parent first (admin-ux.md 4.4).
+    fn ancestors(&self, names: &[&str]) -> Vec<LeafId> {
+        names.iter().map(|name| self.leaf(name)).collect()
+    }
+}
+
+/// A `PanelPaths` for the group `demo` only.
+struct UxPaths(Vec<(&'static str, LeafId)>);
+
+impl PanelPaths for UxPaths {
+    fn leaf_at(&self, site_group: &str, path: &str) -> Option<LeafId> {
+        if site_group != "demo" {
+            return None;
+        }
+        self.0
+            .iter()
+            .find(|(mapped, _)| *mapped == path)
+            .map(|(_, leaf)| *leaf)
+    }
+}
+
+/// The place of a leaf under `/_data`.
+fn data_place(id: LeafId, content_type: &str) -> LeafPlace<'_> {
+    LeafPlace {
+        id,
+        content_type,
+        ancestors: &[],
+        under_data: true,
+    }
+}
+
 // --- ACs ---------------------------------------------------------------------------------------
+
+#[laravel::test]
+async fn ac_panel_01_the_ux_fixture_declares_its_sections_and_panels() {
+    let ux = Ux::new().await;
+    let json = ux.description.to_value();
+    let groups = json["panels"].as_array().expect("panels");
+    let sections = |group: &str| -> Vec<Value> {
+        groups
+            .iter()
+            .find(|entry| entry["site_group"] == group)
+            .unwrap_or_else(|| panic!("no group {group}"))["sections"]
+            .as_array()
+            .expect("sections")
+            .clone()
+    };
+    let panel_handles = |section: &Value| -> Vec<String> {
+        section["panels"]
+            .as_array()
+            .expect("panels")
+            .iter()
+            .map(|panel| panel["handle"].as_str().expect("a handle").to_owned())
+            .collect()
+    };
+    let options = |panel: &Value| {
+        json!({
+            "kind": panel["kind"], "from": panel["from"], "content_type": panel["content_type"],
+            "sort": panel["sort"], "columns": panel["columns"], "exclude": panel["exclude"],
+            "leaf": panel["leaf"],
+        })
+    };
+
+    let demo = sections("demo");
+    assert_eq!(demo.len(), 2);
+    assert_eq!(demo[0]["heading"], json!({ "en": "Content" }));
+    assert_eq!(panel_handles(&demo[0]), ["pages", "news"]);
+    assert_eq!(
+        options(&demo[0]["panels"][0]),
+        json!({ "kind": "tree", "from": "/", "content_type": null, "sort": null, "columns": [],
+                "exclude": ["/news", "/categories"], "leaf": null })
+    );
+    assert_eq!(
+        options(&demo[0]["panels"][1]),
+        json!({ "kind": "list", "from": "/news", "content_type": "article",
+                "sort": "-published_at", "columns": ["title", "status", "published_at", "category"],
+                "exclude": [], "leaf": null })
+    );
+    assert_eq!(demo[1]["heading"], json!({ "en": "Data" }));
+    assert_eq!(
+        panel_handles(&demo[1]),
+        ["categories", "main-menu", "settings"]
+    );
+    assert_eq!(
+        options(&demo[1]["panels"][0]),
+        json!({ "kind": "list", "from": "/categories", "content_type": "category",
+                "sort": "title", "columns": ["title", "status"], "exclude": [], "leaf": null })
+    );
+    assert_eq!(
+        options(&demo[1]["panels"][1]),
+        json!({ "kind": "single", "from": null, "content_type": null, "sort": null,
+                "columns": [], "exclude": [], "leaf": "/_data/main-menu" })
+    );
+    assert_eq!(
+        options(&demo[1]["panels"][2]),
+        json!({ "kind": "single", "from": null, "content_type": null, "sort": null,
+                "columns": [], "exclude": [], "leaf": "/_data/settings" })
+    );
+
+    let brand_b = sections("brand-b");
+    assert_eq!(brand_b.len(), 1);
+    assert_eq!(brand_b[0]["heading"], json!({ "en": "Content" }));
+    assert_eq!(panel_handles(&brand_b[0]), ["pages", "news", "settings"]);
+}
+
+#[laravel::test]
+async fn ac_panel_02_a_panel_handle_comes_from_its_english_name() {
+    let ux = Ux::new().await;
+    let panels = ux.description.panels("demo");
+
+    let main_menu = panels
+        .iter()
+        .find(|panel| {
+            panel.kind == PanelKind::Single && panel.leaf.as_deref() == Some("/_data/main-menu")
+        })
+        .expect("the panel declared as Panel::single(\"Main menu\")");
+    assert_eq!(main_menu.handle, "main-menu");
+    assert_eq!(main_menu.label.to_value()["en"], "Main menu");
+    let news = panels
+        .iter()
+        .find(|panel| panel.handle == "news")
+        .expect("the panel news");
+    assert_eq!(
+        news.label.to_value(),
+        json!({ "en": "News", "nl": "Nieuws" })
+    );
+}
+
+#[laravel::test]
+async fn ac_panel_04_the_news_panel_sorts_and_filters_by_its_columns() {
+    let ux = Ux::new().await;
+    let news = ux
+        .description
+        .panels("demo")
+        .iter()
+        .find(|panel| panel.handle == "news")
+        .expect("the panel news");
+
+    assert_eq!(
+        news.sortable_columns(&ux.description),
+        ["title", "published_at", "category"]
+    );
+    let filters: Vec<&str> = news
+        .filter_fields(&ux.description)
+        .iter()
+        .map(|field| field.handle.as_str())
+        .collect();
+    assert_eq!(filters, ["category"]);
+}
+
+#[laravel::test]
+async fn ac_panel_13_a_single_includes_its_leaf_and_the_tree_its_root() {
+    let ux = Ux::new().await;
+    let anchors = ux.anchors();
+    let settings = data_place(ux.leaf("leaf.settings"), "settings");
+    let home = place(ux.leaf("leaf.home"), "page", &[]);
+
+    assert_eq!(
+        handles(&ux.description.panels_including("demo", &settings, &anchors)),
+        ["settings"]
+    );
+    assert_eq!(
+        handles(&ux.description.panels_including("demo", &home, &anchors)),
+        ["pages"]
+    );
+}
+
+#[laravel::test]
+async fn ac_panel_14_a_list_includes_the_children_of_its_root_with_its_content_type() {
+    let ux = Ux::new().await;
+    let anchors = ux.anchors();
+    let resolved = ux
+        .description
+        .resolve_panel("demo", "news", &anchors)
+        .expect("the panel news");
+    let under_news = ux.ancestors(&["leaf.news", "leaf.home"]);
+    let under_home = ux.ancestors(&["leaf.home"]);
+    let under_hello = ux.ancestors(&["leaf.helloOxleaf", "leaf.news", "leaf.home"]);
+    let hello = place(ux.leaf("leaf.helloOxleaf"), "article", &under_news);
+    let news = place(ux.leaf("leaf.news"), "page", &under_home);
+    let page_under_news = place(LeafId::new(), "page", &under_news);
+    let article_under_hello = place(LeafId::new(), "article", &under_hello);
+
+    let includes = |leaf: &LeafPlace<'_>| {
+        ux.description
+            .panel_includes("demo", "news", &resolved, leaf)
+    };
+    assert_eq!(
+        [
+            includes(&hello),
+            includes(&news),
+            includes(&page_under_news),
+            includes(&article_under_hello)
+        ],
+        [true, false, false, false]
+    );
+}
+
+#[laravel::test]
+async fn ac_panel_15_the_pages_tree_leaves_out_the_children_of_its_excluded_leaves() {
+    let ux = Ux::new().await;
+    let anchors = ux.anchors();
+    let resolved = ux
+        .description
+        .resolve_panel("demo", "pages", &anchors)
+        .expect("the panel pages");
+    let under_home = ux.ancestors(&["leaf.home"]);
+    let under_about = ux.ancestors(&["leaf.about", "leaf.home"]);
+    let under_news = ux.ancestors(&["leaf.news", "leaf.home"]);
+    let under_categories = ux.ancestors(&["leaf.categories", "leaf.home"]);
+    let places = [
+        place(ux.leaf("leaf.home"), "page", &[]),
+        place(ux.leaf("leaf.team"), "page", &under_about),
+        place(ux.leaf("leaf.news"), "page", &under_home),
+        place(ux.leaf("leaf.helloOxleaf"), "article", &under_news),
+        place(ux.leaf("leaf.catProduct"), "category", &under_categories),
+        data_place(ux.leaf("leaf.mainMenu"), "menu"),
+    ];
+
+    let results: Vec<bool> = places
+        .iter()
+        .map(|leaf| {
+            ux.description
+                .panel_includes("demo", "pages", &resolved, leaf)
+        })
+        .collect();
+    assert_eq!(results, [true, true, true, false, false, false]);
+}
+
+#[laravel::test]
+async fn ac_panel_16_a_leaf_belongs_to_the_first_panel_that_includes_it() {
+    let ux = Ux::new().await;
+    let anchors = ux.anchors();
+    let under_home = ux.ancestors(&["leaf.home"]);
+    let under_news = ux.ancestors(&["leaf.news", "leaf.home"]);
+    let under_categories = ux.ancestors(&["leaf.categories", "leaf.home"]);
+    let under_hello = ux.ancestors(&["leaf.helloOxleaf", "leaf.news", "leaf.home"]);
+    let first = |leaf: &LeafPlace<'_>| {
+        ux.description
+            .panels_including("demo", leaf, &anchors)
+            .first()
+            .map(|panel| panel.handle.clone())
+    };
+
+    assert_eq!(
+        first(&place(ux.leaf("leaf.news"), "page", &under_home)).as_deref(),
+        Some("pages")
+    );
+    assert_eq!(
+        first(&place(ux.leaf("leaf.helloOxleaf"), "article", &under_news)).as_deref(),
+        Some("news")
+    );
+    assert_eq!(
+        first(&place(
+            ux.leaf("leaf.catProduct"),
+            "category",
+            &under_categories
+        ))
+        .as_deref(),
+        Some("categories")
+    );
+    assert_eq!(
+        first(&data_place(ux.leaf("leaf.mainMenu"), "menu")).as_deref(),
+        Some("main-menu")
+    );
+    let page_under_hello = place(LeafId::new(), "page", &under_hello);
+    assert!(
+        ux.description
+            .panels_including("demo", &page_under_hello, &anchors)
+            .is_empty()
+    );
+}
+
+#[laravel::test]
+async fn ac_panel_17_a_panel_whose_root_does_not_resolve_includes_nothing() {
+    let ux = Ux::new().await;
+    let only_home = UxPaths(vec![("/", ux.leaf("leaf.home"))]);
+    let under_news = ux.ancestors(&["leaf.news", "leaf.home"]);
+    let hello = place(ux.leaf("leaf.helloOxleaf"), "article", &under_news);
+
+    let resolved = ux
+        .description
+        .resolve_panel("demo", "news", &only_home)
+        .expect("the panel news");
+
+    assert_eq!(resolved.root, None);
+    assert!(
+        !ux.description
+            .panel_includes("demo", "news", &resolved, &hello)
+    );
+}
+
+#[laravel::test]
+async fn ac_panel_19_the_pages_tree_resolves_its_root_and_its_excluded_branches() {
+    let ux = Ux::new().await;
+
+    let resolved = ux
+        .description
+        .resolve_panel("demo", "pages", &ux.anchors())
+        .expect("the panel pages");
+
+    assert_eq!(resolved.root, Some(PanelRoot::Leaf(ux.leaf("leaf.home"))));
+    assert_eq!(
+        resolved.excluded,
+        [
+            ExcludedBranch {
+                leaf: ux.leaf("leaf.news"),
+                list_panel: Some("news".to_owned()),
+            },
+            ExcludedBranch {
+                leaf: ux.leaf("leaf.categories"),
+                list_panel: Some("categories".to_owned()),
+            },
+        ]
+    );
+}
 
 #[laravel::test]
 async fn ac_panel_03_a_list_panel_gets_its_handle_and_the_defaults() {
