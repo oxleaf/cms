@@ -9,7 +9,15 @@
 //!
 //! #[laravel::test]
 //! async fn the_app_answers() {
-//!     let app = TestApp::builder().route("GET", "/ping", 200, "pong").build().await;
+//!     let app = TestApp::builder()
+//!         .configure(|ox| {
+//!             ox.site_group("main", |group| {
+//!                 group.site("main-en", |site| site.locale("en"));
+//!             });
+//!         })
+//!         .route("GET", "/ping", 200, "pong")
+//!         .build()
+//!         .await;
 //!
 //!     assert_eq!(app.request("GET", "/ping").send().await.text(), "pong");
 //! }
@@ -17,6 +25,8 @@
 //!
 //! Every app the kit builds has its own database, copied from a template with every migration
 //! run, and its own clock. The database is removed when the last handle of the app is dropped.
+//! A site whose `OXLEAF_SITE_<HANDLE>_URL` the test does not set gets a default origin
+//! (docs/spec/harness.md 4.2).
 //! The kit needs a Tokio runtime with the I/O and time drivers, such as the one of
 //! `#[laravel::test]`.
 //!
@@ -31,6 +41,7 @@ mod outcome;
 mod paths;
 mod query;
 mod request;
+pub mod ux;
 
 pub use self::app::{BootFailure, CommandOutput, TestApp, TestAppBuilder};
 pub use self::outcome::outcome;

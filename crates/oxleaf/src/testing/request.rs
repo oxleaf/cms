@@ -2,13 +2,14 @@
 //!
 //! A request goes to the app's router as a server would hand it over: through the kernel, the
 //! global middleware, routing and error handling, without a socket. The kit sends nothing the
-//! test did not ask for, apart from the `Host` header and the content headers of a body.
+//! test did not ask for, apart from the host (docs/spec/harness.md 4.3 rules 4 and 5) and the
+//! content headers of a body.
 
 use std::net::{Ipv4Addr, SocketAddr};
 
 use laravel::axum::body::Body;
 use laravel::axum::extract::ConnectInfo;
-use laravel::axum::http::{HeaderName, HeaderValue, Request, header};
+use laravel::axum::http::{HeaderName, HeaderValue, Request, Version, header};
 use laravel::http::Method;
 use serde_json::Value;
 use tower_service::Service;
@@ -21,9 +22,23 @@ pub struct TestRequest<'a> {
     app: &'a TestApp,
     method: String,
     path: String,
-    host: Option<String>,
+    host: Host,
+    version: Version,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
+}
+
+/// Where a request goes.
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum Host {
+    /// The admin origin, because the test named no host. An HTTP/1.0 request then has none.
+    Default,
+    /// The admin origin, named by the test.
+    AdminOrigin,
+    /// The origin and prefix of a site.
+    Site(String),
+    /// Any `Host` header.
+    Named(String),
 }
 
 /// The response to a [`TestRequest`].
@@ -41,15 +56,55 @@ impl<'a> TestRequest<'a> {
             app,
             method: method.to_owned(),
             path: path.to_owned(),
-            host: None,
+            host: Host::Default,
+            version: Version::HTTP_11,
             headers: Vec::new(),
             body: Vec::new(),
         }
     }
 
-    /// Any `Host` header. Without it the request goes to the host of the app's `APP_URL`.
+    /// The host and prefix of a site: the request goes to the site's origin, and the path of
+    /// [`TestApp::request`] is the path within the site. `site("demo-nl")` with `/over-ons`
+    /// sends `GET /nl/over-ons` with `Host: localhost:8000`.
+    ///
+    /// # Panics
+    ///
+    /// [`send`](Self::send) panics when the app has no site with this handle.
+    pub fn site(mut self, handle: &str) -> Self {
+        self.host = Host::Site(handle.to_owned());
+        self
+    }
+
+    /// The admin origin (`OXLEAF_ADMIN_URL`, else `APP_URL`): the default.
+    pub fn admin_origin(mut self) -> Self {
+        self.host = Host::AdminOrigin;
+        self
+    }
+
+    /// Any `Host` header. Without `host`, `site` or `admin_origin` the request goes to the admin
+    /// origin.
     pub fn host(mut self, host: &str) -> Self {
-        self.host = Some(host.to_owned());
+        self.host = Host::Named(host.to_owned());
+        self
+    }
+
+    /// The HTTP version: `"1.0"`, `"1.1"` (the default) or `"2"`. An HTTP/1.0 request carries a
+    /// `Host` header only when the test names a host with `host`, `site` or `admin_origin`, and
+    /// its URI has no authority; an HTTP/2 request carries its host as the URI's authority (the
+    /// `:authority` pseudo-header), without a `Host` header.
+    ///
+    /// # Panics
+    ///
+    /// Panics for any other version.
+    pub fn http_version(mut self, version: &str) -> Self {
+        self.version = match version {
+            "1.0" => Version::HTTP_10,
+            "1.1" => Version::HTTP_11,
+            "2" => Version::HTTP_2,
+            other => {
+                panic!("{other:?} is not an HTTP version of the kit: \"1.0\", \"1.1\" or \"2\"")
+            }
+        };
         self
     }
 
@@ -80,25 +135,46 @@ impl<'a> TestRequest<'a> {
     /// response body fails part way.
     pub async fn send(self) -> TestResponse {
         let application = self.app.application();
-        let (scheme, default_host) = origin(&application.config().app.url);
-        let host = self.host.unwrap_or(default_host);
+        let sites = self.app.sites();
         let path = if self.path.starts_with('/') {
             self.path
         } else {
             format!("/{}", self.path)
         };
+        let (scheme, admin_host) = origin(sites.admin_origin());
+        let (scheme, host, path) = match &self.host {
+            Host::Default | Host::AdminOrigin => (scheme, admin_host, path),
+            Host::Named(host) => (scheme, host.clone(), path),
+            Host::Site(handle) => {
+                let site = sites
+                    .site(handle)
+                    .unwrap_or_else(|| panic!("the app has no site {handle:?}"));
+                let (scheme, host) = origin(site.origin());
+                (scheme, host, site.url_path(&path))
+            }
+        };
         let method = Method::from_bytes(self.method.as_bytes())
             .unwrap_or_else(|_| panic!("{:?} is not an HTTP method", self.method));
 
+        // HTTP/1.0 sends the path alone, with a `Host` header only when the test named a host;
+        // HTTP/1.1 the `Host` header; HTTP/2 the host as the URI's authority.
+        let (uri, host_header) = match self.version {
+            Version::HTTP_10 => (path.clone(), (self.host != Host::Default).then_some(&host)),
+            Version::HTTP_2 => (format!("{scheme}://{host}{path}"), None),
+            _ => (format!("{scheme}://{host}{path}"), Some(&host)),
+        };
         let mut request = Request::builder()
             .method(method)
-            .uri(format!("{scheme}://{host}{path}"))
+            .version(self.version)
+            .uri(uri)
             .body(Body::from(self.body.clone()))
             .unwrap_or_else(|error| {
                 panic!("the request to {path} on {host} is not valid: {error}")
             });
         let headers = request.headers_mut();
-        headers.insert(header::HOST, header_value("host", &host));
+        if let Some(host) = host_header {
+            headers.insert(header::HOST, header_value("host", host));
+        }
         if !self.body.is_empty() {
             headers.insert(header::CONTENT_LENGTH, HeaderValue::from(self.body.len()));
         }
@@ -139,7 +215,7 @@ impl<'a> TestRequest<'a> {
     }
 }
 
-/// The scheme and the host (with its port) of an `APP_URL`.
+/// The scheme and the host (with its port) of an origin or an `APP_URL`.
 fn origin(app_url: &str) -> (String, String) {
     let (scheme, rest) = match app_url.split_once("://") {
         Some((scheme @ ("http" | "https"), rest)) => (scheme, rest),

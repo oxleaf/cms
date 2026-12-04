@@ -1,0 +1,5 @@
+error: `BlockSet` can only be derived for an enum whose variants each wrap one block type
+ --> tests/compile-fail/ac_schema_26_block_set_struct_variant.rs:9:5
+  |
+9 |     Text { body: String },
+  |     ^^^^

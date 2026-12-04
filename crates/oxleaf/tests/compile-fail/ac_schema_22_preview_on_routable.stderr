@@ -1,0 +1,5 @@
+error: `preview` is only allowed on a non-routable content type
+ --> tests/compile-fail/ac_schema_22_preview_on_routable.rs:8:16
+  |
+8 | #[content_type(preview = "/")]
+  |                ^^^^^^^

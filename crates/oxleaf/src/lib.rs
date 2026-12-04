@@ -9,40 +9,121 @@
 //! use oxleaf::prelude::*;
 //!
 //! pub fn configure(ox: &mut Oxleaf) {
-//!     // content types, site groups, panels, roles, transforms, the renderer
+//!     ox.content_type::<Article>();
+//!     ox.site_group("demo", |group| {
+//!         group.site("demo-en", |site| site.locale("en"));
+//!     });
 //! }
 //! ```
 //!
 //! The module map is docs/spec/architecture.md 1.2. Each module arrives with the build slice
 //! that owns it.
 
+// The derives of `oxleaf-macros` name `::oxleaf::…`; this makes those paths work inside the crate
+// too, where `oxleaf::Seo` is declared with them (docs/spec/harness.md 16 #8).
+extern crate self as oxleaf;
+
 pub mod clock;
+pub mod id;
 pub mod install;
 pub mod prelude;
+pub mod schema;
+mod seo;
+pub mod site;
 #[cfg(feature = "testing")]
 pub mod testing;
 
+#[doc(hidden)]
+#[path = "private.rs"]
+pub mod __private;
+
+use std::any::TypeId;
+
 pub use install::OxleafServiceProvider;
 // The macros of `oxleaf-macros`; sites never depend on that crate directly.
-#[expect(
-    unused_imports,
-    reason = "oxleaf-macros exports nothing yet; remove this attribute with its first macro"
-)]
 pub use oxleaf_macros::*;
+pub use schema::Panel;
+pub use seo::Seo;
+
+use crate::schema::{ContentType, SchemaBuilder};
+use crate::site::SiteGroupBuilder;
 
 /// What a site registers: the value `configure` in `src/oxleaf.rs` receives.
 ///
 /// Everything registered on it is fixed at boot; nothing in the admin, the CLI or MCP changes it
-/// at runtime. The registration methods (`content_type`, `site_group`, `role`, `transform`,
-/// `renderer`, …) arrive with the modules that own them.
+/// at runtime. The registration methods of the other modules (`role`, `transform`, `renderer`, …)
+/// arrive with the slices that build them.
 #[derive(Debug)]
 pub struct Oxleaf {
-    /// Only `OxleafServiceProvider` creates the value.
-    _private: (),
+    /// The registered content types, in registration order, each once.
+    pub(crate) content_types: Vec<RegisteredType>,
+    /// The site groups in declaration order.
+    pub(crate) site_groups: Vec<SiteGroupBuilder>,
+    /// The canonical JSON of `load_description`, which replaces the registered types.
+    #[cfg(feature = "testing")]
+    pub(crate) description: Option<String>,
+}
+
+/// A registered content type: what `describe` it has.
+#[derive(Debug)]
+pub(crate) struct RegisteredType {
+    type_id: TypeId,
+    pub(crate) describe: fn(&mut SchemaBuilder),
 }
 
 impl Oxleaf {
     pub(crate) fn new() -> Self {
-        Self { _private: () }
+        Self {
+            content_types: Vec::new(),
+            site_groups: Vec::new(),
+            #[cfg(feature = "testing")]
+            description: None,
+        }
+    }
+
+    /// Registers a content type and everything it reaches: the blocks of its block sets, their
+    /// nested block sets and its field groups, recursively. Registering the same Rust type twice
+    /// is a no-op.
+    pub fn content_type<T: ContentType>(&mut self) -> &mut Self {
+        let type_id = TypeId::of::<T>();
+        if !self
+            .content_types
+            .iter()
+            .any(|registered| registered.type_id == type_id)
+        {
+            self.content_types.push(RegisteredType {
+                type_id,
+                describe: T::describe,
+            });
+        }
+        self
+    }
+
+    /// Defines one site group. Groups keep their declaration order.
+    pub fn site_group(
+        &mut self,
+        handle: &str,
+        define: impl FnOnce(&mut SiteGroupBuilder),
+    ) -> &mut Self {
+        let mut group = SiteGroupBuilder::new(handle);
+        define(&mut group);
+        self.site_groups.push(group);
+        self
+    }
+
+    /// The site groups in declaration order, as registered.
+    #[must_use]
+    pub fn site_groups(&self) -> &[SiteGroupBuilder] {
+        &self.site_groups
+    }
+
+    /// Replaces the registered content types, blocks and field groups with those of the given
+    /// canonical JSON (docs/spec/content-model.md 4.5). Panels, sites, roles and transforms stay
+    /// as registered. JSON that does not read as a description stops the boot with
+    /// `SchemaError::InvalidJson`.
+    #[cfg(feature = "testing")]
+    pub fn load_description(&mut self, json: &str) -> &mut Self {
+        self.description = Some(json.to_owned());
+        self
     }
 }

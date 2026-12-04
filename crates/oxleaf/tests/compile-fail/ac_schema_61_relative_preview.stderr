@@ -1,0 +1,5 @@
+error: a preview target is a path that starts with /, has no empty segment, does not end with / unless it is /, and has no whitespace, ? or #
+ --> tests/compile-fail/ac_schema_61_relative_preview.rs:8:40
+  |
+8 | #[content_type(non_routable, preview = "home")]
+  |                                        ^^^^^^

@@ -26,12 +26,20 @@ repository = "https://github.com/oxleaf/cms"
 laravel-rust = { version = "=0.1.4", default-features = false }
 inertia-laravel-rust = "=0.1.1"
 chrono = { version = "=0.4.45", default-features = false, features = ["std"] }
-# The test kit `oxleaf::testing` (docs/spec/harness.md 4): JSON values in its signatures, the
-# template key (SHA-256), its own runtime for cleanup and benchmarks, and the `Service` trait
-# through which a request reaches the app's router without a socket. The framework switches
-# `preserve_order` on for every build; naming it here states that Oxleaf relies on it: a JSON
-# object keeps the key order it was read with.
+# JSON: documents, the schema description and its canonical form (docs/spec/content-model.md 4.4,
+# 5.1), and the values in the test kit's signatures. The framework switches `preserve_order` on for
+# every build; naming it here states that Oxleaf relies on it: a JSON object keeps the key order it
+# was built or read with, which the canonical member order of the description needs.
 serde_json = { version = "=1.0.154", features = ["preserve_order"] }
+# Identifiers: leaves, assets and the `_uid` of blocks and list items (docs/spec/architecture.md 4.1).
+uuid = { version = "=1.29.3", default-features = false, features = ["std"] }
+# The derives of `oxleaf-macros` (docs/spec/content-model.md 2).
+proc-macro2 = "=1.0.107"
+quote = "=1.0.47"
+syn = { version = "=2.0.119", features = ["full"] }
+# The test kit `oxleaf::testing` (docs/spec/harness.md 4): the template key (SHA-256), its own
+# runtime for cleanup and benchmarks, and the `Service` trait through which a request reaches the
+# app's router without a socket.
 sha2 = "=0.11.3"
 tokio = { version = "=1.54.1", default-features = false, features = ["rt", "net", "time"] }
 tower-service = "=0.3.3"

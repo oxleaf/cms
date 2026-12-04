@@ -1,0 +1,5 @@
+error: labels take language = "text" pairs
+ --> tests/compile-fail/ac_schema_60_label_key_not_a_language.rs:9:13
+  |
+9 |     #[label(english = "Title")]
+  |             ^^^^^^^

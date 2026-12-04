@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: routable and non-routable content types cannot be parent and child: `Page` is routable, so its child `Settings` must be routable too
+ --> tests/compile-fail/ac_schema_23_mixed_routability_child.rs:8:25
+  |
+8 | #[content_type(children(Settings))]
+  |                         ^^^^^^^^ evaluation of `_` failed here

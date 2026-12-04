@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: the title field must be a single-line text field
+ --> tests/compile-fail/ac_schema_57_title_on_number.rs:9:13
+  |
+9 |     #[field(title)]
+  |             ^^^^^ evaluation of `_` failed here

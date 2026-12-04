@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: a number or select field without `Option` always has a value, so it needs `#[field(default = ...)]` or an `Option`
+  --> tests/compile-fail/ac_schema_19_select_without_default.rs:16:15
+   |
+16 |     pub mode: Mode,
+   |               ^^^^ evaluation of `_` failed here

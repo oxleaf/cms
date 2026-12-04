@@ -1,0 +1,5 @@
+error: a block set needs at least one block
+ --> tests/compile-fail/ac_schema_56_empty_block_set.rs:8:10
+  |
+8 | pub enum Empty {}
+  |          ^^^^^

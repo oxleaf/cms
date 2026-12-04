@@ -1,0 +1,5 @@
+error: duplicate option value `red`
+  --> tests/compile-fail/ac_schema_29_duplicate_option_value.rs:11:22
+   |
+11 |     #[option(value = "red")]
+   |                      ^^^^^

@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: `to(...)` is only allowed on `Rel` without a type parameter: `Rel<T>` already names its one target type
+  --> tests/compile-fail/ac_schema_62_to_on_typed_rel.rs:16:13
+   |
+16 |     #[field(to(Person))]
+   |             ^^ evaluation of `_` failed here

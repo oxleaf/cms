@@ -1,0 +1,5 @@
+error: `ContentType` can only be derived for a struct with named fields and no generics
+ --> tests/compile-fail/ac_schema_10_content_type_on_enum.rs:8:10
+  |
+8 | pub enum Page {
+  |          ^^^^

@@ -1,0 +1,33 @@
+//! The test schemas of docs/spec/content-model.md 13 and of docs/spec/multisite.md ("Test
+//! schemas"), and the variants the ACs name.
+//!
+//! Unless a schema says otherwise it has one site group `main` with the sites `main-en` (locale
+//! `en`) and `main-nl` (locale `nl`, prefix `/nl`), and no panels.
+
+pub mod bare;
+pub mod hosts;
+pub mod kitchen;
+pub mod kitchen_shelf;
+pub mod note_memo;
+pub mod page_landing;
+pub mod recursive;
+pub mod shape;
+pub mod titled;
+pub mod twin;
+
+use oxleaf::Oxleaf;
+use oxleaf::site::SiteGroupBuilder;
+
+/// The default site group of a test schema: `main` with `main-en` and `main-nl` at `/nl`.
+pub fn main_group(ox: &mut Oxleaf) {
+    main_group_with(ox, |_| {});
+}
+
+/// The default site group with more declarations in it, such as its panels.
+pub fn main_group_with(ox: &mut Oxleaf, more: impl FnOnce(&mut SiteGroupBuilder)) {
+    ox.site_group("main", |group| {
+        group.site("main-en", |site| site.locale("en"));
+        group.site("main-nl", |site| site.locale("nl").prefix("/nl"));
+        more(group);
+    });
+}

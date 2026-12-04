@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: a field group with a `#[shared]` or `#[indexed]` field is not allowed inside a block or a list item
+  --> tests/compile-fail/ac_schema_14_indexed_in_list_item.rs:16:15
+   |
+16 |     pub rows: List<Row>,
+   |               ^^^^^^^^^ evaluation of `_` failed here

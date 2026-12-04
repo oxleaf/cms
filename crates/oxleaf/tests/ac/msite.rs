@@ -1,0 +1,747 @@
+//! MSITE: sites and site groups in code, their origins and their boot validation
+//! (docs/spec/multisite.md 2).
+//!
+//! The tests whose names start with `ac_` are the checks of their ACs. The others test what the
+//! ACs stand on; they carry no AC ID. Every test runs on both databases.
+
+use oxleaf::Oxleaf;
+use oxleaf::schema::SchemaDescription;
+use oxleaf::site::{Site, SiteConfigError, SiteGroup, SiteRegistry};
+use oxleaf::testing::TestApp;
+use serde_json::Value;
+
+use crate::schemas::hosts::{Doc, GroupDef, Hosts};
+use crate::schemas::shape;
+
+/// The one error of a boot that fails with exactly one error.
+fn only(errors: Vec<SiteConfigError>) -> SiteConfigError {
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    errors.into_iter().next().expect("one error")
+}
+
+/// Whether the list holds an error with this code that names this site.
+fn has_site_error(errors: &[SiteConfigError], code: &str, site: &str) -> bool {
+    errors
+        .iter()
+        .any(|error| error.code == code && error.site.as_deref() == Some(site))
+}
+
+// --- ACs ---------------------------------------------------------------------------------------
+
+#[laravel::test]
+async fn ac_msite_02_a_site_takes_its_origin_from_its_variable() {
+    let registry = Hosts::new().registry().await;
+
+    let site = registry.site("alpha-nl").expect("alpha-nl");
+    assert_eq!(site.origin(), "https://alpha.test");
+    assert_eq!(site.host_key(), "alpha.test");
+    assert_eq!(site.prefix(), "/nl");
+    assert_eq!(site.url("/over-ons"), "https://alpha.test/nl/over-ons");
+}
+
+#[laravel::test]
+async fn ac_msite_03_another_environment_gives_another_origin_and_nothing_else() {
+    let registry = Hosts::new()
+        .except("OXLEAF_SITE_ALPHA_NL_URL", "http://staging.alpha.test:8080")
+        .registry()
+        .await;
+
+    let site = registry.site("alpha-nl").expect("alpha-nl");
+    assert_eq!(site.origin(), "http://staging.alpha.test:8080");
+    assert_eq!(site.host_key(), "staging.alpha.test:8080");
+    // The handle, locale and prefix of AC-MSITE-02.
+    assert_eq!(site.handle(), "alpha-nl");
+    assert_eq!(site.locale(), "nl");
+    assert_eq!(site.prefix(), "/nl");
+}
+
+#[laravel::test]
+async fn ac_msite_04_a_site_without_its_variable_stops_the_boot() {
+    let errors = Hosts::new()
+        .unset("OXLEAF_SITE_ALPHA_NL_URL")
+        .boot_failure()
+        .await;
+
+    let error = only(errors);
+    assert_eq!(error.code, "site.url_missing");
+    assert_eq!(error.site.as_deref(), Some("alpha-nl"));
+    assert_eq!(error.variable.as_deref(), Some("OXLEAF_SITE_ALPHA_NL_URL"));
+}
+
+#[laravel::test]
+async fn ac_msite_05_a_variable_of_only_spaces_is_unset() {
+    let errors = Hosts::new()
+        .except("OXLEAF_SITE_BETA_EN_URL", "   ")
+        .boot_failure()
+        .await;
+
+    let error = only(errors);
+    assert_eq!(error.code, "site.url_missing");
+    assert_eq!(error.site.as_deref(), Some("beta-en"));
+}
+
+#[laravel::test]
+async fn ac_msite_06_a_value_that_is_no_origin_stops_the_boot() {
+    for value in [
+        "alpha.test",
+        "ftp://alpha.test",
+        "https://alpha.test/shop",
+        "https://alpha.test?x=1",
+        "https://alpha.test#top",
+        "https://user@alpha.test",
+        "https://ålpha.test",
+    ] {
+        let errors = Hosts::new()
+            .except("OXLEAF_SITE_BETA_EN_URL", value)
+            .boot_failure()
+            .await;
+
+        assert_eq!(errors.len(), 1, "{value}: {errors:#?}");
+        let error = &errors[0];
+        assert_eq!(error.code, "site.url_invalid", "{value}");
+        assert_eq!(error.site.as_deref(), Some("beta-en"), "{value}");
+        assert_eq!(
+            error.variable.as_deref(),
+            Some("OXLEAF_SITE_BETA_EN_URL"),
+            "{value}"
+        );
+    }
+}
+
+#[laravel::test]
+async fn ac_msite_07_an_origin_is_canonical() {
+    let registry = Hosts::new()
+        .except("OXLEAF_SITE_BETA_EN_URL", "HTTPS://Beta.Test.:443/")
+        .registry()
+        .await;
+
+    let site = registry.site("beta-en").expect("beta-en");
+    assert_eq!(site.origin(), "https://beta.test");
+    assert_eq!(site.host_key(), "beta.test");
+}
+
+#[laravel::test]
+async fn ac_msite_08_two_sites_with_one_address_stop_the_boot() {
+    let errors = Hosts::new()
+        .changed(|schema| schema.site("alpha-be").prefix = Some("/nl".to_owned()))
+        .boot_failure()
+        .await;
+
+    let error = only(errors);
+    assert_eq!(error.code, "site.address_duplicate");
+    assert_eq!(error.site.as_deref(), Some("alpha-be"));
+    assert!(error.message.contains("alpha-nl"), "{}", error.message);
+}
+
+#[laravel::test]
+async fn ac_msite_09_the_scheme_plays_no_part_in_an_address() {
+    let errors = Hosts::new()
+        .except("OXLEAF_SITE_ALPHA_NL_URL", "http://alpha.test")
+        .changed(|schema| schema.site("alpha-nl").prefix = Some(String::new()))
+        .boot_failure()
+        .await;
+
+    let error = only(errors);
+    assert_eq!(error.code, "site.address_duplicate");
+    assert_eq!(error.site.as_deref(), Some("alpha-nl"));
+}
+
+#[laravel::test]
+async fn ac_msite_10_sites_on_one_host_may_nest_their_prefixes() {
+    let app = Hosts::new().builder().try_build().await;
+
+    let app = match app {
+        Ok(app) => app,
+        Err(failure) => panic!("the boot failed: {}", failure.message),
+    };
+    // Three sites share the host key `alpha.test`, with the prefixes "", /nl and /nl/be.
+    let registry = app.resolve::<SiteRegistry>();
+    let on_alpha: Vec<(&str, &str)> = registry
+        .sites()
+        .filter(|site| site.host_key() == "alpha.test")
+        .map(|site| (site.handle(), site.prefix()))
+        .collect();
+    assert_eq!(
+        on_alpha,
+        [
+            ("alpha-en", ""),
+            ("alpha-nl", "/nl"),
+            ("alpha-be", "/nl/be")
+        ]
+    );
+}
+
+#[laravel::test]
+async fn ac_msite_11_a_site_handle_is_unique_across_the_install() {
+    let errors = Hosts::new()
+        .changed(|schema| schema.site("beta-en").handle = "alpha-en".to_owned())
+        .boot_failure()
+        .await;
+
+    assert!(
+        has_site_error(&errors, "site.duplicate", "alpha-en"),
+        "{errors:#?}"
+    );
+}
+
+#[laravel::test]
+async fn ac_msite_12_a_group_handle_is_unique() {
+    let errors = Hosts::new()
+        .changed(|schema| schema.group("beta").handle = "alpha".to_owned())
+        .boot_failure()
+        .await;
+
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.code == "site.group_duplicate"
+                && error.site_group.as_deref() == Some("alpha")),
+        "{errors:#?}"
+    );
+}
+
+#[laravel::test]
+async fn ac_msite_13_a_site_handle_is_a_type_handle() {
+    let long = "a".repeat(65);
+    for handle in ["Beta_EN", "1beta", "beta--en", long.as_str()] {
+        let errors = Hosts::new()
+            .changed(|schema| schema.site("beta-en").handle = handle.to_owned())
+            .boot_failure()
+            .await;
+
+        assert!(
+            has_site_error(&errors, "site.handle_invalid", handle),
+            "{handle}: {errors:#?}"
+        );
+    }
+}
+
+#[laravel::test]
+async fn ac_msite_14_an_app_without_a_site_group_does_not_boot() {
+    let mut builder = TestApp::builder().configure(|ox| {
+        ox.content_type::<Doc>();
+    });
+    for (name, value) in crate::schemas::hosts::E_HOSTS {
+        builder = builder.env(name, value);
+    }
+
+    let failure = builder
+        .try_build()
+        .await
+        .err()
+        .expect("the app does not boot");
+
+    let error = only(failure.site_errors);
+    assert_eq!(error.code, "site.no_groups");
+}
+
+#[laravel::test]
+async fn ac_msite_15_a_group_without_a_site_stops_the_boot() {
+    let errors = Hosts::new()
+        .changed(|schema| {
+            schema.groups.push(GroupDef {
+                handle: "gamma".to_owned(),
+                name: None,
+                sites: Vec::new(),
+            });
+        })
+        .boot_failure()
+        .await;
+
+    let error = only(errors);
+    assert_eq!(error.code, "site.group_empty");
+    assert_eq!(error.site_group.as_deref(), Some("gamma"));
+}
+
+#[laravel::test]
+async fn ac_msite_16_a_site_without_a_locale_stops_the_boot() {
+    let errors = Hosts::new()
+        .changed(|schema| schema.site("beta-en").locale = None)
+        .boot_failure()
+        .await;
+
+    let error = only(errors);
+    assert_eq!(error.code, "site.locale_missing");
+    assert_eq!(error.site.as_deref(), Some("beta-en"));
+}
+
+#[laravel::test]
+async fn ac_msite_17_a_locale_is_a_language_tag() {
+    for locale in ["english", "en_GB", "e", "en-"] {
+        let errors = Hosts::new()
+            .changed(|schema| schema.site("beta-en").locale = Some(locale.to_owned()))
+            .boot_failure()
+            .await;
+
+        assert_eq!(errors.len(), 1, "{locale}: {errors:#?}");
+        assert_eq!(errors[0].code, "site.locale_invalid", "{locale}");
+        assert_eq!(errors[0].site.as_deref(), Some("beta-en"), "{locale}");
+    }
+}
+
+#[laravel::test]
+async fn ac_msite_18_a_locale_is_canonical() {
+    let registry = Hosts::new()
+        .changed(|schema| {
+            schema.site("beta-en").locale = Some("EN-gb".to_owned());
+            schema.site("alpha-be").locale = Some("ZH-hant-tw".to_owned());
+        })
+        .registry()
+        .await;
+
+    assert_eq!(registry.site("beta-en").map(Site::locale), Some("en-GB"));
+    assert_eq!(
+        registry.site("alpha-be").map(Site::locale),
+        Some("zh-Hant-TW")
+    );
+}
+
+#[laravel::test]
+async fn ac_msite_19_a_prefix_is_segments_without_a_trailing_slash() {
+    for prefix in ["shop", "/shop/", "/Shop", "/sh op", "//shop", "/shop_1"] {
+        let errors = Hosts::new()
+            .changed(|schema| schema.site("beta-en").prefix = Some(prefix.to_owned()))
+            .boot_failure()
+            .await;
+
+        assert_eq!(errors.len(), 1, "{prefix}: {errors:#?}");
+        assert_eq!(errors[0].code, "site.prefix_invalid", "{prefix}");
+        assert_eq!(errors[0].site.as_deref(), Some("beta-en"), "{prefix}");
+    }
+}
+
+#[laravel::test]
+async fn ac_msite_20_the_prefix_slash_is_the_empty_prefix() {
+    let registry = Hosts::new()
+        .changed(|schema| schema.site("beta-en").prefix = Some("/".to_owned()))
+        .registry()
+        .await;
+
+    let site = registry.site("beta-en").expect("beta-en");
+    assert_eq!(site.prefix(), "");
+    assert_eq!(site.url("/"), "https://beta.test:8443/");
+}
+
+#[laravel::test]
+async fn ac_msite_21_a_prefix_cannot_start_with_a_reserved_segment() {
+    for prefix in ["/up", "/storage", "/vendor/x", "/build"] {
+        let errors = Hosts::new()
+            .changed(|schema| schema.site("beta-en").prefix = Some(prefix.to_owned()))
+            .boot_failure()
+            .await;
+
+        assert_eq!(errors.len(), 1, "{prefix}: {errors:#?}");
+        assert_eq!(errors[0].code, "site.prefix_reserved", "{prefix}");
+        assert_eq!(errors[0].site.as_deref(), Some("beta-en"), "{prefix}");
+    }
+}
+
+#[laravel::test]
+async fn ac_msite_22_admin_is_reserved_only_on_the_admin_host() {
+    let hosts =
+        Hosts::new().changed(|schema| schema.site("beta-en").prefix = Some("/admin".to_owned()));
+
+    // The host of beta-en is not the admin origin: the boot succeeds.
+    let registry = hosts.registry().await;
+    assert_eq!(registry.site("beta-en").map(Site::prefix), Some("/admin"));
+
+    let errors = hosts
+        .except("OXLEAF_ADMIN_URL", "https://beta.test:8443")
+        .boot_failure()
+        .await;
+    let error = only(errors);
+    assert_eq!(error.code, "site.prefix_reserved");
+    assert_eq!(error.site.as_deref(), Some("beta-en"));
+}
+
+#[laravel::test]
+async fn ac_msite_23_every_error_is_listed_in_order() {
+    let errors = Hosts::new()
+        .changed(|schema| schema.site("alpha-nl").locale = Some("nederlands".to_owned()))
+        .unset("OXLEAF_SITE_ALPHA_NL_URL")
+        .unset("OXLEAF_SITE_BETA_EN_URL")
+        .boot_failure()
+        .await;
+
+    let listed: Vec<(&str, Option<&str>)> = errors
+        .iter()
+        .map(|error| (error.code, error.site.as_deref()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("site.locale_invalid", Some("alpha-nl")),
+            ("site.url_missing", Some("alpha-nl")),
+            ("site.url_missing", Some("beta-en")),
+        ]
+    );
+}
+
+#[laravel::test]
+async fn ac_msite_24_the_admin_origin_defaults_to_app_url_and_must_be_an_origin() {
+    let registry = Hosts::new().unset("OXLEAF_ADMIN_URL").registry().await;
+    assert_eq!(registry.admin_origin(), "https://app.test");
+
+    let errors = Hosts::new()
+        .except("OXLEAF_ADMIN_URL", "admin.test")
+        .boot_failure()
+        .await;
+    let error = only(errors);
+    assert_eq!(error.code, "site.admin_url_invalid");
+    assert_eq!(error.variable.as_deref(), Some("OXLEAF_ADMIN_URL"));
+}
+
+#[laravel::test]
+async fn ac_msite_25_a_name_defaults_to_the_humanized_handle() {
+    let registry = Hosts::new()
+        .changed(|schema| {
+            schema.group("beta").name = None;
+            schema.site("beta-en").name = None;
+        })
+        .registry()
+        .await;
+
+    assert_eq!(registry.group("beta").map(SiteGroup::name), Some("Beta"));
+    assert_eq!(registry.site("beta-en").map(Site::name), Some("Beta en"));
+}
+
+// --- What the ACs stand on ---------------------------------------------------------------------
+
+#[laravel::test]
+async fn the_registry_holds_the_groups_and_sites_in_declaration_order() {
+    let registry = Hosts::new().registry().await;
+
+    let groups: Vec<(&str, &str)> = registry
+        .groups()
+        .iter()
+        .map(|group| (group.handle(), group.name()))
+        .collect();
+    assert_eq!(groups, [("alpha", "Alpha"), ("beta", "Beta")]);
+    let sites: Vec<(&str, &str, &str, &str, &str)> = registry
+        .sites()
+        .map(|site| {
+            (
+                site.handle(),
+                site.name(),
+                site.locale(),
+                site.site_group(),
+                site.prefix(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        sites,
+        [
+            ("alpha-en", "Alpha EN", "en", "alpha", ""),
+            ("alpha-nl", "Alpha NL", "nl", "alpha", "/nl"),
+            ("alpha-be", "Alpha BE", "nl-BE", "alpha", "/nl/be"),
+            ("beta-en", "Beta EN", "en", "beta", "/shop"),
+        ]
+    );
+    let alpha = registry.group("alpha").expect("alpha");
+    assert_eq!(alpha.sites().len(), 3);
+    assert_eq!(
+        registry.group_of("alpha-be").map(SiteGroup::handle),
+        Some("alpha")
+    );
+    assert_eq!(
+        registry.group_of("beta-en").map(SiteGroup::handle),
+        Some("beta")
+    );
+    assert!(registry.group("gamma").is_none());
+    assert!(registry.site("gamma-en").is_none());
+    assert!(registry.group_of("gamma-en").is_none());
+    assert_eq!(registry.admin_origin(), "https://admin.test");
+    assert_eq!(registry.admin_host_key(), "admin.test");
+    let beta = registry.site("beta-en").expect("beta-en");
+    assert_eq!(beta.url_path("/a"), "/shop/a");
+    assert_eq!(beta.url("/"), "https://beta.test:8443/shop/");
+}
+
+#[laravel::test]
+async fn the_boot_message_lists_every_site_error_as_code_and_text() {
+    let failure = Hosts::new()
+        .changed(|schema| schema.site("alpha-nl").locale = Some("nederlands".to_owned()))
+        .unset("OXLEAF_SITE_ALPHA_NL_URL")
+        .unset("OXLEAF_SITE_BETA_EN_URL")
+        .builder()
+        .try_build()
+        .await
+        .err()
+        .expect("the app does not boot");
+
+    let start = failure
+        .message
+        .find("oxleaf: ")
+        .unwrap_or_else(|| panic!("no `oxleaf: ` in {}", failure.message));
+    let lines: Vec<&str> = failure.message[start..].lines().collect();
+    assert_eq!(lines.len(), 4, "{}", failure.message);
+    assert!(
+        lines[1].starts_with("site.locale_invalid: "),
+        "{}",
+        lines[1]
+    );
+    assert!(lines[2].starts_with("site.url_missing: "), "{}", lines[2]);
+    assert!(
+        lines[2].contains("OXLEAF_SITE_ALPHA_NL_URL"),
+        "{}",
+        lines[2]
+    );
+    assert!(lines[3].starts_with("site.url_missing: "), "{}", lines[3]);
+    assert!(lines[3].contains("OXLEAF_SITE_BETA_EN_URL"), "{}", lines[3]);
+    for (line, error) in lines[1..].iter().zip(&failure.site_errors) {
+        assert_eq!(*line, error.to_string());
+    }
+    assert!(
+        failure.schema_errors.is_empty(),
+        "{:?}",
+        failure.schema_errors
+    );
+}
+
+#[laravel::test]
+async fn the_site_check_comes_after_the_schema_check() {
+    // An invalid content model and an invalid site at once: check 2 stops the boot.
+    let failure = TestApp::builder()
+        .configure(|ox| {
+            ox.content_type::<crate::schemas::kitchen_shelf::Kitchen>();
+            ox.site_group("main", |group| {
+                group.site("main-en", |site| site.locale("english"));
+            });
+        })
+        .try_build()
+        .await
+        .err()
+        .expect("the app does not boot");
+
+    assert!(!failure.schema_errors.is_empty(), "{}", failure.message);
+    assert!(failure.site_errors.is_empty(), "{:?}", failure.site_errors);
+    assert!(!failure.message.contains("site."), "{}", failure.message);
+}
+
+#[laravel::test]
+async fn the_environment_check_comes_before_the_site_check() {
+    let failure = Hosts::new()
+        .unset("OXLEAF_SITE_ALPHA_NL_URL")
+        .except("OXLEAF_TEST_NOW", "yesterday")
+        .builder()
+        .try_build()
+        .await
+        .err()
+        .expect("the app does not boot");
+
+    assert!(
+        failure
+            .message
+            .contains("oxleaf: OXLEAF_TEST_NOW is not an RFC 3339 UTC time"),
+        "{}",
+        failure.message
+    );
+    assert!(failure.site_errors.is_empty(), "{:?}", failure.site_errors);
+}
+
+#[laravel::test]
+async fn a_handle_that_is_invalid_reads_no_variable_and_gets_no_address() {
+    // `Beta_EN` is invalid: no url error for it, although its variable is unset. A site group
+    // with an invalid handle is reported too, before its sites.
+    let errors = Hosts::new()
+        .changed(|schema| {
+            schema.group("beta").handle = "Beta".to_owned();
+            schema.site("beta-en").handle = "Beta_EN".to_owned();
+        })
+        .unset("OXLEAF_SITE_BETA_EN_URL")
+        .boot_failure()
+        .await;
+
+    let listed: Vec<(&str, Option<&str>, Option<&str>)> = errors
+        .iter()
+        .map(|error| {
+            (
+                error.code,
+                error.site_group.as_deref(),
+                error.site.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("site.handle_invalid", Some("Beta"), None),
+            ("site.handle_invalid", None, Some("Beta_EN")),
+        ]
+    );
+}
+
+#[laravel::test]
+async fn an_invalid_prefix_or_origin_is_not_checked_for_reservation_or_address() {
+    // alpha-nl's prefix is invalid and beta-en's origin is missing: neither gets a
+    // `site.prefix_reserved` or `site.address_duplicate`, though both would clash.
+    let errors = Hosts::new()
+        .changed(|schema| {
+            schema.site("alpha-nl").prefix = Some("/Up".to_owned());
+            schema.site("beta-en").prefix = Some("/up".to_owned());
+        })
+        .unset("OXLEAF_SITE_BETA_EN_URL")
+        .boot_failure()
+        .await;
+
+    let listed: Vec<(&str, Option<&str>)> = errors
+        .iter()
+        .map(|error| (error.code, error.site.as_deref()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("site.prefix_invalid", Some("alpha-nl")),
+            ("site.url_missing", Some("beta-en")),
+        ]
+    );
+}
+
+#[laravel::test]
+async fn app_url_is_the_admin_origin_with_its_path_ignored_and_must_be_an_origin() {
+    let registry = Hosts::new()
+        .unset("OXLEAF_ADMIN_URL")
+        .except("APP_URL", "https://App.Test/base/")
+        .registry()
+        .await;
+    assert_eq!(registry.admin_origin(), "https://app.test");
+    assert_eq!(registry.admin_host_key(), "app.test");
+
+    let errors = Hosts::new()
+        .unset("OXLEAF_ADMIN_URL")
+        .except("APP_URL", "ftp://app.test")
+        .boot_failure()
+        .await;
+    let error = only(errors);
+    assert_eq!(error.code, "site.admin_url_invalid");
+    assert_eq!(error.variable.as_deref(), Some("APP_URL"));
+}
+
+#[laravel::test]
+async fn the_kit_gives_every_site_a_default_origin_by_group() {
+    let app = TestApp::builder()
+        .configure(|ox: &mut Oxleaf| {
+            ox.site_group("first", |group| {
+                group
+                    .site("first-en", |site| site.locale("en"))
+                    .site("first-nl", |site| site.locale("nl").prefix("/nl"));
+            });
+            ox.site_group("second", |group| {
+                group.site("second-en", |site| site.locale("en"));
+            });
+            ox.site_group("third", |group| {
+                group.site("third-en", |site| site.locale("en"));
+            });
+        })
+        .build()
+        .await;
+
+    let registry = app.resolve::<SiteRegistry>();
+    let origins: Vec<(&str, &str)> = registry
+        .sites()
+        .map(|site| (site.handle(), site.origin()))
+        .collect();
+    assert_eq!(
+        origins,
+        [
+            ("first-en", "http://localhost:8000"),
+            ("first-nl", "http://localhost:8000"),
+            ("second-en", "http://group1.localhost:8000"),
+            ("third-en", "http://group2.localhost:8000"),
+        ]
+    );
+    // The kit's admin origin.
+    assert_eq!(registry.admin_origin(), "http://localhost:8000");
+}
+
+#[laravel::test]
+async fn a_site_variable_the_test_sets_is_used_and_an_empty_one_is_unset() {
+    let configure = |ox: &mut Oxleaf| {
+        ox.site_group("first", |group| {
+            group
+                .site("first-en", |site| site.locale("en"))
+                .site("first-nl", |site| site.locale("nl").prefix("/nl"));
+        });
+    };
+
+    let app = TestApp::builder()
+        .configure(configure)
+        .env("OXLEAF_SITE_FIRST_NL_URL", "https://nl.first.test")
+        .build()
+        .await;
+    let registry = app.resolve::<SiteRegistry>();
+    assert_eq!(
+        registry.site("first-nl").map(Site::origin),
+        Some("https://nl.first.test")
+    );
+    assert_eq!(
+        registry.site("first-en").map(Site::origin),
+        Some("http://localhost:8000")
+    );
+
+    let failure = TestApp::builder()
+        .configure(configure)
+        .env("OXLEAF_SITE_FIRST_NL_URL", "")
+        .try_build()
+        .await
+        .err()
+        .expect("the app does not boot");
+    let error = only(failure.site_errors);
+    assert_eq!(error.code, "site.url_missing");
+    assert_eq!(error.site.as_deref(), Some("first-nl"));
+}
+
+#[laravel::test]
+async fn a_loaded_description_with_mixed_routability_stops_the_boot() {
+    // Rust types cannot mix routability (CE-17); a loaded description can. `product` (routable)
+    // is changed to allow `brand` (non-routable).
+    let mut builder = TestApp::builder().configure(shape::configure);
+    for (variable, origin) in shape::SITE_ORIGINS {
+        builder = builder.env(variable, origin);
+    }
+    let app = builder.build().await;
+    let mut description: Value =
+        serde_json::from_str(&app.resolve::<SchemaDescription>().to_json()).expect("JSON");
+    let product = description["content_types"]
+        .as_array_mut()
+        .expect("content types")
+        .iter_mut()
+        .find(|content_type| content_type["handle"] == "product")
+        .expect("product");
+    product["children"]
+        .as_array_mut()
+        .expect("children")
+        .push(Value::from("brand"));
+    let json = serde_json::to_string_pretty(&description).expect("JSON") + "\n";
+
+    let mut builder = TestApp::builder().configure(move |ox| {
+        ox.load_description(&json);
+        shape::configure_sites(ox);
+    });
+    for (variable, origin) in shape::SITE_ORIGINS {
+        builder = builder.env(variable, origin);
+    }
+    let failure = builder
+        .try_build()
+        .await
+        .err()
+        .expect("the app does not boot");
+
+    assert!(
+        failure.schema_errors.is_empty(),
+        "{:?}",
+        failure.schema_errors
+    );
+    let error = only(failure.site_errors);
+    assert_eq!(error.code, "tree.mixed_routability");
+    assert!(
+        error.message.contains("product") && error.message.contains("brand"),
+        "{}",
+        error.message
+    );
+    assert_eq!(
+        (error.site_group, error.site, error.variable),
+        (None, None, None)
+    );
+}

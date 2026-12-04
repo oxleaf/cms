@@ -1,0 +1,5 @@
+error: `Options` can only be derived for an enum with unit variants and at least one variant
+ --> tests/compile-fail/ac_schema_59_options_with_tuple_variant.rs:9:5
+  |
+9 |     Red(u8),
+  |     ^^^

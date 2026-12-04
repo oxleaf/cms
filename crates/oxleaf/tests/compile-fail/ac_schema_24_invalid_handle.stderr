@@ -1,0 +1,5 @@
+error: handles must be lowercase kebab-case (^[a-z][a-z0-9]*(-[a-z0-9]+)*$, at most 64 characters): `Blog_Post` is not
+ --> tests/compile-fail/ac_schema_24_invalid_handle.rs:8:25
+  |
+8 | #[content_type(handle = "Blog_Post")]
+  |                         ^^^^^^^^^^^

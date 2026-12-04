@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: `multiline` is not allowed on this field type
+  --> tests/compile-fail/ac_schema_17_multiline_on_number.rs:10:13
+   |
+10 |     #[field(multiline)]
+   |             ^^^^^^^^^ evaluation of `_` failed here

@@ -1,0 +1,5 @@
+error: field handles must match ^[a-z][a-z0-9_]*$ and have at most 64 characters: `_hidden` does not
+  --> tests/compile-fail/ac_schema_25_invalid_field_handle.rs:10:9
+   |
+10 |     pub _hidden: String,
+   |         ^^^^^^^

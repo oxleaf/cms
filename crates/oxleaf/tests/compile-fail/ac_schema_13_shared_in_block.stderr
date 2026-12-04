@@ -1,0 +1,5 @@
+error: `#[shared]` is not allowed inside a block or a list item
+ --> tests/compile-fail/ac_schema_13_shared_in_block.rs:9:7
+  |
+9 |     #[shared]
+  |       ^^^^^^

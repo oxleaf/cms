@@ -1,0 +1,502 @@
+//! HOST: host handling (docs/spec/multisite.md 3).
+//!
+//! Every criterion uses the schema `Hosts` with the environment `E-HOSTS` unless it states a
+//! change. The tests whose names start with `ac_` are the checks of their ACs; the others test
+//! the framework assumptions this section rests on (FA-2, FA-3) and the kit's requests.
+
+use oxleaf::site::{HostMatch, HostResolution, SiteContext, SiteRegistry};
+use oxleaf::testing::{TestApp, TestResponse};
+use serde_json::{Value, json};
+
+use crate::schemas::hosts::{Hosts, probe};
+
+/// The `SiteContext` of a resolution that must be `Known` with a site.
+fn site_context(resolution: HostResolution) -> SiteContext {
+    match resolution {
+        HostResolution::Known(HostMatch {
+            site: Some(context),
+            ..
+        }) => context,
+        other => panic!("no SiteContext: {other:?}"),
+    }
+}
+
+/// The `HostMatch` of a resolution that must be `Known`.
+fn known(resolution: HostResolution) -> HostMatch {
+    match resolution {
+        HostResolution::Known(host_match) => host_match,
+        HostResolution::UnknownHost => panic!("the host is unknown"),
+    }
+}
+
+/// `GET /probe` on a host.
+async fn probe_on(app: &TestApp, host: &str) -> TestResponse {
+    app.request("GET", "/probe").host(host).send().await
+}
+
+/// The JSON body of a response that must be 200.
+fn json_of(response: &TestResponse) -> Value {
+    assert_eq!(response.status, 200, "{}", response.text());
+    response.json()
+}
+
+async fn registry() -> std::sync::Arc<SiteRegistry> {
+    Hosts::new().registry().await
+}
+
+// --- ACs ---------------------------------------------------------------------------------------
+
+#[laravel::test]
+async fn ac_host_01_a_host_and_path_resolve_to_the_root_site() {
+    let registry = registry().await;
+
+    let resolution = registry.resolve("alpha.test", "/about");
+
+    let host_match = known(resolution);
+    assert!(!host_match.admin_origin);
+    let context = host_match.site.expect("a SiteContext");
+    assert_eq!(context.site.handle(), "alpha-en");
+    assert_eq!(context.site_group.handle(), "alpha");
+    assert_eq!(context.locale, "en");
+    assert_eq!(context.path, "/about");
+}
+
+#[laravel::test]
+async fn ac_host_02_a_prefix_selects_its_site_and_is_removed_from_the_path() {
+    let registry = registry().await;
+
+    let context = site_context(registry.resolve("alpha.test", "/nl/over-ons"));
+
+    assert_eq!(context.site.handle(), "alpha-nl");
+    assert_eq!(context.locale, "nl");
+    assert_eq!(context.path, "/over-ons");
+}
+
+#[laravel::test]
+async fn ac_host_03_the_prefix_alone_is_the_root_of_its_site() {
+    let registry = registry().await;
+
+    for path in ["/nl", "/nl/"] {
+        let context = site_context(registry.resolve("alpha.test", path));
+
+        assert_eq!(context.site.handle(), "alpha-nl", "{path}");
+        assert_eq!(context.path, "/", "{path}");
+    }
+}
+
+#[laravel::test]
+async fn ac_host_04_the_longest_matching_prefix_wins() {
+    let registry = registry().await;
+
+    let context = site_context(registry.resolve("alpha.test", "/nl/be/nieuws"));
+
+    assert_eq!(context.site.handle(), "alpha-be");
+    assert_eq!(context.locale, "nl-BE");
+    assert_eq!(context.path, "/nieuws");
+}
+
+#[laravel::test]
+async fn ac_host_05_a_prefix_matches_whole_segments_and_case() {
+    let registry = registry().await;
+
+    for path in ["/nlx", "/NL/x"] {
+        let context = site_context(registry.resolve("alpha.test", path));
+
+        assert_eq!(context.site.handle(), "alpha-en", "{path}");
+        assert_eq!(context.path, path);
+    }
+}
+
+#[laravel::test]
+async fn ac_host_06_case_a_trailing_dot_and_default_ports_do_not_change_the_host() {
+    let registry = registry().await;
+
+    for host in [
+        "ALPHA.TEST",
+        "alpha.test.",
+        "alpha.test:443",
+        "alpha.test:80",
+    ] {
+        let context = site_context(registry.resolve(host, "/"));
+
+        assert_eq!(context.site.handle(), "alpha-en", "{host}");
+        assert_eq!(context.site.origin(), "https://alpha.test", "{host}");
+    }
+}
+
+#[laravel::test]
+async fn ac_host_07_another_port_is_part_of_the_host_key() {
+    let registry = registry().await;
+
+    let shop = site_context(registry.resolve("beta.test:8443", "/shop/a"));
+    assert_eq!(shop.site.handle(), "beta-en");
+    assert_eq!(shop.path, "/a");
+
+    let outside = known(registry.resolve("beta.test:8443", "/other"));
+    assert_eq!(outside.site, None);
+
+    assert_eq!(
+        registry.resolve("beta.test", "/shop/a"),
+        HostResolution::UnknownHost
+    );
+}
+
+#[laravel::test]
+async fn ac_host_08_the_path_keeps_its_percent_encoding_and_trailing_slash() {
+    let registry = registry().await;
+
+    let context = site_context(registry.resolve("alpha.test", "/nl/caf%C3%A9/"));
+
+    assert_eq!(context.site.handle(), "alpha-nl");
+    assert_eq!(context.path, "/caf%C3%A9/");
+}
+
+#[laravel::test]
+async fn ac_host_09_a_request_carries_its_site_context_into_the_route() {
+    let app = Hosts::new().boot().await;
+
+    let response = app
+        .request("GET", "/probe?x=/nl/y")
+        .host("alpha.test")
+        .send()
+        .await;
+
+    assert_eq!(
+        json_of(&response),
+        json!({
+            "site": "alpha-en",
+            "site_group": "alpha",
+            "locale": "en",
+            "path": "/probe",
+            "admin_origin": false
+        })
+    );
+}
+
+#[laravel::test]
+async fn ac_host_10_a_site_host_outside_app_url_is_served_in_production() {
+    // E-HOSTS: APP_ENV=production, APP_URL=https://app.test. The framework's trusted-hosts check
+    // would answer 400 for alpha.test.
+    let app = Hosts::new().boot().await;
+
+    let response = probe_on(&app, "alpha.test").await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    assert_eq!(response.json()["site"], json!("alpha-en"));
+}
+
+#[laravel::test]
+async fn ac_host_11_an_unknown_host_gets_the_plain_answer_without_cookies() {
+    let app = Hosts::new().boot().await;
+
+    let response = probe_on(&app, "evil.test").await;
+
+    assert_eq!(response.status, 400);
+    assert_eq!(
+        response.header("content-type"),
+        Some("text/plain; charset=utf-8")
+    );
+    assert_eq!(response.header("cache-control"), Some("no-store"));
+    assert_eq!(response.text(), "Unknown host");
+    assert_eq!(
+        response.header("set-cookie"),
+        None,
+        "{:?}",
+        response.headers
+    );
+}
+
+#[laravel::test]
+async fn ac_host_12_outside_production_the_answer_lists_the_known_hosts() {
+    let app = Hosts::new().except("APP_ENV", "local").boot().await;
+
+    let response = probe_on(&app, "Evil.Test:8000").await;
+
+    assert_eq!(response.status, 400);
+    assert_eq!(
+        response.text(),
+        r#"Unknown host "evil.test:8000". Known hosts: admin.test, alpha.test, app.test, beta.test:8443"#
+    );
+}
+
+#[laravel::test]
+async fn ac_host_13_a_subdomain_of_a_known_host_is_unknown() {
+    let app = Hosts::new().boot().await;
+
+    for host in ["www.alpha.test", "sub.app.test"] {
+        let response = probe_on(&app, host).await;
+
+        assert_eq!(response.status, 400, "{host}: {}", response.text());
+    }
+}
+
+#[laravel::test]
+async fn ac_host_14_the_app_url_host_is_known_without_a_site() {
+    let app = Hosts::new().boot().await;
+
+    let body = json_of(&probe_on(&app, "app.test").await);
+
+    assert_eq!(body["site"], Value::Null);
+    assert_eq!(body["admin_origin"], json!(false));
+}
+
+#[laravel::test]
+async fn ac_host_15_a_request_without_a_host_is_refused() {
+    let app = Hosts::new().boot().await;
+
+    let response = app
+        .request("GET", "/probe")
+        .http_version("1.0")
+        .send()
+        .await;
+
+    assert_eq!(response.status, 400, "{}", response.text());
+}
+
+#[laravel::test]
+async fn ac_host_16_the_health_route_answers_on_any_host() {
+    let app = Hosts::new().boot().await;
+
+    let response = app.request("GET", "/up").host("10.0.0.5:8080").send().await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+}
+
+#[laravel::test]
+async fn ac_host_20_an_app_route_reads_the_site_and_its_locale() {
+    let app = Hosts::new()
+        .builder()
+        .json_route("GET", "/nl/probe", probe)
+        .build()
+        .await;
+
+    let response = app
+        .request("GET", "/nl/probe")
+        .host("alpha.test")
+        .send()
+        .await;
+
+    let body = json_of(&response);
+    assert_eq!(body["site"], json!("alpha-nl"));
+    assert_eq!(body["locale"], json!("nl"));
+    assert_eq!(body["path"], json!("/probe"));
+}
+
+#[laravel::test]
+async fn ac_host_21_a_site_on_the_admin_origin_is_both() {
+    let app = Hosts::new()
+        .except("OXLEAF_ADMIN_URL", "https://alpha.test")
+        .boot()
+        .await;
+
+    let body = json_of(&probe_on(&app, "alpha.test").await);
+
+    assert_eq!(body["site"], json!("alpha-en"));
+    assert_eq!(body["admin_origin"], json!(true));
+}
+
+// --- Framework assumptions and the kit ---------------------------------------------------------
+
+/// FA-2 and architecture.md 12 #3: a route behind `AdminOrigin` runs on the admin origin only;
+/// on any other known host the client gets exactly what an unrouted path of that host gets.
+#[laravel::test]
+async fn a_route_behind_admin_origin_runs_on_the_admin_origin_only() {
+    let app = Hosts::new()
+        .builder()
+        .admin_route("GET", "/admin/probe", 200, "admin-route")
+        .build()
+        .await;
+
+    let admin = app
+        .request("GET", "/admin/probe")
+        .host("admin.test")
+        .send()
+        .await;
+    assert_eq!(admin.status, 200);
+    assert_eq!(admin.text(), "admin-route");
+
+    for host in ["alpha.test", "app.test", "beta.test:8443"] {
+        let routed = app.request("GET", "/admin/probe").host(host).send().await;
+        let unrouted = app.request("GET", "/admin/xyzzy").host(host).send().await;
+
+        assert_eq!(routed.status, 404, "{host}: {}", routed.text());
+        assert_eq!(routed.status, unrouted.status, "{host}");
+        assert_eq!(
+            routed.header("content-type"),
+            unrouted.header("content-type"),
+            "{host}"
+        );
+        assert_eq!(routed.text(), unrouted.text(), "{host}");
+        assert_ne!(routed.text(), "admin-route", "{host}");
+    }
+
+    // A route without `AdminOrigin` runs on every known host.
+    for host in ["admin.test", "alpha.test", "app.test"] {
+        assert_eq!(probe_on(&app, host).await.status, 200, "{host}");
+    }
+}
+
+/// FA-3: behind a trusted proxy the host is the client-facing one from `X-Forwarded-Host`;
+/// without a trusted proxy that header is ignored. On Laravel Cloud (`LARAVEL_CLOUD=1`) an app
+/// that names no proxies trusts every proxy, and the kit's requests come from 127.0.0.1.
+#[laravel::test]
+async fn behind_a_trusted_proxy_the_forwarded_host_resolves() {
+    let trusted = Hosts::new().except("LARAVEL_CLOUD", "1").boot().await;
+    let untrusted = Hosts::new().boot().await;
+
+    async fn forwarded(app: &TestApp) -> TestResponse {
+        app.request("GET", "/probe")
+            .host("internal:8080")
+            .header("x-forwarded-host", "alpha.test")
+            .send()
+            .await
+    }
+
+    let through_proxy = forwarded(&trusted).await;
+    assert_eq!(json_of(&through_proxy)["site"], json!("alpha-en"));
+
+    let direct = forwarded(&untrusted).await;
+    assert_eq!(direct.status, 400, "{}", direct.text());
+    assert_eq!(direct.text(), "Unknown host");
+
+    // The forwarded host keeps its port.
+    let with_port = trusted
+        .request("GET", "/shop/probe")
+        .host("internal:8080")
+        .header("x-forwarded-host", "beta.test:8443")
+        .send()
+        .await;
+    assert_eq!(with_port.status, 404, "{}", with_port.text());
+    let wrong_port = trusted
+        .request("GET", "/probe")
+        .host("internal:8080")
+        .header("x-forwarded-host", "beta.test")
+        .send()
+        .await;
+    assert_eq!(wrong_port.status, 400, "{}", wrong_port.text());
+}
+
+/// harness.md 4.3 rules 4 and 5: a request goes to the admin origin unless the test names a
+/// host or a site; `site` sends the site's host and puts its prefix before the path.
+#[laravel::test]
+async fn the_kit_sends_requests_to_the_admin_origin_or_a_site() {
+    let app = Hosts::new()
+        .builder()
+        .json_route("GET", "/nl/probe", probe)
+        .json_route("GET", "/shop/probe", probe)
+        .build()
+        .await;
+
+    let default = app.request("GET", "/probe").send().await;
+    assert_eq!(
+        default.header("oxleaf-test-url"),
+        Some("https://admin.test/probe")
+    );
+    assert_eq!(
+        json_of(&default),
+        json!({ "site": null, "site_group": null, "locale": null, "path": null, "admin_origin": true })
+    );
+
+    let admin = app.request("GET", "/probe").admin_origin().send().await;
+    assert_eq!(
+        admin.header("oxleaf-test-url"),
+        Some("https://admin.test/probe")
+    );
+
+    let nl = app.request("GET", "/probe").site("alpha-nl").send().await;
+    assert_eq!(
+        nl.header("oxleaf-test-url"),
+        Some("https://alpha.test/nl/probe")
+    );
+    let body = json_of(&nl);
+    assert_eq!(body["site"], json!("alpha-nl"));
+    assert_eq!(body["path"], json!("/probe"));
+
+    // beta-en has a port and a prefix.
+    let shop = app.request("GET", "/probe").site("beta-en").send().await;
+    assert_eq!(
+        shop.header("oxleaf-test-url"),
+        Some("https://beta.test:8443/shop/probe")
+    );
+    let body = json_of(&shop);
+    assert_eq!(body["site"], json!("beta-en"));
+    assert_eq!(body["path"], json!("/probe"));
+}
+
+/// An HTTP/2 request carries its host as the URI's authority; an HTTP/1.0 request carries the
+/// host the test names.
+#[laravel::test]
+async fn the_kit_sends_the_host_the_way_each_http_version_does() {
+    let app = Hosts::new().boot().await;
+
+    let http2 = app
+        .request("GET", "/probe")
+        .host("alpha.test")
+        .http_version("2")
+        .send()
+        .await;
+    assert_eq!(json_of(&http2)["site"], json!("alpha-en"));
+
+    let named = app
+        .request("GET", "/probe")
+        .host("alpha.test")
+        .http_version("1.0")
+        .send()
+        .await;
+    assert_eq!(json_of(&named)["site"], json!("alpha-en"));
+
+    let default = app
+        .request("GET", "/probe")
+        .http_version("1.1")
+        .send()
+        .await;
+    assert_eq!(json_of(&default)["admin_origin"], json!(true));
+}
+
+/// The unknown-host answer outside production names an empty key for a request without a host,
+/// and a host key with a port other than 80 and 443.
+#[laravel::test]
+async fn outside_production_a_request_without_a_host_has_the_empty_key() {
+    let app = Hosts::new().except("APP_ENV", "testing").boot().await;
+
+    let response = app
+        .request("GET", "/probe")
+        .http_version("1.0")
+        .send()
+        .await;
+    assert_eq!(response.status, 400);
+    assert_eq!(
+        response.text(),
+        r#"Unknown host "". Known hosts: admin.test, alpha.test, app.test, beta.test:8443"#
+    );
+
+    // Every known host is served in this environment too.
+    for host in ["admin.test", "alpha.test", "app.test", "beta.test:8443"] {
+        assert_eq!(probe_on(&app, host).await.status, 200, "{host}");
+    }
+}
+
+/// The resolution of the registry is what the request sees: the same site, group, locale and
+/// path, read from `current()` inside the route.
+#[laravel::test]
+async fn a_request_sees_what_resolve_returns() {
+    let app = Hosts::new()
+        .builder()
+        .json_route("GET", "/nl/be/probe", probe)
+        .build()
+        .await;
+    let registry = app.resolve::<SiteRegistry>();
+
+    let resolved = site_context(registry.resolve("alpha.test", "/nl/be/probe"));
+    let body = json_of(
+        &app.request("GET", "/nl/be/probe")
+            .host("alpha.test")
+            .send()
+            .await,
+    );
+
+    assert_eq!(body["site"], json!(resolved.site.handle()));
+    assert_eq!(body["site_group"], json!(resolved.site_group.handle()));
+    assert_eq!(body["locale"], json!("nl-BE"));
+    assert_eq!(body["path"], json!(resolved.path));
+}

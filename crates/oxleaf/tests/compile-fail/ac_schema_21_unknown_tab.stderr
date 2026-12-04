@@ -1,0 +1,5 @@
+error: unknown tab `extra`: `#[tabs(...)]` does not declare it
+  --> tests/compile-fail/ac_schema_21_unknown_tab.rs:11:19
+   |
+11 |     #[field(tab = "extra")]
+   |                   ^^^^^^^

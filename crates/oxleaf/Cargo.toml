@@ -32,7 +32,6 @@ minijinja = ["laravel-rust/minijinja"]
 testing = [
   "postgres",
   "sqlite",
-  "dep:serde_json",
   "dep:sha2",
   "dep:tokio",
   "dep:tower-service",
@@ -43,8 +42,9 @@ chrono = { workspace = true }
 laravel-rust = { workspace = true }
 # The exact requirement keeps the two crates in step; the path is for the monorepo.
 oxleaf-macros = { version = "=0.1.0", path = "../oxleaf-macros" }
-# Only the test kit uses these four.
-serde_json = { workspace = true, optional = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+# Only the test kit uses these three.
 sha2 = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 tower-service = { workspace = true, optional = true }

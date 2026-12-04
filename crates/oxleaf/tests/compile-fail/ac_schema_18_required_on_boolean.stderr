@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: `required` is not allowed on this field type
+  --> tests/compile-fail/ac_schema_18_required_on_boolean.rs:10:13
+   |
+10 |     #[field(required)]
+   |             ^^^^^^^^ evaluation of `_` failed here

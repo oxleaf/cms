@@ -1,0 +1,17 @@
+error[E0277]: `Money` is not an Oxleaf field type: custom field types are not supported
+ --> tests/compile-fail/ac_schema_12_custom_field_type.rs:7:37
+  |
+7 | impl oxleaf::schema::FieldValue for Money {}
+  |                                     ^^^^^ not an Oxleaf field type
+  |
+help: the trait `oxleaf::__private::SealedFieldValue` is not implemented for `Money`
+ --> tests/compile-fail/ac_schema_12_custom_field_type.rs:5:1
+  |
+5 | pub struct Money;
+  | ^^^^^^^^^^^^^^^^
+  = note: the Rust type of a field selects its field type; docs/spec/content-model.md 2.4 lists the types
+note: required by a bound in `FieldValue`
+ --> src/schema/field_value.rs
+  |
+  | pub trait FieldValue: SealedFieldValue {}
+  |                       ^^^^^^^^^^^^^^^^ required by this bound in `FieldValue`

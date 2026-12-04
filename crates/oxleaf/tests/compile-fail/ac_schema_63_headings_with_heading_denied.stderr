@@ -1,0 +1,5 @@
+error: `headings` is not allowed on this field type
+  --> tests/compile-fail/ac_schema_63_headings_with_heading_denied.rs:10:28
+   |
+10 |     #[field(deny(heading), headings(2))]
+   |                            ^^^^^^^^

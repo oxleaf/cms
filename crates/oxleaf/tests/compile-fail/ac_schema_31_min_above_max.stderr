@@ -1,0 +1,5 @@
+error: `min` must not be greater than `max`
+  --> tests/compile-fail/ac_schema_31_min_above_max.rs:15:19
+   |
+15 |     #[field(min = 5, max = 2)]
+   |                   ^

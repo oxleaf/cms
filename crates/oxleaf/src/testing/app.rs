@@ -1,19 +1,22 @@
 //! Building an app in a test (docs/spec/harness.md 4.2) and the handle to it (4.3).
 
+use std::future::Future as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use laravel::Application;
 use laravel::container::Inject;
 use laravel::foundation::StartupError;
-use laravel::http::{Method, Request, Response};
+use laravel::http::{Method, Request, Response, header};
 use laravel::testing::MakesConsoleRequests;
+use serde_json::Value;
 
 use super::database::TestDb;
 use super::query::TestDatabase;
 use super::request::TestRequest;
 use super::{Db, current_db, paths};
 use crate::clock::TestClock;
+use crate::site::{AdminOrigin, SiteRegistry};
 use crate::{Oxleaf, OxleafServiceProvider};
 
 /// The fixed test key of every app the kit builds: the 32 bytes `oxleaf-fixed-test-key-0123456789`.
@@ -21,6 +24,7 @@ use crate::{Oxleaf, OxleafServiceProvider};
 const TEST_APP_KEY: &str = "base64:b3hsZWFmLWZpeGVkLXRlc3Qta2V5LTAxMjM0NTY3ODk=";
 
 /// `APP_URL` and `OXLEAF_ADMIN_URL` of every app the kit builds, unless the test sets another.
+/// Also the default origin of the sites of a registration's first site group.
 const TEST_APP_URL: &str = "http://localhost:8000";
 
 /// The headers in which a route registered with [`TestAppBuilder::route`] answers the app clock
@@ -28,7 +32,14 @@ const TEST_APP_URL: &str = "http://localhost:8000";
 const NOW_HEADER: &str = "oxleaf-test-now";
 const URL_HEADER: &str = "oxleaf-test-url";
 
+/// The framework's health route, registered by every app the kit builds as the fixture apps
+/// register it (`Routing::health`). The framework answers it before any middleware.
+const HEALTH_PATH: &str = "/up";
+
 type Configure = Arc<dyn Fn(&mut Oxleaf) + Send + Sync>;
+
+/// The body of a [`TestAppBuilder::json_route`], computed inside the request.
+type Compute = Arc<dyn Fn() -> Value + Send + Sync>;
 
 /// An app built for one test: a shared handle. The app ends when the last clone is dropped;
 /// its database is removed then.
@@ -42,6 +53,8 @@ struct Inner {
     app: Application,
     /// `None` when the test switched test mode off.
     clock: Option<Inject<TestClock>>,
+    /// The app's sites; the kit's requests take their hosts from it.
+    sites: Arc<SiteRegistry>,
     _directory: Directory,
     database: TestDb,
 }
@@ -78,8 +91,18 @@ pub struct TestAppBuilder {
 struct Route {
     method: Method,
     path: String,
-    status: u16,
-    body: &'static str,
+    answer: Answer,
+    /// Registered with `oxleaf::site::AdminOrigin`, as every route under a system path is.
+    admin_origin: bool,
+}
+
+/// What a route of the kit answers.
+#[derive(Clone)]
+enum Answer {
+    /// A fixed status and body.
+    Fixed { status: u16, body: &'static str },
+    /// 200 with the JSON a function computes inside the request.
+    Json(Compute),
 }
 
 /// Why an app did not boot.
@@ -87,6 +110,29 @@ struct Route {
 pub struct BootFailure {
     /// The full boot error text.
     pub message: String,
+    /// The errors of boot check 3 when the sites are invalid (docs/spec/multisite.md 2.4), in
+    /// the order of that section; empty for other failures.
+    pub site_errors: Vec<crate::site::SiteConfigError>,
+    /// The errors of boot check 2 when the content model is invalid
+    /// (docs/spec/content-model.md 4.3); empty for other failures. An addition to the kit of
+    /// docs/spec/harness.md 4.2, so that a test asserts on typed values.
+    pub schema_errors: Vec<crate::schema::SchemaError>,
+}
+
+impl BootFailure {
+    fn new(message: String, error: Option<&laravel::Error>) -> BootFailure {
+        BootFailure {
+            message,
+            site_errors: error
+                .and_then(laravel::Error::downcast_ref::<crate::site::SiteConfigErrors>)
+                .map(|errors| errors.0.clone())
+                .unwrap_or_default(),
+            schema_errors: error
+                .and_then(laravel::Error::downcast_ref::<crate::schema::SchemaErrors>)
+                .map(|errors| errors.0.clone())
+                .unwrap_or_default(),
+        }
+    }
 }
 
 /// What a console command left behind.
@@ -126,6 +172,34 @@ impl TestApp {
         self.inner.clock.as_deref().unwrap_or_else(|| {
             panic!("the app has no test clock: it was built with OXLEAF_TEST_MODE other than 1")
         })
+    }
+
+    /// A singleton of the app's container: the schema description and the other services
+    /// Oxleaf registers at boot. `app.resolve::<SchemaDescription>()`.
+    ///
+    /// Synchronous, as docs/spec/harness.md 4.3 has it: the app has booted, and Oxleaf registers
+    /// its boot-time singletons as finished instances, so resolving one completes at once.
+    ///
+    /// # Panics
+    ///
+    /// Panics when no provider registered `T`, and when `T` is built by an asynchronous factory
+    /// that has not run yet (resolve such a service with the framework's async resolution).
+    #[must_use]
+    pub fn resolve<T: ?Sized + Send + Sync + 'static>(&self) -> Arc<T> {
+        let mut resolution = std::pin::pin!(self.inner.app.resolve::<T>());
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        match resolution.as_mut().poll(&mut context) {
+            std::task::Poll::Ready(service) => service.into(),
+            std::task::Poll::Pending => panic!(
+                "`{}` is not a finished instance of the app's container",
+                std::any::type_name::<T>()
+            ),
+        }
+    }
+
+    /// The app's sites, as the provider built them at boot.
+    pub(crate) fn sites(&self) -> &SiteRegistry {
+        &self.inner.sites
     }
 
     /// Read access to the app's database.
@@ -170,7 +244,9 @@ impl TestAppBuilder {
     }
 
     /// An environment value for this app only: `OXLEAF_*`, `APP_ENV`, `APP_KEY`, `LOG_CHANNEL`, ...
-    /// It wins over the kit's defaults. The database variables belong to the kit.
+    /// It wins over the kit's defaults. The database variables belong to the kit. An empty value
+    /// counts as unset, so `env("OXLEAF_SITE_DEMO_NL_URL", "")` leaves a site without its origin
+    /// (the kit gives a default origin only to a site whose variable the test does not name).
     pub fn env(mut self, key: &str, value: &str) -> Self {
         self.env.push((key.to_owned(), value.to_owned()));
         self
@@ -184,14 +260,48 @@ impl TestAppBuilder {
     /// # Panics
     ///
     /// Panics when `method` is not an HTTP method.
-    pub fn route(mut self, method: &str, path: &str, status: u16, body: &'static str) -> Self {
+    pub fn route(self, method: &str, path: &str, status: u16, body: &'static str) -> Self {
+        self.add_route(method, path, Answer::Fixed { status, body }, false)
+    }
+
+    /// A route of the app itself that answers 200 with the JSON `compute` returns, computed
+    /// inside the request, with the two headers of [`route`](Self::route). `compute` takes no
+    /// request: it reads what code inside a request can read, such as `oxleaf::site::current()`.
+    /// An addition to the kit of docs/spec/harness.md 4.2 for routes whose answer a static body
+    /// cannot express (the `Hosts` routes of docs/spec/multisite.md).
+    ///
+    /// # Panics
+    ///
+    /// Panics when `method` is not an HTTP method.
+    pub fn json_route(
+        self,
+        method: &str,
+        path: &str,
+        compute: impl Fn() -> Value + Send + Sync + 'static,
+    ) -> Self {
+        self.add_route(method, path, Answer::Json(Arc::new(compute)), false)
+    }
+
+    /// A route like [`route`](Self::route), registered with `oxleaf::site::AdminOrigin` as every
+    /// route under a system path is (docs/spec/multisite.md 3.6): it runs on the admin origin
+    /// only, and every other host gets what an unrouted path of that host gets. An addition to
+    /// the kit of docs/spec/harness.md 4.2, until Oxleaf's own system routes exist.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `method` is not an HTTP method.
+    pub fn admin_route(self, method: &str, path: &str, status: u16, body: &'static str) -> Self {
+        self.add_route(method, path, Answer::Fixed { status, body }, true)
+    }
+
+    fn add_route(mut self, method: &str, path: &str, answer: Answer, admin_origin: bool) -> Self {
         let method = Method::from_bytes(method.as_bytes())
             .unwrap_or_else(|_| panic!("{method:?} is not an HTTP method"));
         self.routes.push(Route {
             method,
             path: path.to_owned(),
-            status,
-            body,
+            answer,
+            admin_origin,
         });
         self
     }
@@ -224,35 +334,38 @@ impl TestAppBuilder {
         let database = TestDb::create(self.db.unwrap_or_else(current_db)).await;
         let directory = Directory::create(&format!("t_{}", database.id()));
 
+        // `configure` runs once, here: the default site origins need the site handles before the
+        // app exists, and the provider takes the finished registration.
+        let mut registration = Oxleaf::new();
+        if let Some(configure) = &self.configure {
+            configure(&mut registration);
+        }
+
         let mut environment = default_environment();
+        environment.extend(site_defaults(&registration, &self.env));
         environment.extend(self.env);
         environment.extend(database_environment(database.db(), &database.url()));
         let test_mode = last_value(&environment, "OXLEAF_TEST_MODE") == Some("1");
 
-        let configure = self.configure;
-        let provider = OxleafServiceProvider::new(move |oxleaf: &mut Oxleaf| {
-            if let Some(configure) = &configure {
-                configure(oxleaf);
-            }
-        });
-        let app = create(&directory, environment, provider, self.routes).map_err(|error| {
-            BootFailure {
-                message: error.to_string(),
-            }
-        })?;
-        app.boot().await.map_err(|error| BootFailure {
-            message: format!("{error:#}"),
-        })?;
+        let provider = OxleafServiceProvider::with_registration(registration);
+        let app = create(&directory, environment, provider, self.routes)
+            .map_err(|error| BootFailure::new(error.to_string(), None))?;
+        app.boot()
+            .await
+            .map_err(|error| BootFailure::new(format!("{error:#}"), Some(&error)))?;
         let clock = if test_mode {
             Some(app.resolve::<TestClock>().await)
         } else {
             None
         };
+        // The provider registers the sites whenever the app boots.
+        let sites = app.resolve::<SiteRegistry>().await.into();
 
         Ok(TestApp {
             inner: Arc::new(Inner {
                 app,
                 clock,
+                sites,
                 _directory: directory,
                 database,
             }),
@@ -273,6 +386,42 @@ fn default_environment() -> Vec<(String, String)> {
     .into_iter()
     .map(|(key, value)| (key.to_owned(), value.to_owned()))
     .collect()
+}
+
+/// The default origin of every site whose variable the test does not set (harness.md 4.2): the
+/// sites of the first site group get `http://localhost:8000`, those of the n-th further group
+/// `http://group<n>.localhost:8000` (the second group's sites `http://group1.localhost:8000`).
+/// A site whose handle is not a type handle gets none: the provider does not read its variable.
+fn site_defaults(registration: &Oxleaf, set: &[(String, String)]) -> Vec<(String, String)> {
+    let mut defaults: Vec<(String, String)> = Vec::new();
+    for (n, group) in registration.site_groups().iter().enumerate() {
+        let origin = match n {
+            0 => TEST_APP_URL.to_owned(),
+            n => format!("http://group{n}.localhost:8000"),
+        };
+        for site in group.sites() {
+            if !crate::site::is_type_handle(site.handle()) {
+                continue;
+            }
+            let variable = crate::site::url_variable(site.handle());
+            let named = |(name, _): &(String, String)| *name == variable;
+            if !set.iter().any(named) && !defaults.iter().any(named) {
+                defaults.push((variable, origin.clone()));
+            }
+        }
+    }
+    defaults
+}
+
+/// The registration of the app that builds a template: one site group with one site, because
+/// an app without a site group does not boot (`site.no_groups`, docs/spec/multisite.md 2.4). The
+/// migrations do not depend on the registration (harness.md 3.4 rule 6).
+fn template_registration() -> Oxleaf {
+    let mut registration = Oxleaf::new();
+    registration.site_group("template", |group| {
+        group.site("template", |site| site.locale("en"));
+    });
+    registration
 }
 
 /// The variables that point the framework's default connection at one database.
@@ -307,42 +456,58 @@ fn create(
             providers.add(provider);
         })
         .with_routing(move |routing, _| {
+            routing.health(HEALTH_PATH);
             routing.routes(move |router| {
                 for route in routes {
                     let Route {
                         method,
                         path,
-                        status,
-                        body,
+                        answer,
+                        admin_origin,
                     } = route;
-                    router.on(&[method], &path, move |request: Request| async move {
-                        let now = crate::clock::now()
-                            .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
-                        Response::new(body)
-                            .with_status(status)
-                            .with_header(NOW_HEADER, now)
-                            .with_header(URL_HEADER, request.full_url())
+                    let registered = router.on(&[method], &path, move |request: Request| {
+                        let answer = answer.clone();
+                        async move { respond(&answer, &request) }
                     });
+                    if admin_origin {
+                        registered.middleware(AdminOrigin);
+                    }
                 }
             });
         })
         .try_create()
 }
 
+/// The response of a kit route, with the app clock and the URL as the handler saw them.
+fn respond(answer: &Answer, request: &Request) -> Response {
+    let response = match answer {
+        Answer::Fixed { status, body } => Response::new(*body).with_status(*status),
+        Answer::Json(compute) => Response::new(compute().to_string())
+            .with_header(header::CONTENT_TYPE, "application/json"),
+    };
+    let now = crate::clock::now().to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
+    response
+        .with_header(NOW_HEADER, now)
+        .with_header(URL_HEADER, request.full_url())
+}
+
 /// Runs every migration on the database at `url`: how a template is built (section 3.4 rule 1).
-/// The app has an empty registration; the migrations are the ones the provider registers.
+/// The app has the minimal registration of [`template_registration`]; the migrations are the
+/// ones the provider registers.
 ///
 /// # Panics
 ///
 /// Panics when the app does not boot or `migrate` fails.
 pub(crate) async fn migrate(db: Db, url: &str) {
     let directory = Directory::create(&format!("template_{}", paths::random_hex()));
+    let registration = template_registration();
     let mut environment = default_environment();
+    environment.extend(site_defaults(&registration, &[]));
     environment.extend(database_environment(db, url));
     let app = create(
         &directory,
         environment,
-        OxleafServiceProvider::new(|_| {}),
+        OxleafServiceProvider::with_registration(registration),
         Vec::new(),
     )
     .unwrap_or_else(|error| panic!("the template's app cannot be created: {error}"));
@@ -400,6 +565,39 @@ mod tests {
 
         environment.push(("OXLEAF_TEST_MODE".to_owned(), "0".to_owned()));
         assert_eq!(last_value(&environment, "OXLEAF_TEST_MODE"), Some("0"));
+    }
+
+    #[test]
+    fn the_sites_get_default_origins_unless_the_test_names_their_variables() {
+        let mut registration = Oxleaf::new();
+        registration
+            .site_group("first", |group| {
+                group
+                    .site("first-en", |site| site.locale("en"))
+                    .site("first-nl", |site| site.locale("nl").prefix("/nl"));
+            })
+            .site_group("second", |group| {
+                group.site("second-en", |site| site.locale("en"));
+            })
+            .site_group("third", |group| {
+                group
+                    .site("third-en", |site| site.locale("en"))
+                    .site("Not_A_Handle", |site| site.locale("en"));
+            });
+        // The test names `first-nl`'s variable, with the empty value that leaves it unset.
+        let set = vec![(crate::site::url_variable("first-nl"), String::new())];
+
+        let defaults = site_defaults(&registration, &set);
+
+        let expected = [
+            ("first-en", "http://localhost:8000"),
+            ("second-en", "http://group1.localhost:8000"),
+            ("third-en", "http://group2.localhost:8000"),
+        ];
+        assert_eq!(
+            defaults,
+            expected.map(|(site, value)| (crate::site::url_variable(site), value.to_owned()))
+        );
     }
 
     #[test]

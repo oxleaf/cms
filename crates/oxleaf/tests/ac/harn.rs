@@ -8,7 +8,7 @@ use std::process::{Command, Output};
 use std::time::Duration;
 
 use oxleaf::clock::Clock as _;
-use oxleaf::testing::{Db, FIXTURE_NOW, TestApp, current_db};
+use oxleaf::testing::{Db, FIXTURE_NOW, TestApp, TestAppBuilder, current_db};
 use serde_json::{Value, json};
 
 /// Set in a process that a test of this file started: it names what that process has to do.
@@ -111,6 +111,20 @@ fn ac_harn_64_outcome_reads_what_the_harness_prints() {
 
 // --- The kit itself ----------------------------------------------------------------------------
 
+/// The registration of the kit's own tests: one site group with one site, which the kit gives
+/// its default origin. An app without a site group does not boot (`site.no_groups`,
+/// docs/spec/multisite.md 2.4).
+fn one_site_group(ox: &mut oxleaf::Oxleaf) {
+    ox.site_group("kit", |group| {
+        group.site("kit-en", |site| site.locale("en"));
+    });
+}
+
+/// An app of the kit's own tests: [`one_site_group`].
+fn kit_app() -> TestAppBuilder {
+    TestApp::builder().configure(one_site_group)
+}
+
 /// The name of the app's database: the file's path on SQLite, the database name on Postgres.
 async fn database_name(app: &TestApp) -> String {
     let rows = match app.db() {
@@ -143,7 +157,7 @@ async fn database_exists(witness: &TestApp, db: Db, name: &str) -> bool {
 
 #[laravel::test]
 async fn an_app_runs_on_the_database_of_the_process_with_the_defaults_of_the_kit() {
-    let app = TestApp::builder().build().await;
+    let app = kit_app().build().await;
 
     assert_eq!(app.db(), current_db());
     // The clock is a test clock at the fixtures' now.
@@ -189,12 +203,12 @@ async fn an_app_runs_on_the_database_of_the_process_with_the_defaults_of_the_kit
 
 #[laravel::test]
 async fn two_apps_in_one_process_are_isolated() {
-    let first = TestApp::builder()
+    let first = kit_app()
         .env("APP_URL", "http://first.localhost:8000")
         .route("GET", "/who", 200, "first")
         .build()
         .await;
-    let second = TestApp::builder()
+    let second = kit_app()
         .env("APP_URL", "http://second.localhost:8000")
         .env("OXLEAF_TEST_NOW", "2027-01-05T08:30:00.123456Z")
         .route("GET", "/who", 200, "second")
@@ -257,7 +271,7 @@ async fn two_apps_in_one_process_are_isolated() {
 
 #[laravel::test]
 async fn a_request_goes_through_the_http_layer_to_a_route() {
-    let app = TestApp::builder()
+    let app = kit_app()
         .route("GET", "/ping", 200, "pong")
         .route("POST", "/things", 201, r#"{"created":true}"#)
         .route("DELETE", "/things/7", 204, "")
@@ -291,45 +305,64 @@ async fn a_request_goes_through_the_http_layer_to_a_route() {
     // The method and the path both count; nothing else answers.
     assert_eq!(app.request("POST", "/ping").send().await.status, 405);
     assert_eq!(app.request("GET", "/missing").send().await.status, 404);
-    // The framework's health route does not exist unless the app registers it.
-    assert_eq!(app.request("GET", "/up").send().await.status, 404);
+    // The framework's health route, which every app of the kit registers as the fixture apps do.
+    let health = app.request("GET", "/up").send().await;
+    assert_eq!(health.status, 200, "{}", health.text());
+    assert_eq!(health.header("oxleaf-test-url"), None);
 }
 
 #[laravel::test]
-async fn a_request_carries_the_host_of_the_app_url_unless_the_test_names_another() {
-    let app = TestApp::builder()
+async fn a_request_carries_the_host_of_the_admin_origin_unless_the_test_names_another() {
+    let app = kit_app()
         .env("APP_URL", "http://shop.localhost:8000")
+        .env("OXLEAF_ADMIN_URL", "http://admin.localhost:8000")
         .route("GET", "/ping", 200, "pong")
         .build()
         .await;
 
     let default = app.request("GET", "/ping?page=2").send().await;
+    // The host of APP_URL is a known host too.
     let named = app
         .request("GET", "/ping?page=2")
-        .host("brand-b.localhost:8000")
+        .host("shop.localhost:8000")
         .send()
         .await;
+    // The site of the kit's registration has the kit's default origin.
+    let site = app.request("GET", "/ping").site("kit-en").send().await;
     // A path without its leading slash is the same path.
     let bare = app.request("GET", "ping").send().await;
 
     // The route's handler answers the URL of the request as the app saw it.
     assert_eq!(
         default.header("oxleaf-test-url"),
-        Some("http://shop.localhost:8000/ping?page=2")
+        Some("http://admin.localhost:8000/ping?page=2")
     );
     assert_eq!(
         named.header("oxleaf-test-url"),
-        Some("http://brand-b.localhost:8000/ping?page=2")
+        Some("http://shop.localhost:8000/ping?page=2")
+    );
+    assert_eq!(
+        site.header("oxleaf-test-url"),
+        Some("http://localhost:8000/ping")
     );
     assert_eq!(
         bare.header("oxleaf-test-url"),
-        Some("http://shop.localhost:8000/ping")
+        Some("http://admin.localhost:8000/ping")
     );
+
+    // A host the app does not know gets the unknown-host answer instead of the route.
+    let unknown = app
+        .request("GET", "/ping")
+        .host("brand-b.localhost:8000")
+        .send()
+        .await;
+    assert_eq!(unknown.status, 400, "{}", unknown.text());
+    assert_eq!(unknown.header("oxleaf-test-url"), None);
 }
 
 #[laravel::test]
 async fn a_console_command_runs_in_the_test_process() {
-    let app = TestApp::builder().build().await;
+    let app = kit_app().build().await;
 
     // A framework command that reads this app's database: nothing is left to migrate.
     let status = app.command(&["migrate:status"]).await;
@@ -352,7 +385,7 @@ async fn a_console_command_runs_in_the_test_process() {
 
 #[laravel::test]
 async fn the_database_is_read_as_json_rows() {
-    let app = TestApp::builder().build().await;
+    let app = kit_app().build().await;
     let database = app.database();
     let (id, time, document) = match app.db() {
         Db::Sqlite => ("TEXT", "TEXT", "TEXT"),
@@ -469,7 +502,7 @@ async fn the_database_is_read_as_json_rows() {
 #[laravel::test]
 #[should_panic(expected = "TestDatabase::query failed")]
 async fn a_statement_that_fails_panics() {
-    let app = TestApp::builder().build().await;
+    let app = kit_app().build().await;
 
     app.database()
         .query("SELECT * FROM kit_no_such_table", &[])
@@ -479,7 +512,7 @@ async fn a_statement_that_fails_panics() {
 #[laravel::test]
 #[should_panic(expected = "TestDatabase::count takes a table name")]
 async fn count_takes_only_a_table_name() {
-    let app = TestApp::builder().build().await;
+    let app = kit_app().build().await;
 
     app.database()
         .count("migrations; DROP TABLE migrations")
@@ -488,8 +521,8 @@ async fn count_takes_only_a_table_name() {
 
 #[laravel::test]
 async fn the_database_is_gone_after_the_last_handle_drops() {
-    let witness = TestApp::builder().build().await;
-    let app = TestApp::builder().build().await;
+    let witness = kit_app().build().await;
+    let app = kit_app().build().await;
     let db = app.db();
     let name = database_name(&app).await;
     assert!(database_exists(&witness, db, &name).await);
@@ -515,7 +548,7 @@ async fn the_database_is_gone_after_the_last_handle_drops() {
 
 #[laravel::test]
 async fn the_builder_can_name_the_database_whatever_the_process_says() {
-    let app = TestApp::builder().db(Db::Sqlite).build().await;
+    let app = kit_app().db(Db::Sqlite).build().await;
 
     assert_eq!(app.db(), Db::Sqlite);
     let rows = app
@@ -539,8 +572,9 @@ async fn the_registration_function_runs_once_per_app() {
     let calls = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&calls);
     let app = TestApp::builder()
-        .configure(move |_oxleaf| {
+        .configure(move |oxleaf| {
             counted.fetch_add(1, Ordering::SeqCst);
+            one_site_group(oxleaf);
         })
         .route("GET", "/ping", 200, "pong")
         .build()
@@ -554,7 +588,7 @@ async fn the_registration_function_runs_once_per_app() {
 
 #[laravel::test]
 async fn an_app_that_does_not_boot_is_a_boot_failure() {
-    let failure = TestApp::builder()
+    let failure = kit_app()
         .env("OXLEAF_TEST_NOW", "yesterday")
         .try_build()
         .await
@@ -570,7 +604,7 @@ async fn an_app_that_does_not_boot_is_a_boot_failure() {
     );
 
     // A value the framework refuses when the app is created is a boot failure as well.
-    let failure = TestApp::builder()
+    let failure = kit_app()
         .env("APP_DEBUG", "maybe")
         .try_build()
         .await
@@ -582,15 +616,12 @@ async fn an_app_that_does_not_boot_is_a_boot_failure() {
 #[laravel::test]
 #[should_panic(expected = "oxleaf: OXLEAF_TEST_NOW is not an RFC 3339 UTC time")]
 async fn build_panics_with_the_boot_error() {
-    let _app = TestApp::builder()
-        .env("OXLEAF_TEST_NOW", "yesterday")
-        .build()
-        .await;
+    let _app = kit_app().env("OXLEAF_TEST_NOW", "yesterday").build().await;
 }
 
 #[laravel::test]
 async fn an_app_outside_test_mode_has_no_test_clock() {
-    let app = TestApp::builder()
+    let app = kit_app()
         .env("OXLEAF_TEST_MODE", "0")
         .route("GET", "/now", 200, "")
         .build()

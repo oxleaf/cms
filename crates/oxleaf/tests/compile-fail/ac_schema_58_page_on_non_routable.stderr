@@ -1,0 +1,5 @@
+error: `page` is only allowed on a routable content type
+ --> tests/compile-fail/ac_schema_58_page_on_non_routable.rs:8:30
+  |
+8 | #[content_type(non_routable, page = "Settings")]
+  |                              ^^^^

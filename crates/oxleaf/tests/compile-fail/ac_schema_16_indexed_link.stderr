@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: a field of this type cannot be `#[indexed]`: link, blocks, struct and list fields cannot
+  --> tests/compile-fail/ac_schema_16_indexed_link.rs:10:7
+   |
+10 |     #[indexed]
+   |       ^^^^^^^ evaluation of `_` failed here

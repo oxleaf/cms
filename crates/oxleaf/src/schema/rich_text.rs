@@ -1,0 +1,290 @@
+//! The rich text profile of a field and the catalogue the description carries once
+//! (docs/spec/content-model.md 7.2, 7.3).
+
+use serde_json::Value;
+
+use super::LinkType;
+
+/// The optional nodes in catalogue order: the order of `nodes` in a profile.
+pub(crate) const NODE_ORDER: [&str; 9] = [
+    "heading",
+    "bulletList",
+    "orderedList",
+    "listItem",
+    "blockquote",
+    "codeBlock",
+    "horizontalRule",
+    "image",
+    "hardBreak",
+];
+
+/// The mark order (TC-MODEL-10): the order of `marks` in a profile and of every mark set.
+pub(crate) const MARK_ORDER: [&str; 6] = ["link", "bold", "italic", "underline", "strike", "code"];
+
+/// The URL schemes a `url` link may have.
+pub(crate) const URL_SCHEMES: [&str; 2] = ["http", "https"];
+
+/// The features `allow(...)` and `deny(...)` name, each with whether the default profile has it
+/// (TC-MODEL-06).
+pub(crate) const FEATURES: [(&str, bool); 14] = [
+    ("bold", true),
+    ("italic", true),
+    ("link", true),
+    ("heading", true),
+    ("bullet_list", true),
+    ("ordered_list", true),
+    ("blockquote", true),
+    ("hard_break", true),
+    ("underline", false),
+    ("strike", false),
+    ("code", false),
+    ("code_block", false),
+    ("horizontal_rule", false),
+    ("image", false),
+];
+
+/// The heading levels of the default profile.
+const DEFAULT_HEADING_LEVELS: [u8; 2] = [2, 3];
+
+/// Which nodes, marks, heading levels and link types a rich text field allows. `doc`,
+/// `paragraph` and `text` are always on and never listed.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct RichTextProfile {
+    /// The optional nodes that are on, in catalogue order.
+    pub nodes: Vec<String>,
+    /// The marks that are on, in mark order.
+    pub marks: Vec<String>,
+    /// Ascending; empty when `heading` is off.
+    pub heading_levels: Vec<u8>,
+    /// Empty when `link` is off.
+    pub link_types: Vec<LinkType>,
+}
+
+impl RichTextProfile {
+    /// The profile from a field's attributes: the default profile with the features of `allow`
+    /// added and those of `deny` removed, the heading levels of `headings` (default 2 and 3), and
+    /// the link types of `link_types` (default all four). Unknown feature names are ignored here;
+    /// the derive rejects them at compile time.
+    #[must_use]
+    pub fn from_features(
+        allow: &[&str],
+        deny: &[&str],
+        headings: Option<&[u8]>,
+        link_types: Option<&[LinkType]>,
+    ) -> RichTextProfile {
+        let on = |feature: &str| {
+            let default = FEATURES
+                .iter()
+                .any(|(name, default)| *name == feature && *default);
+            (default || allow.contains(&feature)) && !deny.contains(&feature)
+        };
+
+        let node_on = |node: &str| match node {
+            "heading" => on("heading"),
+            "bulletList" => on("bullet_list"),
+            "orderedList" => on("ordered_list"),
+            "listItem" => on("bullet_list") || on("ordered_list"),
+            "blockquote" => on("blockquote"),
+            "codeBlock" => on("code_block"),
+            "horizontalRule" => on("horizontal_rule"),
+            "image" => on("image"),
+            "hardBreak" => on("hard_break"),
+            _ => false,
+        };
+        let nodes = NODE_ORDER
+            .iter()
+            .filter(|node| node_on(node))
+            .map(|node| (*node).to_owned())
+            .collect();
+        let marks = MARK_ORDER
+            .iter()
+            .filter(|mark| on(mark))
+            .map(|mark| (*mark).to_owned())
+            .collect();
+
+        let heading_levels = if on("heading") {
+            let mut levels =
+                headings.map_or_else(|| DEFAULT_HEADING_LEVELS.to_vec(), <[u8]>::to_vec);
+            levels.sort_unstable();
+            levels.dedup();
+            levels
+        } else {
+            Vec::new()
+        };
+        let link_types = if on("link") {
+            link_types.map_or_else(|| LinkType::ALL.to_vec(), <[LinkType]>::to_vec)
+        } else {
+            Vec::new()
+        };
+
+        RichTextProfile {
+            nodes,
+            marks,
+            heading_levels,
+            link_types,
+        }
+    }
+
+    /// The `options` object of a rich text field (4.4).
+    pub(crate) fn to_value(&self) -> Value {
+        super::description::object([
+            ("nodes", strings(&self.nodes)),
+            ("marks", strings(&self.marks)),
+            (
+                "heading_levels",
+                Value::Array(
+                    self.heading_levels
+                        .iter()
+                        .map(|level| Value::from(*level))
+                        .collect(),
+                ),
+            ),
+            (
+                "link_types",
+                Value::Array(
+                    self.link_types
+                        .iter()
+                        .map(|link_type| Value::from(link_type.wire()))
+                        .collect(),
+                ),
+            ),
+        ])
+    }
+}
+
+impl Default for RichTextProfile {
+    /// The default profile: what the editor toolbar offers.
+    fn default() -> RichTextProfile {
+        RichTextProfile::from_features(&[], &[], None, None)
+    }
+}
+
+/// What the description carries once for every rich text field: the mark order and the URL
+/// schemes a `url` link may have.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct RichTextCatalog {
+    pub mark_order: Vec<String>,
+    /// `["http", "https"]`.
+    pub url_schemes: Vec<String>,
+}
+
+impl Default for RichTextCatalog {
+    fn default() -> RichTextCatalog {
+        RichTextCatalog {
+            mark_order: MARK_ORDER.iter().map(|mark| (*mark).to_owned()).collect(),
+            url_schemes: URL_SCHEMES
+                .iter()
+                .map(|scheme| (*scheme).to_owned())
+                .collect(),
+        }
+    }
+}
+
+impl RichTextCatalog {
+    pub(crate) fn to_value(&self) -> Value {
+        super::description::object([
+            ("mark_order", strings(&self.mark_order)),
+            ("url_schemes", strings(&self.url_schemes)),
+        ])
+    }
+}
+
+fn strings(values: &[String]) -> Value {
+    Value::Array(
+        values
+            .iter()
+            .map(|value| Value::from(value.as_str()))
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn value(profile: &RichTextProfile) -> String {
+        serde_json::to_string(&profile.to_value()).expect("JSON")
+    }
+
+    #[test]
+    fn the_default_profile_is_the_toolbar() {
+        assert_eq!(
+            value(&RichTextProfile::default()),
+            r#"{"nodes":["heading","bulletList","orderedList","listItem","blockquote","hardBreak"],"marks":["link","bold","italic"],"heading_levels":[2,3],"link_types":["page","url","email","phone"]}"#
+        );
+    }
+
+    #[test]
+    fn allow_adds_and_deny_removes() {
+        let full = RichTextProfile::from_features(
+            &[
+                "underline",
+                "strike",
+                "code",
+                "code_block",
+                "horizontal_rule",
+                "image",
+            ],
+            &[],
+            Some(&[1, 2, 3, 4, 5, 6]),
+            None,
+        );
+        assert_eq!(
+            full.nodes,
+            [
+                "heading",
+                "bulletList",
+                "orderedList",
+                "listItem",
+                "blockquote",
+                "codeBlock",
+                "horizontalRule",
+                "image",
+                "hardBreak"
+            ]
+        );
+        assert_eq!(
+            full.marks,
+            ["link", "bold", "italic", "underline", "strike", "code"]
+        );
+        assert_eq!(full.heading_levels, [1, 2, 3, 4, 5, 6]);
+
+        let bare = RichTextProfile::from_features(
+            &[],
+            &[
+                "bold",
+                "italic",
+                "link",
+                "heading",
+                "bullet_list",
+                "ordered_list",
+                "blockquote",
+                "hard_break",
+            ],
+            None,
+            None,
+        );
+        assert_eq!(
+            value(&bare),
+            r#"{"nodes":[],"marks":[],"heading_levels":[],"link_types":[]}"#
+        );
+
+        let one_list = RichTextProfile::from_features(&[], &["bullet_list"], None, None);
+        assert!(one_list.nodes.contains(&"listItem".to_owned()));
+        assert!(!one_list.nodes.contains(&"bulletList".to_owned()));
+    }
+
+    #[test]
+    fn link_types_narrow_the_link_mark() {
+        let mail_only = RichTextProfile::from_features(&[], &[], None, Some(&[LinkType::Email]));
+        assert_eq!(mail_only.link_types, [LinkType::Email]);
+    }
+
+    #[test]
+    fn the_catalog_has_the_mark_order_and_the_url_schemes() {
+        assert_eq!(
+            serde_json::to_string(&RichTextCatalog::default().to_value()).expect("JSON"),
+            r#"{"mark_order":["link","bold","italic","underline","strike","code"],"url_schemes":["http","https"]}"#
+        );
+    }
+}

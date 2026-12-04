@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: a relation declared with `Rel` without a type parameter needs `to(...)`: name its target content types, as in `#[field(to(Page, Article))]`
+  --> tests/compile-fail/ac_schema_28_rel_without_to.rs:10:14
+   |
+10 |     pub any: Option<Rel>,
+   |              ^^^^^^^^^^^ evaluation of `_` failed here

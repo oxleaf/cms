@@ -1,0 +1,5 @@
+error: a content type has exactly one title field, and `#[field(title)]` is already on `name`
+  --> tests/compile-fail/ac_schema_20_two_title_fields.rs:11:13
+   |
+11 |     #[field(title)]
+   |             ^^^^^
