@@ -164,20 +164,21 @@ pub fn implicit_title(tab: Option<&str>) -> FieldDef {
     }
 }
 
-/// The typed value of a field: the stored value when it is readable, else the default, else the
-/// type's empty value. Never fails. `read` and `zero` are `<T as SealedFieldValue>::__read` and
-/// `__zero`.
+/// The typed value of a field declared with `attrs`: the stored value when it is readable, else
+/// the default, else the type's empty value. Never fails. `read` and `zero` are
+/// `<T as SealedFieldValue>::__read_field` and `__zero`.
 pub fn read<T>(
     fields: &Fields,
     handle: &str,
     default: Option<Value>,
-    read: fn(&Value) -> Option<T>,
+    attrs: &FieldAttrs<'_>,
+    read: fn(&Value, &FieldAttrs<'_>) -> Option<T>,
     zero: fn() -> T,
 ) -> T {
     fields
         .get(handle)
-        .and_then(read)
-        .or_else(|| default.as_ref().and_then(read))
+        .and_then(|value| read(value, attrs))
+        .or_else(|| default.as_ref().and_then(|value| read(value, attrs)))
         .unwrap_or_else(zero)
 }
 
@@ -328,7 +329,8 @@ pub fn group_field<G: FieldGroup>(builder: &mut SchemaBuilder) -> FieldDescripti
     }
 }
 
-/// The value of an embedded struct of a stored object.
+/// The value of an embedded struct of a stored object: readable when it is an object (the read
+/// form of docs/spec/content-model.md 6.12), whose fields are read one by one.
 pub fn read_group<G: FieldGroup>(value: &Value) -> Option<G> {
     value.as_object().map(G::from_fields)
 }
@@ -354,9 +356,10 @@ pub fn option_value<E: Options>(option: &E) -> Value {
     Value::from(option.value())
 }
 
-/// The option of a stored value.
+/// The option of a stored value: a string equal to one of the option values (the read form of
+/// a select, docs/spec/content-model.md 6.7).
 pub fn read_option<E: Options>(value: &Value) -> Option<E> {
-    value.as_str().and_then(E::from_value)
+    crate::schema::document::read::option(value, E::from_value)
 }
 
 #[cfg(test)]

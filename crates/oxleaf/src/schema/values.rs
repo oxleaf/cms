@@ -1,23 +1,25 @@
 //! The value types a site uses in its structs (docs/spec/content-model.md 2.4) and the field type
 //! of every Rust type of that table: its declaration side (field kind, options, empty value,
-//! default) and a plain read and write of the stored shapes of section 6.
+//! default) and the typed read and the write of the stored shapes of section 6.
 //!
-//! The plain read takes a stored value that has the stored shape of its type and leaves the rest
-//! to the field's default. Tolerant reads in full, `blank`, `apply`, validation and rich text
-//! canonicalization belong to the document functions of section 5.
+//! The typed read (`__read`) is the typed value of the read form (5.5): it decides what is
+//! readable with the functions of `crate::schema::document::read`, the same ones
+//! `SchemaDescription::read` uses, and an unreadable value leaves the field to its default. So
+//! `T::from_fields(stored)` is the typed value of `read(stored)` and never fails.
 
 use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Deref;
 
-use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
-use serde_json::{Map, Value};
+use chrono::{DateTime, NaiveDate, Utc};
+use serde_json::Value;
 use uuid::Uuid;
 
 use super::builder::SchemaBuilder;
-use super::description::{FieldKind, FieldType, LinkType, MAX_SAFE_INTEGER, Precision};
+use super::description::{FieldKind, FieldType, LinkType, Precision};
+use super::document::read;
 use super::field_value::{FieldAttrs, FieldDescription, FieldValue, NoDefault, SealedFieldValue};
-use super::rich_text::RichTextProfile;
+use super::rich_text::{self, RichTextProfile};
 use super::{BlockSet, ContentType, FieldGroup, Fields, Options};
 use crate::id::{AssetId, LeafId, parse_uuid};
 
@@ -246,7 +248,7 @@ impl TryFrom<String> for Email {
     /// Removes leading and trailing tabs, line breaks and spaces, then checks the length (at most
     /// 254 characters) and the pattern of the HTML standard for `input type="email"`.
     fn try_from(text: String) -> Result<Email, InvalidEmail> {
-        let trimmed = trim_blank(&text);
+        let trimmed = read::trim_blank(&text);
         if trimmed.chars().count() <= 254 && is_email(trimmed) {
             Ok(Email(trimmed.to_owned()))
         } else {
@@ -261,11 +263,6 @@ impl TryFrom<&str> for Email {
     fn try_from(text: &str) -> Result<Email, InvalidEmail> {
         Email::try_from(text.to_owned())
     }
-}
-
-/// The text without leading and trailing U+0009, U+000A, U+000D and U+0020.
-fn trim_blank(text: &str) -> &str {
-    text.trim_matches(['\t', '\n', '\r', ' '])
 }
 
 /// The email grammar of 6.6: `local "@" label *( "." label )`.
@@ -286,7 +283,8 @@ fn is_email(text: &str) -> bool {
     local_ok && domain.split('.').all(label_ok)
 }
 
-/// A rich text value: one document in the Tiptap/ProseMirror format (section 7).
+/// A rich text value: one document in the Tiptap/ProseMirror format (section 7). A typed read
+/// holds the stored value sanitized for the field's profile (7.6).
 #[derive(Clone, PartialEq, Debug)]
 pub struct RichText(Value);
 
@@ -303,19 +301,17 @@ impl RichText {
     }
 
     /// The texts of its text nodes in document order, with `\n` for every hard break and between
-    /// the texts of two text blocks (7.7).
+    /// the texts of two text blocks (7.7): [`rich_text_plain`](super::rich_text_plain).
     #[must_use]
     pub fn plain_text(&self) -> String {
-        let mut blocks = Vec::new();
-        collect_text_blocks(&self.0, &mut blocks);
-        blocks.join("\n")
+        rich_text::rich_text_plain(&self.0)
     }
 
     /// True when it has no text node with a character other than a tab, a line break or a space,
     /// and no image (7.7).
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        !has_content(&self.0)
+        !rich_text::has_content(&self.0)
     }
 }
 
@@ -323,55 +319,9 @@ fn empty_document() -> Value {
     serde_json::json!({ "type": "doc", "content": [ { "type": "paragraph" } ] })
 }
 
-fn node_type(node: &Value) -> Option<&str> {
-    node.get("type").and_then(Value::as_str)
-}
-
-fn children(node: &Value) -> &[Value] {
-    node.get("content")
-        .and_then(Value::as_array)
-        .map_or(&[], Vec::as_slice)
-}
-
-/// The text of every text block (`paragraph`, `heading`, `codeBlock`) that has a text node.
-fn collect_text_blocks(node: &Value, blocks: &mut Vec<String>) {
-    match node_type(node) {
-        Some("paragraph" | "heading" | "codeBlock") => {
-            let mut text = String::new();
-            let mut has_text = false;
-            for child in children(node) {
-                match node_type(child) {
-                    Some("text") => {
-                        if let Some(part) = child.get("text").and_then(Value::as_str) {
-                            text.push_str(part);
-                            has_text = true;
-                        }
-                    }
-                    Some("hardBreak") => text.push('\n'),
-                    _ => {}
-                }
-            }
-            if has_text {
-                blocks.push(text);
-            }
-        }
-        _ => {
-            for child in children(node) {
-                collect_text_blocks(child, blocks);
-            }
-        }
-    }
-}
-
-fn has_content(node: &Value) -> bool {
-    match node_type(node) {
-        Some("image") => true,
-        Some("text") => node
-            .get("text")
-            .and_then(Value::as_str)
-            .is_some_and(|text| !trim_blank(text).is_empty()),
-        _ => children(node).iter().any(has_content),
-    }
+/// The rich text profile of a field declared with `attrs` (7.2).
+fn profile(attrs: &FieldAttrs<'_>) -> RichTextProfile {
+    RichTextProfile::from_features(attrs.allow, attrs.deny, attrs.headings, attrs.link_types)
 }
 
 /// The value of a link field (6.10).
@@ -397,48 +347,8 @@ pub enum Link {
 }
 
 impl Link {
-    /// The link of a stored object: a known `type` and a non-empty string target.
-    fn read(value: &Value) -> Option<Link> {
-        let object = value.as_object()?;
-        let text = object
-            .get("text")
-            .and_then(Value::as_str)
-            .filter(|text| !text.is_empty())
-            .map(str::to_owned);
-        let target = |member: &str| {
-            object
-                .get(member)
-                .and_then(Value::as_str)
-                .filter(|target| !target.is_empty())
-                .map(str::to_owned)
-        };
-        Some(match object.get("type").and_then(Value::as_str)? {
-            "page" => Link::Page {
-                leaf: LeafId::parse(&target("leaf")?)?,
-                text,
-            },
-            "url" => Link::Url {
-                url: target("url")?,
-                new_tab: object
-                    .get("new_tab")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
-                text,
-            },
-            "email" => Link::Email {
-                email: target("email")?,
-                text,
-            },
-            "phone" => Link::Phone {
-                phone: target("phone")?,
-                text,
-            },
-            _ => return None,
-        })
-    }
-
     /// The stored object: only the members of its type, `text` always present.
-    fn write(&self) -> Value {
+    pub(crate) fn write(&self) -> Value {
         let text = |text: &Option<String>| {
             text.as_deref()
                 .filter(|text| !text.is_empty())
@@ -503,7 +413,7 @@ impl SealedFieldValue for String {
     }
 
     fn __read(value: &Value) -> Option<Self> {
-        value.as_str().map(str::to_owned)
+        read::text(value).map(str::to_owned)
     }
 
     fn __zero() -> Self {
@@ -523,23 +433,28 @@ impl SealedFieldValue for RichText {
     type DefaultArg = NoDefault;
 
     fn __describe(_: &mut SchemaBuilder, attrs: &FieldAttrs<'_>) -> FieldDescription {
-        described(
-            FieldKind::RichText(RichTextProfile::from_features(
-                attrs.allow,
-                attrs.deny,
-                attrs.headings,
-                attrs.link_types,
-            )),
-            empty_document(),
-        )
+        described(FieldKind::RichText(profile(attrs)), empty_document())
     }
 
     fn __default(_: &NoDefault) -> Value {
         Value::Null
     }
 
+    /// Sanitized for the default profile: a rich text field always has a profile, which
+    /// [`__read_field`](SealedFieldValue::__read_field) reads from its attributes.
     fn __read(value: &Value) -> Option<Self> {
-        (node_type(value) == Some("doc")).then(|| RichText(value.clone()))
+        Self::__read_field(value, &FieldAttrs::DEFAULT)
+    }
+
+    /// The read form of 5.5 rule 6: the stored value sanitized for the field's profile (7.6),
+    /// with the mark order of the catalogue every description built from Rust types carries.
+    /// Every value is readable (7.6 rule 1).
+    fn __read_field(value: &Value, attrs: &FieldAttrs<'_>) -> Option<Self> {
+        Some(RichText(read::rich_text(
+            value,
+            &profile(attrs),
+            &rich_text::MARK_ORDER,
+        )))
     }
 
     fn __zero() -> Self {
@@ -549,16 +464,6 @@ impl SealedFieldValue for RichText {
     fn __write(&self) -> Value {
         self.0.clone()
     }
-}
-
-/// An integer of a stored value: a number with a zero fractional part inside the integer range.
-fn read_integer(value: &Value) -> Option<i64> {
-    if let Some(integer) = value.as_i64() {
-        return (integer.unsigned_abs() <= 9_007_199_254_740_991).then_some(integer);
-    }
-    let number = value.as_f64()?;
-    // A whole number within the integer range converts without loss.
-    (number.fract() == 0.0 && number.abs() <= MAX_SAFE_INTEGER).then_some(number as i64)
 }
 
 fn number_kind(integer: bool, nullable: bool, attrs: &FieldAttrs<'_>) -> FieldKind {
@@ -586,7 +491,7 @@ impl SealedFieldValue for i64 {
     }
 
     fn __read(value: &Value) -> Option<Self> {
-        read_integer(value)
+        read::integer(value)
     }
 
     fn __zero() -> Self {
@@ -615,10 +520,7 @@ impl SealedFieldValue for Option<i64> {
     }
 
     fn __read(value: &Value) -> Option<Self> {
-        if value.is_null() {
-            return Some(None);
-        }
-        read_integer(value).map(Some)
+        read::nullable(value, read::integer)
     }
 
     fn __zero() -> Self {
@@ -647,7 +549,7 @@ impl SealedFieldValue for f64 {
     }
 
     fn __read(value: &Value) -> Option<Self> {
-        value.as_f64()
+        read::decimal(value)
     }
 
     fn __zero() -> Self {
@@ -677,10 +579,7 @@ impl SealedFieldValue for Option<f64> {
     }
 
     fn __read(value: &Value) -> Option<Self> {
-        if value.is_null() {
-            return Some(None);
-        }
-        value.as_f64().map(Some)
+        read::nullable(value, read::decimal)
     }
 
     fn __zero() -> Self {
@@ -708,7 +607,7 @@ impl SealedFieldValue for bool {
     }
 
     fn __read(value: &Value) -> Option<Self> {
-        value.as_bool()
+        read::boolean(value)
     }
 
     fn __zero() -> Self {
@@ -741,13 +640,7 @@ impl SealedFieldValue for Option<DateTime<Utc>> {
     }
 
     fn __read(value: &Value) -> Option<Self> {
-        match value {
-            Value::Null => Some(None),
-            Value::String(text) => DateTime::parse_from_rfc3339(text)
-                .ok()
-                .map(|time| Some(time.with_timezone(&Utc))),
-            _ => None,
-        }
+        read::nullable(value, read::date_time)
     }
 
     fn __zero() -> Self {
@@ -757,7 +650,7 @@ impl SealedFieldValue for Option<DateTime<Utc>> {
     /// `YYYY-MM-DDTHH:MM:SSZ`: UTC with whole seconds.
     fn __write(&self) -> Value {
         self.map_or(Value::Null, |time| {
-            Value::from(time.to_rfc3339_opts(SecondsFormat::Secs, true))
+            Value::from(read::format_date_time(&time))
         })
     }
 }
@@ -783,13 +676,7 @@ impl SealedFieldValue for Option<NaiveDate> {
     }
 
     fn __read(value: &Value) -> Option<Self> {
-        match value {
-            Value::Null => Some(None),
-            Value::String(text) if text.len() == 10 => {
-                NaiveDate::parse_from_str(text, "%Y-%m-%d").ok().map(Some)
-            }
-            _ => None,
-        }
+        read::nullable(value, read::date)
     }
 
     fn __zero() -> Self {
@@ -798,9 +685,7 @@ impl SealedFieldValue for Option<NaiveDate> {
 
     /// `YYYY-MM-DD`.
     fn __write(&self) -> Value {
-        self.map_or(Value::Null, |date| {
-            Value::from(date.format("%Y-%m-%d").to_string())
-        })
+        self.map_or(Value::Null, |date| Value::from(read::format_date(&date)))
     }
 }
 
@@ -820,11 +705,9 @@ impl SealedFieldValue for Option<Email> {
     }
 
     fn __read(value: &Value) -> Option<Self> {
-        match value {
-            Value::Null => Some(None),
-            Value::String(text) => Some(Some(Email(text.clone()))),
-            _ => None,
-        }
+        read::nullable(value, |value| {
+            read::text(value).map(|text| Email(text.to_owned()))
+        })
     }
 
     fn __zero() -> Self {
@@ -844,7 +727,7 @@ fn option_value<E: Options>(option: &E) -> Value {
 
 /// The option of a stored value: a string equal to one of the option values.
 fn read_option<E: Options>(value: &Value) -> Option<E> {
-    value.as_str().and_then(E::from_value)
+    read::option(value, E::from_value)
 }
 
 #[diagnostic::do_not_recommend]
@@ -870,10 +753,7 @@ impl<E: Options> SealedFieldValue for Option<E> {
     }
 
     fn __read(value: &Value) -> Option<Self> {
-        if value.is_null() {
-            return Some(None);
-        }
-        read_option(value).map(Some)
+        read::nullable(value, read_option)
     }
 
     fn __zero() -> Self {
@@ -920,10 +800,16 @@ impl<E: Options> SealedFieldValue for Vec<E> {
         option_values(value)
     }
 
+    /// Without duplicates, in declaration order (the read form of 6.7).
     fn __read(value: &Value) -> Option<Self> {
-        value
-            .as_array()
-            .map(|elements| elements.iter().filter_map(read_option).collect())
+        let options = E::options();
+        read::chosen(value, &options).map(|chosen| {
+            chosen
+                .into_iter()
+                .filter_map(|index| options.get(index))
+                .filter_map(|option| E::from_value(&option.value))
+                .collect()
+        })
     }
 
     fn __zero() -> Self {
@@ -965,11 +851,9 @@ impl<T: RelTarget> SealedFieldValue for Option<Rel<T>> {
     }
 
     fn __read(value: &Value) -> Option<Self> {
-        match value {
-            Value::Null => Some(None),
-            Value::String(text) => LeafId::parse(text).map(|id| Some(Rel::new(id))),
-            _ => None,
-        }
+        read::nullable(value, |value| {
+            read::identifier(value).map(|id| Rel::new(LeafId::new(id)))
+        })
     }
 
     fn __zero() -> Self {
@@ -999,10 +883,9 @@ impl<T: RelTarget> SealedFieldValue for Vec<Rel<T>> {
     }
 
     fn __read(value: &Value) -> Option<Self> {
-        value.as_array().map(|elements| {
-            elements
-                .iter()
-                .filter_map(|element| element.as_str().and_then(LeafId::parse).map(Rel::new))
+        read::identifiers(value).map(|ids| {
+            ids.into_iter()
+                .map(|id| Rel::new(LeafId::new(id)))
                 .collect()
         })
     }
@@ -1045,11 +928,7 @@ impl SealedFieldValue for Option<AssetId> {
     }
 
     fn __read(value: &Value) -> Option<Self> {
-        match value {
-            Value::Null => Some(None),
-            Value::String(text) => AssetId::parse(text).map(Some),
-            _ => None,
-        }
+        read::nullable(value, |value| read::identifier(value).map(AssetId::new))
     }
 
     fn __zero() -> Self {
@@ -1078,12 +957,7 @@ impl SealedFieldValue for Vec<AssetId> {
     }
 
     fn __read(value: &Value) -> Option<Self> {
-        value.as_array().map(|elements| {
-            elements
-                .iter()
-                .filter_map(|element| element.as_str().and_then(AssetId::parse))
-                .collect()
-        })
+        read::identifiers(value).map(|ids| ids.into_iter().map(AssetId::new).collect())
     }
 
     fn __zero() -> Self {
@@ -1118,10 +992,7 @@ impl SealedFieldValue for Option<Link> {
     }
 
     fn __read(value: &Value) -> Option<Self> {
-        if value.is_null() {
-            return Some(None);
-        }
-        Link::read(value).map(Some)
+        read::link(value)
     }
 
     fn __zero() -> Self {
@@ -1131,14 +1002,6 @@ impl SealedFieldValue for Option<Link> {
     fn __write(&self) -> Value {
         self.as_ref().map_or(Value::Null, Link::write)
     }
-}
-
-/// The `_uid` of a stored block or list item.
-fn item_uid(object: &Map<String, Value>) -> Option<Uid> {
-    object
-        .get("_uid")
-        .and_then(Value::as_str)
-        .and_then(Uid::parse)
 }
 
 #[diagnostic::do_not_recommend]
@@ -1171,10 +1034,10 @@ impl<E: BlockSet> SealedFieldValue for Blocks<E> {
             elements
                 .iter()
                 .filter_map(|element| {
+                    // 5.5 rule 5: an object with a valid `_uid` and a `_type` of the set.
                     let object = element.as_object()?;
-                    let uid = item_uid(object)?;
-                    let type_handle = object.get("_type").and_then(Value::as_str)?;
-                    let value = E::from_block(type_handle, object)?;
+                    let uid = Uid(read::item_uid(object)?);
+                    let value = E::from_block(read::block_type(object)?, object)?;
                     Some(Item { uid, value })
                 })
                 .collect(),
@@ -1230,10 +1093,10 @@ impl<G: FieldGroup + FieldValue> SealedFieldValue for List<G> {
             elements
                 .iter()
                 .filter_map(|element| {
+                    // 5.5 rule 5: an object with a valid `_uid`.
                     let object = element.as_object()?;
-                    let uid = item_uid(object)?;
                     Some(Item {
-                        uid,
+                        uid: Uid(read::item_uid(object)?),
                         value: G::from_fields(object),
                     })
                 })
@@ -1323,7 +1186,7 @@ mod tests {
     fn a_link_reads_and_writes_its_stored_shape() {
         let stored =
             json!({ "type": "url", "url": "https://example.com", "new_tab": true, "text": null });
-        let link = Link::read(&stored).expect("a link");
+        let link = read::link(&stored).flatten().expect("a link");
 
         assert_eq!(
             link,
@@ -1335,12 +1198,13 @@ mod tests {
         );
         assert_eq!(link.write(), stored);
         assert_eq!(
-            Link::read(&json!({ "type": "page", "leaf": "9b2c7c1e-5a0d-4a53-8f0e-2f3f1c6f7a10", "text": "Go" }))
+            read::link(&json!({ "type": "page", "leaf": "9b2c7c1e-5a0d-4a53-8f0e-2f3f1c6f7a10", "text": "Go" }))
+                .flatten()
                 .map(|link| link.write()),
             Some(json!({ "type": "page", "leaf": "9b2c7c1e-5a0d-4a53-8f0e-2f3f1c6f7a10", "text": "Go" }))
         );
-        assert_eq!(Link::read(&json!({ "type": "fax", "fax": "1" })), None);
-        assert_eq!(Link::read(&json!({ "type": "url", "url": "" })), None);
+        assert_eq!(read::link(&json!({ "type": "fax", "fax": "1" })), None);
+        assert_eq!(read::link(&json!({ "type": "url", "url": "" })), None);
     }
 
     #[test]

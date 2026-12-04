@@ -11,12 +11,24 @@ pub mod kitchen_shelf;
 pub mod note_memo;
 pub mod page_landing;
 pub mod recursive;
+pub mod rich;
 pub mod shape;
 pub mod titled;
 pub mod twin;
 
+use std::sync::Arc;
+
 use oxleaf::Oxleaf;
+use oxleaf::schema::SchemaDescription;
 use oxleaf::site::SiteGroupBuilder;
+use oxleaf::testing::TestApp;
+
+/// "Given the schema X": boots a kit app with the registration and returns its description from
+/// the container. One app per test function; several calls in one test share its description.
+pub async fn describe(configure: fn(&mut Oxleaf)) -> Arc<SchemaDescription> {
+    let app = TestApp::builder().configure(configure).build().await;
+    app.resolve::<SchemaDescription>()
+}
 
 /// The default site group of a test schema: `main` with `main-en` and `main-nl` at `/nl`.
 pub fn main_group(ox: &mut Oxleaf) {

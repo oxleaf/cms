@@ -198,6 +198,74 @@ fn strings(values: &[String]) -> Value {
     )
 }
 
+// --- Empty value and plain text (7.7) ------------------------------------------------------------
+
+/// The plain text of a rich text value (7.7), for the search index: the texts of its `text` nodes
+/// in document order, with one `\n` for every `hardBreak` and one `\n` between the texts of two
+/// different text blocks (`paragraph`, `heading`, `codeBlock`). Text blocks without text add
+/// nothing. The same text as `RichText::plain_text`.
+#[must_use]
+pub fn rich_text_plain(value: &Value) -> String {
+    let mut blocks = Vec::new();
+    collect_text_blocks(value, &mut blocks);
+    blocks.join("\n")
+}
+
+/// True when the value has a `text` node with a character other than U+0009, U+000A, U+000D and
+/// U+0020, or an `image` node: the opposite of empty (7.7).
+pub(crate) fn has_content(node: &Value) -> bool {
+    match node_type(node) {
+        Some("image") => true,
+        Some("text") => node
+            .get("text")
+            .and_then(Value::as_str)
+            .is_some_and(|text| text.chars().any(|c| !matches!(c, '\t' | '\n' | '\r' | ' '))),
+        _ => children(node).iter().any(has_content),
+    }
+}
+
+fn node_type(node: &Value) -> Option<&str> {
+    node.get("type").and_then(Value::as_str)
+}
+
+fn children(node: &Value) -> &[Value] {
+    node.get("content")
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+/// The text of every text block (`paragraph`, `heading`, `codeBlock`) that has a text node.
+fn collect_text_blocks(node: &Value, blocks: &mut Vec<String>) {
+    match node_type(node) {
+        Some("paragraph" | "heading" | "codeBlock") => {
+            let mut text = String::new();
+            let mut has_text = false;
+            for child in children(node) {
+                match node_type(child) {
+                    Some("text") => {
+                        if let Some(part) = child.get("text").and_then(Value::as_str)
+                            && !part.is_empty()
+                        {
+                            text.push_str(part);
+                            has_text = true;
+                        }
+                    }
+                    Some("hardBreak") => text.push('\n'),
+                    _ => {}
+                }
+            }
+            if has_text {
+                blocks.push(text);
+            }
+        }
+        _ => {
+            for child in children(node) {
+                collect_text_blocks(child, blocks);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

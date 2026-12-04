@@ -1,0 +1,292 @@
+//! The references of a document and the schema path of a field path (docs/spec/content-model.md
+//! 5.6, 5.2). Both work on the read form, so they see exactly what `read` returns: blocks and
+//! items that rule 5 of 5.5 leaves out have no references and no schema path.
+
+use std::collections::HashSet;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use super::{read, rich_text};
+use crate::id::{AssetId, LeafId};
+use crate::schema::description::{FieldDef, FieldKind};
+use crate::schema::path::FieldPath;
+use crate::schema::values::Link;
+use crate::schema::{Fields, SchemaDescription, SchemaError};
+
+/// The target of a reference: a leaf or an asset.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum RefTarget {
+    Leaf(LeafId),
+    Asset(AssetId),
+}
+
+/// How a document refers to its target. Wire forms: `relation`, `asset`, `link`,
+/// `rich-text-link`, `rich-text-image`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RefVia {
+    /// A relation field.
+    Relation,
+    /// An asset field.
+    Asset,
+    /// A link field of type `page`.
+    Link,
+    /// A `page` link mark in rich text.
+    RichTextLink,
+    /// An `image` node in rich text.
+    RichTextImage,
+}
+
+impl RefVia {
+    /// The wire form.
+    #[must_use]
+    pub const fn wire(self) -> &'static str {
+        match self {
+            RefVia::Relation => "relation",
+            RefVia::Asset => "asset",
+            RefVia::Link => "link",
+            RefVia::RichTextLink => "rich-text-link",
+            RefVia::RichTextImage => "rich-text-image",
+        }
+    }
+}
+
+/// One reference found in a document.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Reference {
+    /// The field that holds the reference (5.2).
+    pub field: FieldPath,
+    /// The schema path of `field` (5.2): block identifiers replaced by their block type handles,
+    /// list item identifiers removed.
+    pub schema_path: String,
+    pub target: RefTarget,
+    pub via: RefVia,
+}
+
+impl SchemaDescription {
+    /// The references of a stored document, found on its read form, in document order: every
+    /// leaf of a relation field, every asset of an asset field, the leaf of a link of type
+    /// `page`, and in rich text the leaf of every `page` link mark and the asset of every `image`
+    /// node, at any depth of blocks, lists and embedded structs, one entry per distinct pair of
+    /// field path and target. Nothing is looked up: a reference to a target that no longer exists
+    /// is still returned.
+    ///
+    /// # Errors
+    ///
+    /// [`SchemaError::UnknownContentType`] for a content type the description does not know.
+    pub fn references(
+        &self,
+        content_type: &str,
+        document: &Fields,
+    ) -> Result<Vec<Reference>, SchemaError> {
+        let def = self.known(content_type)?;
+        let read = self.read_fields(&def.fields, document);
+        let mut found = Found::default();
+        self.references_in(
+            &def.fields,
+            &read,
+            &FieldPath::root(),
+            &FieldPath::root(),
+            &mut found,
+        );
+        Ok(found.references)
+    }
+
+    /// The schema path of a field path (5.2): the same path with every block `_uid` replaced by
+    /// that block's type handle and every list item `_uid` removed (`blocks.cta.link`,
+    /// `items.link`). The empty path is the document itself, whose schema path is empty too.
+    ///
+    /// Returns `None` when the path does not exist in the document's read form: a segment that is
+    /// not a field there, a `_uid` of no block or item of the read form (they are matched as
+    /// written, so in lowercase), or a segment below a value that holds no fields.
+    ///
+    /// # Errors
+    ///
+    /// [`SchemaError::UnknownContentType`] for a content type the description does not know.
+    pub fn schema_path(
+        &self,
+        content_type: &str,
+        document: &Fields,
+        path: &FieldPath,
+    ) -> Result<Option<String>, SchemaError> {
+        let def = self.known(content_type)?;
+        let read = self.read_fields(&def.fields, document);
+        Ok(self.locate(&def.fields, &read, path))
+    }
+
+    /// The references of an object that holds `fields` (in its read form), at `path`, whose
+    /// schema path is `schema`.
+    fn references_in(
+        &self,
+        fields: &[FieldDef],
+        object: &Map<String, Value>,
+        path: &FieldPath,
+        schema: &FieldPath,
+        found: &mut Found,
+    ) {
+        for field in fields {
+            let Some(value) = object.get(&field.handle) else {
+                continue;
+            };
+            let path = path.child(&field.handle);
+            let schema = schema.child(&field.handle);
+            match &field.kind {
+                FieldKind::Relation { .. } => {
+                    for id in identifiers(value) {
+                        found.add(
+                            &path,
+                            &schema,
+                            RefTarget::Leaf(LeafId::new(id)),
+                            RefVia::Relation,
+                        );
+                    }
+                }
+                FieldKind::Asset { .. } => {
+                    for id in identifiers(value) {
+                        found.add(
+                            &path,
+                            &schema,
+                            RefTarget::Asset(AssetId::new(id)),
+                            RefVia::Asset,
+                        );
+                    }
+                }
+                FieldKind::Link { .. } => {
+                    if let Some(Some(Link::Page { leaf, .. })) = read::link(value) {
+                        found.add(&path, &schema, RefTarget::Leaf(leaf), RefVia::Link);
+                    }
+                }
+                FieldKind::Struct { group } => {
+                    if let Some(object) = value.as_object() {
+                        self.references_in(self.group_fields(group), object, &path, &schema, found);
+                    }
+                }
+                FieldKind::Blocks { .. } | FieldKind::List { .. } => {
+                    for item in value.as_array().into_iter().flatten() {
+                        let Some(at) = self.item_of(&field.kind, item, &schema) else {
+                            continue;
+                        };
+                        let path = path.child(at.uid);
+                        self.references_in(at.fields, at.object, &path, &at.schema, found);
+                    }
+                }
+                // Every `page` link mark and every `image` node, at the rich text field's path.
+                FieldKind::RichText(_) => {
+                    rich_text::references(value, &mut |target, via| {
+                        found.add(&path, &schema, target, via);
+                    });
+                }
+                FieldKind::Text { .. }
+                | FieldKind::Number { .. }
+                | FieldKind::Boolean
+                | FieldKind::DateTime { .. }
+                | FieldKind::Email
+                | FieldKind::Select { .. }
+                | FieldKind::MultiSelect { .. } => {}
+            }
+        }
+    }
+
+    /// A block or list item of the read form of a collection field whose schema path is
+    /// `schema`; `None` for an element that is not one.
+    fn item_of<'d>(
+        &'d self,
+        kind: &FieldKind,
+        item: &'d Value,
+        schema: &FieldPath,
+    ) -> Option<ItemAt<'d>> {
+        let object = item.as_object()?;
+        let uid = object.get("_uid")?.as_str()?;
+        let (schema, fields) = match kind {
+            FieldKind::List { group, .. } => (schema.clone(), self.group_fields(group)),
+            _ => {
+                let block_type = read::block_type(object)?;
+                (schema.child(block_type), self.block_fields(block_type))
+            }
+        };
+        Some(ItemAt {
+            uid,
+            schema,
+            fields,
+            object,
+        })
+    }
+
+    /// The schema path of `path` in an object that holds `fields` (a document in its read form).
+    fn locate(
+        &self,
+        fields: &[FieldDef],
+        object: &Map<String, Value>,
+        path: &FieldPath,
+    ) -> Option<String> {
+        let mut segments = path.segments();
+        let mut schema = FieldPath::root();
+        let (mut fields, mut object) = (fields, object);
+        while let Some(handle) = segments.next() {
+            let field = fields.iter().find(|field| field.handle == handle)?;
+            let value = object.get(handle)?;
+            schema = schema.child(handle);
+            match &field.kind {
+                FieldKind::Struct { group } => {
+                    fields = self.group_fields(group);
+                    object = value.as_object()?;
+                }
+                FieldKind::Blocks { .. } | FieldKind::List { .. } => {
+                    let Some(uid) = segments.next() else {
+                        break;
+                    };
+                    let item = value
+                        .as_array()?
+                        .iter()
+                        .find(|item| item.get("_uid").and_then(Value::as_str) == Some(uid))?;
+                    let at = self.item_of(&field.kind, item, &schema)?;
+                    schema = at.schema;
+                    fields = at.fields;
+                    object = at.object;
+                }
+                // A value without fields: the path ends here or does not exist.
+                _ => return segments.next().is_none().then(|| schema.to_string()),
+            }
+        }
+        Some(schema.to_string())
+    }
+}
+
+/// A block or list item of a read form: its `_uid`, its schema path, the fields of its type and
+/// its object.
+struct ItemAt<'d> {
+    uid: &'d str,
+    schema: FieldPath,
+    fields: &'d [FieldDef],
+    object: &'d Map<String, Value>,
+}
+
+/// The references found so far, each distinct pair of field path and target once.
+#[derive(Default)]
+struct Found {
+    references: Vec<Reference>,
+    seen: HashSet<(FieldPath, RefTarget)>,
+}
+
+impl Found {
+    fn add(&mut self, path: &FieldPath, schema: &FieldPath, target: RefTarget, via: RefVia) {
+        if self.seen.insert((path.clone(), target)) {
+            self.references.push(Reference {
+                field: path.clone(),
+                schema_path: schema.to_string(),
+                target,
+                via,
+            });
+        }
+    }
+}
+
+/// The identifiers of a relation or asset value in its read form: a string, `null` or an array
+/// of strings.
+fn identifiers(value: &Value) -> Vec<uuid::Uuid> {
+    match value {
+        Value::Array(elements) => elements.iter().filter_map(read::identifier).collect(),
+        value => read::identifier(value).into_iter().collect(),
+    }
+}

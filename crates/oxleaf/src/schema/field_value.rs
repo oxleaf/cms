@@ -90,6 +90,15 @@ pub trait SealedFieldValue: Sized + Send + Sync + 'static {
     /// The typed value of a stored value; `None` when the value does not have the stored shape.
     fn __read(value: &Value) -> Option<Self>;
 
+    /// The typed value of a stored value of a field declared with `attrs` (what `from_fields`
+    /// calls); `None` when the value does not have the stored shape. The same as
+    /// [`__read`](Self::__read), except for a type whose read form depends on the field's
+    /// options: rich text is sanitized for the field's profile (docs/spec/content-model.md 5.5
+    /// rule 6, 7.6).
+    fn __read_field(value: &Value, _: &FieldAttrs<'_>) -> Option<Self> {
+        Self::__read(value)
+    }
+
     /// The typed empty value, for a field whose stored value and default are both unreadable.
     fn __zero() -> Self;
 

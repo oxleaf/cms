@@ -20,11 +20,15 @@
 
 mod builder;
 mod description;
+pub(crate) mod document;
 mod error;
 pub(crate) mod field_value;
 mod json;
 mod label;
+mod messages;
 mod panel;
+mod path;
+mod problem;
 mod rich_text;
 mod values;
 
@@ -34,12 +38,18 @@ pub use self::description::{
     OptionDef, PanelDef, PanelKind, PanelSection, ParentKind, PickerGroup, Precision,
     PreviewTarget, SchemaDescription, TabDef, Width,
 };
+pub use self::document::{
+    Applied, ApplyError, AssetFacts, FieldKey, LeafFacts, RefLookup, RefTarget, RefVia, Reference,
+};
 pub use self::error::{MigrationIdError, PanelError, SchemaError, SchemaErrors};
 pub use self::field_value::FieldValue;
 pub use self::label::{Label, humanize};
+pub use self::messages::MESSAGE_KEYS;
 pub(crate) use self::panel::DeclaredSection;
 pub use self::panel::{ExcludedBranch, LeafPlace, Panel, PanelPaths, PanelRoot, ResolvedPanel};
-pub use self::rich_text::{RichTextCatalog, RichTextProfile};
+pub use self::path::FieldPath;
+pub use self::problem::{ArgValue, Problem, Tier};
+pub use self::rich_text::{RichTextCatalog, RichTextProfile, rich_text_plain};
 pub use self::values::{
     AnyLeaf, Blocks, Email, InvalidEmail, Item, Link, List, Rel, RelTarget, RichText, Uid,
 };

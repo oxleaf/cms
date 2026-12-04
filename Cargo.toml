@@ -31,8 +31,14 @@ chrono = { version = "=0.4.45", default-features = false, features = ["std"] }
 # every build; naming it here states that Oxleaf relies on it: a JSON object keeps the key order it
 # was built or read with, which the canonical member order of the description needs.
 serde_json = { version = "=1.0.154", features = ["preserve_order"] }
+# The wire forms of the document types: `FieldPath` as its string, `Tier`, `Problem`
+# (docs/spec/content-model.md 5.2, 5.3), which `ValidationFailed` carries on every transport.
+serde = { version = "=1.0.229", features = ["derive"] }
+# The WHATWG URL parser behind the URL rule of a link (docs/spec/content-model.md 6.10).
+url = "=2.5.9"
 # Identifiers: leaves, assets and the `_uid` of blocks and list items (docs/spec/architecture.md 4.1).
-uuid = { version = "=1.29.3", default-features = false, features = ["std"] }
+# `v4`: the random `_uid` that `apply` gives a new block or list item (docs/spec/content-model.md 5.4).
+uuid = { version = "=1.29.3", default-features = false, features = ["std", "v4"] }
 # The derives of `oxleaf-macros` (docs/spec/content-model.md 2).
 proc-macro2 = "=1.0.107"
 quote = "=1.0.47"

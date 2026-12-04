@@ -4,26 +4,22 @@
 //! The tests whose names start with `ac_` are the checks of their ACs. The others test what the
 //! ACs stand on; they carry no AC ID. Every test runs on both databases.
 //!
-//! AC-SCHEMA-51 moved to S-05 (it ends with `apply`, which S-05 builds); the description part
-//! of it is checked here by `shape_boots_and_describes_site_c_in_small`.
+//! AC-SCHEMA-51 moved here from S-04 to S-05, which builds the `apply` its Then ends with.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use oxleaf::Oxleaf;
-use oxleaf::prelude::ContentType as _;
-use oxleaf::schema::{FieldKind, FieldType, SchemaDescription, SchemaError};
+use oxleaf::prelude::{AssetId, ContentType as _, LeafId};
+use oxleaf::schema::{
+    AssetFacts, FieldKind, FieldType, LeafFacts, RefLookup, SchemaDescription, SchemaError,
+};
 use oxleaf::testing::{BootFailure, TestApp};
 use serde_json::{Value, json};
 
+use crate::schemas::describe;
 use crate::schemas::{bare, kitchen, kitchen_shelf, note_memo, page_landing, recursive, shape};
 use crate::schemas::{titled, twin};
-
-/// Boots an app with the registration and returns its description from the container.
-async fn describe(configure: fn(&mut Oxleaf)) -> Arc<SchemaDescription> {
-    let app = TestApp::builder().configure(configure).build().await;
-    app.resolve::<SchemaDescription>()
-}
 
 /// The boot failure of an app with the registration.
 async fn boot_failure(configure: fn(&mut Oxleaf)) -> BootFailure {
@@ -484,10 +480,8 @@ async fn ac_schema_65_a_bare_struct_needs_no_other_derive() {
     assert_eq!(value.title, "x");
 }
 
-// --- What the ACs stand on ----------------------------------------------------------------------
-
 #[laravel::test]
-async fn shape_boots_and_describes_site_c_in_small() {
+async fn ac_schema_51_site_c_in_small_boots_describes_and_writes_its_shape() {
     let mut builder = TestApp::builder().configure(shape::configure);
     for (variable, origin) in shape::SITE_ORIGINS {
         builder = builder.env(variable, origin);
@@ -496,7 +490,8 @@ async fn shape_boots_and_describes_site_c_in_small() {
         Ok(app) => app,
         Err(failure) => panic!("the boot failed: {}", failure.message),
     };
-    let value = app.resolve::<SchemaDescription>().to_value();
+    let description = app.resolve::<SchemaDescription>();
+    let value = description.to_value();
 
     // Blocks two deep below a content type's blocks field.
     let panels = by_handle(
@@ -538,7 +533,56 @@ async fn shape_boots_and_describes_site_c_in_small() {
             { "site_group": "brand-b", "sections": [] }
         ])
     );
+
+    // A product with one `specs` row and an accordion holding a panel holding a note.
+    let specs = json!([
+        { "_uid": ROW, "label": "Weight", "value": "2", "unit": "kg" }
+    ]);
+    let blocks = json!([
+        { "_uid": ACCORDION, "_type": "accordion", "panels": [
+            { "_uid": PANEL, "_type": "accordion-panel", "heading": "Details", "content": [
+                { "_uid": NOTE, "_type": "note", "text": "Fits every drill." }
+            ] }
+        ] }
+    ]);
+    let input = json!({ "title": "Drill", "specs": specs, "blocks": blocks });
+    let result = description.apply(
+        "product",
+        None,
+        input.as_object().expect("an object"),
+        &KnowsNothing,
+    );
+
+    let applied = match result {
+        Ok(applied) => applied,
+        Err(error) => panic!("expected Applied, got {error}"),
+    };
+    assert_eq!(applied.document["specs"], specs);
+    assert_eq!(applied.document["blocks"], blocks);
+    assert_eq!(applied.document["brand"], Value::Null);
+    assert_eq!(applied.changed, ["title", "specs", "blocks"]);
 }
+
+/// Block and item identifiers of the product of AC-SCHEMA-51.
+const ROW: &str = "d0000000-0000-4000-8000-000000000001";
+const ACCORDION: &str = "d0000000-0000-4000-8000-000000000002";
+const PANEL: &str = "d0000000-0000-4000-8000-000000000003";
+const NOTE: &str = "d0000000-0000-4000-8000-000000000004";
+
+/// A lookup that knows no leaf and no asset.
+struct KnowsNothing;
+
+impl RefLookup for KnowsNothing {
+    fn leaf(&self, _id: LeafId) -> Option<LeafFacts> {
+        None
+    }
+
+    fn asset(&self, _id: AssetId) -> Option<AssetFacts> {
+        None
+    }
+}
+
+// --- What the ACs stand on ----------------------------------------------------------------------
 
 #[laravel::test]
 async fn the_description_reads_back_from_its_canonical_json() {

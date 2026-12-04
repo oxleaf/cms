@@ -6,6 +6,8 @@
 
 #[path = "ac/bench.rs"]
 mod bench;
+#[path = "ac/ftype.rs"]
+mod ftype;
 #[path = "ac/harn.rs"]
 mod harn;
 #[path = "ac/host.rs"]
@@ -14,6 +16,8 @@ mod host;
 mod msite;
 #[path = "ac/panel.rs"]
 mod panel;
+#[path = "ac/rtext.rs"]
+mod rtext;
 #[path = "ac/schema.rs"]
 mod schema;
 /// The test schemas of docs/spec/content-model.md 13, shared by the modules of every prefix.

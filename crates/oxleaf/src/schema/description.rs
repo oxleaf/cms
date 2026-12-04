@@ -898,8 +898,9 @@ fn count(value: Option<u32>) -> Value {
     value.map_or(Value::Null, Value::from)
 }
 
-/// A bound of a number field: written as an integer on an integer field (4.4).
-fn bound(value: Option<f64>, integer: bool) -> Value {
+/// A bound of a number field: written as an integer on an integer field (4.4), also in the
+/// arguments of a number's problem.
+pub(crate) fn bound(value: Option<f64>, integer: bool) -> Value {
     match value {
         None => Value::Null,
         // A whole number within the integer range of 6.4 converts without loss.

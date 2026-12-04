@@ -282,15 +282,7 @@ fn field_def(field: &Field<'_>, tab: Option<&str>) -> syn::Result<TokenStream> {
     } else {
         quote!(::core::option::Option::None)
     };
-    let multiline = attrs.multiline.is_some();
-    let min = optional_number(attrs.min.as_ref());
-    let max = optional_number(attrs.max.as_ref());
-    let to = attrs.to.iter().flat_map(|to| &to.value);
-    let accept = asset_kinds(attrs.accept.as_ref().map_or(&[][..], |keyed| &keyed.value))?;
-    let link_types = link_types(attrs.link_types.as_ref().map(|keyed| &keyed.value))?;
-    let allow = features(attrs.allow.as_ref().map(|keyed| &keyed.value));
-    let deny = features(attrs.deny.as_ref().map(|keyed| &keyed.value));
-    let headings = headings(attrs.headings.as_ref().map(|keyed| &keyed.value))?;
+    let field_attrs = field_attrs(attrs)?;
     let describe = field.field_type.sealed("__describe");
     Ok(quote! {
         ::oxleaf::__private::field(builder, ::oxleaf::__private::FieldSpec {
@@ -303,41 +295,65 @@ fn field_def(field: &Field<'_>, tab: Option<&str>) -> syn::Result<TokenStream> {
             tab: #tab,
             width: #width,
             default: #default,
-            attrs: ::oxleaf::__private::FieldAttrs {
-                multiline: #multiline,
-                min: #min,
-                max: #max,
-                to: &[#(<#to as ::oxleaf::schema::ContentType>::HANDLE),*],
-                accept: #accept,
-                link_types: #link_types,
-                allow: #allow,
-                deny: #deny,
-                headings: #headings,
-            },
+            attrs: #field_attrs,
         }, #describe)
     })
 }
 
-/// `from_fields`: each declared field read from the stored object.
-fn from_fields(fields: &[Field<'_>]) -> TokenStream {
-    let members = fields.iter().map(|field| {
-        let member = field.member;
-        let handle = &field.handle;
-        let default = if field.attrs.default.is_some() {
-            let function = default_function(field);
-            quote!(::core::option::Option::Some(#function()))
-        } else {
-            quote!(::core::option::Option::None)
-        };
-        let read = field.field_type.sealed("__read");
-        let zero = field.field_type.sealed("__zero");
-        quote!(#member: ::oxleaf::__private::read(fields, #handle, #default, #read, #zero))
-    });
-    quote! {
+/// The `#[field(...)]` options of a field as the `FieldAttrs` its type reads, both to describe
+/// itself and to read its stored value (a rich text field's profile).
+fn field_attrs(attrs: &FieldAttrs) -> syn::Result<TokenStream> {
+    let multiline = attrs.multiline.is_some();
+    let min = optional_number(attrs.min.as_ref());
+    let max = optional_number(attrs.max.as_ref());
+    let to = attrs.to.iter().flat_map(|to| &to.value);
+    let accept = asset_kinds(attrs.accept.as_ref().map_or(&[][..], |keyed| &keyed.value))?;
+    let link_types = link_types(attrs.link_types.as_ref().map(|keyed| &keyed.value))?;
+    let allow = features(attrs.allow.as_ref().map(|keyed| &keyed.value));
+    let deny = features(attrs.deny.as_ref().map(|keyed| &keyed.value));
+    let headings = headings(attrs.headings.as_ref().map(|keyed| &keyed.value))?;
+    Ok(quote! {
+        ::oxleaf::__private::FieldAttrs {
+            multiline: #multiline,
+            min: #min,
+            max: #max,
+            to: &[#(<#to as ::oxleaf::schema::ContentType>::HANDLE),*],
+            accept: #accept,
+            link_types: #link_types,
+            allow: #allow,
+            deny: #deny,
+            headings: #headings,
+        }
+    })
+}
+
+/// `from_fields`: each declared field read from the stored object, with its options (the read
+/// form of a rich text field depends on its profile).
+fn from_fields(fields: &[Field<'_>]) -> syn::Result<TokenStream> {
+    let members = fields
+        .iter()
+        .map(|field| {
+            let member = field.member;
+            let handle = &field.handle;
+            let default = if field.attrs.default.is_some() {
+                let function = default_function(field);
+                quote!(::core::option::Option::Some(#function()))
+            } else {
+                quote!(::core::option::Option::None)
+            };
+            let attrs = field_attrs(&field.attrs)?;
+            let read = field.field_type.sealed("__read_field");
+            let zero = field.field_type.sealed("__zero");
+            Ok(quote!(
+                #member: ::oxleaf::__private::read(fields, #handle, #default, &#attrs, #read, #zero)
+            ))
+        })
+        .collect::<syn::Result<Vec<_>>>()?;
+    Ok(quote! {
         fn from_fields(fields: &::oxleaf::schema::Fields) -> Self {
             Self { #(#members),* }
         }
-    }
+    })
 }
 
 /// `to_fields`: each declared field in its stored shape.
@@ -528,7 +544,7 @@ pub(crate) fn content_type(input: &DeriveInput) -> syn::Result<TokenStream> {
         .collect::<syn::Result<Vec<_>>>()?;
 
     let defaults = default_functions(&fields);
-    let from_fields = from_fields(&fields);
+    let from_fields = from_fields(&fields)?;
     let to_fields = to_fields(&fields);
     let field_rules = type_rules(&fields, Container::ContentType, role);
     let child_rules = children
@@ -606,7 +622,7 @@ pub(crate) fn block(input: &DeriveInput) -> syn::Result<TokenStream> {
         .collect::<syn::Result<Vec<_>>>()?;
 
     let defaults = default_functions(&fields);
-    let from_fields = from_fields(&fields);
+    let from_fields = from_fields(&fields)?;
     let to_fields = to_fields(&fields);
     let field_rules = type_rules(&fields, Container::Block, |_| TitleRole::None);
     Ok(quote! {
@@ -674,7 +690,7 @@ pub(crate) fn field_group(input: &DeriveInput) -> syn::Result<TokenStream> {
     let nested_keyed = fields.iter().map(|field| field.field_type.sealed("KEYED"));
 
     let defaults = default_functions(&fields);
-    let from_fields = from_fields(&fields);
+    let from_fields = from_fields(&fields)?;
     let to_fields = to_fields(&fields);
     let field_rules = type_rules(&fields, Container::FieldGroup, |_| TitleRole::None);
     Ok(quote! {
