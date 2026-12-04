@@ -23,7 +23,7 @@ license = "MIT"
 repository = "https://github.com/oxleaf/cms"
 
 [workspace.dependencies]
-laravel-rust = { version = "=0.1.4", default-features = false }
+laravel-rust = { version = "=0.2.0", default-features = false }
 inertia-laravel-rust = "=0.1.1"
 chrono = { version = "=0.4.45", default-features = false, features = ["std"] }
 # JSON: documents, the schema description and its canonical form (docs/spec/content-model.md 4.4,

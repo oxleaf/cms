@@ -1,6 +1,8 @@
 use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
 
+laravel::db::migrations!(fn migrations = "database/migrations");
+
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
         // The library is not named `app`, so the framework is told where to look for config
@@ -14,7 +16,7 @@ pub fn configure() -> ApplicationBuilder {
         .with_seeders(|seeders, _| {
             seeders.discover(env!("CARGO_CRATE_NAME"));
         })
-        .with_migrations(laravel::db::migrations!("database/migrations"))
+        .with_migrations(migrations())
         .with_schema(laravel::db::schema!("database/schema"))
         .with_providers(|providers| {
             providers.add(oxleaf::OxleafServiceProvider::new(crate::oxleaf::configure));

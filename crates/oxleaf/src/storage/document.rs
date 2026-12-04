@@ -224,9 +224,10 @@ fn write_value(value: &Value, out: &mut String) {
 
 /// A number in the form of 2.5 rule 3, as `serde_json` writes the value it reads: an integer
 /// that fits 64 bits without a fraction, any other number in the shortest form that reads back
-/// to the same `f64`. The form is computed here because the framework builds `serde_json` with
-/// `arbitrary_precision`, so a `Number` keeps the text it was parsed from (`1e21` reads as
-/// `1e+21`, and Postgres hands `jsonb` back as `1000000000000000000000`).
+/// to the same `f64`. The form is computed here rather than taken from the `Number`, so it holds
+/// whether or not a dependency builds `serde_json` with `arbitrary_precision`, under which a
+/// `Number` keeps the text it was parsed from (`1e21` reads as `1e+21`, and Postgres hands `jsonb`
+/// back as `1000000000000000000000`). Laravel Rust switched that feature on until 0.2.0.
 fn number_text(number: &Number) -> String {
     if let Some(whole) = number.as_u64() {
         return whole.to_string();

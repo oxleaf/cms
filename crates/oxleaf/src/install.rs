@@ -241,8 +241,7 @@ impl ServiceProvider for OxleafServiceProvider {
         // The content tables (docs/spec/storage.md 3.10): `migrate` runs them with the app's own
         // migrations, in file name order.
         #[cfg(any(feature = "postgres", feature = "sqlite"))]
-        app.migrations()
-            .add(laravel::db::migrations!("database/migrations"));
+        app.migrations().add(migrations());
 
         // Exactly one `Arc<dyn Storage>` (docs/spec/storage.md 5.1, FA-8), built on first
         // resolution from the default connection. `boot` builds it, so handlers, commands and
@@ -304,6 +303,11 @@ impl ServiceProvider for OxleafServiceProvider {
         Ok(())
     }
 }
+
+// The content tables of `database/migrations` (docs/spec/storage.md 3.10), embedded when the crate
+// compiles.
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+laravel::db::migrations!(fn migrations = "database/migrations");
 
 /// Builds the app's storage from its default database connection (docs/spec/storage.md 5.1).
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
