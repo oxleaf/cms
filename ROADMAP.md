@@ -1,0 +1,39 @@
+# Roadmap
+
+Oxleaf is heading for its first beta. This page sums up what the beta contains and the order in
+which it is built. It describes the plan, not dates.
+
+## The beta
+
+**In the beta:**
+
+- The CMS core: leaves (Oxleaf's entries), blocks, panels, assets and a trash with restore.
+- Drafts, revisions, publishing and scheduled publishing.
+- Multilingual content and multisite, with site groups.
+- An admin in English and Dutch, with live preview beside the form.
+- Site renderers: Inertia Vue with a starter kit, Inertia React, and minijinja views.
+- Built in: rich text, an asset library with image transforms, SEO fields with a sitemap per
+  site, redirects and admin search.
+- A CLI and an MCP server that use the same actions, validation, permissions and audit log as the
+  admin.
+
+**After the beta:** forms with spam protection, approval workflows beyond draft and publish, a public
+headless read API, private assets, third-party field types, video transcoding and a global `oxleaf`
+binary.
+
+## Build order
+
+The backend comes first: every capability works through the CLI and MCP before the admin gets a
+screen for it.
+
+| | Milestone | What it adds |
+|---|---|---|
+| ✅ | **Foundations** | Workspace, test harness, and the experiment that settled how Inertia renders |
+| 🚧 | **Content core** | ✅ Sites and content types declared in code · ✅ documents with validated field values and rich text · ✅ storage on Postgres and SQLite · users, roles and permissions · the action layer with audit log, CLI and test mode · agent tokens and MCP · leaves and their place in the tree · revisions and concurrency · query API and search · schema evolution and generated types |
+| | **Assets and publishing** | Asset library, image transforms and formats, publishing and scheduling, localizations, shared fields and translation |
+| | **Site delivery** | Delivery core; redirects, SEO and sitemaps; Inertia Vue, the frontend packages and the starter kit; deploy and hosting; trash; benchmarks |
+| | **Admin** | Sign-in, panels and navigation, the edit screen and field types, blocks and relations, publishing and revisions, the asset library, live preview, users and tokens, search and the command palette |
+| | **Renderers and quality** | Inertia React, minijinja views, and the admin's accessibility, responsive layout and performance budgets |
+| | **Beta** | The final checks before the first release |
+
+Follow [oxleaf.dev](https://oxleaf.dev) for news.

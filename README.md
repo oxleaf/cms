@@ -20,8 +20,8 @@ Oxleaf is a lightweight, agent-first CMS built on [Laravel Rust](https://crates.
 
 ## Status
 
-Oxleaf is being designed and built toward a first beta. The decisions live in
-[`docs/brainstorm.md`](docs/brainstorm.md) and the specs in [`docs/spec/`](docs/spec/).
+Oxleaf is being built toward a first beta. [ROADMAP.md](ROADMAP.md) lists what the beta contains and
+the order it is built in.
 
 The `0.0.x` packages on [crates.io](https://crates.io/crates/oxleaf) and
 [npm](https://www.npmjs.com/package/oxleaf) only print their version and links to the project. The CMS
