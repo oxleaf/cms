@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use super::error::INTERNAL_MESSAGE;
 use super::{Actor, Error, ErrorData, ErrorKind, Principal, Source};
 use crate::audit::{ActorKind, ActorRef, AuditLog};
 use crate::auth::token::TokenRecord;
@@ -110,18 +109,9 @@ pub(crate) fn user_only(
 }
 
 /// The error a client sees: an `internal` error carries the message `Internal error.` and no
-/// payload, and its cause goes to the framework's log (actions.md 4.2).
+/// payload, and its cause goes to the framework's log (actions.md 4.2, 4.5).
 pub(crate) fn conceal(error: Error) -> Error {
-    if error.kind != ErrorKind::Internal {
-        return error;
-    }
-    if error.message != INTERNAL_MESSAGE {
-        laravel::report(laravel::Error::msg(format!(
-            "oxleaf: internal error: {}",
-            error.message
-        )));
-    }
-    Error::internal()
+    error.concealed()
 }
 
 /// The actor of a principal as a record names it: with the names it has now, read through `tx`,

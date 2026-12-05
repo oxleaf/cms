@@ -4,6 +4,7 @@
 use laravel::http::{Middleware, Next, Request, Response, header};
 
 use crate::action::{Error, ErrorKind, Principal};
+use crate::install::error_response;
 
 /// The principal of an MCP request, as `AgentTokenAuth` puts it into the request's extensions:
 /// `Principal::mcp(token, owner)`. `McpServer` reads it from the request's `Parts`.
@@ -41,8 +42,9 @@ impl Middleware for AgentTokenAuth {
             Err(error) if error.kind == ErrorKind::Unauthenticated => {
                 Ok(refusal(&crate::auth::token::unauthenticated()))
             }
-            // The database failed: the error's own status and JSON form (actions.md 4.5).
-            Err(error) => Ok(error_response(&error)),
+            // The database failed: the error's own status and JSON form, its cause in the log
+            // (actions.md 4.5).
+            Err(error) => Ok(error_response(&error.concealed())),
         }
     }
 }
@@ -50,12 +52,4 @@ impl Middleware for AgentTokenAuth {
 /// The answer to a request that does not authenticate: 401 with `WWW-Authenticate: Bearer`.
 fn refusal(error: &Error) -> Response {
     error_response(error).with_header(header::WWW_AUTHENTICATE, "Bearer")
-}
-
-/// An error that Oxleaf answers on `/mcp` before `rmcp` runs: the kind's HTTP status and the body
-/// `Error::to_json()` as `application/json` (actions.md 4.5).
-pub(crate) fn error_response(error: &Error) -> Response {
-    Response::new(error.to_json().to_string())
-        .with_status(error.kind.http_status())
-        .with_header(header::CONTENT_TYPE, "application/json")
 }

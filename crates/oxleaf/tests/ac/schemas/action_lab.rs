@@ -29,8 +29,8 @@
 use std::time::Duration;
 
 use oxleaf::action::{
-    Action, ActionCx, ActionMeta, Actor, AuditDraft, AuditTargetDraft, ErrorData, Event, EventMeta,
-    Handle, Outcome, Permission,
+    Action, ActionCx, ActionMeta, Actor, AuditDraft, AuditTargetDraft, ContentEvent, ErrorData,
+    EventMeta, Handle, Outcome, Permission,
 };
 use oxleaf::audit::TargetKind;
 use oxleaf::id::LeafId;
@@ -203,8 +203,18 @@ impl LeafState {
     }
 }
 
-/// The event of `TouchNote`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The event of `TouchNote`. Like Oxleaf's own events, it is also a framework event that a queued
+/// listener can take (actions.md 9.1).
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    laravel::event::Event,
+    laravel::queue::Queueable,
+)]
 pub struct NoteTouched {
     pub meta: EventMeta,
     pub leaf: LeafId,
@@ -212,7 +222,7 @@ pub struct NoteTouched {
     pub version: Version,
 }
 
-impl Event for NoteTouched {
+impl ContentEvent for NoteTouched {
     fn name(&self) -> &'static str {
         "NoteTouched"
     }

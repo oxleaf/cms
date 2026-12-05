@@ -1,10 +1,11 @@
 //! Events (docs/spec/actions.md 9): what the dispatcher emits after an action committed, so an app
 //! can react to content changes without hooks in the database layer.
 //!
-//! The events are dispatched on the framework's event bus ("Framework assumptions to verify" #11
-//! holds): an app receives one with a listener on its type,
-//! `events.listen(|event: laravel::event::Event<LeafUpdated>| async move { … })`. The test kit
-//! sees every event first, through Oxleaf's own observers, whatever its type.
+//! Every event struct derives the framework's `Event` and `Queueable` and is dispatched on the
+//! framework's event bus: an app receives one with a listener on its type,
+//! `events.listen(|event: laravel::event::Event<LeafUpdated>| async move { … })`, or queues the
+//! listener with `#[listener(queued)]`. The test kit sees every event first, through Oxleaf's own
+//! observers, whatever its type.
 
 use std::any::Any;
 use std::future::Future;
@@ -14,14 +15,17 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::error::time_text;
 use super::{Actor, Principal, Source};
 
-/// An event (actions.md 9.1). Each one is a public struct in [`oxleaf::action::events`](super::events)
-/// with a public `meta` and one public field per payload member.
-pub trait Event: BusEvent + Send + Sync + 'static {
+/// A content event (actions.md 9.1). Each one is a public struct in
+/// [`oxleaf::action::events`](super::events) with a public `meta` and one public field per payload
+/// member, and derives the framework's `Event` and `Queueable` besides. The name keeps it apart
+/// from that derive and from the listener argument `laravel::event::Event<T>`.
+pub trait ContentEvent: BusEvent + Send + Sync + 'static {
     /// The event's name: `"LeafPublished"`.
     fn name(&self) -> &'static str;
     /// Who, through which source and when.
@@ -30,11 +34,12 @@ pub trait Event: BusEvent + Send + Sync + 'static {
     fn to_json(&self) -> Value;
 }
 
-/// What every event carries (actions.md 9.1).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What every event carries (actions.md 9.1). Its `serde` form is part of the form a queued
+/// listener's job stores, so it owns its values.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventMeta {
     /// The struct name of the action or system operation.
-    pub action: &'static str,
+    pub action: String,
     pub actor: Actor,
     pub source: Source,
     /// The dispatch's now.
@@ -45,9 +50,9 @@ impl EventMeta {
     /// The meta of an event of the action named `action` (its struct name), dispatched by
     /// `principal` at `at` (the dispatch's now, `ActionCx::now`).
     #[must_use]
-    pub fn new(action: &'static str, principal: &Principal, at: Timestamp) -> EventMeta {
+    pub fn new(action: impl Into<String>, principal: &Principal, at: Timestamp) -> EventMeta {
         EventMeta {
-            action,
+            action: action.into(),
             actor: *principal.actor(),
             source: principal.source(),
             at,
@@ -60,7 +65,7 @@ impl EventMeta {
     pub fn json(&self, event: &str, payload: Value) -> Value {
         let mut out = Map::new();
         out.insert("event".to_owned(), Value::from(event));
-        out.insert("action".to_owned(), Value::from(self.action));
+        out.insert("action".to_owned(), Value::from(self.action.as_str()));
         out.insert(
             "actor".to_owned(),
             serde_json::to_value(self.actor).unwrap_or(Value::Null),
@@ -91,8 +96,8 @@ impl<T: Send + Sync + 'static> BusEvent for T {
     }
 }
 
-/// A function that sees every emitted event: the test kit's capture and its listeners.
-pub(crate) type Observer = Arc<dyn Fn(&dyn Event) + Send + Sync>;
+/// A function that sees every emitted event: the test kit's capture and its observers.
+pub(crate) type Observer = Arc<dyn Fn(&dyn ContentEvent) + Send + Sync>;
 
 /// Emits the events of a committed dispatch (9.1): in the outcome's order, each to every observer
 /// and then on the framework's bus (inside the app's context). A listener or observer that fails
@@ -117,7 +122,7 @@ impl Emitter {
     }
 
     /// Emits `events` in order.
-    pub(crate) async fn emit(&self, events: Vec<Box<dyn Event>>) {
+    pub(crate) async fn emit(&self, events: Vec<Box<dyn ContentEvent>>) {
         let bus = laravel::context::Context::current().is_some();
         for event in events {
             for observer in &self.observers {
@@ -138,7 +143,7 @@ impl Emitter {
 
 /// Dispatches one event on the framework's bus by its own type. The bus stops at the first
 /// listener of the event that fails; its error or panic is logged.
-async fn publish(event: Box<dyn Event>) {
+async fn publish(event: Box<dyn ContentEvent>) {
     let name = event.name();
     match CatchUnwind(event.into_bus()).await {
         Ok(Ok(())) => {}
@@ -272,15 +277,42 @@ mod tests {
         assert_eq!(seen.load(Ordering::SeqCst), 4);
     }
 
+    /// A queued listener on `Poked`; the queue fake records its job, so it never runs.
+    #[laravel::event::listener(queued)]
+    async fn poked_later(_event: laravel::event::Event<Poked>) {}
+
+    #[laravel::test]
+    async fn a_queued_listener_gets_one_job_that_restores_the_event() {
+        let app = laravel::Application::configure()
+            .for_testing(env!("CARGO_MANIFEST_DIR"))
+            .with_events(|events, _| {
+                events.listen(poked_later);
+            })
+            .create();
+
+        app.scope(async || {
+            let queue = laravel::queue::fake();
+
+            Emitter::default().emit(vec![Box::new(poked())]).await;
+
+            // The fake decodes the job as a worker would: the event comes back whole.
+            let jobs = queue.pushed::<laravel::event::Queued<poked_later>>();
+            assert_eq!(jobs.len(), 1);
+            let restored: &Poked = &jobs[0];
+            assert_eq!(*restored, poked());
+        })
+        .await;
+    }
+
     #[laravel::test]
     async fn a_panicking_observer_changes_nothing_for_the_next_event_or_observer() {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let recorded = Arc::clone(&seen);
         let emitter = Emitter::new(vec![
-            Arc::new(|event: &dyn Event| {
+            Arc::new(|event: &dyn ContentEvent| {
                 assert_ne!(event.name(), "Poked", "the first observer panics");
             }),
-            Arc::new(move |event: &dyn Event| {
+            Arc::new(move |event: &dyn ContentEvent| {
                 recorded
                     .lock()
                     .expect("not poisoned")

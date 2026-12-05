@@ -41,6 +41,8 @@ use crate::action::{ActionRegistry, ReadEntry};
 
 pub(crate) use self::generated::{ActionCommand, ReadCommand};
 #[cfg(feature = "testing")]
+pub(crate) use self::output::captured as captured_output;
+#[cfg(feature = "testing")]
 pub(crate) use self::stdin::scripted as scripted_stdin;
 
 /// The hook of a registry entry that registers its generated command.

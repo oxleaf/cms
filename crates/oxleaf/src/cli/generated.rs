@@ -302,16 +302,14 @@ async fn principal(email: Option<&str>) -> Result<Principal, Error> {
             Err(error) if error.kind == ErrorKind::Unauthenticated => {
                 Err(unauthenticated(NOT_AUTHENTICATED))
             }
-            // The database failed: the cause goes to the log, never to the output (4.2).
-            Err(error) if error.kind == ErrorKind::Internal => {
-                Err(internal(&laravel::Error::msg(error.message)))
-            }
+            // A failed database keeps its cause, which `Output::error` writes to the log and
+            // never to the output (4.2, 4.5).
             Err(error) => Err(error),
         };
     };
     let storage: Arc<dyn Storage> = laravel::resolve::<dyn Storage>()
         .await
-        .map_err(|error| internal(&error))?
+        .map_err(|error| Error::new(ErrorKind::Internal, format!("{error:#}"), ErrorData::None))?
         .into();
     let mut tx = storage.begin().await.map_err(Error::from)?;
     let key = crate::auth::store::email_key(email);
@@ -325,10 +323,4 @@ async fn principal(email: Option<&str>) -> Result<Principal, Error> {
 
 fn unauthenticated(message: &str) -> Error {
     Error::new(ErrorKind::Unauthenticated, message, ErrorData::None)
-}
-
-/// An `internal` error whose cause goes to the log (4.2).
-fn internal(cause: &laravel::Error) -> Error {
-    laravel::report(laravel::Error::msg(format!("oxleaf: {cause:#}")));
-    Error::new(ErrorKind::Internal, "Internal error.", ErrorData::None)
 }

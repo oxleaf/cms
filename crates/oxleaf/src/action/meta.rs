@@ -7,7 +7,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::{Error, Event, Principal, Runtime};
+use super::{ContentEvent, Error, Principal, Runtime};
 use crate::audit::AuditTargetDraft;
 use crate::auth::{Access, Capability, CurrentUser, LeafAction};
 use crate::schema::SchemaDescription;
@@ -173,12 +173,12 @@ pub struct Outcome<O> {
     /// appended.
     pub audit_entry: bool,
     /// In emission order; the first is the action's own event (section 9).
-    pub events: Vec<Box<dyn Event>>,
+    pub events: Vec<Box<dyn ContentEvent>>,
 }
 
 impl<O> Outcome<O> {
     /// A change with its audit draft and its events.
-    pub fn changed(output: O, audit: AuditDraft, events: Vec<Box<dyn Event>>) -> Outcome<O> {
+    pub fn changed(output: O, audit: AuditDraft, events: Vec<Box<dyn ContentEvent>>) -> Outcome<O> {
         Outcome {
             output,
             changed: true,

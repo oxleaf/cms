@@ -30,10 +30,10 @@ use laravel::config::cache::{Cache, StoreConfig};
 use laravel::http::{Middleware, Next, Request, Response, header};
 use laravel::rate_limit::{self, Limit};
 
-use super::auth::{McpPrincipal, error_response};
+use super::auth::McpPrincipal;
 use crate::action::{Actor, Error, ErrorData, ErrorKind};
 use crate::id::TokenId;
-use crate::install::OxleafConfig;
+use crate::install::{OxleafConfig, error_response};
 
 /// The largest request body: 2 MiB (12.8, TC-ACTIONS-10).
 pub(crate) const BODY_LIMIT: usize = 2_097_152;

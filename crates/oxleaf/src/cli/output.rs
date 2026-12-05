@@ -1,14 +1,21 @@
 //! What a generated command prints (docs/spec/actions.md 11.5): JSON only.
 //!
 //! - Success: the output object on standard output and a newline; standard error stays empty.
-//!   One compact line when standard output is not a terminal or `--json` is given, pretty-printed
-//!   with two spaces on a terminal ("Framework assumptions to verify" #12 holds: the framework
-//!   leaves the process's streams as they are).
+//!   One compact line when `--json` is given, when the test kit runs the command in its own
+//!   process or when standard output is not a terminal; pretty-printed with two spaces otherwise.
 //! - Error: standard output stays empty; standard error gets `Error::to_json()` as one compact
-//!   line when standard error is not a terminal or `--json` is given, else `error[<kind>]:
-//!   <message>` and one line per issue, problem or usage. The exit code is the kind's.
+//!   line under the same three conditions for standard error, else `error[<kind>]: <message>` and
+//!   one line per issue, problem or usage. The exit code is the kind's. An `internal` error that
+//!   still holds its cause writes it to the log, never to the output.
 //! - `--help`: the title, the wire name, the description, the common flags and one line per input
 //!   field.
+//!
+//! A command cannot ask its `Console` whether it captures the output: the framework keeps
+//! `is_captured` on a trait the `laravel` crate does not export (docs/spec/architecture.md 10).
+//! The test kit's command runner marks its in-process runs with [`captured`] instead, as it marks
+//! scripted standard input, so a run in the test process never reads the test process's own
+//! streams. Any other captured console, such as the scheduler's, is not detected: the process's
+//! streams decide there.
 
 use std::io::IsTerminal as _;
 
@@ -33,7 +40,7 @@ impl Output {
 
     /// Prints a success: the output object on standard output.
     pub(crate) fn success(self, console: &mut Console, value: &Value) {
-        let text = if self.json || !std::io::stdout().is_terminal() {
+        let text = if self.json || is_captured() || !std::io::stdout().is_terminal() {
             value.to_string()
         } else {
             serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string())
@@ -41,9 +48,13 @@ impl Output {
         console.line(text);
     }
 
-    /// Prints an error on standard error and returns its exit code.
+    /// Prints an error on standard error and returns its exit code. The CLI conceals: an
+    /// `internal` error that still holds its cause, such as a failed query while the actor of
+    /// `--as` is looked up, writes the cause to the log first, and what is printed says only
+    /// `Internal error.` (docs/spec/actions.md 4.5 item 3).
     pub(crate) fn error(self, console: &mut Console, error: &Error) -> u8 {
-        let text = if self.json || !std::io::stderr().is_terminal() {
+        error.report_cause();
+        let text = if self.json || is_captured() || !std::io::stderr().is_terminal() {
             error.to_json().to_string()
         } else {
             readable(error)
@@ -51,6 +62,33 @@ impl Output {
         console.error(text);
         error.kind.exit_code()
     }
+}
+
+#[cfg(feature = "testing")]
+tokio::task_local! {
+    /// Set while the test kit runs a command in the test's process, whose console captures the
+    /// output.
+    static CAPTURED: ();
+}
+
+/// Whether the command that runs on this task has a console that captures its output.
+fn is_captured() -> bool {
+    #[cfg(feature = "testing")]
+    {
+        CAPTURED.try_with(|()| ()).is_ok()
+    }
+    #[cfg(not(feature = "testing"))]
+    {
+        false
+    }
+}
+
+/// Runs `command`, a command run whose console captures the output, so it prints the compact
+/// forms. The command must run on the calling task, as the framework's in-process command runner
+/// does.
+#[cfg(feature = "testing")]
+pub(crate) async fn captured<F: IntoFuture>(command: F) -> F::Output {
+    CAPTURED.scope((), command.into_future()).await
 }
 
 /// An error as a terminal shows it: `error[<kind>]: <message>`, then one line per issue, problem
@@ -167,5 +205,17 @@ fn field_note(field: &Field) -> String {
     match &field.description {
         Some(description) => format!("{presence}. {description}"),
         None => format!("{presence}."),
+    }
+}
+
+#[cfg(all(test, feature = "testing"))]
+mod tests {
+    use super::*;
+
+    #[laravel::test]
+    async fn a_run_the_kit_marks_as_captured_is_captured_and_nothing_else_is() {
+        assert!(!is_captured());
+        assert!(captured(async { is_captured() }).await);
+        assert!(!is_captured());
     }
 }

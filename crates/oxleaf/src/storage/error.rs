@@ -200,7 +200,9 @@ impl std::error::Error for StorageError {}
 /// writer and the time; `NotFound` names the resource (`leaf` or `site`) and its id;
 /// `InvalidInput` carries one issue for the whole input. `Trashed` carries no payload: storage
 /// does not know who trashed the leaf or when, so the owner of the trash catches
-/// `StorageError::Trashed` first and builds the full answer.
+/// `StorageError::Trashed` first and builds the full answer. An `Internal` error keeps the
+/// failure as its message until the boundary that conceals it writes it to the log
+/// (docs/spec/actions.md 4.5); its JSON form says only `Internal error.`.
 impl From<StorageError> for Error {
     fn from(error: StorageError) -> Error {
         let message = sentence(&error);
@@ -304,7 +306,7 @@ impl From<StorageError> for Error {
             StorageError::Query(QueryError::Decode { .. })
             | StorageError::UnsupportedDatabase { .. }
             | StorageError::Database { .. } => {
-                Error::new(ErrorKind::Internal, "Internal error.", ErrorData::None)
+                Error::new(ErrorKind::Internal, message, ErrorData::None)
             }
             StorageError::Query(query) => {
                 let code = match query {

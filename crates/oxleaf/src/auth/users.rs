@@ -33,8 +33,8 @@ use crate::action::events::{
     InvitationResent, UserDeactivated, UserInvited, UserReactivated, UserUpdated,
 };
 use crate::action::{
-    Action, ActionCx, ActionMeta, Actor, AuditDraft, AuditTargetDraft, Error, ErrorData, ErrorKind,
-    Event, EventMeta, Outcome, Permission, actor_ref, time_text,
+    Action, ActionCx, ActionMeta, Actor, AuditDraft, AuditTargetDraft, ContentEvent, Error,
+    ErrorData, ErrorKind, EventMeta, Outcome, Permission, actor_ref, time_text,
 };
 use crate::audit::{ActorRef, TargetKind};
 use crate::id::{AssignmentId, UserId};
@@ -577,7 +577,7 @@ async fn status_change_allowed(cx: &mut ActionCx<'_>, user: UserId) -> Result<()
 fn status_outcome<A: Action>(
     cx: &ActionCx<'_>,
     user: &UserRecord,
-    event: impl FnOnce(EventMeta, UserId) -> Box<dyn Event>,
+    event: impl FnOnce(EventMeta, UserId) -> Box<dyn ContentEvent>,
 ) -> Result<Outcome<UserStatusResult>, Error> {
     Ok(Outcome::changed(
         UserStatusResult {

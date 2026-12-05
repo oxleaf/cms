@@ -73,6 +73,9 @@ impl Command for UserCommand {
                 2
             }
             Err(Failure::Refused(error)) => {
+                // The CLI conceals: a failed database's cause goes to the log, never to the
+                // output (docs/spec/actions.md 4.5 item 3).
+                error.report_cause();
                 console.error(error.to_json().to_string());
                 match error.kind {
                     ErrorKind::InvalidInput => 2,

@@ -9,7 +9,9 @@
 
 use std::time::Duration;
 
-use oxleaf::action::{ActionRegistry, Actor, ErrorData, Event, Principal, ReadRegistry, Source};
+use oxleaf::action::{
+    ActionRegistry, Actor, ContentEvent, ErrorData, Principal, ReadRegistry, Source,
+};
 use oxleaf::audit::{AuditEntry, AuditList, AuditLog};
 use oxleaf::testing::{CapturedEvent, Fixture, TestApp, fixture_id};
 use oxleaf::{Error, ErrorKind};
@@ -54,7 +56,7 @@ fn first_issue(error: &Error) -> (String, String) {
 }
 
 fn names(events: &[CapturedEvent]) -> Vec<&'static str> {
-    events.iter().map(Event::name).collect()
+    events.iter().map(ContentEvent::name).collect()
 }
 
 /// Compiles `schema` with a JSON Schema 2020-12 validator; `Err` with the validator's message.
@@ -437,8 +439,8 @@ async fn a_listener_sees_each_event_and_a_panicking_one_changes_nothing() {
     let recorded = std::sync::Arc::clone(&seen);
     let app = action_lab::app_from(
         action_lab::builder()
-            .listener(|event: &dyn Event| panic!("a listener of {} panics", event.name()))
-            .listener(move |event: &dyn Event| {
+            .listener(|event: &dyn ContentEvent| panic!("a listener of {} panics", event.name()))
+            .listener(move |event: &dyn ContentEvent| {
                 recorded
                     .lock()
                     .expect("not poisoned")
@@ -1297,4 +1299,264 @@ async fn the_outputs_of_the_user_account_and_token_actions_fit_their_output_sche
     // Every change wrote one audit entry, emitted one event and recorded one write.
     assert_eq!(app.events().len(), 9);
     assert_eq!(app.write_log().len(), 9);
+}
+
+// --- Errors and events through the framework (F-05: actions.md 4.5, 9.1) -------------------------
+
+/// The `StaleVersion` error of AC-ACTION-77: version 8, by Eddie Editor, at the fixtures' now.
+fn stale_by_eddie() -> Error {
+    Error::new(
+        ErrorKind::StaleVersion,
+        "The working draft changed since version 7.",
+        ErrorData::StaleVersion {
+            current_version: oxleaf::storage::Version::new(8).expect("a version"),
+            actor: oxleaf::audit::ActorRef {
+                kind: oxleaf::audit::ActorKind::User,
+                user: Some(oxleaf::id::UserId::from_uuid(fixture_id("user.eddie")).expect("an id")),
+                name: Some("Eddie Editor".to_owned()),
+                token: None,
+                token_name: None,
+            },
+            at: "2026-12-01T12:00:00Z".parse().expect("a time"),
+        },
+    )
+}
+
+/// An `internal` error whose message names its cause, which no response may show.
+fn broken() -> Error {
+    Error::new(
+        ErrorKind::Internal,
+        "the database connection was refused",
+        ErrorData::None,
+    )
+}
+
+/// What the app reported, in order: the message of every error that reached the framework's
+/// reporters, which is every failure the framework logs.
+#[derive(Clone, Default)]
+pub(crate) struct Reports(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl Reports {
+    /// The messages reported since the last call.
+    pub(crate) fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.0.lock().expect("the reports"))
+    }
+
+    /// The app's configuration of the error handler that records here every error the app
+    /// reports (`Errors::report_all`): `builder.errors(reports.record())`.
+    pub(crate) fn record(
+        &self,
+    ) -> impl Fn(&mut laravel::errors::Errors) + Send + Sync + 'static + use<> {
+        let recorded = self.clone();
+        move |errors| {
+            let recorded = recorded.clone();
+            errors.report_all(move |error| {
+                recorded
+                    .0
+                    .lock()
+                    .expect("the reports")
+                    .push(error.to_string());
+            });
+        }
+    }
+}
+
+/// `HarnessMini` with routes that fail with Oxleaf errors: through `into_http`, and for `/bare`
+/// and `/bare-broken` through a bare `?`. `reports` records what the app reports. Debug mode is
+/// off, so a page is the one a production app answers.
+async fn failing_routes(reports: &Reports) -> TestApp {
+    let app = crate::schemas::harness_mini::builder()
+        .env("APP_DEBUG", "false")
+        .routing(|routing| {
+            routing.routes(|router| {
+                router.get("/stale", || async {
+                    Err::<&'static str, _>(stale_by_eddie().into_http())
+                });
+                router.get("/broken", || async {
+                    Err::<&'static str, _>(broken().into_http())
+                });
+                router.get("/limited", || async {
+                    let limited = Error::new(
+                        ErrorKind::RateLimited,
+                        "Too many calls; try again in 12 seconds.",
+                        ErrorData::RateLimited {
+                            retry_after_seconds: 12,
+                        },
+                    );
+                    Err::<&'static str, _>(limited.into_http())
+                });
+                router.get("/bare", || async {
+                    let failed: Result<&'static str, Error> = Err(stale_by_eddie());
+                    Ok::<_, laravel::Error>(failed?)
+                });
+                router.get("/bare-broken", || async {
+                    let failed: Result<&'static str, Error> = Err(broken());
+                    Ok::<_, laravel::Error>(failed?)
+                });
+            });
+        })
+        .errors(reports.record())
+        .build()
+        .await;
+    reports.take();
+    app
+}
+
+/// The one line Oxleaf logs for the cause of [`broken`].
+const BROKEN_CAUSE: &str = "oxleaf: internal error: the database connection was refused";
+
+#[laravel::test]
+async fn ac_action_77_into_http_gives_an_oxleaf_error_its_status_and_json_form() {
+    use laravel::testing::MakesHttpRequests as _;
+    let reports = Reports::default();
+    let app = failing_routes(&reports).await;
+
+    let stale = app
+        .app()
+        .get("/stale")
+        .header("accept", "application/json")
+        .await;
+    stale.assert_status(409).assert_nothing_reported();
+    assert_eq!(stale.json(), stale_by_eddie().to_json());
+    assert_eq!(stale.header("content-type"), Some("application/json"));
+    assert_eq!(reports.take(), Vec::<String>::new());
+
+    // The cause is logged once, by Oxleaf; the framework reports no `oxleaf::Error`.
+    let internal = app
+        .app()
+        .get("/broken")
+        .header("accept", "application/json")
+        .await;
+    internal.assert_status(500).assert_not_reported::<Error>();
+    assert_eq!(
+        internal.json(),
+        json!({ "error": { "kind": "internal", "message": "Internal error." } })
+    );
+    assert_eq!(reports.take(), vec![BROKEN_CAUSE.to_owned()]);
+
+    // A request that does not expect JSON gets the framework's error page, without the payload.
+    let page = app.app().get("/stale").header("accept", "text/html").await;
+    page.assert_status(409).assert_nothing_reported();
+    let body = page.text();
+    assert!(!body.contains("stale_version"), "{body}");
+    assert!(!body.contains("Eddie Editor"), "{body}");
+    assert_eq!(reports.take(), Vec::<String>::new());
+}
+
+#[laravel::test]
+async fn a_rate_limited_error_carries_retry_after_and_a_bare_question_mark_keeps_the_json_form() {
+    use laravel::testing::MakesHttpRequests as _;
+    let reports = Reports::default();
+    let app = failing_routes(&reports).await;
+
+    let limited = app
+        .app()
+        .get("/limited")
+        .header("accept", "application/json")
+        .await;
+    limited.assert_status(429).assert_nothing_reported();
+    assert_eq!(limited.header("retry-after"), Some("12"));
+    assert_eq!(limited.json()["error"]["retry_after_seconds"], 12);
+    // The header comes with the error whatever renders it.
+    let page = app
+        .app()
+        .get("/limited")
+        .header("accept", "text/html")
+        .await;
+    page.assert_status(429);
+    assert_eq!(page.header("retry-after"), Some("12"));
+
+    // A bare `?` gives the error no status of its own: the renderer still answers JSON with the
+    // kind's status, and nothing is reported.
+    let bare = app
+        .app()
+        .get("/bare")
+        .header("accept", "application/json")
+        .await;
+    bare.assert_status(409).assert_nothing_reported();
+    assert_eq!(bare.json(), stale_by_eddie().to_json());
+    assert_eq!(reports.take(), Vec::<String>::new());
+
+    // A page is the framework's 500, which Oxleaf logs once; the framework reports no
+    // `oxleaf::Error`.
+    let page = app.app().get("/bare").header("accept", "text/html").await;
+    page.assert_status(500).assert_not_reported::<Error>();
+    assert!(!page.text().contains("Eddie Editor"), "{}", page.text());
+    let logged = reports.take();
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    assert!(
+        logged[0].starts_with("oxleaf: an error reached the error handler without into_http()")
+            && logged[0].contains("stale_version"),
+        "{logged:?}"
+    );
+
+    // An `internal` error that a bare `?` brings unconcealed: its cause is logged once, by Oxleaf,
+    // whether the answer is JSON or a page, and never reaches the client.
+    let bare = app
+        .app()
+        .get("/bare-broken")
+        .header("accept", "application/json")
+        .await;
+    bare.assert_status(500).assert_not_reported::<Error>();
+    assert_eq!(
+        bare.json(),
+        json!({ "error": { "kind": "internal", "message": "Internal error." } })
+    );
+    assert_eq!(reports.take(), vec![BROKEN_CAUSE.to_owned()]);
+    let page = app
+        .app()
+        .get("/bare-broken")
+        .header("accept", "text/html")
+        .await;
+    page.assert_status(500).assert_not_reported::<Error>();
+    assert!(!page.text().contains("refused"), "{}", page.text());
+    assert_eq!(reports.take(), vec![BROKEN_CAUSE.to_owned()]);
+}
+
+/// A queued listener of the app on `AccountUpdated` (AC-ACTION-78). The queue fake records its
+/// job, so it never runs.
+#[laravel::event::listener(queued)]
+pub async fn account_webhook(
+    _event: laravel::event::Event<oxleaf::action::events::AccountUpdated>,
+) {
+}
+
+#[laravel::test]
+async fn ac_action_78_a_queued_listener_on_an_oxleaf_event_gets_one_job_that_carries_it() {
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .events(|events| {
+            events.listen(account_webhook);
+        })
+        .build()
+        .await;
+    let queue = app.scope(async || laravel::queue::fake()).await;
+
+    app.as_user("ada")
+        .dispatch(oxleaf::auth::UpdateAccount {
+            name: Some("Ada Lovelace".to_owned()),
+            ..oxleaf::auth::UpdateAccount::default()
+        })
+        .await
+        .expect("UpdateAccount");
+
+    // `pushed` decodes each job as a worker decodes it.
+    let jobs = queue.pushed::<laravel::event::Queued<account_webhook>>();
+    assert_eq!(jobs.len(), 1, "one job of the queued listener");
+    let ada = oxleaf::id::UserId::from_uuid(app.id("user.ada")).expect("an id");
+    let event: &oxleaf::action::events::AccountUpdated = &jobs[0];
+    assert_eq!(event.user, ada);
+    assert_eq!(
+        event.meta,
+        oxleaf::action::EventMeta {
+            action: "UpdateAccount".to_owned(),
+            actor: Actor::User { user: ada },
+            source: Source::Admin,
+            at: "2026-12-01T12:00:00Z".parse().expect("a time"),
+        }
+    );
+    assert_eq!(
+        serde_json::to_value(event.meta.actor).expect("serializes"),
+        json!({ "kind": "user", "user": ada })
+    );
 }

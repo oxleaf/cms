@@ -101,7 +101,7 @@ impl RequestGuard for AdminSessions {
         match authenticate(request).await {
             Ok(current) => Ok(Some(current)),
             Err(error) if error.kind == ErrorKind::Unauthenticated => Ok(None),
-            Err(error) => Err(laravel::Error::from(error)),
+            Err(error) => Err(error.into_http()),
         }
     }
 }

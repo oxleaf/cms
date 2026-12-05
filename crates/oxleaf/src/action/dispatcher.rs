@@ -8,8 +8,8 @@ use serde_json::Value;
 
 use super::runtime::{actor_ref, conceal, user_only};
 use super::{
-    Action, ActionCx, ActionRegistry, Emitter, Error, ErrorData, ErrorKind, Event, Principal,
-    Runtime, WriteLog, WriteLogEntry,
+    Action, ActionCx, ActionRegistry, ContentEvent, Emitter, Error, ErrorData, ErrorKind,
+    Principal, Runtime, WriteLog, WriteLogEntry,
 };
 use crate::audit::{AuditCode, NewAuditEntry, TargetKind};
 use crate::auth::{ChangePassword, with_loaded_token};
@@ -223,7 +223,7 @@ impl Dispatcher {
     async fn commit_and_emit(
         &self,
         tx: Tx,
-        events: Vec<Box<dyn Event>>,
+        events: Vec<Box<dyn ContentEvent>>,
         entry: WriteLogEntry,
     ) -> Result<(), Error> {
         let emitter = Arc::clone(&self.emitter);
@@ -280,6 +280,7 @@ async fn commit(tx: Tx) -> Result<(), Error> {
 fn storage(error: StorageError) -> Error {
     if matches!(error, StorageError::Database { .. }) {
         report_storage("opening a dispatch's transaction", &error);
+        return Error::internal();
     }
     Error::from(error)
 }

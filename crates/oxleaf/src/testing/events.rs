@@ -2,11 +2,11 @@
 
 use serde_json::Value;
 
-use crate::action::{Event, EventMeta};
+use crate::action::{ContentEvent, EventMeta};
 
 /// One emitted event as the kit captured it at emission: its name, its meta and its JSON form
-/// (docs/spec/actions.md 9.2). It implements [`Event`], so a test reads it as it would read the
-/// event itself: `app.events()[0].to_json()`.
+/// (docs/spec/actions.md 9.2). It implements [`ContentEvent`], so a test reads it as it would read
+/// the event itself: `app.events()[0].to_json()`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CapturedEvent {
     name: &'static str,
@@ -16,7 +16,7 @@ pub struct CapturedEvent {
 
 impl CapturedEvent {
     /// The capture of `event`.
-    pub(crate) fn of(event: &dyn Event) -> CapturedEvent {
+    pub(crate) fn of(event: &dyn ContentEvent) -> CapturedEvent {
         CapturedEvent {
             name: event.name(),
             meta: event.meta().clone(),
@@ -25,7 +25,7 @@ impl CapturedEvent {
     }
 }
 
-impl Event for CapturedEvent {
+impl ContentEvent for CapturedEvent {
     fn name(&self) -> &'static str {
         self.name
     }

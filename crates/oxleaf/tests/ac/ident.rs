@@ -9,7 +9,7 @@ use laravel::auth::{Authenticate, Authenticated};
 use laravel::http::{Method, Request, Response};
 use laravel::time::Timestamp;
 use oxleaf::ErrorKind;
-use oxleaf::action::{ErrorData, Event, Principal, Source};
+use oxleaf::action::{ContentEvent, ErrorData, Principal, Source};
 use oxleaf::audit::{ActorKind, AuditCode, AuditEntry, AuditList, AuditLog, TargetKind};
 use oxleaf::auth::provision::{self, ProvisionUser};
 use oxleaf::auth::{
@@ -2842,7 +2842,7 @@ fn invitation_token(mail: &CapturedMail) -> String {
 
 /// The names of the events the app emitted, oldest first.
 fn event_names(app: &TestApp) -> Vec<&'static str> {
-    app.events().iter().map(Event::name).collect()
+    app.events().iter().map(ContentEvent::name).collect()
 }
 
 /// Asserts the `PermissionDenied` error and returns its reason.

@@ -24,7 +24,7 @@ use super::request::TestRequest;
 use super::seed::{Known, Names, SeedWriter, Target};
 use super::users::{self, Acting, SeedUser};
 use super::{Db, Fixture, current_db, paths};
-use crate::action::{Event, Observer, Principal, WriteLog, WriteLogEntry};
+use crate::action::{ContentEvent, Observer, Principal, WriteLog, WriteLogEntry};
 use crate::audit::AuditLog;
 use crate::auth::{SessionStarted, UserStatus};
 use crate::clock::{Clock, TestClock};
@@ -61,6 +61,14 @@ type Compute = Arc<dyn Fn() -> Value + Send + Sync>;
 /// The routes of [`TestAppBuilder::routing`], registered as the app's `with_routing` registers
 /// them.
 type AppRouting = Arc<dyn Fn(&mut Routing) + Send + Sync>;
+
+/// The listeners of [`TestAppBuilder::events`], registered as the app's `with_events` registers
+/// them.
+type AppEvents = Arc<dyn Fn(&mut laravel::event::Dispatcher) + Send + Sync>;
+
+/// The error handler configuration of [`TestAppBuilder::errors`], registered as the app's
+/// `with_errors` registers it.
+type AppErrors = Arc<dyn Fn(&mut laravel::errors::Errors) + Send + Sync>;
 
 /// An app built for one test: a shared handle. The app ends when the last clone is dropped;
 /// its database is removed then.
@@ -227,8 +235,12 @@ pub struct TestAppBuilder {
     routing: Vec<AppRouting>,
     /// The users to provision once the app has booted.
     users: Vec<SeedUser>,
-    /// The event listeners registered at boot.
+    /// The observers of content events registered at boot.
     listeners: Vec<Observer>,
+    /// The app's own listeners on the framework's event bus.
+    events: Vec<AppEvents>,
+    /// The app's own configuration of the framework's error handler.
+    errors: Vec<AppErrors>,
 }
 
 #[derive(Clone)]
@@ -302,6 +314,8 @@ impl TestApp {
             routing: Vec::new(),
             users: Vec::new(),
             listeners: Vec::new(),
+            events: Vec::new(),
+            errors: Vec::new(),
         }
     }
 
@@ -618,8 +632,7 @@ impl TestApp {
 
     /// The events the app's dispatcher emitted since the app was built, oldest first
     /// (docs/spec/actions.md 9): each as it was at emission, with its name, meta and JSON form.
-    /// harness.md 4.3 writes the element type `oxleaf::action::Event`, which is a trait;
-    /// [`CapturedEvent`] implements it.
+    /// [`CapturedEvent`] implements `oxleaf::action::ContentEvent`.
     #[must_use]
     pub fn events(&self) -> Vec<CapturedEvent> {
         self.inner
@@ -650,8 +663,11 @@ impl TestApp {
     }
 
     /// Runs a console command of this app, in the test's process: `app.command(&["migrate:status"])`.
+    /// Its console captures the output, so a generated command prints the compact forms of
+    /// docs/spec/actions.md 11.5 whatever the test process's own streams are.
     pub async fn command(&self, argv: &[&str]) -> CommandOutput {
-        let result = self.inner.app.command_args(argv.iter().copied()).await;
+        let result =
+            crate::cli::captured_output(self.inner.app.command_args(argv.iter().copied())).await;
         CommandOutput {
             exit_code: i32::from(result.exit_code()),
             stdout: result.output().to_owned(),
@@ -823,12 +839,34 @@ impl TestAppBuilder {
         self
     }
 
-    /// An event listener registered at boot: it sees every event the app's dispatcher emits,
-    /// after the commit, in emission order (docs/spec/actions.md 9). harness.md 4.2 writes its
-    /// argument `&oxleaf::action::Event`, which is a trait: the listener takes `&dyn Event`. A
-    /// listener that panics is logged and changes nothing.
-    pub fn listener(mut self, f: impl Fn(&dyn Event) + Send + Sync + 'static) -> Self {
+    /// An observer registered at boot: it sees every content event the app's dispatcher emits,
+    /// after the commit, in emission order, before the framework's bus (docs/spec/actions.md 9).
+    /// An observer that panics is logged and changes nothing.
+    pub fn listener(mut self, f: impl Fn(&dyn ContentEvent) + Send + Sync + 'static) -> Self {
         self.listeners.push(Arc::new(f));
+        self
+    }
+
+    /// Listeners of the app itself on the framework's event bus, registered as the app's
+    /// `with_events` registers them: `events.listen(..)`, or
+    /// `events.discover(env!("CARGO_CRATE_NAME"))` for the `#[listener]` and
+    /// `#[listener(queued)]` functions of a test crate (docs/spec/harness.md 4.2).
+    pub fn events(
+        mut self,
+        f: impl Fn(&mut laravel::event::Dispatcher) + Send + Sync + 'static,
+    ) -> Self {
+        self.events.push(Arc::new(f));
+        self
+    }
+
+    /// The app's own configuration of the framework's error handler, registered as the app's
+    /// `with_errors` registers it, after Oxleaf's provider: for example a reporter that records
+    /// what the app reports (docs/spec/harness.md 4.2, actions.md AC-ACTION-77).
+    pub fn errors(
+        mut self,
+        f: impl Fn(&mut laravel::errors::Errors) + Send + Sync + 'static,
+    ) -> Self {
+        self.errors.push(Arc::new(f));
         self
     }
 
@@ -957,7 +995,7 @@ impl TestAppBuilder {
                     .unwrap_or_else(PoisonError::into_inner)
                     .clear();
             }))
-            .observe(Arc::new(move |event: &dyn Event| {
+            .observe(Arc::new(move |event: &dyn ContentEvent| {
                 capture
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -966,8 +1004,16 @@ impl TestAppBuilder {
         for listener in self.listeners {
             provider = provider.observe(listener);
         }
-        let app = create(&directory, environment, provider, self.routes, self.routing)
-            .map_err(|error| BootFailure::new(error.to_string(), None))?;
+        let app = create(
+            &directory,
+            environment,
+            provider,
+            self.routes,
+            self.routing,
+            self.events,
+            self.errors,
+        )
+        .map_err(|error| BootFailure::new(error.to_string(), None))?;
         app.boot()
             .await
             .map_err(|error| BootFailure::new(boot_text(&error), Some(&error)))?;
@@ -1127,12 +1173,24 @@ fn create(
     provider: OxleafServiceProvider,
     routes: Vec<Route>,
     app_routing: Vec<AppRouting>,
+    app_events: Vec<AppEvents>,
+    app_errors: Vec<AppErrors>,
 ) -> Result<Application, StartupError> {
     Application::configure()
         .for_testing(&directory.0)
         .with_envs(environment)
         .with_providers(move |providers| {
             providers.add(provider);
+        })
+        .with_events(move |events, _| {
+            for listeners in &app_events {
+                listeners(events);
+            }
+        })
+        .with_errors(move |errors, _| {
+            for configure in &app_errors {
+                configure(errors);
+            }
         })
         .with_routing(move |routing, _| {
             routing.health(HEALTH_PATH);
@@ -1192,6 +1250,8 @@ pub(crate) async fn migrate(db: Db, url: &str) {
         OxleafServiceProvider::with_registration(registration),
         Vec::new(),
         Vec::new(),
+        Vec::new(),
+        Vec::new(),
     )
     .unwrap_or_else(|error| panic!("the template's app cannot be created: {error}"));
 
@@ -1228,6 +1288,8 @@ pub(crate) async fn load_seed(db: Db, url: &str, seed: Fixture) {
         &directory,
         environment,
         OxleafServiceProvider::with_registration(registration),
+        Vec::new(),
+        Vec::new(),
         Vec::new(),
         Vec::new(),
     )

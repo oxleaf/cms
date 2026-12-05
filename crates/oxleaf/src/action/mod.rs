@@ -11,7 +11,8 @@
 //! - Input and output schemas (5.1, [`Handle`]) and decoding (5.2).
 //! - [`Read`], [`ReadRegistry`] (8): read operations, filtered by the principal's permissions;
 //!   [`SchemaDescribe`] (8.4) is the first call of an agent.
-//! - [`Event`] and [`events`] (9): emitted on the framework's event bus after the commit.
+//! - [`ContentEvent`] and [`events`] (9): emitted on the framework's event bus after the commit;
+//!   each event derives the framework's `Event` and `Queueable`, so a listener may be queued.
 //! - [`WriteLog`] (10): the writes of test mode, behind its endpoint `actions` (harness.md 5.4).
 //!
 //! The registries and the dispatcher are singletons of the app's container. Their public
@@ -45,7 +46,7 @@ pub use self::dispatcher::Dispatcher;
 pub use self::error::{Error, ErrorData, ErrorKind, InputIssue};
 #[doc(hidden)]
 pub use self::event::BusEvent;
-pub use self::event::{Event, EventMeta};
+pub use self::event::{ContentEvent, EventMeta};
 pub use self::meta::{Action, ActionCx, ActionMeta, AuditDraft, Outcome, Permission};
 pub use self::principal::{Actor, Principal, Source};
 pub use self::read::{Read, ReadCx, ReadEntry, ReadMeta, ReadRegistry};

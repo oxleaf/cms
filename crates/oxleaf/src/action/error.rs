@@ -197,6 +197,54 @@ impl Error {
         }
         json!({ "error": error })
     }
+
+    /// The error as the framework's error handler takes it (docs/spec/actions.md 4.5): this value
+    /// with its kind's HTTP status, and for `rate_limited` the header `Retry-After`. The framework
+    /// gives an error type one status, so a handler returns `Err(error.into_http())` rather than a
+    /// bare `?`, which leaves the error a 500 for every request that does not expect JSON. The
+    /// renderer the provider registers answers a request that expects JSON with
+    /// [`to_json`](Self::to_json).
+    ///
+    /// An `internal` error that still holds its cause writes the cause to the framework's log here
+    /// and goes on as `Internal error.`; the framework does not report Oxleaf errors itself.
+    pub fn into_http(self) -> laravel::Error {
+        let error = self.concealed();
+        let retry_after = match error.data {
+            ErrorData::RateLimited {
+                retry_after_seconds,
+            } => Some(retry_after_seconds),
+            _ => None,
+        };
+        let error = laravel::Error::new(error.kind.http_status(), error);
+        match retry_after {
+            Some(seconds) => error.with_header("retry-after", seconds.to_string()),
+            None => error,
+        }
+    }
+
+    /// The error as a client may see it (docs/spec/actions.md 4.2, 4.5): an `internal` error
+    /// becomes [`Error::internal`], and the cause it still held goes to the framework's log; any
+    /// other error stays as it is. An error that is already concealed writes nothing, so a cause
+    /// is logged once however many boundaries the error passes.
+    pub(crate) fn concealed(self) -> Error {
+        if self.kind != ErrorKind::Internal {
+            return self;
+        }
+        self.report_cause();
+        Error::internal()
+    }
+
+    /// Writes the cause of an `internal` error that still holds it to the framework's log, as
+    /// Oxleaf's own report: the framework never reports an `oxleaf::Error`
+    /// (docs/spec/actions.md 4.5).
+    pub(crate) fn report_cause(&self) {
+        if self.kind == ErrorKind::Internal && self.message != INTERNAL_MESSAGE {
+            laravel::report(laravel::Error::msg(format!(
+                "oxleaf: internal error: {}",
+                self.message
+            )));
+        }
+    }
 }
 
 impl ErrorData {
@@ -534,5 +582,35 @@ mod tests {
             json!({ "error": { "kind": "internal", "message": "Internal error." } })
         );
         assert_eq!(Error::internal().message, "Internal error.");
+    }
+
+    #[test]
+    fn into_http_keeps_the_error_and_gives_it_the_kinds_status() {
+        let stale = Error::new(
+            ErrorKind::StaleVersion,
+            "The working draft changed since version 7.",
+            ErrorData::StaleVersion {
+                current_version: Version::new(8).expect("a version"),
+                actor: eddie(),
+                at: at(),
+            },
+        );
+
+        let http = stale.clone().into_http();
+
+        assert_eq!(http.status(), 409);
+        assert_eq!(http.downcast_ref::<Error>(), Some(&stale));
+        assert_eq!(Error::internal().into_http().status(), 500);
+    }
+
+    #[test]
+    fn into_http_conceals_the_cause_of_an_internal_error() {
+        let broken = Error::new(ErrorKind::Internal, "connection refused", ErrorData::None);
+
+        let http = broken.into_http();
+
+        assert_eq!(http.status(), 500);
+        assert_eq!(http.downcast_ref::<Error>(), Some(&Error::internal()));
+        assert!(!http.to_string().contains("connection refused"), "{http}");
     }
 }

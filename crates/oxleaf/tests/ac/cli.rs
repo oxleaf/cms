@@ -10,6 +10,7 @@ use oxleaf::testing::ux::FIXTURE_AGENT_TOKEN;
 use oxleaf::testing::{Fixture, TestApp};
 use serde_json::{Value, json};
 
+use crate::action::Reports;
 use crate::schemas::action_lab::{self, LabFlagClash};
 use crate::schemas::harness_mini;
 
@@ -699,6 +700,53 @@ async fn a_generated_command_runs_in_the_apps_process_with_the_registrations_tes
     assert_eq!(issue["pointer"], "/mode");
     assert_eq!(issue["code"], "enum");
     assert_eq!(app.write_log().len(), 1);
+}
+
+#[laravel::test]
+async fn a_failed_database_logs_its_cause_once_and_the_cli_prints_internal_error() {
+    let reports = Reports::default();
+    let app = harness_mini::builder()
+        .errors(reports.record())
+        .build()
+        .await;
+    // Without the users' table, looking up the actor of `--as` and creating a user both fail.
+    app.database()
+        .query("ALTER TABLE oxleaf_users RENAME TO oxleaf_users_gone", &[])
+        .await;
+    reports.take();
+    let internal = json!({ "error": { "kind": "internal", "message": "Internal error." } });
+
+    let commands: [&[&str]; 2] = [
+        &["oxleaf:user:list", "--as", "uma@lab.test"],
+        &[
+            "oxleaf:user",
+            "--email",
+            "new@lab.test",
+            "--name",
+            "New Lab",
+            "--role",
+            "all",
+            "--invite",
+        ],
+    ];
+
+    for command in commands {
+        let output = app.command(command).await;
+        assert_eq!(output.exit_code, 1, "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert_eq!(one_json_line(&output.stderr), internal);
+        // The cause goes to the log once, by Oxleaf, and never to the output.
+        let logged = reports.take();
+        assert_eq!(logged.len(), 1, "{logged:?}");
+        assert!(
+            logged[0].starts_with("oxleaf: internal error: ") && logged[0].contains("oxleaf_users"),
+            "{logged:?}"
+        );
+        assert!(!output.stderr.contains("oxleaf_users"), "{output:?}");
+    }
+    app.database()
+        .query("ALTER TABLE oxleaf_users_gone RENAME TO oxleaf_users", &[])
+        .await;
 }
 
 #[laravel::test]

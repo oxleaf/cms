@@ -9,6 +9,7 @@ use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
 use laravel::http::middleware::TrustHosts;
+use laravel::http::{IntoResponse as _, Json, Response};
 
 use crate::Oxleaf;
 use crate::action::{ActionRegistry, ReadEntry};
@@ -368,6 +369,30 @@ impl ServiceProvider for OxleafServiceProvider {
             app.instance_as::<Roles>(Arc::clone(roles));
         }
 
+        // `oxleaf::Error` in the framework's error handler (docs/spec/actions.md 4.5): a request
+        // that expects JSON gets `to_json()` with the kind's status, any other request the
+        // framework's error page, which carries no payload member. Oxleaf logs the cause of an
+        // `internal` error itself when it conceals the error, so the framework reports none; an
+        // error that a bare `?` brings here unconcealed is concealed now, and one that the page
+        // answers with a 5xx its kind does not have gets a line of its own, so no 500 is silent.
+        // These touch `oxleaf::Error` only; an app's own renderer for it runs first.
+        let errors = app.errors();
+        errors.dont_report::<crate::Error>();
+        errors.render(|error: &crate::Error, request, status| {
+            error.report_cause();
+            if request.expects_json() {
+                return Some(error_response(error));
+            }
+            if status.is_server_error() && status.as_u16() != error.kind.http_status() {
+                laravel::report(laravel::Error::msg(format!(
+                    "oxleaf: an error reached the error handler without into_http(), so its page \
+                     is a {}: {error}",
+                    status.as_u16()
+                )));
+            }
+            None
+        });
+
         // The admin's request guard (docs/spec/editorial-access.md 11.2 rule 1), a container
         // service that `Authenticate::via::<AdminSessions>()` resolves. The app's own auth
         // configuration and its session guard stay as they are.
@@ -725,6 +750,13 @@ impl OxleafServiceProvider {
         }
         errors
     }
+}
+
+/// An `oxleaf::Error` as JSON: the kind's HTTP status and the body `Error::to_json()` as
+/// `application/json` (docs/spec/actions.md 4.5). The renderer and the stages of `/mcp` that
+/// answer before `rmcp` runs build their error responses with it.
+pub(crate) fn error_response(error: &crate::Error) -> Response {
+    Json(error.to_json()).with_status(error.kind.http_status())
 }
 
 /// The `OXLEAF_` variables of `env` that are neither in the catalogue nor the variable of a site

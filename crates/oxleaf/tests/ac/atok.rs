@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::panic::AssertUnwindSafe;
 
 use laravel::time::Timestamp;
-use oxleaf::action::{Actor, ErrorData, Event, Principal, Source};
+use oxleaf::action::{Actor, ContentEvent, ErrorData, Principal, Source};
 use oxleaf::audit::{AuditCode, AuditEntry, AuditList, AuditLog, TargetKind, TargetState};
 use oxleaf::auth::provision::{self, ProvisionToken};
 use oxleaf::auth::{
@@ -135,7 +135,7 @@ async fn newest_audit(app: &TestApp) -> AuditEntry {
 
 /// The names of the events emitted since the app was built, oldest first.
 fn event_names(app: &TestApp) -> Vec<&'static str> {
-    app.events().iter().map(Event::name).collect()
+    app.events().iter().map(ContentEvent::name).collect()
 }
 
 /// The `PermissionDenied` payload of an error, as `(permission, site, reason)`.
@@ -242,7 +242,7 @@ async fn ac_atok_02_the_secret_is_stored_only_as_its_hash_and_appears_nowhere_el
         .await;
     let list = token_list(&app, "eddie", json!({})).await.expect("his own");
     let entry = newest_audit(&app).await;
-    let events: Vec<Value> = app.events().iter().map(Event::to_json).collect();
+    let events: Vec<Value> = app.events().iter().map(ContentEvent::to_json).collect();
     let write_log = serde_json::to_string(&app.write_log()).expect("serializes");
 
     let row = rows

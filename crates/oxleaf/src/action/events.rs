@@ -1,16 +1,20 @@
 //! The events of the actions and system operations (docs/spec/actions.md 9.3).
 //!
 //! Each event is a public struct named as in the table of 9.3, with a public `meta`
-//! ([`EventMeta`](super::EventMeta)) and one public field per payload member. An app listens to
-//! one on the framework's event bus by its type:
+//! ([`EventMeta`](super::EventMeta)) and one public field per payload member. It implements
+//! [`ContentEvent`](super::ContentEvent) and derives the framework's `Event` and `Queueable`, so an
+//! app listens to one on the framework's event bus by its type, inline or on a queue worker:
 //!
 //! ```ignore
-//! .with_events(|events, _| {
-//!     events.listen(|event: laravel::event::Event<oxleaf::action::events::LeafUpdated>| async move {
-//!         // purge a cache, call a webhook, …
-//!     });
-//! })
+//! #[listener(queued)]
+//! pub async fn purge_cache(event: Event<oxleaf::action::events::LeafUpdated>) -> laravel::Result<()> {
+//!     // purge a cache, call a webhook, …
+//! }
 //! ```
+//!
+//! A queued listener's job stores the event's `serde` form: `meta` and the payload fields under
+//! their names. That form is a compatibility contract (9.1): a payload field added later carries
+//! `#[serde(default)]`, and a renamed one keeps its old name with `#[serde(alias = "…")]`.
 //!
 //! The events arrive with the slices that build their actions. So far: the events of the user and
 //! account actions (editorial-access.md 11.6, 11.7), each with the user it is about, and of the
@@ -18,11 +22,12 @@
 
 use crate::id::{TokenId, UserId};
 
-/// Declares an event: a public struct with `meta` and the payload fields, and its [`Event`]
+/// Declares an event: a public struct with `meta` and the payload fields that derives the
+/// framework's `Event` and `Queueable` and `serde`'s traits, and its [`ContentEvent`]
 /// implementation whose JSON form is the flat object of 9.2 (`event`, the meta members, then the
 /// payload fields in declaration order, each in its `serde` form).
 ///
-/// [`Event`]: super::Event
+/// [`ContentEvent`]: super::ContentEvent
 macro_rules! event {
     (
         $(#[$doc:meta])*
@@ -31,13 +36,21 @@ macro_rules! event {
         }
     ) => {
         $(#[$doc])*
-        #[derive(Clone, Debug, PartialEq)]
+        #[derive(
+            Clone,
+            Debug,
+            PartialEq,
+            ::serde::Serialize,
+            ::serde::Deserialize,
+            ::laravel::event::Event,
+            ::laravel::queue::Queueable,
+        )]
         pub struct $name {
             pub meta: $crate::action::EventMeta,
             $($(#[$field_doc])* pub $field: $type,)*
         }
 
-        impl $crate::action::Event for $name {
+        impl $crate::action::ContentEvent for $name {
             fn name(&self) -> &'static str {
                 stringify!($name)
             }
