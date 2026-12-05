@@ -1,30 +1,34 @@
-//! The limits of `/mcp` (docs/spec/actions.md 12.8 to 12.10): the stages 2, 3 and 5 of 12.2 and
-//! the time limit of one `tools/list` or `tools/call`.
+//! The limits of `/mcp` (docs/spec/actions.md 12.8 to 12.10): the stages 2, 3 and 5 of 12.2,
+//! boot check 9 and the time limit of one `tools/list` or `tools/call`.
 //!
 //! - [`BodyLimit`], stage 2: a body over 2 MiB is answered 413 and never reaches `rmcp`. The
-//!   route also carries the framework's own body limit of the same size, which answers a
-//!   `Content-Length` over it as soon as the request is routed ("Framework assumptions to
-//!   verify" #3); a body sent without a length is held to the limit here, while it is read.
+//!   route also carries the framework's `LimitBody` of the same size, which answers a
+//!   `Content-Length` over it as soon as the request is routed, but holds a body without one to
+//!   the limit only around the handler, after the route's middleware; stage 2 reads that body
+//!   through a `Limited` of its own and answers the limit's read error 413, as the framework's
+//!   own body reading does.
 //! - [`OriginCheck`], stage 3: a request without `Origin` passes; one with `Origin` passes only
 //!   when it is the admin origin or one of `OXLEAF_MCP_ALLOWED_ORIGINS`; anything else, `null`
 //!   included, is answered 403 with kind `permission_denied`. No CORS headers are added.
-//! - [`RateLimit`], stage 5: per agent token, `OXLEAF_MCP_RATE_LIMIT` requests per window of 60
-//!   seconds on the app clock ([`RateLimiter`]); over the limit, 429 with `Retry-After` and kind
-//!   `rate_limited`, and nothing is dispatched. The counters live in memory, one set per app; a
-//!   test-mode reset empties them (docs/spec/harness.md 5.2 rule 4).
+//! - [`RateLimit`], stage 5: per agent token, `OXLEAF_MCP_RATE_LIMIT` requests per 60 seconds,
+//!   counted by `laravel::rate_limit` (a token bucket in the app's default cache store, on the
+//!   framework clock); over the limit, 429 with `Retry-After` and kind `rate_limited`, and nothing
+//!   is dispatched. [`check_cache_store`] is boot check 9: it refuses the `discard` store, which
+//!   would let every request past.
 //! - The time limit (`OXLEAF_MCP_TIMEOUT_MS`, real time) is applied by `McpServer` around every
 //!   `tools/list` and `tools/call`, over HTTP and over stdio; [`backstop`] is the route's
 //!   framework timeout, five seconds above it.
 
-use std::collections::HashMap;
-use std::pin::Pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::error::Error as StdError;
+use std::sync::Arc;
 use std::time::Duration;
 
+use http_body_util::LengthLimitError;
 use laravel::axum;
-use laravel::axum::body::{Body, Bytes, HttpBody};
+use laravel::axum::body::{Body, Bytes};
+use laravel::config::cache::{Cache, StoreConfig};
 use laravel::http::{Middleware, Next, Request, Response, header};
-use laravel::time::{SignedDuration, Timestamp};
+use laravel::rate_limit::{self, Limit};
 
 use super::auth::{McpPrincipal, error_response};
 use crate::action::{Actor, Error, ErrorData, ErrorKind};
@@ -34,15 +38,8 @@ use crate::install::OxleafConfig;
 /// The largest request body: 2 MiB (12.8, TC-ACTIONS-10).
 pub(crate) const BODY_LIMIT: usize = 2_097_152;
 
-/// The length of a rate-limit window (12.9).
-const WINDOW: SignedDuration = SignedDuration::from_secs(60);
-
 /// How far the route's framework timeout lies above the time limit (12.8).
 const BACKSTOP_MARGIN: Duration = Duration::from_secs(5);
-
-/// From this many counters on, the counters of ended windows are dropped, so a long-running app
-/// keeps only the tokens that are calling.
-const PRUNE_AT: usize = 1024;
 
 /// The time one `tools/list` or `tools/call` may take: `OXLEAF_MCP_TIMEOUT_MS` (12.8).
 pub(crate) fn time_limit(config: &OxleafConfig) -> Duration {
@@ -87,23 +84,23 @@ impl Middleware for BodyLimit {
 ///
 /// # Errors
 ///
-/// 413 when the body has more than `limit` bytes; 400 when it cannot be read.
-async fn read_limited(mut body: Body, limit: usize) -> laravel::Result<Bytes> {
-    let expected = usize::try_from(body.size_hint().lower()).unwrap_or(limit);
-    let mut buffer = Vec::with_capacity(expected.min(limit));
-    while let Some(frame) = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await {
-        let frame =
-            frame.map_err(|_| laravel::abort_with(400, "The request body cannot be read."))?;
-        let Ok(data) = frame.into_data() else {
-            // Trailers carry no body bytes.
-            continue;
-        };
-        if data.len() > limit.saturating_sub(buffer.len()) {
-            return Err(too_large());
+/// 413 when the body has more than `limit` bytes, or the route's `LimitBody` stopped it; 400 when
+/// it cannot be read.
+async fn read_limited(body: Body, limit: usize) -> laravel::Result<Bytes> {
+    axum::body::to_bytes(body, limit).await.map_err(|error| {
+        if is_over_limit(&error) {
+            too_large()
+        } else {
+            laravel::abort_with(400, "The request body cannot be read.")
         }
-        buffer.extend_from_slice(&data);
-    }
-    Ok(Bytes::from(buffer))
+    })
+}
+
+/// Whether a body read failed on a length limit, wherever in the error's source chain the
+/// `LengthLimitError` sits (the framework's own check is crate-private).
+fn is_over_limit(error: &(dyn StdError + 'static)) -> bool {
+    std::iter::successors(Some(error), |&error| error.source())
+        .any(<dyn StdError>::is::<LengthLimitError>)
 }
 
 /// The answer to a body over the limit: the framework's own 413.
@@ -184,105 +181,31 @@ fn origin_denied() -> Error {
 
 // --- Stage 5: the rate limit ---------------------------------------------------------------------
 
-/// The rate-limit counters of one app (12.9, TC-ACTIONS-11): per agent token, the window it is
-/// in and how many requests it made there. They live in memory only, so with several app
-/// instances the effective limit is the limit times the number of instances.
-#[derive(Default, Debug)]
-pub(crate) struct RateLimiter {
-    windows: Mutex<HashMap<TokenId, Window>>,
-}
-
-/// One token's window: when it started, and the requests counted in it.
+/// Stage 5 of `/mcp` (12.2, 12.9, D-FIT-14): every request that `AgentTokenAuth` let through
+/// takes one attempt from its token's bucket, whatever its method. Over the limit it is answered
+/// 429 with `Retry-After` and `Error::to_json()` of kind `rate_limited`; when the cache store
+/// fails, 503 with kind `unavailable`. Either way it is not dispatched.
 #[derive(Clone, Copy, Debug)]
-struct Window {
-    start: Timestamp,
-    count: u32,
-}
-
-impl Window {
-    fn end(self) -> Timestamp {
-        self.start + WINDOW
-    }
-}
-
-impl RateLimiter {
-    /// Counts a request of `token` at `now` against `limit` requests per window.
-    ///
-    /// A window starts with the token's first request after its previous window ended, and ends
-    /// 60 seconds later. `limit` 0 switches the limit off: nothing is counted.
-    ///
-    /// # Errors
-    ///
-    /// When the token already made `limit` requests in its window: the seconds until the window
-    /// ends, rounded up and at least 1. The request is not counted.
-    pub(crate) fn hit(&self, token: TokenId, now: Timestamp, limit: u32) -> Result<(), u32> {
-        if limit == 0 {
-            return Ok(());
-        }
-        let mut windows = self.lock();
-        if windows.len() >= PRUNE_AT {
-            windows.retain(|_, window| now < window.end());
-        }
-        let window = windows.entry(token).or_insert(Window {
-            start: now,
-            count: 0,
-        });
-        if now >= window.end() {
-            *window = Window {
-                start: now,
-                count: 0,
-            };
-        }
-        if window.count < limit {
-            window.count += 1;
-            return Ok(());
-        }
-        Err(seconds_until(window.end(), now))
-    }
-
-    /// Empties every counter: a test-mode reset (docs/spec/harness.md 5.2 rule 4).
-    #[cfg(any(test, feature = "testing"))]
-    pub(crate) fn clear(&self) {
-        self.lock().clear();
-    }
-
-    fn lock(&self) -> MutexGuard<'_, HashMap<TokenId, Window>> {
-        self.windows.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-/// The whole seconds from `now` until `end`, rounded up, and at least 1.
-fn seconds_until(end: Timestamp, now: Timestamp) -> u32 {
-    let millis = u64::try_from(end.duration_since(now).as_millis()).unwrap_or(0);
-    u32::try_from(millis.div_ceil(1000))
-        .unwrap_or(u32::MAX)
-        .max(1)
-}
-
-/// Stage 5 of `/mcp` (12.2, 12.9): every request that `AgentTokenAuth` let through counts
-/// against its token's window, whatever its method. Over the limit it is answered 429 with
-/// `Retry-After` and `Error::to_json()` of kind `rate_limited`, and it is not dispatched.
-#[derive(Clone, Debug)]
 pub(crate) struct RateLimit {
-    limiter: Arc<RateLimiter>,
-    /// `OXLEAF_MCP_RATE_LIMIT`: requests per token per window; 0 is off.
-    limit: u32,
+    /// `OXLEAF_MCP_RATE_LIMIT` requests per minute; `None` for 0, which is off.
+    limit: Option<Limit>,
 }
 
 impl RateLimit {
-    pub(crate) fn new(limiter: Arc<RateLimiter>, config: &OxleafConfig) -> RateLimit {
+    /// The stage for `OXLEAF_MCP_RATE_LIMIT` requests per minute.
+    pub(crate) fn per_minute(requests: u32) -> RateLimit {
+        // A `Limit` of 0 panics, so 0 means no limiter at all...
         RateLimit {
-            limiter,
-            limit: config.mcp_rate_limit,
+            limit: (requests > 0).then(|| Limit::per_minute(requests)),
         }
     }
 }
 
 impl Middleware for RateLimit {
     async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
-        if self.limit == 0 {
+        let Some(limit) = self.limit else {
             return Ok(next.run(request).await);
-        }
+        };
         // `AgentTokenAuth` runs before this stage and puts the principal of every request it
         // lets through into the request.
         let Some(Actor::Token { token, .. }) = request
@@ -291,11 +214,29 @@ impl Middleware for RateLimit {
         else {
             return Ok(error_response(&Error::internal()));
         };
-        match self.limiter.hit(token, crate::clock::now(), self.limit) {
-            Ok(()) => Ok(next.run(request).await),
-            Err(seconds) => Ok(rate_limited(seconds)),
+        match rate_limit::attempt(&bucket_key(token), limit).await {
+            Ok(Ok(_quota)) => Ok(next.run(request).await),
+            Ok(Err(over)) => Ok(rate_limited(whole_seconds_up(*over.retry_after()))),
+            Err(cause) => {
+                laravel::report(laravel::Error::msg(format!(
+                    "oxleaf: the /mcp rate limit could not be counted: {cause:#}"
+                )));
+                Ok(error_response(&cache_unavailable()))
+            }
         }
     }
+}
+
+/// The key of a token's bucket (12.9).
+fn bucket_key(token: TokenId) -> String {
+    format!("oxleaf:mcp:{token}")
+}
+
+/// The whole seconds of `duration`, rounded up, and at least 1 (12.9).
+fn whole_seconds_up(duration: Duration) -> u32 {
+    u32::try_from(duration.as_nanos().div_ceil(1_000_000_000))
+        .unwrap_or(u32::MAX)
+        .max(1)
 }
 
 /// The answer to a request over the limit (12.9, actions.md 4.5): 429, `Retry-After` and the
@@ -311,13 +252,42 @@ fn rate_limited(seconds: u32) -> Response {
     error_response(&error).with_header(header::RETRY_AFTER, seconds.to_string())
 }
 
+/// The error of a request whose attempt the cache store could not count (12.9): the limit never
+/// fails open.
+fn cache_unavailable() -> Error {
+    Error::new(
+        ErrorKind::Unavailable,
+        "The rate limit could not be checked; try again.",
+        ErrorData::None,
+    )
+}
+
+/// Boot check 9 (docs/spec/starter-hosting.md 3.2, actions.md 12.9): with the limit on, the
+/// app's default cache store must keep values, because the `discard` store would let every
+/// request past. It reads the store's configuration, never the store.
+///
+/// # Errors
+///
+/// The message of the boot when the default store uses the `discard` driver while
+/// `requests_per_minute` (`OXLEAF_MCP_RATE_LIMIT`) is above 0.
+pub(crate) fn check_cache_store(cache: &Cache, requests_per_minute: u32) -> laravel::Result<()> {
+    if requests_per_minute == 0 {
+        return Ok(());
+    }
+    match cache.stores.get(&cache.default) {
+        Some(StoreConfig::Discard) => Err(laravel::Error::msg(format!(
+            "oxleaf: OXLEAF_MCP_RATE_LIMIT is above 0, but the default cache store `{}` keeps \
+             nothing; set CACHE_STORE to a store that keeps values, such as database or redis, \
+             or set OXLEAF_MCP_RATE_LIMIT=0",
+            cache.default
+        ))),
+        _ => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn at(text: &str) -> Timestamp {
-        text.parse().expect("an RFC 3339 time")
-    }
 
     fn origin_check(allowed: &[&str]) -> OriginCheck {
         OriginCheck {
@@ -325,78 +295,53 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_token_gets_limit_requests_per_window_and_then_the_seconds_until_it_ends() {
-        let limiter = RateLimiter::default();
-        let token = TokenId::new();
-        let start = at("2026-12-01T12:00:00Z");
-
-        assert_eq!(limiter.hit(token, start, 3), Ok(()));
-        assert_eq!(limiter.hit(token, at("2026-12-01T12:00:10Z"), 3), Ok(()));
-        assert_eq!(limiter.hit(token, at("2026-12-01T12:00:20Z"), 3), Ok(()));
-        assert_eq!(limiter.hit(token, at("2026-12-01T12:00:20Z"), 3), Err(40));
-        assert_eq!(
-            limiter.hit(token, at("2026-12-01T12:00:59.001Z"), 3),
-            Err(1)
-        );
-        assert_eq!(
-            limiter.hit(token, at("2026-12-01T12:00:59.999Z"), 3),
-            Err(1)
-        );
-        assert_eq!(limiter.hit(token, at("2026-12-01T12:00:00.5Z"), 3), Err(60));
-        // The window ends 60 seconds after its first request; the next request starts a new one.
-        assert_eq!(limiter.hit(token, at("2026-12-01T12:01:00Z"), 3), Ok(()));
-        assert_eq!(limiter.hit(token, at("2026-12-01T12:01:30Z"), 3), Ok(()));
-        assert_eq!(limiter.hit(token, at("2026-12-01T12:01:59Z"), 3), Ok(()));
-        assert_eq!(limiter.hit(token, at("2026-12-01T12:01:59Z"), 3), Err(1));
+    fn cache_on(store: &str) -> Cache {
+        Cache {
+            default: store.to_owned(),
+            ..Cache::default()
+        }
     }
 
     #[test]
-    fn a_window_starts_with_the_first_request_after_the_previous_one_ended() {
-        let limiter = RateLimiter::default();
-        let token = TokenId::new();
-
-        assert_eq!(limiter.hit(token, at("2026-12-01T12:00:00Z"), 1), Ok(()));
-        // Long after the first window: the new window starts at 12:05:00, not at 12:05:00 minus
-        // a whole number of windows.
-        assert_eq!(limiter.hit(token, at("2026-12-01T12:05:00Z"), 1), Ok(()));
-        assert_eq!(limiter.hit(token, at("2026-12-01T12:05:59Z"), 1), Err(1));
-        assert_eq!(limiter.hit(token, at("2026-12-01T12:06:00Z"), 1), Ok(()));
+    fn retry_after_is_the_whole_seconds_rounded_up_and_at_least_1() {
+        assert_eq!(whole_seconds_up(Duration::ZERO), 1);
+        assert_eq!(whole_seconds_up(Duration::from_nanos(1)), 1);
+        assert_eq!(whole_seconds_up(Duration::from_millis(100)), 1);
+        assert_eq!(whole_seconds_up(Duration::from_secs(20)), 20);
+        assert_eq!(whole_seconds_up(Duration::new(20, 1)), 21);
+        assert_eq!(whole_seconds_up(Duration::from_secs(60)), 60);
+        assert_eq!(whole_seconds_up(Duration::MAX), u32::MAX);
     }
 
     #[test]
-    fn tokens_count_apart_zero_is_off_and_clear_empties_every_counter() {
-        let limiter = RateLimiter::default();
+    fn every_token_has_a_bucket_of_its_own() {
         let (first, second) = (TokenId::new(), TokenId::new());
-        let now = at("2026-12-01T12:00:00Z");
 
-        assert_eq!(limiter.hit(first, now, 1), Ok(()));
-        assert_eq!(limiter.hit(first, now, 1), Err(60));
-        assert_eq!(limiter.hit(second, now, 1), Ok(()));
-        for _ in 0..100 {
-            assert_eq!(limiter.hit(first, now, 0), Ok(()));
-        }
-        limiter.clear();
-        assert_eq!(limiter.hit(first, now, 1), Ok(()));
+        assert_eq!(bucket_key(first), format!("oxleaf:mcp:{first}"));
+        assert_ne!(bucket_key(first), bucket_key(second));
     }
 
     #[test]
-    fn ended_windows_are_dropped_once_there_are_many_counters() {
-        let limiter = RateLimiter::default();
-        let start = at("2026-12-01T12:00:00Z");
-        for _ in 0..PRUNE_AT {
-            limiter
-                .hit(TokenId::new(), start, 5)
-                .expect("under the limit");
+    fn a_rate_limit_of_0_has_no_limiter() {
+        assert_eq!(RateLimit::per_minute(0).limit, None);
+        assert_eq!(
+            RateLimit::per_minute(600).limit,
+            Some(Limit::per_minute(600))
+        );
+    }
+
+    #[test]
+    fn boot_check_9_refuses_the_discard_store_only_while_the_limit_is_on() {
+        let refused = check_cache_store(&cache_on("discard"), 3).expect_err("discard with a limit");
+        let message = refused.to_string();
+
+        assert!(message.starts_with("oxleaf: "), "{message}");
+        assert!(message.contains("CACHE_STORE"), "{message}");
+        assert!(message.contains("`discard`"), "{message}");
+        assert!(check_cache_store(&cache_on("discard"), 0).is_ok());
+        for store in ["memory", "database", "redis", "failover"] {
+            assert!(check_cache_store(&cache_on(store), 3).is_ok(), "{store}");
         }
-        let calling = TokenId::new();
-
-        limiter
-            .hit(calling, at("2026-12-01T12:01:00Z"), 5)
-            .expect("a new window");
-
-        assert_eq!(limiter.lock().len(), 1);
-        assert_eq!(limiter.hit(calling, at("2026-12-01T12:01:00Z"), 1), Err(60));
     }
 
     #[test]
@@ -452,6 +397,19 @@ mod tests {
 
         assert_eq!(read.as_ref(), at_limit.as_slice());
         let error = over.expect_err("over the limit");
+        assert_eq!(laravel::Error::status(&error).as_u16(), 413);
+    }
+
+    /// A length error that arrives inside the body's own error, as from a body the framework
+    /// already wrapped in `Limited`, is a 413 too, not a 400.
+    #[laravel::test]
+    async fn a_body_an_inner_limit_stopped_is_too_large() {
+        let routed = Body::new(http_body_util::Limited::new(Body::from(vec![b'a'; 17]), 16));
+
+        let error = read_limited(routed, 1024)
+            .await
+            .expect_err("over the inner limit");
+
         assert_eq!(laravel::Error::status(&error).as_u16(), 413);
     }
 }

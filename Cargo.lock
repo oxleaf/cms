@@ -2669,6 +2669,7 @@ dependencies = [
  "base64ct",
  "boon",
  "getrandom 0.4.3",
+ "http-body-util",
  "laravel-rust",
  "oxleaf-macros",
  "rmcp",

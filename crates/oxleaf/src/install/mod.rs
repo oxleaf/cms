@@ -407,29 +407,19 @@ impl ServiceProvider for OxleafServiceProvider {
             app.instance(parsed.clone());
         }
 
-        // The rate-limit counters of `/mcp` (docs/spec/actions.md 12.9): in memory, one set per
-        // app, which a test-mode reset empties (docs/spec/harness.md 5.2 rule 4).
-        #[cfg(all(feature = "mcp", any(feature = "postgres", feature = "sqlite")))]
-        let mcp_limiter = Arc::new(crate::mcp::RateLimiter::default());
-
         // The mailbox of test mode and the transport of its mailer (docs/spec/harness.md 5.7),
         // one per app, so two apps in one process capture separately; the fault registry, the
         // held queue jobs and the test-mode endpoints (section 5). What a reset empties outside
-        // the container: the test kit's captured events, and the rate-limit counters of `/mcp`.
+        // the container: the test kit's captured events.
         #[cfg(feature = "testing")]
         if self.test_mode() {
             crate::testing::mail::register(app);
-            #[cfg_attr(
-                not(feature = "mcp"),
-                allow(unused_mut, reason = "only the feature `mcp` adds a reset hook")
-            )]
-            let mut hooks = self.reset_hooks.clone();
-            #[cfg(feature = "mcp")]
-            {
-                let limiter = Arc::clone(&mcp_limiter);
-                hooks.push(Arc::new(move || limiter.clear()));
-            }
-            crate::testing::mode::register(app, self.served_seed(), clock.now(), hooks);
+            crate::testing::mode::register(
+                app,
+                self.served_seed(),
+                clock.now(),
+                self.reset_hooks.clone(),
+            );
         }
 
         // The action registry (docs/spec/actions.md 3.2): Oxleaf's actions, then the ones the
@@ -610,7 +600,7 @@ impl ServiceProvider for OxleafServiceProvider {
                 // nothing is served.
                 #[cfg(feature = "mcp")]
                 if let Some(Ok(config)) = self.environment.get() {
-                    crate::mcp::register(app, config, mcp_limiter);
+                    crate::mcp::register(app, config);
                 }
             }
         }
@@ -701,6 +691,13 @@ impl ServiceProvider for OxleafServiceProvider {
         }
         #[cfg(not(any(feature = "postgres", feature = "sqlite")))]
         let _ = app;
+
+        // Check 9: the `/mcp` rate limit counts in the default cache store, so with the limit on
+        // that store must keep values (docs/spec/actions.md 12.9). Only its configuration is read.
+        #[cfg(feature = "mcp")]
+        if let Some(Ok(config)) = self.environment.get() {
+            crate::mcp::check_cache_store(&app.config().cache, config.mcp_rate_limit)?;
+        }
 
         Ok(())
     }

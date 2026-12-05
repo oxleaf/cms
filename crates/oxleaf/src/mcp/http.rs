@@ -38,7 +38,7 @@ use rmcp::transport::streamable_http_server::session::never::NeverSessionManager
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 
 use super::auth::AgentTokenAuth;
-use super::limits::{self, BODY_LIMIT, BodyLimit, OriginCheck, RateLimit, RateLimiter};
+use super::limits::{self, BODY_LIMIT, BodyLimit, OriginCheck, RateLimit};
 use super::server::{McpServer, Shared};
 use crate::install::OxleafConfig;
 use crate::site::AdminOrigin;
@@ -74,16 +74,15 @@ impl McpHttp {
 
 /// Registers the service and the route `/mcp` (starter-hosting.md 3.1): only with the cargo
 /// feature `mcp`, from the `register` phase of a configured provider. `config` is the app's
-/// parsed environment; `limiter` holds the app's rate-limit counters, which the provider also
-/// hands to a test-mode reset.
-pub(crate) fn register(app: &mut Registrar, config: &OxleafConfig, limiter: Arc<RateLimiter>) {
+/// parsed environment.
+pub(crate) fn register(app: &mut Registrar, config: &OxleafConfig) {
     let time_limit = limits::time_limit(config);
     app.singleton::<McpHttp, _, _>(move |container: Container| async move {
         Ok(McpHttp::new(Shared::resolve(&container, time_limit).await?))
     });
     let stages = Stages {
         origin: OriginCheck::new(config),
-        rate: RateLimit::new(limiter, config),
+        rate: RateLimit::per_minute(config.mcp_rate_limit),
         timeout: Timeout::after(limits::backstop(time_limit)),
     };
     app.routing().routes(move |router| routes(router, stages));
@@ -115,7 +114,7 @@ fn routes(router: &mut Router, stages: Stages) {
             stages.origin,
             // Stage 4: the agent token (12.4).
             AgentTokenAuth,
-            // Stage 5: the rate limit (12.9).
+            // Stage 5: the rate limit, on the framework's rate limiter (12.9).
             stages.rate,
         ));
 }

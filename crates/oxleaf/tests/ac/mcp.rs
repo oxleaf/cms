@@ -22,6 +22,7 @@ use oxleaf::testing::{
 use serde_json::{Value, json};
 
 use crate::schemas::action_lab::{self, LAB_TOKEN, TouchNote};
+use crate::schemas::harness_mini;
 
 /// The instructions of 12.3, verbatim.
 const INSTRUCTIONS: &str = "Oxleaf CMS. Call schema_describe first: it lists the sites you may work on, what you may do there, and every content type with its fields. Find content with leaf_search and tree_list, and read it with leaf_get. Find files with asset_list and read one with asset_get. Every write goes to a working draft; nothing is live until leaf_publish. A write that takes base_version needs the version from leaf_get or from the result of your previous write. On a stale_version error, read the leaf again and retry. Deleting moves an item to the trash; leaf_restore brings it back.";
@@ -622,6 +623,9 @@ async fn ac_mcp_26_schema_describe_shows_the_agent_demo_with_view_and_edit() {
 /// `leaf.helloOxleaf` (`demo-en`) with the current version, so a dispatch would show in the write
 /// log. `leaf_update` is registered from S-10 on; in this slice no action an agent token may call
 /// exists, and `a_write_over_the_body_limit_is_never_dispatched` shows the same on `ActionLab`.
+/// It is sent (a) with its `Content-Length`, which the framework's `LimitBody` answers once the
+/// request is routed, and (b) with `Transfer-Encoding: chunked` and no `Content-Length`, which
+/// stage 2 answers while it reads the body.
 #[laravel::test]
 async fn ac_mcp_30_a_body_over_2_mib_answers_413_and_dispatches_nothing() {
     let app = ux().await;
@@ -642,17 +646,27 @@ async fn ac_mcp_30_a_body_over_2_mib_answers_413_and_dispatches_nothing() {
     });
     let body = padded_tool_call("leaf_update", arguments, BODY_LIMIT + 1);
 
-    let response = post_call(
+    let with_length = post_call(
         &app,
         "leaf_update",
-        body,
+        body.clone(),
         Some(FIXTURE_AGENT_TOKEN),
         true,
         &[],
     )
     .await;
+    let chunked = post_call(
+        &app,
+        "leaf_update",
+        body,
+        Some(FIXTURE_AGENT_TOKEN),
+        false,
+        &[("transfer-encoding", "chunked")],
+    )
+    .await;
 
-    assert_eq!(response.status, 413, "{}", response.text());
+    assert_eq!(with_length.status, 413, "{}", with_length.text());
+    assert_eq!(chunked.status, 413, "{}", chunked.text());
     assert!(app.write_log().is_empty(), "{:?}", app.write_log());
 }
 
@@ -898,6 +912,39 @@ async fn ac_mcp_47_a_rate_limit_of_0_switches_the_limit_off() {
     }
 
     assert_eq!(statuses, vec![Some(200); 20]);
+}
+
+#[laravel::test]
+async fn ac_mcp_49_with_the_rate_limit_on_the_boot_refuses_the_discard_cache_store() {
+    let refused = harness_mini::builder()
+        .env("CACHE_STORE", "discard")
+        .env("OXLEAF_MCP_RATE_LIMIT", "3")
+        .try_build()
+        .await
+        .err()
+        .expect("the app does not boot");
+    let off = harness_mini::builder()
+        .env("CACHE_STORE", "discard")
+        .env("OXLEAF_MCP_RATE_LIMIT", "0")
+        .try_build()
+        .await;
+
+    assert!(
+        refused.message.starts_with("oxleaf: "),
+        "{}",
+        refused.message
+    );
+    assert!(
+        refused.message.contains("CACHE_STORE"),
+        "{}",
+        refused.message
+    );
+    if let Err(failure) = off {
+        panic!(
+            "with OXLEAF_MCP_RATE_LIMIT=0 the app does not boot: {}",
+            failure.message
+        );
+    }
 }
 
 // --- What the ACs stand on -----------------------------------------------------------------------
@@ -1259,7 +1306,9 @@ async fn the_stages_run_in_order_body_origin_token_then_rate() {
 }
 
 /// Every authenticated request counts against the rate limit, whatever its method (12.9): two
-/// GET and DELETE requests answered 405 by `rmcp` use up a limit of 3 with one `tools/list`.
+/// GET and DELETE requests answered 405 by `rmcp` use up a limit of 3 with one `tools/list`. The
+/// limit is a token bucket, so the next request is allowed once one comes back: after 60/3
+/// seconds.
 #[laravel::test]
 async fn every_authenticated_request_counts_against_the_rate_limit_whatever_its_method() {
     let app = ux_with(&[("OXLEAF_MCP_RATE_LIMIT", "3")]).await;
@@ -1280,7 +1329,7 @@ async fn every_authenticated_request_counts_against_the_rate_limit_whatever_its_
     assert_eq!(get.status, 405);
     assert_eq!(delete.status, 405);
     assert_eq!(listed.http_status, Some(200), "{:#}", listed.message);
-    assert_eq!(assert_rate_limited(&over), 60);
+    assert_eq!(assert_rate_limited(&over), 20);
     assert_eq!(over.header("content-type"), Some("application/json"));
 }
 
@@ -1312,8 +1361,42 @@ async fn a_request_over_the_rate_limit_dispatches_nothing() {
     assert!(app.write_log().is_empty(), "{:?}", app.write_log());
 }
 
-/// `POST /__oxleaf/test/reset` empties the rate-limit counters (docs/spec/harness.md 5.2 rule
-/// 4): the clock goes back to the seed's now, where the token's window would still be full.
+/// When the cache store cannot count an attempt, the request is answered 503 with kind
+/// `unavailable` and not dispatched (12.9): the limit never fails open. The kit's databases have
+/// no cache table, so the `database` store fails on every read.
+#[laravel::test]
+async fn a_cache_store_that_fails_answers_unavailable_and_dispatches_nothing() {
+    let app = action_lab::app_from(
+        action_lab::builder()
+            .env("CACHE_STORE", "database")
+            .env("OXLEAF_MCP_RATE_LIMIT", "1"),
+    )
+    .await;
+    let version = action_lab::version(&app).await;
+    let before = audit(&app).await.total;
+
+    let response = call_tool(
+        &app,
+        LAB_TOKEN,
+        "note_touch",
+        json!({ "leaf": action_lab::note(), "site": "lab-en" }),
+    )
+    .await;
+
+    assert_eq!(response.http_status, Some(503), "{:#}", response.message);
+    assert_eq!(
+        response.message["error"]["kind"], "unavailable",
+        "{:#}",
+        response.message
+    );
+    assert_eq!(action_lab::version(&app).await, version);
+    assert_eq!(audit(&app).await.total, before);
+    assert!(app.write_log().is_empty(), "{:?}", app.write_log());
+}
+
+/// `POST /__oxleaf/test/reset` flushes the default cache store, which empties the rate-limit
+/// buckets (docs/spec/harness.md 5.2 rule 4): the framework clock does not move, so without the
+/// flush the token's bucket would still be empty.
 #[laravel::test]
 async fn a_test_mode_reset_empties_the_rate_limit_counters() {
     let app = ux_with(&[("OXLEAF_MCP_RATE_LIMIT", "1")]).await;

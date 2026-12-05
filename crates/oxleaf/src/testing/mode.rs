@@ -25,7 +25,7 @@ use crate::install::{AssetsDisk, OxleafConfig};
 use crate::storage::Storage;
 
 /// Something to empty on a reset that lives outside the app's container: the test kit's
-/// captured events, and the in-memory rate-limit counters of `/mcp`.
+/// captured events.
 pub(crate) type ResetHook = Arc<dyn Fn() + Send + Sync>;
 
 /// What test mode knows about the app beyond its container: the seed it serves and what else a
@@ -140,7 +140,8 @@ pub(crate) enum ResetFailure {
 
 /// Restores the app to its fixture snapshot (5.2): every table, in one transaction; the asset
 /// disk; then the mailbox, the faults, the write log, the held jobs and what the reset hooks
-/// hold are emptied, and the clock goes to the seed's now.
+/// hold are emptied, the default cache store is flushed (which empties the `/mcp` rate-limit
+/// buckets), and the clock goes to the seed's now.
 pub(crate) async fn reset() -> Result<(), ResetFailure> {
     match restore().await {
         Ok(true) => Ok(()),
@@ -169,6 +170,7 @@ async fn restore() -> Result<bool, laravel::Error> {
     for hook in &mode.hooks {
         hook();
     }
+    laravel::cache::flush().await?;
     service::<TestClock>().await?.set(mode.now_after_reset());
     Ok(true)
 }

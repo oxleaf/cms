@@ -22,7 +22,7 @@ postgres = ["laravel-rust/database-postgres"]
 sqlite = ["laravel-rust/database-sqlite"]
 # `oxleaf::mcp`: `/mcp` and `oxleaf:mcp` (docs/spec/actions.md 12.1). Without it `rmcp` is not
 # compiled.
-mcp = ["dep:rmcp"]
+mcp = ["dep:rmcp", "dep:http-body-util"]
 # `oxleaf::render::inertia`.
 inertia = ["laravel-rust/inertia"]
 # `oxleaf::render::minijinja`.
@@ -52,6 +52,9 @@ oxleaf-macros = { version = "=0.1.0", path = "../oxleaf-macros" }
 schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# The 413 of `/mcp` for a body the route's `LimitBody` stopped (docs/spec/actions.md 12.8),
+# behind the feature `mcp`.
+http-body-util = { workspace = true, optional = true }
 # The MCP server (docs/spec/actions.md 12.1), behind the feature `mcp`. Declared here, in place,
 # exactly as 12.1 gives it: the static check AC-MCP-01 reads this manifest.
 rmcp = { version = "=3.12.1", default-features = false, optional = true, features = ["server", "transport-io", "transport-streamable-http-server"] }

@@ -85,6 +85,10 @@ serde_path_to_error = "=0.1.20"
 # (docs/spec/starter-hosting.md 8.2 rule 5, harness.md 5.1 rule 5), on the framework's logging; the
 # version the lockfile already holds.
 tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
+# `LengthLimitError`, the error of the `Limited` body that the framework's `LimitBody` wraps a
+# request body in: `/mcp` answers it 413, as the framework does (docs/spec/actions.md 12.8). The
+# version the lockfile already holds.
+http-body-util = { version = "=0.1.5", default-features = false }
 # A JSON Schema 2020-12 validator for the tests that compile the generated schemas
 # (AC-ACTION-27). It has no features and no HTTP client.
 boon = "=0.6.1"
