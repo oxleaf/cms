@@ -8,9 +8,12 @@
 //! slice adds the part "Users, the invitation of `ivy`, the stored last used site": the eight
 //! users of admin-ux.md 4.8 (completion 11), through `oxleaf::auth::provision`. The action slice
 //! adds the ten audit entries of admin-ux.md 4.10 (completion 12), through `AuditLog::append`,
-//! each written at its own time; their targets name the token and the asset by their fixture ids
-//! before those parts load. The token, the assets, the schedule rows, the redirects and the trash
-//! items are later parts; asset references are fixture ids without asset rows.
+//! each written at its own time; their targets name the asset by its fixture id before that part
+//! loads. The agent token slice adds `token.contentAgent` of admin-ux.md 4.9, through
+//! `oxleaf::auth::provision::token`, at the time of its audit entry; from then on the stamps and
+//! the audit actor by the content agent take its names from the token store, with the values the
+//! earlier parts stored. The assets, the schedule rows, the redirects and the trash items are
+//! later parts; asset references are fixture ids without asset rows.
 //!
 //! The writes follow the history the fixture describes, oldest first, with the app clock at
 //! each recorded time; the clock ends at `FIXTURE_NOW` (harness.md 7.1 rule 5). The users come
@@ -26,12 +29,12 @@
 //! | 2026-11-12 10:00 | `paula`, Admin | `leaf.oldPromo` to the trash |
 //! | 2026-11-20 to 11-29 | as 4.5 | `leaf.services`, `leaf.helloOxleaf` and `leaf.spring` on `demo-en`, each change with its audit entry (4.10, entries 1 to 4 and 7 to 9) |
 //! | 2026-11-25 10:00 | `ada`, Admin | the audit entry of the upload of `asset.heroMountains` (entry 5) |
-//! | 2026-11-26 12:00 | `paula`, Admin | the audit entry of the creation of `token.contentAgent` (entry 6) |
+//! | 2026-11-26 12:00 | `paula`, Admin | the audit entry of the creation of `token.contentAgent` (entry 6), and the token: view and edit on `demo-en` and `demo-nl`, expires 2026-12-26 12:00, last used 2026-11-27 07:15 |
 //! | 2026-11-30 16:00 | | `ivy`, invited, and her invitation (expires 2026-12-07 16:00), with the audit entry of `ada`'s invitation through the CLI (entry 10) |
 
 use serde_json::{Value, json};
 
-use super::{FIXTURE_IVY_INVITATION_TOKEN, leaves};
+use super::{FIXTURE_AGENT_TOKEN, FIXTURE_IVY_INVITATION_TOKEN, leaves};
 use crate::action::Source;
 use crate::testing::SeedUser;
 use crate::testing::seed::{By, SeedWriter};
@@ -576,10 +579,21 @@ pub(crate) async fn load(seed: &mut SeedWriter<'_>) {
     seed.publish("leaf.helloOxleaf", "demo-en", PAULA).await;
     seed.audit(e4).await;
 
-    // The upload of `asset.heroMountains` and the creation of `token.contentAgent`: their
-    // audit entries now, the asset and the token with their own parts.
+    // The upload of `asset.heroMountains`: its audit entry now, the asset with its own part.
     seed.audit(e5).await;
+    // admin-ux.md 4.9: `paula` creates the content agent (entry 6), 30 days; its last use is the
+    // update of 2026-11-27T07:15:00Z below.
     seed.audit(e6).await;
+    seed.token(
+        "token.contentAgent",
+        "user.paula",
+        "Content agent",
+        FIXTURE_AGENT_TOKEN,
+        json!({ "demo-en": ["view", "edit"], "demo-nl": ["view", "edit"] }),
+        "2026-12-26T12:00:00Z",
+        Some("2026-11-27T07:15:00Z"),
+    )
+    .await;
 
     seed.source(Source::Mcp).at("2026-11-27T07:15:00Z");
     seed.save(

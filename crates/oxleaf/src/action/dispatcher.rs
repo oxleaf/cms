@@ -11,6 +11,7 @@ use super::{
     Runtime, WriteLog, WriteLogEntry,
 };
 use crate::audit::{AuditCode, NewAuditEntry, TargetKind};
+use crate::auth::with_loaded_token;
 use crate::id::{AssetId, LeafId};
 use crate::storage::{StorageError, Tx};
 
@@ -51,6 +52,16 @@ impl Dispatcher {
         }
     }
 
+    /// The app's permission evaluation: what the MCP server computes a principal's tool set
+    /// with (actions.md 12.5).
+    #[cfg_attr(
+        not(feature = "mcp"),
+        allow(dead_code, reason = "only the MCP server asks for it")
+    )]
+    pub(crate) fn access(&self) -> &crate::auth::Access {
+        &self.runtime.access
+    }
+
     /// The typed path: Rust callers and tests. It starts at step 3.
     ///
     /// # Errors
@@ -64,8 +75,8 @@ impl Dispatcher {
         action: A,
     ) -> Result<A::Output, Error> {
         let outcome = async {
-            self.runtime.authenticate(principal).await?;
-            self.pipeline(principal, action, true).await
+            let token = self.runtime.authenticate(principal).await?;
+            with_loaded_token(token, self.pipeline(principal, action, true)).await
         };
         outcome.await.map_err(conceal)
     }
@@ -86,12 +97,12 @@ impl Dispatcher {
         input: Value,
     ) -> Result<Value, Error> {
         let outcome = async {
-            self.runtime.authenticate(principal).await?;
+            let token = self.runtime.authenticate(principal).await?;
             let entry = self
                 .registry
                 .get(wire_name)
                 .ok_or_else(|| Error::not_found("action", wire_name))?;
-            entry.run(self, principal, input).await
+            with_loaded_token(token, entry.run(self, principal, input)).await
         };
         outcome.await.map_err(conceal)
     }

@@ -25,7 +25,7 @@ use crate::install::{AssetsDisk, OxleafConfig};
 use crate::storage::Storage;
 
 /// Something to empty on a reset that lives outside the app's container: the test kit's
-/// captured events, and later an in-memory rate-limit counter.
+/// captured events, and the in-memory rate-limit counters of `/mcp`.
 pub(crate) type ResetHook = Arc<dyn Fn() + Send + Sync>;
 
 /// What test mode knows about the app beyond its container: the seed it serves and what else a

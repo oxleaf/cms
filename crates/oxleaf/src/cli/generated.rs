@@ -283,19 +283,31 @@ fn read_standard_input() -> std::io::Result<String> {
 }
 
 /// The principal of a command (11.3): `--as <email>`, the active user with that email compared
-/// without case, as `(User, Cli)`. Without `--as`, `OXLEAF_TOKEN` names an agent token; the token
-/// store arrives with slice S-09, so until then every token is unknown, which is
-/// `Unauthenticated`. Without either, `Unauthenticated` with the message of step 3.
+/// without case, as `(User, Cli)`; `--as` wins over `OXLEAF_TOKEN`. Without `--as`, an
+/// `OXLEAF_TOKEN` that is set and not empty is checked as on `/mcp` (`authenticate_token`), and
+/// its token acts as `(Token, Cli)`. Without either, `Unauthenticated` with the message of step 3.
 async fn principal(email: Option<&str>) -> Result<Principal, Error> {
     let Some(email) = email else {
         let environment: Arc<CliEnvironment> = laravel::resolve::<CliEnvironment>()
             .await
             .map_err(|_| unauthenticated(NO_ACTOR))?
             .into();
-        return Err(match environment.token {
-            Some(_) => unauthenticated(NOT_AUTHENTICATED),
-            None => unauthenticated(NO_ACTOR),
-        });
+        let Some(secret) = environment.token.as_deref() else {
+            return Err(unauthenticated(NO_ACTOR));
+        };
+        return match crate::auth::authenticate_token(secret).await {
+            Ok(identity) => Ok(Principal::cli_token(identity.token, identity.owner)),
+            // An unknown, expired or revoked token, or one whose owner is not active: the one
+            // message of every other failure (4.2).
+            Err(error) if error.kind == ErrorKind::Unauthenticated => {
+                Err(unauthenticated(NOT_AUTHENTICATED))
+            }
+            // The database failed: the cause goes to the log, never to the output (4.2).
+            Err(error) if error.kind == ErrorKind::Internal => {
+                Err(internal(&laravel::Error::msg(error.message)))
+            }
+            Err(error) => Err(error),
+        };
     };
     let storage: Arc<dyn Storage> = laravel::resolve::<dyn Storage>()
         .await

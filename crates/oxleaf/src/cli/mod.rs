@@ -4,10 +4,11 @@
 //! `oxleaf:storage:stats` (docs/spec/storage.md 8.6, 13.3), and, with the cargo feature
 //! `testing`, the fixture commands (docs/spec/harness.md 7.3).
 //!
-//! This module is the only place for console and argument types (AC-ACTION-18): the action layer
-//! names none, and a generated command contains no code of its own for its action. It builds a
-//! JSON input from its arguments, resolves the actor and calls `Dispatcher::dispatch_json` or
-//! `ReadRegistry::run_json` (11.2).
+//! This module is the place for console and argument types (AC-ACTION-18): the action layer names
+//! none. The one other command, `oxleaf:mcp`, lives with the MCP server behind the cargo feature
+//! `mcp` (`mcp/stdio.rs`). A generated command contains no code of its own for its action. It
+//! builds a JSON input from its arguments, resolves the actor and calls
+//! `Dispatcher::dispatch_json` or `ReadRegistry::run_json` (11.2).
 //!
 //! The module has no public items: its surface is the commands, which `OxleafServiceProvider`
 //! registers when the app's registries are built.
@@ -70,10 +71,18 @@ pub(crate) fn command_name(wire_name: &str) -> String {
 }
 
 /// What the environment says about the CLI's actor (11.3), read once at boot: the value of
-/// `OXLEAF_TOKEN` when it is set and not empty.
-#[derive(Clone, Debug, Default)]
+/// `OXLEAF_TOKEN` when it is set and not empty. Its `Debug` form never shows the secret.
+#[derive(Clone, Default)]
 pub(crate) struct CliEnvironment {
     pub(crate) token: Option<String>,
+}
+
+impl std::fmt::Debug for CliEnvironment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CliEnvironment")
+            .field("token", &self.token.as_ref().map(|_| ".."))
+            .finish()
+    }
 }
 
 /// Registers the commands of the `register` phase: one generated command per registry entry

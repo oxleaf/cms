@@ -798,9 +798,9 @@ mod tests {
     }
 
     /// The migrations `OxleafServiceProvider` registers: the six storage files of
-    /// docs/spec/storage.md 3.10 and the five of editorial-access.md (block `30`). A template has
+    /// docs/spec/storage.md 3.10 and the six of editorial-access.md (block `30`). A template has
     /// run every one of them.
-    const OXLEAF_MIGRATIONS: i64 = 11;
+    const OXLEAF_MIGRATIONS: i64 = 12;
 
     /// The number of rows of the `migrations` table of a SQLite file.
     async fn migrations_in(path: &Path) -> i64 {

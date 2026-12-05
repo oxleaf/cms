@@ -20,8 +20,9 @@ default = ["postgres", "sqlite", "mcp"]
 postgres = ["laravel-rust/database-postgres"]
 # The SQLite storage implementation.
 sqlite = ["laravel-rust/database-sqlite"]
-# `oxleaf::mcp`. The `rmcp` dependency arrives with the module.
-mcp = []
+# `oxleaf::mcp`: `/mcp` and `oxleaf:mcp` (docs/spec/actions.md 12.1). Without it `rmcp` is not
+# compiled.
+mcp = ["dep:rmcp"]
 # `oxleaf::render::inertia`.
 inertia = ["laravel-rust/inertia"]
 # `oxleaf::render::minijinja`.
@@ -52,6 +53,9 @@ oxleaf-macros = { version = "=0.1.0", path = "../oxleaf-macros" }
 schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# The MCP server (docs/spec/actions.md 12.1), behind the feature `mcp`. Declared here, in place,
+# exactly as 12.1 gives it: the static check AC-MCP-01 reads this manifest.
+rmcp = { version = "=3.12.1", default-features = false, optional = true, features = ["server", "transport-io", "transport-streamable-http-server"] }
 # The pointer of the first decoding problem of an action or read input (actions.md 5.2).
 serde_path_to_error = { workspace = true }
 # Content hashes, digests and fingerprints (docs/spec/storage.md 4.3, 8.4, 8.6).

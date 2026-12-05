@@ -501,7 +501,7 @@ async fn pam(app: &TestApp) -> Principal {
     .await
 }
 
-/// An agent token of `paula` through the CLI.
+/// An agent token of `paula` through the CLI that does not exist (never created, or revoked).
 fn token_of_paula(app: &TestApp) -> Principal {
     Principal::cli_token(
         TokenId::new(),
@@ -859,7 +859,8 @@ async fn install_wide_capabilities_are_held_through_any_assignment() {
 }
 
 #[laravel::test]
-async fn an_agent_token_is_denied_and_a_scheduler_principal_passes() {
+async fn an_agent_token_that_does_not_exist_holds_nothing_and_a_scheduler_principal_passes() {
+    // What a token that does exist holds (editorial-access.md 13.3) is tested in atok.rs.
     let app = TestApp::fixture(Fixture::Ux).await;
     let access = access(&app);
     let about = leaf(&app, "leaf.about");
@@ -919,8 +920,8 @@ async fn an_agent_token_is_denied_and_a_scheduler_principal_passes() {
         let scope = access.read_scope(&token, "demo-en", &mut tx).await;
         tx.rollback().await.expect("the rollback");
         assert_eq!(
-            scope.expect_err("a token gets no read scope yet").kind,
-            ErrorKind::PermissionDenied
+            format!("{:?}", scope.expect("the read scope of a principal")),
+            format!("{:?}", ReadScope::none())
         );
     }
 

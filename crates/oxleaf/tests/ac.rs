@@ -6,6 +6,8 @@
 
 #[path = "ac/action.rs"]
 mod action;
+#[path = "ac/atok.rs"]
+mod atok;
 #[path = "ac/audlog.rs"]
 mod audlog;
 #[path = "ac/bench.rs"]
@@ -30,6 +32,8 @@ mod ident;
 mod index;
 #[path = "ac/install.rs"]
 mod install;
+#[path = "ac/mcp.rs"]
+mod mcp;
 #[path = "ac/msite.rs"]
 mod msite;
 #[path = "ac/panel.rs"]

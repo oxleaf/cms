@@ -22,9 +22,9 @@ use crate::schemas::harness_mini;
 const CHILD_ROLE: &str = "OXLEAF_KIT_CHILD";
 
 /// The migrations every app's database has run: the six of docs/spec/storage.md 3.10 and the
-/// five of docs/spec/editorial-access.md (block `30`): the four user tables of 11.1 and the
-/// audit log of 14.2.
-const OXLEAF_MIGRATIONS: u64 = 11;
+/// six of docs/spec/editorial-access.md (block `30`): the four user tables of 11.1, the audit log
+/// of 14.2 and the agent tokens of 13.1.
+const OXLEAF_MIGRATIONS: u64 = 12;
 
 /// The repository root: two directories above this crate.
 fn workspace_root() -> PathBuf {
@@ -973,8 +973,9 @@ async fn a_console_command_runs_in_the_test_process() {
         .filter_map(|line| line.split_whitespace().next())
         .collect();
     // The embedded migrations, in order: the ten of the storage and user tables by name, then the
-    // audit log's. Its name holds a table name that only the audit module and the migrations
-    // may name (AC-AUDLOG-17), so it is compared with the file in `database/migrations`.
+    // audit log's and the agent tokens'. The audit log's name holds a table name that only the
+    // audit module and the migrations may name (AC-AUDLOG-17), so both are compared with the
+    // files in `database/migrations`.
     assert_eq!(
         ran.len(),
         usize::try_from(OXLEAF_MIGRATIONS).expect("a count"),
@@ -1007,6 +1008,7 @@ async fn a_console_command_runs_in_the_test_process() {
     files.sort();
     assert_eq!(ran, files, "{status:?}");
     assert!(ran[10].starts_with("2026_12_02_300005_"), "{status:?}");
+    assert!(ran[11].starts_with("2026_12_02_300006_"), "{status:?}");
 
     let list = app.command(&["list"]).await;
     assert_eq!(list.exit_code, 0, "{list:?}");

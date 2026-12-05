@@ -740,6 +740,45 @@ async fn a_leaf_target_reads_trashed_in_the_trash_and_gone_once_purged() {
     );
 }
 
+#[laravel::test]
+async fn a_token_target_reads_exists_while_the_token_is_stored_and_gone_after() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let agent = fixture_id("token.contentAgent");
+
+    let stored = log(&app).get(6).await.expect("entry 6");
+    // The token's row goes, as `RevokeToken` removes it (editorial-access.md 13.4).
+    app.database()
+        .query(
+            "DELETE FROM oxleaf_tokens WHERE id = $1",
+            &[json!(agent.to_string())],
+        )
+        .await;
+    let revoked = log(&app).get(6).await.expect("entry 6");
+
+    let target = |entry: AuditEntry| {
+        let target = entry.target.expect("a token target");
+        (target.kind, target.id, target.label, target.state)
+    };
+    assert_eq!(
+        target(stored),
+        (
+            TargetKind::Token,
+            Some(agent),
+            "Content agent".to_owned(),
+            TargetState::Exists
+        )
+    );
+    assert_eq!(
+        target(revoked),
+        (
+            TargetKind::Token,
+            Some(agent),
+            "Content agent".to_owned(),
+            TargetState::Gone
+        )
+    );
+}
+
 // --- Framework assumptions #4 and #7 with the real table ---------------------------------------
 
 /// "Framework assumptions to verify" #4: a storage write, a revision and an audit entry in one
@@ -954,6 +993,32 @@ async fn ac_audlog_02_actor_type_agent_returns_the_one_token_entry() {
     assert_eq!(item["code"], "updated");
     assert_eq!(item["target"]["label"], "Hello Oxleaf");
     assert_eq!(item["site"], "demo-en");
+}
+
+#[laravel::test]
+async fn ac_audlog_03_the_actor_filter_tells_a_user_from_their_token() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let paula = app.id("user.paula").to_string();
+    let agent = app.id("token.contentAgent").to_string();
+
+    let by_paula = read_list(&app, "ada", json!({ "actor": paula })).await;
+    let by_agent = read_list(&app, "ada", json!({ "actor": agent })).await;
+
+    assert_eq!(by_paula["total"], 4);
+    assert_eq!(
+        item_codes(&by_paula),
+        [
+            "scheduled_publish",
+            "token_created",
+            "published",
+            "published"
+        ]
+    );
+    assert_eq!(by_agent["total"], 1);
+    let items = by_agent["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["actor"]["kind"], "token");
+    assert_eq!(items[0]["actor"]["token"], agent);
 }
 
 #[laravel::test]

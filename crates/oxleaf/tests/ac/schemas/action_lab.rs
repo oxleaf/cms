@@ -16,8 +16,11 @@
 //!   `app.as_user("lab-editor")`.
 //! - Content: the leaf `lab.note` at `/` on `lab-en`, title "Note", a working draft, not
 //!   published, written by `lab-editor` at `FIXTURE_NOW`.
-//! - The token `lab.token` waits for the agent token store of S-09 (the seed is staged as
-//!   slices.md 3.2 stages it). A deviation of the slice S-08.
+//! - The token `lab.token` (name "Lab token"), owner `lab-editor`, scopes
+//!   `{ "lab-en": ["view", "edit"] }`, created at `FIXTURE_NOW`, expiring at
+//!   2027-12-01T12:00:00Z, never used; its secret is [`LAB_TOKEN`]. actions.md 14 leaves the
+//!   name, the secret and the expiry open (decision 4 of the S-09 plan). A test acts as it with
+//!   `app.as_token("lab.token")`.
 //! - The test action [`TouchNote`], registered with `Oxleaf::action::<TouchNote>()`.
 //!
 //! [`LabClash`] and [`LabFlagClash`] are the two further test actions of actions.md 14; only the
@@ -43,6 +46,9 @@ use serde_json::{Value, json};
 
 /// The site of `ActionLab`.
 pub const SITE: &str = "lab-en";
+
+/// The secret of the token `lab.token`: `oxl_` and 43 characters of base64url.
+pub const LAB_TOKEN: &str = "oxl_labTokenLabTokenLabTokenLabTokenLabTokenLab";
 
 /// `note` of `ActionLab`.
 #[derive(ContentType)]
@@ -90,7 +96,7 @@ pub async fn app() -> TestApp {
 }
 
 /// An app of `builder` (the registration and user of `ActionLab`, perhaps with more) with the
-/// content of `ActionLab`.
+/// content and the token of `ActionLab`.
 pub async fn app_from(builder: TestAppBuilder) -> TestApp {
     let app = builder.build().await;
     let mut seed = app.seed();
@@ -102,6 +108,16 @@ pub async fn app_from(builder: TestAppBuilder) -> TestApp {
         "",
         json!({ "title": "Note" }),
         By::User("user.lab"),
+    )
+    .await;
+    seed.token(
+        "lab.token",
+        "user.lab",
+        "Lab token",
+        LAB_TOKEN,
+        json!({ "lab-en": ["view", "edit"] }),
+        "2027-12-01T12:00:00Z",
+        None,
     )
     .await;
     drop(seed);

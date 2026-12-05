@@ -11,7 +11,8 @@ use oxleaf::id::{AssetId, LeafId, RevisionId, TokenId, UserId};
 use oxleaf::schema::{AssetFacts, LeafFacts, RefLookup, SchemaDescription, Tier};
 use oxleaf::storage::{LocalizationState, ParentRef, StampActor, StampNames, StampSource, Variant};
 use oxleaf::testing::seed::By;
-use oxleaf::testing::{Fixture, TestApp, fixture_id};
+use oxleaf::testing::ux::FIXTURE_AGENT_TOKEN;
+use oxleaf::testing::{FIXTURE_PASSWORD, Fixture, TestApp, fixture_id};
 use serde_json::{Value, json};
 
 use crate::schemas::lab;
@@ -120,6 +121,28 @@ async fn ac_fixt_13_fixture_ids_are_fixed_version_5_uuids_that_the_app_knows() {
     }
     let app = TestApp::fixture(Fixture::Ux).await;
     assert_eq!(app.id("leaf.about"), about);
+}
+
+#[laravel::test]
+async fn ac_fixt_15_the_fixture_password_and_the_fixture_agent_token_authenticate() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let input = oxleaf::auth::SignIn {
+        email: "ada@oxleaf.test".to_owned(),
+        password: FIXTURE_PASSWORD.to_owned(),
+    };
+
+    let started = app
+        .scope(async move || oxleaf::auth::sign_in(input).await)
+        .await
+        .expect("ada signs in");
+    let identity = app
+        .scope(async || oxleaf::auth::authenticate_token(FIXTURE_AGENT_TOKEN).await)
+        .await
+        .expect("the fixture token authenticates");
+
+    assert_eq!(started.user.as_uuid(), fixture_id("user.ada"));
+    assert_eq!(identity.token.as_uuid(), app.id("token.contentAgent"));
+    assert_eq!(identity.owner.as_uuid(), fixture_id("user.paula"));
 }
 
 #[laravel::test]
@@ -650,6 +673,68 @@ async fn the_ux_seed_writes_44_leaves_and_ends_at_fixture_now() {
     for name in ux_leaves() {
         assert_eq!(app.id(&name), fixture_id(&name), "{name}");
     }
+}
+
+#[laravel::test]
+async fn the_ux_seed_holds_the_agent_token_of_admin_ux_4_9() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let database = app.database();
+
+    let rows = database
+        .query(
+            "SELECT id, user_id, name, secret_hash, created_at, expires_at, last_used_at \
+             FROM oxleaf_tokens",
+            &[],
+        )
+        .await;
+
+    assert_eq!(
+        rows.into_iter().map(Value::Object).collect::<Vec<_>>(),
+        [json!({
+            "id": fixture_id("token.contentAgent").to_string(),
+            "user_id": fixture_id("user.paula").to_string(),
+            "name": "Content agent",
+            "secret_hash": sha256_hex(FIXTURE_AGENT_TOKEN),
+            "created_at": "2026-11-26T12:00:00.000Z",
+            "expires_at": "2026-12-26T12:00:00.000Z",
+            "last_used_at": "2026-11-27T07:15:00.000Z",
+        })]
+    );
+    let list = app
+        .as_user("paula")
+        .read_json("token_list", json!({}))
+        .await
+        .expect("paula's tokens");
+    assert_eq!(
+        list["items"][0]["scopes"],
+        json!({ "demo-en": ["view", "edit"], "demo-nl": ["view", "edit"] })
+    );
+    // The content agent's revision and audit entry carry the names of the token store.
+    let hello = leaf(&app, "leaf.helloOxleaf");
+    let revisions = app
+        .storage()
+        .revisions(hello, "demo-en")
+        .await
+        .expect("revisions");
+    let (actor, names) = content_agent();
+    assert_eq!(
+        (revisions[0].actor, &revisions[0].actor_names),
+        (actor, &names)
+    );
+    assert_eq!(
+        oxleaf::clock::Clock::now(app.clock()),
+        at(oxleaf::testing::FIXTURE_NOW)
+    );
+}
+
+/// The lowercase hex SHA-256 of a text: how a token's secret is stored (editorial-access.md
+/// 13.1).
+fn sha256_hex(text: &str) -> String {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 #[laravel::test]

@@ -13,6 +13,8 @@ pub(crate) fn actions() -> Vec<Result<ActionEntry, String>> {
         ActionEntry::of::<crate::auth::ReactivateUser>(),
         ActionEntry::of::<crate::auth::UpdateAccount>(),
         ActionEntry::of::<crate::auth::ChangePassword>(),
+        ActionEntry::of::<crate::auth::CreateToken>(),
+        ActionEntry::of::<crate::auth::RevokeToken>(),
     ]
 }
 
@@ -24,6 +26,7 @@ pub(crate) fn reads() -> Vec<Result<ReadEntry, String>> {
         ReadEntry::of::<crate::auth::UserGet>(),
         ReadEntry::of::<crate::auth::RoleList>(),
         ReadEntry::of::<crate::auth::RoleGet>(),
+        ReadEntry::of::<crate::auth::TokenList>(),
         ReadEntry::of::<crate::audit::AuditList>(),
         ReadEntry::of::<crate::audit::AuditGet>(),
         ReadEntry::of::<crate::auth::SessionGet>(),

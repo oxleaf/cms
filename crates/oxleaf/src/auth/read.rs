@@ -618,7 +618,10 @@ fn summary(user: UserRecord, held: Vec<store::StoredAssignment>) -> UserSummary 
 }
 
 /// A time as an RFC 3339 UTC string (actions.md 8.2 rule 6).
-fn wire_time<S: Serializer>(at: &DateTime<Utc>, serializer: S) -> Result<S::Ok, S::Error> {
+pub(super) fn wire_time<S: Serializer>(
+    at: &DateTime<Utc>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
     serializer.serialize_str(&at.to_rfc3339_opts(SecondsFormat::AutoSi, true))
 }
 
@@ -627,7 +630,7 @@ fn wire_time<S: Serializer>(at: &DateTime<Utc>, serializer: S) -> Result<S::Ok, 
     clippy::ref_option,
     reason = "the signature serde's `serialize_with` attribute calls"
 )]
-fn opt_wire_time<S: Serializer>(
+pub(super) fn opt_wire_time<S: Serializer>(
     at: &Option<DateTime<Utc>>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {

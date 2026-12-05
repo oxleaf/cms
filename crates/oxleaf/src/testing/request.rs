@@ -26,6 +26,8 @@ pub struct TestRequest<'a> {
     version: Version,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
+    /// Whether a body goes with its `Content-Length` header (the default).
+    content_length: bool,
 }
 
 /// Where a request goes.
@@ -60,6 +62,7 @@ impl<'a> TestRequest<'a> {
             version: Version::HTTP_11,
             headers: Vec::new(),
             body: Vec::new(),
+            content_length: true,
         }
     }
 
@@ -116,6 +119,11 @@ impl<'a> TestRequest<'a> {
         self
     }
 
+    /// `Authorization: Bearer <token>`: an agent token on `/mcp` (docs/spec/harness.md 4.3).
+    pub fn bearer(self, token: &str) -> Self {
+        self.header("authorization", &format!("Bearer {token}"))
+    }
+
     /// A JSON body, with `Content-Type: application/json`.
     pub fn json(self, body: Value) -> Self {
         self.body("application/json", body.to_string().into_bytes())
@@ -125,6 +133,13 @@ impl<'a> TestRequest<'a> {
     pub fn body(mut self, content_type: &str, bytes: Vec<u8>) -> Self {
         self.body = bytes;
         self.header("content-type", content_type)
+    }
+
+    /// Sends the body without its `Content-Length` header, as a client sends a body whose length
+    /// it does not declare (chunked). An addition to the kit of docs/spec/harness.md 4.3.
+    pub fn without_content_length(mut self) -> Self {
+        self.content_length = false;
+        self
     }
 
     /// Sends the request and reads the whole response. It never follows a redirect.
@@ -175,7 +190,7 @@ impl<'a> TestRequest<'a> {
         if let Some(host) = host_header {
             headers.insert(header::HOST, header_value("host", host));
         }
-        if !self.body.is_empty() {
+        if !self.body.is_empty() && self.content_length {
             headers.insert(header::CONTENT_LENGTH, HeaderValue::from(self.body.len()));
         }
         for (name, value) in &self.headers {

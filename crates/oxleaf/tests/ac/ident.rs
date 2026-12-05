@@ -13,12 +13,13 @@ use oxleaf::auth::provision::{self, ProvisionUser};
 use oxleaf::auth::{
     AdminLanguage, AssignmentInput, ChangePassword, CurrentUser, DeactivateUser, InvitationState,
     InviteUser, PanelLimit, ReactivateUser, RecentLeaf, ResendInvitation, Scope, SessionId,
-    SessionStarted, SignIn, Theme, UiStateSet, UpdateAccount, UpdateUser, UserStatus,
+    SessionStarted, SignIn, Theme, TokenIdentity, UiStateSet, UpdateAccount, UpdateUser,
+    UserStatus,
 };
 use oxleaf::editorial::Status;
 use oxleaf::id::{LeafId, TokenId, UserId};
 use oxleaf::storage::Version;
-use oxleaf::testing::ux::FIXTURE_IVY_INVITATION_TOKEN;
+use oxleaf::testing::ux::{FIXTURE_AGENT_TOKEN, FIXTURE_IVY_INVITATION_TOKEN};
 use oxleaf::testing::{
     CapturedMail, FIXTURE_PASSWORD, Fixture, TestApp, fixture_id, framework_execute,
 };
@@ -2921,6 +2922,51 @@ async fn ac_ident_27_only_an_invited_user_gets_an_invitation_again() {
     assert!(app.mailbox().is_empty(), "{:?}", app.mailbox());
 }
 
+/// `oxleaf::auth::authenticate_token` inside the app (editorial-access.md 13.2).
+#[allow(
+    clippy::result_large_err,
+    reason = "it hands on authenticate_token's result, whose error is oxleaf::Error"
+)]
+async fn authenticate_token(app: &TestApp, secret: &str) -> Result<TokenIdentity, oxleaf::Error> {
+    let secret = secret.to_owned();
+    app.scope(async move || oxleaf::auth::authenticate_token(&secret).await)
+        .await
+}
+
+/// The When of AC-IDENT-28: `ada` deactivates `paula`, who is signed in; returns her session.
+async fn deactivate_signed_in_paula(app: &TestApp) -> SessionStarted {
+    let s = session_of(app, "paula").await;
+    app.as_user("ada")
+        .dispatch(DeactivateUser {
+            user: user_id(app, "paula"),
+        })
+        .await
+        .expect("ada deactivates paula");
+    s
+}
+
+#[laravel::test]
+async fn ac_ident_28_a_deactivated_user_loses_sessions_sign_in_and_agent_tokens() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let s = deactivate_signed_in_paula(&app).await;
+
+    assert_eq!(
+        user_detail(&app, user_id(&app, "paula")).await["status"],
+        "deactivated"
+    );
+    assert_unauthenticated(session_get(&app, &s).await);
+    let signed_in = sign_in(&app, "paula@oxleaf.test", FIXTURE_PASSWORD)
+        .await
+        .expect_err("a deactivated user cannot sign in");
+    assert_eq!(signed_in.kind, ErrorKind::Unauthenticated, "{signed_in}");
+    let token = authenticate_token(&app, FIXTURE_AGENT_TOKEN)
+        .await
+        .expect_err("the owner is not active");
+    assert_eq!(token.kind, ErrorKind::Unauthenticated, "{token}");
+    assert_eq!(newest_audit(&app).await.code, AuditCode::UserDeactivated);
+}
+
 #[laravel::test]
 async fn ac_ident_29_a_user_cannot_deactivate_themselves() {
     let app = TestApp::fixture(Fixture::Ux).await;
@@ -2938,6 +2984,39 @@ async fn ac_ident_29_a_user_cannot_deactivate_themselves() {
         user_detail(&app, user_id(&app, "ada")).await["status"],
         "active"
     );
+}
+
+#[laravel::test]
+async fn ac_ident_30_reactivating_brings_back_sign_in_and_agent_tokens() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let paula = user_id(&app, "paula");
+    // Given AC-IDENT-28 completed.
+    deactivate_signed_in_paula(&app).await;
+    let ada = app.as_user("ada");
+
+    let back = ada.dispatch(ReactivateUser { user: paula }).await;
+    let eddie = ada
+        .dispatch(ReactivateUser {
+            user: user_id(&app, "eddie"),
+        })
+        .await
+        .expect_err("eddie is not deactivated");
+
+    assert_eq!(
+        back.expect("ada reactivates paula").status,
+        UserStatus::Active
+    );
+    assert_eq!(user_detail(&app, paula).await["status"], "active");
+    let identity = authenticate_token(&app, FIXTURE_AGENT_TOKEN)
+        .await
+        .expect("the content agent authenticates again");
+    assert_eq!(identity.owner, paula);
+    assert_eq!(identity.token.as_uuid(), app.id("token.contentAgent"));
+    let started = sign_in(&app, "paula@oxleaf.test", FIXTURE_PASSWORD)
+        .await
+        .expect("paula signs in again");
+    assert_eq!(started.user, paula);
+    assert_eq!(conflict_reason(&eddie), "not_deactivated");
 }
 
 #[laravel::test]
@@ -2993,6 +3072,44 @@ async fn ac_ident_32_the_last_administrator_keeps_users_manage() {
         .map(|a| a[0].clone())
         .collect();
     assert_eq!(roles, [json!("administrator"), json!("administrator")]);
+}
+
+#[laravel::test]
+async fn ac_ident_34_update_account_shows_in_the_session_and_a_token_may_not_update_it() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let ada = user_id(&app, "ada");
+    let s = session_of(&app, "ada").await;
+
+    app.with_session(&s)
+        .dispatch(UpdateAccount {
+            name: Some("Ada Lovelace".to_owned()),
+            admin_language: Some(AdminLanguage::Nl),
+            theme: Some(Theme::Dark),
+        })
+        .await
+        .expect("ada updates her account");
+    let entry = newest_audit(&app).await;
+    let agent = app
+        .as_token("token.contentAgent")
+        .dispatch(UpdateAccount {
+            name: Some("Agent".to_owned()),
+            ..UpdateAccount::default()
+        })
+        .await
+        .expect_err("a token has no account");
+
+    let view = session_get(&app, &s).await.expect("ada's session");
+    assert_eq!(view["user"]["name"], "Ada Lovelace");
+    assert_eq!(view["user"]["admin_language"], "nl");
+    assert_eq!(view["user"]["theme"], "dark");
+    assert_eq!(entry.code, AuditCode::UserUpdated);
+    let target = entry.target.expect("a target");
+    assert_eq!(
+        (target.kind, target.id),
+        (TargetKind::User, Some(ada.as_uuid()))
+    );
+    assert_eq!(agent.kind, ErrorKind::PermissionDenied, "{agent}");
+    assert_eq!(newest_audit(&app).await.seq, entry.seq);
 }
 
 #[laravel::test]
@@ -3626,10 +3743,13 @@ async fn the_account_actions_need_a_user_actor_and_a_valid_new_password() {
 
 #[laravel::test]
 async fn an_agent_token_is_refused_by_every_user_and_account_action_before_anything_else() {
-    // The When of AC-ACTION-14 with a token principal of `paula` through the CLI; AC-ACTION-14
-    // itself needs `CreateToken` (S-09).
+    // The When of AC-ACTION-14 with `paula`'s content agent through the CLI; AC-ACTION-14 itself
+    // (a token that `ada` minted with `CreateToken`) is in action.rs.
     let app = TestApp::fixture(Fixture::Ux).await;
-    let token = app.as_principal(Principal::cli_token(TokenId::new(), user_id(&app, "paula")));
+    let token = app.as_principal(Principal::cli_token(
+        TokenId::from_uuid(app.id("token.contentAgent")).expect("never nil"),
+        user_id(&app, "paula"),
+    ));
     let ivy = user_id(&app, "ivy");
 
     let mut errors = vec![

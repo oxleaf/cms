@@ -6,6 +6,7 @@
 
 use oxleaf::action::{ActionRegistry, ReadRegistry, Source};
 use oxleaf::audit::{AuditList, AuditLog};
+use oxleaf::testing::ux::FIXTURE_AGENT_TOKEN;
 use oxleaf::testing::{Fixture, TestApp};
 use serde_json::{Value, json};
 
@@ -170,10 +171,14 @@ async fn the_app_has_one_command_per_entry_with_cli_and_the_commands_of_this_sli
             "oxleaf:fixture:snapshot",
             "oxleaf:index:rebuild",
             "oxleaf:invitation:resend",
+            "oxleaf:mcp",
             "oxleaf:role:get",
             "oxleaf:role:list",
             "oxleaf:schema:describe",
             "oxleaf:storage:stats",
+            "oxleaf:token:create",
+            "oxleaf:token:list",
+            "oxleaf:token:revoke",
             "oxleaf:user",
             "oxleaf:user:deactivate",
             "oxleaf:user:get",
@@ -287,7 +292,7 @@ async fn without_an_actor_a_command_says_how_to_pass_one() {
         } })
     );
 
-    // The agent tokens arrive with slice S-09: until then every token is unknown.
+    // A token that does not exist answers with the message of every other failure.
     let token = app
         .bin("starter")
         .args(&["oxleaf:user:list"])
@@ -302,6 +307,139 @@ async fn without_an_actor_a_command_says_how_to_pass_one() {
         one_json_line(&token.stderr)["error"]["message"],
         "The principal is not authenticated."
     );
+}
+
+#[laravel::test]
+async fn ac_cli_21_token_create_prints_the_secret_and_a_token_may_not_run_it() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let command = [
+        "oxleaf:token:create",
+        "--name",
+        "CI bot",
+        "--scopes",
+        r#"{"demo-en":["view"]}"#,
+    ];
+
+    let by_eddie = app
+        .bin("starter")
+        .args(
+            &[
+                &command[..1],
+                &["--as", "eddie@oxleaf.test"][..],
+                &command[1..],
+            ]
+            .concat(),
+        )
+        .run()
+        .await;
+    let by_token = app
+        .bin("starter")
+        .args(&command)
+        .env("OXLEAF_TOKEN", FIXTURE_AGENT_TOKEN)
+        .run()
+        .await;
+
+    assert_eq!(by_eddie.exit_code, 0, "{by_eddie:?}");
+    assert!(by_eddie.stderr.is_empty(), "{by_eddie:?}");
+    let created = one_json_line(&by_eddie.stdout);
+    assert!(
+        created["secret"]
+            .as_str()
+            .is_some_and(|secret| secret.starts_with("oxl_")),
+        "{created}"
+    );
+    assert_eq!(created["expires_at"], "2026-12-31T12:00:00Z");
+    assert_eq!(by_token.exit_code, 4, "{by_token:?}");
+    assert!(by_token.stdout.is_empty(), "{by_token:?}");
+    let error = one_json_line(&by_token.stderr);
+    assert_eq!(error["error"]["kind"], "permission_denied");
+    assert_eq!(error["error"]["reason"], "user_only");
+}
+
+#[laravel::test]
+async fn as_wins_over_oxleaf_token() {
+    // The rule of AC-CLI-07 (actions.md 11.3), whose own check needs `oxleaf:leaf:update` (S-10).
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let output = app
+        .bin("starter")
+        .args(&[
+            "oxleaf:token:create",
+            "--as",
+            "eddie@oxleaf.test",
+            "--name",
+            "Both given",
+            "--scopes",
+            r#"{"demo-en":["view"]}"#,
+        ])
+        .env("OXLEAF_TOKEN", FIXTURE_AGENT_TOKEN)
+        .run()
+        .await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    let entry = newest_audit(&app).await;
+    assert_eq!(entry["code"], "token_created");
+    assert_eq!(entry["source"], "cli");
+    assert_eq!(entry["actor"]["kind"], "user");
+    assert_eq!(entry["actor"]["user"], json!(app.id("user.eddie")));
+    // The token was not even checked: its last use is the seeded one.
+    let tokens = app
+        .as_user("paula")
+        .read_json("token_list", json!({}))
+        .await
+        .expect("paula lists her tokens");
+    assert_eq!(tokens["items"][0]["last_used_at"], "2026-11-27T07:15:00Z");
+}
+
+#[laravel::test]
+async fn oxleaf_token_runs_as_its_token_and_a_revoked_or_expired_one_exits_3() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let run = async |app: &TestApp| {
+        app.bin("starter")
+            .args(&["oxleaf:schema:describe"])
+            .env("OXLEAF_TOKEN", FIXTURE_AGENT_TOKEN)
+            .run()
+            .await
+    };
+
+    let valid = run(&app).await;
+    assert_eq!(valid.exit_code, 0, "{valid:?}");
+    assert!(valid.stderr.is_empty(), "{valid:?}");
+    let described = one_json_line(&valid.stdout);
+    assert!(described.is_object(), "{described}");
+    // The token authenticated as on /mcp: its use is stored.
+    let tokens = app
+        .as_user("paula")
+        .read_json("token_list", json!({}))
+        .await
+        .expect("paula lists her tokens");
+    assert_eq!(tokens["items"][0]["last_used_at"], "2026-12-01T12:00:00Z");
+
+    app.clock()
+        .set("2026-12-26T12:00:00Z".parse().expect("a time"));
+    let expired = run(&app).await;
+    app.clock()
+        .set("2026-12-01T12:00:00Z".parse().expect("a time"));
+    app.as_user("paula")
+        .dispatch_json(
+            "token_revoke",
+            json!({ "token": app.id("token.contentAgent").to_string() }),
+        )
+        .await
+        .expect("paula revokes her token");
+    let revoked = run(&app).await;
+
+    for output in [&expired, &revoked] {
+        assert_eq!(output.exit_code, 3, "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert_eq!(
+            one_json_line(&output.stderr),
+            json!({ "error": {
+                "kind": "unauthenticated",
+                "message": "The principal is not authenticated.",
+            } })
+        );
+    }
 }
 
 #[laravel::test]

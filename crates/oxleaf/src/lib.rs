@@ -34,6 +34,8 @@ pub mod clock;
 pub mod editorial;
 pub mod id;
 pub mod install;
+#[cfg(feature = "mcp")]
+pub mod mcp;
 pub mod prelude;
 pub mod query;
 pub mod schema;

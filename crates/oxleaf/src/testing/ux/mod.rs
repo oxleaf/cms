@@ -11,7 +11,8 @@
 //! site's variable. The registration has no renderer. The registration and the seed hold the
 //! parts whose modules exist (docs/spec/slices.md 3.2): from the storage slice on, the leaves;
 //! from the users slice on, the roles, the eight users of admin-ux.md 4.8, the invitation of
-//! `ivy` and the stored last used sites; from the action slice on, the ten audit entries. The
+//! `ivy` and the stored last used sites; from the action slice on, the ten audit entries; from
+//! the agent token slice on, `token.contentAgent` of admin-ux.md 4.9. The
 //! transforms, asset settings and the later parts of the seed arrive with the slices that build
 //! their modules. [`fixture_ids`] is the one list of the seed's symbolic names, the parts that
 //! load later included.
@@ -42,8 +43,7 @@ pub use crate::clock::FIXTURE_NOW;
 /// The password of every seeded user that has one (harness.md 7.4).
 pub const FIXTURE_PASSWORD: &str = "oxleaf-fixture-password-1";
 
-/// The secret of `token.contentAgent` (harness.md 7.4): `oxl_` and 43 characters. The token
-/// itself arrives with the agent tokens.
+/// The secret of `token.contentAgent` (harness.md 7.4): `oxl_` and 43 characters.
 pub const FIXTURE_AGENT_TOKEN: &str = "oxl_fixtureAgentTokenFixtureAgentTokenFixtureAA";
 
 /// The token of `ivy`'s pending invitation (harness.md 7.4): 43 characters.

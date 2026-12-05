@@ -422,18 +422,29 @@ impl ServiceProvider for OxleafServiceProvider {
             app.instance(parsed.clone());
         }
 
+        // The rate-limit counters of `/mcp` (docs/spec/actions.md 12.9): in memory, one set per
+        // app, which a test-mode reset empties (docs/spec/harness.md 5.2 rule 4).
+        #[cfg(all(feature = "mcp", any(feature = "postgres", feature = "sqlite")))]
+        let mcp_limiter = Arc::new(crate::mcp::RateLimiter::default());
+
         // The mailbox of test mode and the transport of its mailer (docs/spec/harness.md 5.7),
         // one per app, so two apps in one process capture separately; the fault registry, the
-        // held queue jobs and the test-mode endpoints (section 5).
+        // held queue jobs and the test-mode endpoints (section 5). What a reset empties outside
+        // the container: the test kit's captured events, and the rate-limit counters of `/mcp`.
         #[cfg(feature = "testing")]
         if self.test_mode() {
             crate::testing::mail::register(app);
-            crate::testing::mode::register(
-                app,
-                self.served_seed(),
-                clock.now(),
-                self.reset_hooks.clone(),
-            );
+            #[cfg_attr(
+                not(feature = "mcp"),
+                allow(unused_mut, reason = "only the feature `mcp` adds a reset hook")
+            )]
+            let mut hooks = self.reset_hooks.clone();
+            #[cfg(feature = "mcp")]
+            {
+                let limiter = Arc::clone(&mcp_limiter);
+                hooks.push(Arc::new(move || limiter.clear()));
+            }
+            crate::testing::mode::register(app, self.served_seed(), clock.now(), hooks);
         }
 
         // The action registry (docs/spec/actions.md 3.2): Oxleaf's actions, then the ones the
@@ -607,6 +618,15 @@ impl ServiceProvider for OxleafServiceProvider {
                         ))
                     }
                 });
+                // The MCP server over the registries and the dispatcher (docs/spec/actions.md
+                // 12): the route `/mcp` and its streamable HTTP service, and the command
+                // `oxleaf:mcp`, only with the cargo feature `mcp` (rule 3). Its limits come from
+                // the parsed environment; when a value is refused, `boot` stops with check 1 and
+                // nothing is served.
+                #[cfg(feature = "mcp")]
+                if let Some(Ok(config)) = self.environment.get() {
+                    crate::mcp::register(app, config, mcp_limiter);
+                }
             }
         }
     }
@@ -619,13 +639,21 @@ impl ServiceProvider for OxleafServiceProvider {
             return Err(laravel::Error::msg(environment::boot_message(&errors)));
         }
         // One warning line per unknown `OXLEAF_` variable (8.2 rule 5), and the one of test mode
-        // (docs/spec/harness.md 5.1 rule 5).
-        for name in self.unknown_variables.get().into_iter().flatten() {
-            tracing::warn!(target: "oxleaf", "{}", environment::unknown_warning(name));
-        }
-        #[cfg(feature = "testing")]
-        if self.test_mode() {
-            crate::testing::endpoints::warn();
+        // (docs/spec/harness.md 5.1 rule 5). None in a process that runs `oxleaf:mcp` with a log
+        // channel on standard output: the command refuses to start, and standard output stays
+        // empty (docs/spec/actions.md 12.11 rule 4).
+        #[cfg(feature = "mcp")]
+        let quiet = crate::mcp::refuses_to_start(app.config());
+        #[cfg(not(feature = "mcp"))]
+        let quiet = false;
+        if !quiet {
+            for name in self.unknown_variables.get().into_iter().flatten() {
+                tracing::warn!(target: "oxleaf", "{}", environment::unknown_warning(name));
+            }
+            #[cfg(feature = "testing")]
+            if self.test_mode() {
+                crate::testing::endpoints::warn();
+            }
         }
 
         // Check 2: the content model is valid. The error carries the typed `SchemaErrors`; its
@@ -686,6 +714,9 @@ impl ServiceProvider for OxleafServiceProvider {
                 app.resolve::<crate::action::Dispatcher>().await?;
                 app.resolve::<crate::action::ReadRegistry>().await?;
                 app.resolve::<crate::editorial::SchedulerRunner>().await?;
+                // The one streamable HTTP service of `/mcp`, built at boot.
+                #[cfg(feature = "mcp")]
+                app.resolve::<crate::mcp::McpHttp>().await?;
             }
         }
         #[cfg(not(any(feature = "postgres", feature = "sqlite")))]

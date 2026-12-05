@@ -158,8 +158,9 @@ pub(crate) fn resolve_user(users: &[KnownUser], name: &str) -> UserId {
 }
 
 /// What a test acts as: a principal on an app (docs/spec/harness.md 4.3). Get one with
-/// [`TestApp::as_user`], [`TestApp::as_system`] or [`TestApp::as_principal`], or act through an
-/// admin session with [`TestApp::with_session`] and [`TestApp::with_session_cookie`].
+/// [`TestApp::as_user`], [`TestApp::as_token`], [`TestApp::as_system`] or
+/// [`TestApp::as_principal`], or act through an admin session with [`TestApp::with_session`] and
+/// [`TestApp::with_session_cookie`].
 ///
 /// `dispatch` and `dispatch_json` call the app's `Dispatcher` with the principal and bypass no
 /// step; `read_json` runs a read of the app's `ReadRegistry` (rule 1). Each call runs inside the

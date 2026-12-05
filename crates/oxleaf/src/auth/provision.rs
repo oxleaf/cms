@@ -1,12 +1,12 @@
-//! Provisioning (docs/spec/editorial-access.md 11.11): creating users and invitations without an
-//! acting user, for `oxleaf:user` (docs/spec/starter-hosting.md) and for seeds
+//! Provisioning (docs/spec/editorial-access.md 11.11): creating users, invitations and agent
+//! tokens without an acting user, for `oxleaf:user` (docs/spec/starter-hosting.md) and for seeds
 //! (docs/spec/harness.md 7.1).
 //!
-//! Both functions run inside the caller's `Tx`: they check the form rules of 11.6 (and the
-//! password rule of 11.5) but no permission, write no audit entry and send no mail. The actor of
-//! the user's first version is the `system` actor (12.10), and every time comes from the app
-//! clock. They need no app context: the clock, the sites, the panels and the roles come with the
-//! `Tx`.
+//! The functions run inside the caller's `Tx`: they check the form rules of 11.6 (and the
+//! password rule of 11.5) or of 13.4, but no permission, write no audit entry and send no mail.
+//! The actor of the user's first version is the `system` actor (12.10), and every time comes from
+//! the app clock. They need no app context: the clock, the sites, the panels and the roles come
+//! with the `Tx`.
 //!
 //! ```ignore
 //! let mut tx = app.storage().begin().await?;
@@ -23,8 +23,10 @@
 //! tx.commit().await?;
 //! ```
 //!
-//! `provision::token` (section 13) arrives with the agent tokens.
+//! [`token`] (section 13) stores an agent token for its owner, with a fixed secret when one is
+//! given (a seed's), else a new random one that nobody learns.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use chrono::{DateTime, Utc};
@@ -32,11 +34,12 @@ use serde_json::json;
 use sha2::{Digest as _, Sha256};
 
 use super::store::{self, UserRecord};
+use super::token::{self as tokens, TokenRecord};
 use super::{AdminLanguage, AssignmentInput, PanelLimit, RoleAssignment, Scope, Theme, UserStatus};
-use super::{password, secret};
+use super::{LeafAction, password, secret};
 use crate::action::{Error, ErrorData, ErrorKind, InputIssue};
 use crate::audit::{ActorKind, ActorRef};
-use crate::id::{AssignmentId, UserId};
+use crate::id::{AssignmentId, TokenId, UserId};
 use crate::schema::{Email, FieldPath, Problem, Tier};
 use crate::storage::{Shared, Tx};
 
@@ -353,6 +356,106 @@ pub(super) async fn replace_invitation(
     )
     .await?;
     Ok(secret.token)
+}
+
+/// An agent token to create for its owner without an acting user (11.11, 13.1).
+#[derive(Clone, PartialEq, Eq)]
+pub struct ProvisionToken {
+    /// A fixed identifier (a seed's `fixture_id("token.<name>")`); a new random one when `None`.
+    pub id: Option<TokenId>,
+    /// The user the token belongs to.
+    pub owner: UserId,
+    /// The token's name: 1 to 80 characters after trimming, unique among the owner's tokens.
+    pub name: String,
+    /// A fixed secret (`oxl_` and 43 characters of base64url, a seed's); a new random one when
+    /// `None`.
+    pub secret: Option<String>,
+    /// Site handle to leaf actions: `view`, `edit`, `publish` and `delete`.
+    pub scopes: BTreeMap<String, Vec<LeafAction>>,
+    pub expires_at: DateTime<Utc>,
+    /// `None` for a token that was never used.
+    pub last_used_at: Option<DateTime<Utc>>,
+}
+
+/// The `Debug` form leaves the secret out (13.1).
+impl fmt::Debug for ProvisionToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProvisionToken")
+            .field("id", &self.id)
+            .field("owner", &self.owner)
+            .field("name", &self.name)
+            .field("has_secret", &self.secret.is_some())
+            .field("scopes", &self.scopes)
+            .field("expires_at", &self.expires_at)
+            .field("last_used_at", &self.last_used_at)
+            .finish()
+    }
+}
+
+/// Creates an agent token for its owner inside `tx`, and returns its identifier (11.11).
+///
+/// The token is stored with the trimmed name, the scopes with `view` added to every site that has
+/// another action (13.4 step 4), `created_at` from the app clock, and the secret only as its hash.
+/// The owner's status and permissions are not checked: provisioning checks no permission.
+///
+/// # Errors
+///
+/// - `InvalidInput` for a given secret that is not `oxl_` and 43 characters of unpadded
+///   base64url (pointer `/secret`), for a site handle that is not registered and for an action
+///   other than `view`, `edit`, `publish` and `delete` (pointers into `/scopes`).
+/// - `NotFound` (resource `user`) for an unknown owner.
+/// - `ValidationFailed` with the problems of the form rules of 13.4 step 3, in this order:
+///   `name` (`validation.required`, `validation.maxLength`, `tokens.nameTaken`), `scopes`
+///   (`tokens.scopeRequired`).
+/// - `Internal` when the database fails or the system has no random bytes.
+pub async fn token(tx: &mut Tx, input: ProvisionToken) -> Result<TokenId, Error> {
+    if let Some(secret) = &input.secret
+        && !tokens::is_well_formed(secret)
+    {
+        return Err(invalid(
+            "/secret",
+            "format",
+            "A token's secret is oxl_ and 43 characters of unpadded base64url.",
+        ));
+    }
+    if store::find_user(tx, input.owner).await?.is_none() {
+        return Err(Error::new(
+            ErrorKind::NotFound,
+            "No user has this identifier.",
+            ErrorData::NotFound {
+                resource: "user".to_owned(),
+                id: Some(input.owner.to_string()),
+            },
+        ));
+    }
+    let shared = tx.shared();
+    tokens::check_scopes(&input.scopes, &shared.sites)?;
+    let name = input.name.trim();
+    let problems = tokens::form_problems(tx, input.owner, name, &input.scopes).await?;
+    if !problems.is_empty() {
+        return Err(tokens::form_failed(problems));
+    }
+    let secret = match &input.secret {
+        Some(secret) => tokens::known_secret(secret),
+        None => tokens::new_secret()?,
+    };
+    let id = input.id.unwrap_or_else(TokenId::new);
+    let truncate = crate::clock::truncate_to_millis;
+    tokens::insert(
+        tx,
+        &TokenRecord {
+            id,
+            owner: input.owner,
+            name: name.to_owned(),
+            scopes: tokens::with_view(&input.scopes),
+            created_at: truncate(shared.clock.now()),
+            expires_at: truncate(input.expires_at),
+            last_used_at: input.last_used_at.map(truncate),
+        },
+        &secret.hash,
+    )
+    .await?;
+    Ok(id)
 }
 
 /// Checks the handles of the assignments against the registration and returns, for each

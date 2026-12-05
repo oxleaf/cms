@@ -252,14 +252,15 @@ impl KeptWrite for ThrottleHit {
     }
 }
 
-/// The user of the principal: an account action acts on it. The `system` actor has none.
-fn acting_user<A: Action>(cx: &ActionCx<'_>) -> Result<UserId, Error> {
+/// The user of the principal: an account or token action acts on it. The `system` actor has
+/// none; an agent token never gets here (user only).
+pub(super) fn acting_user<A: Action>(cx: &ActionCx<'_>) -> Result<UserId, Error> {
     match *cx.principal().actor() {
         Actor::User { user } => Ok(user),
         Actor::Token { .. } | Actor::System => Err(Error::new(
             ErrorKind::PermissionDenied,
             format!(
-                "{} acts on the acting user's account; a user actor only.",
+                "{} acts for the acting user; a user actor only.",
                 A::META.name
             ),
             ErrorData::PermissionDenied {

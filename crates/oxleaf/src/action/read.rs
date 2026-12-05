@@ -13,7 +13,7 @@ use super::registry::BoxFuture;
 use super::runtime::{conceal, user_only};
 use super::{Error, ErrorData, ErrorKind, Permission, Principal, Runtime, decode, schema};
 use crate::audit::AuditLog;
-use crate::auth::{Access, CurrentUser};
+use crate::auth::{Access, CurrentUser, with_loaded_token};
 use crate::schema::SchemaDescription;
 use crate::site::SiteRegistry;
 use crate::storage::StorageRead;
@@ -241,8 +241,8 @@ impl ReadRegistry {
     /// `reason: "user_only"` for a token on a user-only read; the read's own errors.
     pub async fn run<R: Read>(&self, principal: &Principal, read: R) -> Result<R::Output, Error> {
         let outcome = async {
-            self.runtime.authenticate(principal).await?;
-            self.execute(principal, read).await
+            let token = self.runtime.authenticate(principal).await?;
+            with_loaded_token(token, self.execute(principal, read)).await
         };
         outcome.await.map_err(conceal)
     }
@@ -261,11 +261,15 @@ impl ReadRegistry {
         input: Value,
     ) -> Result<Value, Error> {
         let outcome = async {
-            self.runtime.authenticate(principal).await?;
+            let token = self.runtime.authenticate(principal).await?;
             let entry = self
                 .get(name)
                 .ok_or_else(|| Error::not_found("read", name))?;
-            (entry.run)(self, principal, input, &entry.non_nullable).await
+            with_loaded_token(
+                token,
+                (entry.run)(self, principal, input, &entry.non_nullable),
+            )
+            .await
         };
         outcome.await.map_err(conceal)
     }

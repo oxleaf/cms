@@ -11,15 +11,26 @@
 //! Panel-limited access needs the panels that include a leaf (content-model.md 8.5): the panel
 //! paths of the leaf's group are resolved on the group's first site, and the leaf's place comes
 //! from its stored lineage, so a leaf in the trash is evaluated at its kept parent and position.
+//!
+//! An agent token (13.3) holds the intersection of its scopes and what its owner holds at the
+//! moment of the call: per site of its scopes, the owner's assignments that cover the site, each
+//! cut down to the leaf actions the scopes list there (never `translate` or `move`) and to the
+//! scoped capabilities the scopes justify; and the install-wide asset capabilities the table of
+//! 13.3 allows. A token whose row is gone or expired, or whose owner is not active, holds
+//! nothing. The token's row is read at most once per dispatch (actions.md 13 #3): the dispatcher
+//! loads it when it authenticates the principal and runs the dispatch with it
+//! ([`with_loaded_token`]).
 
 use std::collections::HashMap;
 use std::fmt;
+use std::future::Future;
 
 use serde::Serialize;
 
+use super::token::{SCOPE_ACTIONS, TokenRecord, TokenScopes};
 use super::{AssignmentInput, Capability, LeafAction, PanelLimit, Roles, Scope, UserStatus, store};
 use crate::action::{Actor, Error, ErrorData, ErrorKind, Principal, Source};
-use crate::id::{LeafId, UserId};
+use crate::id::{LeafId, TokenId, UserId};
 use crate::query::{ReadScope, ScopeRule, TreeSet};
 use crate::schema::{LeafPlace, PanelKind, PanelRoot};
 use crate::site::SiteRegistry;
@@ -33,8 +44,8 @@ use crate::storage::{Exec, ParentRef, Reader, Shared, StoredPlace, Tx};
 /// permission (a leaf action or capability in its wire form) and the site where one applies;
 /// `Internal` or `Unavailable` only when the database fails. The `system` actor and a principal
 /// with the source `scheduler` pass every check (12.4 step 2, 12.10), except that `trash.empty`
-/// is for a user actor only (12.7). An agent token is denied everything until its store exists
-/// (editorial-access.md 13.3, built by the agent token slice).
+/// is for a user actor only (12.7). An agent token holds what its scopes and its owner both hold
+/// (editorial-access.md 12.4 step 6, 13.3).
 pub struct Access {
     reader: Reader,
 }
@@ -101,7 +112,7 @@ impl Access {
 
     /// What the principal holds now, read from committed state.
     async fn holder(&self, principal: &Principal) -> Result<Holder, Error> {
-        holder(&mut self.reader.exec(), &self.shared().roles, principal).await
+        holder(&mut self.reader.exec(), self.shared(), principal).await
     }
 
     /// Whether the principal may perform a leaf action on a leaf on a site (12.4): the site
@@ -385,11 +396,13 @@ impl Access {
 
     /// Whether the principal may edit the alt text of assets for a site (12.7): it holds
     /// `assets.edit`, and an assignment whose scope covers the site allows `edit` or `translate`.
+    /// An agent token also needs `edit` on the site in its scopes (13.3).
     ///
     /// # Errors
     ///
-    /// `PermissionDenied` with the site and the permission `assets.edit`, or `translate` when
-    /// only the leaf action on the site is missing.
+    /// `PermissionDenied` with the site and the permission `assets.edit`, or, when only the leaf
+    /// action on the site is missing, `translate` (`edit` for an agent token, which never holds
+    /// `translate`).
     pub async fn alt_text(&self, p: &Principal, site: &str) -> Result<(), Error> {
         let grants = match self.holder(p).await? {
             Holder::Everything => return Ok(()),
@@ -400,12 +413,13 @@ impl Access {
         if !holds(&grants, Capability::AssetsEdit, None, sites) {
             return Err(denied_capability(Capability::AssetsEdit, Some(site)));
         }
-        let on_site = grants.iter().any(|grant| {
-            grant.covers(site, sites)
-                && (grant.allows(LeafAction::Edit) || grant.allows(LeafAction::Translate))
-        });
+        let on_site = grants
+            .iter()
+            .any(|grant| grant.covers(site, sites) && grant.alt_text);
         if on_site {
             Ok(())
+        } else if matches!(p.actor(), Actor::Token { .. }) {
+            Err(denied_leaf(LeafAction::Edit, site))
         } else {
             Err(denied_leaf(LeafAction::Translate, site))
         }
@@ -422,13 +436,16 @@ impl Access {
     /// # Errors
     ///
     /// `PermissionDenied` with the reason `escalation`, the first permission the principal does
-    /// not hold and its site; for an agent token or a user who is not active, with the permission
-    /// `users.manage`.
+    /// not hold and its site; for an agent token (which never holds `users.manage`, 13.3) or a
+    /// user who is not active, with the permission `users.manage`.
     pub async fn assignable(
         &self,
         p: &Principal,
         assignment: &AssignmentInput,
     ) -> Result<(), Error> {
+        if matches!(p.actor(), Actor::Token { .. }) && p.source() != Source::Scheduler {
+            return Err(denied_capability(Capability::UsersManage, None));
+        }
         let grants = match self.holder(p).await? {
             Holder::Everything => return Ok(()),
             Holder::Nothing => return Err(denied_capability(Capability::UsersManage, None)),
@@ -475,18 +492,21 @@ impl Access {
     }
 
     /// Whether the principal may list the leaves of a site group through the picker reads
-    /// (12.9, reference access): it may access at least one site of the group.
+    /// (12.9, reference access): it may access at least one site of the group. An agent token
+    /// needs `view` on a site of the group, whose owner may then access the group (13.3).
     pub async fn can_reference(&self, p: &Principal, site_group: &str) -> bool {
         let shared = self.shared();
         let Some(group) = shared.sites.group(site_group) else {
             return false;
         };
+        let token = matches!(p.actor(), Actor::Token { .. });
         match self.holder(p).await {
             Ok(Holder::Everything) => true,
             Ok(Holder::Grants(grants)) => group.sites().iter().any(|site| {
-                grants
-                    .iter()
-                    .any(|grant| grant.covers(site.handle(), &shared.sites))
+                grants.iter().any(|grant| {
+                    grant.covers(site.handle(), &shared.sites)
+                        && (!token || grant.allows(LeafAction::View))
+                })
             }),
             Ok(Holder::Nothing) | Err(_) => false,
         }
@@ -508,19 +528,15 @@ impl Access {
     ///
     /// # Errors
     ///
-    /// `PermissionDenied` (permission `view`, the site) for an agent token until its store
-    /// exists; `Internal` when the database fails.
+    /// `Internal` when the database fails.
     pub async fn read_scope(
         &self,
         p: &Principal,
         site: &str,
         tx: &mut Tx,
     ) -> Result<ReadScope, Error> {
-        if matches!(p.actor(), Actor::Token { .. }) && p.source() != Source::Scheduler {
-            return Err(denied_leaf(LeafAction::View, site));
-        }
         let shared = self.shared();
-        let holder = holder(&mut tx.framework(), &shared.roles, p).await?;
+        let holder = holder(&mut tx.framework(), shared, p).await?;
         let rule = |include: TreeSet, exclude: Vec<TreeSet>, content_types: Option<Vec<String>>| {
             ScopeRule {
                 site: site.to_owned(),
@@ -594,8 +610,10 @@ impl Access {
 
     /// What the principal sees (12.9): the sites it may access, in group order and then site
     /// order, each with its leaf actions, its scoped capabilities and the panels it may view;
-    /// and the install-wide capabilities it holds. Empty for an agent token until its store
-    /// exists, for a user who is not active, and when the database fails.
+    /// and the install-wide capabilities it holds. For an agent token: the sites of its scopes
+    /// that its owner may access, with the intersected leaf actions and the capabilities of 13.3.
+    /// Empty for a user who is not active, for a token that is gone or expired, and when the
+    /// database fails.
     pub async fn summary(&self, p: &Principal) -> AccessSummary {
         let holder = self.holder(p).await.unwrap_or(Holder::Nothing);
         let shared = self.shared();
@@ -741,10 +759,12 @@ impl Access {
 pub(super) enum Holder {
     /// The `system` actor, and a principal with the source `scheduler` (12.4 step 2, 12.10).
     Everything,
-    /// An agent token until its store exists, a user who is not `active`, an unknown user.
+    /// A user who is not `active`, an unknown user; an agent token that is gone or expired, or
+    /// whose owner is not `active`.
     Nothing,
     /// The assignments of an active user whose roles are registered; an assignment whose role is
-    /// no longer registered grants nothing (12.1).
+    /// no longer registered grants nothing (12.1). For an agent token, the owner's assignments
+    /// cut down to the token's scopes (see [`token_grants`]).
     Grants(Vec<Grant>),
 }
 
@@ -762,18 +782,39 @@ impl Holder {
 /// One assignment as it applies: its scope, its panel limit, and the leaf actions (`view`
 /// implied) and capabilities of its registered role.
 pub(super) struct Grant {
-    scope: Scope,
+    /// `None` covers no site: the grant that carries an agent token's install-wide capabilities.
+    scope: Option<Scope>,
     panels: PanelLimit,
     leaf_actions: Vec<LeafAction>,
     capabilities: Vec<Capability>,
+    /// The grant allows the alt text of assets on the sites it covers (12.7, 13.3), with
+    /// `assets.edit` held besides: a user's when its role allows `edit` or `translate`; an agent
+    /// token's when also the token's scopes have `edit` on the site.
+    alt_text: bool,
 }
 
 impl Grant {
+    /// The grant of a user's assignment whose role is registered.
+    fn of_role(scope: Scope, panels: PanelLimit, role: &super::RegisteredRole) -> Grant {
+        let leaf_actions = role.leaf_actions().to_vec();
+        Grant {
+            scope: Some(scope),
+            panels,
+            alt_text: leaf_actions.contains(&LeafAction::Edit)
+                || leaf_actions.contains(&LeafAction::Translate),
+            leaf_actions,
+            capabilities: role.capabilities().to_vec(),
+        }
+    }
+
     /// The scope covers the site: it is that site, or the site group the site belongs to (12.2).
     fn covers(&self, site: &str, sites: &SiteRegistry) -> bool {
         match &self.scope {
-            Scope::Site(scoped) => scoped == site,
-            Scope::SiteGroup(group) => sites.group_of(site).is_some_and(|of| of.handle() == group),
+            None => false,
+            Some(Scope::Site(scoped)) => scoped == site,
+            Some(Scope::SiteGroup(group)) => {
+                sites.group_of(site).is_some_and(|of| of.handle() == group)
+            }
         }
     }
 
@@ -799,16 +840,16 @@ impl Grant {
     }
 }
 
-/// What a principal holds, read through `exec` (12.4 steps 2 and 3, D-5 of the slice plan).
+/// What a principal holds, read through `exec` (12.4 steps 2 and 3, 13.3).
 async fn holder(
     exec: &mut Exec<'_>,
-    roles: &Roles,
+    shared: &Shared,
     principal: &Principal,
 ) -> Result<Holder, Error> {
     match (*principal.actor(), principal.source()) {
         (Actor::System, _) | (_, Source::Scheduler) => Ok(Holder::Everything),
-        (Actor::Token { .. }, _) => Ok(Holder::Nothing),
-        (Actor::User { user }, _) => user_holder(exec, roles, user).await,
+        (Actor::Token { token, owner }, _) => token_holder(exec, shared, token, owner).await,
+        (Actor::User { user }, _) => user_holder(exec, &shared.roles, user).await,
     }
 }
 
@@ -830,15 +871,132 @@ pub(super) async fn user_holder(
         .into_iter()
         .filter_map(|assignment| {
             let role = roles.get(&assignment.role)?;
-            Some(Grant {
-                scope: assignment.scope,
-                panels: assignment.panels,
-                leaf_actions: role.leaf_actions().to_vec(),
-                capabilities: role.capabilities().to_vec(),
-            })
+            Some(Grant::of_role(assignment.scope, assignment.panels, role))
         })
         .collect();
     Ok(Holder::Grants(grants))
+}
+
+/// What an agent token holds (12.4 step 6, 13.3): nothing when its row is gone, belongs to
+/// another owner or is expired at the app clock's now, or when its owner holds nothing; else the
+/// owner's grants cut down to the token's scopes. The row comes from the dispatch that runs on
+/// this task when it loaded it ([`with_loaded_token`]), else from `exec`.
+async fn token_holder(
+    exec: &mut Exec<'_>,
+    shared: &Shared,
+    token: TokenId,
+    owner: UserId,
+) -> Result<Holder, Error> {
+    let record = match loaded_token(token) {
+        Some(record) => Some(record),
+        None => super::token::get_in(exec, token).await?,
+    };
+    let now = crate::clock::truncate_to_millis(shared.clock.now());
+    let Some(record) = record.filter(|record| record.owner == owner && now < record.expires_at)
+    else {
+        return Ok(Holder::Nothing);
+    };
+    let Holder::Grants(grants) = user_holder(exec, &shared.roles, owner).await? else {
+        return Ok(Holder::Nothing);
+    };
+    Ok(Holder::Grants(token_grants(
+        &grants,
+        &record.scopes,
+        &shared.sites,
+    )))
+}
+
+/// The grants of an agent token: for every registered site of its scopes and every grant of the
+/// owner that covers the site, a grant on that site alone with the owner's panel limit, the leaf
+/// actions both allow there (the scopes hold only `view`, `edit`, `publish` and `delete`), and
+/// the scoped capabilities of the owner's grant that the scopes justify (`redirects.view` with
+/// `view` on the site, `redirects.manage` with `publish`); and one grant that covers no site with
+/// the install-wide capabilities the owner holds and the scopes justify (`assets.view` with
+/// `view` on some site, `assets.upload` and `assets.edit` with `edit`, `assets.delete` with
+/// `delete`). `users.manage`, `audit.view`, `tokens.manage_all` and `trash.empty` are never
+/// carried (13.3).
+fn token_grants(owner: &[Grant], scopes: &TokenScopes, sites: &SiteRegistry) -> Vec<Grant> {
+    let registered = || scopes.iter().filter(|(site, _)| sites.site(site).is_some());
+    let mut grants = Vec::new();
+    for (site, actions) in registered() {
+        let listed = |action: LeafAction| actions.contains(&action);
+        for grant in owner.iter().filter(|grant| grant.covers(site, sites)) {
+            let leaf_actions: Vec<LeafAction> = SCOPE_ACTIONS
+                .into_iter()
+                .filter(|action| listed(*action) && grant.allows(*action))
+                .collect();
+            let capabilities: Vec<Capability> = grant
+                .capabilities
+                .iter()
+                .copied()
+                .filter(|capability| match capability {
+                    Capability::RedirectsView => listed(LeafAction::View),
+                    Capability::RedirectsManage => listed(LeafAction::Publish),
+                    _ => false,
+                })
+                .collect();
+            let alt_text = grant.alt_text && listed(LeafAction::Edit);
+            if leaf_actions.is_empty() && capabilities.is_empty() && !alt_text {
+                continue;
+            }
+            grants.push(Grant {
+                scope: Some(Scope::Site(site.clone())),
+                panels: grant.panels.clone(),
+                leaf_actions,
+                capabilities,
+                alt_text,
+            });
+        }
+    }
+    let somewhere = |action: LeafAction| registered().any(|(_, actions)| actions.contains(&action));
+    let install_wide: Vec<Capability> = Capability::ALL
+        .into_iter()
+        .filter(|capability| owner.iter().any(|grant| grant.holds(*capability)))
+        .filter(|capability| match capability {
+            Capability::AssetsView => somewhere(LeafAction::View),
+            Capability::AssetsUpload | Capability::AssetsEdit => somewhere(LeafAction::Edit),
+            Capability::AssetsDelete => somewhere(LeafAction::Delete),
+            _ => false,
+        })
+        .collect();
+    if !install_wide.is_empty() {
+        grants.push(Grant {
+            scope: None,
+            panels: PanelLimit::All,
+            leaf_actions: Vec::new(),
+            capabilities: install_wide,
+            alt_text: false,
+        });
+    }
+    grants
+}
+
+tokio::task_local! {
+    /// The token row of the dispatch or read that runs on this task, loaded once when the
+    /// dispatcher or the read registry authenticated its principal (actions.md 13 #3).
+    static LOADED_TOKEN: TokenRecord;
+}
+
+/// Runs one dispatch or read with the token row that authenticating its principal loaded, so
+/// `Access` reads it no second time; `None` (a user or the `system` actor) runs it as it is.
+/// The row cannot change during the dispatch: only `RevokeToken` removes a token, and no token
+/// may run it.
+pub(crate) async fn with_loaded_token<F: Future>(
+    token: Option<TokenRecord>,
+    operation: F,
+) -> F::Output {
+    match token {
+        Some(token) => LOADED_TOKEN.scope(token, operation).await,
+        None => operation.await,
+    }
+}
+
+/// The token row the dispatch on this task loaded, when it is the row of `token`.
+fn loaded_token(token: TokenId) -> Option<TokenRecord> {
+    LOADED_TOKEN
+        .try_with(|loaded| (loaded.id == token).then(|| loaded.clone()))
+        .ok()
+        .flatten()
 }
 
 /// Whether the assignments hold a capability: a scoped one on the site, an install-wide one

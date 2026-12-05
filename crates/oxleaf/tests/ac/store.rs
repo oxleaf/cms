@@ -3330,6 +3330,69 @@ async fn ac_store_88_revision_pointers_follow_the_copies() {
     );
 }
 
+#[laravel::test]
+async fn ac_store_89_a_token_stamp_keeps_its_names_and_the_autosave_run() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let storage = app.storage();
+    let about = ux_leaf(&app, "leaf.about");
+    let agent =
+        StampActor::Token(TokenId::from_uuid(app.id("token.contentAgent")).expect("never nil"));
+    let names = StampNames {
+        user: Some(UserId::from_uuid(app.id("user.paula")).expect("never nil")),
+        name: Some("Paula Publisher".to_owned()),
+        token_name: Some("Content agent".to_owned()),
+    };
+    let stamp = Stamp {
+        actor: agent,
+        source: StampSource::Mcp,
+        at: at("2026-12-01T12:00:00Z"),
+        names: names.clone(),
+    };
+    let run = uuid_of("5e1a0000-0000-4000-8000-0000000000a9");
+    let original = draft_of(&*storage, about, "demo-en").await;
+    let mut tx = storage.begin().await.expect("a transaction");
+
+    tx.write_draft(
+        about,
+        "demo-en",
+        DraftWrite {
+            expected: None,
+            document: titled(&original, "About the agent"),
+            stamp: stamp.clone(),
+        },
+    )
+    .await
+    .expect("written");
+    tx.append_revision(
+        about,
+        "demo-en",
+        NewRevision {
+            autosave_run: Some(run),
+            ..updated_revision(RevisionId::new(), DocKind::Draft, stamp)
+        },
+    )
+    .await
+    .expect("appended");
+    tx.commit().await.expect("committed");
+
+    let summary = head(&*storage, about, "demo-en").await;
+    assert_eq!(summary.draft_actor, Some(agent));
+    assert_eq!(summary.draft_actor_names, names);
+    let revisions = storage
+        .revisions(about, "demo-en")
+        .await
+        .expect("revisions");
+    let newest = revisions.first().expect("a revision");
+    assert_eq!(newest.actor, agent);
+    assert_eq!(newest.actor_names, names);
+    assert_eq!(newest.autosave_run, Some(run));
+}
+
+/// A UUID from its text.
+fn uuid_of(text: &str) -> uuid::Uuid {
+    text.parse().expect("a UUID")
+}
+
 // --- Transactions and concurrency (5.5) ----------------------------------------------------------
 
 #[laravel::test]

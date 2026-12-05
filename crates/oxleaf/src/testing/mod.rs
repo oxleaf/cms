@@ -45,6 +45,7 @@ mod events;
 pub mod faults;
 mod ids;
 pub(crate) mod mail;
+mod mcp;
 pub(crate) mod mode;
 mod outcome;
 mod paths;
@@ -57,10 +58,14 @@ mod users;
 pub mod ux;
 
 pub use self::app::{BootFailure, CommandOutput, TestApp, TestAppBuilder, TestStore};
-pub use self::bin::BinCommand;
+pub use self::bin::{BinCommand, StdioProcess};
 pub use self::events::CapturedEvent;
 pub use self::ids::fixture_id;
 pub use self::mail::CapturedMail;
+pub use self::mcp::{
+    LEGACY_VERSION, META_CLIENT_CAPABILITIES, META_PROTOCOL_VERSION, MODERN_VERSION, McpClient,
+    McpResponse,
+};
 pub use self::outcome::outcome;
 pub use self::query::TestDatabase;
 pub use self::request::{TestRequest, TestResponse};

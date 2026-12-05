@@ -13,9 +13,10 @@
 //! ```
 //!
 //! The events arrive with the slices that build their actions. So far: the events of the user and
-//! account actions (editorial-access.md 11.6, 11.7), each with the user it is about.
+//! account actions (editorial-access.md 11.6, 11.7), each with the user it is about, and of the
+//! token actions (editorial-access.md 13.4), each with the token and its owner.
 
-use crate::id::UserId;
+use crate::id::{TokenId, UserId};
 
 /// Declares an event: a public struct with `meta` and the payload fields, and its [`Event`]
 /// implementation whose JSON form is the flat object of 9.2 (`event`, the meta members, then the
@@ -119,6 +120,27 @@ event! {
     /// carries no password.
     PasswordChanged {
         /// The acting user.
+        user: UserId,
+    }
+}
+
+event! {
+    /// `CreateToken` created an agent token (editorial-access.md 13.4). The event carries no
+    /// secret.
+    TokenCreated {
+        /// The new token.
+        token: TokenId,
+        /// The token's owner.
+        user: UserId,
+    }
+}
+
+event! {
+    /// `RevokeToken` deleted an agent token (editorial-access.md 13.4).
+    TokenRevoked {
+        /// The revoked token.
+        token: TokenId,
+        /// The token's owner.
         user: UserId,
     }
 }

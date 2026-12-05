@@ -13,8 +13,9 @@
 //!
 //! Users live in Oxleaf's own tables (11.1, the migrations of block `30`). A user holds role
 //! assignments ([`RoleAssignment`]: a role on a [`Scope`], limited by a [`PanelLimit`]).
-//! [`provision`] creates users and invitations without an acting user; passwords are stored as
-//! Argon2id hashes, and the secrets of sessions, invitations and resets only as their SHA-256.
+//! [`provision`] creates users, invitations and agent tokens without an acting user; passwords
+//! are stored as Argon2id hashes, and the secrets of sessions, invitations, resets and tokens
+//! only as their SHA-256.
 //!
 //! [`sign_in`] starts a session and hands its secret out in the cookie `oxleaf_session`;
 //! [`authenticate`] resolves a request to its [`CurrentUser`] through that cookie (11.2 to 11.4).
@@ -35,6 +36,12 @@
 //! [`Access`] evaluates permissions (12.3 to 12.11): leaf actions with panel limits, scoped and
 //! install-wide capabilities, the subtree rules and the no-escalation rule. It is the one place
 //! where a permission rule is implemented.
+//!
+//! Agent tokens (13) belong to a user and are stored only by the hash of their secret.
+//! [`authenticate_token`] resolves a secret to its [`TokenIdentity`], [`TokenList`] is the read
+//! `token_list`, and [`provision::token`] creates a token without an acting user. The actions
+//! [`CreateToken`] and [`RevokeToken`] (13.4) mint and revoke a user's own tokens; a token may
+//! do what its scopes and its owner both allow, which [`Access`] evaluates (13.3).
 
 // Every operation of this module returns `oxleaf::Error`, the one error type of
 // docs/spec/actions.md 4.1, whose members the spec fixes.
@@ -58,10 +65,13 @@ pub(crate) mod secret;
 pub(crate) mod session;
 pub(crate) mod store;
 pub(crate) mod throttle;
+pub(crate) mod token;
+mod tokens;
 mod ui_state;
 mod user;
 mod users;
 
+pub(crate) use self::access::with_loaded_token;
 pub use self::access::{Access, AccessSummary, PanelAccess, SiteAccess, ViewFilter};
 pub use self::account::{ChangePassword, UpdateAccount};
 pub use self::assignment::{AssignmentInput, PanelLimit, RoleAssignment, Scope};
@@ -79,6 +89,11 @@ pub use self::session::{
     CurrentUser, SessionId, SessionStarted, SignIn, authenticate, check_origin, session_reauth,
     sign_in, sign_out,
 };
+pub use self::token::{
+    ExpiryState, SECRET_PREFIX, TokenExpiry, TokenIdentity, TokenItems, TokenList, TokenOwner,
+    TokenScopes, TokenSummary, authenticate_token,
+};
+pub use self::tokens::{CreateToken, RevokeToken, TokenCreated, TokenResult};
 pub use self::ui_state::{RecentLeaf, UiStateSet, ui_state_set};
 pub use self::user::{AdminLanguage, Theme, UserStatus};
 pub(crate) use self::users::INVITATION_LIFETIME;

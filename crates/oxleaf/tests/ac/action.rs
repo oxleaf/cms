@@ -378,16 +378,36 @@ async fn an_unknown_site_or_leaf_is_not_found_and_a_principal_without_edit_is_de
         .expect_err("an unknown leaf");
     assert_eq!(leaf.to_json()["error"]["resource"], "leaf");
 
-    // An agent token holds nothing until the agent token store exists (S-09); its owner is
-    // active, so it is authenticated and denied.
-    let token = oxleaf::id::TokenId::new();
-    let owner = oxleaf::id::UserId::from_uuid(fixture_id("user.lab")).expect("never nil");
+    // A token of `lab-editor` whose scopes hold only `view` on `lab-en` is denied `edit`.
+    let mut seed = app.seed();
+    seed.token(
+        "lab.viewToken",
+        "user.lab",
+        "View only",
+        "oxl_viewOnlyViewOnlyViewOnlyViewOnlyViewOnlyVie",
+        json!({ "lab-en": ["view"] }),
+        "2027-12-01T12:00:00Z",
+        None,
+    )
+    .await;
+    drop(seed);
     let denied = app
-        .as_principal(Principal::mcp(token, owner))
+        .as_token("lab.viewToken")
         .dispatch(touch(TouchMode::Ok))
         .await
         .expect_err("denied");
-    assert_eq!(denied.kind, ErrorKind::PermissionDenied);
+    assert_eq!(denied.kind, ErrorKind::PermissionDenied, "{denied}");
+    assert_eq!(denied.to_json()["error"]["permission"], "edit");
+    // A token that does not exist (never created, or revoked) is not authenticated, although its
+    // owner is active (the S-09 plan, decision 8).
+    let token = oxleaf::id::TokenId::new();
+    let owner = oxleaf::id::UserId::from_uuid(fixture_id("user.lab")).expect("never nil");
+    let gone = app
+        .as_principal(Principal::mcp(token, owner))
+        .dispatch(touch(TouchMode::Ok))
+        .await
+        .expect_err("not authenticated");
+    assert_eq!(gone.kind, ErrorKind::Unauthenticated, "{gone}");
     assert_eq!(audit_total(&app).await, 0);
 }
 
@@ -705,6 +725,33 @@ async fn ac_action_62_capability_gated_reads_name_the_missing_capability() {
     }
 }
 
+#[laravel::test]
+async fn ac_action_65_a_token_may_not_read_token_list_or_session_get() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let agent = app.as_token("token.contentAgent");
+
+    let tokens = agent
+        .read_json("token_list", json!({}))
+        .await
+        .expect_err("token_list is for users only");
+    let session = agent
+        .read_json("session_get", json!({}))
+        .await
+        .expect_err("session_get is for users only");
+
+    for error in [tokens, session] {
+        assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
+        assert_eq!(
+            error.data,
+            ErrorData::PermissionDenied {
+                permission: None,
+                site: None,
+                reason: Some("user_only".to_owned())
+            }
+        );
+    }
+}
+
 // What the ACs above stand on (no AC ID).
 
 #[laravel::test]
@@ -733,6 +780,7 @@ async fn the_reads_of_the_slice_are_in_the_registry_with_their_meta() {
             ("role_list", true, true, false),
             ("schema_describe", false, true, true),
             ("session_get", true, false, false),
+            ("token_list", true, true, false),
             ("user_get", true, true, false),
             ("user_list", true, true, false),
         ]
@@ -832,6 +880,10 @@ async fn the_outputs_of_the_reads_fit_their_output_schemas() {
         ("session_get", json!({})),
         ("audit_list", json!({})),
         ("audit_get", json!({ "seq": 7 })),
+        (
+            "token_list",
+            json!({ "user": fixture_id("user.paula").to_string() }),
+        ),
     ] {
         let output = app
             .with_session(&started)
@@ -850,6 +902,102 @@ async fn the_outputs_of_the_reads_fit_their_output_schemas() {
     checked.dedup();
     names.sort_unstable();
     assert_eq!(checked, names);
+}
+
+// --- The token actions (S-09: actions.md 6.1 rule 4, 6.9; AC-ACTION-14 moved in from S-08) -------
+
+#[laravel::test]
+async fn ac_action_40_a_token_secret_appears_in_no_audit_entry_event_write_log_or_list() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let created = app
+        .as_user("eddie")
+        .dispatch_json(
+            "token_create",
+            json!({
+                "name": "Secret check",
+                "expires_in_days": 30,
+                "scopes": { "demo-en": ["view"] },
+            }),
+        )
+        .await
+        .expect("eddie holds view on demo-en");
+
+    let secret = created["secret"].as_str().expect("a secret").to_owned();
+    assert!(secret.starts_with("oxl_"), "{secret}");
+    let audit = serde_json::to_string(&newest(&app).await).expect("serializes");
+    assert!(
+        audit.contains("Secret check"),
+        "the entry of the token: {audit}"
+    );
+    assert!(!audit.contains(&secret), "{audit}");
+    let events = app.events();
+    assert_eq!(names(&events), ["TokenCreated"]);
+    let event = events[0].to_json().to_string();
+    assert!(!event.contains(&secret), "{event}");
+    let write_log = serde_json::to_string(&app.write_log()).expect("serializes");
+    assert!(write_log.contains("CreateToken"), "{write_log}");
+    assert!(!write_log.contains(&secret), "{write_log}");
+    let list = app
+        .as_user("eddie")
+        .read_json("token_list", json!({}))
+        .await
+        .expect("eddie lists his tokens")
+        .to_string();
+    assert!(list.contains("Secret check"), "{list}");
+    assert!(!list.contains(&secret), "{list}");
+}
+
+#[laravel::test]
+async fn ac_action_14_a_token_through_the_cli_may_not_invite_a_user() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let ada = oxleaf::id::UserId::from_uuid(fixture_id("user.ada")).expect("never nil");
+    let all = json!(["view", "edit", "publish", "delete"]);
+    // The token of AC-ACTION-13.
+    let bot = app
+        .as_user("ada")
+        .dispatch(oxleaf::auth::CreateToken {
+            name: "Cleanup bot".to_owned(),
+            expires_in_days: None,
+            scopes: serde_json::from_value(
+                json!({ "demo-en": all, "demo-nl": all, "brand-b-en": all }),
+            )
+            .expect("scopes"),
+        })
+        .await
+        .expect("ada creates the cleanup bot");
+
+    let error = app
+        .as_principal(Principal::cli_token(bot.token, ada))
+        .dispatch(oxleaf::auth::InviteUser {
+            name: "Mallory".to_owned(),
+            email: "mallory@oxleaf.test".to_owned(),
+            admin_language: oxleaf::auth::AdminLanguage::En,
+            assignments: vec![oxleaf::auth::AssignmentInput {
+                role: "administrator".to_owned(),
+                scope: oxleaf::auth::Scope::SiteGroup("demo".to_owned()),
+                panels: oxleaf::auth::PanelLimit::All,
+            }],
+        })
+        .await
+        .expect_err("user only");
+
+    assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
+    assert_eq!(
+        error.data,
+        ErrorData::PermissionDenied {
+            permission: None,
+            site: None,
+            reason: Some("user_only".to_owned()),
+        }
+    );
+    let users = app
+        .as_user("ada")
+        .read_json("user_list", json!({}))
+        .await
+        .expect("ada lists the users");
+    assert_eq!(users["total"], 8);
+    assert!(app.mailbox().is_empty(), "{:?}", app.mailbox());
 }
 
 // --- The user and account actions (S-08: actions.md 6.1 rule 4, 6.8, 6.11) ------------------------
@@ -921,8 +1069,14 @@ const USERS_MANAGE: &[oxleaf::action::Permission] = &[oxleaf::action::Permission
 )];
 const SELF_SERVICE: &[oxleaf::action::Permission] = &[oxleaf::action::Permission::SelfService];
 
-/// The seven actions in wire-name order.
-const USER_ACTIONS: [Expected; 7] = [
+/// What `RevokeToken` needs to be listed (actions.md 6.11).
+const REVOKE_NEEDS: &[oxleaf::action::Permission] = &[
+    oxleaf::action::Permission::SelfService,
+    oxleaf::action::Permission::Capability(oxleaf::auth::Capability::TokensManageAll),
+];
+
+/// The nine user-only actions so far (6.8, 6.9) in wire-name order.
+const USER_ACTIONS: [Expected; 9] = [
     Expected {
         name: "UpdateAccount",
         wire: "account_update",
@@ -952,6 +1106,26 @@ const USER_ACTIONS: [Expected; 7] = [
         flags: [false, false, false],
         properties: &["current_password", "new_password"],
         required: &["current_password", "new_password"],
+    },
+    Expected {
+        name: "CreateToken",
+        wire: "token_create",
+        code: "token_created",
+        event: "TokenCreated",
+        needs: SELF_SERVICE,
+        flags: [true, true, false],
+        properties: &["name", "expires_in_days", "scopes"],
+        required: &["name", "scopes"],
+    },
+    Expected {
+        name: "RevokeToken",
+        wire: "token_revoke",
+        code: "token_revoked",
+        event: "TokenRevoked",
+        needs: REVOKE_NEEDS,
+        flags: [true, true, true],
+        properties: &["token"],
+        required: &["token"],
     },
     Expected {
         name: "DeactivateUser",
@@ -1002,7 +1176,7 @@ const USER_ACTIONS: [Expected; 7] = [
 ];
 
 #[laravel::test]
-async fn the_user_and_account_actions_are_in_the_registry_with_the_meta_and_inputs_of_6_8() {
+async fn the_user_account_and_token_actions_are_in_the_registry_with_the_meta_and_inputs() {
     let app = TestApp::fixture(Fixture::Ux).await;
     let actions = app.resolve::<ActionRegistry>();
 
@@ -1048,15 +1222,37 @@ async fn the_user_and_account_actions_are_in_the_registry_with_the_meta_and_inpu
         1
     );
     assert_eq!(update.input_schema["properties"]["user"]["format"], "uuid");
+    // 6.9: `expires_in_days` is an enumeration with the default 30, and a token's scopes hold
+    // only the four leaf actions of 13.3.
+    let create = actions.get("token_create").expect("registered");
+    let properties = &create.input_schema["properties"];
+    assert_eq!(
+        properties["expires_in_days"]["enum"],
+        json!([7, 30, 90, 365])
+    );
+    assert_eq!(properties["expires_in_days"]["default"], 30);
+    for key in ["name", "expires_in_days", "scopes"] {
+        assert!(
+            properties[key]["description"].is_string(),
+            "{key}: {properties:#}"
+        );
+    }
+    assert_eq!(
+        properties["scopes"]["additionalProperties"]["items"]["enum"],
+        json!(["view", "edit", "publish", "delete"])
+    );
+    let revoke = actions.get("token_revoke").expect("registered");
+    assert_eq!(revoke.input_schema["properties"]["token"]["format"], "uuid");
 }
 
 #[laravel::test]
-async fn the_outputs_of_the_user_and_account_actions_fit_their_output_schemas() {
+async fn the_outputs_of_the_user_account_and_token_actions_fit_their_output_schemas() {
     let app = TestApp::fixture(Fixture::Ux).await;
     let actions = app.resolve::<ActionRegistry>();
     let ada = app.as_user("ada");
     let ivy = fixture_id("user.ivy").to_string();
     let paula = fixture_id("user.paula").to_string();
+    let content_agent = fixture_id("token.contentAgent").to_string();
     let demo_viewer =
         json!([{ "role": "viewer", "scope": { "site_group": "demo" }, "panels": "all" }]);
 
@@ -1081,6 +1277,11 @@ async fn the_outputs_of_the_user_and_account_actions_fit_their_output_schemas() 
                 "new_password": "a new password 1",
             }),
         ),
+        (
+            "token_create",
+            json!({ "name": "Schema bot", "scopes": { "demo-en": ["view", "edit"] } }),
+        ),
+        ("token_revoke", json!({ "token": content_agent })),
     ] {
         let output = ada
             .dispatch_json(wire, input)
@@ -1094,6 +1295,6 @@ async fn the_outputs_of_the_user_and_account_actions_fit_their_output_schemas() 
     }
     assert_eq!(checked.len(), actions.all().len());
     // Every change wrote one audit entry, emitted one event and recorded one write.
-    assert_eq!(app.events().len(), 7);
-    assert_eq!(app.write_log().len(), 7);
+    assert_eq!(app.events().len(), 9);
+    assert_eq!(app.write_log().len(), 9);
 }

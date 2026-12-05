@@ -16,6 +16,7 @@ use super::database::TestDb;
 use super::events::CapturedEvent;
 use super::faults::FaultRegistry;
 use super::mail::{CapturedMail, Mailbox};
+use super::mcp::McpClient;
 use super::mode::HeldJobs;
 use super::query::TestDatabase;
 use super::request::TestRequest;
@@ -27,7 +28,7 @@ use crate::audit::AuditLog;
 use crate::auth::{SessionStarted, UserStatus};
 use crate::clock::TestClock;
 use crate::editorial::{ExecutedJob, SchedulerRunner};
-use crate::id::UserId;
+use crate::id::{TokenId, UserId};
 use crate::install::OxleafConfig;
 use crate::schema::SchemaDescription;
 use crate::site::{AdminOrigin, SiteRegistry};
@@ -481,6 +482,34 @@ impl TestApp {
         Acting::new(self, Principal::admin(user))
     }
 
+    /// Acts as an agent token the app's seed wrote, by its symbolic name, with the source `mcp`:
+    /// `app.as_token("token.contentAgent")` (docs/spec/harness.md 4.3). The owner comes from what
+    /// the seed writer remembered, so no read is needed. `.source(Source::Cli)` acts through the
+    /// CLI instead.
+    ///
+    /// # Panics
+    ///
+    /// Panics with `unknown token: <name>` when no seed of the app wrote such a token.
+    #[must_use]
+    pub fn as_token(&self, name: &str) -> Acting<'_> {
+        let token = self
+            .inner
+            .names
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .tokens
+            .get(name)
+            .copied()
+            .unwrap_or_else(|| panic!("unknown token: {name}"));
+        Acting::new(
+            self,
+            Principal::mcp(
+                TokenId::from_uuid(token.id).expect("a fixture id is never nil"),
+                UserId::from_uuid(token.owner).expect("a fixture id is never nil"),
+            ),
+        )
+    }
+
     /// Acts as any principal: `app.as_principal(Principal::cli_user(user))`.
     #[must_use]
     pub fn as_principal(&self, principal: Principal) -> Acting<'_> {
@@ -593,6 +622,12 @@ impl TestApp {
         };
         names.sort();
         names
+    }
+
+    /// The MCP client of this app (docs/spec/harness.md 4.3 rule 7): it posts to `/mcp` on the
+    /// admin origin through [`request`](Self::request).
+    pub fn mcp(&self) -> McpClient<'_> {
+        McpClient::new(self)
     }
 
     /// A fixture app's binary, run against this app's database and asset disk

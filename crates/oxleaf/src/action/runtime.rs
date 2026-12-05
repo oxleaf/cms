@@ -6,6 +6,7 @@ use std::sync::Arc;
 use super::error::INTERNAL_MESSAGE;
 use super::{Actor, Error, ErrorData, ErrorKind, Principal, Source};
 use crate::audit::{ActorKind, ActorRef, AuditLog};
+use crate::auth::token::TokenRecord;
 use crate::auth::{Access, UserStatus};
 use crate::clock::Clock;
 use crate::schema::SchemaDescription;
@@ -32,28 +33,55 @@ impl std::fmt::Debug for Runtime {
 
 impl Runtime {
     /// Whether the principal may run anything at all (docs/spec/architecture.md 5.10,
-    /// harness.md AC-HARN-35): a user actor, and the owner of a token actor, must be `active`.
-    /// The `system` actor passes, and so does a principal with the source `scheduler`, which is
-    /// not authorized again when its job runs (actions.md 2.3 rule 4).
+    /// harness.md AC-HARN-35): a user actor, and the owner of a token actor, must be `active`,
+    /// and a token actor's token must still exist and not be expired at the app clock's now
+    /// (editorial-access.md 13.2). The `system` actor passes, and so does a principal with the
+    /// source `scheduler`, which is not authorized again when its job runs (actions.md 2.3
+    /// rule 4).
+    ///
+    /// Returns the token row of a token actor, which the dispatch or read then runs with
+    /// (`oxleaf::auth::with_loaded_token`), so the token is read once per dispatch (actions.md
+    /// 13 #3).
     ///
     /// # Errors
     ///
-    /// `Unauthenticated` for a user who is invited, deactivated or unknown; the storage errors of
-    /// the read.
-    pub(crate) async fn authenticate(&self, principal: &Principal) -> Result<(), Error> {
-        let user = match (*principal.actor(), principal.source()) {
-            (Actor::System, _) | (_, Source::Scheduler) => return Ok(()),
-            (Actor::User { user } | Actor::Token { owner: user, .. }, _) => user,
+    /// `Unauthenticated` for a user who is invited, deactivated or unknown, and for a token that
+    /// is revoked, unknown or expired, always with the same message; the storage errors of the
+    /// reads.
+    pub(crate) async fn authenticate(
+        &self,
+        principal: &Principal,
+    ) -> Result<Option<TokenRecord>, Error> {
+        let (user, token) = match (*principal.actor(), principal.source()) {
+            (Actor::System, _) | (_, Source::Scheduler) => return Ok(None),
+            (Actor::User { user }, _) => (user, None),
+            (Actor::Token { token, owner }, _) => (owner, Some(token)),
         };
-        match crate::auth::store::user_status_in(&mut self.reader.exec(), user).await? {
-            Some(UserStatus::Active) => Ok(()),
-            _ => Err(Error::new(
-                ErrorKind::Unauthenticated,
-                "The principal is not authenticated.",
-                ErrorData::None,
-            )),
+        let mut exec = self.reader.exec();
+        let record = match token {
+            Some(token) => {
+                let now = crate::clock::truncate_to_millis(self.clock.now());
+                match crate::auth::token::get_in(&mut exec, token).await? {
+                    Some(record) if record.owner == user && now < record.expires_at => Some(record),
+                    _ => return Err(not_authenticated()),
+                }
+            }
+            None => None,
+        };
+        match crate::auth::store::user_status_in(&mut exec, user).await? {
+            Some(UserStatus::Active) => Ok(record),
+            _ => Err(not_authenticated()),
         }
     }
+}
+
+/// The one answer to a principal that may not run anything (actions.md 4.2: it never says why).
+fn not_authenticated() -> Error {
+    Error::new(
+        ErrorKind::Unauthenticated,
+        "The principal is not authenticated.",
+        ErrorData::None,
+    )
 }
 
 /// The user-only check (actions.md 2.3 rule 2, 3.4 step 3): an operation marked user only is
@@ -112,14 +140,15 @@ pub(crate) async fn actor_ref(tx: &mut Tx, actor: Actor) -> Result<ActorRef, Err
             token: None,
             token_name: None,
         },
-        // The token's own name comes from the token store, which the agent token slice (S-09)
-        // builds; until then a token actor is named by its owner only.
+        // The token's name comes from the token store; a token that is gone has none left.
         Actor::Token { token, owner } => ActorRef {
             kind: ActorKind::Token,
             user: Some(owner),
             name: crate::auth::store::user_name(tx, owner).await?,
             token: Some(token),
-            token_name: None,
+            token_name: crate::auth::token::get_in(&mut tx.framework(), token)
+                .await?
+                .map(|record| record.name),
         },
         Actor::System => ActorRef {
             kind: ActorKind::System,

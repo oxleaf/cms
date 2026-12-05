@@ -22,13 +22,14 @@
 //! The storage slice builds the storage-level calls: `at`, `source`, `leaf`, `localize`, `save`,
 //! `publish` and `trash_leaf`. The users slice adds `user`, `invitation` and `ui_state`, written
 //! through `oxleaf::auth::provision` and the auth module's store. The action slice adds `audit`,
-//! written through `AuditLog::append`. Tokens, schedules, assets, folders and redirects arrive
-//! with the slices that build their stores.
+//! written through `AuditLog::append`. The agent token slice adds `token`, written through
+//! `oxleaf::auth::provision::token`. Schedules, assets, folders and redirects arrive with the
+//! slices that build their stores.
 //!
-//! A stamp names its actor with the name `oxleaf_users` holds for the user (for a token: for its
-//! owner). A user without a row (a test schema that seeds as a user of the UX fixture without
-//! provisioning it) is named from the table of the UX fixture's people, and so is a token, whose
-//! store does not exist yet.
+//! A stamp names its actor with the name `oxleaf_users` holds for the user; a token actor with the
+//! name the token store holds for the token and the name of its owner. A user without a row (a
+//! test schema that seeds as a user of the UX fixture without provisioning it) is named from the
+//! table of the UX fixture's people, and so is the content agent without a token row.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -43,7 +44,8 @@ use crate::action::Source;
 use crate::audit::{
     ActorKind, ActorRef, AuditCode, AuditLog, AuditTargetDraft, NewAuditEntry, TargetKind,
 };
-use crate::auth::UserStatus;
+use crate::auth::provision::{self, ProvisionToken};
+use crate::auth::{TokenScopes, UserStatus};
 use crate::clock::TestClock;
 use crate::id::{AssetId, LeafId, RevisionId, TokenId, UserId};
 use crate::schema::{ApplyError, AssetFacts, Fields, LeafFacts, RefLookup, SchemaDescription};
@@ -89,11 +91,20 @@ impl<'n> Who<'n> {
 }
 
 /// What an app knows by name: the symbolic names of its seed and of what tests seeded, with
-/// their UUIDs, and the users a test acts as.
+/// their UUIDs, the users a test acts as, and the tokens a test acts as by symbolic name.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Known {
     pub(crate) names: BTreeMap<String, Uuid>,
     pub(crate) users: Vec<KnownUser>,
+    pub(crate) tokens: BTreeMap<String, KnownToken>,
+}
+
+/// A token an app knows by its symbolic name (`token.contentAgent`): its identifier and its
+/// owner's, so `TestApp::as_token` builds the principal without a read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct KnownToken {
+    pub(crate) id: Uuid,
+    pub(crate) owner: Uuid,
 }
 
 impl Known {
@@ -595,6 +606,67 @@ impl<'a> SeedWriter<'a> {
         commit(tx, user).await;
     }
 
+    // --- Agent tokens -----------------------------------------------------------------------
+
+    /// An agent token of `owner` (a symbolic user name) through `oxleaf::auth::provision::token`,
+    /// created now on the app clock: `name` is its symbolic name (`token.contentAgent`), `label`
+    /// the token's name, `secret` its fixed secret (`oxl_` and 43 characters), `scopes` the JSON
+    /// form `{ "<site>": ["view", "edit"] }`, `expires_at` an RFC 3339 time and `last_used_at`
+    /// one or `None`. Tests act as the token with `app.as_token(…)`.
+    ///
+    /// # Panics
+    ///
+    /// Panics for scopes or times of the wrong form, and when provisioning refuses the token.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the signature of docs/spec/harness.md 7.2"
+    )]
+    pub async fn token(
+        &mut self,
+        name: &str,
+        owner: &str,
+        label: &str,
+        secret: &str,
+        scopes: Value,
+        expires_at: &str,
+        last_used_at: Option<&str>,
+    ) {
+        let id = self.remember(name);
+        let owner_id = self.remember(owner);
+        self.names
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .tokens
+            .insert(
+                name.to_owned(),
+                KnownToken {
+                    id,
+                    owner: owner_id,
+                },
+            );
+        let Some(target) = &self.target else {
+            return;
+        };
+        let scopes: TokenScopes = serde_json::from_value(scopes)
+            .unwrap_or_else(|error| panic!("seed: the scopes of {name}: {error}"));
+        let mut tx = begin(target, name).await;
+        provision::token(
+            &mut tx,
+            ProvisionToken {
+                id: Some(TokenId::from_uuid(id).expect("never nil")),
+                owner: UserId::from_uuid(owner_id).expect("never nil"),
+                name: label.to_owned(),
+                secret: Some(secret.to_owned()),
+                scopes,
+                expires_at: parse_time(expires_at),
+                last_used_at: last_used_at.map(parse_time),
+            },
+        )
+        .await
+        .unwrap_or_else(|error| panic!("seed: the token {name}: {error}"));
+        commit(tx, name).await;
+    }
+
     // --- Audit entries ----------------------------------------------------------------------
 
     /// One audit entry with explicit members, through `AuditLog::append` at the app clock's
@@ -612,7 +684,7 @@ impl<'a> SeedWriter<'a> {
     ///
     /// The members: `code` (an audit code) and `action` (the struct name); `actor`, a symbolic
     /// name (`"user.ada"`, `"token.contentAgent"`) or `"system"`, stored with the names it has
-    /// now (a token's from the UX fixture's people until the token store exists); `source`
+    /// now (a token's from the token store, else from the UX fixture's people); `source`
     /// (`admin`, `cli`, `mcp`, `scheduler`); `target`, `null` or `{ kind, id, label }` with `id`
     /// a symbolic name or `null`; `site`; `site_group`, which a leaf target without it takes from
     /// `site` or else from the stored leaf; `details`, an object (`{}` when absent) in which a
@@ -727,7 +799,8 @@ impl<'a> SeedWriter<'a> {
     }
 
     /// The actor of an audit entry with the names it has now: a user's from `oxleaf_users` (else
-    /// the UX fixture's people), a token's from the UX fixture's people, or the system actor.
+    /// the UX fixture's people), a token's from the token store (else the UX fixture's people),
+    /// or the system actor.
     async fn actor_ref(&self, tx: &mut Tx, actor: &str) -> ActorRef {
         if actor == "system" {
             return ActorRef {
@@ -776,7 +849,8 @@ impl<'a> SeedWriter<'a> {
         self.remember_who(by.into());
     }
 
-    /// Remembers the names a write by `who` uses: the user, or the token and its owner.
+    /// Remembers the names a write by `who` uses: the user, or the token and its owner (a token
+    /// this writer seeded with [`token`](Self::token) has its owner remembered already).
     fn remember_who(&self, who: Who<'_>) {
         match who {
             Who::User(user) => {
@@ -838,13 +912,30 @@ impl<'a> SeedWriter<'a> {
             }
             Who::Token(token) => {
                 let id = TokenId::from_uuid(self.remember(token)).expect("never nil");
-                let (label, owner) = super::ux::people::token(token)
-                    .unwrap_or_else(|| panic!("seed: unknown token {token:?}"));
-                let owner_id = UserId::from_uuid(self.remember(owner)).expect("never nil");
-                let names = StampNames {
-                    user: Some(owner_id),
-                    name: user_name(tx, owner, owner_id).await,
-                    token_name: Some(label.to_owned()),
+                let stored = crate::auth::token::get_in(&mut tx.framework(), id)
+                    .await
+                    .unwrap_or_else(|error| panic!("seed: reading the token {token}: {error}"));
+                let names = match stored {
+                    // The names of the token store: the token's own and its owner's.
+                    Some(record) => StampNames {
+                        user: Some(record.owner),
+                        name: crate::auth::store::user_name(tx, record.owner)
+                            .await
+                            .unwrap_or_else(|error| {
+                                panic!("seed: reading the owner of {token}: {error}")
+                            }),
+                        token_name: Some(record.name),
+                    },
+                    None => {
+                        let (label, owner) = super::ux::people::token(token)
+                            .unwrap_or_else(|| panic!("seed: unknown token {token:?}"));
+                        let owner_id = UserId::from_uuid(self.remember(owner)).expect("never nil");
+                        StampNames {
+                            user: Some(owner_id),
+                            name: user_name(tx, owner, owner_id).await,
+                            token_name: Some(label.to_owned()),
+                        }
+                    }
                 };
                 (StampActor::Token(id), names)
             }

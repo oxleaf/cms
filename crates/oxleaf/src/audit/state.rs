@@ -22,8 +22,10 @@ enum Lookup {
     Leaves,
     /// Users are never deleted (editorial-access.md 11.6), so a user target always exists.
     AlwaysExists,
+    /// Agent tokens: `exists` while the token's row exists, `gone` once it is revoked (13.4).
+    Tokens,
     /// No lookup is registered yet: the kind's table arrives with a later slice (assets and
-    /// folders with the asset library, tokens with the agent tokens, redirects with delivery).
+    /// folders with the asset library, redirects with delivery).
     Unregistered,
 }
 
@@ -32,9 +34,8 @@ fn lookup(kind: TargetKind) -> Lookup {
     match kind {
         TargetKind::Leaf => Lookup::Leaves,
         TargetKind::User => Lookup::AlwaysExists,
-        TargetKind::Asset | TargetKind::Folder | TargetKind::Redirect | TargetKind::Token => {
-            Lookup::Unregistered
-        }
+        TargetKind::Token => Lookup::Tokens,
+        TargetKind::Asset | TargetKind::Folder | TargetKind::Redirect => Lookup::Unregistered,
     }
 }
 
@@ -68,6 +69,17 @@ pub(super) async fn states(
                         None => TargetState::Gone,
                         Some(Some(_)) => TargetState::Trashed,
                         Some(None) => TargetState::Exists,
+                    };
+                    states.insert((kind, id), state);
+                }
+            }
+            Lookup::Tokens => {
+                let existing = crate::auth::token::existing_in(exec, &ids).await?;
+                for id in ids {
+                    let state = if existing.contains(&id) {
+                        TargetState::Exists
+                    } else {
+                        TargetState::Gone
                     };
                     states.insert((kind, id), state);
                 }

@@ -18,13 +18,24 @@
 //! - the working directory is the workspace root, so a path argument such as
 //!   `tests/e2e/fixture-ids.json` means what it means in a checkout.
 //!
-//! `spawn_stdio` (for `oxleaf:mcp`) arrives with the MCP server.
+//! [`spawn_stdio`](BinCommand::spawn_stdio) starts the binary for a conversation over its
+//! standard streams, as an agent talks to `oxleaf:mcp`: a [`StdioProcess`] writes lines, reads
+//! lines with a timeout, closes standard input and waits for the exit code. Standard error is
+//! collected on the side.
 
-use std::io::Write as _;
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use tokio::sync::mpsc;
 
 use super::{CommandOutput, TestApp, paths};
+
+/// How long [`StdioProcess::wait`] waits for the process to exit before it kills it.
+const WAIT_LIMIT: Duration = Duration::from_secs(60);
 
 /// The variables of the process environment a binary keeps.
 const KEPT: [&str; 3] = ["PATH", "HOME", "TMPDIR"];
@@ -93,29 +104,8 @@ impl<'a> BinCommand<'a> {
     /// Panics with `fixture app binary not found: <path>; run: pnpm harness gate build` when the
     /// binary does not exist, and when it cannot be started.
     pub async fn run(self) -> CommandOutput {
-        let binary = binary_path(&self.name);
-        assert!(
-            binary.is_file(),
-            "fixture app binary not found: {}; run: pnpm harness gate build",
-            binary.display()
-        );
         let base = BaseDirectory::create();
-        let mut command = Command::new(&binary);
-        command
-            .args(&self.args)
-            .current_dir(paths::workspace_root())
-            .env_clear()
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        for name in KEPT {
-            if let Some(value) = std::env::var_os(name) {
-                command.env(name, value);
-            }
-        }
-        for (key, value) in self.environment(&base.0) {
-            command.env(key, value);
-        }
+        let (binary, mut command) = self.command(&base);
         let stdin = self.stdin.unwrap_or_default();
         let output = tokio::task::spawn_blocking(move || {
             let mut child = command
@@ -140,6 +130,89 @@ impl<'a> BinCommand<'a> {
         }
     }
 
+    /// Starts the binary for a conversation over its standard streams (`oxleaf:mcp`): the
+    /// returned [`StdioProcess`] writes lines to its standard input, reads lines from its standard
+    /// output and waits for its exit. The streams are pipes, never a terminal. What was given with
+    /// [`stdin`](Self::stdin) is written first.
+    ///
+    /// # Panics
+    ///
+    /// As [`run`](Self::run).
+    pub async fn spawn_stdio(self) -> StdioProcess {
+        let base = BaseDirectory::create();
+        let (binary, mut command) = self.command(&base);
+        let mut child = command
+            .spawn()
+            .unwrap_or_else(|error| panic!("{} cannot start: {error}", binary.display()));
+        let stdout = child.stdout.take().expect("a piped standard output");
+        let stderr = child.stderr.take().expect("a piped standard error");
+        let (lines_tx, lines) = mpsc::unbounded_channel();
+        let transcript = Arc::new(Mutex::new(String::new()));
+        let stdout_reader = {
+            let transcript = Arc::clone(&transcript);
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stdout);
+                let mut line = String::new();
+                while matches!(reader.read_line(&mut line), Ok(read) if read > 0) {
+                    lock(&transcript).push_str(&line);
+                    let _ = lines_tx.send(line.trim_end_matches(['\n', '\r']).to_owned());
+                    line.clear();
+                }
+            })
+        };
+        let errors = Arc::new(Mutex::new(String::new()));
+        let stderr_reader = {
+            let errors = Arc::clone(&errors);
+            std::thread::spawn(move || {
+                let mut text = String::new();
+                let _ = BufReader::new(stderr).read_to_string(&mut text);
+                lock(&errors).push_str(&text);
+            })
+        };
+        let mut process = StdioProcess {
+            stdin: child.stdin.take(),
+            child,
+            lines,
+            transcript,
+            errors,
+            readers: vec![stdout_reader, stderr_reader],
+            exit_code: None,
+            _base: base,
+        };
+        if let Some(text) = &self.stdin {
+            process.write(text.as_bytes().to_vec()).await;
+        }
+        process
+    }
+
+    /// The command that starts the binary with the run's arguments, working directory and
+    /// environment, its standard streams piped.
+    fn command(&self, base: &BaseDirectory) -> (PathBuf, Command) {
+        let binary = binary_path(&self.name);
+        assert!(
+            binary.is_file(),
+            "fixture app binary not found: {}; run: pnpm harness gate build",
+            binary.display()
+        );
+        let mut command = Command::new(&binary);
+        command
+            .args(&self.args)
+            .current_dir(paths::workspace_root())
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for name in KEPT {
+            if let Some(value) = std::env::var_os(name) {
+                command.env(name, value);
+            }
+        }
+        for (key, value) in self.environment(&base.0) {
+            command.env(key, value);
+        }
+        (binary, command)
+    }
+
     /// The binary's environment, in order; a later value wins.
     fn environment(&self, base: &Path) -> Vec<(String, String)> {
         let mut environment: Vec<(String, String)> = TEST_FALLBACKS
@@ -162,6 +235,139 @@ impl<'a> BinCommand<'a> {
         environment.extend(self.env.iter().cloned());
         environment
     }
+}
+
+/// A fixture app's binary in conversation over its standard streams: [`BinCommand::spawn_stdio`].
+///
+/// Standard output is read line by line in the background; [`read_line`](Self::read_line) takes
+/// the next line, and [`stdout`](Self::stdout) is everything written so far. Dropping the value
+/// kills a process that is still running and removes its base directory.
+pub struct StdioProcess {
+    child: Child,
+    /// `None` once standard input is closed.
+    stdin: Option<ChildStdin>,
+    /// The lines of standard output not read yet, without their line ends.
+    lines: mpsc::UnboundedReceiver<String>,
+    /// Everything standard output carried so far.
+    transcript: Arc<Mutex<String>>,
+    /// Everything standard error carried so far.
+    errors: Arc<Mutex<String>>,
+    /// The threads that read standard output and standard error; they end with the streams.
+    readers: Vec<JoinHandle<()>>,
+    exit_code: Option<i32>,
+    _base: BaseDirectory,
+}
+
+impl StdioProcess {
+    /// Writes `line` and a line end to standard input.
+    ///
+    /// # Panics
+    ///
+    /// When standard input is closed, or the process stopped reading it.
+    pub async fn write_line(&mut self, line: &str) {
+        self.write(format!("{line}\n").into_bytes()).await;
+    }
+
+    async fn write(&mut self, bytes: Vec<u8>) {
+        let mut stdin = self
+            .stdin
+            .take()
+            .expect("standard input is closed; nothing can be written");
+        let stdin = tokio::task::spawn_blocking(move || {
+            stdin
+                .write_all(&bytes)
+                .and_then(|()| stdin.flush())
+                .map(|()| stdin)
+        })
+        .await
+        .expect("the write to standard input ran")
+        .unwrap_or_else(|error| panic!("cannot write to standard input: {error}"));
+        self.stdin = Some(stdin);
+    }
+
+    /// The next line of standard output, without its line end. `None` when no line arrived
+    /// within `timeout`, or standard output ended.
+    pub async fn read_line(&mut self, timeout: Duration) -> Option<String> {
+        tokio::time::timeout(timeout, self.lines.recv())
+            .await
+            .ok()
+            .flatten()
+    }
+
+    /// Closes standard input: the process sees the end of its input.
+    pub fn close_stdin(&mut self) {
+        self.stdin = None;
+    }
+
+    /// Waits for the process to exit and returns its exit code (-1 when a signal ended it).
+    /// Afterwards [`stdout`](Self::stdout) and [`stderr`](Self::stderr) hold everything the
+    /// process wrote.
+    ///
+    /// # Panics
+    ///
+    /// When the process has not exited within 60 seconds; it is killed first.
+    pub async fn wait(&mut self) -> i32 {
+        if let Some(code) = self.exit_code {
+            return code;
+        }
+        let child = &mut self.child;
+        let exited = tokio::time::timeout(WAIT_LIMIT, async {
+            loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => break status,
+                    Ok(None) => tokio::time::sleep(Duration::from_millis(20)).await,
+                    Err(error) => panic!("cannot wait for the process: {error}"),
+                }
+            }
+        })
+        .await;
+        let Ok(status) = exited else {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            panic!(
+                "the process did not exit within {WAIT_LIMIT:?}; standard error: {}",
+                self.stderr()
+            );
+        };
+        self.stdin = None;
+        let readers = std::mem::take(&mut self.readers);
+        tokio::task::spawn_blocking(move || {
+            for reader in readers {
+                let _ = reader.join();
+            }
+        })
+        .await
+        .expect("the stream readers finished");
+        let code = status.code().unwrap_or(-1);
+        self.exit_code = Some(code);
+        code
+    }
+
+    /// Everything standard output carried so far, line ends included.
+    #[must_use]
+    pub fn stdout(&self) -> String {
+        lock(&self.transcript).clone()
+    }
+
+    /// Everything standard error carried so far.
+    #[must_use]
+    pub fn stderr(&self) -> String {
+        lock(&self.errors).clone()
+    }
+}
+
+impl Drop for StdioProcess {
+    fn drop(&mut self) {
+        self.stdin = None;
+        if self.exit_code.is_none() && matches!(self.child.try_wait(), Ok(None)) {
+            let _ = self.child.kill();
+        }
+        let _ = self.child.wait();
+    }
+}
+
+fn lock(text: &Mutex<String>) -> std::sync::MutexGuard<'_, String> {
+    text.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// `target/<profile>/<app>`: beside the directory of the test executable (`target/<profile>/deps`).
