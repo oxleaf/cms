@@ -4,6 +4,9 @@ docs/
 AGENTS.md
 CLAUDE.md
 
+# The agent skills of the Laravel Rust app skeleton, kept verbatim so an upgrade can copy them again.
+.agents/
+
 # Golden files that tests compare byte for byte: the storage parity dump is canonical JSON
 # (docs/spec/storage.md 2.5, 12.2), one line without white space.
 crates/oxleaf/tests/golden/
