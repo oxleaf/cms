@@ -290,25 +290,6 @@ async fn ac_harn_36_a_site_origin_that_is_not_http_is_a_site_error() {
     );
 }
 
-#[laravel::test]
-async fn ac_harn_37_an_app_built_without_the_guard_is_a_boot_failure() {
-    // The kit wires the guard by default: the same registration boots.
-    let _guarded = harness_mini::builder().build().await;
-
-    let failure = harness_mini::builder()
-        .without_guard()
-        .try_build()
-        .await
-        .err()
-        .expect("the app does not boot");
-
-    assert!(
-        failure.message.contains("oxleaf::auth::register_guard"),
-        "{}",
-        failure.message
-    );
-}
-
 #[test]
 fn ac_harn_64_outcome_reads_what_the_harness_prints() {
     /// What `pnpm harness outcome` prints for the arguments; `None` for `not recorded`.

@@ -11,14 +11,17 @@
 //! app's storage from the app context: call them inside a request handler, a console command, a
 //! job or `Application::scope`.
 //!
-//! The cookie passes the framework's cookie encryption unchanged: `OxleafServiceProvider`
-//! exempts it ("Framework assumptions to verify" #3).
+//! The cookie is a `Set-Cookie` value of Oxleaf's own, without a `Domain` attribute, so it stays
+//! host-only (11.2 rule 5). Oxleaf does not exempt it from the app's cookie encryption: where
+//! `EncryptCookies` runs, the value is encrypted on the wire and reads back unchanged.
 
 use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;
 
 use chrono::{DateTime, TimeDelta, Utc};
+use laravel::auth::{Authenticatable, RequestGuard};
+use laravel::hash::PasswordHash;
 use laravel::http::{Method, Request};
 use uuid::Uuid;
 
@@ -55,6 +58,52 @@ const ACTIVITY_GRANULARITY: TimeDelta = TimeDelta::seconds(60);
 pub struct CurrentUser {
     pub user: UserId,
     pub session: SessionId,
+}
+
+/// The user of [`AdminSessions`]. Oxleaf checks passwords itself and has no "remember me"
+/// (11.3), so the framework gets neither a password hash nor a remember token.
+impl Authenticatable for CurrentUser {
+    type Id = UserId;
+
+    fn auth_id(&self) -> UserId {
+        self.user
+    }
+
+    fn auth_password(&self) -> Option<&PasswordHash> {
+        None
+    }
+
+    fn remember_token(&self) -> Option<&str> {
+        None
+    }
+}
+
+/// The admin's request guard (11.2 rule 1): resolves a request to its [`CurrentUser`] through
+/// the cookie `oxleaf_session`, as [`authenticate`] does (rule 2). `OxleafServiceProvider`
+/// registers it; a route protects itself with `Authenticate::via::<AdminSessions>()`.
+#[derive(Debug)]
+pub struct AdminSessions {
+    _private: (),
+}
+
+impl AdminSessions {
+    pub(crate) const fn new() -> AdminSessions {
+        AdminSessions { _private: () }
+    }
+}
+
+impl RequestGuard for AdminSessions {
+    type User = CurrentUser;
+
+    /// `None` for every request [`authenticate`] answers with `Unauthenticated`; an error only
+    /// when the lookup itself fails, as the framework's contract for request guards has it.
+    async fn user(&self, request: &Request) -> laravel::Result<Option<CurrentUser>> {
+        match authenticate(request).await {
+            Ok(current) => Ok(Some(current)),
+            Err(error) if error.kind == ErrorKind::Unauthenticated => Ok(None),
+            Err(error) => Err(laravel::Error::from(error)),
+        }
+    }
 }
 
 /// What [`sign_in`] and [`session_reauth`] take (11.4).

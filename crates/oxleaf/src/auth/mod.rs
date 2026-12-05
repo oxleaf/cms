@@ -2,14 +2,12 @@
 //! (docs/spec/editorial-access.md 11 and 12).
 //!
 //! The roles of a site are registered in its `oxleaf.rs` with `ox.role(Role::new(…))` and fixed
-//! at boot (12.1); boot check 4 validates them and the container holds them as [`Roles`]. The
-//! app wires the guard in its `src/app.rs` (docs/spec/starter-hosting.md 3.3):
+//! at boot (12.1); boot check 4 validates them and the container holds them as [`Roles`].
 //!
-//! ```ignore
-//! Application::configure()
-//!     .with_providers(|providers| providers.add(oxleaf::OxleafServiceProvider::new(crate::oxleaf::configure)))
-//!     .with_auth(|auth, _| oxleaf::auth::register_guard(auth))
-//! ```
+//! [`AdminSessions`] is the admin's framework request guard (11.2 rule 1). `OxleafServiceProvider`
+//! registers it as a container service, so the app adds no auth wiring for Oxleaf and its own
+//! session guard stays as it is. A route protects itself with
+//! `Authenticate::via::<AdminSessions>()` and reads the user as `Authenticated<CurrentUser>`.
 //!
 //! Users live in Oxleaf's own tables (11.1, the migrations of block `30`). A user holds role
 //! assignments ([`RoleAssignment`]: a role on a [`Scope`], limited by a [`PanelLimit`]).
@@ -86,8 +84,8 @@ pub use self::role::{
     Capability, LeafAction, RegisteredRole, Role, RoleError, RoleErrors, Roles, UnknownWireForm,
 };
 pub use self::session::{
-    CurrentUser, SessionId, SessionStarted, SignIn, authenticate, check_origin, session_reauth,
-    sign_in, sign_out,
+    AdminSessions, CurrentUser, SessionId, SessionStarted, SignIn, authenticate, check_origin,
+    session_reauth, sign_in, sign_out,
 };
 pub use self::token::{
     ExpiryState, SECRET_PREFIX, TokenExpiry, TokenIdentity, TokenItems, TokenList, TokenOwner,
@@ -101,92 +99,3 @@ pub use self::users::{
     DeactivateUser, InvitationResult, InviteUser, ReactivateUser, ResendInvitation, UpdateUser,
     UserResult, UserStatusResult, UserVersionResult,
 };
-
-/// The name of Oxleaf's guard (11.2).
-pub const GUARD: &str = "oxleaf";
-
-/// Registers Oxleaf's guard. Called once from the app's `with_auth`, which `oxleaf:install`
-/// writes (docs/spec/starter-hosting.md 3.3); boot check 5 stops an app that did not call it.
-///
-/// The framework's auth configuration holds one session guard per app, and a second one
-/// registered next to the app's would take it over or stop the app, so the call leaves the
-/// configuration as it is (editorial-access.md "Framework assumptions to verify" #2, fallback):
-/// it records that the app called it, and Oxleaf's routes authenticate with Oxleaf's own
-/// middleware, which reads the cookie `oxleaf_session` and Oxleaf's tables only. The app's
-/// default guard and every other guard stay unchanged (11.2 rule 1).
-pub fn register_guard(_auth: &mut laravel::auth::AuthConfig) {
-    guard::mark();
-}
-
-/// Whether the app being built called [`register_guard`]: one record per app.
-///
-/// `OxleafServiceProvider::register` opens the record of its app on the thread that builds the
-/// app; the app's `with_auth` callback runs next, on that thread, and marks it; the provider
-/// closes it from a route file it registers, which the framework collects after every
-/// registration callback of that app. The record is open exactly while one app registers, so
-/// another app built later on the thread (one without Oxleaf that calls `register_guard`, or one
-/// that does not call it) never marks it.
-pub(crate) mod guard {
-    use std::cell::RefCell;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    thread_local! {
-        /// The record of the app whose registration runs on this thread.
-        static OPEN: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
-    }
-
-    /// The record of one app: `true` once the app called `register_guard`.
-    #[derive(Debug, Default)]
-    pub(crate) struct GuardRecord(Arc<AtomicBool>);
-
-    impl GuardRecord {
-        /// Makes this record the one `register_guard` marks on this thread.
-        pub(crate) fn open(&self) {
-            OPEN.with(|open| *open.borrow_mut() = Some(Arc::clone(&self.0)));
-        }
-
-        /// Whether the app called `register_guard`.
-        pub(crate) fn registered(&self) -> bool {
-            self.0.load(Ordering::SeqCst)
-        }
-    }
-
-    /// Ends the registration phase that `open` started.
-    pub(crate) fn close() {
-        OPEN.with(|open| *open.borrow_mut() = None);
-    }
-
-    /// Marks the open record, if any: a call outside an Oxleaf app's registration marks nothing.
-    pub(super) fn mark() {
-        OPEN.with(|open| {
-            if let Some(record) = open.borrow().as_ref() {
-                record.store(true, Ordering::SeqCst);
-            }
-        });
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        #[test]
-        fn only_the_open_record_is_marked() {
-            let first = GuardRecord::default();
-            let second = GuardRecord::default();
-
-            mark();
-            first.open();
-            close();
-            mark();
-            assert!(!first.registered());
-
-            second.open();
-            mark();
-            close();
-            mark();
-            assert!(!first.registered());
-            assert!(second.registered());
-        }
-    }
-}

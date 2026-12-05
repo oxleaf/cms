@@ -21,7 +21,6 @@ pub fn configure() -> ApplicationBuilder {
         .with_providers(|providers| {
             providers.add(oxleaf::OxleafServiceProvider::new(crate::oxleaf::configure));
         })
-        .with_auth(|auth, _| oxleaf::auth::register_guard(auth))
         .with_routing(|routing, _| {
             routing.health("/up");
         })

@@ -27,8 +27,8 @@
 //! Every app the kit builds has its own database, copied from a template with every migration
 //! run, and its own clock. The database is removed when the last handle of the app is dropped.
 //! A site whose `OXLEAF_SITE_<HANDLE>_URL` the test does not set gets a default origin
-//! (docs/spec/harness.md 4.2). Every app wires the guard in its `with_auth` as `oxleaf:install`
-//! writes it, unless the test builds it `without_guard()`.
+//! (docs/spec/harness.md 4.2). No app makes a `with_auth` call: Oxleaf needs no auth wiring in
+//! the app.
 //! The kit needs a Tokio runtime with the I/O and time drivers, such as the one of
 //! `#[laravel::test]`.
 //!

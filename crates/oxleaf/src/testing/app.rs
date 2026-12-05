@@ -8,6 +8,7 @@ use laravel::Application;
 use laravel::container::Inject;
 use laravel::foundation::StartupError;
 use laravel::http::{Method, Request, Response, header};
+use laravel::routing::Routing;
 use laravel::testing::MakesConsoleRequests;
 use serde_json::Value;
 
@@ -56,6 +57,10 @@ type Configure = Arc<dyn Fn(&mut Oxleaf) + Send + Sync>;
 
 /// The body of a [`TestAppBuilder::json_route`], computed inside the request.
 type Compute = Arc<dyn Fn() -> Value + Send + Sync>;
+
+/// The routes of [`TestAppBuilder::routing`], registered as the app's `with_routing` registers
+/// them.
+type AppRouting = Arc<dyn Fn(&mut Routing) + Send + Sync>;
 
 /// An app built for one test: a shared handle. The app ends when the last clone is dropped;
 /// its database is removed then.
@@ -167,9 +172,8 @@ pub struct TestAppBuilder {
     reuse: Option<TestStore>,
     env: Vec<(String, String)>,
     routes: Vec<Route>,
-    /// Whether the app's `with_auth` calls `oxleaf::auth::register_guard`, as `oxleaf:install`
-    /// writes it (docs/spec/harness.md 15.2). `without_guard` leaves it out.
-    guard: bool,
+    /// The app's own routes with their own handlers, groups and middleware.
+    routing: Vec<AppRouting>,
     /// The users to provision once the app has booted.
     users: Vec<SeedUser>,
     /// The event listeners registered at boot.
@@ -244,7 +248,7 @@ impl TestApp {
             reuse: None,
             env: Vec::new(),
             routes: Vec::new(),
-            guard: true,
+            routing: Vec::new(),
             users: Vec::new(),
             listeners: Vec::new(),
         }
@@ -752,11 +756,11 @@ impl TestAppBuilder {
         self.add_route(method, path, Answer::Fixed { status, body }, true)
     }
 
-    /// Leave out the call to `oxleaf::auth::register_guard` that every app of the kit makes in
-    /// its `with_auth`, as `oxleaf:install` writes it. Boot check 5 then stops the app
-    /// (docs/spec/starter-hosting.md 3.2).
-    pub fn without_guard(mut self) -> Self {
-        self.guard = false;
+    /// Routes of the app itself with their own handlers, groups and middleware, registered as
+    /// the app's `with_routing` registers them, after the routes of [`route`](Self::route): for
+    /// example a route behind `Authenticate::via::<AdminSessions>()` (docs/spec/harness.md 4.2).
+    pub fn routing(mut self, f: impl Fn(&mut Routing) + Send + Sync + 'static) -> Self {
+        self.routing.push(Arc::new(f));
         self
     }
 
@@ -903,7 +907,7 @@ impl TestAppBuilder {
         for listener in self.listeners {
             provider = provider.observe(listener);
         }
-        let app = create(&directory, environment, provider, self.routes, self.guard)
+        let app = create(&directory, environment, provider, self.routes, self.routing)
             .map_err(|error| BootFailure::new(error.to_string(), None))?;
         app.boot()
             .await
@@ -1021,7 +1025,7 @@ fn site_defaults(
 /// The registration of the app that builds a template: one site group with one site, because
 /// an app without a site group does not boot (`site.no_groups`, docs/spec/multisite.md 2.4), and
 /// the default role `admin` of the test schemas, because an app in which no role holds
-/// `users.manage` does not boot (docs/spec/editorial-access.md 12.1). The app wires the guard.
+/// `users.manage` does not boot (docs/spec/editorial-access.md 12.1).
 /// The migrations do not depend on the registration (harness.md 3.4 rule 6).
 fn template_registration() -> Oxleaf {
     let mut registration = Oxleaf::new();
@@ -1049,18 +1053,17 @@ fn last_value<'a>(environment: &'a [(String, String)], key: &str) -> Option<&'a 
         .map(|(_, value)| value.as_str())
 }
 
-/// Assembles the framework application. Not async: the framework's builder holds callbacks that
-/// cannot move between threads, and it must not live across an await of the kit's futures.
-/// With `guard`, its `with_auth` calls `oxleaf::auth::register_guard` as `oxleaf:install` writes
-/// it.
+/// Assembles the framework application, with no `with_auth` call: Oxleaf needs no auth wiring in
+/// the app (docs/spec/starter-hosting.md 3.3). Not async: the framework's builder holds callbacks
+/// that cannot move between threads, and it must not live across an await of the kit's futures.
 fn create(
     directory: &Directory,
     environment: Vec<(String, String)>,
     provider: OxleafServiceProvider,
     routes: Vec<Route>,
-    guard: bool,
+    app_routing: Vec<AppRouting>,
 ) -> Result<Application, StartupError> {
-    let builder = Application::configure()
+    Application::configure()
         .for_testing(&directory.0)
         .with_envs(environment)
         .with_providers(move |providers| {
@@ -1085,13 +1088,11 @@ fn create(
                     }
                 }
             });
-        });
-    let builder = if guard {
-        builder.with_auth(|auth, _| crate::auth::register_guard(auth))
-    } else {
-        builder
-    };
-    builder.try_create()
+            for routes in &app_routing {
+                routes(routing);
+            }
+        })
+        .try_create()
 }
 
 /// The response of a kit route, with the app clock and the URL as the handler saw them.
@@ -1125,7 +1126,7 @@ pub(crate) async fn migrate(db: Db, url: &str) {
         environment,
         OxleafServiceProvider::with_registration(registration),
         Vec::new(),
-        true,
+        Vec::new(),
     )
     .unwrap_or_else(|error| panic!("the template's app cannot be created: {error}"));
 
@@ -1163,7 +1164,7 @@ pub(crate) async fn load_seed(db: Db, url: &str, seed: Fixture) {
         environment,
         OxleafServiceProvider::with_registration(registration),
         Vec::new(),
-        true,
+        Vec::new(),
     )
     .unwrap_or_else(|error| panic!("the {} seed's app cannot be created: {error}", seed.name()));
     app.boot()

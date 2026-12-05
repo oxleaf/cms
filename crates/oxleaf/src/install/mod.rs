@@ -7,13 +7,11 @@ use std::sync::{Arc, OnceLock};
 
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
-use laravel::cookie::EncryptCookies;
 use laravel::foundation::ServiceProvider;
 use laravel::http::middleware::TrustHosts;
 
 use crate::Oxleaf;
 use crate::action::{ActionRegistry, ReadEntry};
-use crate::auth::guard::GuardRecord;
 use crate::auth::{RoleErrors, Roles};
 use crate::clock::{Clock, SystemClock};
 use crate::schema::{SchemaDescription, SchemaErrors};
@@ -37,7 +35,6 @@ type Configure = Box<dyn Fn(&mut Oxleaf) + Send + Sync>;
 /// // src/app.rs
 /// Application::configure()
 ///     .with_providers(|providers| providers.add(oxleaf::OxleafServiceProvider::new(crate::oxleaf::configure)))
-///     .with_auth(|auth, _| oxleaf::auth::register_guard(auth))
 /// ```
 pub struct OxleafServiceProvider {
     /// `None` when the provider was handed a finished registration (the test kit).
@@ -73,8 +70,6 @@ pub struct OxleafServiceProvider {
     /// The roles built from the registration, or why they are invalid (boot check 4). Built
     /// once, in the `register` phase.
     roles: OnceLock<Result<Arc<Roles>, RoleErrors>>,
-    /// Whether the app called `oxleaf::auth::register_guard` while it was built (boot check 5).
-    guard: GuardRecord,
     /// The action registry built from Oxleaf's actions and the registration's, or why it does not
     /// build (docs/spec/actions.md 3.2). Built once, in the `register` phase.
     actions: OnceLock<Result<Arc<ActionRegistry>, String>>,
@@ -185,7 +180,6 @@ impl OxleafServiceProvider {
             schema: OnceLock::new(),
             sites: OnceLock::new(),
             roles: OnceLock::new(),
-            guard: GuardRecord::default(),
             actions: OnceLock::new(),
             reads: OnceLock::new(),
             #[cfg(feature = "testing")]
@@ -215,7 +209,6 @@ impl OxleafServiceProvider {
             schema: OnceLock::new(),
             sites: OnceLock::new(),
             roles: OnceLock::new(),
-            guard: GuardRecord::default(),
             actions: OnceLock::new(),
             reads: OnceLock::new(),
             observers: Vec::new(),
@@ -375,11 +368,10 @@ impl ServiceProvider for OxleafServiceProvider {
             app.instance_as::<Roles>(Arc::clone(roles));
         }
 
-        // The guard (check 5): the app's `with_auth` callback runs after this phase, on this
-        // thread, and `register_guard` marks this app's record. The framework collects route
-        // files after every registration callback of the app, so the record closes there.
-        self.guard.open();
-        app.routing().routes(|_router| crate::auth::guard::close());
+        // The admin's request guard (docs/spec/editorial-access.md 11.2 rule 1), a container
+        // service that `Authenticate::via::<AdminSessions>()` resolves. The app's own auth
+        // configuration and its session guard stay as they are.
+        app.instance(crate::auth::AdminSessions::new());
 
         // `HostResolver` takes the place of the framework's trusted-hosts check
         // (docs/spec/multisite.md 3.1, FA-1): `replace` matches by type and keeps the position,
@@ -392,13 +384,6 @@ impl ServiceProvider for OxleafServiceProvider {
             middleware.replace((TrustHosts::new(), HostResolver::new(Arc::clone(registry))));
         }
         middleware.remove::<TrustHosts>();
-
-        // The session cookie `oxleaf_session` passes the `web` group's cookie encryption
-        // unchanged, so the `Set-Cookie` value of `sign_in` reaches the browser as it is and the
-        // plain value comes back ("Framework assumptions to verify" #3). `replace` keeps the
-        // position of `EncryptCookies`; an app that replaces it later drops the exemption, and
-        // the cookie is then encrypted on the wire but still reads back unchanged in handlers.
-        middleware.replace(EncryptCookies::except([crate::auth::session::COOKIE]));
 
         // Exactly one `Arc<dyn Clock>`, registered as a finished instance so that
         // `oxleaf::clock::now()` can read it without waiting for a factory.
@@ -675,11 +660,6 @@ impl ServiceProvider for OxleafServiceProvider {
             return Err(laravel::Error::from(errors.clone()));
         }
 
-        // Check 5: the app called `oxleaf::auth::register_guard` from its `with_auth`.
-        if !self.guard.registered() {
-            return Err(laravel::Error::msg(GUARD_MISSING));
-        }
-
         // The registries (docs/spec/actions.md 3.2, 8.1): two actions share a struct name or a
         // wire name (`duplicate action wire name: <wire_name>`), or an entry does not fit the
         // naming rule, the audit codes or the input rules of section 5.
@@ -765,10 +745,6 @@ fn unknown_in(env: &Env, registration: &Oxleaf) -> Vec<String> {
     let names = names.filter(|name| !crate::testing::KIT_VARIABLES.contains(&name.as_str()));
     unknown_variables(names, &handles)
 }
-
-/// The boot error of check 5 (docs/spec/editorial-access.md 11.2 rule 4).
-const GUARD_MISSING: &str = "oxleaf: the guard `oxleaf` is not registered: call oxleaf::auth::register_guard in the app's `with_auth`: \
-     `.with_auth(|auth, _| oxleaf::auth::register_guard(auth))`";
 
 // The content tables of `database/migrations` (docs/spec/storage.md 3.10), embedded when the crate
 // compiles.
@@ -948,7 +924,6 @@ mod tests {
             .with_providers(|providers| {
                 providers.add(OxleafServiceProvider::new(one_site));
             })
-            .with_auth(|auth, _| crate::auth::register_guard(auth))
     }
 
     #[laravel::test]
@@ -964,7 +939,6 @@ mod tests {
                     one_site(oxleaf);
                 }));
             })
-            .with_auth(|auth, _| crate::auth::register_guard(auth))
             .create();
 
         app.boot().await.expect("the app boots");
@@ -1065,8 +1039,8 @@ mod tests {
         );
     }
 
-    /// An app with `one_site` and whatever `roles` registers, without the guard wiring.
-    fn unguarded(roles: fn(&mut Oxleaf)) -> ApplicationBuilder {
+    /// An app with the site of `one_site` and whatever `roles` registers.
+    fn with_roles(roles: fn(&mut Oxleaf)) -> ApplicationBuilder {
         Application::configure()
             .for_testing(env!("CARGO_MANIFEST_DIR"))
             .with_envs(environment(&[]))
@@ -1081,8 +1055,8 @@ mod tests {
     }
 
     #[laravel::test]
-    async fn invalid_roles_stop_the_boot_at_check_4_before_check_5() {
-        let app = unguarded(|oxleaf| {
+    async fn invalid_roles_stop_the_boot_at_check_4() {
+        let app = with_roles(|oxleaf| {
             oxleaf.role(crate::auth::Role::new("Viewer"));
         })
         .create();
@@ -1092,131 +1066,6 @@ mod tests {
         assert!(error.contains("oxleaf: the roles are invalid:"), "{error}");
         assert!(error.contains("invalid role handle \"Viewer\""), "{error}");
         assert!(error.contains("no role holds users.manage"), "{error}");
-        assert!(!error.contains("register_guard"), "{error}");
-    }
-
-    #[laravel::test]
-    async fn an_app_without_the_guard_stops_at_check_5() {
-        let app = unguarded(|oxleaf| {
-            oxleaf.role(crate::auth::Role::test_admin());
-        })
-        .create();
-
-        let error = format!("{:#}", app.boot().await.expect_err("the boot stops"));
-
-        assert!(
-            error.contains("oxleaf: the guard `oxleaf` is not registered"),
-            "{error}"
-        );
-        assert!(error.contains("oxleaf::auth::register_guard"), "{error}");
-    }
-
-    #[laravel::test]
-    async fn the_guard_record_belongs_to_the_app_that_called_register_guard() {
-        // Two apps built before either boots, booted in the other order: only the one whose
-        // `with_auth` called `register_guard` passes check 5.
-        let with_guard = app(&[]).create();
-        let without_guard = unguarded(|oxleaf| {
-            oxleaf.role(crate::auth::Role::test_admin());
-        })
-        .create();
-        // An app without Oxleaf that calls `register_guard`, built after both, marks neither.
-        let _foreign = Application::configure()
-            .for_testing(env!("CARGO_MANIFEST_DIR"))
-            .with_auth(|auth, _| crate::auth::register_guard(auth))
-            .create();
-
-        let without_guard = without_guard.boot().await;
-        let with_guard = with_guard.boot().await;
-
-        with_guard.expect("the app that called register_guard boots");
-        let error = format!("{:#}", without_guard.expect_err("the other app stops"));
-        assert!(error.contains("oxleaf::auth::register_guard"), "{error}");
-    }
-
-    /// The session cookie passes the `web` group's cookie encryption unchanged both ways ("Framework
-    /// assumptions to verify" #3): the value a handler sets reaches the client as it was written,
-    /// next to the framework's own cookies, and the plain value the client sends back reads back
-    /// in a handler. Another cookie is still encrypted.
-    #[cfg(feature = "testing")]
-    #[laravel::test]
-    async fn the_session_cookie_passes_the_cookie_encryption_unchanged() {
-        use laravel::axum::body::Body;
-        use laravel::http::{Request, Response};
-        use tower_service::Service as _;
-
-        const SET: &str = "oxleaf_session=fixtureSessionTokenFixtureSessionTokenFixtu; Path=/admin; \
-                           Max-Age=604800; HttpOnly; Secure; SameSite=Lax";
-        let app = app(&[(
-            "APP_KEY",
-            "base64:b3hsZWFmLWZpeGVkLXRlc3Qta2V5LTAxMjM0NTY3ODk=",
-        )])
-        .with_routing(|routing, _| {
-            routing.web(|router| {
-                router.get("/admin/set", |_request: Request| async {
-                    // `with_header` replaces every `Set-Cookie` the response holds so far;
-                    // `with_cookie` adds one.
-                    Response::new("set")
-                        .with_header("set-cookie", SET)
-                        .with_cookie(("other", "plain"))
-                });
-                router.get("/admin/read", |request: Request| async move {
-                    Response::new(request.cookie("oxleaf_session").unwrap_or_default())
-                });
-            });
-        })
-        .create();
-        app.boot().await.expect("the app boots");
-
-        let send = async |path: &str, cookie: Option<&str>| {
-            let mut request = laravel::axum::http::Request::builder()
-                .uri(format!("http://localhost:8000{path}"))
-                .header("host", "localhost:8000")
-                .body(Body::empty())
-                .expect("a request");
-            if let Some(cookie) = cookie {
-                request
-                    .headers_mut()
-                    .insert("cookie", cookie.parse().expect("a header value"));
-            }
-            let response = match app.clone().into_router().call(request).await {
-                Ok(response) => response,
-                Err(never) => match never {},
-            };
-            let cookies: Vec<String> = response
-                .headers()
-                .get_all("set-cookie")
-                .iter()
-                .map(|value| value.to_str().expect("visible ASCII").to_owned())
-                .collect();
-            let body = laravel::axum::body::to_bytes(response.into_body(), usize::MAX)
-                .await
-                .expect("a body");
-            (cookies, String::from_utf8_lossy(&body).into_owned())
-        };
-
-        let (cookies, _) = send("/admin/set", None).await;
-        assert!(cookies.iter().any(|cookie| cookie == SET), "{cookies:?}");
-        // The framework's session cookie is set beside it; another cookie is encrypted.
-        assert!(
-            cookies
-                .iter()
-                .any(|cookie| cookie.starts_with("laravel_session=")),
-            "{cookies:?}"
-        );
-        assert!(
-            cookies
-                .iter()
-                .any(|cookie| cookie.starts_with("other=") && !cookie.starts_with("other=plain")),
-            "{cookies:?}"
-        );
-
-        let (_, body) = send(
-            "/admin/read",
-            Some("oxleaf_session=fixtureSessionTokenFixtureSessionTokenFixtu"),
-        )
-        .await;
-        assert_eq!(body, "fixtureSessionTokenFixtureSessionTokenFixtu");
     }
 
     #[cfg(any(feature = "postgres", feature = "sqlite"))]

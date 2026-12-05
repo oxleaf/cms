@@ -11,7 +11,7 @@ use laravel::Application;
 use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
 use oxleaf::OxleafServiceProvider;
 use oxleaf::audit::{AuditList, AuditLog};
-use oxleaf::auth::SignIn;
+use oxleaf::auth::{Role, SignIn};
 use oxleaf::site::SiteRegistry;
 use oxleaf::testing::{Fixture, TestApp};
 use serde_json::{Value, json};
@@ -40,7 +40,6 @@ async fn ac_install_03_configure_runs_once_however_many_requests_and_commands_fo
                 harness_mini::configure(ox);
             }));
         })
-        .with_auth(|auth, _| oxleaf::auth::register_guard(auth))
         .create();
     app.boot().await.expect("the app boots");
     for path in ["/", "/nl/", "/admin"] {
@@ -72,9 +71,27 @@ async fn ac_install_03_configure_runs_once_however_many_requests_and_commands_fo
 }
 
 #[laravel::test]
-async fn ac_install_04_check_3_stops_the_boot_before_check_5() {
+async fn ac_install_04_check_3_stops_the_boot_before_check_4() {
+    /// `HarnessMini` with a second role `all`, which check 4 refuses.
+    fn twice_all(ox: &mut oxleaf::Oxleaf) {
+        harness_mini::configure(ox);
+        ox.role(Role::new("all"));
+    }
+    // With the site variable, check 4 stops the same registration.
+    let roles_only = harness_mini::builder()
+        .configure(twice_all)
+        .try_build()
+        .await
+        .err()
+        .expect("the app does not boot");
+    assert!(
+        roles_only.message.contains("duplicate role"),
+        "{}",
+        roles_only.message
+    );
+
     let failure = harness_mini::builder()
-        .without_guard()
+        .configure(twice_all)
         // An empty value leaves the variable unset (harness.md 4.2).
         .env("OXLEAF_SITE_LAB_EN_URL", "")
         .try_build()
@@ -91,7 +108,7 @@ async fn ac_install_04_check_3_stops_the_boot_before_check_5() {
         failure.site_errors
     );
     assert!(
-        !failure.message.contains("register_guard"),
+        !failure.message.contains("duplicate role"),
         "{}",
         failure.message
     );

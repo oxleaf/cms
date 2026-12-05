@@ -2,18 +2,20 @@
 //!
 //! The tests whose names start with `ac_` are the checks of their ACs.
 
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use laravel::http::Method;
+use laravel::auth::{Authenticate, Authenticated};
+use laravel::http::{Method, Request, Response};
 use oxleaf::ErrorKind;
 use oxleaf::action::{ErrorData, Event, Principal, Source};
 use oxleaf::audit::{ActorKind, AuditCode, AuditEntry, AuditList, AuditLog, TargetKind};
 use oxleaf::auth::provision::{self, ProvisionUser};
 use oxleaf::auth::{
-    AdminLanguage, AssignmentInput, ChangePassword, CurrentUser, DeactivateUser, InvitationState,
-    InviteUser, PanelLimit, ReactivateUser, RecentLeaf, ResendInvitation, Scope, SessionId,
-    SessionStarted, SignIn, Theme, TokenIdentity, UiStateSet, UpdateAccount, UpdateUser,
+    AdminLanguage, AdminSessions, AssignmentInput, ChangePassword, CurrentUser, DeactivateUser,
+    InvitationState, InviteUser, PanelLimit, ReactivateUser, RecentLeaf, ResendInvitation, Scope,
+    SessionId, SessionStarted, SignIn, Theme, TokenIdentity, UiStateSet, UpdateAccount, UpdateUser,
     UserStatus,
 };
 use oxleaf::editorial::Status;
@@ -209,25 +211,6 @@ async fn six_wrong_sign_ins_for_eddie(app: &TestApp) -> Vec<oxleaf::Error> {
 }
 
 // --- ACs ---------------------------------------------------------------------------------------
-
-#[laravel::test]
-async fn ac_ident_46_an_app_built_without_the_guard_registration_does_not_boot() {
-    // With the call that `oxleaf:install` writes, the same registration boots.
-    let _guarded = mini_note::builder().build().await;
-
-    let failure = mini_note::builder()
-        .without_guard()
-        .try_build()
-        .await
-        .err()
-        .expect("the app does not boot");
-
-    assert!(
-        failure.message.contains("oxleaf::auth::register_guard"),
-        "{}",
-        failure.message
-    );
-}
 
 #[laravel::test]
 async fn ac_ident_02_a_wrong_password_and_an_unknown_email_get_the_same_error() {
@@ -2268,6 +2251,96 @@ async fn ac_ident_52_provisioning_writes_no_audit_entry_and_sends_no_mail() {
     assert!(audit_before.is_u64(), "{audit_before}");
     assert_eq!(audit_after, audit_before);
     assert!(app.mailbox().is_empty(), "{:?}", app.mailbox());
+}
+
+#[laravel::test]
+async fn ac_ident_53_the_admin_guard_works_without_auth_wiring_in_the_app() {
+    // The kit makes no `with_auth` call: the provider registers the guard.
+    let app = mini_note::builder()
+        .routing(|routing| {
+            routing.routes(|router| {
+                router
+                    .get("/admin/whoami", whoami)
+                    .middleware(Authenticate::via::<AdminSessions>());
+            });
+        })
+        .build()
+        .await;
+    mini_note::content(&app).await;
+    let started = sign_in(&app, "mia@oxleaf.test", FIXTURE_PASSWORD)
+        .await
+        .expect("mia signs in");
+
+    let signed_in = app
+        .request("GET", "/admin/whoami")
+        .header("cookie", cookie_pair(&started))
+        .send()
+        .await;
+    let guest = app.request("GET", "/admin/whoami").send().await;
+
+    assert_eq!(signed_in.status, 200, "{}", signed_in.text());
+    assert_eq!(signed_in.text(), user_id(&app, "mia").to_string());
+    assert_ne!(guest.status, 200, "{}", guest.text());
+}
+
+/// The route of AC-IDENT-53: the user the guard found.
+async fn whoami(Authenticated(current): Authenticated<CurrentUser>) -> String {
+    current.user.to_string()
+}
+
+#[laravel::test]
+async fn ac_ident_54_the_session_cookie_is_encrypted_on_the_wire_and_reads_back_unchanged() {
+    // The `Set-Cookie` value that `sign_in` hands out, which the route sends once the test knows
+    // it.
+    let handed_out = Arc::new(OnceLock::<String>::new());
+    let set = Arc::clone(&handed_out);
+    let app = mini_note::builder()
+        .routing(move |routing| {
+            let set = Arc::clone(&set);
+            routing.web(move |router| {
+                router.get("/admin/cookie/set", move || {
+                    let cookie = set.get().cloned().expect("the test signed in first");
+                    async move { Response::new("set").with_header("set-cookie", cookie) }
+                });
+                router.get("/admin/cookie/read", |request: Request| async move {
+                    request.cookie("oxleaf_session").unwrap_or_default()
+                });
+            });
+        })
+        .build()
+        .await;
+    mini_note::content(&app).await;
+    let started = sign_in(&app, "mia@oxleaf.test", FIXTURE_PASSWORD)
+        .await
+        .expect("mia signs in");
+    let secret = session_secret(&started).to_owned();
+    handed_out.set(started.cookie.clone()).expect("set once");
+
+    let set = app.request("GET", "/admin/cookie/set").send().await;
+    let on_the_wire: Vec<&str> = set
+        .headers
+        .iter()
+        .filter(|(name, value)| name == "set-cookie" && value.starts_with("oxleaf_session="))
+        .map(|(_, value)| value.as_str())
+        .collect();
+    assert_eq!(set.status, 200, "{}", set.text());
+    assert_eq!(on_the_wire.len(), 1, "{:?}", set.headers);
+    let pair = on_the_wire[0]
+        .split(';')
+        .next()
+        .expect("a name and a value");
+    let read = app
+        .request("GET", "/admin/cookie/read")
+        .header("cookie", pair)
+        .send()
+        .await;
+
+    assert_ne!(pair, format!("oxleaf_session={secret}"));
+    assert_eq!(read.text(), secret);
+    // The encryption keeps the attributes of rule 5: still host-only, still `HttpOnly`.
+    assert!(!on_the_wire[0].contains("Domain"), "{}", on_the_wire[0]);
+    assert!(on_the_wire[0].contains("HttpOnly"), "{}", on_the_wire[0]);
+    assert!(on_the_wire[0].contains("Path=/admin"), "{}", on_the_wire[0]);
 }
 
 // What the ACs above stand on (no AC ID).
