@@ -12,7 +12,7 @@ use crate::schema::SchemaDescription;
 use crate::site::SiteRegistry;
 use crate::storage::{Reader, Storage, Tx};
 
-/// The services an action or a read runs with. `OxleafServiceProvider` builds one per app.
+/// The services an action or a read runs with: one per app, a singleton of its container.
 pub(crate) struct Runtime {
     pub(crate) storage: Arc<dyn Storage>,
     pub(crate) access: Arc<Access>,
@@ -28,6 +28,31 @@ impl std::fmt::Debug for Runtime {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Runtime").finish_non_exhaustive()
     }
+}
+
+/// What actions and reads run with (actions.md 3.3, 8.1): the app's storage, permission
+/// evaluation, audit log and clock, and a reader of committed state on its default connection.
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+#[laravel::container::singleton]
+async fn runtime(
+    storage: Arc<dyn Storage>,
+    access: Arc<Access>,
+    audit: Arc<AuditLog>,
+    schema: Arc<SchemaDescription>,
+    sites: Arc<SiteRegistry>,
+    clock: Arc<dyn Clock>,
+    container: laravel::container::Container,
+) -> laravel::Result<Runtime> {
+    let reader = crate::install::committed_reader(&container).await?;
+    Ok(Runtime {
+        storage,
+        access,
+        audit,
+        schema,
+        sites,
+        clock,
+        reader,
+    })
 }
 
 impl Runtime {

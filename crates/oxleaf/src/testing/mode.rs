@@ -2,27 +2,53 @@
 //! `testing` and `OXLEAF_TEST_MODE=1`, and the operations that the test-mode endpoints and the
 //! test kit share (5.1 rule 6).
 //!
-//! In test mode the provider registers, besides the test clock and the mailbox, the
-//! [`FaultRegistry`], the held queue jobs ([`HeldJobs`]) and [`TestMode`], and the endpoints of
-//! `endpoints.rs`. None of the operations is an action: no audit entry, no write-log entry, no
-//! event (docs/spec/architecture.md 5.4).
+//! Whether test mode is on is the provider's to read from test mode's own section
+//! (`TestModeConfig`, [`is_on`]), which no app can change. Test mode's registrations sit behind
+//! one entry point, [`register`], which the provider calls once with the cargo feature `testing`
+//! (5.1 rule 8): the fixture commands in every such app, and in test mode the test clock, the
+//! mailbox, the [`FaultRegistry`], the held queue jobs ([`HeldJobs`]), [`TestMode`] and the
+//! endpoints of `endpoints.rs`. Each is an explicit registration, never a discovered
+//! `#[singleton]`, `#[command]` or `#[listener]`: `app.discover` would register those whatever
+//! `OXLEAF_TEST_MODE` says. Its one other hook is [`configure`], in the provider's `config`
+//! phase, for what only that phase can change. None of the operations is an action: no audit
+//! entry, no write-log entry, no event (docs/spec/architecture.md 5.4).
 
 use std::collections::VecDeque;
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use laravel::config::Config;
+use laravel::config::filesystems::DiskConfig;
 use laravel::container::Registrar;
 use laravel::time::Timestamp;
 
 use super::Fixture;
 use super::faults::FaultRegistry;
 use super::mail::Mailbox;
-use crate::action::WriteLog;
+use crate::Oxleaf;
+use crate::action::{Observer, WriteLog};
 use crate::auth::{SessionStarted, UserStatus};
-use crate::clock::TestClock;
-use crate::install::{AssetsDisk, OxleafConfig};
+use crate::clock::{Clock, TestClock};
+use crate::install::TestModeConfig;
 use crate::storage::Storage;
+
+/// What the test kit hands the provider (docs/spec/harness.md 4.2, 5.2): its event observers,
+/// the seed it loaded, and what a reset empties outside the container; and the registration of
+/// the fixture `OXLEAF_FIXTURE` names, which the provider fills in its `config` phase.
+#[derive(Default)]
+pub(crate) struct Kit {
+    /// The test kit's capture of `TestApp::events` and its listeners.
+    pub(crate) observers: Vec<Observer>,
+    /// The seed the test kit loaded into the app's database (5.9).
+    pub(crate) seed: Option<Fixture>,
+    /// The test kit's captured events.
+    pub(crate) reset_hooks: Vec<ResetHook>,
+    /// The registration of the fixture `OXLEAF_FIXTURE` names; it takes the place of the app's
+    /// own (7.3).
+    pub(crate) fixture_registration: OnceLock<Oxleaf>,
+}
 
 /// Something to empty on a reset that lives outside the app's container: the test kit's
 /// captured events.
@@ -86,17 +112,48 @@ impl HeldJobs {
     }
 }
 
-/// The `register` phase of test mode: the fault registry, the held jobs and [`TestMode`] as
-/// finished instances, and the test-mode endpoints.
-pub(crate) fn register(
-    app: &mut Registrar,
-    seed: Option<Fixture>,
-    start: Timestamp,
-    hooks: Vec<ResetHook>,
-) {
+/// Whether test mode is on in the app of `config`: the cargo feature `testing` and
+/// `OXLEAF_TEST_MODE=1` (5.1 rule 1).
+pub(crate) fn is_on(config: &Config) -> bool {
+    config
+        .get::<TestModeConfig>()
+        .is_some_and(|section| section.on)
+}
+
+/// The `config` phase of test mode: the test kit's mailbox becomes the app's default mailer,
+/// whatever `MAIL_MAILER` says, so every mail is captured and none leaves the process (5.7).
+/// Returns the fixture whose registration takes the place of the app's own (7.3).
+pub(crate) fn configure(config: &mut Config) -> Option<Fixture> {
+    let section = config.section::<TestModeConfig>();
+    let (on, fixture) = (section.on, section.fixture);
+    if on {
+        super::mail::configure(config);
+    }
+    fixture
+}
+
+/// The one entry point of test mode's registrations (5.1 rule 8): the fixture commands; and in
+/// test mode one `TestClock` under its own type and as `Arc<dyn Clock>`, replacing the system
+/// clock, so the test kit and the endpoints move the clock every module reads; the mailbox; the
+/// fault registry, the held jobs and [`TestMode`] as finished instances, one of each per app; and
+/// the test-mode endpoints.
+pub(crate) fn register(app: &mut Registrar, kit: &Kit) {
+    crate::cli::register_fixture_commands(app.commands());
+    let section = app.config().section::<TestModeConfig>().clone();
+    if !section.on {
+        return;
+    }
+    let clock = Arc::new(TestClock::new(section.now));
+    app.instance_as::<TestClock>(Arc::clone(&clock));
+    app.instance_as::<dyn Clock>(clock);
+    super::mail::register(app);
     app.instance_as::<FaultRegistry>(Arc::new(FaultRegistry::default()));
     app.instance_as::<HeldJobs>(Arc::new(HeldJobs::default()));
-    app.instance_as::<TestMode>(Arc::new(TestMode { seed, start, hooks }));
+    app.instance_as::<TestMode>(Arc::new(TestMode {
+        seed: kit.seed.or(section.fixture),
+        start: section.now,
+        hooks: kit.reset_hooks.clone(),
+    }));
     app.routing().routes(super::endpoints::routes);
 }
 
@@ -158,9 +215,8 @@ async fn restore() -> Result<bool, laravel::Error> {
     if !super::snapshot::restore_database(storage.backend(), &connection).await? {
         return Ok(false);
     }
-    let config = service::<OxleafConfig>().await?;
-    if config.assets_disk == AssetsDisk::Local {
-        super::snapshot::restore_directory(&config.assets_local_root)?;
+    if let Some(root) = local_asset_root() {
+        super::snapshot::restore_directory(&root)?;
     }
     service::<Mailbox>().await?.clear();
     service::<FaultRegistry>().await?.clear();
@@ -182,11 +238,21 @@ pub(crate) async fn write_snapshot() -> Result<(), laravel::Error> {
     let manager = service::<laravel::db::DatabaseManager>().await?;
     let connection = manager.default_connection()?;
     super::snapshot::write_database(storage.backend(), &connection).await?;
-    let config = service::<OxleafConfig>().await?;
-    if config.assets_disk == AssetsDisk::Local {
-        super::snapshot::write_directory(&config.assets_local_root)?;
+    if let Some(root) = local_asset_root() {
+        super::snapshot::write_directory(&root)?;
     }
     Ok(())
+}
+
+/// The directory of the app's asset disk when that disk is local (docs/spec/starter-hosting.md
+/// 8.3): the default the provider adds, or a local disk of the app's own. A relative root is
+/// relative to the app's base path, as the framework resolves it.
+fn local_asset_root() -> Option<PathBuf> {
+    let config = laravel::config();
+    match config.filesystems.disks.get(crate::install::ASSET_DISK)? {
+        DiskConfig::Local(disk) => Some(config.app.base_path.join(&disk.root)),
+        _ => None,
+    }
 }
 
 /// What `oxleaf:fixture:load` stored (docs/spec/harness.md 7.3).
@@ -288,9 +354,8 @@ async fn restore_empty() -> Result<(), laravel::Error> {
     let manager = service::<laravel::db::DatabaseManager>().await?;
     let connection = manager.default_connection()?;
     super::snapshot::restore_database(storage.backend(), &connection).await?;
-    let config = service::<OxleafConfig>().await?;
-    if config.assets_disk == AssetsDisk::Local {
-        super::snapshot::restore_directory(&config.assets_local_root)?;
+    if let Some(root) = local_asset_root() {
+        super::snapshot::restore_directory(&root)?;
     }
     Ok(())
 }
@@ -439,7 +504,7 @@ mod tests {
         // Without a seed the clock goes back to where it started.
         assert_eq!(
             crate::clock::Clock::now(app.clock()),
-            crate::clock::test_clock_start(None).expect("FIXTURE_NOW")
+            crate::clock::fixture_now()
         );
     }
 }

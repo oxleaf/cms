@@ -111,7 +111,12 @@ pub(crate) fn register(
     commands.add::<user::UserCommand>();
     commands.add::<storage::IndexRebuild>();
     commands.add::<storage::StorageStats>();
-    #[cfg(feature = "testing")]
+}
+
+/// The fixture commands of docs/spec/harness.md 7.3, which test mode's one entry point registers
+/// (`crate::testing::mode::register`).
+#[cfg(feature = "testing")]
+pub(crate) fn register_fixture_commands(commands: &mut Commands) {
     fixture::register(commands);
 }
 

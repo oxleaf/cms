@@ -1045,9 +1045,9 @@ async fn the_environment_check_comes_before_the_schema_check() {
         .expect("the app does not boot");
 
     assert!(
-        failure
-            .message
-            .contains("oxleaf: OXLEAF_TEST_NOW is not an RFC 3339 UTC time"),
+        failure.message.contains(
+            "`OXLEAF_TEST_NOW` is set to `yesterday`, which is invalid: it isn't an RFC 3339 UTC time"
+        ),
         "{}",
         failure.message
     );

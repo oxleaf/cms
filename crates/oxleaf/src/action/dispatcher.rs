@@ -16,8 +16,7 @@ use crate::auth::{ChangePassword, with_loaded_token};
 use crate::id::{AssetId, LeafId};
 use crate::storage::{StorageError, Tx};
 
-/// Runs actions: a singleton of the app's container (`resolve::<Dispatcher>()`), registered by
-/// `OxleafServiceProvider`.
+/// Runs actions: a singleton of the app's container (`resolve::<Dispatcher>()`).
 ///
 /// One dispatch runs the steps of 3.4 in order: look up and decode (the dynamic path only), the
 /// user-only check, one transaction with one reading of the clock, authorize, validate, execute,
@@ -38,6 +37,19 @@ impl std::fmt::Debug for Dispatcher {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Dispatcher").finish_non_exhaustive()
     }
+}
+
+/// The app's dispatcher over its action registry and runtime (3.3), with the emitter of its
+/// events and its write log.
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+#[laravel::container::singleton]
+async fn dispatcher(
+    registry: Arc<ActionRegistry>,
+    runtime: Arc<Runtime>,
+    emitter: Arc<Emitter>,
+    write_log: Arc<WriteLog>,
+) -> laravel::Result<Dispatcher> {
+    Ok(Dispatcher::new(registry, runtime, emitter, write_log))
 }
 
 impl Dispatcher {

@@ -7,17 +7,16 @@
 //! output, failure lines to standard error.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use laravel::console::{Command, Commands, Console, clap};
 
-use crate::install::OxleafConfig;
 use crate::testing::mode::{self, LoadFailure, ResetFailure};
 
 /// The exit code of every fixture command without test mode.
 const TEST_MODE_OFF: u8 = 13;
 
-/// Registers the four commands.
+/// Registers the four commands: from test mode's one entry point, in every app built with the
+/// cargo feature `testing` (harness.md 5.1 rule 8).
 pub(super) fn register(commands: &mut Commands) {
     commands.add::<FixtureLoad>();
     commands.add::<FixtureSnapshot>();
@@ -26,14 +25,8 @@ pub(super) fn register(commands: &mut Commands) {
 }
 
 /// Whether test mode is on; prints `test mode is off` when it is not.
-async fn test_mode(console: &mut Console) -> bool {
-    let on = match laravel::resolve::<OxleafConfig>().await {
-        Ok(config) => {
-            let config: Arc<OxleafConfig> = config.into();
-            config.test_mode
-        }
-        Err(_) => false,
-    };
+fn test_mode(console: &mut Console) -> bool {
+    let on = mode::is_on(&laravel::config());
     if !on {
         console.error("test mode is off");
     }
@@ -50,7 +43,7 @@ pub(super) struct FixtureLoad {
 
 impl Command for FixtureLoad {
     async fn handle(self, console: &mut Console) -> laravel::Result<u8> {
-        if !test_mode(console).await {
+        if !test_mode(console) {
             return Ok(TEST_MODE_OFF);
         }
         Ok(match mode::load(&self.seed).await {
@@ -89,7 +82,7 @@ pub(super) struct FixtureSnapshot;
 
 impl Command for FixtureSnapshot {
     async fn handle(self, console: &mut Console) -> laravel::Result<u8> {
-        if !test_mode(console).await {
+        if !test_mode(console) {
             return Ok(TEST_MODE_OFF);
         }
         mode::write_snapshot().await?;
@@ -105,7 +98,7 @@ pub(super) struct FixtureReset;
 
 impl Command for FixtureReset {
     async fn handle(self, console: &mut Console) -> laravel::Result<u8> {
-        if !test_mode(console).await {
+        if !test_mode(console) {
             return Ok(TEST_MODE_OFF);
         }
         match mode::reset().await {
@@ -136,7 +129,7 @@ pub(super) struct FixtureIds {
 
 impl Command for FixtureIds {
     async fn handle(self, console: &mut Console) -> laravel::Result<u8> {
-        if !test_mode(console).await {
+        if !test_mode(console) {
             return Ok(TEST_MODE_OFF);
         }
         let map = crate::testing::ux::fixture_ids_json();

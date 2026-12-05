@@ -63,6 +63,14 @@ pub(crate) fn open(reader: Reader) -> AuditLog {
     AuditLog { reader }
 }
 
+/// The app's one `AuditLog` (14.2), which appends inside the caller's transaction and reads
+/// committed state outside any transaction.
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+#[laravel::container::singleton]
+async fn audit_log(container: laravel::container::Container) -> laravel::Result<AuditLog> {
+    Ok(open(crate::install::committed_reader(&container).await?))
+}
+
 impl AuditLog {
     /// Appends one entry inside `tx`, the transaction of the change it records, and returns its
     /// sequence number. The entry exists exactly when `tx` commits.

@@ -124,9 +124,10 @@ pub(crate) struct OriginCheck {
 }
 
 impl OriginCheck {
-    /// The check of the app's configuration.
-    pub(crate) fn new(config: &OxleafConfig) -> OriginCheck {
-        let allowed: Vec<String> = std::iter::once(config.admin_origin.clone())
+    /// The check of the site registry's admin origin, the one every other admin-origin rule
+    /// enforces (multisite.md 2.3), and the allowed origins of the app's configuration.
+    pub(crate) fn new(admin_origin: &str, config: &OxleafConfig) -> OriginCheck {
+        let allowed: Vec<String> = std::iter::once(admin_origin.to_owned())
             .chain(config.mcp_allowed_origins.iter().cloned())
             .filter(|origin| !origin.is_empty())
             .collect();
@@ -362,6 +363,28 @@ mod tests {
         assert!(!allows("http://agent.example"));
         assert!(!allows("https://agent.example/path"));
         assert!(!check.allows(Some(b"https://agent.example\xff")));
+    }
+
+    /// The admin entry is the site registry's admin origin, as for every other admin-origin rule,
+    /// whatever the section holds: an app that sets the whole section (its admin origin then
+    /// empty) changes nothing about it.
+    #[test]
+    fn the_origin_check_takes_the_admin_origin_it_is_given() {
+        let config = OxleafConfig {
+            mcp_allowed_origins: vec!["https://agent.example".to_owned()],
+            ..OxleafConfig::default()
+        };
+
+        let check = OriginCheck::new("http://localhost:8000", &config);
+
+        assert_eq!(
+            &*check.allowed,
+            ["http://localhost:8000", "https://agent.example"]
+        );
+        assert_eq!(
+            &*OriginCheck::new("", &config).allowed,
+            ["https://agent.example"]
+        );
     }
 
     #[test]

@@ -49,6 +49,7 @@ pub use self::event::BusEvent;
 pub use self::event::{ContentEvent, EventMeta};
 pub use self::meta::{Action, ActionCx, ActionMeta, AuditDraft, Outcome, Permission};
 pub use self::principal::{Actor, Principal, Source};
+pub(crate) use self::read::ReadEntries;
 pub use self::read::{Read, ReadCx, ReadEntry, ReadMeta, ReadRegistry};
 pub use self::registry::{ActionEntry, ActionRegistry};
 pub use self::schema::Handle;

@@ -58,6 +58,24 @@ pub struct WriteLog {
     entries: Mutex<Vec<WriteLogEntry>>,
 }
 
+/// The app's write log, which keeps entries only in test mode (rule 5), read from test mode's own
+/// section, which no app can change.
+#[cfg(feature = "testing")]
+#[laravel::container::singleton]
+async fn write_log(
+    mode: laravel::config::Section<crate::install::TestModeConfig>,
+) -> laravel::Result<WriteLog> {
+    Ok(WriteLog::new(mode.on))
+}
+
+/// The app's write log, which keeps nothing: test mode does not exist without the cargo feature
+/// `testing`.
+#[cfg(not(feature = "testing"))]
+#[laravel::container::singleton]
+async fn write_log() -> laravel::Result<WriteLog> {
+    Ok(WriteLog::new(false))
+}
+
 impl WriteLog {
     /// A log that keeps its entries when `keep` is true.
     pub(crate) fn new(keep: bool) -> WriteLog {

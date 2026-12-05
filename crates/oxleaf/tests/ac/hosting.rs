@@ -1,12 +1,15 @@
-//! HOSTING: the environment variables and their parsing (docs/spec/starter-hosting.md 8).
+//! HOSTING: the environment variables and their parsing (docs/spec/starter-hosting.md 8), and
+//! the scheduled tasks the provider registers (3.1).
 //!
 //! The tests whose names start with `ac_` are the checks of their ACs. AC-HOSTING-01 (the
 //! literals of `crates/oxleaf/src` against the catalogue) is a static check of a later slice.
 
 use std::path::Path;
 
-use oxleaf::install::{AssetsDisk, ENVIRONMENT, EnvScope, OxleafConfig, unknown_variables};
-use oxleaf::testing::TestApp;
+use oxleaf::editorial::SchedulerRunner;
+use oxleaf::install::{ENVIRONMENT, EnvScope, OxleafConfig, unknown_variables};
+use oxleaf::testing::{Fixture, TestApp};
+use serde_json::Value;
 
 use crate::schemas::harness_mini;
 
@@ -36,19 +39,25 @@ async fn ac_hosting_03_the_configuration_has_the_defaults_of_the_catalogue() {
         "{:?}",
         config.mcp_allowed_origins
     );
-    assert_eq!(config.admin_origin, "http://admin.lab.test:8080");
-    assert_eq!(config.assets_disk, AssetsDisk::Local);
+    assert_eq!(config.admin_origin(), "http://admin.lab.test:8080");
 }
 
 #[laravel::test]
 async fn ac_hosting_04_a_value_outside_what_a_variable_accepts_stops_the_boot() {
     let cases = [
-        ("OXLEAF_ADMIN_POLL_INTERVAL_MS", "fast"),
-        ("OXLEAF_ADMIN_POLL_INTERVAL_MS", "100"),
-        ("OXLEAF_MCP_RATE_LIMIT", "-1"),
-        ("OXLEAF_ASSETS_DISK", "s3"),
+        (
+            "OXLEAF_ADMIN_POLL_INTERVAL_MS",
+            "fast",
+            "an integer from 250 to 600000",
+        ),
+        (
+            "OXLEAF_ADMIN_POLL_INTERVAL_MS",
+            "100",
+            "an integer from 250 to 600000",
+        ),
+        ("OXLEAF_MCP_RATE_LIMIT", "-1", "an integer of 0 or more"),
     ];
-    for (name, value) in cases {
+    for (name, value, reason) in cases {
         let failure = harness_mini::builder()
             .env(name, value)
             .try_build()
@@ -56,23 +65,20 @@ async fn ac_hosting_04_a_value_outside_what_a_variable_accepts_stops_the_boot() 
             .err()
             .unwrap_or_else(|| panic!("{name}={value} boots"));
 
-        assert!(
-            failure.message.starts_with("oxleaf: "),
-            "{name}={value}: {}",
-            failure.message
-        );
-        assert!(
-            failure.message.contains(name),
-            "{name}={value}: {}",
-            failure.message
-        );
-        // Boot check 1: the first line names the variable, and no later check ran.
-        assert!(
-            failure.message.starts_with(&format!("oxleaf: {name} ")),
-            "{name}={value}: {}",
-            failure.message
-        );
+        // The framework's environment error (boot check 1): one line names the variable with
+        // the reason, and no later check ran.
+        let line = failure
+            .message
+            .lines()
+            .find(|line| line.contains(name))
+            .unwrap_or_else(|| panic!("{name}={value}: {}", failure.message));
+        assert!(line.contains(reason), "{name}={value}: {}", failure.message);
         assert!(failure.site_errors.is_empty(), "{:?}", failure.site_errors);
+        assert!(
+            failure.schema_errors.is_empty(),
+            "{:?}",
+            failure.schema_errors
+        );
     }
 }
 
@@ -108,8 +114,7 @@ fn ac_hosting_06_unknown_variables_are_the_oxleaf_names_no_catalogue_entry_or_si
 async fn an_app_of_the_kit_polls_every_second_and_parses_the_variables_it_is_given() {
     let defaults = harness_mini::builder().build().await.config();
     assert_eq!(defaults.poll_interval_ms, 1000);
-    assert_eq!(defaults.admin_origin, "http://localhost:8000");
-    assert!(defaults.test_mode);
+    assert_eq!(defaults.admin_origin(), "http://localhost:8000");
 
     let app = harness_mini::builder()
         .env("OXLEAF_ADMIN_POLL_INTERVAL_MS", "600000")
@@ -132,18 +137,19 @@ async fn an_app_of_the_kit_polls_every_second_and_parses_the_variables_it_is_giv
         config.mcp_allowed_origins,
         ["https://tools.example.test", "http://localhost:5173"]
     );
-    assert_eq!(config.admin_origin, "https://admin.lab.test");
-    assert_eq!(config.assets_local_root, Path::new("/srv/oxleaf/assets"));
+    assert_eq!(config.admin_origin(), "https://admin.lab.test");
+    assert_eq!(config.assets_local_root(), Path::new("/srv/oxleaf/assets"));
 }
 
 #[laravel::test]
-async fn every_refused_value_is_one_line_of_the_boot_error() {
+async fn every_refused_value_is_one_line_of_the_environment_error() {
     let failure = harness_mini::builder()
         .env("OXLEAF_MCP_TIMEOUT_MS", "0")
         .env(
             "OXLEAF_MCP_ALLOWED_ORIGINS",
             "https://ok.test,ftp://files.test",
         )
+        .env("OXLEAF_TOKEN", "oxa_not-a-token")
         .try_build()
         .await
         .err()
@@ -153,24 +159,30 @@ async fn every_refused_value_is_one_line_of_the_boot_error() {
     assert_eq!(
         lines,
         [
-            "oxleaf: OXLEAF_MCP_TIMEOUT_MS must be a positive integer",
-            "oxleaf: OXLEAF_MCP_ALLOWED_ORIGINS must be a comma-separated list of origins: \
-             \"ftp://files.test\" is not an origin: its scheme is not http or https",
+            "the environment is invalid:",
+            "  - `OXLEAF_MCP_TIMEOUT_MS` is set to `0`, which is invalid: it isn't a positive integer",
+            "  - `OXLEAF_MCP_ALLOWED_ORIGINS` is set to `https://ok.test,ftp://files.test`, which is \
+             invalid: `ftp://files.test` isn't an origin: its scheme is not http or https",
         ],
         "{}",
         failure.message
     );
+    // The token is never validated, so its value never reaches the message (8.1 item 6).
+    assert!(!failure.message.contains("oxa_"), "{}", failure.message);
 }
 
 #[laravel::test]
-async fn test_mode_is_off_in_the_configuration_unless_the_variable_is_1() {
-    let app = TestApp::builder()
+async fn test_mode_is_on_in_an_app_of_the_kit_and_off_unless_the_variable_is_1() {
+    let on = harness_mini::builder().build().await;
+    let off = TestApp::builder()
         .configure(harness_mini::configure)
         .env("OXLEAF_TEST_MODE", "true")
         .build()
         .await;
 
-    assert!(!app.config().test_mode);
+    let path = "/__oxleaf/test/actions";
+    assert_eq!(on.request("GET", path).send().await.status, 200);
+    assert_eq!(off.request("GET", path).send().await.status, 404);
 }
 
 #[test]
@@ -185,7 +197,6 @@ fn the_catalogue_has_the_variables_of_section_8_1_with_their_defaults_and_scopes
         [
             ("OXLEAF_SITE_<HANDLE>_URL", None, EnvScope::App),
             ("OXLEAF_ADMIN_URL", None, EnvScope::App),
-            ("OXLEAF_ASSETS_DISK", Some("local"), EnvScope::App),
             (
                 "OXLEAF_ASSETS_LOCAL_ROOT",
                 Some("storage/app/oxleaf-assets"),
@@ -232,4 +243,48 @@ fn the_variable_of_a_site_that_is_not_registered_and_the_kits_own_are_unknown() 
     );
 
     assert_eq!(unknown, ["OXLEAF_SITE_LAB_NL_URL", "OXLEAF_TEST_DB"]);
+}
+
+// --- The scheduled tasks ----------------------------------------------------------------------
+
+#[laravel::test]
+async fn ac_hosting_21_schedule_list_lists_one_oxleaf_task_per_job_of_the_runner() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let output = app.command(&["schedule:list", "--json"]).await;
+
+    assert_eq!(output.exit_code, 0, "{}{}", output.stdout, output.stderr);
+    let listing = output
+        .stdout
+        .lines()
+        .find(|line| line.starts_with('['))
+        .unwrap_or_else(|| panic!("no JSON listing: {}", output.stdout));
+    let tasks: Vec<Value> = serde_json::from_str(listing).expect("the listing is JSON");
+    let oxleaf: Vec<&Value> = tasks
+        .iter()
+        .filter(|task| {
+            task["description"]
+                .as_str()
+                .is_some_and(|name| name.starts_with("oxleaf:"))
+        })
+        .collect();
+    let mut listed: Vec<&str> = oxleaf
+        .iter()
+        .filter_map(|task| task["description"].as_str())
+        .collect();
+    listed.sort_unstable();
+    let mut expected: Vec<String> = app
+        .resolve::<SchedulerRunner>()
+        .job_names()
+        .into_iter()
+        .map(|job| format!("oxleaf:{job}"))
+        .collect();
+    expected.sort_unstable();
+
+    assert!(!expected.is_empty(), "the runner has no job");
+    assert_eq!(listed, expected, "{listing}");
+    for task in oxleaf {
+        assert_eq!(task["expression"], "* * * * *", "{task}");
+        assert_eq!(task["on_one_server"], true, "{task}");
+    }
 }

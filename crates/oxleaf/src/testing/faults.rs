@@ -183,14 +183,12 @@ impl FaultRegistry {
 /// app. Always `None` when test mode is off, and outside an app.
 #[must_use]
 pub fn take(target: &str) -> Option<Fault> {
-    use std::future::Future as _;
-    use std::task::{Context, Poll, Waker};
+    use std::task::Poll;
 
     laravel::context::Context::current()?;
     // The provider registers the registry as a finished instance, so the container hands it out
     // on the first poll.
-    let resolve = std::pin::pin!(laravel::resolve::<FaultRegistry>());
-    match resolve.poll(&mut Context::from_waker(Waker::noop())) {
+    match crate::install::poll_once(laravel::resolve::<FaultRegistry>()) {
         Poll::Ready(Ok(registry)) => registry.take(target),
         Poll::Ready(Err(_)) | Poll::Pending => None,
     }

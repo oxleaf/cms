@@ -1,13 +1,14 @@
 //! The scheduler runner (docs/spec/editorial-access.md 6.5).
 //!
-//! `OxleafServiceProvider` registers [`SchedulerRunner::run`] with the framework's scheduler to
-//! run every minute, on one runner when several instances exist; the test kit's
-//! `TestApp::run_scheduler` and the test-mode endpoint of the scheduler call the same method.
+//! `OxleafServiceProvider` registers each job of [`OXLEAF_JOBS`] as its own framework task named
+//! `oxleaf:<job>`, every minute, on one runner when several instances exist (D-FIT-17); the task
+//! calls [`SchedulerRunner::run_job`]. The test kit's `TestApp::run_scheduler` and the test-mode
+//! endpoint of the scheduler call [`SchedulerRunner::run`].
 //!
 //! A run reads the app clock once and runs every job at that time, in a fixed order:
-//! `schedule.run_due` (section 6.4), `trash.purge` (10.6), `auth.prune` (11.9), then the jobs
-//! other modules registered, in registration order. The result has one [`ExecutedJob`] per system
-//! operation; a housekeeping job adds none.
+//! `schedule.run_due` (section 6.4), `trash.purge` (10.6), `auth.prune` (11.9), then the jobs of
+//! the other modules, in the order of [`OXLEAF_JOBS`]. The result has one [`ExecutedJob`] per
+//! system operation; a housekeeping job adds none.
 
 use std::sync::Arc;
 
@@ -17,17 +18,59 @@ use serde::Serialize;
 
 use crate::clock::Clock;
 use crate::id::{AssetId, LeafId};
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+use crate::storage::Storage;
 
 /// The jobs whose place in a run is fixed, in that order (6.5).
 const FIXED_ORDER: [&str; 3] = ["schedule.run_due", "trash.purge", "auth.prune"];
+
+/// One job of Oxleaf's runner, whose framework task `oxleaf:<name>` the provider registers.
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub(crate) struct OxleafJob {
+    pub(crate) name: &'static str,
+    /// Whether its task refuses to overlap for 10 minutes. `schedule.run_due` does not: the
+    /// framework's default lock lasts 24 hours, so a killed run would hold scheduled publishing
+    /// that long, and the claim of 6.4 already runs each due item once.
+    pub(crate) without_overlapping: bool,
+    build: fn(Arc<dyn Storage>) -> Box<dyn ScheduledJob>,
+}
+
+/// Every job of Oxleaf's modules that exists so far. A module adds its job here, which gives it
+/// its framework task `oxleaf:<name>` too (assets.md: `uploads.sweep`); the runner puts the jobs
+/// of [`FIXED_ORDER`] at their place and runs the others after them, in the order of this list.
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub(crate) const OXLEAF_JOBS: &[OxleafJob] = &[OxleafJob {
+    name: "auth.prune",
+    without_overlapping: true,
+    build: auth_prune,
+}];
+
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+fn auth_prune(storage: Arc<dyn Storage>) -> Box<dyn ScheduledJob> {
+    Box::new(crate::auth::prune::AuthPrune::new(storage))
+}
+
+/// The app's runner with the jobs of [`OXLEAF_JOBS`].
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+#[laravel::container::singleton]
+async fn scheduler_runner(
+    clock: Arc<dyn Clock>,
+    storage: Arc<dyn Storage>,
+) -> laravel::Result<SchedulerRunner> {
+    let mut runner = SchedulerRunner::new(clock);
+    for job in OXLEAF_JOBS {
+        runner.add((job.build)(Arc::clone(&storage)));
+    }
+    Ok(runner)
+}
 
 /// Runs the scheduled jobs: a singleton of the app's container.
 pub struct SchedulerRunner {
     clock: Arc<dyn Clock>,
     /// The jobs of [`FIXED_ORDER`] that exist so far, in that order.
     fixed: Vec<Box<dyn ScheduledJob>>,
-    /// The jobs other modules registered, in registration order.
-    registered: Vec<Box<dyn ScheduledJob>>,
+    /// The other jobs, in the order they were added.
+    others: Vec<Box<dyn ScheduledJob>>,
 }
 
 /// One scheduled job: a housekeeping job, or a job that runs system operations through the
@@ -72,29 +115,24 @@ impl SchedulerRunner {
         SchedulerRunner {
             clock,
             fixed: Vec::new(),
-            registered: Vec::new(),
+            others: Vec::new(),
         }
     }
 
-    /// Adds one of the jobs whose place in a run is fixed (`schedule.run_due`, `trash.purge`,
-    /// `auth.prune`) at that place.
-    ///
-    /// # Panics
-    ///
-    /// Panics for a job of another name: such a job is registered with
-    /// [`register`](Self::register).
-    pub(crate) fn add_fixed(&mut self, job: Box<dyn ScheduledJob>) {
-        let place = |job: &dyn ScheduledJob| {
-            FIXED_ORDER
-                .iter()
-                .position(|name| *name == job.name())
-                .unwrap_or_else(|| panic!("{} has no fixed place in a run", job.name()))
+    /// Adds a job at its place in a run: one of [`FIXED_ORDER`] (`schedule.run_due`,
+    /// `trash.purge`, `auth.prune`) at its fixed place, any other after those, in the order
+    /// added.
+    pub(crate) fn add(&mut self, job: Box<dyn ScheduledJob>) {
+        let place =
+            |job: &dyn ScheduledJob| FIXED_ORDER.iter().position(|name| *name == job.name());
+        let Some(at) = place(job.as_ref()) else {
+            self.others.push(job);
+            return;
         };
-        let at = place(job.as_ref());
         let index = self
             .fixed
             .iter()
-            .position(|other| place(other.as_ref()) > at)
+            .position(|other| place(other.as_ref()) > Some(at))
             .unwrap_or(self.fixed.len());
         self.fixed.insert(index, job);
     }
@@ -104,16 +142,26 @@ impl SchedulerRunner {
     pub async fn run(&self) -> Vec<ExecutedJob> {
         let now = self.clock.now();
         let mut executed = Vec::new();
-        for job in self.fixed.iter().chain(&self.registered) {
+        for job in self.fixed.iter().chain(&self.others) {
             executed.extend(job.run(now).await);
         }
         executed
     }
 
-    /// Adds a job that runs after the jobs of Oxleaf's own modules, in registration order
-    /// (docs/spec/assets.md: `uploads.sweep`).
-    pub fn register(&mut self, job: Box<dyn ScheduledJob>) {
-        self.registered.push(job);
+    /// Runs the one job named `name` at the app clock's now: what the framework task
+    /// `oxleaf:<name>` does. Returns one entry per system operation it ran; none for a name no
+    /// job has.
+    pub async fn run_job(&self, name: &str) -> Vec<ExecutedJob> {
+        let now = self.clock.now();
+        match self
+            .fixed
+            .iter()
+            .chain(&self.others)
+            .find(|job| job.name() == name)
+        {
+            Some(job) => job.run(now).await,
+            None => Vec::new(),
+        }
     }
 
     /// The names of the jobs in the order a run runs them.
@@ -121,7 +169,7 @@ impl SchedulerRunner {
     pub fn job_names(&self) -> Vec<&'static str> {
         self.fixed
             .iter()
-            .chain(&self.registered)
+            .chain(&self.others)
             .map(|job| job.name())
             .collect()
     }
@@ -183,7 +231,7 @@ mod tests {
     }
 
     #[laravel::test]
-    async fn a_run_runs_the_fixed_jobs_in_their_order_then_the_registered_ones_at_one_now() {
+    async fn a_run_runs_the_fixed_jobs_in_their_order_then_the_others_at_one_now() {
         let now: Timestamp = "2026-12-08T09:00:01Z".parse().expect("a time");
         let log = Arc::new(Mutex::new(Vec::new()));
         let job = |name, reports| {
@@ -194,11 +242,11 @@ mod tests {
             })
         };
         let mut runner = SchedulerRunner::new(Arc::new(Fixed(now)));
-        runner.register(job("uploads.sweep", false));
-        runner.add_fixed(job("auth.prune", false));
-        runner.add_fixed(job("schedule.run_due", true));
-        runner.register(job("app.report", true));
-        runner.add_fixed(job("trash.purge", false));
+        runner.add(job("uploads.sweep", false));
+        runner.add(job("auth.prune", false));
+        runner.add(job("schedule.run_due", true));
+        runner.add(job("app.report", true));
+        runner.add(job("trash.purge", false));
 
         let executed = runner.run().await;
 
@@ -235,15 +283,46 @@ mod tests {
         );
     }
 
+    #[laravel::test]
+    async fn run_job_runs_only_the_job_of_that_name() {
+        let now: Timestamp = "2026-12-08T09:00:01Z".parse().expect("a time");
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mut runner = SchedulerRunner::new(Arc::new(Fixed(now)));
+        for (name, reports) in [("schedule.run_due", true), ("auth.prune", false)] {
+            runner.add(Box::new(Recorder {
+                name,
+                log: Arc::clone(&log),
+                reports,
+            }));
+        }
+
+        let executed = runner.run_job("schedule.run_due").await;
+        let nothing = runner.run_job("trash.purge").await;
+
+        assert_eq!(*log.lock().expect("the log"), [("schedule.run_due", now)]);
+        assert_eq!(executed.len(), 1);
+        assert!(nothing.is_empty());
+    }
+
+    /// Every job of the list gets a place, so the runner of an app holds each one, and each has
+    /// its task (starter-hosting.md AC-HOSTING-21).
+    #[cfg(any(feature = "postgres", feature = "sqlite"))]
     #[test]
-    #[should_panic(expected = "app.report has no fixed place in a run")]
-    fn a_job_of_another_name_has_no_fixed_place() {
+    fn the_runner_holds_every_job_of_the_list_once() {
+        let mut names: Vec<&str> = OXLEAF_JOBS.iter().map(|job| job.name).collect();
+        names.sort_unstable();
+        names.dedup();
+
+        assert_eq!(names.len(), OXLEAF_JOBS.len(), "a job name occurs twice");
         let now = "2026-12-01T12:00:00Z".parse().expect("a time");
         let mut runner = SchedulerRunner::new(Arc::new(Fixed(now)));
-        runner.add_fixed(Box::new(Recorder {
-            name: "app.report",
-            log: Arc::default(),
-            reports: false,
-        }));
+        for job in OXLEAF_JOBS {
+            runner.add(Box::new(Recorder {
+                name: job.name,
+                log: Arc::default(),
+                reports: false,
+            }));
+        }
+        assert_eq!(runner.job_names().len(), OXLEAF_JOBS.len());
     }
 }

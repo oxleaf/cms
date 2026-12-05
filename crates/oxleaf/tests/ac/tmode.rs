@@ -386,7 +386,7 @@ async fn the_scheduler_endpoint_runs_the_runner_at_the_app_clock() {
 }
 
 #[laravel::test]
-async fn the_framework_scheduler_runs_the_runner_every_minute_on_one_runner() {
+async fn the_framework_scheduler_runs_each_job_as_its_own_task_on_one_runner() {
     let app = TestApp::fixture(Fixture::Ux).await;
     password_forgot(&app, "eddie@oxleaf.test").await;
     app.clock().set(at("2026-12-02T13:00:01Z"));
@@ -397,11 +397,11 @@ async fn the_framework_scheduler_runs_the_runner_every_minute_on_one_runner() {
     let task = tasks
         .as_array()
         .and_then(|tasks| {
-            tasks.iter().find(|task| {
-                task["description"] == "oxleaf:scheduler" || task["command"] == "oxleaf:scheduler"
-            })
+            tasks
+                .iter()
+                .find(|task| task["description"] == "oxleaf:auth.prune")
         })
-        .unwrap_or_else(|| panic!("no task oxleaf:scheduler in {tasks}"));
+        .unwrap_or_else(|| panic!("no task oxleaf:auth.prune in {tasks}"));
     assert_eq!(task["expression"], "* * * * *");
     assert_eq!(task["on_one_server"], true);
 

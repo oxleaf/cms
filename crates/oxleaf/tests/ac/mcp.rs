@@ -707,7 +707,7 @@ async fn ac_mcp_32_each_token_has_its_own_rate_limit() {
 #[laravel::test]
 async fn ac_mcp_34_only_the_admin_origin_or_no_origin_passes_the_origin_check() {
     let app = ux().await;
-    let admin_origin = app.config().admin_origin;
+    let admin_origin = app.config().admin_origin().to_owned();
 
     let evil = tools_list_from(&app, "https://evil.example").await;
     let null = tools_list_from(&app, "null").await;

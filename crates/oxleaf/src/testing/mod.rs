@@ -113,9 +113,7 @@ impl Fixture {
     /// (docs/spec/harness.md 5.2 rule 5, 7.1 rule 5).
     pub(crate) fn now(self) -> laravel::time::Timestamp {
         match self {
-            Fixture::Ux => {
-                crate::clock::test_clock_start(None).expect("FIXTURE_NOW is an RFC 3339 UTC time")
-            }
+            Fixture::Ux => crate::clock::fixture_now(),
         }
     }
 

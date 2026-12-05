@@ -12,9 +12,7 @@
 //! This file and `testing/bench.rs` are the only ones under `crates/oxleaf/src` that read the
 //! wall clock or the framework clock.
 
-use std::future::Future;
-use std::pin::pin;
-use std::task::{Context, Poll, Waker};
+use std::task::Poll;
 
 use laravel::time::{RoundMode, Timestamp, TimestampRound, Unit};
 
@@ -52,8 +50,7 @@ impl Clock for SystemClock {
 pub fn now() -> Timestamp {
     // The provider registers the clock as a finished instance, never through a factory, so the
     // container hands it out on the first poll and this function can stay synchronous.
-    let resolve = pin!(laravel::resolve::<dyn Clock>());
-    match resolve.poll(&mut Context::from_waker(Waker::noop())) {
+    match crate::install::poll_once(laravel::resolve::<dyn Clock>()) {
         Poll::Ready(Ok(clock)) => clock.now(),
         Poll::Ready(Err(error)) => {
             panic!(
@@ -84,9 +81,10 @@ pub(crate) fn floor(at: Timestamp, unit: Unit) -> Timestamp {
 #[cfg(feature = "testing")]
 pub const FIXTURE_NOW: &str = "2026-12-01T12:00:00Z";
 
-/// The message that stops the boot when `OXLEAF_TEST_NOW` cannot be parsed.
+/// Why `OXLEAF_TEST_NOW` is refused when it cannot be parsed: the reason of the framework's
+/// environment error (docs/spec/harness.md 4.1 rule 4).
 #[cfg(feature = "testing")]
-pub(crate) const INVALID_TEST_NOW: &str = "oxleaf: OXLEAF_TEST_NOW is not an RFC 3339 UTC time";
+const INVALID_TEST_NOW: &str = "it isn't an RFC 3339 UTC time";
 
 /// The clock of test mode (cargo feature `testing`). It stands still until it is moved.
 ///
@@ -145,21 +143,26 @@ impl Clock for TestClock {
     }
 }
 
-/// Where the test clock starts: the value of `OXLEAF_TEST_NOW` (an RFC 3339 time with the `Z`
-/// suffix) when it is set, else [`FIXTURE_NOW`].
+/// Where the test clock starts when `OXLEAF_TEST_NOW` is `value`: an RFC 3339 time with the `Z`
+/// suffix, in whole milliseconds.
 ///
 /// # Errors
 ///
-/// Returns [`INVALID_TEST_NOW`] when the value is not such a time.
+/// Returns the reason `it isn't an RFC 3339 UTC time` when the value is not such a time.
 #[cfg(feature = "testing")]
-pub(crate) fn test_clock_start(test_now: Option<&str>) -> Result<Timestamp, &'static str> {
-    let value = test_now.unwrap_or(FIXTURE_NOW);
+pub(crate) fn test_clock_start(value: &str) -> Result<Timestamp, &'static str> {
     if !value.ends_with('Z') {
         return Err(INVALID_TEST_NOW);
     }
     crate::time::parse(value)
         .map(truncate_to_millis)
         .map_err(|_| INVALID_TEST_NOW)
+}
+
+/// [`FIXTURE_NOW`] as a time: where the test clock starts when `OXLEAF_TEST_NOW` is not set.
+#[cfg(feature = "testing")]
+pub(crate) fn fixture_now() -> Timestamp {
+    test_clock_start(FIXTURE_NOW).expect("FIXTURE_NOW is an RFC 3339 UTC time")
 }
 
 #[cfg(test)]
@@ -254,9 +257,9 @@ mod tests {
 
         #[test]
         fn the_start_is_the_fixture_now_unless_a_time_is_given() {
-            assert_eq!(test_clock_start(None), Ok(at("2026-12-01T12:00:00Z")));
+            assert_eq!(fixture_now(), at("2026-12-01T12:00:00Z"));
             assert_eq!(
-                test_clock_start(Some("2027-01-05T08:30:00.123456Z")),
+                test_clock_start("2027-01-05T08:30:00.123456Z"),
                 Ok(at("2027-01-05T08:30:00.123Z"))
             );
         }
@@ -278,8 +281,8 @@ mod tests {
                 "2027-01-05 08:30:00Z",
             ] {
                 assert_eq!(
-                    test_clock_start(Some(value)),
-                    Err("oxleaf: OXLEAF_TEST_NOW is not an RFC 3339 UTC time"),
+                    test_clock_start(value),
+                    Err("it isn't an RFC 3339 UTC time"),
                     "{value:?}"
                 );
             }

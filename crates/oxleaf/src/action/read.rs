@@ -197,6 +197,20 @@ fn run<'a, R: Read>(
     })
 }
 
+/// The entries of the read registry, built once at boot: an instance of the app's container,
+/// from which [`ReadRegistry`] is built.
+pub(crate) struct ReadEntries(pub(crate) Vec<ReadEntry>);
+
+/// The app's read registry over its entries and runtime (8.1).
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+#[laravel::container::singleton]
+async fn read_registry(
+    entries: Arc<ReadEntries>,
+    runtime: Arc<Runtime>,
+) -> laravel::Result<ReadRegistry> {
+    Ok(ReadRegistry::new(entries.0.clone(), runtime))
+}
+
 /// Every read operation of the app (8.1), sorted by name. A singleton of the app's container.
 pub struct ReadRegistry {
     entries: Vec<ReadEntry>,

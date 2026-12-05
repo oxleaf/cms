@@ -99,6 +99,16 @@ pub enum ViewFilter {
     Panels(Vec<String>),
 }
 
+/// The app's one `Access` (editorial-access.md 12.11), which reads committed state on the
+/// default connection outside any transaction.
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+#[laravel::container::singleton]
+async fn access(container: laravel::container::Container) -> laravel::Result<Access> {
+    Ok(Access::new(
+        crate::install::committed_reader(&container).await?,
+    ))
+}
+
 impl Access {
     /// Permission evaluation over the committed state of an app's database.
     pub(crate) fn new(reader: Reader) -> Access {

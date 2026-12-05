@@ -38,11 +38,10 @@ pub use self::auth::AgentTokenAuth;
 pub(crate) use self::http::McpHttp;
 pub(crate) use self::limits::check_cache_store;
 pub(crate) use self::stdio::refuses_to_start;
-use crate::install::OxleafConfig;
 
-/// Registers the MCP server (actions.md 12): the route `/mcp` with its streamable HTTP service,
-/// and the command `oxleaf:mcp`. `config` is the app's parsed environment.
-pub(crate) fn register(app: &mut Registrar, config: &OxleafConfig) {
-    http::register(app, config);
+/// Registers the MCP server (actions.md 12): the route `/mcp`, whose streamable HTTP service is
+/// a discovered singleton, and the command `oxleaf:mcp`. `admin_origin` is the site registry's.
+pub(crate) fn register(app: &mut Registrar, admin_origin: &str) {
+    http::register(app, admin_origin);
     app.commands().add::<stdio::McpCommand>();
 }

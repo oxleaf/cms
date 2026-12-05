@@ -391,7 +391,7 @@ async fn ac_install_25_invite_creates_an_invited_user_and_prints_a_working_link(
     let url = created["invitation_url"]
         .as_str()
         .expect("an invitation URL");
-    let prefix = format!("{}/admin/invitation/", app.config().admin_origin);
+    let prefix = format!("{}/admin/invitation/", app.config().admin_origin());
     assert!(url.starts_with(&prefix), "{url}");
     let invited = user_with_email(&app, "inv@oxleaf.test").await;
     assert_eq!(invited["status"], "invited");

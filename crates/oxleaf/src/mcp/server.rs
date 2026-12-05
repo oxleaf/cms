@@ -25,7 +25,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use laravel::axum::http::request::Parts;
-use laravel::container::Container;
 use laravel::context::Context;
 use rmcp::model::{
     CacheScope, CallToolRequestParams, CallToolResponse, CompleteRequestMethod,
@@ -68,25 +67,8 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    /// The registries and the dispatcher of the app's container, with `time_limit`
-    /// (`OXLEAF_MCP_TIMEOUT_MS`, `limits::time_limit`).
-    ///
-    /// # Errors
-    ///
-    /// When the container cannot build one of them.
-    pub(crate) async fn resolve(
-        container: &Container,
-        time_limit: Duration,
-    ) -> laravel::Result<Shared> {
-        Ok(Shared {
-            actions: container.resolve::<ActionRegistry>().await?,
-            reads: container.resolve::<ReadRegistry>().await?,
-            dispatcher: container.resolve::<Dispatcher>().await?,
-            time_limit,
-        })
-    }
-
-    /// The same, from the container of the current framework context: what a console command
+    /// The registries and the dispatcher of the container of the current framework context,
+    /// with `time_limit` (`OXLEAF_MCP_TIMEOUT_MS`, `limits::time_limit`): what a console command
     /// such as `oxleaf:mcp` resolves.
     ///
     /// # Errors

@@ -1,6 +1,5 @@
 //! Building an app in a test (docs/spec/harness.md 4.2) and the handle to it (4.3).
 
-use std::future::Future as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -264,7 +263,9 @@ enum Answer {
 /// Why an app did not boot.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct BootFailure {
-    /// The full boot error text.
+    /// The framework's environment error when a variable is refused (boot check 1), the text of
+    /// any other error of the app's creation, or the cause of a boot error: Oxleaf's own message
+    /// (docs/spec/starter-hosting.md 3.2).
     pub message: String,
     /// The errors of boot check 3 when the sites are invalid (docs/spec/multisite.md 2.4), in
     /// the order of that section; empty for other failures.
@@ -441,10 +442,11 @@ impl TestApp {
         })
     }
 
-    /// The parsed environment of the app (docs/spec/starter-hosting.md 8.1, 8.2).
+    /// The app's configuration section `OxleafConfig` (docs/spec/starter-hosting.md 8.1), read
+    /// from its configuration.
     #[must_use]
     pub fn config(&self) -> OxleafConfig {
-        self.resolve::<OxleafConfig>().as_ref().clone()
+        self.inner.app.config().section::<OxleafConfig>().clone()
     }
 
     /// Runs every scheduled job once at the app clock's now: `SchedulerRunner::run`
@@ -488,9 +490,7 @@ impl TestApp {
     /// that has not run yet (resolve such a service with the framework's async resolution).
     #[must_use]
     pub fn resolve<T: ?Sized + Send + Sync + 'static>(&self) -> Arc<T> {
-        let mut resolution = std::pin::pin!(self.inner.app.resolve::<T>());
-        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
-        match resolution.as_mut().poll(&mut context) {
+        match crate::install::poll_once(self.inner.app.resolve::<T>()) {
             std::task::Poll::Ready(service) => service.into(),
             std::task::Poll::Pending => panic!(
                 "`{}` is not a finished instance of the app's container",
@@ -694,14 +694,13 @@ impl TestApp {
     /// only).
     #[must_use]
     pub fn command_names(&self) -> Vec<String> {
-        let mut listing = std::pin::pin!(self.inner.app.scope(async || {
+        let listing = self.inner.app.scope(async || {
             laravel::console::commands()
                 .get_subcommands()
                 .map(|command| command.get_name().to_owned())
                 .collect::<Vec<String>>()
-        }));
-        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
-        let std::task::Poll::Ready(mut names) = listing.as_mut().poll(&mut context) else {
+        });
+        let std::task::Poll::Ready(mut names) = crate::install::poll_once(listing) else {
             panic!("the app's command list is not ready at once");
         };
         names.sort();
@@ -1013,10 +1012,12 @@ impl TestAppBuilder {
             self.events,
             self.errors,
         )
+        // Boot check 1 is the framework's: a refused variable stops the app's creation with its
+        // environment error (`StartupError::Env`), a failure like any other of the creation.
         .map_err(|error| BootFailure::new(error.to_string(), None))?;
         app.boot()
             .await
-            .map_err(|error| BootFailure::new(boot_text(&error), Some(&error)))?;
+            .map_err(|error| BootFailure::new(boot_message(&error), Some(&error)))?;
         let (clock, mailbox, faults) = if test_mode {
             let clock = TestAppClock {
                 clock: app.resolve::<TestClock>().await,
@@ -1075,14 +1076,17 @@ impl TestAppBuilder {
     }
 }
 
-/// The text of a boot error. The framework puts its own context in front of the error a
-/// provider's `boot` returns (`booting \`<provider>\` failed: `); the text is Oxleaf's message
-/// without it, so that it starts with `oxleaf: ` as docs/spec/starter-hosting.md 3.2 has it.
-fn boot_text(error: &laravel::Error) -> String {
-    let full = format!("{error:#}");
-    full.strip_prefix("booting `")
-        .and_then(|rest| rest.split_once("` failed: "))
-        .map_or_else(|| full.clone(), |(_, message)| message.to_owned())
+/// The message of a boot error: its cause. The framework wraps the error a provider's `boot`
+/// returns under its context line, `` booting `<provider>` failed ``, so the cause is Oxleaf's
+/// own message, which starts with `oxleaf: ` (docs/spec/starter-hosting.md 3.2), with its own
+/// causes after it.
+fn boot_message(error: &laravel::Error) -> String {
+    let causes: Vec<String> = error.chain().skip(1).map(ToString::to_string).collect();
+    if causes.is_empty() {
+        error.to_string()
+    } else {
+        causes.join(": ")
+    }
 }
 
 /// The defaults of every app the kit builds (docs/spec/harness.md 4.2), unless the test

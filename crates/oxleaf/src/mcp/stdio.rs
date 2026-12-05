@@ -104,8 +104,8 @@ impl Command for McpCommand {
             }
             Err(error) => return Ok(refuse(console, &internal(&error))),
         };
-        let config: Arc<OxleafConfig> = laravel::resolve::<OxleafConfig>().await?.into();
-        let shared = Shared::current(limits::time_limit(&config)).await?;
+        let time_limit = limits::time_limit(laravel::config().section::<OxleafConfig>());
+        let shared = Shared::current(time_limit).await?;
         let server = StdioServer {
             server: McpServer::stdio(shared, Principal::mcp(identity.token, identity.owner)),
             secret,

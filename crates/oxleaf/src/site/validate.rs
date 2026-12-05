@@ -102,8 +102,8 @@ pub(crate) fn is_reserved_segment(segment: &str, admin_host: bool) -> bool {
         || (admin_host && RESERVED_ON_THE_ADMIN_HOST.contains(&segment))
 }
 
-/// The site variables, `OXLEAF_ADMIN_URL` and `APP_URL`, read once at boot (boot check 1 of
-/// docs/spec/starter-hosting.md 3.2). An empty value counts as unset.
+/// The site variables, `OXLEAF_ADMIN_URL` and `APP_URL`, read once at boot and validated by boot
+/// check 3 (docs/spec/starter-hosting.md 3.2). An empty value counts as unset.
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub(crate) struct SiteEnvironment {
     /// The value of each site variable that is set, by variable name.
@@ -136,11 +136,23 @@ impl SiteEnvironment {
 
     /// The admin origin these variables give (2.3): `OXLEAF_ADMIN_URL`, else the origin of
     /// `APP_URL`. `None` when it is not valid; boot check 3 reports why.
-    pub(crate) fn admin_origin(&self) -> Option<String> {
+    fn admin_origin(&self) -> Option<String> {
         admin_origin(self, &app_origin(self))
             .ok()
             .map(|origin| origin.origin)
     }
+}
+
+/// The admin origin the environment gives (2.3), canonical: what `OxleafConfig::admin_origin`
+/// holds (docs/spec/starter-hosting.md 8.1). `None` when it is not valid; boot check 3 reports
+/// why.
+pub(crate) fn configured_admin_origin(env: &Env) -> Option<String> {
+    SiteEnvironment {
+        sites: HashMap::new(),
+        admin_url: env.get(ADMIN_VARIABLE),
+        app_url: env.get(APP_VARIABLE),
+    }
+    .admin_origin()
 }
 
 /// What the validation knows about one declared site.

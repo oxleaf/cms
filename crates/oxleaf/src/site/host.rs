@@ -2,11 +2,9 @@
 //! path to a site, the global middleware [`HostResolver`] that takes the place of the framework's
 //! trusted-hosts check, the route middleware [`AdminOrigin`], and [`current`] and [`host_match`].
 
-use std::future::Future;
 use std::net::Ipv6Addr;
-use std::pin::pin;
 use std::sync::Arc;
-use std::task::{Context, Poll, Waker};
+use std::task::Poll;
 
 use laravel::config::app::Environment;
 use laravel::http::{Middleware, Next, Request, Response, header};
@@ -157,8 +155,8 @@ const CONTEXT_KEY: &str = "oxleaf.site.host_match";
 /// request, where [`current`] and [`host_match`] read it, and passes the request on.
 ///
 /// The framework answers its health route (`/up`, registered with `Routing::health`) before any
-/// middleware, so a load balancer's probe by address never reaches `HostResolver` (multisite.md
-/// FA-5).
+/// middleware, so a load balancer's probe by address never reaches `HostResolver`, which has no
+/// exemption of its own (multisite.md 3.4, D-FIT-30).
 #[derive(Clone, Debug)]
 pub struct HostResolver {
     registry: Arc<SiteRegistry>,
@@ -280,8 +278,7 @@ pub fn host_match() -> Option<HostMatch> {
 /// The app's `SiteRegistry`. The provider registers it as a finished instance, so the container
 /// hands it out on the first poll (as `oxleaf::clock::now()` reads the clock).
 fn registry() -> Option<Arc<SiteRegistry>> {
-    let resolve = pin!(laravel::resolve::<SiteRegistry>());
-    match resolve.poll(&mut Context::from_waker(Waker::noop())) {
+    match crate::install::poll_once(laravel::resolve::<SiteRegistry>()) {
         Poll::Ready(Ok(registry)) => Some(registry.into()),
         Poll::Ready(Err(_)) | Poll::Pending => None,
     }

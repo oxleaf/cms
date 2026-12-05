@@ -30,7 +30,8 @@ use std::sync::Arc;
 
 use laravel::axum;
 use laravel::axum::http::Method;
-use laravel::container::{Container, Inject, Registrar};
+use laravel::config::Section;
+use laravel::container::{Inject, Registrar, singleton};
 use laravel::http::Response;
 use laravel::http::middleware::{LimitBody, Timeout};
 use laravel::routing::Router;
@@ -40,6 +41,7 @@ use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, Stream
 use super::auth::AgentTokenAuth;
 use super::limits::{self, BODY_LIMIT, BodyLimit, OriginCheck, RateLimit};
 use super::server::{McpServer, Shared};
+use crate::action::{ActionRegistry, Dispatcher, ReadRegistry};
 use crate::install::OxleafConfig;
 use crate::site::AdminOrigin;
 
@@ -72,16 +74,31 @@ impl McpHttp {
     }
 }
 
-/// Registers the service and the route `/mcp` (starter-hosting.md 3.1): only with the cargo
-/// feature `mcp`, from the `register` phase of a configured provider. `config` is the app's
-/// parsed environment.
-pub(crate) fn register(app: &mut Registrar, config: &OxleafConfig) {
+/// The one streamable HTTP service of the app, over its registries and dispatcher, with the
+/// time limit of one call from the app's configuration.
+#[singleton]
+async fn mcp_http(
+    actions: Arc<ActionRegistry>,
+    reads: Arc<ReadRegistry>,
+    dispatcher: Arc<Dispatcher>,
+    config: Section<OxleafConfig>,
+) -> laravel::Result<McpHttp> {
+    Ok(McpHttp::new(Shared {
+        actions,
+        reads,
+        dispatcher,
+        time_limit: limits::time_limit(&config),
+    }))
+}
+
+/// Registers the route `/mcp` (starter-hosting.md 3.1): only with the cargo feature `mcp`, from
+/// the `register` phase of a configured provider. Its stages read the app's configuration and,
+/// like stage 1, the site registry's admin origin.
+pub(crate) fn register(app: &mut Registrar, admin_origin: &str) {
+    let config = app.config().section::<OxleafConfig>();
     let time_limit = limits::time_limit(config);
-    app.singleton::<McpHttp, _, _>(move |container: Container| async move {
-        Ok(McpHttp::new(Shared::resolve(&container, time_limit).await?))
-    });
     let stages = Stages {
-        origin: OriginCheck::new(config),
+        origin: OriginCheck::new(admin_origin, config),
         rate: RateLimit::per_minute(config.mcp_rate_limit),
         timeout: Timeout::after(limits::backstop(time_limit)),
     };

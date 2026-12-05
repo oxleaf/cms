@@ -26,7 +26,7 @@ pub(crate) use self::origin::{PathRule, parse_origin};
 pub use self::registry::{Site, SiteGroup, SiteRegistry};
 pub(crate) use self::validate::is_type_handle;
 pub(crate) use self::validate::url_variable;
-pub(crate) use self::validate::{SiteEnvironment, build_registry};
+pub(crate) use self::validate::{SiteEnvironment, build_registry, configured_admin_origin};
 
 use crate::schema::{DeclaredSection, Label, Panel};
 

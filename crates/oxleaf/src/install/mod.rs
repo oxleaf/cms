@@ -3,8 +3,11 @@
 
 mod environment;
 
+use std::future::Future;
 use std::sync::{Arc, OnceLock};
+use std::task::{Context, Poll, Waker};
 
+use laravel::config::filesystems::LocalDisk;
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
@@ -18,14 +21,15 @@ use crate::clock::{Clock, SystemClock};
 use crate::schema::{SchemaDescription, SchemaErrors};
 use crate::site::{HostResolver, SiteConfigErrors, SiteEnvironment, SiteRegistry};
 
-use self::environment::EnvError;
-pub use self::environment::{
-    AssetsDisk, ENVIRONMENT, EnvScope, EnvVar, OxleafConfig, unknown_variables,
-};
+#[cfg(feature = "testing")]
+pub(crate) use self::environment::TestModeConfig;
+pub use self::environment::{ENVIRONMENT, EnvScope, EnvVar, OxleafConfig, unknown_variables};
 
-/// The name of the scheduled task that runs `SchedulerRunner::run` (docs/spec/editorial-access.md
-/// 6.5).
-const SCHEDULER_TASK: &str = "oxleaf:scheduler";
+/// The storage disk of the assets (docs/spec/assets.md, starter-hosting.md 8.3).
+pub(crate) const ASSET_DISK: &str = "oxleaf-assets";
+
+/// Where the app serves the files of the default local asset disk (architecture.md 5.9).
+const ASSET_MOUNT: &str = "/storage/oxleaf-assets";
 
 /// The registration function of a site: `configure` in its `src/oxleaf.rs`.
 type Configure = Box<dyn Fn(&mut Oxleaf) + Send + Sync>;
@@ -42,20 +46,8 @@ pub struct OxleafServiceProvider {
     configure: Option<Configure>,
     /// What `configure` registered. It is filled once, in the first phase, and fixed afterwards.
     registration: OnceLock<Oxleaf>,
-    /// What `OXLEAF_FIXTURE` asks for, read in the `config` phase (docs/spec/harness.md 7.3).
-    #[cfg(feature = "testing")]
-    fixture: OnceLock<FixtureSetting>,
-    /// The registration of the fixture `OXLEAF_FIXTURE` names; it takes the place of the app's
-    /// own.
-    #[cfg(feature = "testing")]
-    fixture_registration: OnceLock<Oxleaf>,
-    /// What the environment says about the clock, read in the `config` phase.
-    clock: OnceLock<ClockSetting>,
     /// The site variables, `OXLEAF_ADMIN_URL` and `APP_URL`, read in the `config` phase.
     site_environment: OnceLock<SiteEnvironment>,
-    /// The parsed environment, or the variables whose values it does not accept (boot check 1).
-    /// Read once, in the `config` phase (docs/spec/starter-hosting.md 8.2).
-    environment: OnceLock<Result<OxleafConfig, Vec<EnvError>>>,
     /// The `OXLEAF_` variables that are neither in the catalogue nor a registered site's, which
     /// the boot reports with one warning line each (8.2 rule 5).
     unknown_variables: OnceLock<Vec<String>>,
@@ -76,120 +68,16 @@ pub struct OxleafServiceProvider {
     actions: OnceLock<Result<Arc<ActionRegistry>, String>>,
     /// The entries of the read registry (actions.md 8.1), or why one does not build.
     reads: OnceLock<Result<Vec<ReadEntry>, String>>,
-    /// The test kit's event observers: its capture of `TestApp::events` and its listeners.
+    /// What the test kit hands over, and the registration `OXLEAF_FIXTURE` switches to
+    /// (docs/spec/harness.md 4.2, 7.3).
     #[cfg(feature = "testing")]
-    observers: Vec<crate::action::Observer>,
-    /// The seed the test kit loaded into the app's database (docs/spec/harness.md 5.9).
-    #[cfg(feature = "testing")]
-    seed: Option<crate::testing::Fixture>,
-    /// What a test-mode reset empties outside the container: the test kit's captured events.
-    #[cfg(feature = "testing")]
-    reset_hooks: Vec<crate::testing::mode::ResetHook>,
-}
-
-/// Which clock the app gets (docs/spec/harness.md 4.1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ClockSetting {
-    /// The wall clock: test mode is off.
-    System,
-    /// Test mode: a `TestClock` that starts at this time.
-    #[cfg(feature = "testing")]
-    Test(laravel::time::Timestamp),
-    /// Test mode with an `OXLEAF_TEST_NOW` that is no RFC 3339 UTC time: the boot stops.
-    #[cfg(feature = "testing")]
-    InvalidTestNow,
-}
-
-impl ClockSetting {
-    #[cfg(feature = "testing")]
-    fn from_env(env: &Env) -> Self {
-        // Test mode needs the cargo feature `testing` and `OXLEAF_TEST_MODE=1`; anything else is off.
-        if env.get::<String>(environment::TEST_MODE).as_deref() != Some("1") {
-            return Self::System;
-        }
-        let test_now = environment::value(env, environment::TEST_NOW);
-        match crate::clock::test_clock_start(test_now.as_deref()) {
-            Ok(start) => Self::Test(start),
-            Err(_) => Self::InvalidTestNow,
-        }
-    }
-
-    #[cfg(not(feature = "testing"))]
-    fn from_env(_env: &Env) -> Self {
-        Self::System
-    }
-
-    /// Whether test mode is on: the cargo feature `testing` and `OXLEAF_TEST_MODE=1`.
-    #[cfg(feature = "testing")]
-    fn test_mode(self) -> bool {
-        self != Self::System
-    }
-
-    /// Whether test mode is on: never without the cargo feature `testing`.
-    #[cfg(not(feature = "testing"))]
-    #[allow(
-        clippy::unused_self,
-        reason = "the same signature as with the feature `testing`"
-    )]
-    fn test_mode(self) -> bool {
-        false
-    }
-}
-
-/// What `OXLEAF_FIXTURE` asks for (docs/spec/harness.md 7.3). The variable is read only with the
-/// cargo feature `testing` and test mode on.
-#[cfg(feature = "testing")]
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum FixtureSetting {
-    /// Unset or empty, or test mode is off: the app's own registration.
-    None,
-    /// `ux` or `bench-10k`: the registration of `oxleaf::testing::ux::configure`.
-    Ux,
-    /// Anything else: the boot stops.
-    Unknown(String),
-}
-
-#[cfg(feature = "testing")]
-impl FixtureSetting {
-    fn from_env(env: &Env) -> Self {
-        if env.get::<String>(environment::TEST_MODE).as_deref() != Some("1") {
-            return Self::None;
-        }
-        match environment::value(env, environment::FIXTURE).as_deref() {
-            None => Self::None,
-            Some("ux" | "bench-10k") => Self::Ux,
-            Some(other) => Self::Unknown(other.to_owned()),
-        }
-    }
+    kit: crate::testing::mode::Kit,
 }
 
 impl OxleafServiceProvider {
     /// The provider of a configured site. `configure` is the function of the app's `src/oxleaf.rs`.
     pub fn new(configure: impl Fn(&mut Oxleaf) + Send + Sync + 'static) -> Self {
-        Self {
-            configure: Some(Box::new(configure)),
-            registration: OnceLock::new(),
-            #[cfg(feature = "testing")]
-            fixture: OnceLock::new(),
-            #[cfg(feature = "testing")]
-            fixture_registration: OnceLock::new(),
-            clock: OnceLock::new(),
-            site_environment: OnceLock::new(),
-            environment: OnceLock::new(),
-            unknown_variables: OnceLock::new(),
-            cli_environment: OnceLock::new(),
-            schema: OnceLock::new(),
-            sites: OnceLock::new(),
-            roles: OnceLock::new(),
-            actions: OnceLock::new(),
-            reads: OnceLock::new(),
-            #[cfg(feature = "testing")]
-            observers: Vec::new(),
-            #[cfg(feature = "testing")]
-            seed: None,
-            #[cfg(feature = "testing")]
-            reset_hooks: Vec::new(),
-        }
+        Self::of(Some(Box::new(configure)), OnceLock::new())
     }
 
     /// The provider of a registration that has already run: the test kit runs `configure` once
@@ -197,14 +85,14 @@ impl OxleafServiceProvider {
     /// `configure` still runs exactly once per app.
     #[cfg(feature = "testing")]
     pub(crate) fn with_registration(registration: Oxleaf) -> Self {
+        Self::of(None, OnceLock::from(registration))
+    }
+
+    fn of(configure: Option<Configure>, registration: OnceLock<Oxleaf>) -> Self {
         Self {
-            configure: None,
-            registration: OnceLock::from(registration),
-            fixture: OnceLock::new(),
-            fixture_registration: OnceLock::new(),
-            clock: OnceLock::new(),
+            configure,
+            registration,
             site_environment: OnceLock::new(),
-            environment: OnceLock::new(),
             unknown_variables: OnceLock::new(),
             cli_environment: OnceLock::new(),
             schema: OnceLock::new(),
@@ -212,9 +100,8 @@ impl OxleafServiceProvider {
             roles: OnceLock::new(),
             actions: OnceLock::new(),
             reads: OnceLock::new(),
-            observers: Vec::new(),
-            seed: None,
-            reset_hooks: Vec::new(),
+            #[cfg(feature = "testing")]
+            kit: crate::testing::mode::Kit::default(),
         }
     }
 
@@ -222,7 +109,7 @@ impl OxleafServiceProvider {
     /// test kit's capture and listeners (docs/spec/harness.md 4.2, 4.3).
     #[cfg(feature = "testing")]
     pub(crate) fn observe(mut self, observer: crate::action::Observer) -> Self {
-        self.observers.push(observer);
+        self.kit.observers.push(observer);
         self
     }
 
@@ -230,7 +117,7 @@ impl OxleafServiceProvider {
     /// (docs/spec/harness.md 5.2, 5.9).
     #[cfg(feature = "testing")]
     pub(crate) fn seeded(mut self, seed: Option<crate::testing::Fixture>) -> Self {
-        self.seed = seed;
+        self.kit.seed = seed;
         self
     }
 
@@ -238,41 +125,15 @@ impl OxleafServiceProvider {
     /// rule 4): the test kit's captured events.
     #[cfg(feature = "testing")]
     pub(crate) fn on_reset(mut self, hook: crate::testing::mode::ResetHook) -> Self {
-        self.reset_hooks.push(hook);
+        self.kit.reset_hooks.push(hook);
         self
-    }
-
-    /// The seed test mode serves: the test kit's, else the one `OXLEAF_FIXTURE` names.
-    #[cfg(feature = "testing")]
-    fn served_seed(&self) -> Option<crate::testing::Fixture> {
-        self.seed.or(match self.fixture.get() {
-            Some(FixtureSetting::Ux) => Some(crate::testing::Fixture::Ux),
-            _ => None,
-        })
-    }
-
-    /// Whether test mode is on: the cargo feature `testing` and `OXLEAF_TEST_MODE=1`, as the
-    /// `config` phase read it.
-    #[cfg(feature = "testing")]
-    fn test_mode(&self) -> bool {
-        self.clock.get().is_some_and(|clock| clock.test_mode())
-    }
-
-    /// Test mode is off without the cargo feature `testing`.
-    #[cfg(not(feature = "testing"))]
-    #[allow(
-        clippy::unused_self,
-        reason = "the same signature as with the feature `testing`"
-    )]
-    fn test_mode(&self) -> bool {
-        false
     }
 
     /// The app's registration: the fixture's when `OXLEAF_FIXTURE` names one, else what
     /// `configure` registered.
     fn registration(&self) -> &Oxleaf {
         #[cfg(feature = "testing")]
-        if let Some(fixture) = self.fixture_registration.get() {
+        if let Some(fixture) = self.kit.fixture_registration.get() {
             return fixture;
         }
         self.own_registration()
@@ -292,53 +153,45 @@ impl OxleafServiceProvider {
 
 impl ServiceProvider for OxleafServiceProvider {
     fn config(&self, config: &mut Config, env: &Env) {
-        let clock = *self.clock.get_or_init(|| ClockSetting::from_env(env));
-        // In test mode the app's default mailer is the test kit's mailbox, whatever `MAIL_MAILER`
-        // says: every mail is captured and none leaves the process (docs/spec/harness.md 5.7).
-        #[cfg(feature = "testing")]
-        if clock.test_mode() {
-            crate::testing::mail::configure(config);
-        }
+        // `OxleafConfig`, the section of Oxleaf's variables (8.1), and with the cargo feature
+        // `testing` test mode's own section: the framework validates them with every other
+        // section when the application is built (boot check 1).
+        config.discover(env!("CARGO_CRATE_NAME"), env);
+        // Test mode's `config` hook: the mailbox becomes the default mailer, and
         // `OXLEAF_FIXTURE=ux` replaces the registration with the UX fixture's. Of the app's own
         // `configure` only the delivery registration is kept (docs/spec/harness.md 7.3); Oxleaf
         // has none yet, so `configure` runs, once, and nothing of it is kept.
         #[cfg(feature = "testing")]
-        if *self.fixture.get_or_init(|| FixtureSetting::from_env(env)) == FixtureSetting::Ux {
+        if let Some(fixture) = crate::testing::mode::configure(config) {
             let _own = self.own_registration();
-            self.fixture_registration.get_or_init(|| {
-                let mut fixture = Oxleaf::new();
-                crate::testing::ux::configure(&mut fixture);
-                fixture
+            self.kit.fixture_registration.get_or_init(|| {
+                let mut registration = Oxleaf::new();
+                fixture.configure(&mut registration);
+                registration
             });
         }
         // The names of the site variables come from the registration, so `configure` runs here,
         // in the first phase: exactly once, and everything it registers is fixed afterwards.
         // The variables are read once, at boot (docs/spec/starter-hosting.md 8.2 rule 1).
         let registration = self.registration();
-        let sites = self
-            .site_environment
+        self.site_environment
             .get_or_init(|| SiteEnvironment::read(registration, env));
-        let parsed = self.environment.get_or_init(|| {
-            OxleafConfig::read(
-                env,
-                &config.app.base_path,
-                sites.admin_origin(),
-                clock.test_mode(),
-            )
-        });
-        if let Ok(parsed) = parsed {
-            config.set(parsed.clone());
-        }
         self.unknown_variables
             .get_or_init(|| unknown_in(env, registration));
         self.cli_environment
             .get_or_init(|| crate::cli::CliEnvironment {
                 token: environment::value(env, environment::TOKEN),
             });
+        add_default_asset_disk(config);
     }
 
     fn register(&self, app: &mut Registrar) {
         let registration = self.registration();
+
+        // The services that are `#[singleton]` functions in their modules: permission
+        // evaluation, the audit log, the write log, the runtime, the dispatcher, the read
+        // registry, the scheduler runner and the MCP service (architecture.md 1.4).
+        app.discover(env!("CARGO_CRATE_NAME"));
 
         // The description, as a finished instance: built once, immutable afterwards, and
         // resolvable without waiting for a factory. When it does not build, `boot` stops with
@@ -411,41 +264,9 @@ impl ServiceProvider for OxleafServiceProvider {
         middleware.remove::<TrustHosts>();
 
         // Exactly one `Arc<dyn Clock>`, registered as a finished instance so that
-        // `oxleaf::clock::now()` can read it without waiting for a factory.
-        let clock: Arc<dyn Clock> = match self.clock.get().copied().unwrap_or(ClockSetting::System)
-        {
-            ClockSetting::System => Arc::new(SystemClock),
-            #[cfg(feature = "testing")]
-            ClockSetting::Test(start) => test_clock(app, start),
-            // The boot stops with the message; until then the clock stands at the fixtures' now.
-            #[cfg(feature = "testing")]
-            ClockSetting::InvalidTestNow => test_clock(
-                app,
-                crate::clock::test_clock_start(None).expect("FIXTURE_NOW is an RFC 3339 UTC time"),
-            ),
-        };
-        app.instance_as::<dyn Clock>(Arc::clone(&clock));
-
-        // The parsed environment (docs/spec/starter-hosting.md 8.2), as a finished instance.
-        // When a value is refused, `boot` stops with check 1 and there is none.
-        if let Some(Ok(parsed)) = self.environment.get() {
-            app.instance(parsed.clone());
-        }
-
-        // The mailbox of test mode and the transport of its mailer (docs/spec/harness.md 5.7),
-        // one per app, so two apps in one process capture separately; the fault registry, the
-        // held queue jobs and the test-mode endpoints (section 5). What a reset empties outside
-        // the container: the test kit's captured events.
-        #[cfg(feature = "testing")]
-        if self.test_mode() {
-            crate::testing::mail::register(app);
-            crate::testing::mode::register(
-                app,
-                self.served_seed(),
-                clock.now(),
-                self.reset_hooks.clone(),
-            );
-        }
+        // `oxleaf::clock::now()` can read it without waiting for a factory. Test mode replaces
+        // it with its `TestClock` below.
+        app.instance_as::<dyn Clock>(Arc::new(SystemClock));
 
         // The action registry (docs/spec/actions.md 3.2): Oxleaf's actions, then the ones the
         // registration added, checked and sorted once; `boot` reports why it does not build. The
@@ -469,6 +290,9 @@ impl ServiceProvider for OxleafServiceProvider {
         let reads = self
             .reads
             .get_or_init(|| crate::action::catalogue_reads().into_iter().collect());
+        if let Ok(reads) = reads {
+            app.instance(crate::action::ReadEntries(reads.clone()));
+        }
         // The commands (docs/spec/actions.md 11): one generated command per registry entry with
         // `meta.cli`, and the `oxleaf:` commands of the other owners.
         crate::cli::register(
@@ -477,167 +301,51 @@ impl ServiceProvider for OxleafServiceProvider {
             reads.as_deref().ok(),
             self.cli_environment.get().cloned().unwrap_or_default(),
         );
-        // The write log keeps entries only in test mode (actions.md 10 rule 5); the emitter
-        // carries the test kit's observers.
-        app.instance_as::<crate::action::WriteLog>(Arc::new(crate::action::WriteLog::new(
-            self.test_mode(),
-        )));
+        // The emitter carries the test kit's observers.
         #[cfg(feature = "testing")]
-        let observers = self.observers.clone();
+        let observers = self.kit.observers.clone();
         #[cfg(not(feature = "testing"))]
         let observers = Vec::new();
         app.instance_as::<crate::action::Emitter>(Arc::new(crate::action::Emitter::new(observers)));
 
-        // The content tables (docs/spec/storage.md 3.10): `migrate` runs them with the app's own
-        // migrations, in file name order.
         #[cfg(any(feature = "postgres", feature = "sqlite"))]
-        app.migrations().add(migrations());
+        {
+            // The content tables (docs/spec/storage.md 3.10): `migrate` runs them with the app's
+            // own migrations, in file name order.
+            app.migrations().add(migrations());
 
-        // Exactly one `Arc<dyn Storage>` (docs/spec/storage.md 5.1, FA-8), built on first
-        // resolution from the default connection. `boot` builds it, so handlers, commands and
-        // jobs get the finished instance. Without a valid description or valid sites the boot
-        // stops (checks 2 and 3) and there is no storage.
-        #[cfg(any(feature = "postgres", feature = "sqlite"))]
-        if let (Ok(schema), Ok(sites)) = (schema, sites) {
-            let (schema, sites) = (Arc::clone(schema), Arc::clone(sites));
-            // The transactions carry the roles for the auth module's writes; with invalid roles
-            // the boot stops (check 4) before anything writes.
-            let roles = roles.as_ref().map_or_else(|_| Arc::default(), Arc::clone);
-            {
-                let (schema, sites, clock, roles) = (
-                    Arc::clone(&schema),
-                    Arc::clone(&sites),
-                    Arc::clone(&clock),
-                    Arc::clone(&roles),
-                );
-                app.singleton_as::<dyn crate::storage::Storage, _, _>(move |container| {
-                    let (schema, sites, clock, roles) = (
-                        Arc::clone(&schema),
-                        Arc::clone(&sites),
-                        Arc::clone(&clock),
-                        Arc::clone(&roles),
-                    );
-                    async move { open_storage(&container, schema, sites, clock, roles).await }
-                });
-            }
-            // The audit log (docs/spec/editorial-access.md 14.2): one `AuditLog`, which appends
-            // inside the caller's transaction and reads committed state outside any transaction.
-            {
-                let (schema, sites, clock, roles) = (
-                    Arc::clone(&schema),
-                    Arc::clone(&sites),
-                    Arc::clone(&clock),
-                    Arc::clone(&roles),
-                );
-                app.singleton::<crate::audit::AuditLog, _, _>(move |container| {
-                    let (schema, sites, clock, roles) = (
-                        Arc::clone(&schema),
-                        Arc::clone(&sites),
-                        Arc::clone(&clock),
-                        Arc::clone(&roles),
-                    );
-                    async move { open_audit_log(&container, schema, sites, clock, roles).await }
-                });
-            }
-            // Permission evaluation (docs/spec/editorial-access.md 12.11): one `Access`, which
-            // reads committed state on the same default connection outside any transaction.
-            {
-                let (schema, sites, clock, roles) = (
-                    Arc::clone(&schema),
-                    Arc::clone(&sites),
-                    Arc::clone(&clock),
-                    Arc::clone(&roles),
-                );
-                app.singleton::<crate::auth::Access, _, _>(move |container| {
-                    let (schema, sites, clock, roles) = (
-                        Arc::clone(&schema),
-                        Arc::clone(&sites),
-                        Arc::clone(&clock),
-                        Arc::clone(&roles),
-                    );
-                    async move { open_access(&container, schema, sites, clock, roles).await }
-                });
-            }
-            // What actions and reads run with (docs/spec/actions.md 3.3, 8.1): the services
-            // above, then the dispatcher over the action registry and the read registry. Without
-            // a valid registry the boot stops and there is neither.
-            // The scheduler runner (docs/spec/editorial-access.md 6.5) with Oxleaf's jobs, and the
-            // scheduled task that runs it every minute on one runner ("Framework assumptions to
-            // verify" #1: the framework's scheduler runs a package's task, and `on_one_runner`
-            // keeps it to one runner when the instances share a cache store with locks).
-            {
-                let clock = Arc::clone(&clock);
-                app.singleton::<crate::editorial::SchedulerRunner, _, _>(move |container| {
-                    let clock = Arc::clone(&clock);
-                    async move {
-                        let storage = container.resolve::<dyn crate::storage::Storage>().await?;
-                        let mut runner = crate::editorial::SchedulerRunner::new(clock);
-                        runner.add_fixed(Box::new(crate::auth::prune::AuthPrune::new(storage)));
-                        Ok(runner)
-                    }
-                });
-            }
-            app.schedule()
-                .call(
-                    |runner: laravel::container::Inject<crate::editorial::SchedulerRunner>| async move {
-                        runner.run().await;
-                    },
-                )
-                .name(SCHEDULER_TASK)
-                .every_minute()
-                .on_one_runner();
-            app.singleton::<crate::action::Runtime, _, _>(move |container| {
-                let (schema, sites, clock, roles) = (
-                    Arc::clone(&schema),
-                    Arc::clone(&sites),
-                    Arc::clone(&clock),
-                    Arc::clone(&roles),
-                );
-                async move { open_runtime(&container, schema, sites, clock, roles).await }
+            // Exactly one `Arc<dyn Storage>` (docs/spec/storage.md 5.1, FA-8), built on first
+            // resolution from the default connection over the instances above. `boot` builds it,
+            // so handlers, commands and jobs get the finished instance; without a valid
+            // description, valid sites or valid roles the boot stops first (checks 2 to 4).
+            app.singleton_as::<dyn crate::storage::Storage, _, _>(|container| async move {
+                open_storage(&container).await
             });
-            if let (Ok(registry), Ok(reads)) = (actions, reads) {
-                let registry = Arc::clone(registry);
-                app.singleton::<crate::action::Dispatcher, _, _>(move |container| {
-                    let registry = Arc::clone(&registry);
-                    async move {
-                        Ok(crate::action::Dispatcher::new(
-                            registry,
-                            container.resolve::<crate::action::Runtime>().await?,
-                            container.resolve::<crate::action::Emitter>().await?,
-                            container.resolve::<crate::action::WriteLog>().await?,
-                        ))
-                    }
-                });
-                let reads = reads.clone();
-                app.singleton::<crate::action::ReadRegistry, _, _>(move |container| {
-                    let reads = reads.clone();
-                    async move {
-                        Ok(crate::action::ReadRegistry::new(
-                            reads,
-                            container.resolve::<crate::action::Runtime>().await?,
-                        ))
-                    }
-                });
-                // The MCP server over the registries and the dispatcher (docs/spec/actions.md
-                // 12): the route `/mcp` and its streamable HTTP service, and the command
-                // `oxleaf:mcp`, only with the cargo feature `mcp` (rule 3). Its limits come from
-                // the parsed environment; when a value is refused, `boot` stops with check 1 and
-                // nothing is served.
-                #[cfg(feature = "mcp")]
-                if let Some(Ok(config)) = self.environment.get() {
-                    crate::mcp::register(app, config);
-                }
+
+            schedule_jobs(app);
+
+            // The route `/mcp` and the command `oxleaf:mcp` (docs/spec/actions.md 12), only with
+            // the cargo feature `mcp` (rule 3) and registries that built.
+            #[cfg(feature = "mcp")]
+            if actions.is_ok() && reads.is_ok() {
+                let admin_origin = sites
+                    .as_ref()
+                    .map_or("", |registry| registry.admin_origin());
+                crate::mcp::register(app, admin_origin);
             }
         }
+
+        // Test mode's registrations, through its one entry point (docs/spec/harness.md 5.1
+        // rule 8).
+        #[cfg(feature = "testing")]
+        crate::testing::mode::register(app, &self.kit);
     }
 
     async fn boot(&self, app: &Container) -> laravel::Result<()> {
-        // Check 1: the environment variables parse (docs/spec/starter-hosting.md 8.2). Every
-        // refused value is one line `oxleaf: <NAME> <reason>`.
-        let errors = self.environment_errors();
-        if !errors.is_empty() {
-            return Err(laravel::Error::msg(environment::boot_message(&errors)));
-        }
+        // Check 1 already ran: the framework validated `OxleafConfig` when the application was
+        // built.
+        let config = app.config().section::<OxleafConfig>();
+
         // One warning line per unknown `OXLEAF_` variable (8.2 rule 5), and the one of test mode
         // (docs/spec/harness.md 5.1 rule 5). None in a process that runs `oxleaf:mcp` with a log
         // channel on standard output: the command refuses to start, and standard output stays
@@ -651,7 +359,7 @@ impl ServiceProvider for OxleafServiceProvider {
                 tracing::warn!(target: "oxleaf", "{}", environment::unknown_warning(name));
             }
             #[cfg(feature = "testing")]
-            if self.test_mode() {
+            if crate::testing::mode::is_on(app.config()) {
                 crate::testing::endpoints::warn();
             }
         }
@@ -714,42 +422,24 @@ impl ServiceProvider for OxleafServiceProvider {
                 app.resolve::<crate::mcp::McpHttp>().await?;
             }
         }
-        #[cfg(not(any(feature = "postgres", feature = "sqlite")))]
-        let _ = app;
 
         // Check 9: the `/mcp` rate limit counts in the default cache store, so with the limit on
         // that store must keep values (docs/spec/actions.md 12.9). Only its configuration is read.
         #[cfg(feature = "mcp")]
-        if let Some(Ok(config)) = self.environment.get() {
-            crate::mcp::check_cache_store(&app.config().cache, config.mcp_rate_limit)?;
-        }
+        crate::mcp::check_cache_store(&app.config().cache, config.mcp_rate_limit)?;
+        #[cfg(not(feature = "mcp"))]
+        let _ = config;
 
         Ok(())
     }
 }
 
-impl OxleafServiceProvider {
-    /// The errors of boot check 1, in the order of the catalogue: the values the configuration
-    /// refused, then `OXLEAF_TEST_NOW` and `OXLEAF_FIXTURE` of test mode.
-    fn environment_errors(&self) -> Vec<String> {
-        #[cfg_attr(
-            not(feature = "testing"),
-            allow(unused_mut, reason = "only test mode adds errors of its own")
-        )]
-        let mut errors: Vec<String> = match self.environment.get() {
-            Some(Err(refused)) => refused.iter().map(ToString::to_string).collect(),
-            _ => Vec::new(),
-        };
-        #[cfg(feature = "testing")]
-        if self.clock.get() == Some(&ClockSetting::InvalidTestNow) {
-            errors.push(crate::clock::INVALID_TEST_NOW.to_owned());
-        }
-        #[cfg(feature = "testing")]
-        if let Some(FixtureSetting::Unknown(value)) = self.fixture.get() {
-            errors.push(format!("oxleaf: unknown fixture \"{value}\""));
-        }
-        errors
-    }
+/// The output of a future that completes on its first poll, without waiting for it: how a
+/// synchronous accessor reads an instance the provider registered from the app's container
+/// (`oxleaf::clock::now()`, the site of the current request, the test kit, the fault registry).
+/// The framework's public API has no synchronous accessor for an instance (architecture.md 10).
+pub(crate) fn poll_once<F: Future>(future: F) -> Poll<F::Output> {
+    std::pin::pin!(future).poll(&mut Context::from_waker(Waker::noop()))
 }
 
 /// An `oxleaf::Error` as JSON: the kind's HTTP status and the body `Error::to_json()` as
@@ -775,20 +465,63 @@ fn unknown_in(env: &Env, registration: &Oxleaf) -> Vec<String> {
     unknown_variables(names, &handles)
 }
 
+/// The local public disk `oxleaf-assets` at `OXLEAF_ASSETS_LOCAL_ROOT`, added only when the
+/// configuration has no disk of that name (docs/spec/starter-hosting.md 8.3, D-FIT-24): a bucket
+/// Laravel Cloud attached under that name is already there, and the app's own storage
+/// configuration runs after the provider and replaces this one. The framework resolves a
+/// relative root against the app's base path. The root is the one read from the environment:
+/// the framework has no provider phase after the app's configuration in which the
+/// configuration can still change, so the section's root is read-only (8.1 item 2).
+fn add_default_asset_disk(config: &mut Config) {
+    if config.filesystems.disks.contains_key(ASSET_DISK) {
+        return;
+    }
+    let root = config
+        .section::<OxleafConfig>()
+        .assets_local_root()
+        .to_path_buf();
+    config
+        .filesystems
+        .add_disk(ASSET_DISK, LocalDisk::new(root).mount(ASSET_MOUNT).public());
+}
+
+/// One framework task per job of the scheduler runner, named `oxleaf:<job>`, every minute, on
+/// one runner when the instances share a cache store with locks (docs/spec/editorial-access.md
+/// 6.5, D-FIT-17). The framework runs due tasks concurrently, so a slow job does not delay
+/// another.
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+fn schedule_jobs(app: &mut Registrar) {
+    use laravel::container::Inject;
+    use laravel::time::ToSpan as _;
+
+    use crate::editorial::SchedulerRunner;
+
+    for job in crate::editorial::OXLEAF_JOBS {
+        let name = job.name;
+        let task = app
+            .schedule()
+            .call(move |runner: Inject<SchedulerRunner>| async move {
+                runner.run_job(name).await;
+            })
+            .name(format!("oxleaf:{name}"))
+            .every_minute()
+            .on_one_runner();
+        if job.without_overlapping {
+            task.without_overlapping_for(10.minutes());
+        }
+    }
+}
+
 // The content tables of `database/migrations` (docs/spec/storage.md 3.10), embedded when the crate
 // compiles.
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 laravel::db::migrations!(fn migrations = "database/migrations");
 
-/// Builds the app's storage from its default database connection (docs/spec/storage.md 5.1).
+/// Builds the app's storage from its default database connection and the instances of its
+/// container (docs/spec/storage.md 5.1). The transactions carry the roles for the auth module's
+/// writes.
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
-async fn open_storage(
-    container: &Container,
-    schema: Arc<SchemaDescription>,
-    sites: Arc<SiteRegistry>,
-    clock: Arc<dyn Clock>,
-    roles: Arc<Roles>,
-) -> laravel::Result<Arc<dyn crate::storage::Storage>> {
+async fn open_storage(container: &Container) -> laravel::Result<Arc<dyn crate::storage::Storage>> {
     use crate::storage::StorageError;
 
     let manager = container.resolve::<laravel::db::DatabaseManager>().await?;
@@ -807,78 +540,33 @@ async fn open_storage(
             });
         }
     };
-    crate::storage::open_with_roles(connection, schema, sites, clock, roles).map_err(storage_error)
-}
-
-/// Builds the app's permission evaluation over its default database connection
-/// (docs/spec/editorial-access.md 12.11), after its storage.
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
-async fn open_access(
-    container: &Container,
-    schema: Arc<SchemaDescription>,
-    sites: Arc<SiteRegistry>,
-    clock: Arc<dyn Clock>,
-    roles: Arc<Roles>,
-) -> laravel::Result<crate::auth::Access> {
-    container.resolve::<dyn crate::storage::Storage>().await?;
-    let manager = container.resolve::<laravel::db::DatabaseManager>().await?;
-    let connection = manager.default_connection()?;
-    let reader = crate::storage::Reader::open(connection, schema, sites, clock, roles)
-        .map_err(storage_error)?;
-    Ok(crate::auth::Access::new(reader))
-}
-
-/// Builds the app's audit log over its default database connection
-/// (docs/spec/editorial-access.md 14.2), after its storage.
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
-async fn open_audit_log(
-    container: &Container,
-    schema: Arc<SchemaDescription>,
-    sites: Arc<SiteRegistry>,
-    clock: Arc<dyn Clock>,
-    roles: Arc<Roles>,
-) -> laravel::Result<crate::audit::AuditLog> {
-    container.resolve::<dyn crate::storage::Storage>().await?;
-    let manager = container.resolve::<laravel::db::DatabaseManager>().await?;
-    let connection = manager.default_connection()?;
-    let reader = crate::storage::Reader::open(connection, schema, sites, clock, roles)
-        .map_err(storage_error)?;
-    Ok(crate::audit::open(reader))
-}
-
-/// Builds what actions and reads run with (docs/spec/actions.md 3.3, 8.1): the app's storage,
-/// permission evaluation, audit log and clock, and a reader of committed state on its default
-/// connection.
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
-async fn open_runtime(
-    container: &Container,
-    schema: Arc<SchemaDescription>,
-    sites: Arc<SiteRegistry>,
-    clock: Arc<dyn Clock>,
-    roles: Arc<Roles>,
-) -> laravel::Result<crate::action::Runtime> {
-    let storage = container.resolve::<dyn crate::storage::Storage>().await?;
-    let access = container.resolve::<crate::auth::Access>().await?;
-    let audit = container.resolve::<crate::audit::AuditLog>().await?;
-    let manager = container.resolve::<laravel::db::DatabaseManager>().await?;
-    let connection = manager.default_connection()?;
-    let reader = crate::storage::Reader::open(
+    crate::storage::open_with_roles(
         connection,
-        Arc::clone(&schema),
-        Arc::clone(&sites),
-        Arc::clone(&clock),
-        roles,
+        container.resolve::<SchemaDescription>().await?,
+        container.resolve::<SiteRegistry>().await?,
+        container.resolve::<dyn Clock>().await?,
+        container.resolve::<Roles>().await?,
     )
-    .map_err(storage_error)?;
-    Ok(crate::action::Runtime {
-        storage,
-        access,
-        audit,
-        schema,
-        sites,
-        clock,
-        reader,
-    })
+    .map_err(storage_error)
+}
+
+/// A reader of committed state on the app's default connection, opened after its storage
+/// (docs/spec/storage.md 5): what permission evaluation, the audit log and the runtime of actions
+/// read with, outside any transaction.
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub(crate) async fn committed_reader(
+    container: &Container,
+) -> laravel::Result<crate::storage::Reader> {
+    container.resolve::<dyn crate::storage::Storage>().await?;
+    let manager = container.resolve::<laravel::db::DatabaseManager>().await?;
+    crate::storage::Reader::open(
+        manager.default_connection()?,
+        container.resolve::<SchemaDescription>().await?,
+        container.resolve::<SiteRegistry>().await?,
+        container.resolve::<dyn Clock>().await?,
+        container.resolve::<Roles>().await?,
+    )
+    .map_err(storage_error)
 }
 
 /// The driver a database URL names: its scheme (`postgres`, `sqlite`, `mysql`, ...).
@@ -896,15 +584,6 @@ fn driver_of(source: &laravel::config::database::Source) -> Option<String> {
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 fn storage_error(error: crate::storage::StorageError) -> laravel::Error {
     laravel::Error::msg(format!("oxleaf: {error}"))
-}
-
-/// Registers the test clock under its own type too, so that the test kit and the test-mode
-/// endpoints can move the same clock that `Arc<dyn Clock>` reads.
-#[cfg(feature = "testing")]
-fn test_clock(app: &mut Registrar, start: laravel::time::Timestamp) -> Arc<dyn Clock> {
-    let clock = Arc::new(crate::clock::TestClock::new(start));
-    app.instance_as::<crate::clock::TestClock>(Arc::clone(&clock));
-    clock
 }
 
 #[cfg(test)]
@@ -1054,16 +733,88 @@ mod tests {
     }
 
     #[cfg(feature = "testing")]
-    #[laravel::test]
-    async fn an_unparsable_test_now_stops_the_boot() {
-        let app = app(&[("OXLEAF_TEST_MODE", "1"), ("OXLEAF_TEST_NOW", "yesterday")]).create();
-
-        let error = app.boot().await.expect_err("the boot stops");
+    #[test]
+    fn an_unparsable_test_now_stops_the_start_with_the_framework_error() {
+        let Err(error) =
+            app(&[("OXLEAF_TEST_MODE", "1"), ("OXLEAF_TEST_NOW", "yesterday")]).try_create()
+        else {
+            panic!("the start stops");
+        };
 
         assert!(
-            format!("{error:#}").contains("oxleaf: OXLEAF_TEST_NOW is not an RFC 3339 UTC time"),
-            "{error:#}"
+            matches!(error, laravel::foundation::StartupError::Env(_)),
+            "{error}"
         );
+        assert!(
+            error.to_string().contains(
+                "`OXLEAF_TEST_NOW` is set to `yesterday`, which is invalid: it isn't an RFC 3339 UTC time"
+            ),
+            "{error}"
+        );
+    }
+
+    #[laravel::test]
+    async fn the_section_is_discovered_and_an_app_may_change_its_fields() {
+        let app = app(&[("OXLEAF_MCP_RATE_LIMIT", "5")])
+            .with_config(|config, _| {
+                config.section_mut::<OxleafConfig>().mcp_timeout_ms = 7;
+            })
+            .create();
+
+        let config = app.config().section::<OxleafConfig>();
+
+        assert_eq!(config.mcp_rate_limit, 5);
+        assert_eq!(config.mcp_timeout_ms, 7);
+    }
+
+    /// Test mode is no field of the section an app may change, so an app that replaces the
+    /// section changes nothing about it.
+    #[cfg(feature = "testing")]
+    #[laravel::test]
+    async fn an_app_that_replaces_the_section_keeps_the_test_mode_of_the_environment() {
+        for (value, test_clock) in [("1", true), ("", false)] {
+            let app = app(&[("OXLEAF_TEST_MODE", value)])
+                .with_config(|config, _| {
+                    config.set(OxleafConfig::default());
+                })
+                .create();
+
+            let now = app.scope(async || crate::clock::now()).await;
+
+            assert_eq!(
+                now == at("2026-12-01T12:00:00Z"),
+                test_clock,
+                "OXLEAF_TEST_MODE={value:?} gave {now}"
+            );
+        }
+    }
+
+    #[laravel::test]
+    async fn the_default_asset_disk_is_added_only_when_the_configuration_has_none() {
+        use laravel::config::filesystems::{DiskConfig, LocalDisk};
+
+        let default = app(&[("OXLEAF_ASSETS_LOCAL_ROOT", " storage/assets ")]).create();
+        let Some(DiskConfig::Local(disk)) = default.config().filesystems.disks.get(ASSET_DISK)
+        else {
+            panic!("the provider adds a local disk {ASSET_DISK}");
+        };
+        assert_eq!(disk.root, std::path::Path::new("storage/assets"));
+        assert_eq!(disk.mount.as_deref(), Some("/storage/oxleaf-assets"));
+        assert!(disk.public);
+
+        // The app's own disk of that name, set after the provider ran, replaces the default.
+        let own = app(&[])
+            .with_config(|config, _| {
+                config.filesystems.add_disk(
+                    ASSET_DISK,
+                    LocalDisk::new("/srv/assets").mount("/files").public(),
+                );
+            })
+            .create();
+        let Some(DiskConfig::Local(disk)) = own.config().filesystems.disks.get(ASSET_DISK) else {
+            panic!("the app's disk {ASSET_DISK}");
+        };
+        assert_eq!(disk.root, std::path::Path::new("/srv/assets"));
     }
 
     /// An app with the site of `one_site` and whatever `roles` registers.

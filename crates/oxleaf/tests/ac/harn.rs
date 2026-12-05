@@ -322,10 +322,14 @@ async fn ac_harn_28_an_unparsable_test_now_is_a_boot_failure() {
         .err()
         .expect("the app does not boot");
 
+    // The framework's environment error (starter-hosting.md 8.2).
     assert!(
-        failure
-            .message
-            .contains("OXLEAF_TEST_NOW is not an RFC 3339 UTC time"),
+        failure.message.contains("OXLEAF_TEST_NOW"),
+        "{}",
+        failure.message
+    );
+    assert!(
+        failure.message.contains("RFC 3339 UTC time"),
         "{}",
         failure.message
     );
@@ -1311,14 +1315,14 @@ async fn an_app_that_does_not_boot_is_a_boot_failure() {
         .expect("the app does not boot");
 
     assert!(
-        failure
-            .message
-            .contains("oxleaf: OXLEAF_TEST_NOW is not an RFC 3339 UTC time"),
+        failure.message.contains(
+            "`OXLEAF_TEST_NOW` is set to `yesterday`, which is invalid: it isn't an RFC 3339 UTC time"
+        ),
         "{}",
         failure.message
     );
 
-    // A value the framework refuses when the app is created is a boot failure as well.
+    // A value the framework refuses for one of its own sections is a boot failure as well.
     let failure = kit_app()
         .env("APP_DEBUG", "maybe")
         .try_build()
@@ -1329,7 +1333,7 @@ async fn an_app_that_does_not_boot_is_a_boot_failure() {
 }
 
 #[laravel::test]
-#[should_panic(expected = "oxleaf: OXLEAF_TEST_NOW is not an RFC 3339 UTC time")]
+#[should_panic(expected = "`OXLEAF_TEST_NOW` is set to `yesterday`, which is invalid")]
 async fn build_panics_with_the_boot_error() {
     let _app = kit_app().env("OXLEAF_TEST_NOW", "yesterday").build().await;
 }
