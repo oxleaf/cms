@@ -15,7 +15,9 @@
 
 use laravel::time::Timestamp;
 
-use super::exec::{Bind, Exec, Shared};
+use laravel::db::Value;
+
+use super::exec::{Exec, Shared};
 use super::plan::{Extracted, SearchColumns, cut_tokens, target_parts, token_string};
 use super::{Backend, Document, StorageError};
 use crate::id::{AssetId, LeafId};
@@ -233,7 +235,7 @@ pub(crate) async fn placeholders_refreshed(
     let columns = SearchColumns::title_only(title);
     let backend = exec.backend();
 
-    let mut binds: Vec<Bind> = vec![columns.title_key.as_str().into()];
+    let mut binds: Vec<Value<'_>> = vec![columns.title_key.as_str().into()];
     let set = match fallback {
         Some(fallback) => {
             binds.push(leaf.into());
@@ -253,7 +255,7 @@ pub(crate) async fn placeholders_refreshed(
     )
     .await?;
 
-    let mut binds: Vec<Bind> = vec![columns.title.as_str().into()];
+    let mut binds: Vec<Value<'_>> = vec![columns.title.as_str().into()];
     let keys = key_list(
         &mut binds,
         sites.iter().map(|site| leaf_doc_key(leaf, site)),
@@ -280,7 +282,7 @@ pub(crate) async fn placeholders_refreshed(
 pub(crate) async fn purge_rows(exec: &mut Exec<'_>, lineage: &str) -> Result<(), StorageError> {
     let backend = exec.backend();
     let leaves = "SELECT id FROM oxleaf_leaves WHERE lineage >= $1 AND lineage < $2";
-    let range = || -> Vec<Bind> { vec![lineage.into(), format!("{lineage}~").into()] };
+    let range = || -> Vec<Value<'_>> { vec![lineage.into(), format!("{lineage}~").into()] };
     exec.execute(
         &format!(
             "DELETE FROM oxleaf_search WHERE {} IN \
@@ -324,7 +326,7 @@ pub(crate) async fn delete_leaves_rows(
     }
     let list: Vec<String> = (1..=leaves.len()).map(|n| format!("${n}")).collect();
     let list = list.join(", ");
-    let binds: Vec<Bind> = leaves.iter().map(|leaf| Bind::from(*leaf)).collect();
+    let binds: Vec<Value<'_>> = leaves.iter().map(Into::into).collect();
     for table in INDEX_TABLES {
         exec.execute(
             &format!("DELETE FROM {table} WHERE leaf_id IN ({list})"),
@@ -452,7 +454,7 @@ async fn delete_rows(
     site: &str,
     variant: &str,
 ) -> Result<(), StorageError> {
-    let binds = || -> Vec<Bind> { vec![leaf.into(), site.into(), variant.into()] };
+    let binds = || -> Vec<Value<'_>> { vec![leaf.into(), site.into(), variant.into()] };
     for table in INDEX_TABLES {
         exec.execute(
             &format!("DELETE FROM {table} WHERE leaf_id = $1 AND site = $2 AND variant = $3"),
@@ -477,8 +479,7 @@ async fn insert_rows(
     variant: &str,
     extracted: &Extracted,
 ) -> Result<(), StorageError> {
-    let backend = exec.backend();
-    let common = || -> Vec<Bind> {
+    let common = || -> Vec<Value<'_>> {
         vec![
             leaf.into(),
             site.into(),
@@ -544,10 +545,10 @@ async fn insert_rows(
         for row in &extracted.datetime {
             let n = binds.len();
             tuples.push(format!(
-                "($1, $2, $3, $4, ${}, ${}, {})",
+                "($1, $2, $3, $4, ${}, ${}, ${})",
                 n + 1,
                 n + 2,
-                backend.time_param(n + 3)
+                n + 3
             ));
             binds.push(row.field.as_str().into());
             binds.push(row.ord.into());
@@ -591,7 +592,7 @@ async fn insert_rows(
     let references: Vec<(usize, &super::plan::ReferenceRow)> =
         extracted.references.iter().enumerate().collect();
     for chunk in references.chunks(RELATION_CHUNK) {
-        let mut binds: Vec<Bind> = vec![leaf.into(), site.into(), variant.into()];
+        let mut binds: Vec<Value<'_>> = vec![leaf.into(), site.into(), variant.into()];
         let mut tuples = Vec::with_capacity(chunk.len());
         for (ord, row) in chunk {
             let n = binds.len();
@@ -604,7 +605,7 @@ async fn insert_rows(
                 n + 5
             ));
             let (kind, id) = target_parts(row.target);
-            binds.push(Bind::Int(Some(i64::try_from(*ord).unwrap_or(i64::MAX))));
+            binds.push((*ord).into());
             binds.push(row.field_key.as_deref().into());
             binds.push(row.field_path.as_str().into());
             binds.push(kind.into());
@@ -662,7 +663,7 @@ fn tsvector(n: usize) -> String {
 }
 
 /// Binds every key and returns their placeholders, comma separated.
-fn key_list(binds: &mut Vec<Bind>, keys: impl Iterator<Item = String>) -> String {
+fn key_list(binds: &mut Vec<Value<'_>>, keys: impl Iterator<Item = String>) -> String {
     let mut list = Vec::new();
     for key in keys {
         binds.push(key.into());
@@ -678,30 +679,30 @@ async fn put_documents(exec: &mut Exec<'_>, docs: &[SearchDoc]) -> Result<(), St
         return Ok(());
     }
     let backend = exec.backend();
-    let mut binds: Vec<Bind> = Vec::with_capacity(docs.len() * 7);
+    let mut binds: Vec<Value<'_>> = Vec::with_capacity(docs.len() * 7);
     let mut tuples = Vec::with_capacity(docs.len());
     for doc in docs {
         let n = binds.len();
         tuples.push(format!(
-            "(${}, ${}, ${}, ${}, ${}, ${}, {})",
+            "(${}, ${}, ${}, ${}, ${}, ${}, ${})",
             n + 1,
             n + 2,
             n + 3,
             n + 4,
             n + 5,
             n + 6,
-            backend.time_param(n + 7)
+            n + 7
         ));
         binds.push(doc.key.as_str().into());
         binds.push(doc.kind.into());
         binds.push(doc.leaf.into());
         binds.push(doc.site.as_deref().into());
-        binds.push(Bind::Uuid(doc.asset.map(|asset| asset.as_uuid())));
+        binds.push(doc.asset.into());
         binds.push(doc.columns.title_key.as_str().into());
         binds.push(doc.updated_at.into());
     }
-    let rows = exec
-        .fetch_all(
+    let rows: Vec<(i64, String)> = exec
+        .insert_returning(
             &format!(
                 "INSERT INTO oxleaf_search_docs (doc_key, kind, leaf_id, site, asset_id, \
                  title_key, updated_at) VALUES {} \
@@ -713,10 +714,9 @@ async fn put_documents(exec: &mut Exec<'_>, docs: &[SearchDoc]) -> Result<(), St
         )
         .await?;
 
-    let mut binds: Vec<Bind> = Vec::with_capacity(docs.len() * 5);
+    let mut binds: Vec<Value<'_>> = Vec::with_capacity(docs.len() * 5);
     let mut tuples = Vec::with_capacity(docs.len());
-    for row in &rows {
-        let key = row.text("doc_key")?;
+    for (id, key) in rows {
         let doc = docs
             .iter()
             .find(|doc| doc.key == key)
@@ -724,7 +724,7 @@ async fn put_documents(exec: &mut Exec<'_>, docs: &[SearchDoc]) -> Result<(), St
                 message: format!("a search document came back with an unknown key {key:?}"),
             })?;
         let n = binds.len();
-        binds.push(Bind::Int(Some(row.int("id")?)));
+        binds.push(id.into());
         binds.push(doc.columns.title.as_str().into());
         binds.push(doc.columns.text.as_str().into());
         binds.push(doc.columns.extra.as_str().into());
@@ -773,8 +773,7 @@ async fn touch_documents(
     own: bool,
     placeholders: bool,
 ) -> Result<(), StorageError> {
-    let backend = exec.backend();
-    let mut binds: Vec<Bind> = vec![at.into()];
+    let mut binds: Vec<Value<'_>> = vec![at.into()];
     let mut conditions = Vec::new();
     if own {
         binds.push(leaf_doc_key(leaf, site).into());
@@ -800,8 +799,7 @@ async fn touch_documents(
     }
     exec.execute(
         &format!(
-            "UPDATE oxleaf_search_docs SET updated_at = {} WHERE {}",
-            backend.time_param(1),
+            "UPDATE oxleaf_search_docs SET updated_at = $1 WHERE {}",
             conditions.join(" OR ")
         ),
         binds,

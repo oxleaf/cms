@@ -20,17 +20,19 @@ use std::collections::BTreeMap;
 
 use laravel::time::Timestamp;
 
-use super::exec::{Bind, Exec, Row, Shared};
+use laravel::db::{AnyRow, FromRow, Value};
+
+use super::exec::{Exec, Shared};
 use super::limits::{
     MAX_IDS, MAX_IN_VALUES, MAX_ORDER_KEYS, MAX_SEARCH_QUERY_CHARS, MAX_SEARCH_QUERY_TOKENS,
     MAX_TEXT_INDEX_CHARS,
 };
-use super::rows::{self, SUMMARY_FROM, summary, summary_columns};
+use super::rows::{self, SUMMARY_COLUMNS, SUMMARY_FROM};
 use super::{
     Backend, Document, IndexKind, IndexValue, LeafSummary, ParentRef, StorageError, StoredLeaf,
     Variant, index_state,
 };
-use crate::id::{AssetId, LeafId};
+use crate::id::LeafId;
 use crate::query::{
     Filter, Found, Load, OrderBy, QueryError, QuerySpec, ReadScope, ScopeRule, SystemKey, TreeSet,
 };
@@ -39,10 +41,10 @@ use crate::schema::{FieldDef, FieldKind};
 // --- Statements ------------------------------------------------------------------------------------
 
 /// A statement's bound parameters while its text is built: each `bind` returns the placeholder
-/// of the value it appended.
+/// of the value it appended. It owns its values, so the text can be built from borrowed parts.
 pub(crate) struct Statement {
     backend: Backend,
-    pub(crate) binds: Vec<Bind>,
+    pub(crate) binds: Vec<Value<'static>>,
 }
 
 impl Statement {
@@ -54,19 +56,13 @@ impl Statement {
     }
 
     /// Appends a parameter and returns its placeholder.
-    pub(crate) fn bind(&mut self, value: impl Into<Bind>) -> String {
+    pub(crate) fn bind(&mut self, value: impl Into<Value<'static>>) -> String {
         self.binds.push(value.into());
         format!("${}", self.binds.len())
     }
 
-    /// Appends a time, truncated to milliseconds (2.2 rule 2), and returns its placeholder.
-    pub(crate) fn time(&mut self, at: Timestamp) -> String {
-        self.binds.push(Bind::Time(Some(super::time::truncate(at))));
-        self.backend.time_param(self.binds.len())
-    }
-
     /// `IN (…)` over the values, or `None` when there are none (the condition is then false).
-    pub(crate) fn list<T: Into<Bind>>(
+    pub(crate) fn list<T: Into<Value<'static>>>(
         &mut self,
         items: impl IntoIterator<Item = T>,
     ) -> Option<String> {
@@ -79,7 +75,7 @@ impl Statement {
 pub(crate) const NOTHING: &str = "1 = 0";
 
 /// `<column> IN (…)`, or a false condition for no values.
-pub(crate) fn in_list<T: Into<Bind>>(
+pub(crate) fn in_list<T: Into<Value<'static>>>(
     st: &mut Statement,
     column: &str,
     items: impl IntoIterator<Item = T>,
@@ -165,7 +161,7 @@ pub(crate) fn scope_condition(
 
 fn rule_condition(st: &mut Statement, rule: &ScopeRule) -> String {
     let mut parts = vec![
-        format!("c.site = {}", st.bind(rule.site.as_str())),
+        format!("c.site = {}", st.bind(rule.site.clone())),
         tree_condition(st, &rule.include),
     ];
     for set in &rule.exclude {
@@ -176,11 +172,7 @@ fn rule_condition(st: &mut Statement, rule: &ScopeRule) -> String {
         ));
     }
     if let Some(content_types) = &rule.content_types {
-        parts.push(in_list(
-            st,
-            "c.content_type",
-            content_types.iter().map(String::as_str),
-        ));
+        parts.push(in_list(st, "c.content_type", content_types.iter().cloned()));
     }
     format!("({})", parts.join(" AND "))
 }
@@ -277,7 +269,7 @@ pub(crate) fn match_condition(st: &mut Statement, terms: &Terms, profile: Profil
 /// The match tier of 11.5 as a number (0 `Exact`, 1 `Prefix`, 2 `Title`, 3 `Text`), computed in
 /// the statement the same way on both databases.
 pub(crate) fn tier_expression(st: &mut Statement, terms: &Terms) -> String {
-    let key = st.bind(terms.key.as_str());
+    let key = st.bind(terms.key.clone());
     let chars = terms.key.chars().count();
     let title = match st.backend {
         Backend::Postgres => {
@@ -312,15 +304,15 @@ pub(crate) fn tier_expression(st: &mut Statement, terms: &Terms) -> String {
     )
 }
 
-/// The tier of a stored tier number.
-pub(crate) fn tier_of(row: &Row) -> Result<crate::search::MatchTier, StorageError> {
+/// The tier of a stored tier number, from the column `tier`.
+pub(crate) fn tier_of(row: &AnyRow) -> laravel::Result<crate::search::MatchTier> {
     use crate::search::MatchTier;
-    match row.int("tier")? {
-        0 => Ok(MatchTier::Exact),
-        1 => Ok(MatchTier::Prefix),
-        2 => Ok(MatchTier::Title),
-        _ => Ok(MatchTier::Text),
-    }
+    Ok(match row.try_get::<i64>("tier")? {
+        0 => MatchTier::Exact,
+        1 => MatchTier::Prefix,
+        2 => MatchTier::Title,
+        _ => MatchTier::Text,
+    })
 }
 
 // --- Checking a query (10.8) ---------------------------------------------------------------------
@@ -844,7 +836,7 @@ fn bind_value(st: &mut Statement, value: &IndexValue) -> String {
         }
         IndexValue::Number(number) => st.bind(*number),
         IndexValue::Bool(flag) => st.bind(*flag),
-        IndexValue::DateTime(at) => st.time(*at),
+        IndexValue::DateTime(at) => st.bind(*at),
         IndexValue::Leaf(leaf) => st.bind(*leaf),
         IndexValue::Asset(asset) => st.bind(*asset),
     }
@@ -881,7 +873,7 @@ fn condition_sql(st: &mut Statement, condition: &Condition, variant: &str, site:
                 "EXISTS (SELECT 1 FROM {} x WHERE x.leaf_id = c.leaf_id AND x.site = c.site \
                  AND x.variant = {variant} AND x.field = {}{test})",
                 table(*kind),
-                st.bind(field.as_str())
+                st.bind(field.clone())
             );
             match op {
                 // No row: the document has no value for the key.
@@ -898,14 +890,14 @@ fn condition_sql(st: &mut Statement, condition: &Condition, variant: &str, site:
                 return NOTHING.to_owned();
             };
             let field = match field {
-                Some(field) => format!(" AND r.field_key = {}", st.bind(field.as_str())),
+                Some(field) => format!(" AND r.field_key = {}", st.bind(field.clone())),
                 None => String::new(),
             };
             format!(
                 "c.leaf_id IN (SELECT r.source_leaf_id FROM oxleaf_relations r \
                  WHERE r.target_id {list} AND r.target_kind = '{target_kind}'{field} \
                  AND r.site = {} AND r.variant = {variant})",
-                st.bind(site)
+                st.bind(site.to_owned())
             )
         }
     }
@@ -918,7 +910,7 @@ fn conditions(
     checked: &Checked<'_>,
     variant: &str,
 ) -> Vec<String> {
-    let mut all = vec![format!("c.site = {}", st.bind(checked.site))];
+    let mut all = vec![format!("c.site = {}", st.bind(checked.site.to_owned()))];
     all.push("NOT c.trashed".to_owned());
     match spec.variant {
         Variant::Live => {
@@ -929,11 +921,7 @@ fn conditions(
         Variant::Draft => all.push("c.state <> 'absent'".to_owned()),
     }
     if let Some(types) = &spec.content_types {
-        all.push(in_list(
-            st,
-            "c.content_type",
-            types.iter().map(String::as_str),
-        ));
+        all.push(in_list(st, "c.content_type", types.iter().cloned()));
     }
     if let Some(ids) = &spec.ids {
         all.push(in_list(st, "c.leaf_id", ids.iter().copied()));
@@ -952,7 +940,7 @@ fn conditions(
         ));
     }
     if let Some(terms) = &checked.terms {
-        let site = st.bind(checked.site);
+        let site = st.bind(checked.site.to_owned());
         let matches = match_condition(st, terms, Profile::Leaves);
         all.push(format!(
             "c.leaf_id IN (SELECT sd.leaf_id FROM oxleaf_search_docs sd {} \
@@ -1010,7 +998,7 @@ fn order_sql(
                     " LEFT JOIN {} {alias} ON {alias}.leaf_id = c.leaf_id AND {alias}.site = c.site \
                      AND {alias}.variant = {variant} AND {alias}.field = {} AND {alias}.ord = 0",
                     table(*kind),
-                    st.bind(field.as_str())
+                    st.bind(field.clone())
                 ));
                 if *kind == IndexKind::Text {
                     // The sort key, then the exact value (8.3); descending reverses both.
@@ -1040,7 +1028,7 @@ fn order_sql(
                      AND {reference}.field_key = {} AND {reference}.target_kind = 'leaf' \
                      LEFT JOIN oxleaf_localizations {target} ON {target}.leaf_id = {reference}.target_id \
                      AND {target}.site = c.site AND NOT {target}.trashed{live}",
-                    st.bind(field.as_str())
+                    st.bind(field.clone())
                 ));
                 terms.push((format!("{target}.{key} IS NULL"), false));
                 terms.push((format!("{target}.{key}"), descending));
@@ -1084,8 +1072,7 @@ pub(crate) async fn find(exec: &mut Exec<'_>, spec: &QuerySpec) -> Result<Found,
     let conditions = conditions(&mut st, spec, &checked, &variant);
     let (joins, order) = order_sql(&mut st, spec, &checked, &variant);
     let columns = format!(
-        "{}{}",
-        summary_columns(backend),
+        "{SUMMARY_COLUMNS}{}",
         if spec.child_count { CHILD_COUNT } else { "" }
     );
     let from_where = format!("{SUMMARY_FROM}{joins} WHERE {}", conditions.join(" AND "));
@@ -1095,10 +1082,11 @@ pub(crate) async fn find(exec: &mut Exec<'_>, spec: &QuerySpec) -> Result<Found,
             "SELECT {columns} {from_where} ORDER BY {}{cut}",
             order_list(&order)
         );
-        let rows = exec.fetch_all(&sql, st.binds).await?;
-        rows.iter()
-            .map(|row| summary_of(row, spec.child_count))
-            .collect::<Result<Vec<_>, _>>()?
+        exec.fetch_all::<FoundRow>(&sql, st.binds)
+            .await?
+            .into_iter()
+            .map(|row| row.summary)
+            .collect()
     } else {
         // The page and the values of its leaves in one statement (13.2: a summaries read is
         // one statement): the page is cut in a CTE that also selects its order terms, the
@@ -1117,14 +1105,15 @@ pub(crate) async fn find(exec: &mut Exec<'_>, spec: &QuerySpec) -> Result<Found,
         let sql = format!(
             "WITH page AS MATERIALIZED (SELECT {columns}{keys} {from_where} ORDER BY {}{cut}) \
              SELECT page.*, v.field AS value_field, v.vkind AS value_kind, v.vtext AS value_text, \
-             v.vnum AS value_number, v.vbool AS value_bool, v.vtarget AS value_target \
+             v.vnum AS value_number, v.vbool AS value_bool, v.vtime AS value_time, \
+             v.vtarget AS value_target \
              FROM page LEFT JOIN ({values}) v ON v.leaf_id = page.id \
              ORDER BY {}, v.field, v.ord",
             order_list(&order),
             order_list(&outer),
         );
         let rows = exec.fetch_all(&sql, st.binds).await?;
-        summaries_with_values(&rows, spec.child_count)?
+        summaries_with_values(rows)
     };
 
     if spec.load == Load::Summaries || summaries.is_empty() {
@@ -1170,9 +1159,9 @@ pub(crate) async fn count(exec: &mut Exec<'_>, spec: &QuerySpec) -> Result<u64, 
         conditions.join(" AND ")
     );
     let n = exec
-        .fetch_optional(&sql, st.binds)
+        .fetch_optional::<i64>(&sql, st.binds)
         .await?
-        .map_or(Ok(0), |row| row.int("n"))?;
+        .unwrap_or(0);
     Ok(u64::try_from(n).unwrap_or(0))
 }
 
@@ -1183,42 +1172,72 @@ async fn load_documents(
     site: &str,
     summaries: &[LeafSummary],
 ) -> Result<BTreeMap<uuid::Uuid, (Document, String, Timestamp)>, StorageError> {
-    let backend = exec.backend();
-    let mut st = Statement::new(backend);
-    let site_sql = st.bind(site);
+    let mut st = Statement::new(exec.backend());
+    let site_sql = st.bind(site.to_owned());
     let variant_sql = st.bind(variant.as_str());
     let ids = in_list(&mut st, "d.leaf_id", summaries.iter().map(|leaf| leaf.id));
     let sql = format!(
-        "SELECT d.leaf_id, {}, d.hash, {} FROM oxleaf_documents d \
-         WHERE d.site = {site_sql} AND d.variant = {variant_sql} AND {ids}",
-        backend.json_column("d.body"),
-        backend.time_column("d.written_at"),
+        "SELECT d.leaf_id, d.body, d.hash, d.written_at FROM oxleaf_documents d \
+         WHERE d.site = {site_sql} AND d.variant = {variant_sql} AND {ids}"
     );
     let mut documents = BTreeMap::new();
-    for row in exec.fetch_all(&sql, st.binds).await? {
-        let leaf = rows::leaf_id(&row, "leaf_id")?;
-        let document = Document::from_envelope(&row.text("body")?).map_err(|error| {
+    let rows: Vec<(LeafId, serde_json::Value, String, Timestamp)> =
+        exec.fetch_all(&sql, st.binds).await?;
+    for (leaf, body, hash, written_at) in rows {
+        let document = Document::from_value(body).map_err(|error| {
             query(QueryError::Decode {
                 leaf,
                 site: site.to_owned(),
                 message: error.to_string(),
             })
         })?;
-        documents.insert(
-            leaf.as_uuid(),
-            (document, row.text("hash")?, row.time("written_at")?),
-        );
+        documents.insert(leaf.as_uuid(), (document, hash, written_at));
     }
     Ok(documents)
 }
 
-/// A summary from a row of a summaries read, with its child count when the read asked for it.
-fn summary_of(row: &Row, child_count: bool) -> Result<LeafSummary, StorageError> {
-    let mut leaf = summary(row)?;
-    if child_count {
-        leaf.child_count = Some(rows::number(row, "child_count")?);
+/// A row of a summaries read: the summary, with its child count when the read selected it, and,
+/// for a read with values, one value row of the leaf (none when the leaf has no value).
+struct FoundRow {
+    summary: LeafSummary,
+    value: Option<(String, IndexValue)>,
+}
+
+impl FromRow for FoundRow {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        let columns = row.column_names();
+        let mut summary = rows::summary(row)?;
+        if columns.contains(&"child_count") {
+            summary.child_count = Some(row.try_get("child_count")?);
+        }
+        let value = if columns.contains(&"value_kind") {
+            value_of(row)?
+        } else {
+            None
+        };
+        Ok(FoundRow { summary, value })
     }
-    Ok(leaf)
+}
+
+/// The value of a row of a read with values, with its field; `None` when the row has none.
+fn value_of(row: &AnyRow) -> laravel::Result<Option<(String, IndexValue)>> {
+    let Some(kind) = row.try_get::<Option<String>>("value_kind")? else {
+        return Ok(None);
+    };
+    let value = match kind.as_str() {
+        "text" => IndexValue::Text(row.try_get("value_text")?),
+        "number" => IndexValue::Number(row.try_get("value_number")?),
+        "datetime" => IndexValue::DateTime(row.try_get("value_time")?),
+        "bool" => IndexValue::Bool(row.try_get("value_bool")?),
+        "leaf" => IndexValue::Leaf(row.try_get("value_target")?),
+        "asset" => IndexValue::Asset(row.try_get("value_target")?),
+        other => {
+            return Err(laravel::Error::msg(format!(
+                "an index row holds the value kind {other:?}"
+            )));
+        }
+    };
+    Ok(Some((row.try_get("value_field")?, value)))
 }
 
 /// The value rows of the leaves of the CTE `page` for the keys of `spec.values` (10.4), over the
@@ -1226,31 +1245,27 @@ fn summary_of(row: &Row, child_count: bool) -> Result<LeafSummary, StorageError>
 /// vtarget)`.
 fn values_union(st: &mut Statement, spec: &QuerySpec, site: &str) -> String {
     let backend = st.backend;
-    let site_sql = st.bind(site);
+    let site_sql = st.bind(site.to_owned());
     let variant_sql = st.bind(spec.variant.as_str());
     let keys = st
-        .list(spec.values.iter().map(String::as_str))
+        .list(spec.values.iter().cloned())
         .unwrap_or_else(|| NOTHING.to_owned());
     let ids = "IN (SELECT page.id FROM page)";
-    let (null_text, null_number, null_bool, null_uuid) = match backend {
+    let (null_text, null_number, null_bool, null_time, null_uuid) = match backend {
         Backend::Postgres => (
             "CAST(NULL AS text)",
             "CAST(NULL AS double precision)",
             "CAST(NULL AS boolean)",
+            "CAST(NULL AS timestamptz)",
             "CAST(NULL AS uuid)",
         ),
-        Backend::Sqlite => ("NULL", "NULL", "NULL", "NULL"),
+        Backend::Sqlite => ("NULL", "NULL", "NULL", "NULL", "NULL"),
     };
-    let time = match backend {
-        Backend::Postgres => {
-            "to_char(x.value AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"')"
-        }
-        Backend::Sqlite => "x.value",
-    };
-    let index = |table: &str, kind: &str, text: &str, number: &str, flag: &str| {
+    let index = |table: &str, kind: &str, [text, number, flag, time]: [&str; 4]| {
         format!(
             "SELECT x.leaf_id AS leaf_id, x.field AS field, x.ord AS ord, '{kind}' AS vkind, \
-             {text} AS vtext, {number} AS vnum, {flag} AS vbool, {null_uuid} AS vtarget \
+             {text} AS vtext, {number} AS vnum, {flag} AS vbool, {time} AS vtime, \
+             {null_uuid} AS vtarget \
              FROM {table} x WHERE x.site = {site_sql} AND x.variant = {variant_sql} \
              AND x.field {keys} AND x.leaf_id {ids}"
         )
@@ -1259,34 +1274,26 @@ fn values_union(st: &mut Statement, spec: &QuerySpec, site: &str) -> String {
         index(
             "oxleaf_index_text",
             "text",
-            "x.value",
-            null_number,
-            null_bool,
+            ["x.value", null_number, null_bool, null_time],
         ),
         index(
             "oxleaf_index_number",
             "number",
-            null_text,
-            "x.value",
-            null_bool,
+            [null_text, "x.value", null_bool, null_time],
         ),
         index(
             "oxleaf_index_datetime",
             "datetime",
-            time,
-            null_number,
-            null_bool,
+            [null_text, null_number, null_bool, "x.value"],
         ),
         index(
             "oxleaf_index_bool",
             "bool",
-            null_text,
-            null_number,
-            "x.value",
+            [null_text, null_number, "x.value", null_time],
         ),
         format!(
             "SELECT r.source_leaf_id, r.field_key, r.ord, r.target_kind, {null_text}, \
-             {null_number}, {null_bool}, r.target_id FROM oxleaf_relations r \
+             {null_number}, {null_bool}, {null_time}, r.target_id FROM oxleaf_relations r \
              WHERE r.site = {site_sql} AND r.variant = {variant_sql} \
              AND r.field_key {keys} AND r.source_leaf_id {ids}"
         ),
@@ -1297,43 +1304,21 @@ fn values_union(st: &mut Statement, spec: &QuerySpec, site: &str) -> String {
 /// The summaries of a read with values: the rows of one leaf are adjacent (the page's order is
 /// total) and ordered by field and `ord`, so each value is appended in stored order; a leaf
 /// without a value for a key has no entry for it (10.4).
-fn summaries_with_values(
-    rows: &[Row],
-    child_count: bool,
-) -> Result<Vec<LeafSummary>, StorageError> {
-    let corrupt = |what: &str| StorageError::Database {
-        message: format!("an index row holds {what}"),
-    };
+fn summaries_with_values(rows: Vec<FoundRow>) -> Vec<LeafSummary> {
     let mut summaries: Vec<LeafSummary> = Vec::new();
     for row in rows {
-        let id = rows::leaf_id(row, "id")?;
-        if summaries.last().is_none_or(|leaf| leaf.id != id) {
-            summaries.push(summary_of(row, child_count)?);
+        if summaries
+            .last()
+            .is_none_or(|leaf| leaf.id != row.summary.id)
+        {
+            summaries.push(row.summary);
         }
-        let Some(kind) = row.opt_text("value_kind")? else {
+        let Some((field, value)) = row.value else {
             continue;
         };
-        let value = match kind.as_str() {
-            "text" => IndexValue::Text(row.text("value_text")?),
-            "number" => IndexValue::Number(row.float("value_number")?),
-            "datetime" => IndexValue::DateTime(super::time::from_text(&row.text("value_text")?)?),
-            "bool" => IndexValue::Bool(row.bool("value_bool")?),
-            "leaf" => IndexValue::Leaf(
-                LeafId::from_uuid(row.uuid("value_target")?)
-                    .map_err(|_| corrupt("the nil UUID"))?,
-            ),
-            "asset" => IndexValue::Asset(
-                AssetId::from_uuid(row.uuid("value_target")?)
-                    .map_err(|_| corrupt("the nil UUID"))?,
-            ),
-            other => return Err(corrupt(&format!("the value kind {other:?}"))),
-        };
         if let Some(leaf) = summaries.last_mut() {
-            leaf.values
-                .entry(row.text("value_field")?)
-                .or_default()
-                .push(value);
+            leaf.values.entry(field).or_default().push(value);
         }
     }
-    Ok(summaries)
+    summaries
 }

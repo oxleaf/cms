@@ -32,7 +32,6 @@ impl std::fmt::Debug for Runtime {
 
 /// What actions and reads run with (actions.md 3.3, 8.1): the app's storage, permission
 /// evaluation, audit log and clock, and a reader of committed state on its default connection.
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
 #[laravel::container::singleton]
 async fn runtime(
     storage: Arc<dyn Storage>,

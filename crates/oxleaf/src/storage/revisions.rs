@@ -6,8 +6,10 @@
 //! copy and the pointer it costs three statements (13.2), four for a scheduled snapshot, whose
 //! title is read from its document.
 
+use laravel::db::FromRow;
+
 use super::document::canonical_json;
-use super::exec::{Bind, Exec};
+use super::exec::Exec;
 use super::rows::{self, DocJoin, StampColumns, read_rows};
 use super::{DocKind, NewRevision, Stamp, StorageError};
 use crate::id::{LeafId, RevisionId};
@@ -37,13 +39,21 @@ async fn scheduled_title(
     };
     let rows = read_rows(exec, leaf, Some(doc), false).await?;
     let row = rows::pick(shared, leaf, site, &rows)?;
-    let Some(body) = row.doc_body.as_deref() else {
+    let Some(body) = row.doc_body.clone() else {
         return Err(StorageError::NotFound {
             leaf: Some(leaf),
             site: Some(site.to_owned()),
         });
     };
     Ok(rows::title_of_envelope(shared, &row.content_type, body)?.1)
+}
+
+/// The number a revision took, with the titles of the localization.
+#[derive(FromRow)]
+struct Taken {
+    last_revision: u32,
+    title: String,
+    live_title: Option<String>,
 }
 
 pub(crate) async fn append_revision(
@@ -60,8 +70,8 @@ pub(crate) async fn append_revision(
     };
 
     // The number, taken and stored in one statement, only when the copy exists.
-    let taken = exec
-        .fetch_optional(
+    let taken: Option<Taken> = exec
+        .update_returning(
             "UPDATE oxleaf_localizations SET last_revision = last_revision + 1 \
              WHERE leaf_id = $1 AND site = $2 AND state <> 'absent' AND NOT trashed \
              AND EXISTS (SELECT 1 FROM oxleaf_documents d \
@@ -69,7 +79,9 @@ pub(crate) async fn append_revision(
              RETURNING last_revision, title, live_title",
             vec![leaf.into(), site.into(), variant.into()],
         )
-        .await?;
+        .await?
+        .into_iter()
+        .next();
     let Some(taken) = taken else {
         let rows = read_rows(exec, leaf, None, false).await?;
         rows::pick(shared, leaf, site, &rows)?;
@@ -78,11 +90,11 @@ pub(crate) async fn append_revision(
             site: Some(site.to_owned()),
         });
     };
-    let number = rows::number(&taken, "last_revision")?;
+    let number = taken.last_revision;
     let title = match (new.from, scheduled) {
         (_, Some(title)) => title,
-        (DocKind::Live, None) => taken.opt_text("live_title")?.unwrap_or_default(),
-        _ => taken.text("title")?,
+        (DocKind::Live, None) => taken.live_title.unwrap_or_default(),
+        _ => taken.title,
     };
 
     let stamp = StampColumns::of(&new.stamp);
@@ -92,10 +104,9 @@ pub(crate) async fn append_revision(
             "INSERT INTO oxleaf_revisions (id, leaf_id, site, number, event, actor_kind, \
              actor_id, source, created_at, body, hash, bytes, title, details, autosave_run, \
              actor_user_id, actor_name, actor_token_name) \
-             SELECT $1, d.leaf_id, d.site, $4, $5, $6, $7, $8, {}, d.body, d.hash, d.bytes, $10, \
+             SELECT $1, d.leaf_id, d.site, $4, $5, $6, $7, $8, $9, d.body, d.hash, d.bytes, $10, \
              {}, $12, $13, $14, $15 FROM oxleaf_documents d \
              WHERE d.leaf_id = $2 AND d.site = $3 AND d.variant = $16",
-            backend.time_param(9),
             backend.json_param(11),
         ),
         vec![
@@ -109,7 +120,7 @@ pub(crate) async fn append_revision(
             new.stamp.source.as_str().into(),
             stamp.at.into(),
             title.into(),
-            Bind::Json(new.details.as_ref().map(canonical_json)),
+            new.details.as_ref().map(canonical_json).into(),
             new.autosave_run.into(),
             stamp.user.into(),
             stamp.name.into(),
@@ -134,8 +145,8 @@ pub(crate) async fn replace_revision(
 ) -> Result<(), StorageError> {
     let variant = copy_variant(from)?;
     let shared = exec.shared();
-    let Some(revision) = exec
-        .fetch_optional(
+    let Some((leaf, site)) = exec
+        .fetch_optional::<(LeafId, String)>(
             "SELECT leaf_id, site FROM oxleaf_revisions WHERE id = $1",
             vec![id.into()],
         )
@@ -146,8 +157,6 @@ pub(crate) async fn replace_revision(
             site: None,
         });
     };
-    let leaf = rows::leaf_id(&revision, "leaf_id")?;
-    let site = revision.text("site")?;
     let doc = DocJoin {
         site: &site,
         variant,
@@ -161,7 +170,7 @@ pub(crate) async fn replace_revision(
             site: Some(site),
         });
     }
-    let title = match (from, row.doc_body.as_deref()) {
+    let title = match (from, row.doc_body.clone()) {
         (DocKind::Scheduled, Some(body)) => {
             rows::title_of_envelope(shared, &row.content_type, body)?.1
         }
@@ -170,13 +179,10 @@ pub(crate) async fn replace_revision(
     };
     let at = StampColumns::of(&stamp).at;
     exec.execute(
-        &format!(
-            "UPDATE oxleaf_revisions SET body = d.body, hash = d.hash, bytes = d.bytes, \
-             title = $2, created_at = {} FROM oxleaf_documents d \
-             WHERE oxleaf_revisions.id = $1 AND d.leaf_id = oxleaf_revisions.leaf_id \
-             AND d.site = oxleaf_revisions.site AND d.variant = $4",
-            exec.backend().time_param(3)
-        ),
+        "UPDATE oxleaf_revisions SET body = d.body, hash = d.hash, bytes = d.bytes, \
+         title = $2, created_at = $3 FROM oxleaf_documents d \
+         WHERE oxleaf_revisions.id = $1 AND d.leaf_id = oxleaf_revisions.leaf_id \
+         AND d.site = oxleaf_revisions.site AND d.variant = $4",
         vec![id.into(), title.into(), at.into(), variant.into()],
     )
     .await?;

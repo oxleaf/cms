@@ -5,8 +5,11 @@
 //!
 //! Set reads never return a leaf in the trash; point reads by id also answer for one (5.2).
 
-use super::exec::{Bind, Exec, Row};
-use super::rows::{self, SUMMARY_FROM, summary, summary_columns};
+use laravel::db::{AnyRow, FromRow, Value};
+use laravel::time::Timestamp;
+
+use super::exec::{Exec, StoredJson};
+use super::rows::{self, SUMMARY_COLUMNS, SUMMARY_FROM, SummaryRow};
 use super::{
     Document, IndexStatus, LeafSummary, Revision, RevisionMeta, ScanPage, ScanSpec, StampSource,
     StorageError, StorageStats, StoredLeaf, TargetRow, UsageList, UsageQuery, Variant,
@@ -62,10 +65,9 @@ pub(crate) async fn load(
 async fn stored_leaf(
     exec: &mut Exec<'_>,
     condition: &str,
-    binds: Vec<Bind>,
+    binds: Vec<Value<'_>>,
     variant: Variant,
 ) -> Result<Option<StoredLeaf>, StorageError> {
-    let backend = exec.backend();
     let (copy, visible) = match variant {
         Variant::Draft => ("dd", "dd.leaf_id IS NOT NULL"),
         Variant::Live => (
@@ -74,22 +76,39 @@ async fn stored_leaf(
         ),
     };
     let sql = format!(
-        "SELECT {}, {}, {copy}.hash AS doc_hash, {} {SUMMARY_FROM} \
-         WHERE {condition} AND NOT c.trashed AND {visible}",
-        summary_columns(backend),
-        backend.json_column(&format!("{copy}.body")),
-        backend.time_column(&format!("{copy}.written_at")),
+        "SELECT {SUMMARY_COLUMNS}, {copy}.body AS body, {copy}.hash AS doc_hash, \
+         {copy}.written_at AS written_at {SUMMARY_FROM} \
+         WHERE {condition} AND NOT c.trashed AND {visible}"
     );
-    let Some(row) = exec.fetch_optional(&sql, binds).await? else {
+    let Some(row) = exec.fetch_optional::<StoredRow>(&sql, binds).await? else {
         return Ok(None);
     };
     Ok(Some(StoredLeaf {
-        summary: summary(&row)?,
+        summary: row.summary,
         variant,
-        document: Document::from_envelope(&row.text("body")?)?,
-        hash: row.text("doc_hash")?,
-        written_at: row.time("written_at")?,
+        document: Document::from_value(row.body)?,
+        hash: row.hash,
+        written_at: row.written_at,
     }))
+}
+
+/// A row of a summary with one stored copy.
+struct StoredRow {
+    summary: LeafSummary,
+    body: serde_json::Value,
+    hash: String,
+    written_at: Timestamp,
+}
+
+impl FromRow for StoredRow {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        Ok(StoredRow {
+            summary: rows::summary(row)?,
+            body: row.try_get("body")?,
+            hash: row.try_get("doc_hash")?,
+            written_at: row.try_get("written_at")?,
+        })
+    }
 }
 
 pub(crate) async fn head(
@@ -97,14 +116,12 @@ pub(crate) async fn head(
     leaf: LeafId,
     site: &str,
 ) -> Result<Option<LeafSummary>, StorageError> {
-    let sql = format!(
-        "SELECT {} {SUMMARY_FROM} WHERE c.leaf_id = $1 AND c.site = $2",
-        summary_columns(exec.backend())
-    );
-    exec.fetch_optional(&sql, vec![leaf.into(), site.into()])
+    let sql =
+        format!("SELECT {SUMMARY_COLUMNS} {SUMMARY_FROM} WHERE c.leaf_id = $1 AND c.site = $2");
+    Ok(exec
+        .fetch_optional::<SummaryRow>(&sql, vec![leaf.into(), site.into()])
         .await?
-        .map(|row| summary(&row))
-        .transpose()
+        .map(|row| row.0))
 }
 
 /// Every site of the leaf's group, in the group's site order; rows of a site that is no longer
@@ -114,12 +131,13 @@ pub(crate) async fn localizations(
     leaf: LeafId,
 ) -> Result<Vec<LeafSummary>, StorageError> {
     let shared = exec.shared();
-    let sql = format!(
-        "SELECT {} {SUMMARY_FROM} WHERE c.leaf_id = $1",
-        summary_columns(exec.backend())
-    );
-    let rows = exec.fetch_all(&sql, vec![leaf.into()]).await?;
-    let mut summaries = rows.iter().map(summary).collect::<Result<Vec<_>, _>>()?;
+    let sql = format!("SELECT {SUMMARY_COLUMNS} {SUMMARY_FROM} WHERE c.leaf_id = $1");
+    let mut summaries: Vec<LeafSummary> = exec
+        .fetch_all::<SummaryRow>(&sql, vec![leaf.into()])
+        .await?
+        .into_iter()
+        .map(|row| row.0)
+        .collect();
     let Some(group) = summaries
         .first()
         .and_then(|first| shared.sites.group(&first.site_group))
@@ -139,8 +157,8 @@ pub(crate) async fn ancestors(
     leaf: LeafId,
     site: &str,
 ) -> Result<Vec<LeafSummary>, StorageError> {
-    let Some(row) = exec
-        .fetch_optional(
+    let Some(lineage) = exec
+        .fetch_optional::<String>(
             "SELECT lineage FROM oxleaf_leaves WHERE id = $1",
             vec![leaf.into()],
         )
@@ -148,7 +166,6 @@ pub(crate) async fn ancestors(
     else {
         return Ok(Vec::new());
     };
-    let lineage = row.text("lineage")?;
     let ids: Vec<LeafId> = lineage
         .split('/')
         .filter(|part| !part.is_empty())
@@ -162,19 +179,19 @@ pub(crate) async fn ancestors(
         return Ok(Vec::new());
     }
     let list: Vec<String> = (0..above.len()).map(|i| format!("${}", i + 2)).collect();
-    let mut binds: Vec<Bind> = vec![site.into()];
-    binds.extend(above.iter().map(|id| Bind::from(*id)));
+    let mut binds: Vec<Value<'_>> = vec![site.into()];
+    binds.extend(above.iter().map(Into::into));
     let sql = format!(
-        "SELECT {} {SUMMARY_FROM} WHERE c.site = $1 AND NOT c.trashed AND c.leaf_id IN ({}) \
-         ORDER BY l.depth",
-        summary_columns(exec.backend()),
+        "SELECT {SUMMARY_COLUMNS} {SUMMARY_FROM} WHERE c.site = $1 AND NOT c.trashed \
+         AND c.leaf_id IN ({}) ORDER BY l.depth",
         list.join(", ")
     );
-    exec.fetch_all(&sql, binds)
+    Ok(exec
+        .fetch_all::<SummaryRow>(&sql, binds)
         .await?
-        .iter()
-        .map(summary)
-        .collect()
+        .into_iter()
+        .map(|row| row.0)
+        .collect())
 }
 
 /// The leaves below a leaf at any depth; the trash is counted only with `include_trashed`.
@@ -193,9 +210,9 @@ pub(crate) async fn descendant_count(
          ON d.lineage > t.lineage AND d.lineage < t.lineage || '~' WHERE t.id = $1{trash}"
     );
     let count = exec
-        .fetch_optional(&sql, vec![leaf.into()])
+        .fetch_optional::<i64>(&sql, vec![leaf.into()])
         .await?
-        .map_or(Ok(0), |row| row.int("n"))?;
+        .unwrap_or(0);
     Ok(u64::try_from(count).unwrap_or(0))
 }
 
@@ -204,37 +221,53 @@ pub(crate) async fn descendant_count(
 /// The columns of a revision's metadata.
 const REVISION_COLUMNS: &str = "r.id, r.number, r.event, r.actor_kind, r.actor_id, \
      r.actor_user_id, r.actor_name, r.actor_token_name, r.source, r.autosave_run, r.title, r.hash, \
-     r.bytes";
+     r.bytes, r.created_at, r.details";
 
-fn revision_columns(exec: &Exec<'_>) -> String {
-    let backend = exec.backend();
-    format!(
-        "{REVISION_COLUMNS}, {}, {}",
-        backend.time_column("r.created_at"),
-        backend.json_column("r.details")
-    )
-}
-
-fn revision_meta(row: &Row) -> Result<RevisionMeta, StorageError> {
-    let corrupt = |what: &str| StorageError::Database {
-        message: format!("a stored revision holds {what}"),
-    };
+/// A revision's metadata from a row of [`REVISION_COLUMNS`].
+fn revision_meta(row: &AnyRow) -> laravel::Result<RevisionMeta> {
+    let corrupt = |what: &str| laravel::Error::msg(format!("a stored revision holds {what}"));
     let (actor, actor_names) = rows::actor(row, "actor_")?;
     Ok(RevisionMeta {
-        id: RevisionId::from_uuid(row.uuid("id")?).map_err(|_| corrupt("the nil UUID"))?,
-        number: rows::number(row, "number")?,
-        event: row.text("event")?,
+        id: row.try_get::<RevisionId>("id")?,
+        number: row.try_get("number")?,
+        event: row.try_get("event")?,
         actor: actor.ok_or_else(|| corrupt("no actor"))?,
         actor_names,
-        source: StampSource::from_stored(&row.text("source")?)
+        source: StampSource::from_stored(&row.try_get::<String>("source")?)
             .ok_or_else(|| corrupt("an unknown source"))?,
-        autosave_run: row.opt_uuid("autosave_run")?,
-        created_at: row.time("created_at")?,
-        title: row.text("title")?,
-        hash: row.text("hash")?,
-        bytes: rows::number(row, "bytes")?,
-        details: row.opt_json("details")?,
+        autosave_run: row.try_get("autosave_run")?,
+        created_at: row.try_get("created_at")?,
+        title: row.try_get("title")?,
+        hash: row.try_get("hash")?,
+        bytes: row.try_get("bytes")?,
+        details: row
+            .try_get::<Option<StoredJson>>("details")?
+            .map(|details| details.0),
     })
+}
+
+/// A row of [`REVISION_COLUMNS`].
+struct MetaRow(RevisionMeta);
+
+impl FromRow for MetaRow {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        revision_meta(row).map(MetaRow)
+    }
+}
+
+/// A row of [`REVISION_COLUMNS`] with the revision's document.
+struct RevisionRow {
+    meta: RevisionMeta,
+    body: serde_json::Value,
+}
+
+impl FromRow for RevisionRow {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        Ok(RevisionRow {
+            meta: revision_meta(row)?,
+            body: row.try_get("body")?,
+        })
+    }
 }
 
 /// The metadata of every revision of a leaf on a site, highest number first.
@@ -244,15 +277,15 @@ pub(crate) async fn revisions(
     site: &str,
 ) -> Result<Vec<RevisionMeta>, StorageError> {
     let sql = format!(
-        "SELECT {} FROM oxleaf_revisions r WHERE r.leaf_id = $1 AND r.site = $2 \
-         ORDER BY r.number DESC",
-        revision_columns(exec)
+        "SELECT {REVISION_COLUMNS} FROM oxleaf_revisions r WHERE r.leaf_id = $1 AND r.site = $2 \
+         ORDER BY r.number DESC"
     );
-    exec.fetch_all(&sql, vec![leaf.into(), site.into()])
+    Ok(exec
+        .fetch_all::<MetaRow>(&sql, vec![leaf.into(), site.into()])
         .await?
-        .iter()
-        .map(revision_meta)
-        .collect()
+        .into_iter()
+        .map(|row| row.0)
+        .collect())
 }
 
 /// One revision with its document, or `None`.
@@ -263,20 +296,18 @@ pub(crate) async fn revision(
     number: u32,
 ) -> Result<Option<Revision>, StorageError> {
     let sql = format!(
-        "SELECT {}, {} FROM oxleaf_revisions r \
-         WHERE r.leaf_id = $1 AND r.site = $2 AND r.number = $3",
-        revision_columns(exec),
-        exec.backend().json_column("r.body")
+        "SELECT {REVISION_COLUMNS}, r.body FROM oxleaf_revisions r \
+         WHERE r.leaf_id = $1 AND r.site = $2 AND r.number = $3"
     );
     let Some(row) = exec
-        .fetch_optional(&sql, vec![leaf.into(), site.into(), number.into()])
+        .fetch_optional::<RevisionRow>(&sql, vec![leaf.into(), site.into(), number.into()])
         .await?
     else {
         return Ok(None);
     };
     Ok(Some(Revision {
-        meta: revision_meta(&row)?,
-        document: Document::from_envelope(&row.text("body")?)?,
+        meta: row.meta,
+        document: Document::from_value(row.body)?,
     }))
 }
 

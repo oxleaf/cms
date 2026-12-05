@@ -65,7 +65,6 @@ pub(crate) fn open(reader: Reader) -> AuditLog {
 
 /// The app's one `AuditLog` (14.2), which appends inside the caller's transaction and reads
 /// committed state outside any transaction.
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
 #[laravel::container::singleton]
 async fn audit_log(container: laravel::container::Container) -> laravel::Result<AuditLog> {
     Ok(open(crate::install::committed_reader(&container).await?))
@@ -95,7 +94,7 @@ impl AuditLog {
         check_filter(&filter, &self.reader.shared().sites)?;
         let page = filter.page.unwrap_or(1);
         let mut exec = self.reader.exec();
-        let condition = Condition::of(&filter, exec.backend());
+        let condition = Condition::of(&filter);
         let total = store::count(&mut exec, &condition).await?;
         let offset = u64::from(page - 1) * u64::from(PER_PAGE);
         let stored = if offset < total {

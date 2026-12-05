@@ -23,8 +23,8 @@ impl Reader {
     ///
     /// # Errors
     ///
-    /// `StorageError::UnsupportedDatabase` for a driver other than Postgres and SQLite.
-    #[cfg(any(feature = "postgres", feature = "sqlite"))]
+    /// `StorageError::UnsupportedDatabase` for a driver other than Postgres and SQLite, and for a
+    /// connection whose `time_precision` is below 3.
     pub(crate) fn open(
         connection: laravel::db::AnyConnection,
         schema: std::sync::Arc<crate::schema::SchemaDescription>,

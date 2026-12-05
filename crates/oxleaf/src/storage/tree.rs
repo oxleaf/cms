@@ -11,7 +11,9 @@
 use std::collections::HashMap;
 
 use super::derived::{self, Derived, Previous};
-use super::exec::{Bind, Exec, Shared};
+use laravel::db::{FromRow, Value};
+
+use super::exec::{Exec, Shared};
 use super::index_state;
 use super::limits::{MAX_DEPTH, MAX_PATH_BYTES, MAX_SLUG_BYTES};
 use super::rows::{self, LocRow, StampColumns, read_rows, status_case};
@@ -32,7 +34,7 @@ pub(crate) async fn lock_tree(exec: &mut Exec<'_>, group: &str) -> Result<(), St
     }
     let select = format!("SELECT tree_version FROM oxleaf_trees WHERE site_group = $1{lock}");
     if exec
-        .fetch_optional(&select, vec![group.into()])
+        .fetch_optional::<i64>(&select, vec![group.into()])
         .await?
         .is_none()
     {
@@ -42,7 +44,8 @@ pub(crate) async fn lock_tree(exec: &mut Exec<'_>, group: &str) -> Result<(), St
             vec![group.into()],
         )
         .await?;
-        exec.fetch_optional(&select, vec![group.into()]).await?;
+        exec.fetch_optional::<i64>(&select, vec![group.into()])
+            .await?;
     }
     Ok(())
 }
@@ -59,12 +62,12 @@ pub(crate) async fn lock_tree_of_leaf(
             "SELECT t.site_group FROM oxleaf_leaves l \
              JOIN oxleaf_trees t ON t.site_group = l.site_group WHERE l.id = $1{lock}"
         );
-        if let Some(row) = exec.fetch_optional(&sql, vec![leaf.into()]).await? {
-            return Ok(Some(row.text("site_group")?));
+        if let Some(group) = exec.fetch_optional(&sql, vec![leaf.into()]).await? {
+            return Ok(Some(group));
         }
     }
-    let Some(row) = exec
-        .fetch_optional(
+    let Some(group) = exec
+        .fetch_optional::<String>(
             "SELECT site_group FROM oxleaf_leaves WHERE id = $1",
             vec![leaf.into()],
         )
@@ -72,7 +75,6 @@ pub(crate) async fn lock_tree_of_leaf(
     else {
         return Ok(None);
     };
-    let group = row.text("site_group")?;
     lock_tree(exec, &group).await?;
     Ok(Some(group))
 }
@@ -144,17 +146,17 @@ pub(crate) async fn check_path_free(
     site: &str,
     path: &str,
 ) -> Result<(), StorageError> {
-    let row = exec
-        .fetch_optional(
+    let by = exec
+        .fetch_optional::<LeafId>(
             "SELECT leaf_id FROM oxleaf_localizations WHERE site = $1 AND path = $2 AND NOT trashed",
             vec![site.into(), path.into()],
         )
         .await?;
-    match row {
-        Some(row) => Err(StorageError::PathTaken {
+    match by {
+        Some(by) => Err(StorageError::PathTaken {
             site: site.to_owned(),
             path: path.to_owned(),
-            by: rows::leaf_id(&row, "leaf_id")?,
+            by,
         }),
         None => Ok(()),
     }
@@ -179,10 +181,11 @@ pub(crate) const fn parent_leaf(parent: ParentRef) -> Option<LeafId> {
 // --- A leaf's row and its siblings (3.2, 6.2, 6.6) --------------------------------------------------
 
 /// The row of a leaf in `oxleaf_leaves`: its place in the tree.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, FromRow)]
 pub(crate) struct LeafRow {
     pub(crate) site_group: String,
     pub(crate) area: String,
+    #[db(rename = "parent_id")]
     pub(crate) parent: Option<LeafId>,
     pub(crate) position: u32,
     pub(crate) lineage: String,
@@ -202,30 +205,22 @@ pub(crate) async fn leaf_row(
     exec: &mut Exec<'_>,
     leaf: LeafId,
 ) -> Result<Option<LeafRow>, StorageError> {
-    let Some(row) = exec
-        .fetch_optional(
-            "SELECT site_group, area, parent_id, position, lineage, depth, trashed_in \
-             FROM oxleaf_leaves WHERE id = $1",
-            vec![leaf.into()],
-        )
-        .await?
-    else {
-        return Ok(None);
-    };
-    Ok(Some(LeafRow {
-        site_group: row.text("site_group")?,
-        area: row.text("area")?,
-        parent: rows::opt_leaf_id(&row, "parent_id")?,
-        position: rows::number(&row, "position")?,
-        lineage: row.text("lineage")?,
-        depth: rows::number(&row, "depth")?,
-        trashed_in: rows::opt_leaf_id(&row, "trashed_in")?,
-    }))
+    exec.fetch_optional(
+        "SELECT site_group, area, parent_id, position, lineage, depth, trashed_in \
+         FROM oxleaf_leaves WHERE id = $1",
+        vec![leaf.into()],
+    )
+    .await
 }
 
 /// The children outside the trash of one parent in one tree and area, as a condition over
 /// `oxleaf_leaves` whose parameters are appended to `binds`.
-fn siblings(binds: &mut Vec<Bind>, group: &str, area: &str, parent: Option<LeafId>) -> String {
+fn siblings<'a>(
+    binds: &mut Vec<Value<'a>>,
+    group: &'a str,
+    area: &'a str,
+    parent: Option<LeafId>,
+) -> String {
     binds.push(group.into());
     let group = binds.len();
     binds.push(area.into());
@@ -249,12 +244,12 @@ pub(crate) async fn count_siblings(
     let mut binds = Vec::new();
     let condition = siblings(&mut binds, group, area, parent);
     let count = exec
-        .fetch_optional(
+        .fetch_optional::<i64>(
             &format!("SELECT count(*) AS n FROM oxleaf_leaves WHERE {condition}"),
             binds,
         )
         .await?
-        .map_or(Ok(0), |row| row.int("n"))?;
+        .unwrap_or(0);
     Ok(u32::try_from(count).unwrap_or(u32::MAX))
 }
 
@@ -269,7 +264,6 @@ pub(crate) async fn shift_siblings(
     delta: i64,
     at: laravel::time::Timestamp,
 ) -> Result<(), StorageError> {
-    let backend = exec.backend();
     let mut binds = Vec::new();
     let condition = siblings(&mut binds, group, area, parent);
     binds.push(delta.into());
@@ -284,9 +278,8 @@ pub(crate) async fn shift_siblings(
     }
     exec.execute(
         &format!(
-            "UPDATE oxleaf_leaves SET position = position + ${delta}, updated_at = {} \
-             WHERE {condition} AND {range}",
-            backend.time_param(at)
+            "UPDATE oxleaf_leaves SET position = position + ${delta}, updated_at = ${at} \
+             WHERE {condition} AND {range}"
         ),
         binds,
     )
@@ -300,12 +293,8 @@ pub(crate) async fn touch_leaf(
     leaf: LeafId,
     at: laravel::time::Timestamp,
 ) -> Result<(), StorageError> {
-    let backend = exec.backend();
     exec.execute(
-        &format!(
-            "UPDATE oxleaf_leaves SET updated_at = {} WHERE id = $1",
-            backend.time_param(2)
-        ),
+        "UPDATE oxleaf_leaves SET updated_at = $2 WHERE id = $1",
         vec![leaf.into(), at.into()],
     )
     .await?;
@@ -365,8 +354,8 @@ pub(crate) async fn create_leaf(exec: &mut Exec<'_>, new: NewLeaf) -> Result<(),
         return Err(StorageError::TooDeep { depth });
     }
     if new.parent == ParentRef::SiteRoot
-        && let Some(row) = exec
-            .fetch_optional(
+        && let Some(by) = exec
+            .fetch_optional::<LeafId>(
                 "SELECT id FROM oxleaf_leaves WHERE site_group = $1 AND parent_id IS NULL \
                  AND area = 'site' AND trashed_in IS NULL",
                 vec![new.site_group.as_str().into()],
@@ -376,12 +365,12 @@ pub(crate) async fn create_leaf(exec: &mut Exec<'_>, new: NewLeaf) -> Result<(),
         return Err(StorageError::PathTaken {
             site: sites.first().cloned().unwrap_or_default(),
             path: "/".to_owned(),
-            by: rows::leaf_id(&row, "id")?,
+            by,
         });
     }
 
     // The position: `index` clamped to 0..=n among the siblings outside the trash.
-    let mut binds: Vec<Bind> = vec![new.site_group.as_str().into(), area.as_str().into()];
+    let mut binds: Vec<Value<'_>> = vec![new.site_group.as_str().into(), area.as_str().into()];
     if let Some(parent) = parent_id {
         binds.push(parent.into());
     }
@@ -390,16 +379,15 @@ pub(crate) async fn create_leaf(exec: &mut Exec<'_>, new: NewLeaf) -> Result<(),
         parent_clause(parent_id, 3)
     );
     let count = exec
-        .fetch_optional(
+        .fetch_optional::<i64>(
             &format!("SELECT count(*) AS n FROM oxleaf_leaves WHERE {siblings}"),
             binds.clone(),
         )
         .await?
-        .map_or(Ok(0), |row| row.int("n"))?;
+        .unwrap_or(0);
     let count = u32::try_from(count).unwrap_or(u32::MAX);
     let index = new.index.map_or(count, |index| index.min(count));
     let at = StampColumns::of(&new.stamp).at;
-    let backend = exec.backend();
     // Every scope without a row and without a leaf is current: record it before this leaf
     // exists (8.6).
     index_state::record_empty_scopes(exec, at).await?;
@@ -409,9 +397,9 @@ pub(crate) async fn create_leaf(exec: &mut Exec<'_>, new: NewLeaf) -> Result<(),
         binds.push(at.into());
         exec.execute(
             &format!(
-                "UPDATE oxleaf_leaves SET position = position + 1, updated_at = {} \
+                "UPDATE oxleaf_leaves SET position = position + 1, updated_at = ${} \
                  WHERE {siblings} AND position >= ${}",
-                backend.time_param(n + 2),
+                n + 2,
                 n + 1
             ),
             binds,
@@ -420,12 +408,9 @@ pub(crate) async fn create_leaf(exec: &mut Exec<'_>, new: NewLeaf) -> Result<(),
     }
 
     exec.execute(
-        &format!(
-            "INSERT INTO oxleaf_leaves (id, site_group, area, content_type, parent_id, position, \
-             lineage, depth, trashed_in, created_at, updated_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL, {t}, {t})",
-            t = backend.time_param(9)
-        ),
+        "INSERT INTO oxleaf_leaves (id, site_group, area, content_type, parent_id, position, \
+         lineage, depth, trashed_in, created_at, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL, $9, $9)",
         vec![
             new.id.into(),
             new.site_group.as_str().into(),
@@ -456,17 +441,16 @@ async fn insert_placeholders(
     if sites.is_empty() {
         return Ok(());
     }
-    let falsy = exec.backend().bool_literal(false);
     let values: Vec<String> = (0..sites.len())
         .map(|index| {
             let site = index + 4;
             format!(
-                "($1, ${site}, $2, $3, 'absent', {falsy}, {falsy}, 'disabled', 0, '', '', ${site}, 0)"
+                "($1, ${site}, $2, $3, 'absent', FALSE, FALSE, 'disabled', 0, '', '', ${site}, 0)"
             )
         })
         .collect();
-    let mut binds: Vec<Bind> = vec![leaf.into(), group.into(), content_type.into()];
-    binds.extend(sites.iter().map(|site| Bind::from(site.as_str())));
+    let mut binds: Vec<Value<'_>> = vec![leaf.into(), group.into(), content_type.into()];
+    binds.extend(sites.iter().map(|site| site.as_str().into()));
     exec.execute(
         &format!(
             "INSERT INTO oxleaf_localizations (leaf_id, site, site_group, content_type, state, \
@@ -525,17 +509,16 @@ pub(crate) async fn create_localization(
     let (parent_path, parent_reachable) = match parent {
         ParentRef::Leaf(parent) => {
             let row = exec
-                .fetch_optional(
+                .fetch_optional::<(String, Option<String>, bool)>(
                     "SELECT state, path, reachable FROM oxleaf_localizations \
                      WHERE leaf_id = $1 AND site = $2",
                     vec![parent.into(), site.into()],
                 )
                 .await?;
             match row {
-                Some(row) if row.text("state")? != LocalizationState::Absent.as_str() => (
-                    row.opt_text("path")?.unwrap_or_default(),
-                    row.bool("reachable")?,
-                ),
+                Some((state, path, reachable)) if state != LocalizationState::Absent.as_str() => {
+                    (path.unwrap_or_default(), reachable)
+                }
                 _ => {
                     return Err(StorageError::ParentNotLocalized {
                         parent,
@@ -567,15 +550,12 @@ pub(crate) async fn create_localization(
         "disabled"
     };
     exec.execute(
-        &format!(
-            "UPDATE oxleaf_localizations SET state = 'enabled', reachable = $3, slug = $4, \
-             path = $5, status = $6, version = 1, title = $7, title_key = $8, title_site = $2, \
-             draft_hash = $9, draft_updated_at = {t}, draft_actor_kind = $11, \
-             draft_actor_id = $12, draft_actor_user_id = $13, draft_actor_name = $14, \
-             draft_actor_token_name = $15, draft_derived = $16, created_at = {t} \
-             WHERE leaf_id = $1 AND site = $2",
-            t = backend.time_param(10)
-        ),
+        "UPDATE oxleaf_localizations SET state = 'enabled', reachable = $3, slug = $4, \
+         path = $5, status = $6, version = 1, title = $7, title_key = $8, title_site = $2, \
+         draft_hash = $9, draft_updated_at = $10, draft_actor_kind = $11, \
+         draft_actor_id = $12, draft_actor_user_id = $13, draft_actor_name = $14, \
+         draft_actor_token_name = $15, draft_derived = $16, created_at = $10 \
+         WHERE leaf_id = $1 AND site = $2",
         vec![
             leaf.into(),
             site.into(),
@@ -599,16 +579,15 @@ pub(crate) async fn create_localization(
     exec.execute(
         &format!(
             "INSERT INTO oxleaf_documents (leaf_id, site, variant, body, hash, bytes, written_at, \
-             revision) VALUES ($1, $2, 'draft', {}, $4, $5, {}, NULL)",
+             revision) VALUES ($1, $2, 'draft', {}, $4, $5, $6, NULL)",
             backend.json_param(3),
-            backend.time_param(6)
         ),
         vec![
             leaf.into(),
             site.into(),
-            Bind::Json(Some(prepared.envelope)),
+            prepared.envelope.into(),
             prepared.hash.into(),
-            Bind::Int(Some(i64::try_from(prepared.bytes).unwrap_or(i64::MAX))),
+            prepared.bytes.into(),
             stamp.at.into(),
         ],
     )
@@ -657,7 +636,7 @@ pub(crate) async fn refresh_reachable(
     lineage: &str,
     parent_reachable: bool,
 ) -> Result<(), StorageError> {
-    let rows = exec
+    let rows: Vec<(LeafId, Option<LeafId>, String, bool)> = exec
         .fetch_all(
             "SELECT l.id, l.parent_id, c.state, c.reachable FROM oxleaf_leaves l \
              JOIN oxleaf_localizations c ON c.leaf_id = l.id AND c.site = $1 \
@@ -667,14 +646,13 @@ pub(crate) async fn refresh_reachable(
         .await?;
     let mut reachable: HashMap<LeafId, bool> = HashMap::with_capacity(rows.len());
     let (mut now_reachable, mut now_unreachable) = (Vec::new(), Vec::new());
-    for row in &rows {
-        let id = rows::leaf_id(row, "id")?;
-        let parent_ok = rows::opt_leaf_id(row, "parent_id")?
+    for (id, parent, state, stored) in rows {
+        let parent_ok = parent
             .and_then(|parent| reachable.get(&parent).copied())
             .unwrap_or(parent_reachable);
-        let value = parent_ok && row.text("state")? == LocalizationState::Enabled.as_str();
+        let value = parent_ok && state == LocalizationState::Enabled.as_str();
         reachable.insert(id, value);
-        if value != row.bool("reachable")? {
+        if value != stored {
             if value {
                 now_reachable.push(id);
             } else {
@@ -685,8 +663,8 @@ pub(crate) async fn refresh_reachable(
     for (value, ids) in [(true, now_reachable), (false, now_unreachable)] {
         for chunk in ids.chunks(500) {
             let list: Vec<String> = (0..chunk.len()).map(|i| format!("${}", i + 3)).collect();
-            let mut binds: Vec<Bind> = vec![site.into(), value.into()];
-            binds.extend(chunk.iter().map(|id| Bind::from(*id)));
+            let mut binds: Vec<Value<'_>> = vec![site.into(), value.into()];
+            binds.extend(chunk.iter().map(Into::into));
             exec.execute(
                 &format!(
                     "UPDATE oxleaf_localizations SET reachable = $2, status = {} \

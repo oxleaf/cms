@@ -9,7 +9,6 @@ mod scheduler;
 
 use serde::{Deserialize, Serialize};
 
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub(crate) use self::scheduler::OXLEAF_JOBS;
 pub use self::scheduler::{ExecutedJob, JobOutcome, ScheduledJob, SchedulerRunner};
 

@@ -18,8 +18,9 @@ use crate::storage::Tx;
 ///
 /// Placeholders are written `$1`, `$2`, … on both databases. A parameter is bound by its JSON
 /// type: `null` (as text), a boolean, a whole number (64 bits) or another number, a string in
-/// the form of a UUID (36 lowercase characters with hyphens) as a `uuid`, any other string as
-/// text, an array or object as JSON text. Cast a time with `$n::timestamptz` on Postgres.
+/// the form of a UUID (36 lowercase characters with hyphens) as a `uuid`, a string in the form of
+/// a UTC time (`2026-12-01T12:00:00.000Z`) as a time, as storage binds one, any other string as
+/// text, an array or object as JSON text.
 ///
 /// # Panics
 ///
@@ -43,9 +44,10 @@ fn bound(param: &Value) -> Bound<'static> {
             Some(whole) => Bound::BigInteger(Some(whole)),
             None => Bound::Double(number.as_f64()),
         },
-        Value::String(text) => match uuid(text) {
-            Some(uuid) => Bound::Uuid(Some(uuid)),
-            None => Bound::Text(Some(Cow::Owned(text.clone()))),
+        Value::String(text) => match (uuid(text), super::query::utc_time(text)) {
+            (Some(uuid), _) => Bound::Uuid(Some(uuid)),
+            (None, Some(at)) => Bound::Timestamp(Some(at)),
+            (None, None) => Bound::Text(Some(Cow::Owned(text.clone()))),
         },
         json @ (Value::Array(_) | Value::Object(_)) => {
             Bound::Text(Some(Cow::Owned(json.to_string())))

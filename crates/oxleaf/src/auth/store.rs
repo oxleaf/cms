@@ -1,11 +1,12 @@
 //! The rows of the auth tables (docs/spec/editorial-access.md 11.1), read and written inside the
 //! `Tx` of an operation through the framework's transaction handle (`Tx::framework`), with the
-//! logical types of docs/spec/storage.md 2.2: times bound as their fixed-width text, JSON as
-//! canonical text, every SQL form that differs per database from `Backend`.
+//! logical types of docs/spec/storage.md 2.2: the framework's typed binds and row decoding, JSON
+//! bound as canonical text and cast to `jsonb` on Postgres (`Backend::json_param`).
 //!
 //! These functions check nothing: the operations that call them (`provision`, sign-in, the
 //! invitation and reset flows, the actions of a later slice) own the rules.
 
+use laravel::db::{AnyRow, FromRow};
 use laravel::hash::PasswordHash;
 use laravel::time::Timestamp;
 
@@ -15,7 +16,7 @@ use super::{
 use crate::action::Error;
 use crate::audit::{ActorKind, ActorRef};
 use crate::id::{AssignmentId, TokenId, UserId};
-use crate::storage::{Backend, Bind, Exec, Row, StorageError, Tx};
+use crate::storage::{Exec, StorageError, StoredJson, Tx};
 
 /// A user as `oxleaf_users` stores it, without the actor of the last change.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -40,10 +41,6 @@ pub(crate) fn email_key(email: &str) -> String {
     email.trim().to_lowercase()
 }
 
-fn uuid(id: uuid::Uuid) -> Bind {
-    Bind::Uuid(Some(id))
-}
-
 fn database(error: StorageError) -> Error {
     Error::from(error)
 }
@@ -55,42 +52,35 @@ pub(crate) async fn insert_user(
     user: &UserRecord,
     by: &ActorRef,
 ) -> Result<(), Error> {
-    let mut exec = tx.framework();
-    let b = exec.backend();
-    let sql = format!(
-        "INSERT INTO oxleaf_users (id, name, email, email_key, password_hash, admin_language, theme, \
-         status, last_sign_in_at, version, created_at, updated_at, updated_by_kind, \
-         updated_by_user_id, updated_by_token_id, updated_by_name, updated_by_token_name) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, {}, $10, {}, {}, $13, $14, $15, $16, $17)",
-        b.time_param(9),
-        b.time_param(11),
-        b.time_param(12),
-    );
     let version = i64::try_from(user.version).unwrap_or(i64::MAX);
-    exec.execute(
-        &sql,
-        vec![
-            uuid(user.id.as_uuid()),
-            Bind::from(user.name.as_str()),
-            Bind::from(user.email.as_str()),
-            Bind::from(user.email_key.as_str()),
-            Bind::from(user.password_hash.as_ref().map(PasswordHash::as_str)),
-            Bind::from(user.admin_language.as_str()),
-            Bind::from(user.theme.as_str()),
-            Bind::from(user.status.as_str()),
-            Bind::Time(user.last_sign_in_at),
-            Bind::from(version),
-            Bind::Time(Some(user.created_at)),
-            Bind::Time(Some(user.updated_at)),
-            Bind::from(by.kind.as_str()),
-            Bind::Uuid(by.user.map(|user| user.as_uuid())),
-            Bind::Uuid(by.token.map(|token| token.as_uuid())),
-            Bind::Text(by.name.clone()),
-            Bind::Text(by.token_name.clone()),
-        ],
-    )
-    .await
-    .map_err(database)?;
+    tx.framework()
+        .execute(
+            "INSERT INTO oxleaf_users (id, name, email, email_key, password_hash, admin_language, \
+             theme, status, last_sign_in_at, version, created_at, updated_at, updated_by_kind, \
+             updated_by_user_id, updated_by_token_id, updated_by_name, updated_by_token_name) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+            vec![
+                user.id.into(),
+                user.name.as_str().into(),
+                user.email.as_str().into(),
+                user.email_key.as_str().into(),
+                user.password_hash.as_ref().map(PasswordHash::as_str).into(),
+                user.admin_language.as_str().into(),
+                user.theme.as_str().into(),
+                user.status.as_str().into(),
+                user.last_sign_in_at.into(),
+                version.into(),
+                user.created_at.into(),
+                user.updated_at.into(),
+                by.kind.as_str().into(),
+                by.user.into(),
+                by.token.into(),
+                by.name.as_deref().into(),
+                by.token_name.as_deref().into(),
+            ],
+        )
+        .await
+        .map_err(database)?;
     Ok(())
 }
 
@@ -103,12 +93,10 @@ pub(crate) async fn insert_assignment(
     at: Timestamp,
 ) -> Result<(), Error> {
     let mut exec = tx.framework();
-    let b = exec.backend();
     let sql = format!(
         "INSERT INTO oxleaf_role_assignments (id, user_id, role, site_group, site, panels, created_at) \
-         VALUES ($1, $2, $3, $4, $5, {}, {})",
-        b.json_param(6),
-        b.time_param(7),
+         VALUES ($1, $2, $3, $4, $5, {}, $7)",
+        exec.backend().json_param(6),
     );
     let site = match &assignment.scope {
         Scope::SiteGroup(_) => None,
@@ -121,13 +109,13 @@ pub(crate) async fn insert_assignment(
     exec.execute(
         &sql,
         vec![
-            uuid(assignment.id.as_uuid()),
-            uuid(user.as_uuid()),
-            Bind::from(assignment.role.as_str()),
-            Bind::from(site_group),
-            Bind::Text(site),
-            Bind::Json(panels),
-            Bind::Time(Some(at)),
+            assignment.id.into(),
+            user.into(),
+            assignment.role.as_str().into(),
+            site_group.into(),
+            site.into(),
+            panels.into(),
+            at.into(),
         ],
     )
     .await
@@ -146,39 +134,35 @@ pub(crate) async fn update_user(
     expected_version: u64,
     versioned: Option<(&ActorRef, Timestamp)>,
 ) -> Result<bool, Error> {
-    let mut exec = tx.framework();
-    let b = exec.backend();
     let mut binds = vec![
-        uuid(user.id.as_uuid()),
-        Bind::from(user.name.as_str()),
-        Bind::from(user.admin_language.as_str()),
-        Bind::from(user.theme.as_str()),
-        Bind::from(user.status.as_str()),
-        Bind::from(i64::try_from(expected_version).unwrap_or(i64::MAX)),
+        user.id.into(),
+        user.name.as_str().into(),
+        user.admin_language.as_str().into(),
+        user.theme.as_str().into(),
+        user.status.as_str().into(),
+        i64::try_from(expected_version).unwrap_or(i64::MAX).into(),
     ];
     let sql = match versioned {
-        None => "UPDATE oxleaf_users SET name = $2, admin_language = $3, theme = $4, status = $5 \
+        None => {
+            "UPDATE oxleaf_users SET name = $2, admin_language = $3, theme = $4, status = $5 \
                  WHERE id = $1 AND version = $6"
-            .to_owned(),
+        }
         Some((by, at)) => {
             binds.extend([
-                Bind::Time(Some(at)),
-                Bind::from(by.kind.as_str()),
-                Bind::Uuid(by.user.map(|user| user.as_uuid())),
-                Bind::Uuid(by.token.map(|token| token.as_uuid())),
-                Bind::Text(by.name.clone()),
-                Bind::Text(by.token_name.clone()),
+                at.into(),
+                by.kind.as_str().into(),
+                by.user.into(),
+                by.token.into(),
+                by.name.as_deref().into(),
+                by.token_name.as_deref().into(),
             ]);
-            format!(
-                "UPDATE oxleaf_users SET name = $2, admin_language = $3, theme = $4, status = $5, \
-                 version = version + 1, updated_at = {}, updated_by_kind = $8, \
-                 updated_by_user_id = $9, updated_by_token_id = $10, updated_by_name = $11, \
-                 updated_by_token_name = $12 WHERE id = $1 AND version = $6",
-                b.time_param(7)
-            )
+            "UPDATE oxleaf_users SET name = $2, admin_language = $3, theme = $4, status = $5, \
+             version = version + 1, updated_at = $7, updated_by_kind = $8, \
+             updated_by_user_id = $9, updated_by_token_id = $10, updated_by_name = $11, \
+             updated_by_token_name = $12 WHERE id = $1 AND version = $6"
         }
     };
-    let changed = exec.execute(&sql, binds).await.map_err(database)?;
+    let changed = tx.framework().execute(sql, binds).await.map_err(database)?;
     Ok(changed == 1)
 }
 
@@ -187,7 +171,7 @@ pub(crate) async fn delete_assignment(tx: &mut Tx, id: AssignmentId) -> Result<(
     tx.framework()
         .execute(
             "DELETE FROM oxleaf_role_assignments WHERE id = $1",
-            vec![uuid(id.as_uuid())],
+            vec![id.into()],
         )
         .await
         .map_err(database)?;
@@ -198,60 +182,49 @@ pub(crate) async fn delete_assignment(tx: &mut Tx, id: AssignmentId) -> Result<(
 pub(crate) async fn email_key_taken(tx: &mut Tx, key: &str) -> Result<bool, Error> {
     let row = tx
         .framework()
-        .fetch_optional(
+        .fetch_optional::<UserId>(
             "SELECT id FROM oxleaf_users WHERE email_key = $1",
-            vec![Bind::from(key)],
+            vec![key.into()],
         )
         .await
         .map_err(database)?;
     Ok(row.is_some())
 }
 
-/// The columns of a [`UserRecord`], times as their fixed-width text.
-fn user_columns(b: Backend) -> String {
-    format!(
-        "id, name, email, email_key, password_hash, admin_language, theme, status, {}, version, {}, {}",
-        b.time_column("last_sign_in_at"),
-        b.time_column("created_at"),
-        b.time_column("updated_at"),
-    )
+/// The columns of a [`UserRecord`].
+const USER_COLUMNS: &str = "id, name, email, email_key, password_hash, admin_language, theme, \
+     status, last_sign_in_at, version, created_at, updated_at";
+
+/// A text column of `oxleaf_users` parsed as its value.
+fn parsed<T: std::str::FromStr>(row: &AnyRow, column: &str) -> laravel::Result<T> {
+    let value = row.try_get::<String>(column)?;
+    value.parse().map_err(|_| {
+        laravel::Error::msg(format!(
+            "oxleaf_users.{column} holds an unknown value {value:?}"
+        ))
+    })
 }
 
-fn user_record(row: &Row) -> Result<UserRecord, Error> {
-    let text = |column: &str| row.text(column).map_err(database);
-    let parse = |column: &str, value: String| {
-        Error::from(StorageError::Database {
-            message: format!("oxleaf_users.{column} holds an unknown value {value:?}"),
+/// A row of [`USER_COLUMNS`].
+impl FromRow for UserRecord {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        Ok(UserRecord {
+            id: row.try_get("id")?,
+            name: row.try_get("name")?,
+            email: row.try_get("email")?,
+            email_key: row.try_get("email_key")?,
+            password_hash: row
+                .try_get::<Option<String>>("password_hash")?
+                .map(PasswordHash::from),
+            admin_language: parsed(row, "admin_language")?,
+            theme: parsed(row, "theme")?,
+            status: parsed(row, "status")?,
+            last_sign_in_at: row.try_get("last_sign_in_at")?,
+            version: u64::try_from(row.try_get::<i64>("version")?).unwrap_or(0),
+            created_at: row.try_get("created_at")?,
+            updated_at: row.try_get("updated_at")?,
         })
-    };
-    let admin_language = text("admin_language")?;
-    let theme = text("theme")?;
-    let status = text("status")?;
-    Ok(UserRecord {
-        id: UserId::from_uuid(row.uuid("id").map_err(database)?).map_err(|_| {
-            Error::from(StorageError::Database {
-                message: "oxleaf_users.id holds the nil UUID".to_owned(),
-            })
-        })?,
-        name: text("name")?,
-        email: text("email")?,
-        email_key: text("email_key")?,
-        password_hash: row
-            .opt_text("password_hash")
-            .map_err(database)?
-            .map(PasswordHash::from),
-        admin_language: admin_language
-            .parse()
-            .map_err(|_| parse("admin_language", admin_language.clone()))?,
-        theme: theme.parse().map_err(|_| parse("theme", theme.clone()))?,
-        status: status
-            .parse()
-            .map_err(|_| parse("status", status.clone()))?,
-        last_sign_in_at: row.opt_time("last_sign_in_at").map_err(database)?,
-        version: u64::try_from(row.int("version").map_err(database)?).unwrap_or(0),
-        created_at: row.time("created_at").map_err(database)?,
-        updated_at: row.time("updated_at").map_err(database)?,
-    })
+    }
 }
 
 /// The user with this identifier, if any.
@@ -264,15 +237,10 @@ pub(crate) async fn find_user_in(
     exec: &mut Exec<'_>,
     id: UserId,
 ) -> Result<Option<UserRecord>, Error> {
-    let sql = format!(
-        "SELECT {} FROM oxleaf_users WHERE id = $1",
-        user_columns(exec.backend())
-    );
-    let row = exec
-        .fetch_optional(&sql, vec![uuid(id.as_uuid())])
+    let sql = format!("SELECT {USER_COLUMNS} FROM oxleaf_users WHERE id = $1");
+    exec.fetch_optional(&sql, vec![id.into()])
         .await
-        .map_err(database)?;
-    row.as_ref().map(user_record).transpose()
+        .map_err(database)
 }
 
 /// The user with this `email_key`, if any.
@@ -280,16 +248,11 @@ pub(crate) async fn find_user_by_email_key(
     tx: &mut Tx,
     key: &str,
 ) -> Result<Option<UserRecord>, Error> {
-    let sql = format!(
-        "SELECT {} FROM oxleaf_users WHERE email_key = $1",
-        user_columns(tx.framework().backend())
-    );
-    let row = tx
-        .framework()
-        .fetch_optional(&sql, vec![Bind::from(key)])
+    let sql = format!("SELECT {USER_COLUMNS} FROM oxleaf_users WHERE email_key = $1");
+    tx.framework()
+        .fetch_optional(&sql, vec![key.into()])
         .await
-        .map_err(database)?;
-    row.as_ref().map(user_record).transpose()
+        .map_err(database)
 }
 
 /// The role assignments of a user, ordered by role, site group and site handle (the stored rows
@@ -299,44 +262,40 @@ pub(crate) async fn assignments_in(
     exec: &mut Exec<'_>,
     user: UserId,
 ) -> Result<Vec<RoleAssignment>, Error> {
-    let sql = format!(
-        "SELECT id, role, site_group, site, {} FROM oxleaf_role_assignments WHERE user_id = $1 \
-         ORDER BY role, site_group, site",
-        exec.backend().json_column("panels"),
-    );
-    let rows = exec
-        .fetch_all(&sql, vec![uuid(user.as_uuid())])
+    let rows: Vec<AssignmentRow> = exec
+        .fetch_all(
+            "SELECT id, role, site_group, site, panels FROM oxleaf_role_assignments \
+             WHERE user_id = $1 ORDER BY role, site_group, site",
+            vec![user.into()],
+        )
         .await
         .map_err(database)?;
-    rows.iter().map(assignment_record).collect()
+    Ok(rows.into_iter().map(|row| row.0).collect())
 }
 
 /// A row of `oxleaf_role_assignments` with the columns `id`, `role`, `site_group`, `site` and
 /// `panels`.
-fn assignment_record(row: &Row) -> Result<RoleAssignment, Error> {
-    let id = AssignmentId::from_uuid(row.uuid("id").map_err(database)?).map_err(|_| {
-        Error::from(StorageError::Database {
-            message: "oxleaf_role_assignments.id holds the nil UUID".to_owned(),
-        })
-    })?;
-    let scope = match row.opt_text("site").map_err(database)? {
-        Some(site) => Scope::Site(site),
-        None => Scope::SiteGroup(row.text("site_group").map_err(database)?),
-    };
-    let panels = match row.opt_json("panels").map_err(database)? {
-        None => PanelLimit::All,
-        Some(value) => serde_json::from_value(value).map_err(|error| {
-            Error::from(StorageError::Database {
-                message: format!("oxleaf_role_assignments.panels: {error}"),
-            })
-        })?,
-    };
-    Ok(RoleAssignment {
-        id,
-        role: row.text("role").map_err(database)?,
-        scope,
-        panels,
-    })
+struct AssignmentRow(RoleAssignment);
+
+impl FromRow for AssignmentRow {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        let scope = match row.try_get::<Option<String>>("site")? {
+            Some(site) => Scope::Site(site),
+            None => Scope::SiteGroup(row.try_get("site_group")?),
+        };
+        let panels = match row.try_get::<Option<StoredJson>>("panels")? {
+            None => PanelLimit::All,
+            Some(StoredJson(value)) => serde_json::from_value(value).map_err(|error| {
+                laravel::Error::msg(format!("oxleaf_role_assignments.panels: {error}"))
+            })?,
+        };
+        Ok(AssignmentRow(RoleAssignment {
+            id: row.try_get::<AssignmentId>("id")?,
+            role: row.try_get("role")?,
+            scope,
+            panels,
+        }))
+    }
 }
 
 /// The status of a user, if the user exists, on any `Exec`: what the dispatcher checks before it
@@ -345,17 +304,16 @@ pub(crate) async fn user_status_in(
     exec: &mut Exec<'_>,
     id: UserId,
 ) -> Result<Option<UserStatus>, Error> {
-    let row = exec
-        .fetch_optional(
+    let status = exec
+        .fetch_optional::<String>(
             "SELECT status FROM oxleaf_users WHERE id = $1",
-            vec![uuid(id.as_uuid())],
+            vec![id.into()],
         )
         .await
         .map_err(database)?;
-    let Some(row) = row else {
+    let Some(status) = status else {
         return Ok(None);
     };
-    let status = row.text("status").map_err(database)?;
     status.parse().map(Some).map_err(|_| {
         Error::from(StorageError::Database {
             message: format!("oxleaf_users.status holds an unknown value {status:?}"),
@@ -365,16 +323,13 @@ pub(crate) async fn user_status_in(
 
 /// The name of a user, if the user exists: what a record written now stores beside its actor.
 pub(crate) async fn user_name(tx: &mut Tx, id: UserId) -> Result<Option<String>, Error> {
-    let row = tx
-        .framework()
+    tx.framework()
         .fetch_optional(
             "SELECT name FROM oxleaf_users WHERE id = $1",
-            vec![uuid(id.as_uuid())],
+            vec![id.into()],
         )
         .await
-        .map_err(database)?;
-    row.map(|row| row.text("name").map_err(database))
-        .transpose()
+        .map_err(database)
 }
 
 /// Stores the pending invitation of a user, replacing an earlier one (one per user, 11.1).
@@ -389,30 +344,24 @@ pub(crate) async fn replace_invitation(
     tx.framework()
         .execute(
             "DELETE FROM oxleaf_invitations WHERE user_id = $1",
-            vec![uuid(user.as_uuid())],
+            vec![user.into()],
         )
         .await
         .map_err(database)?;
-    let mut exec = tx.framework();
-    let b = exec.backend();
-    let sql = format!(
-        "INSERT INTO oxleaf_invitations (id, user_id, token_hash, created_at, expires_at) \
-         VALUES ($1, $2, $3, {}, {})",
-        b.time_param(4),
-        b.time_param(5),
-    );
-    exec.execute(
-        &sql,
-        vec![
-            uuid(id),
-            uuid(user.as_uuid()),
-            Bind::from(token_hash),
-            Bind::Time(Some(created_at)),
-            Bind::Time(Some(expires_at)),
-        ],
-    )
-    .await
-    .map_err(database)?;
+    tx.framework()
+        .execute(
+            "INSERT INTO oxleaf_invitations (id, user_id, token_hash, created_at, expires_at) \
+             VALUES ($1, $2, $3, $4, $5)",
+            vec![
+                id.into(),
+                user.into(),
+                token_hash.into(),
+                created_at.into(),
+                expires_at.into(),
+            ],
+        )
+        .await
+        .map_err(database)?;
     Ok(())
 }
 
@@ -421,24 +370,15 @@ pub(crate) async fn replace_invitation(
 #[cfg(feature = "testing")]
 pub(crate) async fn put_last_site(tx: &mut Tx, user: UserId, site: &str) -> Result<(), Error> {
     let mut exec = tx.framework();
-    let b = exec.backend();
     let sql = format!(
         "INSERT INTO oxleaf_ui_state (user_id, last_site, sidebar_collapsed, recent_leaves) \
-         VALUES ($1, $2, {}, {}) \
+         VALUES ($1, $2, FALSE, {}) \
          ON CONFLICT (user_id) DO UPDATE SET last_site = excluded.last_site",
-        b.bool_literal(false),
-        b.json_param(3),
+        exec.backend().json_param(3),
     );
-    exec.execute(
-        &sql,
-        vec![
-            uuid(user.as_uuid()),
-            Bind::from(site),
-            Bind::Json(Some("[]".to_owned())),
-        ],
-    )
-    .await
-    .map_err(database)?;
+    exec.execute(&sql, vec![user.into(), site.into(), "[]".into()])
+        .await
+        .map_err(database)?;
     Ok(())
 }
 
@@ -451,23 +391,32 @@ pub(crate) struct UiStateRecord {
     pub(crate) recent_leaves: Vec<RecentLeaf>,
 }
 
+/// A row with the columns `last_site`, `sidebar_collapsed` and `recent_leaves`.
+impl FromRow for UiStateRecord {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        let recent = row.try_get::<StoredJson>("recent_leaves")?.0;
+        Ok(UiStateRecord {
+            last_site: row.try_get("last_site")?,
+            sidebar_collapsed: row.try_get("sidebar_collapsed")?,
+            recent_leaves: serde_json::from_value(recent).map_err(|error| {
+                laravel::Error::msg(format!("oxleaf_ui_state.recent_leaves: {error}"))
+            })?,
+        })
+    }
+}
+
 /// Creates the UI state of a user with the defaults, when it has none: no last used site, the
 /// sidebar open, no recent leaf.
 pub(crate) async fn ensure_ui_state(tx: &mut Tx, user: UserId) -> Result<(), Error> {
     let mut exec = tx.framework();
-    let b = exec.backend();
     let sql = format!(
         "INSERT INTO oxleaf_ui_state (user_id, last_site, sidebar_collapsed, recent_leaves) \
-         VALUES ($1, NULL, {}, {}) ON CONFLICT (user_id) DO NOTHING",
-        b.bool_literal(false),
-        b.json_param(2),
+         VALUES ($1, NULL, FALSE, {}) ON CONFLICT (user_id) DO NOTHING",
+        exec.backend().json_param(2),
     );
-    exec.execute(
-        &sql,
-        vec![uuid(user.as_uuid()), Bind::Json(Some("[]".to_owned()))],
-    )
-    .await
-    .map_err(database)?;
+    exec.execute(&sql, vec![user.into(), "[]".into()])
+        .await
+        .map_err(database)?;
     Ok(())
 }
 
@@ -478,31 +427,14 @@ pub(crate) async fn ui_state_for_update(
     user: UserId,
 ) -> Result<Option<UiStateRecord>, Error> {
     let mut exec = tx.framework();
-    let b = exec.backend();
     let sql = format!(
-        "SELECT u.last_site, u.sidebar_collapsed, {} FROM oxleaf_ui_state u \
+        "SELECT u.last_site, u.sidebar_collapsed, u.recent_leaves FROM oxleaf_ui_state u \
          WHERE u.user_id = $1{}",
-        b.json_column("u.recent_leaves"),
-        b.for_update_of("u"),
+        exec.backend().for_update_of("u"),
     );
-    let Some(row) = exec
-        .fetch_optional(&sql, vec![uuid(user.as_uuid())])
+    exec.fetch_optional(&sql, vec![user.into()])
         .await
-        .map_err(database)?
-    else {
-        return Ok(None);
-    };
-    let recent = row.json("recent_leaves").map_err(database)?;
-    let recent_leaves = serde_json::from_value(recent).map_err(|error| {
-        Error::from(StorageError::Database {
-            message: format!("oxleaf_ui_state.recent_leaves: {error}"),
-        })
-    })?;
-    Ok(Some(UiStateRecord {
-        last_site: row.opt_text("last_site").map_err(database)?,
-        sidebar_collapsed: row.bool("sidebar_collapsed").map_err(database)?,
-        recent_leaves,
-    }))
+        .map_err(database)
 }
 
 /// Stores the UI state of a user whose row exists.
@@ -517,19 +449,18 @@ pub(crate) async fn put_ui_state(
         })
     })?;
     let mut exec = tx.framework();
-    let b = exec.backend();
     let sql = format!(
-        "UPDATE oxleaf_ui_state SET last_site = $2, sidebar_collapsed = {}, recent_leaves = {} \
+        "UPDATE oxleaf_ui_state SET last_site = $2, sidebar_collapsed = $4, recent_leaves = {} \
          WHERE user_id = $1",
-        b.bool_literal(state.sidebar_collapsed),
-        b.json_param(3),
+        exec.backend().json_param(3),
     );
     exec.execute(
         &sql,
         vec![
-            uuid(user.as_uuid()),
-            Bind::from(state.last_site.clone()),
-            Bind::Json(Some(recent)),
+            user.into(),
+            state.last_site.as_deref().into(),
+            recent.into(),
+            state.sidebar_collapsed.into(),
         ],
     )
     .await
@@ -544,12 +475,11 @@ pub(crate) async fn set_last_sign_in(
     user: UserId,
     at: Timestamp,
 ) -> Result<(), Error> {
-    let mut exec = tx.framework();
-    let sql = format!(
-        "UPDATE oxleaf_users SET last_sign_in_at = {} WHERE id = $1",
-        exec.backend().time_param(2)
-    );
-    exec.execute(&sql, vec![uuid(user.as_uuid()), Bind::Time(Some(at))])
+    tx.framework()
+        .execute(
+            "UPDATE oxleaf_users SET last_sign_in_at = $2 WHERE id = $1",
+            vec![user.into(), at.into()],
+        )
         .await
         .map_err(database)?;
     Ok(())
@@ -565,7 +495,7 @@ pub(crate) async fn set_password_hash(
     tx.framework()
         .execute(
             "UPDATE oxleaf_users SET password_hash = $2 WHERE id = $1",
-            vec![uuid(user.as_uuid()), Bind::from(password_hash.as_str())],
+            vec![user.into(), password_hash.as_str().into()],
         )
         .await
         .map_err(database)?;
@@ -582,22 +512,14 @@ pub(crate) async fn activate_invited_user(
     password_hash: &PasswordHash,
     at: Timestamp,
 ) -> Result<bool, Error> {
-    let mut exec = tx.framework();
-    let sql = format!(
-        "UPDATE oxleaf_users SET password_hash = $2, status = 'active', version = version + 1, \
-         updated_at = {}, updated_by_kind = 'user', updated_by_user_id = id, \
-         updated_by_token_id = NULL, updated_by_name = name, updated_by_token_name = NULL \
-         WHERE id = $1 AND status = 'invited'",
-        exec.backend().time_param(3)
-    );
-    let changed = exec
+    let changed = tx
+        .framework()
         .execute(
-            &sql,
-            vec![
-                uuid(user.as_uuid()),
-                Bind::from(password_hash.as_str()),
-                Bind::Time(Some(at)),
-            ],
+            "UPDATE oxleaf_users SET password_hash = $2, status = 'active', version = version + 1, \
+             updated_at = $3, updated_by_kind = 'user', updated_by_user_id = id, \
+             updated_by_token_id = NULL, updated_by_name = name, updated_by_token_name = NULL \
+             WHERE id = $1 AND status = 'invited'",
+            vec![user.into(), password_hash.as_str().into(), at.into()],
         )
         .await
         .map_err(database)?;
@@ -608,9 +530,12 @@ pub(crate) async fn activate_invited_user(
 
 /// Every user, in no particular order, on any `Exec`; the reads order them.
 pub(crate) async fn users_in(exec: &mut Exec<'_>) -> Result<Vec<UserRecord>, Error> {
-    let sql = format!("SELECT {} FROM oxleaf_users", user_columns(exec.backend()));
-    let rows = exec.fetch_all(&sql, Vec::new()).await.map_err(database)?;
-    rows.iter().map(user_record).collect()
+    exec.fetch_all(
+        &format!("SELECT {USER_COLUMNS} FROM oxleaf_users"),
+        Vec::new(),
+    )
+    .await
+    .map_err(database)
 }
 
 /// A stored role assignment with its user and the site group its scope lies in.
@@ -626,25 +551,23 @@ pub(crate) struct StoredAssignment {
 pub(crate) async fn all_assignments_in(
     exec: &mut Exec<'_>,
 ) -> Result<Vec<StoredAssignment>, Error> {
-    let sql = format!(
-        "SELECT id, user_id, role, site_group, site, {} FROM oxleaf_role_assignments",
-        exec.backend().json_column("panels"),
-    );
-    let rows = exec.fetch_all(&sql, Vec::new()).await.map_err(database)?;
-    rows.iter()
-        .map(|row| {
-            let user = UserId::from_uuid(row.uuid("user_id").map_err(database)?).map_err(|_| {
-                Error::from(StorageError::Database {
-                    message: "oxleaf_role_assignments.user_id holds the nil UUID".to_owned(),
-                })
-            })?;
-            Ok(StoredAssignment {
-                user,
-                site_group: row.text("site_group").map_err(database)?,
-                assignment: assignment_record(row)?,
-            })
+    exec.fetch_all(
+        "SELECT id, user_id, role, site_group, site, panels FROM oxleaf_role_assignments",
+        Vec::new(),
+    )
+    .await
+    .map_err(database)
+}
+
+/// A row of `oxleaf_role_assignments` with the columns of [`AssignmentRow`] and `user_id`.
+impl FromRow for StoredAssignment {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        Ok(StoredAssignment {
+            user: row.try_get("user_id")?,
+            site_group: row.try_get("site_group")?,
+            assignment: AssignmentRow::from_row(row)?.0,
         })
-        .collect()
+    }
 }
 
 /// The actor of the last versioned change of a user (`updated_by_*`, 11.1), with the names it had
@@ -654,41 +577,32 @@ pub(crate) async fn updated_by_in(
     user: UserId,
 ) -> Result<Option<ActorRef>, Error> {
     let row = exec
-        .fetch_optional(
+        .fetch_optional::<(
+            String,
+            Option<UserId>,
+            Option<TokenId>,
+            Option<String>,
+            Option<String>,
+        )>(
             "SELECT updated_by_kind, updated_by_user_id, updated_by_token_id, updated_by_name, \
              updated_by_token_name FROM oxleaf_users WHERE id = $1",
-            vec![uuid(user.as_uuid())],
+            vec![user.into()],
         )
         .await
         .map_err(database)?;
-    let Some(row) = row else {
+    let Some((kind, user, token, name, token_name)) = row else {
         return Ok(None);
     };
-    let corrupt = |message: String| Error::from(StorageError::Database { message });
-    let kind = row.text("updated_by_kind").map_err(database)?;
-    let id = |column: &str| row.opt_uuid(column).map_err(database);
     Ok(Some(ActorRef {
         kind: ActorKind::from_wire(&kind).ok_or_else(|| {
-            corrupt(format!(
-                "oxleaf_users.updated_by_kind holds an unknown value {kind:?}"
-            ))
+            Error::from(StorageError::Database {
+                message: format!("oxleaf_users.updated_by_kind holds an unknown value {kind:?}"),
+            })
         })?,
-        user: id("updated_by_user_id")?
-            .map(|id| {
-                UserId::from_uuid(id).map_err(|_| {
-                    corrupt("oxleaf_users.updated_by_user_id holds the nil UUID".to_owned())
-                })
-            })
-            .transpose()?,
-        name: row.opt_text("updated_by_name").map_err(database)?,
-        token: id("updated_by_token_id")?
-            .map(|id| {
-                TokenId::from_uuid(id).map_err(|_| {
-                    corrupt("oxleaf_users.updated_by_token_id holds the nil UUID".to_owned())
-                })
-            })
-            .transpose()?,
-        token_name: row.opt_text("updated_by_token_name").map_err(database)?,
+        user,
+        name,
+        token,
+        token_name,
     }))
 }
 
@@ -697,23 +611,12 @@ pub(crate) async fn invitation_in(
     exec: &mut Exec<'_>,
     user: UserId,
 ) -> Result<Option<(Timestamp, Timestamp)>, Error> {
-    let b = exec.backend();
-    let sql = format!(
-        "SELECT {}, {} FROM oxleaf_invitations WHERE user_id = $1",
-        b.time_column("created_at"),
-        b.time_column("expires_at"),
-    );
-    let row = exec
-        .fetch_optional(&sql, vec![uuid(user.as_uuid())])
-        .await
-        .map_err(database)?;
-    row.map(|row| {
-        Ok((
-            row.time("created_at").map_err(database)?,
-            row.time("expires_at").map_err(database)?,
-        ))
-    })
-    .transpose()
+    exec.fetch_optional(
+        "SELECT created_at, expires_at FROM oxleaf_invitations WHERE user_id = $1",
+        vec![user.into()],
+    )
+    .await
+    .map_err(database)
 }
 
 /// The stored UI state of a user, if any, on any `Exec`, without a lock.
@@ -721,28 +624,13 @@ pub(crate) async fn ui_state_in(
     exec: &mut Exec<'_>,
     user: UserId,
 ) -> Result<Option<UiStateRecord>, Error> {
-    let sql = format!(
-        "SELECT last_site, sidebar_collapsed, {} FROM oxleaf_ui_state WHERE user_id = $1",
-        exec.backend().json_column("recent_leaves"),
-    );
-    let Some(row) = exec
-        .fetch_optional(&sql, vec![uuid(user.as_uuid())])
-        .await
-        .map_err(database)?
-    else {
-        return Ok(None);
-    };
-    let recent = row.json("recent_leaves").map_err(database)?;
-    let recent_leaves = serde_json::from_value(recent).map_err(|error| {
-        Error::from(StorageError::Database {
-            message: format!("oxleaf_ui_state.recent_leaves: {error}"),
-        })
-    })?;
-    Ok(Some(UiStateRecord {
-        last_site: row.opt_text("last_site").map_err(database)?,
-        sidebar_collapsed: row.bool("sidebar_collapsed").map_err(database)?,
-        recent_leaves,
-    }))
+    exec.fetch_optional(
+        "SELECT last_site, sidebar_collapsed, recent_leaves FROM oxleaf_ui_state \
+         WHERE user_id = $1",
+        vec![user.into()],
+    )
+    .await
+    .map_err(database)
 }
 
 // --- Invitations and password resets (11.5, 11.6) -------------------------------------------------
@@ -766,6 +654,20 @@ impl std::fmt::Debug for TokenRecord {
             .field("expires_at", &self.expires_at)
             .field("status", &self.status)
             .finish_non_exhaustive()
+    }
+}
+
+/// A row with the columns `user_id`, `expires_at`, `status`, `name`, `email` and `email_key`.
+impl FromRow for TokenRecord {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        Ok(TokenRecord {
+            user: row.try_get("user_id")?,
+            expires_at: row.try_get("expires_at")?,
+            status: parsed(row, "status")?,
+            name: row.try_get("name")?,
+            email: row.try_get("email")?,
+            email_key: row.try_get("email_key")?,
+        })
     }
 }
 
@@ -795,41 +697,20 @@ pub(crate) async fn find_token(
     token_hash: &str,
     lock: bool,
 ) -> Result<Option<TokenRecord>, Error> {
-    let b = tx.framework().backend();
+    let mut exec = tx.framework();
     let sql = format!(
-        "SELECT t.user_id, {}, u.status, u.name, u.email, u.email_key FROM {} t \
+        "SELECT t.user_id, t.expires_at, u.status, u.name, u.email, u.email_key FROM {} t \
          JOIN oxleaf_users u ON u.id = t.user_id WHERE t.token_hash = $1{}",
-        b.time_column("t.expires_at"),
         table.name(),
         if lock {
-            b.for_update_of("t")
+            exec.backend().for_update_of("t")
         } else {
             String::new()
         },
     );
-    let row = tx
-        .framework()
-        .fetch_optional(&sql, vec![Bind::from(token_hash)])
+    exec.fetch_optional(&sql, vec![token_hash.into()])
         .await
-        .map_err(database)?;
-    let Some(row) = row else {
-        return Ok(None);
-    };
-    let corrupt = |message: String| Error::from(StorageError::Database { message });
-    let status = row.text("status").map_err(database)?;
-    Ok(Some(TokenRecord {
-        user: UserId::from_uuid(row.uuid("user_id").map_err(database)?)
-            .map_err(|_| corrupt(format!("{}.user_id holds the nil UUID", table.name())))?,
-        expires_at: row.time("expires_at").map_err(database)?,
-        status: status.parse().map_err(|_| {
-            corrupt(format!(
-                "oxleaf_users.status holds an unknown value {status:?}"
-            ))
-        })?,
-        name: row.text("name").map_err(database)?,
-        email: row.text("email").map_err(database)?,
-        email_key: row.text("email_key").map_err(database)?,
-    }))
+        .map_err(database)
 }
 
 /// Stores a password reset token of a user, by its hash.
@@ -841,26 +722,20 @@ pub(crate) async fn insert_password_reset(
     created_at: Timestamp,
     expires_at: Timestamp,
 ) -> Result<(), Error> {
-    let mut exec = tx.framework();
-    let b = exec.backend();
-    let sql = format!(
-        "INSERT INTO oxleaf_password_resets (id, user_id, token_hash, created_at, expires_at) \
-         VALUES ($1, $2, $3, {}, {})",
-        b.time_param(4),
-        b.time_param(5),
-    );
-    exec.execute(
-        &sql,
-        vec![
-            uuid(id),
-            uuid(user.as_uuid()),
-            Bind::from(token_hash),
-            Bind::Time(Some(created_at)),
-            Bind::Time(Some(expires_at)),
-        ],
-    )
-    .await
-    .map_err(database)?;
+    tx.framework()
+        .execute(
+            "INSERT INTO oxleaf_password_resets (id, user_id, token_hash, created_at, expires_at) \
+             VALUES ($1, $2, $3, $4, $5)",
+            vec![
+                id.into(),
+                user.into(),
+                token_hash.into(),
+                created_at.into(),
+                expires_at.into(),
+            ],
+        )
+        .await
+        .map_err(database)?;
     Ok(())
 }
 
@@ -873,7 +748,7 @@ pub(crate) async fn delete_tokens_of(
     tx.framework()
         .execute(
             &format!("DELETE FROM {} WHERE user_id = $1", table.name()),
-            vec![uuid(user.as_uuid())],
+            vec![user.into()],
         )
         .await
         .map_err(database)
@@ -891,6 +766,19 @@ pub(crate) struct SessionRecord {
     pub(crate) status: UserStatus,
 }
 
+/// A row with the columns `id`, `user_id`, `created_at`, `last_active_at` and `status`.
+impl FromRow for SessionRecord {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        Ok(SessionRecord {
+            id: row.try_get("id")?,
+            user: row.try_get("user_id")?,
+            created_at: row.try_get("created_at")?,
+            last_active_at: row.try_get("last_active_at")?,
+            status: parsed(row, "status")?,
+        })
+    }
+}
+
 /// Stores a new session, started and last active at `at`. The secret is stored only as its hash.
 pub(crate) async fn insert_session(
     tx: &mut Tx,
@@ -899,26 +787,20 @@ pub(crate) async fn insert_session(
     secret_hash: &str,
     at: Timestamp,
 ) -> Result<(), Error> {
-    let mut exec = tx.framework();
-    let b = exec.backend();
-    let sql = format!(
-        "INSERT INTO oxleaf_sessions (id, user_id, secret_hash, created_at, last_active_at) \
-         VALUES ($1, $2, $3, {}, {})",
-        b.time_param(4),
-        b.time_param(5),
-    );
-    exec.execute(
-        &sql,
-        vec![
-            uuid(id.as_uuid()),
-            uuid(user.as_uuid()),
-            Bind::from(secret_hash),
-            Bind::Time(Some(at)),
-            Bind::Time(Some(at)),
-        ],
-    )
-    .await
-    .map_err(database)?;
+    tx.framework()
+        .execute(
+            "INSERT INTO oxleaf_sessions (id, user_id, secret_hash, created_at, last_active_at) \
+             VALUES ($1, $2, $3, $4, $5)",
+            vec![
+                id.into(),
+                user.into(),
+                secret_hash.into(),
+                at.into(),
+                at.into(),
+            ],
+        )
+        .await
+        .map_err(database)?;
     Ok(())
 }
 
@@ -927,50 +809,23 @@ pub(crate) async fn find_session(
     tx: &mut Tx,
     secret_hash: &str,
 ) -> Result<Option<SessionRecord>, Error> {
-    let b = tx.framework().backend();
-    let sql = format!(
-        "SELECT s.id, s.user_id, {}, {}, u.status FROM oxleaf_sessions s \
-         JOIN oxleaf_users u ON u.id = s.user_id WHERE s.secret_hash = $1",
-        b.time_column("s.created_at"),
-        b.time_column("s.last_active_at"),
-    );
-    let row = tx
-        .framework()
-        .fetch_optional(&sql, vec![Bind::from(secret_hash)])
+    tx.framework()
+        .fetch_optional(
+            "SELECT s.id, s.user_id, s.created_at, s.last_active_at, u.status FROM oxleaf_sessions s \
+             JOIN oxleaf_users u ON u.id = s.user_id WHERE s.secret_hash = $1",
+            vec![secret_hash.into()],
+        )
         .await
-        .map_err(database)?;
-    let Some(row) = row else {
-        return Ok(None);
-    };
-    let corrupt = |message: &str| {
-        Error::from(StorageError::Database {
-            message: message.to_owned(),
-        })
-    };
-    let status = row.text("status").map_err(database)?;
-    Ok(Some(SessionRecord {
-        id: SessionId::from_uuid(row.uuid("id").map_err(database)?)
-            .map_err(|_| corrupt("oxleaf_sessions.id holds the nil UUID"))?,
-        user: UserId::from_uuid(row.uuid("user_id").map_err(database)?)
-            .map_err(|_| corrupt("oxleaf_sessions.user_id holds the nil UUID"))?,
-        created_at: row.time("created_at").map_err(database)?,
-        last_active_at: row.time("last_active_at").map_err(database)?,
-        status: status.parse().map_err(|_| {
-            corrupt(&format!(
-                "oxleaf_users.status holds an unknown value {status:?}"
-            ))
-        })?,
-    }))
+        .map_err(database)
 }
 
 /// Sets the time of a session's last request.
 pub(crate) async fn touch_session(tx: &mut Tx, id: SessionId, at: Timestamp) -> Result<(), Error> {
-    let mut exec = tx.framework();
-    let sql = format!(
-        "UPDATE oxleaf_sessions SET last_active_at = {} WHERE id = $1",
-        exec.backend().time_param(2)
-    );
-    exec.execute(&sql, vec![uuid(id.as_uuid()), Bind::Time(Some(at))])
+    tx.framework()
+        .execute(
+            "UPDATE oxleaf_sessions SET last_active_at = $2 WHERE id = $1",
+            vec![id.into(), at.into()],
+        )
         .await
         .map_err(database)?;
     Ok(())
@@ -979,10 +834,7 @@ pub(crate) async fn touch_session(tx: &mut Tx, id: SessionId, at: Timestamp) -> 
 /// Deletes one session; returns how many rows went (0 or 1).
 pub(crate) async fn delete_session(tx: &mut Tx, id: SessionId) -> Result<u64, Error> {
     tx.framework()
-        .execute(
-            "DELETE FROM oxleaf_sessions WHERE id = $1",
-            vec![uuid(id.as_uuid())],
-        )
+        .execute("DELETE FROM oxleaf_sessions WHERE id = $1", vec![id.into()])
         .await
         .map_err(database)
 }
@@ -998,14 +850,14 @@ pub(crate) async fn delete_sessions_of(
         None => exec
             .execute(
                 "DELETE FROM oxleaf_sessions WHERE user_id = $1",
-                vec![uuid(user.as_uuid())],
+                vec![user.into()],
             )
             .await
             .map_err(database),
         Some(keep) => exec
             .execute(
                 "DELETE FROM oxleaf_sessions WHERE user_id = $1 AND id <> $2",
-                vec![uuid(user.as_uuid()), uuid(keep.as_uuid())],
+                vec![user.into(), keep.into()],
             )
             .await
             .map_err(database),
@@ -1032,39 +884,28 @@ pub(crate) async fn count_attempt(
     now: Timestamp,
     ended_by: Timestamp,
 ) -> Result<ThrottleRecord, Error> {
-    let mut exec = tx.framework();
-    let b = exec.backend();
-    let sql = format!(
-        "INSERT INTO oxleaf_throttles (\"key\", window_started_at, \"count\") VALUES ($1, {now}, 1) \
-         ON CONFLICT (\"key\") DO UPDATE SET \
-         window_started_at = CASE WHEN oxleaf_throttles.window_started_at <= {ended_by} \
-         THEN excluded.window_started_at ELSE oxleaf_throttles.window_started_at END, \
-         \"count\" = CASE WHEN oxleaf_throttles.window_started_at <= {ended_by} \
-         THEN 1 ELSE oxleaf_throttles.\"count\" + 1 END \
-         RETURNING {started}, CAST(\"count\" AS BIGINT) AS hits",
-        now = b.time_param(2),
-        ended_by = b.time_param(3),
-        started = b.time_column("window_started_at"),
-    );
-    let row = exec
-        .fetch_optional(
-            &sql,
-            vec![
-                Bind::from(key),
-                Bind::Time(Some(now)),
-                Bind::Time(Some(ended_by)),
-            ],
+    let rows: Vec<(Timestamp, i64)> = tx
+        .framework()
+        .insert_returning(
+            "INSERT INTO oxleaf_throttles (\"key\", window_started_at, \"count\") VALUES ($1, $2, 1) \
+             ON CONFLICT (\"key\") DO UPDATE SET \
+             window_started_at = CASE WHEN oxleaf_throttles.window_started_at <= $3 \
+             THEN excluded.window_started_at ELSE oxleaf_throttles.window_started_at END, \
+             \"count\" = CASE WHEN oxleaf_throttles.window_started_at <= $3 \
+             THEN 1 ELSE oxleaf_throttles.\"count\" + 1 END \
+             RETURNING window_started_at, CAST(\"count\" AS BIGINT) AS hits",
+            vec![key.into(), now.into(), ended_by.into()],
         )
         .await
-        .map_err(database)?
-        .ok_or_else(|| {
-            Error::from(StorageError::Database {
-                message: "counting an attempt in oxleaf_throttles returned no row".to_owned(),
-            })
-        })?;
+        .map_err(database)?;
+    let (window_started_at, hits) = rows.into_iter().next().ok_or_else(|| {
+        Error::from(StorageError::Database {
+            message: "counting an attempt in oxleaf_throttles returned no row".to_owned(),
+        })
+    })?;
     Ok(ThrottleRecord {
-        window_started_at: row.time("window_started_at").map_err(database)?,
-        count: u32::try_from(row.int("hits").map_err(database)?).unwrap_or(u32::MAX),
+        window_started_at,
+        count: u32::try_from(hits).unwrap_or(u32::MAX),
     })
 }
 
@@ -1073,7 +914,7 @@ pub(crate) async fn delete_throttle(tx: &mut Tx, key: &str) -> Result<(), Error>
     tx.framework()
         .execute(
             "DELETE FROM oxleaf_throttles WHERE \"key\" = $1",
-            vec![Bind::from(key)],
+            vec![key.into()],
         )
         .await
         .map_err(database)?;

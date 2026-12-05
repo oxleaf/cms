@@ -21,6 +21,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 
+use laravel::db::{AnyRow, FromRow};
 use laravel::time::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
@@ -33,7 +34,7 @@ use crate::action::{
 use crate::id::{TokenId, UserId};
 use crate::schema::{FieldPath, Problem, Tier};
 use crate::site::SiteRegistry;
-use crate::storage::{Backend, Bind, Exec, Row, StorageError, Tx};
+use crate::storage::{Backend, Exec, StorageError, StoredJson, Tx};
 
 /// The text every secret starts with (13.1).
 pub const SECRET_PREFIX: &str = "oxl_";
@@ -334,31 +335,39 @@ fn corrupt(message: String) -> Error {
     Error::from(StorageError::Database { message })
 }
 
-/// The columns of a [`TokenRecord`] of the table aliased `t`, times and scopes as text.
-fn columns(b: Backend) -> String {
-    format!(
-        "t.id, t.user_id, t.name, {}, {}, {}, {}",
-        b.json_column("t.scopes"),
-        b.time_column("t.created_at"),
-        b.time_column("t.expires_at"),
-        b.time_column("t.last_used_at"),
-    )
+/// The columns of a [`TokenRecord`] of the table aliased `t`.
+const COLUMNS: &str = "t.id, t.user_id, t.name, t.scopes, t.created_at, t.expires_at, \
+     t.last_used_at";
+
+/// A row of [`COLUMNS`].
+impl FromRow for TokenRecord {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        let scopes = row.try_get::<StoredJson>("scopes")?.0;
+        Ok(TokenRecord {
+            id: row.try_get("id")?,
+            owner: row.try_get("user_id")?,
+            name: row.try_get("name")?,
+            scopes: serde_json::from_value(scopes)
+                .map_err(|error| laravel::Error::msg(format!("oxleaf_tokens.scopes: {error}")))?,
+            created_at: row.try_get("created_at")?,
+            expires_at: row.try_get("expires_at")?,
+            last_used_at: row.try_get("last_used_at")?,
+        })
+    }
 }
 
-fn record(row: &Row) -> Result<TokenRecord, Error> {
-    let scopes = row.json("scopes").map_err(database)?;
-    Ok(TokenRecord {
-        id: TokenId::from_uuid(row.uuid("id").map_err(database)?)
-            .map_err(|_| corrupt("oxleaf_tokens.id holds the nil UUID".to_owned()))?,
-        owner: UserId::from_uuid(row.uuid("user_id").map_err(database)?)
-            .map_err(|_| corrupt("oxleaf_tokens.user_id holds the nil UUID".to_owned()))?,
-        name: row.text("name").map_err(database)?,
-        scopes: serde_json::from_value(scopes)
-            .map_err(|error| corrupt(format!("oxleaf_tokens.scopes: {error}")))?,
-        created_at: row.time("created_at").map_err(database)?,
-        expires_at: row.time("expires_at").map_err(database)?,
-        last_used_at: row.opt_time("last_used_at").map_err(database)?,
-    })
+/// A row of [`COLUMNS`] with the owner's name and status.
+impl FromRow for FoundToken {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        let status = row.try_get::<String>("owner_status")?;
+        Ok(FoundToken {
+            record: TokenRecord::from_row(row)?,
+            owner_name: row.try_get("owner_name")?,
+            owner_status: status.parse().map_err(|_| {
+                laravel::Error::msg(format!("oxleaf_users.status holds {status:?}"))
+            })?,
+        })
+    }
 }
 
 /// Inserts a token with the hash of its secret. Its insertion order is the next one: assigned by
@@ -383,23 +392,20 @@ pub(crate) async fn insert(tx: &mut Tx, token: &TokenRecord, hash: &str) -> Resu
     };
     let sql = format!(
         "INSERT INTO oxleaf_tokens (id, user_id, name, secret_hash, scopes, created_at, \
-         expires_at, last_used_at{seq_column}) VALUES ($1, $2, $3, $4, {}, {}, {}, {}{seq_value})",
+         expires_at, last_used_at{seq_column}) VALUES ($1, $2, $3, $4, {}, $6, $7, $8{seq_value})",
         b.json_param(5),
-        b.time_param(6),
-        b.time_param(7),
-        b.time_param(8),
     );
     exec.execute(
         &sql,
         vec![
-            Bind::Uuid(Some(token.id.as_uuid())),
-            Bind::Uuid(Some(token.owner.as_uuid())),
-            Bind::from(token.name.as_str()),
-            Bind::from(hash),
-            Bind::Json(Some(scopes)),
-            Bind::Time(Some(token.created_at)),
-            Bind::Time(Some(token.expires_at)),
-            Bind::Time(token.last_used_at),
+            token.id.into(),
+            token.owner.into(),
+            token.name.as_str().into(),
+            hash.into(),
+            scopes.into(),
+            token.created_at.into(),
+            token.expires_at.into(),
+            token.last_used_at.into(),
         ],
     )
     .await
@@ -413,27 +419,14 @@ pub(crate) async fn insert(tx: &mut Tx, token: &TokenRecord, hash: &str) -> Resu
 ///
 /// The storage errors of the read.
 pub(crate) async fn find_by_hash(tx: &mut Tx, hash: &str) -> Result<Option<FoundToken>, Error> {
-    let mut exec = tx.framework();
     let sql = format!(
-        "SELECT {}, u.name AS owner_name, u.status AS owner_status FROM oxleaf_tokens t \
-         JOIN oxleaf_users u ON u.id = t.user_id WHERE t.secret_hash = $1",
-        columns(exec.backend()),
+        "SELECT {COLUMNS}, u.name AS owner_name, u.status AS owner_status FROM oxleaf_tokens t \
+         JOIN oxleaf_users u ON u.id = t.user_id WHERE t.secret_hash = $1"
     );
-    let Some(row) = exec
-        .fetch_optional(&sql, vec![Bind::from(hash)])
+    tx.framework()
+        .fetch_optional(&sql, vec![hash.into()])
         .await
-        .map_err(database)?
-    else {
-        return Ok(None);
-    };
-    let status = row.text("owner_status").map_err(database)?;
-    Ok(Some(FoundToken {
-        record: record(&row)?,
-        owner_name: row.text("owner_name").map_err(database)?,
-        owner_status: status
-            .parse()
-            .map_err(|_| corrupt(format!("oxleaf_users.status holds {status:?}")))?,
-    }))
+        .map_err(database)
 }
 
 /// The token with this identifier, if any, on any `Exec`: inside a `Tx` (`tx.framework()`), or on
@@ -443,15 +436,10 @@ pub(crate) async fn find_by_hash(tx: &mut Tx, hash: &str) -> Result<Option<Found
 ///
 /// The storage errors of the read.
 pub(crate) async fn get_in(exec: &mut Exec<'_>, id: TokenId) -> Result<Option<TokenRecord>, Error> {
-    let sql = format!(
-        "SELECT {} FROM oxleaf_tokens t WHERE t.id = $1",
-        columns(exec.backend())
-    );
-    let row = exec
-        .fetch_optional(&sql, vec![Bind::Uuid(Some(id.as_uuid()))])
+    let sql = format!("SELECT {COLUMNS} FROM oxleaf_tokens t WHERE t.id = $1");
+    exec.fetch_optional(&sql, vec![id.into()])
         .await
-        .map_err(database)?;
-    row.as_ref().map(record).transpose()
+        .map_err(database)
 }
 
 /// The tokens of a user, newest first: by `created_at` descending, then by insertion order
@@ -465,15 +453,12 @@ pub(crate) async fn list_by_owner_in(
     owner: UserId,
 ) -> Result<Vec<TokenRecord>, Error> {
     let sql = format!(
-        "SELECT {} FROM oxleaf_tokens t WHERE t.user_id = $1 \
-         ORDER BY t.created_at DESC, t.seq DESC",
-        columns(exec.backend())
+        "SELECT {COLUMNS} FROM oxleaf_tokens t WHERE t.user_id = $1 \
+         ORDER BY t.created_at DESC, t.seq DESC"
     );
-    let rows = exec
-        .fetch_all(&sql, vec![Bind::Uuid(Some(owner.as_uuid()))])
+    exec.fetch_all(&sql, vec![owner.into()])
         .await
-        .map_err(database)?;
-    rows.iter().map(record).collect()
+        .map_err(database)
 }
 
 /// Deletes a token; returns whether it existed.
@@ -484,10 +469,7 @@ pub(crate) async fn list_by_owner_in(
 pub(crate) async fn delete(tx: &mut Tx, id: TokenId) -> Result<bool, Error> {
     let deleted = tx
         .framework()
-        .execute(
-            "DELETE FROM oxleaf_tokens WHERE id = $1",
-            vec![Bind::Uuid(Some(id.as_uuid()))],
-        )
+        .execute("DELETE FROM oxleaf_tokens WHERE id = $1", vec![id.into()])
         .await
         .map_err(database)?;
     Ok(deleted == 1)
@@ -501,9 +483,9 @@ pub(crate) async fn delete(tx: &mut Tx, id: TokenId) -> Result<bool, Error> {
 pub(crate) async fn name_taken(tx: &mut Tx, owner: UserId, name: &str) -> Result<bool, Error> {
     let row = tx
         .framework()
-        .fetch_optional(
+        .fetch_optional::<TokenId>(
             "SELECT id FROM oxleaf_tokens WHERE user_id = $1 AND name = $2",
-            vec![Bind::Uuid(Some(owner.as_uuid())), Bind::from(name)],
+            vec![owner.into(), name.into()],
         )
         .await
         .map_err(database)?;
@@ -512,17 +494,13 @@ pub(crate) async fn name_taken(tx: &mut Tx, owner: UserId, name: &str) -> Result
 
 /// Sets the time of a token's last use.
 async fn set_last_used(tx: &mut Tx, id: TokenId, at: Timestamp) -> Result<(), Error> {
-    let mut exec = tx.framework();
-    let sql = format!(
-        "UPDATE oxleaf_tokens SET last_used_at = {} WHERE id = $1",
-        exec.backend().time_param(2)
-    );
-    exec.execute(
-        &sql,
-        vec![Bind::Uuid(Some(id.as_uuid())), Bind::Time(Some(at))],
-    )
-    .await
-    .map_err(database)?;
+    tx.framework()
+        .execute(
+            "UPDATE oxleaf_tokens SET last_used_at = $2 WHERE id = $1",
+            vec![id.into(), at.into()],
+        )
+        .await
+        .map_err(database)?;
     Ok(())
 }
 
@@ -547,11 +525,9 @@ pub(crate) async fn existing_in(
         let _ = write!(placeholders, "${n}");
     }
     let sql = format!("SELECT id FROM oxleaf_tokens WHERE id IN ({placeholders})");
-    let binds = ids.iter().map(|id| Bind::Uuid(Some(*id))).collect();
-    let rows = exec.fetch_all(&sql, binds).await.map_err(database)?;
-    rows.iter()
-        .map(|row| row.uuid("id").map_err(database))
-        .collect()
+    let binds = ids.iter().map(Into::into).collect();
+    let rows: Vec<uuid::Uuid> = exec.fetch_all(&sql, binds).await.map_err(database)?;
+    Ok(rows.into_iter().collect())
 }
 
 // --- token_list (13.5) ---------------------------------------------------------------------------

@@ -4,20 +4,21 @@
 
 use std::collections::HashMap;
 
-use super::exec::{Bind, Exec, Row};
-use super::rows::{self, SUMMARY_FROM, summary, summary_columns};
+use laravel::db::{FromRow, Value};
+
+use super::exec::Exec;
+use super::rows::{SUMMARY_COLUMNS, SUMMARY_FROM, SummaryRow};
 use super::{LeafSummary, StorageError, TargetRow, Usage, UsageList, UsagePath, UsageQuery};
 use super::{UsageTarget, Variant};
 use crate::id::{AssetId, LeafId};
 use crate::schema::RefTarget;
 
-/// The target of a stored relation row.
-fn target(row: &Row) -> Result<RefTarget, StorageError> {
-    let id = row.uuid("target_id")?;
+/// The target of a stored relation row, from its `target_kind` and `target_id`.
+fn target(kind: &str, id: uuid::Uuid) -> Result<RefTarget, StorageError> {
     let corrupt = || StorageError::Database {
         message: "a relation row holds the nil UUID as its target".to_owned(),
     };
-    match row.text("target_kind")?.as_str() {
+    match kind {
         "leaf" => LeafId::from_uuid(id)
             .map(RefTarget::Leaf)
             .map_err(|_| corrupt()),
@@ -49,7 +50,7 @@ pub(crate) async fn targets(
     if sources.is_empty() {
         return Ok(Vec::new());
     }
-    let mut binds: Vec<Bind> = vec![site.into(), variant_name(variant).into()];
+    let mut binds: Vec<Value<'_>> = vec![site.into(), variant_name(variant).into()];
     let mut list = Vec::with_capacity(sources.len());
     for source in sources {
         binds.push((*source).into());
@@ -65,16 +66,15 @@ pub(crate) async fn targets(
         list.join(", ")
     );
     let mut found = exec
-        .fetch_all(&sql, binds)
+        .fetch_all::<(LeafId, String, uuid::Uuid, i64)>(&sql, binds)
         .await?
-        .iter()
-        .map(|row| {
-            let source = rows::leaf_id(row, "source_leaf_id")?;
+        .into_iter()
+        .map(|(source, kind, id, first_ord)| {
             let position = sources
                 .iter()
                 .position(|candidate| *candidate == source)
                 .unwrap_or(usize::MAX);
-            Ok((position, row.int("first_ord")?, source, target(row)?))
+            Ok((position, first_ord, source, target(&kind, id)?))
         })
         .collect::<Result<Vec<_>, StorageError>>()?;
     found.sort_by_key(|(position, ord, _, _)| (*position, *ord));
@@ -101,6 +101,22 @@ struct Pair {
     paths: Vec<(UsagePath, (i64, u8))>,
 }
 
+/// A relation row of [`usages`] with what the order needs of its source.
+#[derive(FromRow)]
+struct UsageRow {
+    source_leaf_id: LeafId,
+    site: String,
+    variant: String,
+    ord: i64,
+    field_path: String,
+    target_kind: String,
+    target_id: uuid::Uuid,
+    site_group: String,
+    area: String,
+    seq: i64,
+    first_title_key: Option<String>,
+}
+
 /// Where a target is used (9.3): the (source leaf, site) pairs whose working draft or live
 /// version refers to it, in the order of TC-STORAGE-11, without sources in the trash and, for a
 /// subtree, without sources inside it; `total` counts every pair whatever the limit. Two
@@ -113,7 +129,7 @@ pub(crate) async fn usages(
     let groups = shared.sites.groups();
 
     // The first site of each group, for the title key the order uses.
-    let mut binds: Vec<Bind> = Vec::new();
+    let mut binds: Vec<Value<'_>> = Vec::new();
     let mut first_site = String::from("CASE s.site_group");
     for group in groups {
         let Some(first) = group.sites().first() else {
@@ -156,20 +172,20 @@ pub(crate) async fn usages(
          LEFT JOIN oxleaf_localizations f ON f.leaf_id = r.source_leaf_id AND f.site = {first_site} \
          WHERE NOT c.trashed AND {condition}"
     );
-    let found = exec.fetch_all(&sql, binds).await?;
+    let found: Vec<UsageRow> = exec.fetch_all(&sql, binds).await?;
 
     let mut pairs: Vec<Pair> = Vec::new();
     let mut index: HashMap<(LeafId, String), usize> = HashMap::new();
-    for row in &found {
-        let source = rows::leaf_id(row, "source_leaf_id")?;
-        let site = row.text("site")?;
+    for row in found {
+        let source = row.source_leaf_id;
+        let site = row.site;
         let at = match index.get(&(source, site.clone())) {
             Some(at) => *at,
             None => {
-                let group_handle = row.text("site_group")?;
+                let group_handle = &row.site_group;
                 let group = groups
                     .iter()
-                    .position(|group| group.handle() == group_handle)
+                    .position(|group| group.handle() == group_handle.as_str())
                     .unwrap_or(usize::MAX);
                 let site_position = groups
                     .get(group)
@@ -184,9 +200,9 @@ pub(crate) async fn usages(
                     source,
                     site: site.clone(),
                     group,
-                    data: row.text("area")? == "data",
-                    title_key: row.opt_text("first_title_key")?,
-                    seq: row.int("seq")?,
+                    data: row.area == "data",
+                    title_key: row.first_title_key,
+                    seq: row.seq,
                     site_position,
                     paths: Vec::new(),
                 });
@@ -194,10 +210,10 @@ pub(crate) async fn usages(
                 pairs.len() - 1
             }
         };
-        let field_path = row.text("field_path")?;
-        let target = target(row)?;
-        let live = row.text("variant")? == "live";
-        let first = (row.int("ord")?, u8::from(live));
+        let field_path = row.field_path;
+        let target = target(&row.target_kind, row.target_id)?;
+        let live = row.variant == "live";
+        let first = (row.ord, u8::from(live));
         let paths = &mut pairs[at].paths;
         match paths
             .iter_mut()
@@ -244,7 +260,7 @@ pub(crate) async fn usages(
         });
     }
 
-    let mut binds: Vec<Bind> = Vec::with_capacity(pairs.len() * 2);
+    let mut binds: Vec<Value<'_>> = Vec::with_capacity(pairs.len() * 2);
     let mut keys = Vec::with_capacity(pairs.len());
     for pair in &pairs {
         binds.push(pair.source.into());
@@ -256,19 +272,15 @@ pub(crate) async fn usages(
         ));
     }
     let sql = format!(
-        "SELECT {} {SUMMARY_FROM} WHERE {}",
-        summary_columns(exec.backend()),
+        "SELECT {SUMMARY_COLUMNS} {SUMMARY_FROM} WHERE {}",
         keys.join(" OR ")
     );
     let mut summaries: HashMap<(LeafId, String), LeafSummary> = exec
-        .fetch_all(&sql, binds)
+        .fetch_all::<SummaryRow>(&sql, binds)
         .await?
-        .iter()
-        .map(|row| {
-            let summary = summary(row)?;
-            Ok(((summary.id, summary.site.clone()), summary))
-        })
-        .collect::<Result<_, StorageError>>()?;
+        .into_iter()
+        .map(|SummaryRow(summary)| ((summary.id, summary.site.clone()), summary))
+        .collect();
 
     let mut items = Vec::with_capacity(pairs.len());
     for mut pair in pairs {

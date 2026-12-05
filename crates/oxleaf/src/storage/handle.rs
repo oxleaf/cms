@@ -75,15 +75,18 @@ impl Handle {
         })
     }
 
-    /// Refuses a Postgres older than 14 and a SQLite older than 3.35 or without FTS5.
+    /// Refuses a Postgres older than 14 and a SQLite older than 3.35 or without FTS5. The check
+    /// is storage's bookkeeping, not counted.
     async fn ready(&self) -> Result<(), StorageError> {
         self.supported
             .get_or_try_init(|| async {
+                let mut exec = self.exec();
+                let mut exec = exec.uncounted();
                 match &self.engine {
                     #[cfg(feature = "postgres")]
-                    Engine::Postgres => super::postgres::check_version(&self.connection).await,
+                    Engine::Postgres => super::postgres::check_version(&mut exec).await,
                     #[cfg(feature = "sqlite")]
-                    Engine::Sqlite(_) => super::sqlite::check_version(&self.connection).await,
+                    Engine::Sqlite(_) => super::sqlite::check_version(&mut exec).await,
                 }
             })
             .await?;

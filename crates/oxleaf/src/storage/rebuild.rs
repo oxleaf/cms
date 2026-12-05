@@ -22,7 +22,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use laravel::time::Timestamp;
 
 use super::derived::{self, Derived, LeafDoc};
-use super::exec::{Bind, Exec, Row, Shared};
+use laravel::db::{AnyRow, FromRow, Value};
+
+use super::exec::{Exec, Shared};
 use super::index_state::{self, LAYOUT_SCOPE};
 use super::plan::SearchColumns;
 use super::rows;
@@ -131,14 +133,10 @@ async fn mark_current(
     fingerprint: String,
 ) -> Result<(), StorageError> {
     let at = exec.shared().clock.now();
-    let backend = exec.backend();
     exec.execute(
-        &format!(
-            "INSERT INTO oxleaf_index_state (scope, fingerprint, rebuilt_at) VALUES ($1, $2, {}) \
-             ON CONFLICT (scope) DO UPDATE SET fingerprint = excluded.fingerprint, \
-             rebuilt_at = excluded.rebuilt_at",
-            backend.time_param(3)
-        ),
+        "INSERT INTO oxleaf_index_state (scope, fingerprint, rebuilt_at) VALUES ($1, $2, $3) \
+         ON CONFLICT (scope) DO UPDATE SET fingerprint = excluded.fingerprint, \
+         rebuilt_at = excluded.rebuilt_at",
         vec![scope.into(), fingerprint.into(), at.into()],
     )
     .await?;
@@ -159,13 +157,28 @@ struct LeafRec {
     created_at: Timestamp,
 }
 
+impl FromRow for LeafRec {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        Ok(LeafRec {
+            id: row.try_get("id")?,
+            seq: row.try_get("seq")?,
+            site_group: row.try_get("site_group")?,
+            content_type: row.try_get("content_type")?,
+            parent: row.try_get("parent_id")?,
+            depth: row.try_get("depth")?,
+            trashed: row.try_get::<Option<LeafId>>("trashed_in")?.is_some(),
+            created_at: row.try_get("created_at")?,
+        })
+    }
+}
+
 /// The next batch of leaves after `after` in `seq` order, of one content type or of all.
 async fn batch(
     exec: &mut Exec<'_>,
     content_type: Option<&str>,
     after: Option<i64>,
 ) -> Result<Vec<LeafRec>, StorageError> {
-    let mut binds: Vec<Bind> = Vec::new();
+    let mut binds: Vec<Value<'_>> = Vec::new();
     let mut conditions = Vec::new();
     if let Some(content_type) = content_type {
         binds.push(content_type.into());
@@ -181,31 +194,15 @@ async fn batch(
         format!(" WHERE {}", conditions.join(" AND "))
     };
     let sql = format!(
-        "SELECT id, seq, site_group, content_type, parent_id, depth, trashed_in, {} \
-         FROM oxleaf_leaves{condition} ORDER BY seq LIMIT {BATCH}",
-        exec.backend().time_column("created_at"),
+        "SELECT id, seq, site_group, content_type, parent_id, depth, trashed_in, created_at \
+         FROM oxleaf_leaves{condition} ORDER BY seq LIMIT {BATCH}"
     );
-    exec.fetch_all(&sql, binds)
-        .await?
-        .iter()
-        .map(|row| {
-            Ok(LeafRec {
-                id: rows::leaf_id(row, "id")?,
-                seq: row.int("seq")?,
-                site_group: row.text("site_group")?,
-                content_type: row.text("content_type")?,
-                parent: rows::opt_leaf_id(row, "parent_id")?,
-                depth: rows::number(row, "depth")?,
-                trashed: rows::opt_leaf_id(row, "trashed_in")?.is_some(),
-                created_at: row.time("created_at")?,
-            })
-        })
-        .collect()
+    exec.fetch_all(&sql, binds).await
 }
 
 /// `$1, …, $n` for `n` leaf ids, and their binds.
-fn id_list(ids: impl IntoIterator<Item = LeafId>) -> (String, Vec<Bind>) {
-    let binds: Vec<Bind> = ids.into_iter().map(Bind::from).collect();
+fn id_list(ids: impl IntoIterator<Item = LeafId>) -> (String, Vec<Value<'static>>) {
+    let binds: Vec<Value<'static>> = ids.into_iter().map(Into::into).collect();
     let list: Vec<String> = (1..=binds.len()).map(|n| format!("${n}")).collect();
     (list.join(", "), binds)
 }
@@ -299,34 +296,35 @@ struct LocRec {
 
 const LOC_COLUMNS: &str = "c.leaf_id, c.site, c.state, c.reachable, c.status, c.title, \
      c.title_key, c.title_site, c.live_title, c.live_title_key, c.draft_hash, c.live_hash, \
-     c.scheduled_hash, c.draft_derived, c.live_derived";
+     c.scheduled_hash, c.draft_derived, c.live_derived, c.draft_updated_at";
 
-fn loc_rec(row: &Row) -> Result<LocRec, StorageError> {
-    let corrupt = |what: &str| StorageError::Database {
-        message: format!("a stored localization holds {what}"),
-    };
-    Ok(LocRec {
-        leaf: rows::leaf_id(row, "leaf_id")?,
-        site: row.text("site")?,
-        state: LocalizationState::from_stored(&row.text("state")?)
-            .ok_or_else(|| corrupt("an unknown state"))?,
-        draft_updated_at: row.opt_time("draft_updated_at")?,
-        stored: Derivable {
-            reachable: row.bool("reachable")?,
-            status: Status::from_wire(&row.text("status")?)
-                .ok_or_else(|| corrupt("an unknown status"))?,
-            title: row.text("title")?,
-            title_key: row.text("title_key")?,
-            title_site: row.text("title_site")?,
-            live_title: row.opt_text("live_title")?,
-            live_title_key: row.opt_text("live_title_key")?,
-            draft_hash: row.opt_text("draft_hash")?,
-            live_hash: row.opt_text("live_hash")?,
-            scheduled_hash: row.opt_text("scheduled_hash")?,
-            draft_derived: row.opt_text("draft_derived")?,
-            live_derived: row.opt_text("live_derived")?,
-        },
-    })
+impl FromRow for LocRec {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        let corrupt =
+            |what: &str| laravel::Error::msg(format!("a stored localization holds {what}"));
+        Ok(LocRec {
+            leaf: row.try_get("leaf_id")?,
+            site: row.try_get("site")?,
+            state: LocalizationState::from_stored(&row.try_get::<String>("state")?)
+                .ok_or_else(|| corrupt("an unknown state"))?,
+            draft_updated_at: row.try_get("draft_updated_at")?,
+            stored: Derivable {
+                reachable: row.try_get("reachable")?,
+                status: Status::from_wire(&row.try_get::<String>("status")?)
+                    .ok_or_else(|| corrupt("an unknown status"))?,
+                title: row.try_get("title")?,
+                title_key: row.try_get("title_key")?,
+                title_site: row.try_get("title_site")?,
+                live_title: row.try_get("live_title")?,
+                live_title_key: row.try_get("live_title_key")?,
+                draft_hash: row.try_get("draft_hash")?,
+                live_hash: row.try_get("live_hash")?,
+                scheduled_hash: row.try_get("scheduled_hash")?,
+                draft_derived: row.try_get("draft_derived")?,
+                live_derived: row.try_get("live_derived")?,
+            },
+        })
+    }
 }
 
 /// Every localization row of the leaves (placeholders too); one statement.
@@ -336,15 +334,10 @@ async fn localization_rows(
 ) -> Result<Vec<LocRec>, StorageError> {
     let (list, binds) = id_list(leaves.iter().map(|leaf| leaf.id));
     let sql = format!(
-        "SELECT {LOC_COLUMNS}, {} FROM oxleaf_localizations c WHERE c.leaf_id IN ({list}) \
-         ORDER BY c.leaf_id, c.site",
-        exec.backend().time_column("c.draft_updated_at"),
+        "SELECT {LOC_COLUMNS} FROM oxleaf_localizations c WHERE c.leaf_id IN ({list}) \
+         ORDER BY c.leaf_id, c.site"
     );
-    exec.fetch_all(&sql, binds)
-        .await?
-        .iter()
-        .map(loc_rec)
-        .collect()
+    exec.fetch_all(&sql, binds).await
 }
 
 /// One stored copy in `oxleaf_documents`.
@@ -410,27 +403,23 @@ async fn recompute(exec: &mut Exec<'_>, mut leaves: Vec<LeafRec>) -> Result<u64,
         return Ok(0);
     }
     let shared = exec.shared();
-    let backend = exec.backend();
     let locs = localization_rows(exec, &leaves).await?;
 
     let (list, binds) = id_list(leaves.iter().map(|leaf| leaf.id));
     let sql = format!(
-        "SELECT d.leaf_id, d.site, d.variant, d.hash, d.bytes, {} FROM oxleaf_documents d \
-         WHERE d.leaf_id IN ({list})",
-        backend.json_column("d.body"),
+        "SELECT d.leaf_id, d.site, d.variant, d.hash, d.bytes, d.body FROM oxleaf_documents d \
+         WHERE d.leaf_id IN ({list})"
     );
     let mut docs: HashMap<(LeafId, String, String), DocRec> = HashMap::new();
-    for row in exec.fetch_all(&sql, binds).await? {
+    let rows: Vec<(LeafId, String, String, String, i64, serde_json::Value)> =
+        exec.fetch_all(&sql, binds).await?;
+    for (leaf, site, variant, hash, bytes, body) in rows {
         docs.insert(
-            (
-                rows::leaf_id(&row, "leaf_id")?,
-                row.text("site")?,
-                row.text("variant")?,
-            ),
+            (leaf, site, variant),
             DocRec {
-                document: Document::from_envelope(&row.text("body")?)?,
-                hash: row.text("hash")?,
-                bytes: row.int("bytes")?,
+                document: Document::from_value(body)?,
+                hash,
+                bytes,
             },
         );
     }
@@ -449,11 +438,9 @@ async fn recompute(exec: &mut Exec<'_>, mut leaves: Vec<LeafRec>) -> Result<u64,
         let sql = format!(
             "SELECT leaf_id, site, reachable FROM oxleaf_localizations WHERE leaf_id IN ({list})"
         );
-        for row in exec.fetch_all(&sql, binds).await? {
-            reachable.insert(
-                (rows::leaf_id(&row, "leaf_id")?, row.text("site")?),
-                row.bool("reachable")?,
-            );
+        let rows: Vec<(LeafId, String, bool)> = exec.fetch_all(&sql, binds).await?;
+        for (leaf, site, value) in rows {
+            reachable.insert((leaf, site), value);
         }
     }
 
@@ -647,7 +634,7 @@ async fn recompute(exec: &mut Exec<'_>, mut leaves: Vec<LeafRec>) -> Result<u64,
                 site.into(),
                 variant.into(),
                 hash.into(),
-                Bind::Int(Some(bytes)),
+                bytes.into(),
             ],
         )
         .await?;
@@ -762,14 +749,13 @@ async fn layout(exec: &mut Exec<'_>, leaves: Vec<LeafRec>) -> Result<u64, Storag
         }
     }
 
-    let falsy = exec.backend().bool_literal(false);
     for chunk in added.chunks(PLACEHOLDER_CHUNK) {
-        let mut binds: Vec<Bind> = Vec::with_capacity(chunk.len() * 8);
+        let mut binds: Vec<Value<'_>> = Vec::with_capacity(chunk.len() * 8);
         let mut tuples = Vec::with_capacity(chunk.len());
         for row in chunk {
             let n = binds.len();
             tuples.push(format!(
-                "(${}, ${}, ${}, ${}, 'absent', {falsy}, ${}, 'disabled', 0, ${}, ${}, ${}, 0)",
+                "(${}, ${}, ${}, ${}, 'absent', FALSE, ${}, 'disabled', 0, ${}, ${}, ${}, 0)",
                 n + 1,
                 n + 2,
                 n + 3,

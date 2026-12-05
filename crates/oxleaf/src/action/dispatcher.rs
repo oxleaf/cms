@@ -41,7 +41,6 @@ impl std::fmt::Debug for Dispatcher {
 
 /// The app's dispatcher over its action registry and runtime (3.3), with the emitter of its
 /// events and its write log.
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
 #[laravel::container::singleton]
 async fn dispatcher(
     registry: Arc<ActionRegistry>,

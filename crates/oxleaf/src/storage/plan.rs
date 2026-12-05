@@ -371,7 +371,7 @@ impl Extracted {
         let datetime: Vec<Value> = self
             .datetime
             .iter()
-            .map(|row| json!([row.field, row.ord, super::time::to_text(row.value)]))
+            .map(|row| json!([row.field, row.ord, digest_time(row.value)]))
             .collect();
         let boolean: Vec<Value> = self
             .boolean
@@ -403,6 +403,11 @@ impl Extracted {
             .as_bytes(),
         )
     }
+}
+
+/// A time in the digest of the derived rows: `2026-12-01T12:00:00.123Z`, whole milliseconds.
+fn digest_time(at: Timestamp) -> String {
+    format!("{:.3}", super::time::truncate(at))
 }
 
 /// The stored kind (`leaf` or `asset`) and identifier of a reference's target.

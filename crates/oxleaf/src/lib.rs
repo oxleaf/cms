@@ -26,6 +26,11 @@
 // too, where `oxleaf::Seo` is declared with them (docs/spec/harness.md 16 #8).
 extern crate self as oxleaf;
 
+// Storage runs on the framework's `laravel::db`, which exists only with a database feature
+// (docs/spec/architecture.md 1.3, D-FIT-05).
+#[cfg(not(any(feature = "postgres", feature = "sqlite")))]
+compile_error!("oxleaf needs the feature postgres or sqlite");
+
 pub mod action;
 pub mod audit;
 pub mod auth;

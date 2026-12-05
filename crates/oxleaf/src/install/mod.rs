@@ -308,31 +308,28 @@ impl ServiceProvider for OxleafServiceProvider {
         let observers = Vec::new();
         app.instance_as::<crate::action::Emitter>(Arc::new(crate::action::Emitter::new(observers)));
 
-        #[cfg(any(feature = "postgres", feature = "sqlite"))]
-        {
-            // The content tables (docs/spec/storage.md 3.10): `migrate` runs them with the app's
-            // own migrations, in file name order.
-            app.migrations().add(migrations());
+        // The content tables (docs/spec/storage.md 3.10): `migrate` runs them with the app's
+        // own migrations, in file name order.
+        app.migrations().add(migrations());
 
-            // Exactly one `Arc<dyn Storage>` (docs/spec/storage.md 5.1, FA-8), built on first
-            // resolution from the default connection over the instances above. `boot` builds it,
-            // so handlers, commands and jobs get the finished instance; without a valid
-            // description, valid sites or valid roles the boot stops first (checks 2 to 4).
-            app.singleton_as::<dyn crate::storage::Storage, _, _>(|container| async move {
-                open_storage(&container).await
-            });
+        // Exactly one `Arc<dyn Storage>` (docs/spec/storage.md 5.1, FA-8), built on first
+        // resolution from the default connection over the instances above. `boot` builds it,
+        // so handlers, commands and jobs get the finished instance; without a valid
+        // description, valid sites or valid roles the boot stops first (checks 2 to 4).
+        app.singleton_as::<dyn crate::storage::Storage, _, _>(|container| async move {
+            open_storage(&container).await
+        });
 
-            schedule_jobs(app);
+        schedule_jobs(app);
 
-            // The route `/mcp` and the command `oxleaf:mcp` (docs/spec/actions.md 12), only with
-            // the cargo feature `mcp` (rule 3) and registries that built.
-            #[cfg(feature = "mcp")]
-            if actions.is_ok() && reads.is_ok() {
-                let admin_origin = sites
-                    .as_ref()
-                    .map_or("", |registry| registry.admin_origin());
-                crate::mcp::register(app, admin_origin);
-            }
+        // The route `/mcp` and the command `oxleaf:mcp` (docs/spec/actions.md 12), only with
+        // the cargo feature `mcp` (rule 3) and registries that built.
+        #[cfg(feature = "mcp")]
+        if actions.is_ok() && reads.is_ok() {
+            let admin_origin = sites
+                .as_ref()
+                .map_or("", |registry| registry.admin_origin());
+            crate::mcp::register(app, admin_origin);
         }
 
         // Test mode's registrations, through its one entry point (docs/spec/harness.md 5.1
@@ -401,26 +398,24 @@ impl ServiceProvider for OxleafServiceProvider {
         }
 
         // Check 6: the storage opens on the default connection: any driver other than Postgres
-        // and SQLite stops the boot with `UnsupportedDatabase` (docs/spec/storage.md 5.1). No
+        // and SQLite, and a `time_precision` below 3, stops the boot with `UnsupportedDatabase`
+        // (docs/spec/storage.md 5.1, 2.2 rule 2). No
         // connection is opened here (the database's version is checked on first use), so
         // `migrate` can run before the database exists. An app that defines no database
         // connection at all has no storage.
-        #[cfg(any(feature = "postgres", feature = "sqlite"))]
-        {
-            let manager = app.resolve::<laravel::db::DatabaseManager>().await?;
-            let name = manager.default_connection_name();
-            if manager.connection_names().contains(&name) {
-                app.resolve::<dyn crate::storage::Storage>().await?;
-                // Built now, so handlers and tests get the finished instances.
-                app.resolve::<crate::auth::Access>().await?;
-                app.resolve::<crate::audit::AuditLog>().await?;
-                app.resolve::<crate::action::Dispatcher>().await?;
-                app.resolve::<crate::action::ReadRegistry>().await?;
-                app.resolve::<crate::editorial::SchedulerRunner>().await?;
-                // The one streamable HTTP service of `/mcp`, built at boot.
-                #[cfg(feature = "mcp")]
-                app.resolve::<crate::mcp::McpHttp>().await?;
-            }
+        let manager = app.resolve::<laravel::db::DatabaseManager>().await?;
+        let name = manager.default_connection_name();
+        if manager.connection_names().contains(&name) {
+            app.resolve::<dyn crate::storage::Storage>().await?;
+            // Built now, so handlers and tests get the finished instances.
+            app.resolve::<crate::auth::Access>().await?;
+            app.resolve::<crate::audit::AuditLog>().await?;
+            app.resolve::<crate::action::Dispatcher>().await?;
+            app.resolve::<crate::action::ReadRegistry>().await?;
+            app.resolve::<crate::editorial::SchedulerRunner>().await?;
+            // The one streamable HTTP service of `/mcp`, built at boot.
+            #[cfg(feature = "mcp")]
+            app.resolve::<crate::mcp::McpHttp>().await?;
         }
 
         // Check 9: the `/mcp` rate limit counts in the default cache store, so with the limit on
@@ -489,7 +484,6 @@ fn add_default_asset_disk(config: &mut Config) {
 /// one runner when the instances share a cache store with locks (docs/spec/editorial-access.md
 /// 6.5, D-FIT-17). The framework runs due tasks concurrently, so a slow job does not delay
 /// another.
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
 fn schedule_jobs(app: &mut Registrar) {
     use laravel::container::Inject;
     use laravel::time::ToSpan as _;
@@ -514,13 +508,11 @@ fn schedule_jobs(app: &mut Registrar) {
 
 // The content tables of `database/migrations` (docs/spec/storage.md 3.10), embedded when the crate
 // compiles.
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
 laravel::db::migrations!(fn migrations = "database/migrations");
 
 /// Builds the app's storage from its default database connection and the instances of its
 /// container (docs/spec/storage.md 5.1). The transactions carry the roles for the auth module's
 /// writes.
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
 async fn open_storage(container: &Container) -> laravel::Result<Arc<dyn crate::storage::Storage>> {
     use crate::storage::StorageError;
 
@@ -553,7 +545,6 @@ async fn open_storage(container: &Container) -> laravel::Result<Arc<dyn crate::s
 /// A reader of committed state on the app's default connection, opened after its storage
 /// (docs/spec/storage.md 5): what permission evaluation, the audit log and the runtime of actions
 /// read with, outside any transaction.
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub(crate) async fn committed_reader(
     container: &Container,
 ) -> laravel::Result<crate::storage::Reader> {
@@ -570,7 +561,6 @@ pub(crate) async fn committed_reader(
 }
 
 /// The driver a database URL names: its scheme (`postgres`, `sqlite`, `mysql`, ...).
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
 fn driver_of(source: &laravel::config::database::Source) -> Option<String> {
     match source {
         laravel::config::database::Source::Url(url) => url
@@ -581,7 +571,6 @@ fn driver_of(source: &laravel::config::database::Source) -> Option<String> {
 }
 
 /// A storage error that stops the boot, with Oxleaf's prefix.
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
 fn storage_error(error: crate::storage::StorageError) -> laravel::Error {
     laravel::Error::msg(format!("oxleaf: {error}"))
 }
@@ -846,7 +835,6 @@ mod tests {
         assert!(error.contains("no role holds users.manage"), "{error}");
     }
 
-    #[cfg(any(feature = "postgres", feature = "sqlite"))]
     #[laravel::test]
     async fn a_database_other_than_postgres_and_sqlite_stops_the_boot() {
         let app = app(&[

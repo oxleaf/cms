@@ -33,15 +33,18 @@ impl TestDatabase {
     /// Placeholders are written `$1`, `$2`, … on both databases. A parameter is bound by its JSON
     /// type, following the column types of docs/spec/architecture.md 4.1: `null`, a boolean, a
     /// whole number (64 bits) or another number, a string as text, an array or object as JSON
-    /// (`jsonb` on Postgres, text on SQLite). On Postgres a string in the form of a UUID
-    /// (36 lower-case characters) is bound as `uuid`, and one in the form of a UTC time
-    /// (`2026-12-01T12:00:00.000Z`, with or without the fraction) as `timestamptz`; cast the
-    /// placeholder (`$1::text`) where a column holds such text as text.
+    /// (`jsonb` on Postgres, text on SQLite). A string in the form of a UTC time
+    /// (`2026-12-01T12:00:00.000Z`, with or without the fraction) is bound as a time: a
+    /// `timestamptz` on Postgres, and on SQLite the text of the framework's timestamp form that
+    /// storage writes (docs/spec/storage.md 2.2). On Postgres a string in the form of a UUID
+    /// (36 lower-case characters) is bound as `uuid`; cast the placeholder (`$1::text`) where a
+    /// column holds such text as text.
     ///
     /// Values come back as: `null`; a boolean (Postgres `boolean`, a SQLite column declared
     /// `BOOLEAN`); a number; a string for text, for a UUID, for a date and for a time (a
-    /// `timestamptz` in the fixed-width form `YYYY-MM-DDTHH:MM:SS.sssZ` that SQLite stores); the
-    /// JSON value of a `json` or `jsonb` column; lower-case hex for bytes.
+    /// `timestamptz`, and SQLite text in the framework's timestamp form, both in the fixed-width
+    /// form `YYYY-MM-DDTHH:MM:SS.sssZ`); the JSON value of a `json` or `jsonb` column; lower-case
+    /// hex for bytes.
     ///
     /// # Panics
     ///
@@ -102,7 +105,10 @@ impl TestDatabase {
                     (Some(whole), _) => query.bind(whole),
                     (None, value) => query.bind(value),
                 },
-                Value::String(text) => query.bind(text.clone()),
+                Value::String(text) => match utc_time(text) {
+                    Some(at) => query.bind(sqlite_time_text(at)),
+                    None => query.bind(text.clone()),
+                },
                 json @ (Value::Array(_) | Value::Object(_)) => query.bind(json.to_string()),
             };
         }
@@ -176,6 +182,50 @@ fn as_uuid(text: &str) -> Option<Uuid> {
     canonical.then(|| Uuid::parse_str(text).ok()).flatten()
 }
 
+/// A string in the form of a UTC time (see [`as_time`]), as a timestamp.
+pub(crate) fn utc_time(text: &str) -> Option<laravel::time::Timestamp> {
+    let at = as_time(text)?;
+    laravel::time::Timestamp::from_nanosecond(at.unix_timestamp_nanos()).ok()
+}
+
+/// A time as SQLite stores a bound `laravel::db::Value::Timestamp`: `YYYY-MM-DDTHH:MM:SS`, the
+/// fraction in 3, 6 or 9 digits when it is not zero, then `+00:00`
+/// (`laravel-rust-database-0.2.0/src/db/neutral/temporal.rs:184-226`).
+fn sqlite_time_text(at: laravel::time::Timestamp) -> String {
+    let civil = laravel::time::tz::Offset::UTC.to_datetime(at);
+    let nanos = civil.subsec_nanosecond();
+    let fraction = if nanos == 0 {
+        String::new()
+    } else if nanos % 1_000_000 == 0 {
+        format!(".{:03}", nanos / 1_000_000)
+    } else if nanos % 1_000 == 0 {
+        format!(".{:06}", nanos / 1_000)
+    } else {
+        format!(".{nanos:09}")
+    };
+    format!("{}{fraction}+00:00", civil.strftime("%Y-%m-%dT%H:%M:%S"))
+}
+
+/// SQLite text in the framework's timestamp form (see [`sqlite_time_text`]) in the fixed-width
+/// form `YYYY-MM-DDTHH:MM:SS.sssZ` that a Postgres `timestamptz` reads back as; other text as it
+/// is.
+fn sqlite_text(text: String) -> String {
+    let Some(clock) = text.strip_suffix("+00:00") else {
+        return text;
+    };
+    let (seconds, fraction) = match clock.split_once('.') {
+        Some((seconds, fraction)) => (seconds, Some(fraction)),
+        None => (clock, None),
+    };
+    let fraction_ok = fraction.is_none_or(|fraction| {
+        [3, 6, 9].contains(&fraction.len()) && fraction.bytes().all(|byte| byte.is_ascii_digit())
+    });
+    match (fraction_ok, utc_time(&format!("{clock}Z")), seconds.len()) {
+        (true, Some(at), 19) => format!("{:.3}", crate::clock::truncate_to_millis(at)),
+        _ => text,
+    }
+}
+
 /// A string in the form of a UTC time: `YYYY-MM-DDTHH:MM:SSZ`, optionally with a fraction of
 /// up to nine digits before the `Z`.
 fn as_time(text: &str) -> Option<OffsetDateTime> {
@@ -244,7 +294,7 @@ fn day_of_year(year: u32, month: u32, day: u32) -> Option<u16> {
     u16::try_from(lengths[..month].iter().sum::<u32>() + day).ok()
 }
 
-/// A time in the fixed-width form SQLite stores: `YYYY-MM-DDTHH:MM:SS.sssZ`.
+/// A time in the fixed-width form the kit reads times back in: `YYYY-MM-DDTHH:MM:SS.sssZ`.
 fn time_text(at: PrimitiveDateTime) -> String {
     format!(
         "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
@@ -287,7 +337,7 @@ fn sqlite_row(row: &SqliteRow) -> Result<Map<String, Value>, BoxDynError> {
                 "INTEGER" if boolean => Value::Bool(sqlite::<i64>(raw)? != 0),
                 "INTEGER" => Value::from(sqlite::<i64>(raw)?),
                 "REAL" => float(sqlite::<f64>(raw)?),
-                "TEXT" => Value::String(sqlite::<String>(raw)?),
+                "TEXT" => Value::String(sqlite_text(sqlite::<String>(raw)?)),
                 "BLOB" => Value::String(paths::hex(&sqlite::<Vec<u8>>(raw)?)),
                 other => return Err(unreadable(column.name(), other)),
             }
@@ -391,6 +441,40 @@ mod tests {
             "2026-12-01T12:00Z",
         ] {
             assert_eq!(time(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_time_reads_back_from_sqlite_in_the_fixed_width_form() {
+        let at = |text: &str| utc_time(text).expect("a time");
+        assert_eq!(
+            sqlite_time_text(at("2026-12-01T12:00:00.000Z")),
+            "2026-12-01T12:00:00+00:00"
+        );
+        assert_eq!(
+            sqlite_time_text(at("2026-12-01T12:00:01.5Z")),
+            "2026-12-01T12:00:01.500+00:00"
+        );
+        assert_eq!(
+            sqlite_time_text(at("2026-12-01T12:00:01.000250Z")),
+            "2026-12-01T12:00:01.000250+00:00"
+        );
+        for (stored, read) in [
+            ("2026-12-01T12:00:00+00:00", "2026-12-01T12:00:00.000Z"),
+            ("2026-12-01T12:00:01.500+00:00", "2026-12-01T12:00:01.500Z"),
+            (
+                "2026-12-01T12:00:00.000250+00:00",
+                "2026-12-01T12:00:00.000Z",
+            ),
+            ("2026-12-01T12:00:00.123Z", "2026-12-01T12:00:00.123Z"),
+            ("12:00+00:00", "12:00+00:00"),
+            (
+                "2026-12-01T12:00:00.12+00:00",
+                "2026-12-01T12:00:00.12+00:00",
+            ),
+            ("hello", "hello"),
+        ] {
+            assert_eq!(sqlite_text(stored.to_owned()), read, "{stored}");
         }
     }
 

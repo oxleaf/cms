@@ -113,7 +113,7 @@ impl fmt::Display for StorageError {
         match self {
             StorageError::UnsupportedDatabase { driver } => write!(
                 f,
-                "unsupported database {driver}: Oxleaf runs on Postgres 14 or newer and on SQLite 3.35 or newer with FTS5"
+                "unsupported database {driver}: Oxleaf runs on Postgres 14 or newer and on SQLite 3.35 or newer with FTS5, on a connection with a time_precision of 3 or more"
             ),
             StorageError::Stale { current, .. } => write!(
                 f,

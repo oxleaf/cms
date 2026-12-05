@@ -1,18 +1,20 @@
 //! The rows of the audit log (docs/spec/editorial-access.md 14.2): written inside the caller's
 //! `Tx` through the framework's transaction handle (`Tx::framework`), read on committed state
 //! through the [`Reader`](crate::storage::Reader), with the logical types of docs/spec/storage.md
-//! 2.2: times bound as their fixed-width text, JSON as text, every SQL form that differs per
-//! database from `Backend`.
+//! 2.2: typed binds and row decoding of the framework, JSON bound as text and cast to `jsonb` on
+//! Postgres (`Backend::json_param`).
 //!
 //! This is the only code that names the table besides its migration (AC-AUDLOG-17).
 
+use laravel::db::{self, FromRow};
+use laravel::time::Timestamp;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use super::{ActorKind, ActorRef, AuditCode, AuditList, AuditTargetDraft, NewAuditEntry};
 use crate::action::{Error, ErrorData, ErrorKind, Source};
 use crate::id::{TokenId, UserId};
-use crate::storage::{Backend, Bind, Exec, Row, Tx};
+use crate::storage::{Exec, StoredJson, Tx};
 
 /// An entry as it is stored: the target without its state.
 #[derive(Clone, Debug, PartialEq)]
@@ -29,63 +31,61 @@ pub(super) async fn insert(tx: &mut Tx, entry: &NewAuditEntry) -> Result<u64, Er
         ));
     }
     let mut exec = tx.framework();
-    let b = exec.backend();
     let sql = format!(
         "INSERT INTO oxleaf_audit_log (at, actor_kind, actor_user_id, actor_token_id, actor_name, \
          actor_token_name, source, code, action, target_kind, target_id, target_label, site, \
          site_group, details) \
-         VALUES ({}, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, {}) RETURNING id",
-        b.time_param(1),
-        b.json_param(15),
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, {}) RETURNING id",
+        exec.backend().json_param(15),
     );
     let target = entry.target.as_ref();
-    let rows = exec
-        .fetch_all(
+    let rows: Vec<i64> = exec
+        .insert_returning(
             &sql,
             vec![
-                Bind::Time(Some(entry.at)),
-                Bind::from(entry.actor.kind.as_str()),
-                Bind::Uuid(entry.actor.user.map(|user| user.as_uuid())),
-                Bind::Uuid(entry.actor.token.map(|token| token.as_uuid())),
-                Bind::from(entry.actor.name.clone()),
-                Bind::from(entry.actor.token_name.clone()),
-                Bind::from(entry.source.wire()),
-                Bind::from(entry.code.as_str()),
-                Bind::from(entry.action.as_str()),
-                Bind::Text(target.map(|target| target.kind.as_str().to_owned())),
-                Bind::Uuid(target.and_then(|target| target.id)),
-                Bind::Text(target.map(|target| target.label.clone())),
-                Bind::from(entry.site.clone()),
-                Bind::from(entry.site_group.clone()),
-                Bind::Json(Some(entry.details.to_string())),
+                entry.at.into(),
+                entry.actor.kind.as_str().into(),
+                entry.actor.user.into(),
+                entry.actor.token.into(),
+                entry.actor.name.as_deref().into(),
+                entry.actor.token_name.as_deref().into(),
+                entry.source.wire().into(),
+                entry.code.as_str().into(),
+                entry.action.as_str().into(),
+                target.map(|target| target.kind.as_str()).into(),
+                target.and_then(|target| target.id).into(),
+                target.map(|target| target.label.as_str()).into(),
+                entry.site.as_deref().into(),
+                entry.site_group.as_deref().into(),
+                entry.details.to_string().into(),
             ],
         )
         .await
         .map_err(Error::from)?;
-    let row = rows
+    let id = rows
         .first()
         .ok_or_else(|| internal("appending an audit entry returned no sequence number"))?;
-    seq(row)
+    seq(*id)
 }
 
 /// The `WHERE` clause of a filter with its parameters, numbered from `$1`, over the alias `a`.
 pub(super) struct Condition {
     sql: String,
-    binds: Vec<Bind>,
+    binds: Vec<db::Value<'static>>,
 }
 
 impl Condition {
     /// The condition of a filter whose values were checked (`AuditLog::list`).
-    pub(super) fn of(filter: &AuditList, b: Backend) -> Condition {
+    pub(super) fn of(filter: &AuditList) -> Condition {
         let mut parts: Vec<String> = Vec::new();
-        let mut binds: Vec<Bind> = Vec::new();
-        let next = |bind: Bind, binds: &mut Vec<Bind>| {
+        let mut binds: Vec<db::Value<'static>> = Vec::new();
+        let next = |bind: db::Value<'static>, binds: &mut Vec<db::Value<'static>>| {
             binds.push(bind);
             binds.len()
         };
         if let Some(actor) = filter.actor {
-            let user = next(Bind::Uuid(Some(actor)), &mut binds);
-            let token = next(Bind::Uuid(Some(actor)), &mut binds);
+            let user = next(actor.into(), &mut binds);
+            let token = next(actor.into(), &mut binds);
             parts.push(format!(
                 "((a.actor_kind = 'user' AND a.actor_user_id = ${user}) \
                  OR (a.actor_kind = 'token' AND a.actor_token_id = ${token}))"
@@ -96,28 +96,28 @@ impl Condition {
                 super::ActorType::Person => ActorKind::User,
                 super::ActorType::Agent => ActorKind::Token,
             };
-            let n = next(Bind::from(kind.as_str()), &mut binds);
+            let n = next(kind.as_str().into(), &mut binds);
             parts.push(format!("a.actor_kind = ${n}"));
         }
         if let Some(code) = filter.action {
-            let n = next(Bind::from(code.as_str()), &mut binds);
+            let n = next(code.as_str().into(), &mut binds);
             parts.push(format!("a.code = ${n}"));
         }
         if let Some(site) = &filter.site {
-            let n = next(Bind::from(site.as_str()), &mut binds);
+            let n = next(site.clone().into(), &mut binds);
             parts.push(format!("a.site = ${n}"));
         }
         if let Some(leaf) = filter.leaf {
-            let n = next(Bind::Uuid(Some(leaf.as_uuid())), &mut binds);
+            let n = next(leaf.into(), &mut binds);
             parts.push(format!("a.target_kind = 'leaf' AND a.target_id = ${n}"));
         }
         if let Some(from) = filter.from {
-            let n = next(Bind::Time(Some(from)), &mut binds);
-            parts.push(format!("a.at >= {}", b.time_param(n)));
+            let n = next(from.into(), &mut binds);
+            parts.push(format!("a.at >= ${n}"));
         }
         if let Some(to) = filter.to {
-            let n = next(Bind::Time(Some(to)), &mut binds);
-            parts.push(format!("a.at < {}", b.time_param(n)));
+            let n = next(to.into(), &mut binds);
+            parts.push(format!("a.at < ${n}"));
         }
         let sql = if parts.is_empty() {
             String::new()
@@ -134,12 +134,12 @@ pub(super) async fn count(exec: &mut Exec<'_>, condition: &Condition) -> Result<
         "SELECT COUNT(*) AS total FROM oxleaf_audit_log a{}",
         condition.sql
     );
-    let row = exec
-        .fetch_optional(&sql, condition.binds.clone())
+    let total = exec
+        .fetch_optional::<i64>(&sql, condition.binds.clone())
         .await
         .map_err(Error::from)?;
-    match row {
-        Some(row) => u64::try_from(row.int("total").map_err(Error::from)?)
+    match total {
+        Some(total) => u64::try_from(total)
             .map_err(|_| internal("the audit log counted a negative number of entries")),
         None => Ok(0),
     }
@@ -153,20 +153,18 @@ pub(super) async fn page(
     limit: u32,
     offset: u64,
 ) -> Result<Vec<StoredEntry>, Error> {
-    let b = exec.backend();
     let mut binds = condition.binds.clone();
-    binds.push(Bind::from(i64::from(limit)));
+    binds.push(i64::from(limit).into());
     let limit_param = binds.len();
-    binds.push(Bind::from(i64::try_from(offset).unwrap_or(i64::MAX)));
+    binds.push(i64::try_from(offset).unwrap_or(i64::MAX).into());
     let offset_param = binds.len();
     let sql = format!(
-        "SELECT {} FROM oxleaf_audit_log a{} ORDER BY a.at DESC, a.id DESC \
+        "SELECT {COLUMNS} FROM oxleaf_audit_log a{} ORDER BY a.at DESC, a.id DESC \
          LIMIT ${limit_param} OFFSET ${offset_param}",
-        columns(b),
         condition.sql,
     );
-    let rows = exec.fetch_all(&sql, binds).await.map_err(Error::from)?;
-    rows.iter().map(stored).collect()
+    let rows: Vec<EntryRow> = exec.fetch_all(&sql, binds).await.map_err(Error::from)?;
+    rows.into_iter().map(stored).collect()
 }
 
 /// The entry with the sequence number, if it exists.
@@ -174,85 +172,81 @@ pub(super) async fn by_seq(exec: &mut Exec<'_>, seq: u64) -> Result<Option<Store
     let Ok(id) = i64::try_from(seq) else {
         return Ok(None);
     };
-    let sql = format!(
-        "SELECT {} FROM oxleaf_audit_log a WHERE a.id = $1",
-        columns(exec.backend())
-    );
-    let row = exec
-        .fetch_optional(&sql, vec![Bind::from(id)])
+    let sql = format!("SELECT {COLUMNS} FROM oxleaf_audit_log a WHERE a.id = $1");
+    let row: Option<EntryRow> = exec
+        .fetch_optional(&sql, vec![id.into()])
         .await
         .map_err(Error::from)?;
-    row.as_ref().map(stored).transpose()
+    row.map(stored).transpose()
 }
 
-/// The columns of an entry, times and JSON read back as text.
-fn columns(b: Backend) -> String {
-    format!(
-        "a.id, {}, a.actor_kind, a.actor_user_id, a.actor_token_id, a.actor_name, \
-         a.actor_token_name, a.source, a.code, a.action, a.target_kind, a.target_id, \
-         a.target_label, a.site, a.site_group, {}",
-        b.time_column("a.at"),
-        b.json_column("a.details"),
-    )
+/// The columns of an entry.
+const COLUMNS: &str = "a.id, a.at, a.actor_kind, a.actor_user_id, a.actor_token_id, \
+     a.actor_name, a.actor_token_name, a.source, a.code, a.action, a.target_kind, a.target_id, \
+     a.target_label, a.site, a.site_group, a.details";
+
+/// A row of [`COLUMNS`] as stored.
+#[derive(FromRow)]
+struct EntryRow {
+    id: i64,
+    at: Timestamp,
+    actor_kind: String,
+    actor_user_id: Option<UserId>,
+    actor_token_id: Option<TokenId>,
+    actor_name: Option<String>,
+    actor_token_name: Option<String>,
+    source: String,
+    code: String,
+    action: String,
+    target_kind: Option<String>,
+    target_id: Option<Uuid>,
+    target_label: Option<String>,
+    site: Option<String>,
+    site_group: Option<String>,
+    details: StoredJson,
 }
 
-fn seq(row: &Row) -> Result<u64, Error> {
-    u64::try_from(row.int("id").map_err(Error::from)?)
-        .map_err(|_| internal("an audit entry has a negative sequence number"))
+fn seq(id: i64) -> Result<u64, Error> {
+    u64::try_from(id).map_err(|_| internal("an audit entry has a negative sequence number"))
 }
 
-fn stored(row: &Row) -> Result<StoredEntry, Error> {
+fn stored(row: EntryRow) -> Result<StoredEntry, Error> {
     let corrupt = |what: &str| internal(&format!("a stored audit entry holds {what}"));
-    let actor_kind = row.text("actor_kind").map_err(Error::from)?;
-    let kind = ActorKind::from_wire(&actor_kind)
-        .ok_or_else(|| corrupt(&format!("the actor kind {actor_kind:?}")))?;
-    let user = row
-        .opt_uuid("actor_user_id")
-        .map_err(Error::from)?
-        .map(|id| UserId::from_uuid(id).map_err(|_| corrupt("the nil UUID as a user")))
-        .transpose()?;
-    let token = row
-        .opt_uuid("actor_token_id")
-        .map_err(Error::from)?
-        .map(|id| TokenId::from_uuid(id).map_err(|_| corrupt("the nil UUID as a token")))
-        .transpose()?;
-    let source_text = row.text("source").map_err(Error::from)?;
-    let source = Source::from_wire(&source_text)
-        .ok_or_else(|| corrupt(&format!("the source {source_text:?}")))?;
-    let code_text = row.text("code").map_err(Error::from)?;
-    let code: AuditCode = code_text
+    let kind = ActorKind::from_wire(&row.actor_kind)
+        .ok_or_else(|| corrupt(&format!("the actor kind {:?}", row.actor_kind)))?;
+    let source = Source::from_wire(&row.source)
+        .ok_or_else(|| corrupt(&format!("the source {:?}", row.source)))?;
+    let code: AuditCode = row
+        .code
         .parse()
-        .map_err(|_| corrupt(&format!("the code {code_text:?}")))?;
-    let target = match row.opt_text("target_kind").map_err(Error::from)? {
+        .map_err(|_| corrupt(&format!("the code {:?}", row.code)))?;
+    let target = match row.target_kind {
         None => None,
         Some(kind_text) => Some(AuditTargetDraft {
             kind: super::TargetKind::from_wire(&kind_text)
                 .ok_or_else(|| corrupt(&format!("the target kind {kind_text:?}")))?,
-            id: row.opt_uuid("target_id").map_err(Error::from)?,
-            label: row
-                .opt_text("target_label")
-                .map_err(Error::from)?
-                .unwrap_or_default(),
+            id: row.target_id,
+            label: row.target_label.unwrap_or_default(),
         }),
     };
     Ok(StoredEntry {
-        seq: seq(row)?,
+        seq: seq(row.id)?,
         entry: NewAuditEntry {
-            at: row.time("at").map_err(Error::from)?,
+            at: row.at,
             actor: ActorRef {
                 kind,
-                user,
-                name: row.opt_text("actor_name").map_err(Error::from)?,
-                token,
-                token_name: row.opt_text("actor_token_name").map_err(Error::from)?,
+                user: row.actor_user_id,
+                name: row.actor_name,
+                token: row.actor_token_id,
+                token_name: row.actor_token_name,
             },
             source,
             code,
-            action: row.text("action").map_err(Error::from)?,
+            action: row.action,
             target,
-            site: row.opt_text("site").map_err(Error::from)?,
-            site_group: row.opt_text("site_group").map_err(Error::from)?,
-            details: sorted(row.json("details").map_err(Error::from)?),
+            site: row.site,
+            site_group: row.site_group,
+            details: sorted(row.details.0),
         },
     })
 }

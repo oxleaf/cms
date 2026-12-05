@@ -11,7 +11,9 @@
 use std::collections::HashMap;
 
 use super::derived::{self, Derived, Previous};
-use super::exec::{Bind, Exec};
+use laravel::db::{FromRow, Value};
+
+use super::exec::Exec;
 use super::rows::{self, DocJoin, StampColumns, read_rows, status_case};
 use super::tree::refresh_placeholders;
 use super::{DraftWrite, PublishFrom, Stamp, StorageError, Version};
@@ -152,6 +154,15 @@ struct Written {
     title_changed: bool,
 }
 
+/// What the conditional update of a working draft returns.
+#[derive(FromRow)]
+struct Updated {
+    version: i64,
+    content_type: String,
+    title: String,
+    draft_derived: Option<String>,
+}
+
 /// Writes one working draft: the conditional update of the localization row, its title and
 /// digest when they changed, the `draft` copy and the derived rows.
 async fn write_one(
@@ -167,7 +178,7 @@ async fn write_one(
         .group_of(&plan.site)
         .map(|group| group.handle().to_owned())
         .unwrap_or_default();
-    let mut binds: Vec<Bind> = vec![
+    let mut binds: Vec<Value<'_>> = vec![
         leaf.into(),
         plan.site.as_str().into(),
         plan.hash.as_str().into(),
@@ -181,39 +192,38 @@ async fn write_one(
     ];
     let checked = match (plan.write.expected, plan.version) {
         (Some(_), Some(version)) => {
-            binds.push(Bind::Int(Some(version - 1)));
+            binds.push((version - 1).into());
             " AND version = $11"
         }
         (Some(expected), None) => {
-            binds.push(Bind::Int(Some(
-                i64::try_from(expected.get()).unwrap_or(i64::MAX),
-            )));
+            binds.push(i64::try_from(expected.get()).unwrap_or(i64::MAX).into());
             " AND version = $11"
         }
         (None, _) => "",
     };
     let sql = format!(
         "UPDATE oxleaf_localizations SET version = version + 1, draft_hash = $3, \
-         draft_updated_at = {}, draft_actor_kind = $6, draft_actor_id = $7, \
+         draft_updated_at = $5, draft_actor_kind = $6, draft_actor_id = $7, \
          draft_actor_user_id = $8, draft_actor_name = $9, draft_actor_token_name = $10, \
          status = {} \
          WHERE leaf_id = $1 AND site = $2 AND site_group = $4 AND state <> 'absent' \
          AND NOT trashed{checked} \
          RETURNING version, content_type, title, draft_derived",
-        backend.time_param(5),
         status_case("reachable", "$3", "live_hash", "scheduled_hash"),
     );
-    let Some(updated) = exec.fetch_optional(&sql, binds).await? else {
+    let updated: Option<Updated> = exec.update_returning(&sql, binds).await?.into_iter().next();
+    let Some(Updated {
+        version,
+        content_type,
+        title: stored_title,
+        draft_derived: stored_digest,
+    }) = updated
+    else {
         // Nothing was updated: say why, as 7.1 step 3.
         let fresh = read_rows(exec, leaf, None, false).await?;
         let row = rows::pick(shared, leaf, &plan.site, &fresh)?;
         return Err(rows::stale(row));
     };
-    let version = updated.int("version")?;
-    let content_type = updated.text("content_type")?;
-    let stored_title = updated.text("title")?;
-    let stored_digest = updated.opt_text("draft_derived")?;
-
     let (title, title_key) = rows::title_of(shared, &content_type, &plan.write.document.fields);
     let derived = Derived::of_draft(shared, &content_type, &plan.write.document, &title);
     let title_changed = title != stored_title;
@@ -233,17 +243,16 @@ async fn write_one(
     }
     exec.execute(
         &format!(
-            "UPDATE oxleaf_documents SET body = {}, hash = $4, bytes = $5, written_at = {}, \
+            "UPDATE oxleaf_documents SET body = {}, hash = $4, bytes = $5, written_at = $6, \
              revision = NULL WHERE leaf_id = $1 AND site = $2 AND variant = 'draft'",
             backend.json_param(3),
-            backend.time_param(6)
         ),
         vec![
             leaf.into(),
             plan.site.as_str().into(),
-            Bind::Json(Some(plan.envelope)),
+            plan.envelope.into(),
             plan.hash.into(),
-            Bind::Int(Some(i64::try_from(plan.bytes).unwrap_or(i64::MAX))),
+            plan.bytes.into(),
             stamp.at.into(),
         ],
     )
@@ -306,7 +315,7 @@ pub(crate) async fn publish(
     };
     let rows = read_rows(exec, leaf, Some(doc), false).await?;
     let row = rows::pick(shared, leaf, site, &rows)?;
-    let (Some(hash), Some(body)) = (row.doc_hash.clone(), row.doc_body.as_deref()) else {
+    let (Some(hash), Some(body)) = (row.doc_hash.clone(), row.doc_body.clone()) else {
         return Err(match from {
             PublishFrom::Scheduled => StorageError::NoScheduledSnapshot {
                 leaf,
@@ -321,19 +330,15 @@ pub(crate) async fn publish(
     let live_derived = row.live_derived.clone();
     let derived = Derived::of_live(shared, &row.content_type, &document);
     let at = StampColumns::of(&stamp).at;
-    let backend = exec.backend();
 
     exec.execute(
-        &format!(
-            "INSERT INTO oxleaf_documents (leaf_id, site, variant, body, hash, bytes, written_at, \
-             revision) \
-             SELECT leaf_id, site, 'live', body, hash, bytes, {}, revision FROM oxleaf_documents \
-             WHERE leaf_id = $1 AND site = $2 AND variant = $3 \
-             ON CONFLICT (leaf_id, site, variant) DO UPDATE SET body = excluded.body, \
-             hash = excluded.hash, bytes = excluded.bytes, written_at = excluded.written_at, \
-             revision = excluded.revision",
-            backend.time_param(4)
-        ),
+        "INSERT INTO oxleaf_documents (leaf_id, site, variant, body, hash, bytes, written_at, \
+         revision) \
+         SELECT leaf_id, site, 'live', body, hash, bytes, $4, revision FROM oxleaf_documents \
+         WHERE leaf_id = $1 AND site = $2 AND variant = $3 \
+         ON CONFLICT (leaf_id, site, variant) DO UPDATE SET body = excluded.body, \
+         hash = excluded.hash, bytes = excluded.bytes, written_at = excluded.written_at, \
+         revision = excluded.revision",
         vec![leaf.into(), site.into(), variant.into(), at.into()],
     )
     .await?;
@@ -352,10 +357,9 @@ pub(crate) async fn publish(
     exec.execute(
         &format!(
             "UPDATE oxleaf_localizations SET live_hash = $3, live_title = $4, \
-             live_title_key = $5, published_at = {}, scheduled_hash = {scheduled}, \
+             live_title_key = $5, published_at = $6, scheduled_hash = {scheduled}, \
              live_derived = $7, status = {} \
              WHERE leaf_id = $1 AND site = $2",
-            backend.time_param(6),
             status_case("reachable", "draft_hash", "$3", scheduled),
         ),
         vec![
@@ -425,18 +429,14 @@ pub(crate) async fn snapshot_scheduled(
     let rows = read_rows(exec, leaf, None, false).await?;
     rows::pick(shared, leaf, site, &rows)?;
     let at = StampColumns::of(&stamp).at;
-    let backend = exec.backend();
     exec.execute(
-        &format!(
-            "INSERT INTO oxleaf_documents (leaf_id, site, variant, body, hash, bytes, written_at, \
-             revision) \
-             SELECT leaf_id, site, 'scheduled', body, hash, bytes, {}, revision \
-             FROM oxleaf_documents WHERE leaf_id = $1 AND site = $2 AND variant = 'draft' \
-             ON CONFLICT (leaf_id, site, variant) DO UPDATE SET body = excluded.body, \
-             hash = excluded.hash, bytes = excluded.bytes, written_at = excluded.written_at, \
-             revision = excluded.revision",
-            backend.time_param(3)
-        ),
+        "INSERT INTO oxleaf_documents (leaf_id, site, variant, body, hash, bytes, written_at, \
+         revision) \
+         SELECT leaf_id, site, 'scheduled', body, hash, bytes, $3, revision \
+         FROM oxleaf_documents WHERE leaf_id = $1 AND site = $2 AND variant = 'draft' \
+         ON CONFLICT (leaf_id, site, variant) DO UPDATE SET body = excluded.body, \
+         hash = excluded.hash, bytes = excluded.bytes, written_at = excluded.written_at, \
+         revision = excluded.revision",
         vec![leaf.into(), site.into(), at.into()],
     )
     .await?;

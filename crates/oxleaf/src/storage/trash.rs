@@ -10,14 +10,26 @@
 use std::collections::HashMap;
 
 use super::derived;
-use super::exec::{Bind, Exec};
-use super::rows::{self, StampColumns, read_rows, status_case};
+use laravel::db::{FromRow, Value};
+
+use super::exec::Exec;
+use super::rows::{StampColumns, read_rows, status_case};
 use super::tree::{
     bump_tree, count_siblings, leaf_row, lock_tree_of_leaf, parent_clause, refresh_reachable,
     shift_siblings,
 };
 use super::{LocalizationState, Stamp, StorageError};
 use crate::id::LeafId;
+
+/// The columns of a leaf that `trash` reads.
+#[derive(FromRow)]
+struct TrashedLeaf {
+    parent_id: Option<LeafId>,
+    area: String,
+    position: u32,
+    lineage: String,
+    trashed_in: Option<LeafId>,
+}
 
 /// Moves a leaf and its subtree to the trash as one trash item; returns the leaf, then the other
 /// newly trashed leaves by depth, position and `seq`.
@@ -33,41 +45,37 @@ pub(crate) async fn trash(
     let Some(group) = lock_tree_of_leaf(exec, leaf).await? else {
         return Err(not_found);
     };
-    let row = exec
+    let row: TrashedLeaf = exec
         .fetch_optional(
             "SELECT parent_id, area, position, lineage, trashed_in FROM oxleaf_leaves WHERE id = $1",
             vec![leaf.into()],
         )
         .await?
         .ok_or(not_found)?;
-    if let Some(item) = rows::opt_leaf_id(&row, "trashed_in")? {
+    if let Some(item) = row.trashed_in {
         return Err(StorageError::Trashed { leaf, item });
     }
-    let parent = rows::opt_leaf_id(&row, "parent_id")?;
-    let area = row.text("area")?;
-    let position = rows::number(&row, "position")?;
-    let lineage = row.text("lineage")?;
+    let TrashedLeaf {
+        parent_id: parent,
+        area,
+        position,
+        lineage,
+        ..
+    } = row;
     let upper = format!("{lineage}~");
     let at = StampColumns::of(&stamp).at;
-    let backend = exec.backend();
 
     // The leaf, then the descendants not yet in the trash by depth, position and `seq`.
-    let entered = exec
+    let entered: Vec<LeafId> = exec
         .fetch_all(
             "SELECT id FROM oxleaf_leaves WHERE lineage >= $1 AND lineage < $2 \
              AND trashed_in IS NULL ORDER BY depth, position, seq",
             vec![lineage.as_str().into(), upper.as_str().into()],
         )
-        .await?
-        .iter()
-        .map(|row| rows::leaf_id(row, "id"))
-        .collect::<Result<Vec<_>, _>>()?;
+        .await?;
     exec.execute(
-        &format!(
-            "UPDATE oxleaf_leaves SET trashed_in = $1, updated_at = {} \
-             WHERE lineage >= $2 AND lineage < $3 AND trashed_in IS NULL",
-            backend.time_param(4)
-        ),
+        "UPDATE oxleaf_leaves SET trashed_in = $1, updated_at = $4 \
+         WHERE lineage >= $2 AND lineage < $3 AND trashed_in IS NULL",
         vec![
             leaf.into(),
             lineage.as_str().into(),
@@ -78,16 +86,13 @@ pub(crate) async fn trash(
     .await?;
     let newly = "leaf_id IN (SELECT id FROM oxleaf_leaves WHERE trashed_in = $1)";
     exec.execute(
-        &format!(
-            "UPDATE oxleaf_localizations SET trashed = {} WHERE {newly}",
-            backend.bool_literal(true)
-        ),
+        &format!("UPDATE oxleaf_localizations SET trashed = TRUE WHERE {newly}"),
         vec![leaf.into()],
     )
     .await?;
 
     // The siblings after the leaf move down; the leaf keeps its position as a memory.
-    let mut binds: Vec<Bind> = vec![group.as_str().into(), area.as_str().into()];
+    let mut binds: Vec<Value<'_>> = vec![group.as_str().into(), area.as_str().into()];
     if let Some(parent) = parent {
         binds.push(parent.into());
     }
@@ -96,9 +101,9 @@ pub(crate) async fn trash(
     binds.push(at.into());
     exec.execute(
         &format!(
-            "UPDATE oxleaf_leaves SET position = position - 1, updated_at = {} \
+            "UPDATE oxleaf_leaves SET position = position - 1, updated_at = ${} \
              WHERE site_group = $1 AND area = $2 AND {} AND trashed_in IS NULL AND position > ${}",
-            backend.time_param(n + 2),
+            n + 2,
             parent_clause(parent, 3),
             n + 1
         ),
@@ -162,7 +167,7 @@ pub(crate) async fn restore(
         None => Vec::new(),
     };
     let order = site_order(shared, &group);
-    let conflicts = exec
+    let conflicts: Vec<(String, String, LeafId)> = exec
         .fetch_all(
             "SELECT c.site, c.path, o.leaf_id FROM oxleaf_leaves l \
              JOIN oxleaf_localizations c ON c.leaf_id = l.id \
@@ -172,15 +177,13 @@ pub(crate) async fn restore(
         )
         .await?;
     let mut first: Option<(usize, String, String, LeafId)> = None;
-    for conflict in &conflicts {
-        let site = conflict.text("site")?;
-        let path = conflict.text("path")?;
+    for (site, path, by) in conflicts {
         let rank = order.get(site.as_str()).copied().unwrap_or(usize::MAX);
         let earlier = first
             .as_ref()
             .is_none_or(|(r, _, p, _)| (rank, path.as_str()) < (*r, p.as_str()));
         if earlier {
-            first = Some((rank, site, path, rows::leaf_id(conflict, "leaf_id")?));
+            first = Some((rank, site, path, by));
         }
     }
     if let Some((_, site, path, by)) = first {
@@ -189,7 +192,7 @@ pub(crate) async fn restore(
     if row.parent.is_none()
         && row.area == "site"
         && let Some(root) = exec
-            .fetch_optional(
+            .fetch_optional::<LeafId>(
                 "SELECT id FROM oxleaf_leaves WHERE site_group = $1 AND parent_id IS NULL \
                  AND area = 'site' AND trashed_in IS NULL",
                 vec![group.as_str().into()],
@@ -205,43 +208,33 @@ pub(crate) async fn restore(
         return Err(StorageError::PathTaken {
             site: first_site,
             path: "/".to_owned(),
-            by: rows::leaf_id(&root, "id")?,
+            by: root,
         });
     }
 
     // 2. Every check passed: write.
-    let restored = exec
+    let restored: Vec<LeafId> = exec
         .fetch_all(
             "SELECT id FROM oxleaf_leaves WHERE trashed_in = $1 ORDER BY depth, position, seq",
             vec![item.into()],
         )
-        .await?
-        .iter()
-        .map(|row| rows::leaf_id(row, "id"))
-        .collect::<Result<Vec<_>, _>>()?;
+        .await?;
     let restored = in_trash_order(item, restored);
     let at = StampColumns::of(&stamp).at;
-    let backend = exec.backend();
     let count = count_siblings(exec, &group, &row.area, row.parent).await?;
     let position = row.position.min(count);
     if position < count {
         shift_siblings(exec, &group, &row.area, row.parent, (position, None), 1, at).await?;
     }
     exec.execute(
-        &format!(
-            "UPDATE oxleaf_localizations SET trashed = {} \
-             WHERE leaf_id IN (SELECT id FROM oxleaf_leaves WHERE trashed_in = $1)",
-            backend.bool_literal(false)
-        ),
+        "UPDATE oxleaf_localizations SET trashed = FALSE \
+         WHERE leaf_id IN (SELECT id FROM oxleaf_leaves WHERE trashed_in = $1)",
         vec![item.into()],
     )
     .await?;
     exec.execute(
-        &format!(
-            "UPDATE oxleaf_leaves SET trashed_in = NULL, updated_at = {}, \
-             position = CASE WHEN id = $1 THEN $2 ELSE position END WHERE trashed_in = $1",
-            backend.time_param(3)
-        ),
+        "UPDATE oxleaf_leaves SET trashed_in = NULL, updated_at = $3, \
+         position = CASE WHEN id = $1 THEN $2 ELSE position END WHERE trashed_in = $1",
         vec![item.into(), position.into(), at.into()],
     )
     .await?;
@@ -283,22 +276,19 @@ pub(crate) async fn purge(exec: &mut Exec<'_>, item: LeafId) -> Result<Vec<LeafI
     if row.trashed_in != Some(item) {
         return Err(not_found());
     }
-    let range = || -> Vec<Bind> {
+    let range = || -> Vec<Value<'_>> {
         vec![
             row.lineage.as_str().into(),
             format!("{}~", row.lineage).into(),
         ]
     };
-    let removed = exec
+    let removed: Vec<LeafId> = exec
         .fetch_all(
             "SELECT id FROM oxleaf_leaves WHERE lineage >= $1 AND lineage < $2 \
              ORDER BY depth, position, seq",
             range(),
         )
-        .await?
-        .iter()
-        .map(|row| rows::leaf_id(row, "id"))
-        .collect::<Result<Vec<_>, _>>()?;
+        .await?;
     let removed = in_trash_order(item, removed);
 
     derived::purge_rows(exec, &row.lineage).await?;

@@ -170,12 +170,14 @@ fn ac_store_02_only_the_hyphenated_form_and_never_nil_parses() {
 
 #[test]
 fn ac_store_03_the_driver_names_the_backend() {
-    assert_eq!(Backend::from_driver("postgres"), Ok(Backend::Postgres));
-    assert_eq!(Backend::from_driver("sqlite"), Ok(Backend::Sqlite));
+    use laravel::db::Driver;
+
+    assert_eq!(Backend::try_from(Driver::Postgres), Ok(Backend::Postgres));
+    assert_eq!(Backend::try_from(Driver::Sqlite), Ok(Backend::Sqlite));
     assert_eq!(
-        Backend::from_driver("mysql"),
+        Backend::try_from(Driver::MySql),
         Err(StorageError::UnsupportedDatabase {
-            driver: "mysql".to_owned()
+            driver: "MySQL".to_owned()
         })
     );
 }
@@ -580,6 +582,97 @@ async fn ac_store_06_a_stamp_time_is_stored_to_the_millisecond() {
         summary.draft_updated_at,
         Some(at("2026-12-01T12:00:00.123Z"))
     );
+}
+
+#[laravel::test]
+async fn ac_store_91_a_connection_that_keeps_less_than_milliseconds_is_refused() {
+    let app = lab_app().await;
+    let manager = app.resolve::<laravel::db::DatabaseManager>();
+    let config = manager
+        .configuration(&manager.default_connection_name())
+        .expect("the default connection")
+        .time_precision(0);
+    let connection = manager.connect(config).expect("a connection handle");
+
+    let opened = oxleaf::storage::open(
+        connection,
+        app.resolve::<oxleaf::schema::SchemaDescription>(),
+        app.resolve::<oxleaf::site::SiteRegistry>(),
+        app.resolve::<dyn oxleaf::clock::Clock>(),
+    );
+
+    let Err(error) = opened else {
+        panic!("a connection with time_precision 0 opened a storage");
+    };
+    assert!(
+        matches!(error, StorageError::UnsupportedDatabase { .. }),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains("time_precision 0"), "{error}");
+}
+
+#[laravel::test]
+async fn ac_store_92_times_order_and_compare_by_their_instant_around_a_whole_second() {
+    let app = lab::base_app().await;
+    let storage = app.storage();
+    let mut tx = storage.begin().await.expect("a transaction");
+    for (leaf, seen_at) in [
+        ("lab.a", "2026-12-01T12:00:00.100Z"),
+        ("lab.b", "2026-12-01T12:00:00.001Z"),
+        ("lab.c", "2026-12-01T11:59:59.999Z"),
+        ("lab.d", "2026-12-01T12:00:00Z"),
+    ] {
+        let mut document = tx
+            .load(id(leaf), "lab-en", Variant::Draft)
+            .await
+            .expect("loaded")
+            .expect("a working draft")
+            .document;
+        document.fields.insert("seen_at".to_owned(), json!(seen_at));
+        tx.write_draft(
+            id(leaf),
+            "lab-en",
+            DraftWrite {
+                expected: None,
+                document,
+                stamp: lab::stamp(),
+            },
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{leaf}: {error}"));
+    }
+    tx.commit().await.expect("committed");
+    let names = async |spec: QuerySpec| -> Vec<&'static str> {
+        storage
+            .find(&spec)
+            .await
+            .unwrap_or_else(|error| panic!("{spec:?}: {error}"))
+            .summaries
+            .iter()
+            .map(|summary| lab_name(summary.id))
+            .collect()
+    };
+    let by_seen_at = |descending: bool| {
+        let mut spec = draft_items_where(oxleaf::query::Filter::NotNull("seen_at".to_owned()));
+        spec.filters.clear();
+        spec.order = vec![oxleaf::query::OrderKey {
+            by: oxleaf::query::OrderBy::Key("seen_at".to_owned()),
+            descending,
+        }];
+        spec
+    };
+
+    let ascending = names(by_seen_at(false)).await;
+    let descending = names(by_seen_at(true)).await;
+    let equal = names(draft_items_where(oxleaf::query::Filter::Eq(
+        "seen_at".to_owned(),
+        oxleaf::storage::IndexValue::DateTime(at("2026-12-01T12:00:00.100Z")),
+    )))
+    .await;
+
+    assert_eq!(ascending, ["lab.c", "lab.d", "lab.b", "lab.a"]);
+    assert_eq!(descending, ["lab.a", "lab.b", "lab.d", "lab.c"]);
+    assert_eq!(equal, ["lab.a"]);
 }
 
 #[laravel::test]
@@ -1211,17 +1304,11 @@ async fn a_transaction_begins_commits_and_rolls_back_without_counting() {
     assert_eq!(storage.statements_executed(), 0);
 }
 
-/// One row of `oxleaf_index_state` through the framework handle, in the database's time form.
-async fn insert_scope(tx: &mut oxleaf::storage::Tx, db: Db, scope: &str) -> u64 {
-    let at = match db {
-        Db::Sqlite => "$3",
-        Db::Postgres => "$3::timestamptz",
-    };
+/// One row of `oxleaf_index_state` through the framework handle; the time binds as a time.
+async fn insert_scope(tx: &mut oxleaf::storage::Tx, scope: &str) -> u64 {
     framework_execute(
         tx,
-        &format!(
-            "INSERT INTO oxleaf_index_state (scope, fingerprint, rebuilt_at) VALUES ($1, $2, {at})"
-        ),
+        "INSERT INTO oxleaf_index_state (scope, fingerprint, rebuilt_at) VALUES ($1, $2, $3)",
         &[json!(scope), json!("f"), json!("2026-12-01T12:00:00.000Z")],
     )
     .await
@@ -1233,11 +1320,11 @@ async fn a_row_written_through_the_framework_handle_follows_the_transaction() {
     let storage = app.storage();
 
     let mut dropped = storage.begin().await.expect("a transaction");
-    assert_eq!(insert_scope(&mut dropped, app.db(), "dropped").await, 1);
+    assert_eq!(insert_scope(&mut dropped, "dropped").await, 1);
     drop(dropped);
 
     let mut committed = storage.begin().await.expect("a transaction");
-    assert_eq!(insert_scope(&mut committed, app.db(), "committed").await, 1);
+    assert_eq!(insert_scope(&mut committed, "committed").await, 1);
     committed.commit().await.expect("committed");
 
     let scopes: Vec<_> = app
@@ -2486,7 +2573,7 @@ async fn ac_store_22_a_transaction_dropped_without_commit_leaves_nothing() {
         )
         .await
         .expect("appended");
-    assert_eq!(insert_scope(&mut tx, app.db(), "probe").await, 1);
+    assert_eq!(insert_scope(&mut tx, "probe").await, 1);
     let inside = head(&tx, about, "demo-en").await;
     drop(tx);
 
@@ -2532,7 +2619,7 @@ async fn a_rolled_back_transaction_leaves_nothing_either() {
     )
     .await
     .expect("appended");
-    assert_eq!(insert_scope(&mut tx, app.db(), "probe").await, 1);
+    assert_eq!(insert_scope(&mut tx, "probe").await, 1);
 
     tx.rollback().await.expect("rolled back");
 

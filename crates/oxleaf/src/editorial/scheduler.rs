@@ -18,14 +18,12 @@ use serde::Serialize;
 
 use crate::clock::Clock;
 use crate::id::{AssetId, LeafId};
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
 use crate::storage::Storage;
 
 /// The jobs whose place in a run is fixed, in that order (6.5).
 const FIXED_ORDER: [&str; 3] = ["schedule.run_due", "trash.purge", "auth.prune"];
 
 /// One job of Oxleaf's runner, whose framework task `oxleaf:<name>` the provider registers.
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub(crate) struct OxleafJob {
     pub(crate) name: &'static str,
     /// Whether its task refuses to overlap for 10 minutes. `schedule.run_due` does not: the
@@ -38,20 +36,17 @@ pub(crate) struct OxleafJob {
 /// Every job of Oxleaf's modules that exists so far. A module adds its job here, which gives it
 /// its framework task `oxleaf:<name>` too (assets.md: `uploads.sweep`); the runner puts the jobs
 /// of [`FIXED_ORDER`] at their place and runs the others after them, in the order of this list.
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub(crate) const OXLEAF_JOBS: &[OxleafJob] = &[OxleafJob {
     name: "auth.prune",
     without_overlapping: true,
     build: auth_prune,
 }];
 
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
 fn auth_prune(storage: Arc<dyn Storage>) -> Box<dyn ScheduledJob> {
     Box::new(crate::auth::prune::AuthPrune::new(storage))
 }
 
 /// The app's runner with the jobs of [`OXLEAF_JOBS`].
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
 #[laravel::container::singleton]
 async fn scheduler_runner(
     clock: Arc<dyn Clock>,
@@ -306,7 +301,6 @@ mod tests {
 
     /// Every job of the list gets a place, so the runner of an app holds each one, and each has
     /// its task (starter-hosting.md AC-HOSTING-21).
-    #[cfg(any(feature = "postgres", feature = "sqlite"))]
     #[test]
     fn the_runner_holds_every_job_of_the_list_once() {
         let mut names: Vec<&str> = OXLEAF_JOBS.iter().map(|job| job.name).collect();

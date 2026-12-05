@@ -12,7 +12,9 @@ use std::collections::HashMap;
 use laravel::time::Timestamp;
 
 use super::document::reject_nul;
-use super::exec::{Bind, Exec, Shared};
+use laravel::db::{AnyRow, FromRow, Value};
+
+use super::exec::{Exec, Shared};
 use super::limits::MAX_DEPTH;
 use super::rows::{self, StampColumns, read_rows};
 use super::tree::{
@@ -46,7 +48,7 @@ async fn subtree(
     lineage: &str,
     site: Option<&str>,
 ) -> Result<Vec<Node>, StorageError> {
-    let mut binds: Vec<Bind> = vec![lineage.into(), format!("{lineage}~").into()];
+    let mut binds: Vec<Value<'_>> = vec![lineage.into(), format!("{lineage}~").into()];
     let on_site = match site {
         Some(site) => {
             binds.push(site.into());
@@ -54,32 +56,32 @@ async fn subtree(
         }
         None => "",
     };
-    let rows = exec
-        .fetch_all(
-            &format!(
-                "SELECT l.id, l.parent_id, l.depth, c.site, c.state, c.slug, c.path, c.trashed, \
-                 c.live_hash FROM oxleaf_leaves l JOIN oxleaf_localizations c ON c.leaf_id = l.id \
-                 WHERE l.lineage >= $1 AND l.lineage < $2{on_site} \
-                 ORDER BY l.depth, l.position, l.seq, c.site"
-            ),
-            binds,
-        )
-        .await?;
-    rows.iter()
-        .map(|row| {
-            Ok(Node {
-                leaf: rows::leaf_id(row, "id")?,
-                parent: rows::opt_leaf_id(row, "parent_id")?,
-                depth: rows::number(row, "depth")?,
-                site: row.text("site")?,
-                localized: row.text("state")? != LocalizationState::Absent.as_str(),
-                slug: row.opt_text("slug")?,
-                path: row.opt_text("path")?,
-                trashed: row.bool("trashed")?,
-                had_live: row.opt_text("live_hash")?.is_some(),
-            })
+    exec.fetch_all(
+        &format!(
+            "SELECT l.id, l.parent_id, l.depth, c.site, c.state, c.slug, c.path, c.trashed, \
+             c.live_hash FROM oxleaf_leaves l JOIN oxleaf_localizations c ON c.leaf_id = l.id \
+             WHERE l.lineage >= $1 AND l.lineage < $2{on_site} \
+             ORDER BY l.depth, l.position, l.seq, c.site"
+        ),
+        binds,
+    )
+    .await
+}
+
+impl FromRow for Node {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        Ok(Node {
+            leaf: row.try_get("id")?,
+            parent: row.try_get("parent_id")?,
+            depth: row.try_get("depth")?,
+            site: row.try_get("site")?,
+            localized: row.try_get::<String>("state")? != LocalizationState::Absent.as_str(),
+            slug: row.try_get("slug")?,
+            path: row.try_get("path")?,
+            trashed: row.try_get("trashed")?,
+            had_live: row.try_get::<Option<String>>("live_hash")?.is_some(),
         })
-        .collect()
+    }
 }
 
 /// The paths of a subtree after its top leaf `top` got the paths `top_paths` (by site), by the
@@ -134,10 +136,11 @@ async fn first_taken(
 ) -> Result<Option<(String, LeafId)>, StorageError> {
     let mut first: Option<(String, LeafId)> = None;
     for chunk in paths.chunks(500) {
-        let mut binds: Vec<Bind> = vec![site.into(), lineage.into(), format!("{lineage}~").into()];
+        let mut binds: Vec<Value<'_>> =
+            vec![site.into(), lineage.into(), format!("{lineage}~").into()];
         let list: Vec<String> = (0..chunk.len()).map(|i| format!("${}", i + 4)).collect();
-        binds.extend(chunk.iter().map(|path| Bind::from(*path)));
-        let rows = exec
+        binds.extend(chunk.iter().map(|path| (*path).into()));
+        let rows: Vec<(LeafId, String)> = exec
             .fetch_all(
                 &format!(
                     "SELECT leaf_id, path FROM oxleaf_localizations \
@@ -148,10 +151,9 @@ async fn first_taken(
                 binds,
             )
             .await?;
-        for row in &rows {
-            let path = row.text("path")?;
+        for (leaf, path) in rows {
             if first.as_ref().is_none_or(|(taken, _)| path < *taken) {
-                first = Some((path, rows::leaf_id(row, "leaf_id")?));
+                first = Some((path, leaf));
             }
         }
     }
@@ -165,7 +167,7 @@ async fn write_paths(
     changes: &[(&Node, String)],
 ) -> Result<(), StorageError> {
     for chunk in changes.chunks(400) {
-        let mut binds: Vec<Bind> = vec![site.into()];
+        let mut binds: Vec<Value<'_>> = vec![site.into()];
         let mut cases = Vec::with_capacity(chunk.len());
         let mut ids = Vec::with_capacity(chunk.len());
         for (node, path) in chunk {
@@ -228,20 +230,15 @@ async fn localization_of(
     site: &str,
 ) -> Result<Option<(bool, Option<String>, bool)>, StorageError> {
     let row = exec
-        .fetch_optional(
+        .fetch_optional::<(String, Option<String>, bool)>(
             "SELECT state, path, reachable FROM oxleaf_localizations \
              WHERE leaf_id = $1 AND site = $2",
             vec![leaf.into(), site.into()],
         )
         .await?;
-    row.map(|row| {
-        Ok((
-            row.text("state")? != LocalizationState::Absent.as_str(),
-            row.opt_text("path")?,
-            row.bool("reachable")?,
-        ))
-    })
-    .transpose()
+    Ok(row.map(|(state, path, reachable)| {
+        (state != LocalizationState::Absent.as_str(), path, reachable)
+    }))
 }
 
 // --- Slugs (6.3) ---------------------------------------------------------------------------------
@@ -418,12 +415,8 @@ async fn place(
         at,
     )
     .await?;
-    let backend = exec.backend();
     exec.execute(
-        &format!(
-            "UPDATE oxleaf_leaves SET position = $2, updated_at = {} WHERE id = $1",
-            backend.time_param(3)
-        ),
+        "UPDATE oxleaf_leaves SET position = $2, updated_at = $3 WHERE id = $1",
         vec![leaf.into(), to.into(), at.into()],
     )
     .await?;
@@ -589,12 +582,8 @@ pub(crate) async fn move_leaf(
     if position < count {
         shift_siblings(exec, &group, &row.area, new_parent, (position, None), 1, at).await?;
     }
-    let backend = exec.backend();
     exec.execute(
-        &format!(
-            "UPDATE oxleaf_leaves SET parent_id = $2, position = $3, updated_at = {} WHERE id = $1",
-            backend.time_param(4)
-        ),
+        "UPDATE oxleaf_leaves SET parent_id = $2, position = $3, updated_at = $4 WHERE id = $1",
         vec![leaf.into(), new_parent.into(), position.into(), at.into()],
     )
     .await?;
@@ -605,11 +594,8 @@ pub(crate) async fn move_leaf(
     };
     let old_length = i64::try_from(row.lineage.len()).unwrap_or(i64::MAX);
     exec.execute(
-        &format!(
-            "UPDATE oxleaf_leaves SET lineage = $1 || substr(lineage, CAST($2 AS INTEGER)), \
-             depth = depth + $3, updated_at = {} WHERE lineage >= $5 AND lineage < $6",
-            backend.time_param(4)
-        ),
+        "UPDATE oxleaf_leaves SET lineage = $1 || substr(lineage, CAST($2 AS INTEGER)), \
+         depth = depth + $3, updated_at = $4 WHERE lineage >= $5 AND lineage < $6",
         vec![
             lineage.as_str().into(),
             (old_length + 1).into(),

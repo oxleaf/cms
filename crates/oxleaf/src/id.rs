@@ -131,6 +131,36 @@ macro_rules! identifier {
             }
         }
 
+        /// Binds as a UUID: native on Postgres, the `Display` form on SQLite (docs/spec/storage.md
+        /// 2.3).
+        impl From<$name> for ::laravel::db::Value<'_> {
+            fn from(id: $name) -> Self {
+                ::laravel::db::Value::Uuid(Some(id.0))
+            }
+        }
+
+        impl From<&$name> for ::laravel::db::Value<'_> {
+            fn from(id: &$name) -> Self {
+                ::laravel::db::Value::Uuid(Some(id.0))
+            }
+        }
+
+        /// `None` binds as a `NULL` of the type `uuid`.
+        impl ::laravel::db::Nullable for $name {
+            fn null() -> ::laravel::db::Value<'static> {
+                ::laravel::db::Value::Uuid(None)
+            }
+        }
+
+        /// Decodes a `uuid` column; the nil UUID is a decode error, so no nil identifier enters
+        /// Oxleaf from a row (docs/spec/storage.md 2.3).
+        impl ::laravel::db::Decode for $name {
+            fn decode(row: &::laravel::db::AnyRow, index: usize) -> ::laravel::Result<Self> {
+                let uuid = <Uuid as ::laravel::db::Decode>::decode(row, index)?;
+                $name::from_uuid(uuid).map_err(|error| ::laravel::Error::msg(error.to_string()))
+            }
+        }
+
         /// `{ "type": "string", "format": "uuid" }` (docs/spec/actions.md 5.1), inline.
         impl ::schemars::JsonSchema for $name {
             fn inline_schema() -> bool {

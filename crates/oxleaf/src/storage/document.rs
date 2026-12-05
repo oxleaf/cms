@@ -121,13 +121,22 @@ impl Document {
         sha256_hex(format!(r#"{{"fields":{fields},"slug":{slug}}}"#).as_bytes())
     }
 
-    /// Reads a stored envelope. One whose `format` is not 1, or that is not an object with a
-    /// string `slug` and an object `fields`, is `StorageError::Database` (4.1 rule 3).
+    /// Reads a stored envelope from its text. One that is not JSON is `StorageError::Database`;
+    /// otherwise as [`Document::from_value`].
     pub(crate) fn from_envelope(text: &str) -> Result<Document, StorageError> {
+        let value: Value = serde_json::from_str(text).map_err(|_| StorageError::Database {
+            message: "a stored document envelope is not JSON".to_owned(),
+        })?;
+        Document::from_value(value)
+    }
+
+    /// Reads a stored envelope, as a `json` column decodes. One whose `format` is not 1, or that
+    /// is not an object with a string `slug` and an object `fields`, is `StorageError::Database`
+    /// (4.1 rule 3).
+    pub(crate) fn from_value(value: Value) -> Result<Document, StorageError> {
         let unreadable = |why: &str| StorageError::Database {
             message: format!("a stored document envelope {why}"),
         };
-        let value: Value = serde_json::from_str(text).map_err(|_| unreadable("is not JSON"))?;
         let Value::Object(mut envelope) = value else {
             return Err(unreadable("is not an object"));
         };

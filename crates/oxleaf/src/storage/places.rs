@@ -7,8 +7,9 @@
 //! kept parent and position (editorial-access.md 12.4), so its ancestors come from the stored
 //! lineage, trashed ancestors included.
 
-use super::exec::{Bind, Exec, Row};
-use super::rows::{leaf_id, opt_leaf_id};
+use laravel::db::{FromRow, Value};
+
+use super::exec::Exec;
 use super::{LocalizationState, StorageError};
 use crate::id::LeafId;
 use crate::schema::LeafPlace;
@@ -64,6 +65,19 @@ impl StoredPlace {
 const PLACE_COLUMNS: &str =
     "l.id, l.site_group, l.content_type, l.area, l.lineage, l.trashed_in, c.site, c.state";
 
+/// A row of [`PLACE_COLUMNS`]; `site` and `state` are `NULL` for a leaf without rows.
+#[derive(FromRow)]
+struct PlaceRow {
+    id: LeafId,
+    site_group: String,
+    content_type: String,
+    area: String,
+    lineage: String,
+    trashed_in: Option<LeafId>,
+    site: Option<String>,
+    state: Option<String>,
+}
+
 /// Where a leaf sits, in the tree or in the trash; `None` for an unknown or purged leaf. One
 /// statement.
 pub(crate) async fn place(
@@ -75,7 +89,7 @@ pub(crate) async fn place(
          LEFT JOIN oxleaf_localizations c ON c.leaf_id = l.id WHERE l.id = $1"
     );
     let rows = exec.fetch_all(&sql, vec![leaf.into()]).await?;
-    Ok(collect(exec, &rows)?.into_iter().next())
+    Ok(collect(exec, rows)?.into_iter().next())
 }
 
 /// The leaf and every leaf below it that shares its trash mark, the leaf first, then by depth:
@@ -95,7 +109,7 @@ pub(crate) async fn subtree(
          WHERE r.id = $1 ORDER BY l.depth, l.seq"
     );
     let rows = exec.fetch_all(&sql, vec![leaf.into()]).await?;
-    collect(exec, &rows)
+    collect(exec, rows)
 }
 
 /// The trash marks of stored leaves, for the target states of the audit log
@@ -114,12 +128,8 @@ pub(crate) async fn trash_marks(
         "SELECT l.id, l.trashed_in FROM oxleaf_leaves l WHERE l.id IN ({})",
         list.join(", ")
     );
-    let binds: Vec<Bind> = leaves.iter().map(|leaf| Bind::from(*leaf)).collect();
-    exec.fetch_all(&sql, binds)
-        .await?
-        .iter()
-        .map(|row| Ok((leaf_id(row, "id")?, opt_leaf_id(row, "trashed_in")?)))
-        .collect()
+    let binds: Vec<Value<'_>> = leaves.iter().map(Into::into).collect();
+    exec.fetch_all(&sql, binds).await
 }
 
 /// The leaves, not in the trash, whose effective path on `site` is one of `paths`: what
@@ -134,42 +144,36 @@ pub(crate) async fn leaves_at(
         return Ok(Vec::new());
     }
     let list: Vec<String> = (0..paths.len()).map(|i| format!("${}", i + 2)).collect();
-    let mut binds: Vec<Bind> = vec![site.into()];
-    binds.extend(paths.iter().map(|path| Bind::from(path.as_str())));
+    let mut binds: Vec<Value<'_>> = vec![site.into()];
+    binds.extend(paths.iter().map(|path| path.as_str().into()));
     let sql = format!(
         "SELECT c.path, c.leaf_id FROM oxleaf_localizations c \
          WHERE c.site = $1 AND NOT c.trashed AND c.state <> 'absent' AND c.path IN ({})",
         list.join(", ")
     );
-    exec.fetch_all(&sql, binds)
-        .await?
-        .iter()
-        .map(|row| Ok((row.text("path")?, leaf_id(row, "leaf_id")?)))
-        .collect()
+    exec.fetch_all(&sql, binds).await
 }
 
 /// The places of the rows, one per leaf in the order of their first row, each with its sites in
 /// the group's site order. Rows of a site the registry no longer declares are left out.
-fn collect(exec: &Exec<'_>, rows: &[Row]) -> Result<Vec<StoredPlace>, StorageError> {
+fn collect(exec: &Exec<'_>, rows: Vec<PlaceRow>) -> Result<Vec<StoredPlace>, StorageError> {
     let sites = &exec.shared().sites;
     let mut places: Vec<StoredPlace> = Vec::new();
     for row in rows {
-        let id = leaf_id(row, "id")?;
-        if places.last().is_none_or(|place| place.id != id) {
+        if places.last().is_none_or(|place| place.id != row.id) {
             places.push(StoredPlace {
-                id,
-                site_group: row.text("site_group")?,
-                content_type: row.text("content_type")?,
-                ancestors: ancestors(&row.text("lineage")?)?,
-                under_data: row.text("area")? == "data",
-                trashed_in: opt_leaf_id(row, "trashed_in")?,
+                id: row.id,
+                site_group: row.site_group,
+                content_type: row.content_type,
+                ancestors: ancestors(&row.lineage)?,
+                under_data: row.area == "data",
+                trashed_in: row.trashed_in,
                 sites: Vec::new(),
             });
         }
-        let Some(site) = row.opt_text("site")? else {
+        let (Some(site), Some(state)) = (row.site, row.state) else {
             continue;
         };
-        let state = row.text("state")?;
         let state =
             LocalizationState::from_stored(&state).ok_or_else(|| StorageError::Database {
                 message: format!("a stored localization holds the unknown state {state:?}"),

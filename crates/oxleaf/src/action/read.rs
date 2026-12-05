@@ -202,7 +202,6 @@ fn run<'a, R: Read>(
 pub(crate) struct ReadEntries(pub(crate) Vec<ReadEntry>);
 
 /// The app's read registry over its entries and runtime (8.1).
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
 #[laravel::container::singleton]
 async fn read_registry(
     entries: Arc<ReadEntries>,

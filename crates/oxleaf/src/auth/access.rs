@@ -101,7 +101,6 @@ pub enum ViewFilter {
 
 /// The app's one `Access` (editorial-access.md 12.11), which reads committed state on the
 /// default connection outside any transaction.
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
 #[laravel::container::singleton]
 async fn access(container: laravel::container::Container) -> laravel::Result<Access> {
     Ok(Access::new(

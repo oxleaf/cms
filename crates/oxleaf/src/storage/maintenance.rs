@@ -10,7 +10,9 @@
 use laravel::time::Timestamp;
 
 use super::derived::{self, Derived, INDEX_TABLES, Previous};
-use super::exec::{Bind, Exec};
+use laravel::db::{FromRow, Value};
+
+use super::exec::Exec;
 use super::find::{Statement, invalid};
 use super::rows::{self, read_rows, status_case};
 use super::tree::refresh_placeholders;
@@ -18,7 +20,7 @@ use super::{
     Backend, DocKind, DocStats, Document, ScanCursor, ScanItem, ScanPage, ScanSpec, StorageError,
     StorageStats,
 };
-use crate::id::RevisionId;
+use crate::id::{LeafId, RevisionId};
 
 /// The largest page of a scan (8.7).
 const MAX_SCAN_LIMIT: u32 = 500;
@@ -78,23 +80,21 @@ pub(crate) async fn scan(exec: &mut Exec<'_>, spec: &ScanSpec) -> Result<ScanPag
     }
 
     let mut st = Statement::new(backend);
-    let content_type = st.bind(spec.content_type.as_str());
+    let content_type = st.bind(spec.content_type.clone());
     let mut branches = Vec::new();
     if let Some(list) = st.list(variants.iter().copied()) {
         branches.push(format!(
             "SELECT l.seq, d.site, CASE d.variant WHEN 'draft' THEN 0 WHEN 'live' THEN 1 ELSE 2 END \
-             AS kind, 0 AS number, d.leaf_id, NULL AS revision_id, {} \
+             AS kind, 0 AS number, d.leaf_id, NULL AS revision_id, d.body \
              FROM oxleaf_documents d JOIN oxleaf_leaves l ON l.id = d.leaf_id \
-             WHERE l.content_type = {content_type} AND d.variant {list}",
-            backend.json_column("d.body"),
+             WHERE l.content_type = {content_type} AND d.variant {list}"
         ));
     }
     if revisions {
         branches.push(format!(
-            "SELECT l.seq, r.site, 3 AS kind, r.number, r.leaf_id, r.id AS revision_id, {} \
+            "SELECT l.seq, r.site, 3 AS kind, r.number, r.leaf_id, r.id AS revision_id, r.body \
              FROM oxleaf_revisions r JOIN oxleaf_leaves l ON l.id = r.leaf_id \
-             WHERE l.content_type = {content_type}",
-            backend.json_column("r.body"),
+             WHERE l.content_type = {content_type}"
         ));
     }
     let after = match &spec.after {
@@ -104,7 +104,7 @@ pub(crate) async fn scan(exec: &mut Exec<'_>, spec: &ScanSpec) -> Result<ScanPag
         }) => format!(
             " WHERE (x.seq, x.site, x.kind, x.number) > ({}, {}, {}, {})",
             st.bind(*seq),
-            st.bind(site.as_str()),
+            st.bind(site.clone()),
             st.bind(i64::from(*kind)),
             st.bind(*number),
         ),
@@ -115,30 +115,23 @@ pub(crate) async fn scan(exec: &mut Exec<'_>, spec: &ScanSpec) -> Result<ScanPag
         branches.join(" UNION ALL "),
         spec.limit + 1,
     );
-    let rows = exec.fetch_all(&sql, st.binds).await?;
+    let rows: Vec<ScanRow> = exec.fetch_all(&sql, st.binds).await?;
 
-    let corrupt = |what: &str| StorageError::Database {
-        message: format!("a scanned copy holds {what}"),
-    };
     let limit = usize::try_from(spec.limit).unwrap_or(usize::MAX);
     let more = rows.len() > limit;
     let mut items = Vec::with_capacity(rows.len().min(limit));
     let mut last = None;
-    for row in rows.iter().take(limit) {
-        let kind = kind_of_rank(row.int("kind")?).ok_or_else(|| corrupt("an unknown kind"))?;
-        let revision = row
-            .opt_uuid("revision_id")?
-            .map(|id| RevisionId::from_uuid(id).map_err(|_| corrupt("the nil UUID")))
-            .transpose()?;
-        let site = row.text("site")?;
-        let number = rows::number(row, "number")?;
-        last = Some((row.int("seq")?, site.clone(), kind_rank(kind), number));
+    for row in rows.into_iter().take(limit) {
+        let kind = kind_of_rank(row.kind).ok_or_else(|| StorageError::Database {
+            message: "a scanned copy holds an unknown kind".to_owned(),
+        })?;
+        last = Some((row.seq, row.site.clone(), kind_rank(kind), row.number));
         items.push(ScanItem {
-            leaf: rows::leaf_id(row, "leaf_id")?,
-            site,
+            leaf: row.leaf_id,
+            site: row.site,
             kind,
-            revision,
-            document: Document::from_envelope(&row.text("body")?)?,
+            revision: row.revision_id,
+            document: Document::from_value(row.body)?,
         });
     }
     let next = if more {
@@ -149,9 +142,22 @@ pub(crate) async fn scan(exec: &mut Exec<'_>, spec: &ScanSpec) -> Result<ScanPag
     Ok(ScanPage { items, next })
 }
 
+/// A row of a scan page.
+#[derive(FromRow)]
+struct ScanRow {
+    seq: i64,
+    site: String,
+    kind: i64,
+    number: u32,
+    leaf_id: LeafId,
+    revision_id: Option<RevisionId>,
+    body: serde_json::Value,
+}
+
 // --- Rewriting (8.7) -----------------------------------------------------------------------------
 
 /// What a rewrite of a copy in `oxleaf_documents` needs of its localization.
+#[derive(FromRow)]
 struct CopyRow {
     content_type: String,
     site_group: String,
@@ -181,28 +187,17 @@ pub(crate) async fn rewrite(
     };
     let shared = exec.shared();
     let backend = exec.backend();
-    let row = exec
+    let row: CopyRow = exec
         .fetch_optional(
-            &format!(
-                "SELECT l.content_type, l.site_group, c.title, c.draft_derived, c.live_derived, {} \
-                 FROM oxleaf_documents d \
-                 JOIN oxleaf_localizations c ON c.leaf_id = d.leaf_id AND c.site = d.site \
-                 JOIN oxleaf_leaves l ON l.id = d.leaf_id \
-                 WHERE d.leaf_id = $1 AND d.site = $2 AND d.variant = $3",
-                backend.time_column("c.draft_updated_at"),
-            ),
+            "SELECT l.content_type, l.site_group, c.title, c.draft_derived, c.live_derived, \
+             c.draft_updated_at FROM oxleaf_documents d \
+             JOIN oxleaf_localizations c ON c.leaf_id = d.leaf_id AND c.site = d.site \
+             JOIN oxleaf_leaves l ON l.id = d.leaf_id \
+             WHERE d.leaf_id = $1 AND d.site = $2 AND d.variant = $3",
             vec![item.leaf.into(), item.site.as_str().into(), variant.into()],
         )
         .await?
         .ok_or_else(not_found)?;
-    let row = CopyRow {
-        content_type: row.text("content_type")?,
-        site_group: row.text("site_group")?,
-        title: row.text("title")?,
-        draft_derived: row.opt_text("draft_derived")?,
-        live_derived: row.opt_text("live_derived")?,
-        draft_updated_at: row.opt_time("draft_updated_at")?,
-    };
 
     exec.execute(
         &format!(
@@ -214,14 +209,14 @@ pub(crate) async fn rewrite(
             item.leaf.into(),
             item.site.as_str().into(),
             variant.into(),
-            Bind::Json(Some(prepared.envelope)),
+            prepared.envelope.as_str().into(),
             prepared.hash.as_str().into(),
-            Bind::Int(Some(i64::try_from(prepared.bytes).unwrap_or(i64::MAX))),
+            prepared.bytes.into(),
         ],
     )
     .await?;
 
-    let keys = || -> Vec<Bind> { vec![item.leaf.into(), item.site.as_str().into()] };
+    let keys = || -> Vec<Value<'_>> { vec![item.leaf.into(), item.site.as_str().into()] };
     match item.kind {
         DocKind::Draft => {
             let (title, title_key) = rows::title_of(shared, &row.content_type, &document.fields);
@@ -319,8 +314,8 @@ async fn rewrite_revision(
 ) -> Result<(), StorageError> {
     let shared = exec.shared();
     let backend = exec.backend();
-    let Some(row) = exec
-        .fetch_optional(
+    let Some(content_type) = exec
+        .fetch_optional::<String>(
             "SELECT l.content_type FROM oxleaf_revisions r JOIN oxleaf_leaves l ON l.id = r.leaf_id \
              WHERE r.id = $1 AND r.leaf_id = $2 AND r.site = $3",
             vec![id.into(), item.leaf.into(), item.site.as_str().into()],
@@ -332,7 +327,7 @@ async fn rewrite_revision(
             site: Some(item.site.clone()),
         });
     };
-    let (title, _) = rows::title_of(shared, &row.text("content_type")?, &document.fields);
+    let (title, _) = rows::title_of(shared, &content_type, &document.fields);
     exec.execute(
         &format!(
             "UPDATE oxleaf_revisions SET body = {}, hash = $3, bytes = $4, title = $5 \
@@ -341,9 +336,9 @@ async fn rewrite_revision(
         ),
         vec![
             id.into(),
-            Bind::Json(Some(prepared.envelope)),
+            prepared.envelope.into(),
             prepared.hash.into(),
-            Bind::Int(Some(i64::try_from(prepared.bytes).unwrap_or(i64::MAX))),
+            prepared.bytes.into(),
             title.into(),
         ],
     )
@@ -368,7 +363,7 @@ pub(crate) async fn rename_content_type(
             content_type: to.to_owned(),
         });
     }
-    let binds = || -> Vec<Bind> { vec![from.into(), to.into()] };
+    let binds = || -> Vec<Value<'_>> { vec![from.into(), to.into()] };
     let changed = exec
         .execute(
             "UPDATE oxleaf_leaves SET content_type = $2 WHERE content_type = $1",
@@ -390,15 +385,14 @@ pub(crate) async fn rename_content_type(
 
     // Both scopes are stale: a row with a fingerprint no plan has. Deleting the rows would not
     // do, because a scope without a row and without leaves counts as current (8.6).
-    let backend = exec.backend();
     let mut scopes = vec![from, to];
     scopes.dedup();
-    let mut binds: Vec<Bind> = vec![STALE_FINGERPRINT.into(), shared.clock.now().into()];
+    let mut binds: Vec<Value<'_>> = vec![STALE_FINGERPRINT.into(), shared.clock.now().into()];
     let values: Vec<String> = scopes
         .iter()
         .map(|scope| {
             binds.push((*scope).into());
-            format!("(${}, $1, {})", binds.len(), backend.time_param(2))
+            format!("(${}, $1, $2)", binds.len())
         })
         .collect();
     exec.execute(
@@ -474,40 +468,61 @@ pub(crate) async fn stats(exec: &mut Exec<'_>) -> Result<StorageStats, StorageEr
                             pragma_page_size() s) AS database_bytes"
             .to_owned(),
     });
-    let row = exec
+    let row: StatsRow = exec
         .fetch_optional(&format!("SELECT {}", columns.join(", ")), Vec::new())
         .await?
         .ok_or_else(|| StorageError::Database {
             message: "the statistics statement returned no row".to_owned(),
         })?;
-    let number = |column: &str| -> Result<u64, StorageError> {
-        u64::try_from(row.int(column)?).map_err(|_| StorageError::Database {
+    let number = |value: i64, column: &str| -> Result<u64, StorageError> {
+        u64::try_from(value).map_err(|_| StorageError::Database {
             message: format!("the statistic {column} is negative"),
         })
     };
-    let docs = |prefix: &str| -> Result<DocStats, StorageError> {
+    let docs = |count: i64, bytes: i64, prefix: &str| -> Result<DocStats, StorageError> {
         Ok(DocStats {
-            count: number(&format!("{prefix}_count"))?,
-            bytes: number(&format!("{prefix}_bytes"))?,
+            count: number(count, &format!("{prefix}_count"))?,
+            bytes: number(bytes, &format!("{prefix}_bytes"))?,
         })
     };
     Ok(StorageStats {
         backend,
-        leaves: number("leaves")?,
-        leaves_in_trash: number("leaves_in_trash")?,
-        localizations: number("localizations")?,
-        placeholders: number("placeholders")?,
-        drafts: docs("draft")?,
-        live: docs("live")?,
-        scheduled: docs("scheduled")?,
-        revisions: docs("revisions")?,
-        relation_rows: number("relation_rows")?,
-        index_rows: number("index_rows")?,
-        search_docs: number("search_docs")?,
+        leaves: number(row.leaves, "leaves")?,
+        leaves_in_trash: number(row.leaves_in_trash, "leaves_in_trash")?,
+        localizations: number(row.localizations, "localizations")?,
+        placeholders: number(row.placeholders, "placeholders")?,
+        drafts: docs(row.draft_count, row.draft_bytes, "draft")?,
+        live: docs(row.live_count, row.live_bytes, "live")?,
+        scheduled: docs(row.scheduled_count, row.scheduled_bytes, "scheduled")?,
+        revisions: docs(row.revisions_count, row.revisions_bytes, "revisions")?,
+        relation_rows: number(row.relation_rows, "relation_rows")?,
+        index_rows: number(row.index_rows, "index_rows")?,
+        search_docs: number(row.search_docs, "search_docs")?,
         database_bytes: row
-            .opt_int("database_bytes")?
+            .database_bytes
             .and_then(|bytes| u64::try_from(bytes).ok()),
     })
+}
+
+/// The row of the statistics statement.
+#[derive(FromRow)]
+struct StatsRow {
+    leaves: i64,
+    leaves_in_trash: i64,
+    localizations: i64,
+    placeholders: i64,
+    draft_count: i64,
+    draft_bytes: i64,
+    live_count: i64,
+    live_bytes: i64,
+    scheduled_count: i64,
+    scheduled_bytes: i64,
+    revisions_count: i64,
+    revisions_bytes: i64,
+    relation_rows: i64,
+    index_rows: i64,
+    search_docs: i64,
+    database_bytes: Option<i64>,
 }
 
 #[cfg(test)]

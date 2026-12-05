@@ -365,15 +365,11 @@ async fn count_rows(
     tx: &mut crate::storage::Tx,
     table: &str,
 ) -> Result<u64, crate::storage::StorageError> {
-    let row = tx
+    let n = tx
         .framework()
-        .fetch_optional(&format!("SELECT COUNT(*) AS n FROM {table}"), Vec::new())
+        .fetch_optional::<i64>(&format!("SELECT COUNT(*) AS n FROM {table}"), Vec::new())
         .await?;
-    Ok(row
-        .map(|row| row.int("n"))
-        .transpose()?
-        .and_then(|n| u64::try_from(n).ok())
-        .unwrap_or(0))
+    Ok(n.and_then(|n| u64::try_from(n).ok()).unwrap_or(0))
 }
 
 /// The leaves, assets and users stored; an error when Oxleaf's tables do not exist.
@@ -473,13 +469,9 @@ mod tests {
         // A throttle row and a further file after the snapshot.
         let storage = app.storage();
         let mut tx = storage.begin().await.expect("a transaction");
-        let sql = format!(
-            "INSERT INTO oxleaf_throttles (\"key\", window_started_at, \"count\") VALUES ($1, {}, 1)",
-            storage.backend().time_param(2)
-        );
         crate::testing::framework_execute(
             &mut tx,
-            &sql,
+            "INSERT INTO oxleaf_throttles (\"key\", window_started_at, \"count\") VALUES ($1, $2, 1)",
             &[
                 serde_json::json!("sign_in:x@unit.test"),
                 serde_json::json!("2026-12-01T12:00:00.000Z"),

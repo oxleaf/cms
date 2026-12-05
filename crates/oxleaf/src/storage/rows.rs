@@ -3,77 +3,51 @@
 //! that every write primitive starts with, the reasons a write cannot happen, the stored status
 //! as a SQL expression, stored titles and their sort keys, and the stamp's columns.
 
+use laravel::db::{AnyRow, FromRow};
 use laravel::time::Timestamp;
 use uuid::Uuid;
 
-use super::exec::{Bind, Exec, Row, Shared};
+use super::exec::{Exec, Shared, StoredJson};
 use super::limits::MAX_TEXT_INDEX_CHARS;
 use super::{
-    Backend, Document, Fields, LeafSummary, LocalizationState, ParentRef, Stamp, StampActor,
-    StampNames, StorageError, Version,
+    Document, Fields, LeafSummary, LocalizationState, ParentRef, Stamp, StampActor, StampNames,
+    StorageError, Version,
 };
 use crate::editorial::Status;
 use crate::id::{LeafId, UserId};
 
 // --- Decoding ------------------------------------------------------------------------------------
 
-fn corrupt(what: &str) -> StorageError {
-    StorageError::Database {
-        message: format!("a stored row holds {what}"),
-    }
-}
-
-/// A `uuid` column that holds a `LeafId`.
-pub(crate) fn leaf_id(row: &Row, column: &str) -> Result<LeafId, StorageError> {
-    LeafId::from_uuid(row.uuid(column)?).map_err(|_| corrupt("the nil UUID as a leaf"))
-}
-
-/// A nullable `uuid` column that holds a `LeafId`.
-pub(crate) fn opt_leaf_id(row: &Row, column: &str) -> Result<Option<LeafId>, StorageError> {
-    row.opt_uuid(column)?
-        .map(|id| LeafId::from_uuid(id).map_err(|_| corrupt("the nil UUID as a leaf")))
-        .transpose()
-}
-
-/// A non-negative `int` column as a `u32`.
-pub(crate) fn number(row: &Row, column: &str) -> Result<u32, StorageError> {
-    u32::try_from(row.int(column)?).map_err(|_| corrupt(&format!("a negative {column}")))
-}
-
-/// A nullable non-negative `int` column as a `u32`.
-pub(crate) fn opt_number(row: &Row, column: &str) -> Result<Option<u32>, StorageError> {
-    row.opt_int(column)?
-        .map(|value| u32::try_from(value).map_err(|_| corrupt(&format!("a negative {column}"))))
-        .transpose()
-}
-
-fn state(row: &Row) -> Result<LocalizationState, StorageError> {
-    LocalizationState::from_stored(&row.text("state")?).ok_or_else(|| corrupt("an unknown state"))
+/// A decode error for a row whose columns hold no valid value of their kind.
+pub(crate) fn corrupt(what: &str) -> laravel::Error {
+    laravel::Error::msg(format!("a stored row holds {what}"))
 }
 
 /// The stored actor of a write and its names, from the columns `<prefix>kind`, `<prefix>id`,
 /// `<prefix>user_id`, `<prefix>name` and `<prefix>token_name`.
 pub(crate) fn actor(
-    row: &Row,
+    row: &AnyRow,
     prefix: &str,
-) -> Result<(Option<StampActor>, StampNames), StorageError> {
-    let actor = match row.opt_text(&format!("{prefix}kind"))? {
+) -> laravel::Result<(Option<StampActor>, StampNames)> {
+    let actor = match row.try_get::<Option<String>>(format!("{prefix}kind"))? {
         None => None,
         Some(kind) => Some(
-            StampActor::from_stored(&kind, row.opt_uuid(&format!("{prefix}id"))?)
+            StampActor::from_stored(&kind, row.try_get(format!("{prefix}id"))?)
                 .ok_or_else(|| corrupt("an actor whose kind and id do not fit"))?,
         ),
     };
-    let user = row
-        .opt_uuid(&format!("{prefix}user_id"))?
-        .map(|id| UserId::from_uuid(id).map_err(|_| corrupt("the nil UUID as a user")))
-        .transpose()?;
     let names = StampNames {
-        user,
-        name: row.opt_text(&format!("{prefix}name"))?,
-        token_name: row.opt_text(&format!("{prefix}token_name"))?,
+        user: row.try_get::<Option<UserId>>(format!("{prefix}user_id"))?,
+        name: row.try_get(format!("{prefix}name"))?,
+        token_name: row.try_get(format!("{prefix}token_name"))?,
     };
     Ok((actor, names))
+}
+
+/// The state of a localization row, from its column `state`.
+fn state(row: &AnyRow) -> laravel::Result<LocalizationState> {
+    LocalizationState::from_stored(&row.try_get::<String>("state")?)
+        .ok_or_else(|| corrupt("an unknown state"))
 }
 
 // --- The summary of a localization (6.1) ---------------------------------------------------------
@@ -100,57 +74,61 @@ pub(crate) const SUMMARY_FROM: &str = concat!(
 pub(crate) const SUMMARY_COPIES: &str = summary_copies!();
 
 /// The select list of a summary, over [`SUMMARY_FROM`].
-pub(crate) fn summary_columns(backend: Backend) -> String {
-    format!(
-        "l.id, l.site_group, l.content_type, l.parent_id, l.area, l.position, l.depth, \
-         l.trashed_in, c.site, c.state, c.reachable, c.status, c.slug, c.path, c.title, \
-         c.title_site, c.live_title, c.version, c.live_hash, c.scheduled_hash, {}, \
-         c.draft_actor_kind, c.draft_actor_id, c.draft_actor_user_id, c.draft_actor_name, \
-         c.draft_actor_token_name, {}, c.last_revision, dd.revision AS draft_revision, \
-         dl.revision AS live_revision, ds.revision AS scheduled_revision",
-        backend.time_column("c.draft_updated_at"),
-        backend.time_column("c.published_at"),
-    )
-}
+pub(crate) const SUMMARY_COLUMNS: &str = "l.id, l.site_group, l.content_type, l.parent_id, \
+     l.area, l.position, l.depth, l.trashed_in, c.site, c.state, c.reachable, c.status, c.slug, \
+     c.path, c.title, c.title_site, c.live_title, c.version, c.live_hash, c.scheduled_hash, \
+     c.draft_updated_at, c.draft_actor_kind, c.draft_actor_id, c.draft_actor_user_id, \
+     c.draft_actor_name, c.draft_actor_token_name, c.published_at, c.last_revision, \
+     dd.revision AS draft_revision, dl.revision AS live_revision, \
+     ds.revision AS scheduled_revision";
 
-/// A summary from a row of [`summary_columns`].
-pub(crate) fn summary(row: &Row) -> Result<LeafSummary, StorageError> {
+/// A summary from a row with the columns of [`SUMMARY_COLUMNS`].
+pub(crate) fn summary(row: &AnyRow) -> laravel::Result<LeafSummary> {
     let (draft_actor, draft_actor_names) = actor(row, "draft_actor_")?;
-    let status =
-        Status::from_wire(&row.text("status")?).ok_or_else(|| corrupt("an unknown status"))?;
+    let status = Status::from_wire(&row.try_get::<String>("status")?)
+        .ok_or_else(|| corrupt("an unknown status"))?;
     Ok(LeafSummary {
-        id: leaf_id(row, "id")?,
-        site: row.text("site")?,
-        site_group: row.text("site_group")?,
-        content_type: row.text("content_type")?,
-        parent: ParentRef::from_stored(opt_leaf_id(row, "parent_id")?, &row.text("area")?),
-        position: number(row, "position")?,
-        depth: number(row, "depth")?,
+        id: row.try_get("id")?,
+        site: row.try_get("site")?,
+        site_group: row.try_get("site_group")?,
+        content_type: row.try_get("content_type")?,
+        parent: ParentRef::from_stored(row.try_get("parent_id")?, &row.try_get::<String>("area")?),
+        position: row.try_get("position")?,
+        depth: row.try_get("depth")?,
         state: state(row)?,
-        reachable: row.bool("reachable")?,
+        reachable: row.try_get("reachable")?,
         status,
-        slug: row.opt_text("slug")?,
-        path: row.opt_text("path")?,
-        title: row.text("title")?,
-        title_site: row.text("title_site")?,
-        live_title: row.opt_text("live_title")?,
-        version: u64::try_from(row.int("version")?)
+        slug: row.try_get("slug")?,
+        path: row.try_get("path")?,
+        title: row.try_get("title")?,
+        title_site: row.try_get("title_site")?,
+        live_title: row.try_get("live_title")?,
+        version: u64::try_from(row.try_get::<i64>("version")?)
             .ok()
             .and_then(Version::new),
-        has_live: row.opt_text("live_hash")?.is_some(),
-        has_scheduled: row.opt_text("scheduled_hash")?.is_some(),
-        draft_updated_at: row.opt_time("draft_updated_at")?,
+        has_live: row.try_get::<Option<String>>("live_hash")?.is_some(),
+        has_scheduled: row.try_get::<Option<String>>("scheduled_hash")?.is_some(),
+        draft_updated_at: row.try_get("draft_updated_at")?,
         draft_actor,
         draft_actor_names,
-        draft_revision: opt_number(row, "draft_revision")?,
-        live_revision: opt_number(row, "live_revision")?,
-        scheduled_revision: opt_number(row, "scheduled_revision")?,
-        published_at: row.opt_time("published_at")?,
-        last_revision: number(row, "last_revision")?,
-        trashed_in: opt_leaf_id(row, "trashed_in")?,
+        draft_revision: row.try_get("draft_revision")?,
+        live_revision: row.try_get("live_revision")?,
+        scheduled_revision: row.try_get("scheduled_revision")?,
+        published_at: row.try_get("published_at")?,
+        last_revision: row.try_get("last_revision")?,
+        trashed_in: row.try_get("trashed_in")?,
         child_count: None,
         values: std::collections::BTreeMap::new(),
     })
+}
+
+/// A row of [`SUMMARY_COLUMNS`] as a summary.
+pub(crate) struct SummaryRow(pub(crate) LeafSummary);
+
+impl FromRow for SummaryRow {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        summary(row).map(SummaryRow)
+    }
 }
 
 // --- The localization rows a write starts from ---------------------------------------------------
@@ -180,7 +158,42 @@ pub(crate) struct LocRow {
     /// The hash of the joined stored copy, on the row of its site; `None` when it does not exist.
     pub(crate) doc_hash: Option<String>,
     /// The envelope of the joined stored copy, when the read asked for it.
-    pub(crate) doc_body: Option<String>,
+    pub(crate) doc_body: Option<serde_json::Value>,
+}
+
+/// A row of [`read_rows`]: `doc_hash` and `body` are `NULL` when the read joined no stored copy
+/// or did not ask for its envelope.
+impl FromRow for LocRow {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        let (draft_actor, draft_actor_names) = actor(row, "draft_actor_")?;
+        Ok(LocRow {
+            content_type: row.try_get("content_type")?,
+            site_group: row.try_get("site_group")?,
+            trashed_in: row.try_get("trashed_in")?,
+            parent: ParentRef::from_stored(
+                row.try_get("parent_id")?,
+                &row.try_get::<String>("area")?,
+            ),
+            lineage: row.try_get("lineage")?,
+            site: row.try_get("site")?,
+            state: state(row)?,
+            reachable: row.try_get("reachable")?,
+            version: row.try_get("version")?,
+            title: row.try_get("title")?,
+            title_site: row.try_get("title_site")?,
+            live_title: row.try_get("live_title")?,
+            live_hash: row.try_get("live_hash")?,
+            scheduled_hash: row.try_get("scheduled_hash")?,
+            live_derived: row.try_get("live_derived")?,
+            draft_updated_at: row.try_get("draft_updated_at")?,
+            draft_actor,
+            draft_actor_names,
+            doc_hash: row.try_get("doc_hash")?,
+            doc_body: row
+                .try_get::<Option<StoredJson>>("body")?
+                .map(|body| body.0),
+        })
+    }
 }
 
 /// A stored copy to read with the rows: its site and its `variant`, and whether its envelope is
@@ -202,19 +215,18 @@ pub(crate) async fn read_rows(
     lock: bool,
 ) -> Result<Vec<LocRow>, StorageError> {
     let backend = exec.backend();
-    let mut binds = vec![Bind::from(leaf)];
+    let mut binds = vec![leaf.into()];
     let (doc_columns, doc_join) = match doc {
-        None => (String::new(), String::new()),
+        None => (", NULL AS doc_hash, NULL AS body", String::new()),
         Some(doc) => {
-            binds.push(Bind::from(doc.site));
-            binds.push(Bind::from(doc.variant));
-            let body = if doc.body {
-                format!(", {}", backend.json_column("d.body"))
-            } else {
-                String::new()
-            };
+            binds.push(doc.site.into());
+            binds.push(doc.variant.into());
             (
-                format!(", d.hash AS doc_hash{body}"),
+                if doc.body {
+                    ", d.hash AS doc_hash, d.body"
+                } else {
+                    ", d.hash AS doc_hash, NULL AS body"
+                },
                 " LEFT JOIN oxleaf_documents d ON d.leaf_id = c.leaf_id AND d.site = c.site \
                  AND d.site = $2 AND d.variant = $3"
                     .to_owned(),
@@ -224,52 +236,18 @@ pub(crate) async fn read_rows(
     let sql = format!(
         "SELECT l.content_type, l.site_group, l.trashed_in, l.parent_id, l.area, l.lineage, \
          c.site, c.state, c.reachable, c.version, c.title, c.title_site, c.live_title, \
-         c.live_hash, c.scheduled_hash, c.live_derived, {}, c.draft_actor_kind, \
+         c.live_hash, c.scheduled_hash, c.live_derived, c.draft_updated_at, c.draft_actor_kind, \
          c.draft_actor_id, c.draft_actor_user_id, c.draft_actor_name, c.draft_actor_token_name\
          {doc_columns} \
          FROM oxleaf_leaves l JOIN oxleaf_localizations c ON c.leaf_id = l.id{doc_join} \
          WHERE l.id = $1 ORDER BY c.site{}",
-        backend.time_column("c.draft_updated_at"),
         if lock {
             backend.for_update_of("c")
         } else {
             String::new()
         },
     );
-    let rows = exec.fetch_all(&sql, binds).await?;
-    rows.iter()
-        .map(|row| {
-            let (draft_actor, draft_actor_names) = actor(row, "draft_actor_")?;
-            Ok(LocRow {
-                content_type: row.text("content_type")?,
-                site_group: row.text("site_group")?,
-                trashed_in: opt_leaf_id(row, "trashed_in")?,
-                parent: ParentRef::from_stored(opt_leaf_id(row, "parent_id")?, &row.text("area")?),
-                lineage: row.text("lineage")?,
-                site: row.text("site")?,
-                state: state(row)?,
-                reachable: row.bool("reachable")?,
-                version: row.int("version")?,
-                title: row.text("title")?,
-                title_site: row.text("title_site")?,
-                live_title: row.opt_text("live_title")?,
-                live_hash: row.opt_text("live_hash")?,
-                scheduled_hash: row.opt_text("scheduled_hash")?,
-                live_derived: row.opt_text("live_derived")?,
-                draft_updated_at: row.opt_time("draft_updated_at")?,
-                draft_actor,
-                draft_actor_names,
-                doc_hash: match doc {
-                    Some(_) => row.opt_text("doc_hash")?,
-                    None => None,
-                },
-                doc_body: match doc {
-                    Some(doc) if doc.body => row.opt_text("body")?,
-                    _ => None,
-                },
-            })
-        })
-        .collect()
+    exec.fetch_all(&sql, binds).await
 }
 
 /// The localization row a write on (`leaf`, `site`) needs, or why there is none: `NotFound`
@@ -312,7 +290,9 @@ pub(crate) fn stale(row: &LocRow) -> StorageError {
             names: row.draft_actor_names.clone(),
             at,
         },
-        _ => corrupt("a working draft without a version or a stamp"),
+        _ => StorageError::Database {
+            message: "a stored row holds a working draft without a version or a stamp".to_owned(),
+        },
     }
 }
 
@@ -363,9 +343,9 @@ pub(crate) fn title_of(shared: &Shared, content_type: &str, fields: &Fields) -> 
 pub(crate) fn title_of_envelope(
     shared: &Shared,
     content_type: &str,
-    envelope: &str,
+    envelope: serde_json::Value,
 ) -> Result<(Document, String, String), StorageError> {
-    let document = Document::from_envelope(envelope)?;
+    let document = Document::from_value(envelope)?;
     let (title, key) = title_of(shared, content_type, &document.fields);
     Ok((document, title, key))
 }

@@ -8,33 +8,25 @@
 use laravel::db::{AnyConnection, AnyTransaction};
 
 use super::StorageError;
-use super::exec::database_error;
+use super::exec::{Exec, database_error};
 
 /// The oldest supported major version, as `server_version_num` counts it.
 const MIN_VERSION_NUM: i64 = 140_000;
 
 /// Refuses a Postgres older than 14 (FA-9).
-pub(crate) async fn check_version(connection: &AnyConnection) -> Result<(), StorageError> {
-    let rows = connection
-        .query(
+pub(crate) async fn check_version(exec: &mut Exec<'_>) -> Result<(), StorageError> {
+    let (num, version) = exec
+        .fetch_optional::<(String, String)>(
             "SELECT current_setting('server_version_num') AS num, current_setting('server_version') AS version",
+            Vec::new(),
         )
-        .select()
-        .await
-        .map_err(database_error)?;
-    let row = rows.first().ok_or_else(|| StorageError::Database {
-        message: "Postgres returned no version".to_owned(),
-    })?;
-    let read = |column: &str| {
-        row.try_get::<String>(column)
-            .map_err(|error| StorageError::Database {
-                message: format!("cannot read the Postgres version: {error:#}"),
-            })
-    };
-    let (num, version) = (read("num")?, read("version")?);
+        .await?
+        .ok_or_else(|| StorageError::Database {
+            message: "Postgres returned no version".to_owned(),
+        })?;
     if num.parse::<i64>().unwrap_or(0) < MIN_VERSION_NUM {
         return Err(StorageError::UnsupportedDatabase {
-            driver: format!("postgres {version}"),
+            driver: format!("PostgreSQL {version}"),
         });
     }
     Ok(())

@@ -8,6 +8,8 @@
 //! statement computes the same way on both databases, never by an engine score. A query without
 //! tokens matches nothing and executes no statement.
 
+use laravel::db::{AnyRow, FromRow};
+
 use super::StorageError;
 use super::exec::Exec;
 use super::find::{
@@ -15,7 +17,7 @@ use super::find::{
     search_join, tier_expression, tier_of,
 };
 use super::limits::PER_PAGE;
-use super::rows::{SUMMARY_COPIES, summary, summary_columns};
+use super::rows::{SUMMARY_COLUMNS, SUMMARY_COPIES, summary};
 use crate::id::AssetId;
 use crate::search::{AssetHit, AssetProfile, AssetSearch, LeafHit, LeafSearch, SearchPage};
 
@@ -70,9 +72,9 @@ pub(crate) async fn search_leaves(
         search_join(backend)
     );
     let total = exec
-        .fetch_optional(&sql, st.binds)
+        .fetch_optional::<i64>(&sql, st.binds)
         .await?
-        .map_or(Ok(0), |row| row.int("n"))?;
+        .unwrap_or(0);
     let total = u64::try_from(total).unwrap_or(0);
     if total <= u64::from(spec.offset) {
         return Ok(SearchPage {
@@ -90,29 +92,47 @@ pub(crate) async fn search_leaves(
         .sites
         .iter()
         .enumerate()
-        .map(|(position, site)| format!(" WHEN {} THEN {position}", st.bind(site.as_str())))
+        .map(|(position, site)| format!(" WHEN {} THEN {position}", st.bind(site.clone())))
         .collect::<String>();
     let sql = format!(
-        "SELECT {}, {tier} AS tier FROM oxleaf_search_docs sd {} \
+        "SELECT {SUMMARY_COLUMNS}, {tier} AS tier FROM oxleaf_search_docs sd {} \
          JOIN oxleaf_localizations c ON c.leaf_id = sd.leaf_id AND c.site = sd.site \
          JOIN oxleaf_leaves l ON l.id = c.leaf_id{SUMMARY_COPIES} WHERE {conditions} \
          ORDER BY tier, sd.updated_at DESC, CASE c.site{site_order} END, l.seq{}",
-        summary_columns(backend),
         search_join(backend),
         limit_clause(backend, Some(spec.limit), spec.offset),
     );
     let items = exec
-        .fetch_all(&sql, st.binds)
+        .fetch_all::<LeafHitRow>(&sql, st.binds)
         .await?
-        .iter()
-        .map(|row| {
-            Ok(LeafHit {
-                leaf: summary(row)?,
-                tier: tier_of(row)?,
-            })
-        })
-        .collect::<Result<Vec<_>, StorageError>>()?;
+        .into_iter()
+        .map(|row| row.0)
+        .collect();
     Ok(SearchPage { items, total })
+}
+
+/// A row of the page of a leaf search: a summary and its tier.
+struct LeafHitRow(LeafHit);
+
+impl FromRow for LeafHitRow {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        Ok(LeafHitRow(LeafHit {
+            leaf: summary(row)?,
+            tier: tier_of(row)?,
+        }))
+    }
+}
+
+/// A row of an asset search: the asset and its tier.
+struct AssetHitRow(AssetHit);
+
+impl FromRow for AssetHitRow {
+    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        Ok(AssetHitRow(AssetHit {
+            asset: row.try_get::<AssetId>("asset_id")?,
+            tier: tier_of(row)?,
+        }))
+    }
 }
 
 /// The conditions of a leaf search over the search document `sd`, the localization `c` and the
@@ -120,7 +140,7 @@ pub(crate) async fn search_leaves(
 fn leaf_conditions(st: &mut Statement, spec: &LeafSearch, terms: &Terms) -> String {
     let mut all = vec![
         "sd.kind = 'leaf'".to_owned(),
-        in_list(st, "sd.site", spec.sites.iter().map(String::as_str)),
+        in_list(st, "sd.site", spec.sites.iter().cloned()),
         match_condition(st, terms, Profile::Leaves),
         "NOT c.trashed".to_owned(),
     ];
@@ -128,11 +148,7 @@ fn leaf_conditions(st: &mut Statement, spec: &LeafSearch, terms: &Terms) -> Stri
         all.push("c.state <> 'absent'".to_owned());
     }
     if let Some(types) = &spec.content_types {
-        all.push(in_list(
-            st,
-            "c.content_type",
-            types.iter().map(String::as_str),
-        ));
+        all.push(in_list(st, "c.content_type", types.iter().cloned()));
     }
     let sites: Vec<&str> = spec.sites.iter().map(String::as_str).collect();
     if let Some(scope) = scope_condition(st, &spec.scope, &sites) {
@@ -170,18 +186,10 @@ pub(crate) async fn search_assets(
         search_join(backend),
         limit_clause(backend, Some(limit), 0),
     );
-    exec.fetch_all(&sql, st.binds)
+    Ok(exec
+        .fetch_all::<AssetHitRow>(&sql, st.binds)
         .await?
-        .iter()
-        .map(|row| {
-            let asset =
-                AssetId::from_uuid(row.uuid("asset_id")?).map_err(|_| StorageError::Database {
-                    message: "an asset search document holds the nil UUID".to_owned(),
-                })?;
-            Ok(AssetHit {
-                asset,
-                tier: tier_of(row)?,
-            })
-        })
-        .collect()
+        .into_iter()
+        .map(|row| row.0)
+        .collect())
 }

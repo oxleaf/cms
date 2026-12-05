@@ -8,7 +8,8 @@
 //!
 //! The two implementations live in `postgres/` and `sqlite/` (the only subdirectories); what they
 //! share lives in the files beside them. Storage issues SQL through the app's default connection
-//! of Laravel Rust, so it shares the pool and the transaction of an action (FA-1, FA-2).
+//! of Laravel Rust, with the framework's typed binds and row decoding, so it shares the pool and
+//! the transaction of an action (FA-1, FA-2, D-FIT-05).
 
 mod backend;
 mod contract;
@@ -19,7 +20,6 @@ mod error;
 mod exec;
 mod find;
 mod fulltext;
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod handle;
 mod index_state;
 mod limits;
@@ -49,9 +49,10 @@ pub use self::backend::Backend;
 pub use self::contract::{Storage, StorageRead};
 pub use self::document::{DocKind, Document, ENVELOPE_FORMAT, Fields, Variant};
 pub use self::error::StorageError;
-/// The parameters and rows of the other modules' statements inside a `Tx` (`Tx::framework`) or
-/// on committed state (`Reader`), and what a `Tx` shares with its storage handle.
-pub(crate) use self::exec::{Bind, Exec, Row, Shared};
+/// How the other modules run their statements inside a `Tx` (`Tx::framework`) or on committed
+/// state (`Reader`), how they read a `json` column, and what a `Tx` shares with its storage
+/// handle.
+pub(crate) use self::exec::{Exec, Shared, StoredJson};
 /// Where stored leaves sit, for permission evaluation (docs/spec/editorial-access.md 12.4, 12.6).
 pub(crate) use self::places::{StoredPlace, leaves_at, place, subtree, trash_marks};
 pub use self::plan::{INDEX_PLAN_VERSION, IndexPlan, IndexedField};
@@ -85,9 +86,9 @@ pub use crate::search::AssetSearchDoc;
 ///
 /// # Errors
 ///
-/// `StorageError::UnsupportedDatabase` for a driver other than Postgres and SQLite, and for one
-/// whose cargo feature (`postgres`, `sqlite`) is off.
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
+/// `StorageError::UnsupportedDatabase` for a driver other than Postgres and SQLite, for one whose
+/// cargo feature (`postgres`, `sqlite`) is off, and for a connection whose `time_precision` is
+/// below 3 (2.2 rule 2).
 pub fn open(
     connection: laravel::db::AnyConnection,
     schema: std::sync::Arc<crate::schema::SchemaDescription>,
@@ -104,7 +105,6 @@ pub fn open(
 /// # Errors
 ///
 /// As [`open`].
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub(crate) fn open_with_roles(
     connection: laravel::db::AnyConnection,
     schema: std::sync::Arc<crate::schema::SchemaDescription>,
@@ -117,19 +117,25 @@ pub(crate) fn open_with_roles(
     Ok(std::sync::Arc::new(handle))
 }
 
-/// The backend of a connection's driver.
+/// The fewest fractional digits of seconds the connection may keep of a bound time: the
+/// framework truncates a bound time to the connection's `time_precision`, and storage keeps
+/// milliseconds (2.2 rule 2).
+const MIN_TIME_PRECISION: u8 = 3;
+
+/// The backend of a connection's driver, from its configuration; it opens no connection.
 ///
 /// # Errors
 ///
-/// `StorageError::UnsupportedDatabase` for a driver other than Postgres and SQLite.
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
+/// `StorageError::UnsupportedDatabase` for a driver other than Postgres and SQLite, and for a
+/// connection whose `time_precision` is below 3.
 fn backend_of(connection: &laravel::db::AnyConnection) -> Result<Backend, StorageError> {
-    use laravel::db::Driver;
-
-    Backend::from_driver(match connection.driver() {
-        Driver::Postgres => "postgres",
-        Driver::Sqlite => "sqlite",
-        Driver::MySql => "mysql",
-        Driver::MariaDb => "mariadb",
-    })
+    let driver = connection.driver();
+    let backend = Backend::try_from(driver)?;
+    let precision = connection.configuration().time_precision;
+    if precision < MIN_TIME_PRECISION {
+        return Err(StorageError::UnsupportedDatabase {
+            driver: format!("{driver} with time_precision {precision}"),
+        });
+    }
+    Ok(backend)
 }

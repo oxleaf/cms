@@ -17,7 +17,9 @@ use std::sync::{Mutex, PoisonError};
 
 use laravel::time::Timestamp;
 
-use super::exec::{Bind, Exec, Shared};
+use laravel::db::Value;
+
+use super::exec::{Exec, Shared};
 use super::{IndexStatus, StorageError};
 use crate::query::QueryError;
 
@@ -79,9 +81,8 @@ pub(crate) async fn record_empty_scopes(
     at: Timestamp,
 ) -> Result<Vec<String>, StorageError> {
     let shared = exec.shared();
-    let backend = exec.backend();
     let scopes = scopes(shared);
-    let mut binds: Vec<Bind> = vec![Bind::from(at), LAYOUT_SCOPE.into()];
+    let mut binds: Vec<Value<'_>> = vec![at.into(), LAYOUT_SCOPE.into()];
     let mut selects = Vec::with_capacity(scopes.len());
     for (scope, fingerprint) in scopes {
         let n = binds.len();
@@ -95,18 +96,13 @@ pub(crate) async fn record_empty_scopes(
     }
     let sql = format!(
         "INSERT INTO oxleaf_index_state (scope, fingerprint, rebuilt_at) \
-         SELECT s.scope, s.fingerprint, {} FROM ({}) s \
+         SELECT s.scope, s.fingerprint, $1 FROM ({}) s \
          WHERE NOT EXISTS (SELECT 1 FROM oxleaf_index_state x WHERE x.scope = s.scope) \
          AND NOT EXISTS (SELECT 1 FROM oxleaf_leaves l WHERE s.scope = $2 OR l.content_type = s.scope) \
          ON CONFLICT (scope) DO NOTHING RETURNING scope",
-        backend.time_param(1),
         selects.join(" UNION ALL "),
     );
-    exec.fetch_all(&sql, binds)
-        .await?
-        .iter()
-        .map(|row| row.text("scope"))
-        .collect()
+    exec.insert_returning(&sql, binds).await
 }
 
 /// Which scopes are stale (8.6): reads `oxleaf_index_state` and writes the rows of scopes that
@@ -114,14 +110,13 @@ pub(crate) async fn record_empty_scopes(
 pub(crate) async fn status(exec: &mut Exec<'_>) -> Result<IndexStatus, StorageError> {
     let shared = exec.shared();
     let stored: BTreeMap<String, String> = exec
-        .fetch_all(
+        .fetch_all::<(String, String)>(
             "SELECT scope, fingerprint FROM oxleaf_index_state",
             Vec::new(),
         )
         .await?
-        .iter()
-        .map(|row| Ok((row.text("scope")?, row.text("fingerprint")?)))
-        .collect::<Result<_, StorageError>>()?;
+        .into_iter()
+        .collect();
     let scopes = scopes(shared);
     let missing = scopes.iter().any(|(scope, _)| !stored.contains_key(scope));
     let recorded: HashSet<String> = if missing {

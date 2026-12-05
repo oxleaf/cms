@@ -15,15 +15,16 @@ use laravel::db::{AnyConnection, AnyTransaction};
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use super::StorageError;
-use super::exec::database_error;
+use super::exec::{Exec, database_error};
 
 /// The oldest supported version (RETURNING, partial indexes).
 const MIN_VERSION: (u32, u32) = (3, 35);
 
-/// The framework's managed transaction begins with a plain deferred `BEGIN`, and the other
-/// modules must be able to join it (FA-1), so storage cannot send `BEGIN IMMEDIATE`. A write as
-/// the first statement takes the database's write lock at once, which has the same effect
-/// (FA-7). It changes no row. It stands in for `BEGIN IMMEDIATE` and is not counted.
+/// The framework's managed transaction begins with a plain deferred `BEGIN` and cannot begin
+/// `IMMEDIATE` (docs/spec/architecture.md section 10), and the other modules must be able to
+/// join it (FA-1). A write as the first statement takes the database's write lock at once, which
+/// has the same effect (5.5 rule 8). It changes no row. It stands in for `BEGIN IMMEDIATE` and is
+/// not counted.
 const TAKE_WRITE_LOCK: &str = "UPDATE oxleaf_trees SET tree_version = tree_version WHERE 0";
 
 /// The write lock of every SQLite database this process opened, by the connection's source.
@@ -45,22 +46,16 @@ pub(crate) fn write_lock(connection: &AnyConnection) -> Arc<Mutex<()>> {
 }
 
 /// Refuses a SQLite older than 3.35 or without FTS5 (FA-4).
-pub(crate) async fn check_version(connection: &AnyConnection) -> Result<(), StorageError> {
-    let rows = connection
-        .query(
+pub(crate) async fn check_version(exec: &mut Exec<'_>) -> Result<(), StorageError> {
+    let (version, fts5) = exec
+        .fetch_optional::<(String, i64)>(
             "SELECT sqlite_version() AS version, sqlite_compileoption_used('ENABLE_FTS5') AS fts5",
+            Vec::new(),
         )
-        .select()
-        .await
-        .map_err(database_error)?;
-    let row = rows.first().ok_or_else(|| StorageError::Database {
-        message: "SQLite returned no version".to_owned(),
-    })?;
-    let unreadable = |error: laravel::Error| StorageError::Database {
-        message: format!("cannot read the SQLite version: {error:#}"),
-    };
-    let version = row.try_get::<String>("version").map_err(unreadable)?;
-    let fts5 = row.try_get::<i64>("fts5").map_err(unreadable)?;
+        .await?
+        .ok_or_else(|| StorageError::Database {
+            message: "SQLite returned no version".to_owned(),
+        })?;
     let mut parts = version
         .split('.')
         .map(|part| part.parse::<u32>().unwrap_or(0));
@@ -68,16 +63,18 @@ pub(crate) async fn check_version(connection: &AnyConnection) -> Result<(), Stor
     if number < MIN_VERSION || fts5 != 1 {
         return Err(StorageError::UnsupportedDatabase {
             driver: if fts5 == 1 {
-                format!("sqlite {version}")
+                format!("SQLite {version}")
             } else {
-                format!("sqlite {version} without FTS5")
+                format!("SQLite {version} without FTS5")
             },
         });
     }
     Ok(())
 }
 
-/// Takes the write lock, opens the framework transaction and makes it a write transaction.
+/// Takes the write lock, opens the framework transaction and makes it a write transaction. The
+/// no-op first write is part of `BEGIN`, so it bypasses `Exec` and is not counted (storage.md
+/// 2.1, 13.2).
 pub(crate) async fn begin(
     connection: &AnyConnection,
     lock: &Arc<Mutex<()>>,
