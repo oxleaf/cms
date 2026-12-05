@@ -128,7 +128,7 @@ async fn ac_fixt_15_the_fixture_password_and_the_fixture_agent_token_authenticat
     let app = TestApp::fixture(Fixture::Ux).await;
     let input = oxleaf::auth::SignIn {
         email: "ada@oxleaf.test".to_owned(),
-        password: FIXTURE_PASSWORD.to_owned(),
+        password: FIXTURE_PASSWORD.into(),
     };
 
     let started = app

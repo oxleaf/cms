@@ -8,7 +8,6 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::{Error, Event, Principal, Runtime};
-use crate::action::registry::BoxFuture;
 use crate::audit::AuditTargetDraft;
 use crate::auth::{Access, Capability, CurrentUser, LeafAction};
 use crate::schema::SchemaDescription;
@@ -85,26 +84,6 @@ pub struct ActionCx<'a> {
     tx: Tx,
     /// The signed-in session the transport ran the dispatch in, if any.
     session: Option<CurrentUser>,
-    /// The writes that commit even when the dispatch fails (see [`KeptWrite`]).
-    kept: Vec<Box<dyn KeptWrite>>,
-}
-
-/// A write that an action asks to keep even when its dispatch fails: the throttle hit of a wrong
-/// current password in `ChangePassword` (editorial-access.md 11.4, 11.7), which counts although
-/// the action answers `ValidationFailed` and stores nothing else.
-///
-/// When steps 5 to 7 of the pipeline fail after an action kept a write, the dispatcher rolls the
-/// action's transaction back first, then runs every kept write in one transaction of its own at
-/// the dispatch's now, commits it, and returns the action's error. Nothing is audited, emitted or
-/// recorded for it. A dispatch that succeeds drops its kept writes: the action writes what it
-/// needs through its own transaction.
-pub(crate) trait KeptWrite: Send + Sync {
-    /// Performs the write through `tx`.
-    fn run<'t>(
-        self: Box<Self>,
-        tx: &'t mut Tx,
-        now: DateTime<Utc>,
-    ) -> BoxFuture<'t, Result<(), Error>>;
 }
 
 impl std::fmt::Debug for ActionCx<'_> {
@@ -129,13 +108,7 @@ impl<'a> ActionCx<'a> {
             runtime,
             tx,
             session: crate::auth::session::signed_in(),
-            kept: Vec::new(),
         }
-    }
-
-    /// Takes the writes that the action asked to keep on failure.
-    pub(crate) fn take_kept(&mut self) -> Vec<Box<dyn KeptWrite>> {
-        std::mem::take(&mut self.kept)
     }
 
     /// The transaction, handed back to the dispatcher after `execute`.
@@ -186,11 +159,6 @@ impl ActionCx<'_> {
     /// (editorial-access.md 11.7). `None` outside such a context.
     pub(crate) fn session(&self) -> Option<CurrentUser> {
         self.session
-    }
-
-    /// Keeps a write even when the dispatch fails (see [`KeptWrite`]).
-    pub(crate) fn keep_on_failure(&mut self, write: Box<dyn KeptWrite>) {
-        self.kept.push(write);
     }
 }
 

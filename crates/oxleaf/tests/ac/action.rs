@@ -859,7 +859,7 @@ async fn the_outputs_of_the_reads_fit_their_output_schemas() {
     let ada = fixture_id("user.ada").to_string();
     let input = oxleaf::auth::SignIn {
         email: "ada@oxleaf.test".to_owned(),
-        password: oxleaf::testing::FIXTURE_PASSWORD.to_owned(),
+        password: oxleaf::testing::FIXTURE_PASSWORD.into(),
     };
     let started = app
         .scope(async move || oxleaf::auth::sign_in(input).await)
@@ -1010,8 +1010,8 @@ async fn ac_action_41_a_new_password_appears_in_no_audit_entry_event_or_write_lo
     let output = app
         .as_user("eddie")
         .dispatch(oxleaf::auth::ChangePassword {
-            current_password: oxleaf::testing::FIXTURE_PASSWORD.to_owned(),
-            new_password: secret.to_owned(),
+            current_password: oxleaf::testing::FIXTURE_PASSWORD.into(),
+            new_password: secret.into(),
         })
         .await
         .expect("eddie changes his password");
@@ -1033,7 +1033,7 @@ async fn ac_action_41_a_new_password_appears_in_no_audit_entry_event_or_write_lo
     // The new password works.
     let input = oxleaf::auth::SignIn {
         email: "eddie@oxleaf.test".to_owned(),
-        password: secret.to_owned(),
+        password: secret.into(),
     };
     app.scope(async move || oxleaf::auth::sign_in(input).await)
         .await

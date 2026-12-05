@@ -8,11 +8,12 @@
 //! handler, a console command, a job or `Application::scope`.
 
 use chrono::{DateTime, TimeDelta, Utc};
+use laravel::hash::Password;
 use serde_json::json;
 
 use super::mail::{self, Recipient};
 use super::store::{self, TokenRecord, TokenTable};
-use super::throttle::{self, FORGOT};
+use super::throttle::{self, Attempt, FORGOT};
 use super::{UserStatus, password, secret, session};
 use crate::action::{Actor, Error, ErrorData, ErrorKind, Source};
 use crate::audit::{AuditCode, AuditLog, AuditTargetDraft, NewAuditEntry, TargetKind};
@@ -24,40 +25,37 @@ const RESET_LIFETIME: TimeDelta = TimeDelta::minutes(60);
 
 /// Mails a password reset link (11.5, 11.8).
 ///
-/// For an `active` user with that email (trimmed, without case), and while the limit
-/// `forgot:{email}` (3 mails within 60 minutes) allows, it stores a reset token that expires 60
-/// minutes later and hands the reset mail to the mailer, in one transaction. An unknown email, an
-/// `invited` or a `deactivated` user, and a request over the limit get no mail and the same
-/// answer, so the result never tells whether an address has an account.
+/// It first counts the request on the limit `forgot:{email}` (3 within 60 minutes), for every
+/// email (trimmed, without case), and commits the count at once. For an `active` user with that
+/// email, and while the limit allows, it stores a reset token that expires 60 minutes later and
+/// hands the reset mail to the mailer, in one transaction. An unknown email, an `invited` or a
+/// `deactivated` user, and a request over the limit get no mail and the same answer, so the
+/// result never tells whether an address has an account.
 ///
 /// # Errors
 ///
-/// `Unavailable` when the mail cannot be handed to the mailer; nothing is stored then.
-/// `Internal` when the database fails.
+/// `Unavailable` when the request cannot be counted, or when the mail cannot be handed to the
+/// mailer; no reset token is stored then. `Internal` when the database fails.
 ///
 /// # Panics
 ///
 /// Panics outside an app (a request, a console command, a job or `Application::scope`).
 pub async fn password_forgot(email: &str) -> Result<(), Error> {
     let email_key = store::email_key(email);
-    let throttle_key = throttle::forgot_key(&email_key);
     let storage = session::storage().await?;
-    let mut tx = storage.begin().await?;
-    let now = tx.shared().clock.now();
+    let now = crate::clock::now();
 
+    let key = throttle::forgot_key(&email_key);
+    if let Attempt::Limited { .. } = throttle::attempt(&*storage, &key, FORGOT, now).await? {
+        return Ok(());
+    }
+
+    let mut tx = storage.begin().await?;
     let user = store::find_user_by_email_key(&mut tx, &email_key).await?;
     let Some(user) = user.filter(|user| user.status == UserStatus::Active) else {
         tx.rollback().await?;
         return Ok(());
     };
-    if throttle::exceeded(&mut tx, &throttle_key, FORGOT, now)
-        .await?
-        .is_some()
-    {
-        tx.rollback().await?;
-        return Ok(());
-    }
-
     let token = secret::Secret::generate()?;
     store::insert_password_reset(
         &mut tx,
@@ -68,7 +66,6 @@ pub async fn password_forgot(email: &str) -> Result<(), Error> {
         now + RESET_LIFETIME,
     )
     .await?;
-    throttle::hit(&mut tx, &throttle_key, FORGOT, now).await?;
     if let Err(error) =
         mail::send_password_reset(&mut tx, Recipient::from(&user), &token.token).await
     {
@@ -119,8 +116,8 @@ pub async fn password_reset_check(token: &str) -> Result<bool, Error> {
 /// # Panics
 ///
 /// As [`password_forgot`].
-pub async fn password_reset(token: &str, password: &str) -> Result<(), Error> {
-    password::check(password, "password")?;
+pub async fn password_reset(token: &str, password: Password) -> Result<(), Error> {
+    password::check(password.as_str(), "password")?;
     if !secret::is_well_formed(token) {
         return Err(token_invalid());
     }
@@ -139,7 +136,7 @@ pub async fn password_reset(token: &str, password: &str) -> Result<(), Error> {
         return Err(token_expired());
     }
 
-    let hash = password::hash(password)?;
+    let hash = password::hash(&password).await?;
     store::set_password_hash(&mut tx, reset.user, &hash).await?;
     store::delete_tokens_of(&mut tx, TokenTable::PasswordResets, reset.user).await?;
     session::end_sessions(&mut tx, reset.user).await?;

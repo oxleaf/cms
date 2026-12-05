@@ -1459,7 +1459,7 @@ async fn read(
 async fn session_view(app: &TestApp, name: &str) -> serde_json::Value {
     let input = oxleaf::auth::SignIn {
         email: format!("{name}@oxleaf.test"),
-        password: FIXTURE_PASSWORD.to_owned(),
+        password: FIXTURE_PASSWORD.into(),
     };
     let started = app
         .scope(async move || oxleaf::auth::sign_in(input).await)

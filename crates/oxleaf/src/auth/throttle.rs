@@ -1,34 +1,41 @@
 //! Rate limits per key in `oxleaf_throttles` (docs/spec/editorial-access.md 11.4).
 //!
-//! A limit allows `max` hits within a window that starts at the first hit and lasts `window`, on
-//! the app clock. Once a window holds `max` hits, the limit is exceeded until the window ends;
-//! the next hit after that starts a new window. Times come from the caller (the app clock read
-//! once per operation), so one operation sees one now.
+//! A limit allows `max` attempts within a window that starts at the first attempt and lasts
+//! `window`, on the app clock. Every attempt is counted before it is checked: [`attempt`] counts
+//! it with one atomic statement, in a transaction of its own that commits at once, and tells
+//! whether the attempt is within the limit. An attempt over the limit is refused without a check,
+//! and still counts, but never extends the window; the first attempt after the window ended
+//! starts a new one. A success clears the key with [`clear`], inside the transaction that records
+//! the success. Times come from the caller (the app clock read once per operation), so one
+//! operation sees one now.
 //!
-//! The functions run inside the operation's `Tx`: a hit and the operation's other writes commit
-//! or roll back together.
+//! The framework's rate limiter is a token bucket in the default cache store (memory unless
+//! configured), which would let more attempts through and forget them on a deploy
+//! (docs/spec/architecture.md 10), so the lockout keeps its own durable, shared fixed window.
 
 use chrono::{DateTime, TimeDelta, Utc};
 
 use super::store;
-use crate::action::Error;
-use crate::storage::Tx;
+use crate::action::{Error, ErrorData, ErrorKind};
+use crate::storage::{Storage, Tx};
 
-/// A rate limit: at most `max` hits within `window`, counted from the first hit of the window.
+/// A rate limit: at most `max` attempts within `window`, counted from the first attempt of the
+/// window.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct Limit {
     pub(crate) max: u32,
     pub(crate) window: TimeDelta,
 }
 
-/// Failed sign-ins, failed `session_reauth` and wrong current passwords in `ChangePassword`: 5
-/// within 60 seconds, per email (11.4).
+/// Sign-in attempts (`sign_in`, `session_reauth` and the current-password check of
+/// `ChangePassword`): 5 within 60 seconds, per email, cleared by a success (11.4).
 pub(crate) const SIGN_IN: Limit = Limit {
     max: 5,
     window: TimeDelta::seconds(60),
 };
 
-/// Password reset mails: 3 within 60 minutes, per email (11.4).
+/// Password reset requests, whether or not they send a mail: 3 within 60 minutes, per email
+/// (11.4).
 pub(crate) const FORGOT: Limit = Limit {
     max: 3,
     window: TimeDelta::minutes(60),
@@ -44,36 +51,53 @@ pub(crate) fn forgot_key(email_key: &str) -> String {
     format!("forgot:{email_key}")
 }
 
-/// `Some(seconds left in the window, rounded up)` when the window of `key` already holds
-/// `limit.max` hits at `now`; `None` while the limit allows another. A window ends at its start
-/// plus `limit.window`; a start after `now` (the test clock moved back) still counts as the
-/// current window.
-pub(crate) async fn exceeded(
-    tx: &mut Tx,
-    key: &str,
-    limit: Limit,
-    now: DateTime<Utc>,
-) -> Result<Option<u32>, Error> {
-    Ok(store::throttle(tx, key)
-        .await?
-        .and_then(|row| retry_after(row, limit, now)))
+/// What [`attempt`] found.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Attempt {
+    /// The attempt is within the limit: check it.
+    Allowed,
+    /// The window already held `max` attempts: refuse this one without a check, for the seconds
+    /// left in the window, rounded up.
+    Limited { retry_after_seconds: u32 },
 }
 
-/// Counts one hit for `key` at `now`: in the current window, or as the first of a new one when
-/// there is none or it ended.
-pub(crate) async fn hit(
-    tx: &mut Tx,
+/// Counts one attempt for `key` at `now`, commits it at once in a transaction of its own, and
+/// tells whether the attempt is within `limit`. Concurrent attempts each get a count of their
+/// own, so no more than `limit.max` of them are allowed within a window.
+///
+/// # Errors
+///
+/// `Unavailable` when the attempt cannot be counted and committed: the caller refuses the attempt
+/// before any check. The cause is reported, not returned.
+pub(crate) async fn attempt(
+    storage: &dyn Storage,
     key: &str,
     limit: Limit,
     now: DateTime<Utc>,
-) -> Result<(), Error> {
-    match store::throttle(tx, key).await? {
-        None => store::insert_throttle(tx, key, now).await,
-        Some(row) if now < row.window_started_at + limit.window => {
-            store::count_throttle(tx, key).await
-        }
-        Some(_) => store::restart_throttle(tx, key, now).await,
-    }
+) -> Result<Attempt, Error> {
+    let counted = async {
+        let mut tx = storage.begin().await?;
+        let row = store::count_attempt(&mut tx, key, now, now - limit.window).await?;
+        tx.commit().await?;
+        Ok::<_, Error>(row)
+    };
+    let row = counted.await.map_err(|error| {
+        laravel::report(laravel::Error::msg(format!(
+            "oxleaf: an attempt could not be counted: {}",
+            error.message
+        )));
+        Error::new(
+            ErrorKind::Unavailable,
+            "The attempt could not be counted; try again.",
+            ErrorData::None,
+        )
+    })?;
+    Ok(match retry_after(row, limit, now) {
+        None => Attempt::Allowed,
+        Some(retry_after_seconds) => Attempt::Limited {
+            retry_after_seconds,
+        },
+    })
 }
 
 /// Removes the row of `key`: its count starts again from nothing.
@@ -81,10 +105,12 @@ pub(crate) async fn clear(tx: &mut Tx, key: &str) -> Result<(), Error> {
     store::delete_throttle(tx, key).await
 }
 
-/// The seconds until the window of `row` ends, rounded up, when it is full at `now`.
+/// The seconds until the window of `row` ends, rounded up, when `row` counts more than
+/// `limit.max` attempts at `now`. A window that started after `now` (the test clock moved back)
+/// is still the current one.
 fn retry_after(row: store::ThrottleRecord, limit: Limit, now: DateTime<Utc>) -> Option<u32> {
     let ends = row.window_started_at + limit.window;
-    if row.count < limit.max || now >= ends {
+    if row.count <= limit.max || now >= ends {
         return None;
     }
     let millis = (ends - now).num_milliseconds();
@@ -108,8 +134,9 @@ mod tests {
     }
 
     #[test]
-    fn a_full_window_tells_the_seconds_left_rounded_up() {
-        let full = row("2026-12-01T12:00:00Z", 5);
+    fn an_attempt_over_the_limit_tells_the_seconds_left_rounded_up() {
+        // The sixth attempt of the window.
+        let full = row("2026-12-01T12:00:00Z", 6);
 
         assert_eq!(
             retry_after(full, SIGN_IN, at("2026-12-01T12:00:00Z")),
@@ -137,25 +164,28 @@ mod tests {
     }
 
     #[test]
-    fn a_window_with_room_left_allows_another_hit() {
-        assert_eq!(
-            retry_after(
-                row("2026-12-01T12:00:00Z", 4),
-                SIGN_IN,
-                at("2026-12-01T12:00:10Z")
-            ),
-            None
-        );
+    fn the_attempts_up_to_the_limit_are_allowed() {
+        for count in 1..=5 {
+            assert_eq!(
+                retry_after(
+                    row("2026-12-01T12:00:00Z", count),
+                    SIGN_IN,
+                    at("2026-12-01T12:00:10Z")
+                ),
+                None,
+                "attempt {count}"
+            );
+        }
         assert_eq!(sign_in_key("ada@oxleaf.test"), "sign_in:ada@oxleaf.test");
     }
 
     #[test]
     fn the_reset_mail_limit_allows_three_within_an_hour() {
-        let full = row("2026-12-01T12:00:00Z", 3);
+        let full = row("2026-12-01T12:00:00Z", 4);
 
         assert_eq!(
             retry_after(
-                row("2026-12-01T12:00:00Z", 2),
+                row("2026-12-01T12:00:00Z", 3),
                 FORGOT,
                 at("2026-12-01T12:30:00Z")
             ),

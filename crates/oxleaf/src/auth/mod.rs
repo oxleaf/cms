@@ -19,7 +19,8 @@
 //! [`authenticate`] resolves a request to its [`CurrentUser`] through that cookie (11.2 to 11.4).
 //! [`password_forgot`] mails a reset link and [`password_reset`] sets a new password with it
 //! (11.5); [`invitation_accept`] sets an invited user's password and signs them in (11.6). The
-//! two mails (11.8) go through the framework's mailer, inside the operation's transaction.
+//! two mails (11.8), [`InvitationMail`] and [`PasswordResetMail`], are framework mailables, sent
+//! inside the operation's transaction; their links carry the token in the URL fragment.
 //! [`ui_state_set`] stores the last used site, the sidebar state and the recent leaves (11.10).
 //!
 //! The user actions ([`InviteUser`], [`ResendInvitation`], [`UpdateUser`], [`DeactivateUser`],
@@ -71,9 +72,11 @@ mod users;
 
 pub(crate) use self::access::with_loaded_token;
 pub use self::access::{Access, AccessSummary, PanelAccess, SiteAccess, ViewFilter};
+pub(crate) use self::account::count_change_attempt;
 pub use self::account::{ChangePassword, UpdateAccount};
 pub use self::assignment::{AssignmentInput, PanelLimit, RoleAssignment, Scope};
 pub use self::invitation::{InvitationState, invitation_accept, invitation_check};
+pub use self::mail::{InvitationMail, PasswordResetMail};
 pub use self::read::{
     InvitationInfo, RoleDetail, RoleGet, RoleHolder, RoleItems, RoleList, RoleSummary, SessionGet,
     SessionUser, SessionView, UiStateView, UserDetail, UserGet, UserList, UserSummary,

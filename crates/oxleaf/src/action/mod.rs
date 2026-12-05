@@ -59,8 +59,6 @@ pub(crate) use self::error::time_text;
 pub(crate) use self::event::Emitter;
 #[cfg(feature = "testing")]
 pub(crate) use self::event::Observer;
-pub(crate) use self::meta::KeptWrite;
-pub(crate) use self::registry::BoxFuture;
 pub(crate) use self::runtime::Runtime;
 pub(crate) use self::runtime::actor_ref;
 

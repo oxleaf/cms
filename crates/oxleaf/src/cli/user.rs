@@ -170,10 +170,7 @@ impl UserCommand {
             let shared = tx.shared();
             let expires_at = shared.clock.now() + crate::auth::INVITATION_LIFETIME;
             let token = provision::invitation(&mut tx, user, None, expires_at).await?;
-            let url = format!(
-                "{}/admin/invitation/{token}",
-                shared.sites.admin_origin().trim_end_matches('/')
-            );
+            let url = crate::auth::mail::invitation_link(shared.sites.admin_origin(), &token);
             Some((crate::clock::truncate_to_millis(expires_at), url))
         } else {
             None

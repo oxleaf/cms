@@ -21,12 +21,12 @@ use std::sync::Arc;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use laravel::auth::{Authenticatable, RequestGuard};
-use laravel::hash::PasswordHash;
+use laravel::hash::{Password, PasswordHash};
 use laravel::http::{Method, Request};
 use uuid::Uuid;
 
-use super::store::{self, SessionRecord};
-use super::throttle::{self, SIGN_IN};
+use super::store::{self, SessionRecord, UserRecord};
+use super::throttle::{self, Attempt, SIGN_IN};
 use super::{UserStatus, password, secret};
 use crate::action::{Error, ErrorData, ErrorKind};
 use crate::id::{IdError, UserId, identifier, parse_uuid};
@@ -106,22 +106,14 @@ impl RequestGuard for AdminSessions {
     }
 }
 
-/// What [`sign_in`] and [`session_reauth`] take (11.4).
-#[derive(Clone, PartialEq, Eq)]
+/// What [`sign_in`] and [`session_reauth`] take (11.4). The password's `Debug` form is redacted
+/// (11.5).
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SignIn {
     /// Compared trimmed and without case.
     pub email: String,
     /// Never trimmed.
-    pub password: String,
-}
-
-/// The `Debug` form leaves the password out (11.5).
-impl fmt::Debug for SignIn {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SignIn")
-            .field("email", &self.email)
-            .finish_non_exhaustive()
-    }
+    pub password: Password,
 }
 
 /// A started session (11.4).
@@ -152,23 +144,25 @@ impl fmt::Debug for SessionStarted {
 
 /// Signs a user in with email and password, and starts a session (11.4).
 ///
-/// The email is trimmed and lowercased. Every failure (an unknown email, a wrong password, a
-/// user who is `invited` or `deactivated`) is the same `Unauthenticated` error and counts as one
-/// failed attempt for the throttle `sign_in:{email}`; an unknown email costs a password hash
-/// too. After 5 failures within 60 seconds of the first, every attempt for that email is
-/// `RateLimited` until the window ends. A success removes the throttle row, stores a session
-/// and sets the user's `last_sign_in_at`.
+/// The email is trimmed and lowercased. The attempt is counted on the throttle
+/// `sign_in:{email}` before anything else; over the limit (5 attempts within 60 seconds of the
+/// first) it is `RateLimited` until the window ends, and the password is not checked. Every
+/// failure (an unknown email, a wrong password, a user who is `invited` or `deactivated`) is the
+/// same `Unauthenticated` error; an unknown email costs a password hash too. The password is
+/// verified on the blocking pool with no transaction open. A success clears the throttle, stores
+/// a session and sets the user's `last_sign_in_at`, in one transaction.
 ///
 /// # Errors
 ///
 /// `RateLimited` with `retry_after_seconds` (the seconds left in the window, rounded up);
-/// `Unauthenticated`; `Internal` when the database fails.
+/// `Unauthenticated`; `Unavailable` when the attempt cannot be counted; `Internal` when the
+/// database fails.
 ///
 /// # Panics
 ///
 /// Panics outside an app (a request, a console command, a job or `Application::scope`).
 pub async fn sign_in(input: SignIn) -> Result<SessionStarted, Error> {
-    attempt(input).await
+    password_sign_in(input).await
 }
 
 /// Signs the user in again after their session ended, and starts a new session: the same rules
@@ -182,7 +176,7 @@ pub async fn sign_in(input: SignIn) -> Result<SessionStarted, Error> {
 ///
 /// As [`sign_in`].
 pub async fn session_reauth(input: SignIn) -> Result<SessionStarted, Error> {
-    attempt(input).await
+    password_sign_in(input).await
 }
 
 /// Ends a session (11.3). Ending a session that does not exist (any more) succeeds too.
@@ -323,40 +317,55 @@ fn is_valid(session: &SessionRecord, now: DateTime<Utc>) -> bool {
         && now - session.created_at < ABSOLUTE_LIFETIME
 }
 
-/// One sign-in attempt of [`sign_in`] or [`session_reauth`], in one transaction: the throttle
-/// check, the password check and the attempt's writes.
-async fn attempt(input: SignIn) -> Result<SessionStarted, Error> {
+/// One sign-in of [`sign_in`] or [`session_reauth`]: count the attempt, read the user, verify the
+/// password with no transaction open, then start the session in one transaction.
+async fn password_sign_in(input: SignIn) -> Result<SessionStarted, Error> {
     let email_key = store::email_key(&input.email);
-    let throttle_key = throttle::sign_in_key(&email_key);
     let storage = storage().await?;
-    let mut tx = storage.begin().await?;
-    let now = tx.shared().clock.now();
+    let now = crate::clock::now();
 
-    if let Some(retry_after_seconds) =
-        throttle::exceeded(&mut tx, &throttle_key, SIGN_IN, now).await?
+    let key = throttle::sign_in_key(&email_key);
+    if let Attempt::Limited {
+        retry_after_seconds,
+    } = throttle::attempt(&*storage, &key, SIGN_IN, now).await?
     {
-        tx.rollback().await?;
         return Err(rate_limited(retry_after_seconds));
     }
 
-    let user = store::find_user_by_email_key(&mut tx, &email_key).await?;
-    // The hash is computed whether or not the user exists or has a password (11.4 rule 3).
-    let password_matches = match user.as_ref().and_then(|user| user.password_hash.as_deref()) {
-        Some(hash) => password::verify(&input.password, hash),
-        None => password::verify_nobody(&input.password),
+    let user = {
+        let mut tx = storage.begin().await?;
+        let user = store::find_user_by_email_key(&mut tx, &email_key).await?;
+        tx.rollback().await?;
+        user
     };
-    match user {
-        Some(user) if password_matches && user.status == UserStatus::Active => {
-            let started = start_session(&mut tx, user.id, &email_key).await?;
-            tx.commit().await?;
-            Ok(started)
-        }
-        _ => {
-            throttle::hit(&mut tx, &throttle_key, SIGN_IN, now).await?;
-            tx.commit().await?;
-            Err(wrong_credentials())
-        }
+    // The hash is computed whether or not the user exists or has a password (11.4 rule 3).
+    let password_matches = match user.as_ref().and_then(|user| user.password_hash.as_ref()) {
+        Some(hash) => password::verify(&input.password, hash).await,
+        None => password::verify_nobody(&input.password).await,
+    };
+    let Some(user) = user.filter(|user| password_matches && user.status == UserStatus::Active)
+    else {
+        return Err(wrong_credentials());
+    };
+
+    let mut tx = storage.begin().await?;
+    if !is_unchanged(&mut tx, &user).await? {
+        tx.rollback().await?;
+        return Err(wrong_credentials());
     }
+    let started = start_session(&mut tx, user.id, &email_key).await?;
+    tx.commit().await?;
+    Ok(started)
+}
+
+/// Whether the user is still `active` with the hash the password was verified against: a reset
+/// or a deactivation that committed while the password was verified wins.
+async fn is_unchanged(tx: &mut Tx, verified: &UserRecord) -> Result<bool, Error> {
+    Ok(store::find_user(tx, verified.id)
+        .await?
+        .is_some_and(|user| {
+            user.status == UserStatus::Active && user.password_hash == verified.password_hash
+        }))
 }
 
 /// Starts a session for a user inside `tx`, exactly as a successful sign-in does once the
@@ -556,7 +565,7 @@ mod tests {
         };
         let input = SignIn {
             email: "ada@oxleaf.test".to_owned(),
-            password: "oxleaf-fixture-password-1".to_owned(),
+            password: Password::from("oxleaf-fixture-password-1"),
         };
 
         let debug = format!("{started:?} {input:?}");
@@ -665,16 +674,14 @@ mod kit_tests {
     async fn starting_a_session_clears_the_throttle_and_sets_the_last_sign_in() {
         let app = TestApp::fixture(Fixture::Ux).await;
         app.clock().set(at("2026-12-02T09:30:00Z"));
-        let mut tx = app.storage().begin().await.expect("a transaction");
-        throttle::hit(
-            &mut tx,
+        throttle::attempt(
+            &*app.storage(),
             "sign_in:eddie@oxleaf.test",
             SIGN_IN,
             at("2026-12-02T09:29:00Z"),
         )
         .await
-        .expect("a hit");
-        tx.commit().await.expect("the commit");
+        .expect("an attempt");
         assert_eq!(app.database().count("oxleaf_throttles").await, 1);
 
         let session = started(&app, "eddie").await;

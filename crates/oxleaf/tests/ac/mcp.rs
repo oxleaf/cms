@@ -478,7 +478,7 @@ async fn ac_mcp_14_only_a_bearer_header_authenticates_and_every_refusal_is_the_s
         .scope(async || {
             oxleaf::auth::sign_in(SignIn {
                 email: "ada@oxleaf.test".to_owned(),
-                password: FIXTURE_PASSWORD.to_owned(),
+                password: FIXTURE_PASSWORD.into(),
             })
             .await
         })

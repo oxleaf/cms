@@ -209,7 +209,7 @@ async fn ac_install_20_oxleaf_user_creates_an_administrator_on_every_site_group(
         .scope(async || {
             oxleaf::auth::sign_in(SignIn {
                 email: "root@oxleaf.test".to_owned(),
-                password: "correct-horse-42".to_owned(),
+                password: "correct-horse-42".into(),
             })
             .await
         })
@@ -413,8 +413,13 @@ async fn ac_install_25_invite_creates_an_invited_user_and_prints_a_working_link(
     );
     assert!(here.mailbox().is_empty(), "{:?}", here.mailbox());
 
-    let token = url.strip_prefix(&prefix).expect("the token").to_owned();
-    app.scope(async move || oxleaf::auth::invitation_accept(&token, VALID_PASSWORD).await)
+    // The token is the link's fragment (editorial-access.md 11.8).
+    let token = url
+        .strip_prefix(&prefix)
+        .and_then(|rest| rest.strip_prefix('#'))
+        .expect("the token")
+        .to_owned();
+    app.scope(async move || oxleaf::auth::invitation_accept(&token, VALID_PASSWORD.into()).await)
         .await
         .expect("the invitation is accepted");
     assert_eq!(

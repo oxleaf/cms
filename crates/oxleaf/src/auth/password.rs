@@ -1,16 +1,19 @@
 //! Admin passwords (docs/spec/editorial-access.md 11.5): the length rule and the Argon2id hash.
 //!
 //! A password has 12 to 128 characters (Unicode scalar values), is never trimmed, and has no rule
-//! about character classes. It is stored as an Argon2id PHC string
+//! about character classes. It travels as a `laravel::hash::Password` and is stored as a
+//! `laravel::hash::PasswordHash` holding an Argon2id PHC string
 //! (`$argon2id$v=19$m=19456,t=2,p=1$<salt>$<hash>`), computed with the `argon2` crate: the
-//! framework's hasher is bcrypt with a 72-byte cap ("Framework assumptions to verify" #5,
-//! fallback). A password or a hash never appears in an output, a log or an error.
+//! framework's hasher is bcrypt with a 72-byte cap (D-FIT-10; "Framework assumptions to verify"
+//! #5, fallback). Hashing and verification run on the blocking pool, so they never hold an async
+//! worker, and at most one per core runs at once. A password or a hash never appears in an
+//! output, a log or an error.
 
 use std::sync::OnceLock;
 
-use argon2::{
-    Algorithm, Argon2, Params, PasswordHash, PasswordHasher as _, PasswordVerifier as _, Version,
-};
+use argon2::{Algorithm, Argon2, Params, PasswordHasher as _, PasswordVerifier as _, Version};
+use laravel::hash::{Password, PasswordHash};
+use tokio::sync::Semaphore;
 
 use crate::action::{Error, ErrorData, ErrorKind};
 use crate::schema::{FieldPath, Problem, Tier};
@@ -63,53 +66,109 @@ pub(crate) fn check(password: &str, path: &str) -> Result<(), Error> {
     }
 }
 
+/// The Argon2id hash of a password, with a new random salt, computed on the blocking pool.
+///
+/// # Errors
+///
+/// `Internal` when the system has no random bytes or the hash cannot be computed; the message
+/// names neither the password nor the hash.
+pub(crate) async fn hash(password: &Password) -> Result<PasswordHash, Error> {
+    let password = password.clone();
+    on_blocking_pool(move || hash_now(password.as_str())).await?
+}
+
+/// Whether a password matches a stored hash, checked on the blocking pool. A hash that is not a
+/// PHC string matches nothing.
+pub(crate) async fn verify(password: &Password, hash: &PasswordHash) -> bool {
+    let (password, hash) = (password.clone(), hash.clone());
+    on_blocking_pool(move || verify_now(password.as_str(), hash.as_str()))
+        .await
+        .unwrap_or(false)
+}
+
+/// Verifies a password against a hash no user has, and answers false: what sign-in does for an
+/// email without a user, so that its timing does not tell which emails exist (11.4 rule 3).
+pub(crate) async fn verify_nobody(password: &Password) -> bool {
+    let password = password.clone();
+    let _ = on_blocking_pool(move || verify_now(password.as_str(), nobody().as_str())).await;
+    false
+}
+
+/// Runs Argon2 work on the blocking pool, at most [`permits`] at once.
+/// `laravel::task::spawn_blocking` carries the app context and the tracing span, but panics
+/// outside an app, and provisioning hashes without one (11.11), so such a caller gets Tokio's
+/// blocking pool directly.
+///
+/// Neither pool caps CPU-heavy work below Tokio's default of 512 threads, and the framework
+/// leaves the bound to the caller (`laravel-rust-core-0.2.0/src/task.rs:221`). Unauthenticated sign-ins for distinct emails each
+/// cost a verification of 19 MiB, so without the bound they could take every core and gigabytes
+/// of memory. The permit moves into the closure: a caller that gives up does not free it while
+/// the work, which nothing can abort, still runs.
+async fn on_blocking_pool<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, Error> {
+    let permit = permits()
+        .acquire()
+        .await
+        .map_err(|error| internal(&format!("no permit for the password work: {error}")))?;
+    let work = move || {
+        let _permit = permit;
+        work()
+    };
+    let task = match laravel::context::Context::current() {
+        Some(_) => laravel::task::spawn_blocking(work),
+        None => tokio::task::spawn_blocking(work),
+    };
+    task.await
+        .map_err(|error| internal(&format!("the password work did not finish: {error}")))
+}
+
+/// The permits of Argon2 work in this process: [`permit_count`] of them.
+fn permits() -> &'static Semaphore {
+    static PERMITS: OnceLock<Semaphore> = OnceLock::new();
+    PERMITS.get_or_init(|| Semaphore::new(permit_count()))
+}
+
+/// One permit per core the machine reports, at least one.
+fn permit_count() -> usize {
+    std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
+}
+
 fn hasher() -> Argon2<'static> {
     let params = Params::new(MEMORY_KIB, ITERATIONS, PARALLELISM, None)
         .expect("the Argon2id parameters of editorial-access.md 11.5 are valid");
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
 }
 
-/// The Argon2id PHC string of a password, with a new random salt.
-///
-/// # Errors
-///
-/// `Internal` when the system has no random bytes or the hash cannot be computed; the message
-/// names neither the password nor the hash.
-pub(crate) fn hash(password: &str) -> Result<String, Error> {
+fn hash_now(password: &str) -> Result<PasswordHash, Error> {
     let mut salt = [0_u8; SALT_BYTES];
     getrandom::fill(&mut salt).map_err(|error| internal(&format!("no random salt: {error}")))?;
     hasher()
         .hash_password_with_salt(password.as_bytes(), &salt)
-        .map(|hash| hash.to_string())
+        .map(|phc| PasswordHash::from(phc.to_string()))
         .map_err(|error| internal(&format!("the password could not be hashed: {error}")))
 }
 
-/// Whether a password matches a stored PHC string. A string that is not a PHC string matches
-/// nothing.
-pub(crate) fn verify(password: &str, hash: &str) -> bool {
-    PasswordHash::new(hash).is_ok_and(|parsed| {
+fn verify_now(password: &str, hash: &str) -> bool {
+    argon2::PasswordHash::new(hash).is_ok_and(|parsed| {
         hasher()
             .verify_password(password.as_bytes(), &parsed)
             .is_ok()
     })
 }
 
-/// Verifies a password against a hash no user has, and answers false: what sign-in does for an
-/// email without a user, so that its timing does not tell which emails exist (11.4 rule 3).
-pub(crate) fn verify_nobody(password: &str) -> bool {
-    static NOBODY: OnceLock<String> = OnceLock::new();
-    let hash = NOBODY.get_or_init(|| {
-        // A hash of random bytes nobody knows; without random bytes, of a fixed text that is not
-        // a valid password (it has 129 characters), so it still matches no accepted password.
+/// A hash of random bytes nobody knows; without random bytes, of a fixed text that is not a valid
+/// password (it has 129 characters), so it still matches no accepted password.
+fn nobody() -> &'static PasswordHash {
+    static NOBODY: OnceLock<PasswordHash> = OnceLock::new();
+    NOBODY.get_or_init(|| {
         let mut secret = [0_u8; 32];
         let text = match getrandom::fill(&mut secret) {
             Ok(()) => crate::auth::secret::encode(&secret),
             Err(_) => "x".repeat(MAX_LENGTH as usize + 1),
         };
-        hash(&text).unwrap_or_default()
-    });
-    let _ = verify(password, hash);
-    false
+        hash_now(&text).unwrap_or_else(|_| PasswordHash::from(String::new()))
+    })
 }
 
 fn internal(message: &str) -> Error {
@@ -150,19 +209,65 @@ mod tests {
 
     #[test]
     fn a_hash_is_an_argon2id_phc_string_that_verifies_only_its_password() {
-        let first = hash("oxleaf-fixture-password-1").expect("a hash");
-        let second = hash("oxleaf-fixture-password-1").expect("a hash");
+        // Outside an app the work runs on Tokio's blocking pool.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a runtime");
+        let password = Password::from("oxleaf-fixture-password-1");
+        let other = Password::from("oxleaf-fixture-password-2");
 
-        assert!(
-            first.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"),
-            "{first}"
-        );
-        // A new salt each time.
-        assert_ne!(first, second);
-        assert!(verify("oxleaf-fixture-password-1", &first));
-        assert!(verify("oxleaf-fixture-password-1", &second));
-        assert!(!verify("oxleaf-fixture-password-2", &first));
-        assert!(!verify("oxleaf-fixture-password-1", "not a hash"));
-        assert!(!verify_nobody("oxleaf-fixture-password-1"));
+        runtime.block_on(async {
+            let first = hash(&password).await.expect("a hash");
+            let second = hash(&password).await.expect("a hash");
+
+            assert!(
+                first
+                    .as_str()
+                    .starts_with("$argon2id$v=19$m=19456,t=2,p=1$"),
+                "{}",
+                first.as_str()
+            );
+            assert_eq!(format!("{first:?}"), "PasswordHash([redacted])");
+            // A new salt each time.
+            assert_ne!(first, second);
+            assert!(verify(&password, &first).await);
+            assert!(verify(&password, &second).await);
+            assert!(!verify(&other, &first).await);
+            assert!(!verify(&password, &PasswordHash::from("not a hash")).await);
+            assert!(!verify_nobody(&password).await);
+        });
+    }
+
+    #[test]
+    fn no_more_password_work_runs_at_once_than_there_are_permits() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a runtime");
+        let limit = permit_count();
+        let running = Arc::new(AtomicUsize::new(0));
+        let most = Arc::new(AtomicUsize::new(0));
+
+        runtime.block_on(async {
+            let tasks: Vec<_> = (0..limit * 3)
+                .map(|_| {
+                    let (running, most) = (Arc::clone(&running), Arc::clone(&most));
+                    tokio::spawn(on_blocking_pool(move || {
+                        let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                        most.fetch_max(now, Ordering::SeqCst);
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                        running.fetch_sub(1, Ordering::SeqCst);
+                    }))
+                })
+                .collect();
+            for task in tasks {
+                task.await.expect("the task ends").expect("the work ends");
+            }
+        });
+
+        assert!(limit >= 1);
+        assert!(most.load(Ordering::SeqCst) <= limit, "{most:?} > {limit}");
     }
 }

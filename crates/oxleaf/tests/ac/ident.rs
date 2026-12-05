@@ -126,7 +126,7 @@ async fn sign_in(
 ) -> Result<SessionStarted, oxleaf::Error> {
     let input = SignIn {
         email: email.to_owned(),
-        password: password.to_owned(),
+        password: password.into(),
     };
     app.scope(async move || oxleaf::auth::sign_in(input).await)
         .await
@@ -144,7 +144,7 @@ async fn session_reauth(
 ) -> Result<SessionStarted, oxleaf::Error> {
     let input = SignIn {
         email: email.to_owned(),
-        password: password.to_owned(),
+        password: password.into(),
     };
     app.scope(async move || oxleaf::auth::session_reauth(input).await)
         .await
@@ -446,6 +446,111 @@ async fn ac_ident_49_session_reauth_and_sign_in_count_on_one_throttle() {
         signed_in.err().map(|error| error.kind),
         Some(ErrorKind::RateLimited)
     );
+}
+
+// --- Concurrent attempts (11.4, D-FIT-11) -------------------------------------------------------
+
+/// Runs `count` operations at once, each on a task of its own that starts once all are ready
+/// (docs/spec/harness.md 4.3 rule 9), and returns their results in task order.
+async fn at_once<T, F, Fut>(app: &TestApp, count: usize, operation: F) -> Vec<T>
+where
+    F: Fn(TestApp) -> Fut,
+    Fut: Future<Output = T> + Send + 'static,
+    T: Send + 'static,
+{
+    // The framework's default pool holds 10 connections; warming more would wait for itself.
+    crate::store::warm_pool(app, count.min(10)).await;
+    let start = Arc::new(tokio::sync::Barrier::new(count));
+    let tasks: Vec<_> = (0..count)
+        .map(|_| {
+            let (start, operation) = (Arc::clone(&start), operation(app.clone()));
+            tokio::spawn(async move {
+                start.wait().await;
+                operation.await
+            })
+        })
+        .collect();
+    let mut results = Vec::with_capacity(count);
+    for task in tasks {
+        results.push(task.await.expect("the task ran"));
+    }
+    results
+}
+
+/// How many results failed with each of `kinds`; every result must be one of them.
+fn tally<T: std::fmt::Debug>(
+    results: &[Result<T, oxleaf::Error>],
+    kinds: &[ErrorKind],
+) -> Vec<usize> {
+    let found: Vec<Option<ErrorKind>> = results
+        .iter()
+        .map(|result| result.as_ref().err().map(|error| error.kind))
+        .collect();
+    let counts: Vec<usize> = kinds
+        .iter()
+        .map(|kind| found.iter().filter(|found| **found == Some(*kind)).count())
+        .collect();
+    assert_eq!(counts.iter().sum::<usize>(), results.len(), "{results:?}");
+    counts
+}
+
+#[laravel::test]
+async fn ac_ident_55_twenty_concurrent_wrong_sign_ins_let_exactly_five_through() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let results = at_once(&app, 20, |app| async move {
+        sign_in(&app, "eddie@oxleaf.test", WRONG_PASSWORD).await
+    })
+    .await;
+
+    assert_eq!(
+        tally(
+            &results,
+            &[ErrorKind::Unauthenticated, ErrorKind::RateLimited]
+        ),
+        [5, 15]
+    );
+}
+
+#[laravel::test]
+async fn ac_ident_56_twenty_concurrent_wrong_current_passwords_let_exactly_five_through() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let s = session_of(&app, "eddie").await;
+
+    let results = at_once(&app, 20, |app| {
+        let s = s.clone();
+        async move {
+            app.with_session(&s)
+                .dispatch(ChangePassword {
+                    current_password: WRONG_PASSWORD.into(),
+                    new_password: NEW_PASSWORD.into(),
+                })
+                .await
+        }
+    })
+    .await;
+
+    assert_eq!(
+        tally(
+            &results,
+            &[ErrorKind::ValidationFailed, ErrorKind::RateLimited]
+        ),
+        [5, 15]
+    );
+}
+
+#[laravel::test]
+async fn ac_ident_57_ten_concurrent_reset_requests_send_exactly_three_mails() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let results = at_once(&app, 10, |app| async move {
+        password_forgot(&app, "eddie@oxleaf.test").await
+    })
+    .await;
+
+    assert!(results.iter().all(Result::is_ok), "{results:?}");
+    let mails = app.mailbox();
+    assert_eq!(mails.len(), 3, "{mails:?}");
 }
 
 // --- Sessions: what later ACs stand on ---------------------------------------------------------
@@ -1106,7 +1211,7 @@ async fn password_reset_check(app: &TestApp, token: &str) -> Result<bool, oxleaf
 )]
 async fn password_reset(app: &TestApp, token: &str, password: &str) -> Result<(), oxleaf::Error> {
     let (token, password) = (token.to_owned(), password.to_owned());
-    app.scope(async move || oxleaf::auth::password_reset(&token, &password).await)
+    app.scope(async move || oxleaf::auth::password_reset(&token, password.into()).await)
         .await
 }
 
@@ -1132,7 +1237,7 @@ async fn invitation_accept(
     password: &str,
 ) -> Result<SessionStarted, oxleaf::Error> {
     let (token, password) = (token.to_owned(), password.to_owned());
-    app.scope(async move || oxleaf::auth::invitation_accept(&token, &password).await)
+    app.scope(async move || oxleaf::auth::invitation_accept(&token, password.into()).await)
         .await
 }
 
@@ -1148,13 +1253,26 @@ fn conflict_reason(error: &oxleaf::Error) -> String {
     }
 }
 
-/// The token of a reset mail: what its one link ends with.
-fn reset_token(mail: &CapturedMail) -> String {
+/// The token of a link whose path ends at `{ADMIN_ORIGIN}{path}`: its fragment, 43 characters of
+/// unpadded base64url (editorial-access.md 11.8).
+fn fragment_token(mail: &CapturedMail, path: &str) -> String {
     assert_eq!(mail.links.len(), 1, "{mail:?}");
-    mail.links[0]
-        .strip_prefix(&format!("{ADMIN_ORIGIN}/admin/reset-password/"))
-        .unwrap_or_else(|| panic!("not a reset link: {mail:?}"))
-        .to_owned()
+    let token = mail.links[0]
+        .strip_prefix(&format!("{ADMIN_ORIGIN}{path}#"))
+        .unwrap_or_else(|| panic!("not a link to {path} with a fragment: {mail:?}"));
+    assert_eq!(token.len(), 43, "{mail:?}");
+    assert!(
+        token
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'),
+        "{mail:?}"
+    );
+    token.to_owned()
+}
+
+/// The token of a reset mail: the fragment of its one link.
+fn reset_token(mail: &CapturedMail) -> String {
+    fragment_token(mail, "/admin/reset-password/")
 }
 
 /// The When of AC-IDENT-12: `password_forgot` for `eddie`. Returns the token of the mail.
@@ -1207,6 +1325,8 @@ async fn ac_ident_12_a_forgotten_password_mails_one_reset_link() {
         "{:?}",
         mails[0]
     );
+    // The link's path ends at the screen and the token is its fragment.
+    reset_token(&mails[0]);
 }
 
 #[laravel::test]
@@ -1366,10 +1486,10 @@ async fn password_forgot_stores_the_token_by_its_hash_for_60_minutes_and_mails_i
             subject: "Reset your Oxleaf password".to_owned(),
             text: format!(
                 "Hi Eddie Editor, use this link within 60 minutes to choose a new password: \
-                 {ADMIN_ORIGIN}/admin/reset-password/{token}. If you didn't ask for this, you \
+                 {ADMIN_ORIGIN}/admin/reset-password/#{token}. If you didn't ask for this, you \
                  can ignore this mail."
             ),
-            links: vec![format!("{ADMIN_ORIGIN}/admin/reset-password/{token}")],
+            links: vec![format!("{ADMIN_ORIGIN}/admin/reset-password/#{token}")],
         }
     );
     assert_eq!(
@@ -1408,7 +1528,7 @@ async fn a_dutch_user_gets_the_dutch_reset_mail() {
         mails[0].text,
         format!(
             "Hoi Tess Translator, gebruik deze link binnen 60 minuten om een nieuw wachtwoord te \
-             kiezen: {ADMIN_ORIGIN}/admin/reset-password/{token}. Heb je hier niet om gevraagd, \
+             kiezen: {ADMIN_ORIGIN}/admin/reset-password/#{token}. Heb je hier niet om gevraagd, \
              dan kun je deze mail negeren."
         )
     );
@@ -1425,7 +1545,11 @@ async fn a_failed_mail_hand_off_is_unavailable_and_stores_nothing() {
     assert_eq!(failed.kind, ErrorKind::Unavailable, "{failed}");
     assert!(app.mailbox().is_empty());
     assert_eq!(app.database().count("oxleaf_password_resets").await, 0);
-    assert_eq!(app.database().count("oxleaf_throttles").await, 0);
+    // The request was counted before the mail (11.4), and stays counted.
+    assert_eq!(
+        rows(&app, "SELECT \"key\", \"count\" FROM oxleaf_throttles", &[]).await,
+        [json!({ "key": "forgot:eddie@oxleaf.test", "count": 1 })]
+    );
 
     // The failure is used up: the next hand-off goes through.
     password_forgot(&app, "eddie@oxleaf.test")
@@ -2711,13 +2835,9 @@ fn assignments_of(user: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// The token of an invitation mail: what its one link ends with.
+/// The token of an invitation mail: the fragment of its one link.
 fn invitation_token(mail: &CapturedMail) -> String {
-    assert_eq!(mail.links.len(), 1, "{mail:?}");
-    mail.links[0]
-        .strip_prefix(&format!("{ADMIN_ORIGIN}/admin/invitation/"))
-        .unwrap_or_else(|| panic!("not an invitation link: {mail:?}"))
-        .to_owned()
+    fragment_token(mail, "/admin/invitation/")
 }
 
 /// The names of the events the app emitted, oldest first.
@@ -2808,6 +2928,8 @@ async fn ac_ident_19_an_invitation_creates_an_invited_user_and_mails_the_link() 
         "{:?}",
         mails[0]
     );
+    // The link's path ends at the screen and the token is its fragment.
+    invitation_token(&mails[0]);
     let entry = newest_audit(&app).await;
     assert_eq!(entry.code, AuditCode::UserInvited);
     let target = entry.target.expect("a target");
@@ -3194,15 +3316,15 @@ async fn ac_ident_35_a_password_change_keeps_the_acting_session_only() {
     let wrong = app
         .with_session(&a)
         .dispatch(ChangePassword {
-            current_password: WRONG_PASSWORD.to_owned(),
-            new_password: NEW_PASSWORD.to_owned(),
+            current_password: WRONG_PASSWORD.into(),
+            new_password: NEW_PASSWORD.into(),
         })
         .await
         .expect_err("a wrong current password");
     app.with_session(&a)
         .dispatch(ChangePassword {
-            current_password: FIXTURE_PASSWORD.to_owned(),
-            new_password: NEW_PASSWORD.to_owned(),
+            current_password: FIXTURE_PASSWORD.into(),
+            new_password: NEW_PASSWORD.into(),
         })
         .await
         .expect("the password changes");
@@ -3286,8 +3408,8 @@ async fn ac_ident_48_the_sixth_wrong_current_password_within_a_minute_is_rate_li
         results.push(
             app.with_session(&s)
                 .dispatch(ChangePassword {
-                    current_password: WRONG_PASSWORD.to_owned(),
-                    new_password: NEW_PASSWORD.to_owned(),
+                    current_password: WRONG_PASSWORD.into(),
+                    new_password: NEW_PASSWORD.into(),
                 })
                 .await
                 .expect_err("a wrong current password changes nothing"),
@@ -3755,8 +3877,8 @@ async fn the_account_actions_need_a_user_actor_and_a_valid_new_password() {
     let short = app
         .as_user("eddie")
         .dispatch(ChangePassword {
-            current_password: FIXTURE_PASSWORD.to_owned(),
-            new_password: "short".to_owned(),
+            current_password: FIXTURE_PASSWORD.into(),
+            new_password: "short".into(),
         })
         .await
         .expect_err("too short");
@@ -3768,13 +3890,17 @@ async fn the_account_actions_need_a_user_actor_and_a_valid_new_password() {
             json!({ "min": 12 })
         )]
     );
-    // A right current password counts nothing for the throttle.
-    assert_eq!(app.database().count("oxleaf_throttles").await, 0);
+    // Every dispatch counts before the transaction (11.7); a right current password clears the
+    // count only when the change commits, so this failed one stays counted.
+    assert_eq!(
+        rows(&app, "SELECT \"key\", \"count\" FROM oxleaf_throttles", &[]).await,
+        [json!({ "key": "sign_in:eddie@oxleaf.test", "count": 1 })]
+    );
     let both = app
         .as_user("eddie")
         .dispatch(ChangePassword {
-            current_password: WRONG_PASSWORD.to_owned(),
-            new_password: "x".repeat(129),
+            current_password: WRONG_PASSWORD.into(),
+            new_password: "x".repeat(129).into(),
         })
         .await
         .expect_err("both are wrong");
@@ -3802,8 +3928,8 @@ async fn the_account_actions_need_a_user_actor_and_a_valid_new_password() {
     let s = session_of(&app, "eddie").await;
     app.as_user("eddie")
         .dispatch(ChangePassword {
-            current_password: FIXTURE_PASSWORD.to_owned(),
-            new_password: NEW_PASSWORD.to_owned(),
+            current_password: FIXTURE_PASSWORD.into(),
+            new_password: NEW_PASSWORD.into(),
         })
         .await
         .expect("the password changes");

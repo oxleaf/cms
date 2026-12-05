@@ -30,6 +30,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use chrono::{DateTime, Utc};
+use laravel::hash::Password;
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 
@@ -154,7 +155,10 @@ pub(super) async fn create(
     };
 
     let id = input.id.unwrap_or_else(UserId::new);
-    let password_hash = input.password.as_deref().map(password::hash).transpose()?;
+    let password_hash = match input.password {
+        Some(password) => Some(password::hash(&Password::from(password)).await?),
+        None => None,
+    };
     store::insert_user(
         tx,
         &UserRecord {

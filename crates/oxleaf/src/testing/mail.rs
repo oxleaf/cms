@@ -116,7 +116,8 @@ pub(crate) fn register(app: &mut Registrar) {
 
 /// The URLs in a text, in order (docs/spec/harness.md 4.3 rule 8): each run of characters that
 /// starts with `http://` or `https://` and ends before white space, without the punctuation that
-/// ends a sentence or closes a bracket after it (`…/reset-password/abc.` gives `…/abc`).
+/// ends a sentence or closes a bracket after it (`…/reset-password/#abc.` gives `…/#abc`). A
+/// fragment stays: the reset and invitation links carry their token in it.
 pub(crate) fn links(text: &str) -> Vec<String> {
     const TRAILING: &[char] = &['.', ',', ';', ':', '!', '?', ')', ']', '}', '>', '"', '\''];
     let mut found = Vec::new();
@@ -142,14 +143,14 @@ mod tests {
 
     #[test]
     fn links_are_the_urls_of_the_text_in_order_without_closing_punctuation() {
-        let text = "Hi Eddie, use this link: http://localhost:8000/admin/reset-password/a-B_9. \
+        let text = "Hi Eddie, use this link: http://localhost:8000/admin/reset-password/#a-B_9. \
                     Or (https://example.test/x?y=1&z=2), \"https://example.test/q\" and \
                     see<https://example.test/angle>. Not a link: http:// or ftp://example.test.";
 
         assert_eq!(
             links(text),
             [
-                "http://localhost:8000/admin/reset-password/a-B_9",
+                "http://localhost:8000/admin/reset-password/#a-B_9",
                 "https://example.test/x?y=1&z=2",
                 "https://example.test/q",
                 "https://example.test/angle",

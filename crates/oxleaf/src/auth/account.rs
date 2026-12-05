@@ -6,28 +6,32 @@
 //! has no account, gets `PermissionDenied` too.
 //!
 //! `ChangePassword` has no CLI command and no MCP tool: a password must not travel through a
-//! process argument list or an agent. A wrong current password counts as a failed sign-in for the
-//! throttle `sign_in:{email}` of 11.4, also though the action fails and stores nothing else: the
-//! hit is a write the dispatcher keeps on failure. Neither password ever appears in an output, an
-//! error, an audit entry, an event, the write log or a log line (11.5, actions.md 6.1 rule 4).
+//! process argument list or an agent. Every dispatch counts as an attempt on the acting user's
+//! throttle `sign_in:{email}` of 11.4 ([`count_change_attempt`]), which the dispatcher calls
+//! after the user-only check and before it opens the action's transaction: on SQLite that
+//! transaction holds the write lock, and the count must commit whatever the action answers. Over
+//! the limit the dispatch is `RateLimited` and the current password is not checked; a right
+//! current password clears the throttle inside the action's transaction. Neither password ever
+//! appears in an output, an error, an audit entry, an event, the write log or a log line (11.5,
+//! actions.md 6.1 rule 4).
 
-use std::fmt;
-
+use chrono::{DateTime, Utc};
+use laravel::hash::Password;
 use serde::Deserialize;
 use serde_json::json;
 
 use super::store::{self, UserRecord};
-use super::throttle::{self, SIGN_IN};
+use super::throttle::{self, Attempt, SIGN_IN};
 use super::users::{UserResult, changer, meta, target, user_audit, write};
 use super::{AdminLanguage, Theme, password, provision, session};
 use crate::action::events::{AccountUpdated, PasswordChanged};
 use crate::action::{
-    Action, ActionCx, ActionMeta, Actor, BoxFuture, Error, ErrorData, ErrorKind, KeptWrite,
-    Outcome, Permission,
+    Action, ActionCx, ActionMeta, Actor, Error, ErrorData, ErrorKind, Outcome, Permission,
+    Principal,
 };
 use crate::id::UserId;
 use crate::schema::{FieldPath, Problem, Tier};
-use crate::storage::{Tx, Version};
+use crate::storage::{Reader, Storage, Version};
 
 /// What the account actions need to be listed (actions.md 6.11): every user actor has it.
 const SELF_SERVICE: &[Permission] = &[Permission::SelfService];
@@ -52,20 +56,17 @@ pub struct UpdateAccount {
     pub theme: Option<Theme>,
 }
 
-/// Replaces the acting user's password (11.7). Its `Debug` form leaves both passwords out.
-#[derive(Clone, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+/// Replaces the acting user's password (11.7). The passwords' `Debug` forms are redacted; on the
+/// wire each is a string.
+#[derive(Clone, PartialEq, Eq, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChangePassword {
     /// The password the user has now.
-    pub current_password: String,
+    #[schemars(with = "String")]
+    pub current_password: Password,
     /// The new password: 12 to 128 characters.
-    pub new_password: String,
-}
-
-impl fmt::Debug for ChangePassword {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ChangePassword").finish_non_exhaustive()
-    }
+    #[schemars(with = "String")]
+    pub new_password: Password,
 }
 
 // --- UpdateAccount -------------------------------------------------------------------------------
@@ -170,31 +171,19 @@ impl Action for ChangePassword {
     async fn validate(&self, cx: &mut ActionCx<'_>) -> Result<(), Error> {
         let id = acting_user::<Self>(cx)?;
         let user = target(cx.tx(), id).await?;
-        let now = cx.now();
-        let key = throttle::sign_in_key(&user.email_key);
-        // After 5 failures within the window every attempt is refused, right or wrong (11.4).
-        if let Some(retry_after_seconds) = throttle::exceeded(cx.tx(), &key, SIGN_IN, now).await? {
-            return Err(Error::new(
-                ErrorKind::RateLimited,
-                format!(
-                    "Too many wrong passwords for this user; try again in {retry_after_seconds} s."
-                ),
-                ErrorData::RateLimited {
-                    retry_after_seconds,
-                },
-            ));
-        }
         let mut problems = Vec::new();
-        if !current_password_matches(&user, &self.current_password) {
-            // It counts as a failed sign-in, although the dispatch fails (11.7).
-            cx.keep_on_failure(Box::new(ThrottleHit { key }));
+        // The dispatcher counted this attempt before the transaction opened (11.4, 11.7).
+        if !current_password_matches(&user, &self.current_password).await {
             problems.push(Problem::new(
                 FieldPath::from("current_password"),
                 CURRENT_PASSWORD_WRONG,
                 Tier::Save,
             ));
         }
-        problems.extend(password::problem(&self.new_password, "new_password"));
+        problems.extend(password::problem(
+            self.new_password.as_str(),
+            "new_password",
+        ));
         if problems.is_empty() {
             Ok(())
         } else {
@@ -209,8 +198,9 @@ impl Action for ChangePassword {
     async fn execute(self, cx: &mut ActionCx<'_>) -> Result<Outcome<UserResult>, Error> {
         let id = acting_user::<Self>(cx)?;
         let user = target(cx.tx(), id).await?;
-        let hash = password::hash(&self.new_password)?;
+        let hash = password::hash(&self.new_password).await?;
         store::set_password_hash(cx.tx(), id, &hash).await?;
+        throttle::clear(cx.tx(), &throttle::sign_in_key(&user.email_key)).await?;
         // Every other session ends; the acting session stays (11.3, 11.7). Without a session
         // context (a dispatch that no admin request carried) every session is another one.
         match cx.session().filter(|current| current.user == id) {
@@ -229,26 +219,50 @@ impl Action for ChangePassword {
     }
 }
 
-/// Whether a password matches the user's stored hash; a user without a password matches nothing.
-fn current_password_matches(user: &UserRecord, password: &str) -> bool {
-    match user.password_hash.as_deref() {
-        Some(hash) => password::verify(password, hash),
-        None => password::verify_nobody(password),
+/// Counts a `ChangePassword` dispatch as an attempt on the acting user's sign-in throttle (11.4,
+/// 11.7), in a transaction of its own that commits at once. The dispatcher calls it after the
+/// user-only check and before it opens the action's transaction, with the dispatch's now; this is
+/// the one write outside an action's transaction (actions.md 3.4 "Atomicity"). A principal that
+/// is not a user, or whose user is not found, counts nothing: the action's own steps refuse it.
+///
+/// # Errors
+///
+/// `RateLimited` with `retry_after_seconds` once the window holds 5 attempts; `Unavailable` when
+/// the attempt cannot be counted; `Internal` when the user cannot be read.
+pub(crate) async fn count_change_attempt(
+    principal: &Principal,
+    storage: &dyn Storage,
+    reader: &Reader,
+    now: DateTime<Utc>,
+) -> Result<(), Error> {
+    let Actor::User { user } = *principal.actor() else {
+        return Ok(());
+    };
+    let Some(user) = store::find_user_in(&mut reader.exec(), user).await? else {
+        return Ok(());
+    };
+    let key = throttle::sign_in_key(&user.email_key);
+    match throttle::attempt(storage, &key, SIGN_IN, now).await? {
+        Attempt::Allowed => Ok(()),
+        Attempt::Limited {
+            retry_after_seconds,
+        } => Err(Error::new(
+            ErrorKind::RateLimited,
+            format!(
+                "Too many wrong passwords for this user; try again in {retry_after_seconds} s."
+            ),
+            ErrorData::RateLimited {
+                retry_after_seconds,
+            },
+        )),
     }
 }
 
-/// The failed attempt of a wrong current password, counted for the throttle of the user's email.
-struct ThrottleHit {
-    key: String,
-}
-
-impl KeptWrite for ThrottleHit {
-    fn run<'t>(
-        self: Box<Self>,
-        tx: &'t mut Tx,
-        now: chrono::DateTime<chrono::Utc>,
-    ) -> BoxFuture<'t, Result<(), Error>> {
-        Box::pin(async move { throttle::hit(tx, &self.key, SIGN_IN, now).await })
+/// Whether a password matches the user's stored hash; a user without a password matches nothing.
+async fn current_password_matches(user: &UserRecord, password: &Password) -> bool {
+    match user.password_hash.as_ref() {
+        Some(hash) => password::verify(password, hash).await,
+        None => password::verify_nobody(password).await,
     }
 }
 
@@ -279,8 +293,8 @@ mod tests {
     #[test]
     fn the_debug_form_of_change_password_names_no_password() {
         let input = ChangePassword {
-            current_password: "oxleaf-fixture-password-1".to_owned(),
-            new_password: "correct horse battery 42".to_owned(),
+            current_password: Password::from("oxleaf-fixture-password-1"),
+            new_password: Password::from("correct horse battery 42"),
         };
 
         let debug = format!("{input:?}");
@@ -295,6 +309,17 @@ mod tests {
             UpdateAccount::default()
         );
         assert!(serde_json::from_value::<UpdateAccount>(json!({ "user": "x" })).is_err());
+        let decoded = serde_json::from_value::<ChangePassword>(json!({
+            "current_password": "a", "new_password": "b",
+        }))
+        .expect("the passwords are strings on the wire");
+        assert_eq!(
+            (
+                decoded.current_password.as_str(),
+                decoded.new_password.as_str()
+            ),
+            ("a", "b")
+        );
         assert!(
             serde_json::from_value::<ChangePassword>(json!({
                 "current_password": "a", "new_password": "b", "user": "x",

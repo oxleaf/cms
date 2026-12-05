@@ -7,6 +7,7 @@
 //! invitation and reset flows, the actions of a later slice) own the rules.
 
 use chrono::{DateTime, Utc};
+use laravel::hash::PasswordHash;
 
 use super::{
     AdminLanguage, PanelLimit, RecentLeaf, RoleAssignment, Scope, SessionId, Theme, UserStatus,
@@ -17,14 +18,14 @@ use crate::id::{AssignmentId, TokenId, UserId};
 use crate::storage::{Backend, Bind, Exec, Row, StorageError, Tx};
 
 /// A user as `oxleaf_users` stores it, without the actor of the last change.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) struct UserRecord {
     pub(crate) id: UserId,
     pub(crate) name: String,
     pub(crate) email: String,
     pub(crate) email_key: String,
     /// `None` while the user is invited.
-    pub(crate) password_hash: Option<String>,
+    pub(crate) password_hash: Option<PasswordHash>,
     pub(crate) admin_language: AdminLanguage,
     pub(crate) theme: Theme,
     pub(crate) status: UserStatus,
@@ -32,23 +33,6 @@ pub(crate) struct UserRecord {
     pub(crate) version: u64,
     pub(crate) created_at: DateTime<Utc>,
     pub(crate) updated_at: DateTime<Utc>,
-}
-
-/// The `Debug` form leaves the password hash out (editorial-access.md 11.5).
-impl std::fmt::Debug for UserRecord {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("UserRecord")
-            .field("id", &self.id)
-            .field("name", &self.name)
-            .field("email", &self.email)
-            .field("has_password", &self.password_hash.is_some())
-            .field("admin_language", &self.admin_language)
-            .field("theme", &self.theme)
-            .field("status", &self.status)
-            .field("last_sign_in_at", &self.last_sign_in_at)
-            .field("version", &self.version)
-            .finish_non_exhaustive()
-    }
 }
 
 /// The trimmed, lowercased form of an email that identifies a user (`email_key`, 11.1).
@@ -90,7 +74,7 @@ pub(crate) async fn insert_user(
             Bind::from(user.name.as_str()),
             Bind::from(user.email.as_str()),
             Bind::from(user.email_key.as_str()),
-            Bind::from(user.password_hash.clone()),
+            Bind::from(user.password_hash.as_ref().map(PasswordHash::as_str)),
             Bind::from(user.admin_language.as_str()),
             Bind::from(user.theme.as_str()),
             Bind::from(user.status.as_str()),
@@ -252,7 +236,10 @@ fn user_record(row: &Row) -> Result<UserRecord, Error> {
         name: text("name")?,
         email: text("email")?,
         email_key: text("email_key")?,
-        password_hash: row.opt_text("password_hash").map_err(database)?,
+        password_hash: row
+            .opt_text("password_hash")
+            .map_err(database)?
+            .map(PasswordHash::from),
         admin_language: admin_language
             .parse()
             .map_err(|_| parse("admin_language", admin_language.clone()))?,
@@ -573,12 +560,12 @@ pub(crate) async fn set_last_sign_in(
 pub(crate) async fn set_password_hash(
     tx: &mut Tx,
     user: UserId,
-    password_hash: &str,
+    password_hash: &PasswordHash,
 ) -> Result<(), Error> {
     tx.framework()
         .execute(
             "UPDATE oxleaf_users SET password_hash = $2 WHERE id = $1",
-            vec![uuid(user.as_uuid()), Bind::from(password_hash)],
+            vec![uuid(user.as_uuid()), Bind::from(password_hash.as_str())],
         )
         .await
         .map_err(database)?;
@@ -592,7 +579,7 @@ pub(crate) async fn set_password_hash(
 pub(crate) async fn activate_invited_user(
     tx: &mut Tx,
     user: UserId,
-    password_hash: &str,
+    password_hash: &PasswordHash,
     at: DateTime<Utc>,
 ) -> Result<bool, Error> {
     let mut exec = tx.framework();
@@ -608,7 +595,7 @@ pub(crate) async fn activate_invited_user(
             &sql,
             vec![
                 uuid(user.as_uuid()),
-                Bind::from(password_hash),
+                Bind::from(password_hash.as_str()),
                 Bind::Time(Some(at)),
             ],
         )
@@ -1038,77 +1025,51 @@ pub(crate) struct ThrottleRecord {
     pub(crate) count: u32,
 }
 
-/// The throttle row of a key, if any. On Postgres the read locks the row until the transaction
-/// ends, so two attempts for one key count one after the other; on SQLite the transaction holds
-/// the database's write lock already.
-pub(crate) async fn throttle(tx: &mut Tx, key: &str) -> Result<Option<ThrottleRecord>, Error> {
-    let b = tx.framework().backend();
-    let sql = format!(
-        "SELECT {}, CAST(t.\"count\" AS BIGINT) AS hits FROM oxleaf_throttles t \
-         WHERE t.\"key\" = $1{}",
-        b.time_column("t.window_started_at"),
-        b.for_update_of("t"),
-    );
-    let row = tx
-        .framework()
-        .fetch_optional(&sql, vec![Bind::from(key)])
-        .await
-        .map_err(database)?;
-    row.map(|row| {
-        Ok(ThrottleRecord {
-            window_started_at: row.time("window_started_at").map_err(database)?,
-            count: u32::try_from(row.int("hits").map_err(database)?).unwrap_or(0),
-        })
-    })
-    .transpose()
-}
-
-/// Counts the first hit of a key that had no row: a window that starts at `at`. A row that
-/// another transaction stored meanwhile counts one hit more instead.
-pub(crate) async fn insert_throttle(
+/// Counts one attempt for a key at `now` in one statement, and returns the row it leaves: a key
+/// without a row gets a window that starts at `now` with one attempt; a window that started at or
+/// before `ended_by` (`now` minus the limit's window) has ended and starts again at `now` with one
+/// attempt; any other window counts one attempt more. The statement reads and writes the row
+/// atomically on both databases, so concurrent attempts each get a count of their own.
+pub(crate) async fn count_attempt(
     tx: &mut Tx,
     key: &str,
-    at: DateTime<Utc>,
-) -> Result<(), Error> {
+    now: DateTime<Utc>,
+    ended_by: DateTime<Utc>,
+) -> Result<ThrottleRecord, Error> {
     let mut exec = tx.framework();
+    let b = exec.backend();
     let sql = format!(
-        "INSERT INTO oxleaf_throttles (\"key\", window_started_at, \"count\") VALUES ($1, {}, 1) \
-         ON CONFLICT (\"key\") DO UPDATE SET \"count\" = oxleaf_throttles.\"count\" + 1",
-        exec.backend().time_param(2)
+        "INSERT INTO oxleaf_throttles (\"key\", window_started_at, \"count\") VALUES ($1, {now}, 1) \
+         ON CONFLICT (\"key\") DO UPDATE SET \
+         window_started_at = CASE WHEN oxleaf_throttles.window_started_at <= {ended_by} \
+         THEN excluded.window_started_at ELSE oxleaf_throttles.window_started_at END, \
+         \"count\" = CASE WHEN oxleaf_throttles.window_started_at <= {ended_by} \
+         THEN 1 ELSE oxleaf_throttles.\"count\" + 1 END \
+         RETURNING {started}, CAST(\"count\" AS BIGINT) AS hits",
+        now = b.time_param(2),
+        ended_by = b.time_param(3),
+        started = b.time_column("window_started_at"),
     );
-    exec.execute(&sql, vec![Bind::from(key), Bind::Time(Some(at))])
-        .await
-        .map_err(database)?;
-    Ok(())
-}
-
-/// Starts a new window at `at` with one hit, for a key whose earlier window ended.
-pub(crate) async fn restart_throttle(
-    tx: &mut Tx,
-    key: &str,
-    at: DateTime<Utc>,
-) -> Result<(), Error> {
-    let mut exec = tx.framework();
-    let sql = format!(
-        "UPDATE oxleaf_throttles SET window_started_at = {}, \"count\" = 1 WHERE \"key\" = $1",
-        exec.backend().time_param(2)
-    );
-    exec.execute(&sql, vec![Bind::from(key), Bind::Time(Some(at))])
-        .await
-        .map_err(database)?;
-    Ok(())
-}
-
-/// Counts one more hit in the current window of a key.
-pub(crate) async fn count_throttle(tx: &mut Tx, key: &str) -> Result<(), Error> {
-    tx.framework()
-        .execute(
-            "UPDATE oxleaf_throttles SET \"count\" = \"count\" + 1 WHERE \"key\" = $1",
-            vec![Bind::from(key)],
+    let row = exec
+        .fetch_optional(
+            &sql,
+            vec![
+                Bind::from(key),
+                Bind::Time(Some(now)),
+                Bind::Time(Some(ended_by)),
+            ],
         )
         .await
-        .map_err(database)?;
-    Ok(())
+        .map_err(database)?
+        .ok_or_else(|| {
+            Error::from(StorageError::Database {
+                message: "counting an attempt in oxleaf_throttles returned no row".to_owned(),
+            })
+        })?;
+    Ok(ThrottleRecord {
+        window_started_at: row.time("window_started_at").map_err(database)?,
+        count: u32::try_from(row.int("hits").map_err(database)?).unwrap_or(u32::MAX),
+    })
 }
 
 /// Removes the row of a key.

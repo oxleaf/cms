@@ -7,6 +7,8 @@
 //! they get the app's storage from the app context: call them inside a request handler, a
 //! console command, a job or `Application::scope`.
 
+use laravel::hash::Password;
+
 use super::reset::{audit_user_updated, token_expired, token_invalid};
 use super::session::{self, SessionStarted};
 use super::store::{self, TokenRecord, TokenTable};
@@ -78,8 +80,8 @@ pub async fn invitation_check(token: &str) -> Result<InvitationState, Error> {
 /// # Panics
 ///
 /// As [`invitation_check`].
-pub async fn invitation_accept(token: &str, password: &str) -> Result<SessionStarted, Error> {
-    password::check(password, "password")?;
+pub async fn invitation_accept(token: &str, password: Password) -> Result<SessionStarted, Error> {
+    password::check(password.as_str(), "password")?;
     if !secret::is_well_formed(token) {
         return Err(token_invalid());
     }
@@ -98,7 +100,7 @@ pub async fn invitation_accept(token: &str, password: &str) -> Result<SessionSta
         return Err(token_expired());
     }
 
-    let hash = password::hash(password)?;
+    let hash = password::hash(&password).await?;
     if !store::activate_invited_user(&mut tx, invitation.user, &hash, now).await? {
         tx.rollback().await?;
         return Err(token_invalid());

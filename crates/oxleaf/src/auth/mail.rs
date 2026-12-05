@@ -1,13 +1,22 @@
 //! The two mails of Oxleaf's admin users (docs/spec/editorial-access.md 11.8): the invitation
-//! and the password reset.
+//! ([`InvitationMail`]) and the password reset ([`PasswordResetMail`]), each a
+//! `laravel::mail::Mailable`.
 //!
 //! Each is plain text, written in the recipient's admin language, and holds exactly one link,
-//! built from the admin origin (`OXLEAF_ADMIN_URL`): `{origin}/admin/invitation/{token}` and
-//! `{origin}/admin/reset-password/{token}`. The mail is handed to the framework's mailer
-//! (`laravel::mail`) inside the operation's transaction ("Framework assumptions to verify" #6):
-//! the send calls the mailer's transport at once and reports a failed hand-off, so the operation
-//! rolls back and answers `Unavailable` with nothing stored. In test mode the app's default
-//! mailer is the test kit's mailbox (docs/spec/harness.md 5.7).
+//! built from the admin origin (`OXLEAF_ADMIN_URL`): `{origin}/admin/invitation/#{token}` and
+//! `{origin}/admin/reset-password/#{token}`. The token travels in the fragment, never in the path
+//! (D-FIT-13): the framework's request span and every log line carry the raw path, and a browser
+//! never sends the fragment. The mail is sent with `laravel::mail::to(..).send(..)` inside the
+//! operation's transaction ("Framework assumptions to verify" #6): the send calls the mailer's
+//! transport at once and reports a failed hand-off, so the operation rolls its transaction back
+//! and answers `Unavailable`, with nothing of that transaction stored; `queue` and
+//! `send_background` would report it only after the commit. The attempt `password_forgot` counted
+//! before, in a unit of its own (11.4), stays counted. In test mode the app's default mailer is
+//! the test kit's mailbox (docs/spec/harness.md 5.7).
+
+use std::fmt;
+
+use laravel::mail::{Mailable, Message};
 
 use super::{AdminLanguage, store::UserRecord};
 use crate::action::{Error, ErrorData, ErrorKind};
@@ -21,7 +30,7 @@ enum Kind {
 }
 
 impl Kind {
-    /// The path of the link before the token.
+    /// The path of the admin screen the link opens; the token follows as its fragment.
     const fn path(self) -> &'static str {
         match self {
             Kind::Invitation => "/admin/invitation/",
@@ -60,6 +69,21 @@ impl Kind {
             ),
         }
     }
+
+    /// The link of a mail: the screen's URL on the admin origin, with the token as its fragment.
+    fn link(self, admin_origin: &str, token: &str) -> String {
+        format!(
+            "{}{}#{token}",
+            admin_origin.trim_end_matches('/'),
+            self.path()
+        )
+    }
+}
+
+/// The link of an invitation (11.6, 11.8): `{admin origin}/admin/invitation/#{token}`.
+/// `InviteUser`, `ResendInvitation` and `oxleaf:user --invite` hand it out.
+pub(crate) fn invitation_link(admin_origin: &str, token: &str) -> String {
+    Kind::Invitation.link(admin_origin, token)
 }
 
 /// Who a mail goes to: the user's email as entered, the name it greets, and the language it is
@@ -81,32 +105,108 @@ impl<'a> From<&'a UserRecord> for Recipient<'a> {
     }
 }
 
-/// A composed mail. It has no `Debug` form: its text carries a token.
-struct Mail {
-    subject: &'static str,
-    text: String,
+/// What both mails hold: the name they greet, their language and their one link.
+#[derive(Clone)]
+struct Letter {
+    name: String,
+    language: AdminLanguage,
+    link: String,
 }
 
-/// Composes a mail for a recipient, with its one link from the admin origin.
-fn compose(kind: Kind, admin_origin: &str, to: Recipient<'_>, token: &str) -> Mail {
-    let link = format!(
-        "{}{}{token}",
-        admin_origin.trim_end_matches('/'),
-        kind.path()
-    );
-    Mail {
-        subject: kind.subject(to.language),
-        text: kind.text(to.language, to.name, &link),
+impl Letter {
+    fn new(kind: Kind, admin_origin: &str, to: Recipient<'_>, token: &str) -> Letter {
+        Letter {
+            name: to.name.to_owned(),
+            language: to.language,
+            link: kind.link(admin_origin, token),
+        }
+    }
+
+    fn message(&self, kind: Kind) -> Message {
+        Message::new()
+            .subject(kind.subject(self.language))
+            .text(kind.text(self.language, &self.name, &self.link))
+    }
+
+    /// The `Debug` form: the link's token is left out (11.5).
+    fn debug(&self, f: &mut fmt::Formatter<'_>, type_name: &str) -> fmt::Result {
+        let screen = self.link.split_once('#').map_or("", |(screen, _)| screen);
+        f.debug_struct(type_name)
+            .field("name", &self.name)
+            .field("language", &self.language)
+            .field("link", &format_args!("{screen}#[redacted]"))
+            .finish()
     }
 }
 
-/// Composes the invitation mail (11.6, 11.8) and hands it to the framework's mailer, inside the
-/// operation's transaction: `InviteUser` and `ResendInvitation` send it once the invitation is
-/// stored.
+/// The invitation mail (11.6, 11.8): its subject and text in the invited user's language, with
+/// the one link to the invitation screen. Its `Debug` form leaves the token out.
+#[derive(Clone)]
+pub struct InvitationMail(Letter);
+
+impl InvitationMail {
+    /// The link the mail holds: `{admin origin}/admin/invitation/#{token}`.
+    #[must_use]
+    pub fn link(&self) -> &str {
+        &self.0.link
+    }
+
+    /// The language the mail is written in.
+    #[must_use]
+    pub fn language(&self) -> AdminLanguage {
+        self.0.language
+    }
+}
+
+impl Mailable for InvitationMail {
+    fn build(&self) -> laravel::Result<Message> {
+        Ok(self.0.message(Kind::Invitation))
+    }
+}
+
+impl fmt::Debug for InvitationMail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.debug(f, "InvitationMail")
+    }
+}
+
+/// The password reset mail (11.5, 11.8): its subject and text in the user's language, with the
+/// one link to the reset screen. Its `Debug` form leaves the token out.
+#[derive(Clone)]
+pub struct PasswordResetMail(Letter);
+
+impl PasswordResetMail {
+    /// The link the mail holds: `{admin origin}/admin/reset-password/#{token}`.
+    #[must_use]
+    pub fn link(&self) -> &str {
+        &self.0.link
+    }
+
+    /// The language the mail is written in.
+    #[must_use]
+    pub fn language(&self) -> AdminLanguage {
+        self.0.language
+    }
+}
+
+impl Mailable for PasswordResetMail {
+    fn build(&self) -> laravel::Result<Message> {
+        Ok(self.0.message(Kind::PasswordReset))
+    }
+}
+
+impl fmt::Debug for PasswordResetMail {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.debug(f, "PasswordResetMail")
+    }
+}
+
+/// Sends the invitation mail (11.6, 11.8) inside the operation's transaction: `InviteUser` and
+/// `ResendInvitation` send it once the invitation is stored.
 ///
 /// # Errors
 ///
-/// `Unavailable` when the hand-off fails; the caller rolls `tx` back, so nothing is stored.
+/// `Unavailable` when the hand-off fails; the caller rolls `tx` back, so nothing of it is stored.
 ///
 /// # Panics
 ///
@@ -116,11 +216,12 @@ pub(crate) async fn send_invitation(
     to: Recipient<'_>,
     token: &str,
 ) -> Result<(), Error> {
-    send(tx, Kind::Invitation, to, token).await
+    let admin_origin = tx.shared().sites.admin_origin().to_owned();
+    let mail = InvitationMail(Letter::new(Kind::Invitation, &admin_origin, to, token));
+    send(to.email, mail, token).await
 }
 
-/// Composes the password reset mail (11.5, 11.8) and hands it to the framework's mailer, inside
-/// the operation's transaction.
+/// Sends the password reset mail (11.5, 11.8) inside the operation's transaction.
 ///
 /// # Errors
 ///
@@ -134,16 +235,13 @@ pub(crate) async fn send_password_reset(
     to: Recipient<'_>,
     token: &str,
 ) -> Result<(), Error> {
-    send(tx, Kind::PasswordReset, to, token).await
+    let admin_origin = tx.shared().sites.admin_origin().to_owned();
+    let mail = PasswordResetMail(Letter::new(Kind::PasswordReset, &admin_origin, to, token));
+    send(to.email, mail, token).await
 }
 
-async fn send(tx: &mut Tx, kind: Kind, to: Recipient<'_>, token: &str) -> Result<(), Error> {
-    let admin_origin = tx.shared().sites.admin_origin().to_owned();
-    let mail = compose(kind, &admin_origin, to, token);
-    let message = laravel::mail::Message::new()
-        .subject(mail.subject)
-        .text(mail.text);
-    match laravel::mail::to(to.email.to_owned()).send(message).await {
+async fn send(to: &str, mail: impl Mailable, token: &str) -> Result<(), Error> {
+    match laravel::mail::to(to.to_owned()).send(mail).await {
         Ok(_) => Ok(()),
         Err(error) => {
             // The framework's error names the mailer and the transport's reason; the token never
@@ -172,82 +270,136 @@ mod tests {
         }
     }
 
+    /// The subject and the text of a letter.
+    fn composed(kind: Kind, letter: &Letter) -> (&'static str, String) {
+        (
+            kind.subject(letter.language),
+            kind.text(letter.language, &letter.name, &letter.link),
+        )
+    }
+
     #[test]
-    fn the_reset_mail_holds_the_text_of_11_8_and_one_link() {
-        let mail = compose(
+    fn the_reset_mail_holds_the_text_of_11_8_and_one_link_with_the_token_as_its_fragment() {
+        let letter = Letter::new(
             Kind::PasswordReset,
             "http://localhost:8000",
             to(AdminLanguage::En),
             TOKEN,
         );
 
-        assert_eq!(mail.subject, "Reset your Oxleaf password");
         assert_eq!(
-            mail.text,
-            format!(
-                "Hi Eddie Editor, use this link within 60 minutes to choose a new password: \
-                 http://localhost:8000/admin/reset-password/{TOKEN}. If you didn't ask for this, \
-                 you can ignore this mail."
+            letter.link,
+            format!("http://localhost:8000/admin/reset-password/#{TOKEN}")
+        );
+        assert_eq!(
+            composed(Kind::PasswordReset, &letter),
+            (
+                "Reset your Oxleaf password",
+                format!(
+                    "Hi Eddie Editor, use this link within 60 minutes to choose a new password: \
+                     http://localhost:8000/admin/reset-password/#{TOKEN}. If you didn't ask for \
+                     this, you can ignore this mail."
+                )
             )
         );
     }
 
     #[test]
-    fn the_invitation_mail_holds_the_text_of_11_8_and_one_link() {
+    fn the_invitation_mail_holds_the_text_of_11_8_and_one_link_with_the_token_as_its_fragment() {
         // A trailing `/` of the origin does not double the slash.
-        let mail = compose(
+        let letter = Letter::new(
             Kind::Invitation,
             "https://admin.oxleaf.test/",
             to(AdminLanguage::En),
             TOKEN,
         );
 
-        assert_eq!(mail.subject, "You're invited to Oxleaf");
         assert_eq!(
-            mail.text,
-            format!(
-                "Hi Eddie Editor, you've been invited to manage content in Oxleaf. Set your \
-                 password within 7 days: https://admin.oxleaf.test/admin/invitation/{TOKEN}"
+            composed(Kind::Invitation, &letter),
+            (
+                "You're invited to Oxleaf",
+                format!(
+                    "Hi Eddie Editor, you've been invited to manage content in Oxleaf. Set your \
+                     password within 7 days: https://admin.oxleaf.test/admin/invitation/#{TOKEN}"
+                )
             )
+        );
+        assert_eq!(
+            invitation_link("https://admin.oxleaf.test/", TOKEN),
+            letter.link
         );
     }
 
     #[test]
     fn a_dutch_recipient_gets_the_dutch_subject_and_text_with_the_same_link() {
-        let reset = compose(
+        let reset = Letter::new(
             Kind::PasswordReset,
             "http://localhost:8000",
             to(AdminLanguage::Nl),
             TOKEN,
         );
-        let invitation = compose(
+        let invitation = Letter::new(
             Kind::Invitation,
             "http://localhost:8000",
             to(AdminLanguage::Nl),
             TOKEN,
         );
 
-        assert_eq!(reset.subject, "Stel je Oxleaf-wachtwoord opnieuw in");
         assert_eq!(
-            reset.text,
-            format!(
-                "Hoi Eddie Editor, gebruik deze link binnen 60 minuten om een nieuw wachtwoord te \
-                 kiezen: http://localhost:8000/admin/reset-password/{TOKEN}. Heb je hier niet om \
-                 gevraagd, dan kun je deze mail negeren."
+            composed(Kind::PasswordReset, &reset),
+            (
+                "Stel je Oxleaf-wachtwoord opnieuw in",
+                format!(
+                    "Hoi Eddie Editor, gebruik deze link binnen 60 minuten om een nieuw wachtwoord \
+                     te kiezen: http://localhost:8000/admin/reset-password/#{TOKEN}. Heb je hier \
+                     niet om gevraagd, dan kun je deze mail negeren."
+                )
             )
         );
-        assert_eq!(invitation.subject, "Je bent uitgenodigd voor Oxleaf");
         assert_eq!(
-            invitation.text,
-            format!(
-                "Hoi Eddie Editor, je bent uitgenodigd om content te beheren in Oxleaf. Stel je \
-                 wachtwoord binnen 7 dagen in: http://localhost:8000/admin/invitation/{TOKEN}"
+            composed(Kind::Invitation, &invitation),
+            (
+                "Je bent uitgenodigd voor Oxleaf",
+                format!(
+                    "Hoi Eddie Editor, je bent uitgenodigd om content te beheren in Oxleaf. Stel \
+                     je wachtwoord binnen 7 dagen in: \
+                     http://localhost:8000/admin/invitation/#{TOKEN}"
+                )
             )
         );
         // Each text holds the link once.
-        for mail in [reset, invitation] {
-            assert_eq!(mail.text.matches("http://").count(), 1, "{}", mail.text);
+        for (kind, letter) in [(Kind::PasswordReset, reset), (Kind::Invitation, invitation)] {
+            let (_, text) = composed(kind, &letter);
+            assert_eq!(text.matches("http://").count(), 1, "{text}");
         }
+    }
+
+    #[test]
+    fn the_debug_forms_of_the_mails_name_no_token() {
+        let invitation = InvitationMail(Letter::new(
+            Kind::Invitation,
+            "http://localhost:8000",
+            to(AdminLanguage::En),
+            TOKEN,
+        ));
+        let reset = PasswordResetMail(Letter::new(
+            Kind::PasswordReset,
+            "http://localhost:8000",
+            to(AdminLanguage::En),
+            TOKEN,
+        ));
+
+        let debug = format!("{invitation:?} {reset:?}");
+
+        assert!(!debug.contains(TOKEN), "{debug}");
+        assert!(
+            debug.contains("http://localhost:8000/admin/invitation/#[redacted]"),
+            "{debug}"
+        );
+        assert!(
+            debug.contains("http://localhost:8000/admin/reset-password/#[redacted]"),
+            "{debug}"
+        );
     }
 }
 
@@ -288,7 +440,7 @@ mod kit_tests {
         assert_eq!(mails[0].subject, "Je bent uitgenodigd voor Oxleaf");
         assert_eq!(
             mails[0].links,
-            [format!("http://localhost:8000/admin/invitation/{token}")]
+            [format!("http://localhost:8000/admin/invitation/#{token}")]
         );
         assert!(
             mails[0].text.starts_with("Hoi Nieuw Persoon, "),

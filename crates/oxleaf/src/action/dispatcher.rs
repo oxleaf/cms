@@ -1,5 +1,6 @@
 //! The dispatcher (docs/spec/actions.md 3.3, 3.4): the one path every write takes.
 
+use std::any::TypeId;
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -11,7 +12,7 @@ use super::{
     Runtime, WriteLog, WriteLogEntry,
 };
 use crate::audit::{AuditCode, NewAuditEntry, TargetKind};
-use crate::auth::with_loaded_token;
+use crate::auth::{ChangePassword, with_loaded_token};
 use crate::id::{AssetId, LeafId};
 use crate::storage::{StorageError, Tx};
 
@@ -23,7 +24,9 @@ use crate::storage::{StorageError, Tx};
 /// one audit entry in the same transaction, commit, and after the commit the events and the write
 /// log entry. A failed step ends the dispatch with its error and rolls everything back; so does
 /// dropping the dispatch's future before the commit. Once the commit has started, the events and
-/// the write log entry follow even when the caller is gone.
+/// the write log entry follow even when the caller is gone. The one write outside the
+/// transaction is the attempt `ChangePassword` counts between the user-only check and the
+/// transaction (3.4 "Atomicity"; editorial-access.md 11.7).
 pub struct Dispatcher {
     registry: Arc<ActionRegistry>,
     runtime: Arc<Runtime>,
@@ -139,23 +142,23 @@ impl Dispatcher {
         if check_user_only {
             user_only(A::META.user_only, A::META.wire_name, principal)?;
         }
-        // Step 4: one transaction, one reading of the clock.
-        let tx = self.runtime.storage.begin().await.map_err(storage)?;
+        // Step 4: one reading of the clock, one transaction.
         let now = self.runtime.clock.now();
+        if TypeId::of::<A>() == TypeId::of::<ChangePassword>() {
+            // Before the transaction: on SQLite it holds the write lock, and the count commits
+            // whatever the action answers.
+            crate::auth::count_change_attempt(
+                principal,
+                &*self.runtime.storage,
+                &self.runtime.reader,
+                now,
+            )
+            .await?;
+        }
+        let tx = self.runtime.storage.begin().await.map_err(storage)?;
         let mut cx = ActionCx::new(principal, now, &self.runtime, tx);
         // Steps 5 to 7. Dropping `cx` on an error drops the transaction, which rolls back.
-        let outcome = match steps(action, &mut cx).await {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                let kept = cx.take_kept();
-                if !kept.is_empty() {
-                    // The action's transaction ends first: on SQLite it holds the write lock.
-                    cx.into_tx().rollback().await.map_err(storage)?;
-                    self.keep(kept, now).await?;
-                }
-                return Err(error);
-            }
-        };
+        let outcome = steps(action, &mut cx).await?;
         let mut tx = cx.into_tx();
         if !outcome.changed {
             // No change (TC-ACTIONS-01): nothing is audited, emitted or recorded.
@@ -211,19 +214,6 @@ impl Dispatcher {
         // Steps 9 and 10, then step 11.
         self.commit_and_emit(tx, outcome.events, entry).await?;
         Ok(outcome.output)
-    }
-
-    /// Runs the writes a failed action kept (`KeptWrite`), in one transaction of their own.
-    async fn keep(
-        &self,
-        kept: Vec<Box<dyn super::meta::KeptWrite>>,
-        now: chrono::DateTime<chrono::Utc>,
-    ) -> Result<(), Error> {
-        let mut tx = self.runtime.storage.begin().await.map_err(storage)?;
-        for write in kept {
-            write.run(&mut tx, now).await?;
-        }
-        commit(tx).await
     }
 
     /// Step 9, the commit, and step 10 after it: the events, then the write log entry. Both run
