@@ -6,7 +6,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 
 use super::TestApp;
-use crate::action::{Actor, Principal, Source};
+use crate::action::{Action, Actor, Dispatcher, Principal, ReadRegistry, Source};
 use crate::auth::provision::{self, ProvisionUser};
 use crate::auth::{AssignmentInput, PanelLimit, Scope, UserStatus};
 use crate::id::UserId;
@@ -158,19 +158,50 @@ pub(crate) fn resolve_user(users: &[KnownUser], name: &str) -> UserId {
 }
 
 /// What a test acts as: a principal on an app (docs/spec/harness.md 4.3). Get one with
-/// [`TestApp::as_user`] or [`TestApp::as_principal`].
+/// [`TestApp::as_user`], [`TestApp::as_system`] or [`TestApp::as_principal`], or act through an
+/// admin session with [`TestApp::with_session`] and [`TestApp::with_session_cookie`].
 ///
-/// Dispatching actions and running reads arrive with the action layer.
+/// `dispatch` and `dispatch_json` call the app's `Dispatcher` with the principal and bypass no
+/// step; `read_json` runs a read of the app's `ReadRegistry` (rule 1). Each call runs inside the
+/// app's context, as a request handler or a console command runs, so the events reach the
+/// framework's event bus.
 #[derive(Clone)]
 pub struct Acting<'a> {
-    #[allow(dead_code, reason = "dispatch and reads of the action layer act on it")]
     app: &'a TestApp,
-    principal: Principal,
+    /// `None` only for a session cookie that names no session the test knows.
+    principal: Option<Principal>,
+    /// `Some`: every call is an admin request with this `Cookie` header (`None` inside: no
+    /// header), authenticated first.
+    session: Option<Option<String>>,
 }
 
+// The kit returns `oxleaf::Error`, the one error type of docs/spec/actions.md 4.1.
+#[allow(
+    clippy::result_large_err,
+    reason = "the methods return oxleaf::Error, whose shape docs/spec/actions.md 4.1 fixes"
+)]
 impl<'a> Acting<'a> {
     pub(crate) const fn new(app: &'a TestApp, principal: Principal) -> Acting<'a> {
-        Acting { app, principal }
+        Acting {
+            app,
+            principal: Some(principal),
+            session: None,
+        }
+    }
+
+    /// Acting through an admin request with this `Cookie` header, or none: each call first
+    /// authenticates the request as Oxleaf's admin transport does, then runs as the session's
+    /// user inside the session context.
+    pub(crate) const fn through_session(
+        app: &'a TestApp,
+        principal: Option<Principal>,
+        cookie: Option<String>,
+    ) -> Acting<'a> {
+        Acting {
+            app,
+            principal,
+            session: Some(cookie),
+        }
     }
 
     /// The same actor through another source: `app.as_user("ada").source(Source::Cli)`.
@@ -178,10 +209,15 @@ impl<'a> Acting<'a> {
     /// # Panics
     ///
     /// Panics for a combination that no principal has (docs/spec/actions.md 2.1): a user
-    /// through MCP, a token through the admin, the system actor other than through the CLI.
+    /// through MCP, a token through the admin, the system actor other than through the CLI. Panics
+    /// for acting through a session, which is the admin's.
     #[must_use]
     pub fn source(self, source: Source) -> Self {
-        let actor = *self.principal.actor();
+        assert!(
+            self.session.is_none(),
+            "a session acts through the admin only"
+        );
+        let actor = *self.principal().actor();
         let principal = match (actor, source) {
             (Actor::User { user }, Source::Admin) => Principal::admin(user),
             (Actor::User { user }, Source::Cli) => Principal::cli_user(user),
@@ -193,18 +229,110 @@ impl<'a> Acting<'a> {
             (Actor::System, Source::Cli) => Principal::system_cli(),
             (actor, source) => panic!("no principal is {actor:?} through {}", source.wire()),
         };
-        Acting {
-            app: self.app,
-            principal,
-        }
+        Acting::new(self.app, principal)
     }
 
     /// The principal: what `oxleaf::auth::Access` and the dispatcher take. An addition to the kit
     /// of docs/spec/harness.md 4.3.
+    ///
+    /// # Panics
+    ///
+    /// Panics for acting through a session cookie that names no session the test started: its
+    /// principal is known only once a call authenticates the cookie.
     #[must_use]
-    pub const fn principal(&self) -> &Principal {
-        &self.principal
+    pub fn principal(&self) -> &Principal {
+        self.principal.as_ref().unwrap_or_else(|| {
+            panic!("the principal of a session cookie is known only once a call authenticates it")
+        })
     }
+
+    /// Dispatches an action through `Dispatcher::dispatch`: the typed path.
+    ///
+    /// # Errors
+    ///
+    /// The dispatch's error; through a session, first `Unauthenticated` for a session that is
+    /// not valid.
+    pub async fn dispatch<A: Action>(&self, input: A) -> Result<A::Output, crate::Error> {
+        let dispatcher = self.app.resolve::<Dispatcher>();
+        self.call(async move |principal| dispatcher.dispatch(&principal, input).await)
+            .await
+    }
+
+    /// Dispatches the action with this wire name through `Dispatcher::dispatch_json`: the path of
+    /// every adapter.
+    ///
+    /// # Errors
+    ///
+    /// As [`dispatch`](Self::dispatch).
+    pub async fn dispatch_json(
+        &self,
+        action: &str,
+        input: serde_json::Value,
+    ) -> Result<serde_json::Value, crate::Error> {
+        let dispatcher = self.app.resolve::<Dispatcher>();
+        let action = action.to_owned();
+        self.call(async move |principal| dispatcher.dispatch_json(&principal, &action, input).await)
+            .await
+    }
+
+    /// Runs the read operation with this name through `ReadRegistry::run_json`.
+    ///
+    /// # Errors
+    ///
+    /// The read's error; through a session, first `Unauthenticated` for a session that is not
+    /// valid.
+    pub async fn read_json(
+        &self,
+        operation: &str,
+        input: serde_json::Value,
+    ) -> Result<serde_json::Value, crate::Error> {
+        let reads = self.app.resolve::<ReadRegistry>();
+        let operation = operation.to_owned();
+        self.call(async move |principal| reads.run_json(&principal, &operation, input).await)
+            .await
+    }
+
+    /// Runs `operation` inside the app as the principal; through a session, as the transport
+    /// does: `oxleaf::auth::authenticate` for an admin request with the session's cookie (which
+    /// refreshes the session's activity), then the operation as the session's user inside the
+    /// session context.
+    async fn call<T>(
+        &self,
+        operation: impl AsyncFnOnce(Principal) -> Result<T, crate::Error>,
+    ) -> Result<T, crate::Error> {
+        let Some(cookie) = &self.session else {
+            let principal = self.principal().clone();
+            return self
+                .app
+                .scope(async move || operation(principal).await)
+                .await;
+        };
+        let request = admin_request(self.app.sites().admin_origin(), cookie.as_deref());
+        self.app
+            .scope(async move || {
+                let current = crate::auth::authenticate(&request).await?;
+                crate::auth::session::as_signed_in(
+                    current,
+                    operation(Principal::admin(current.user)),
+                )
+                .await
+            })
+            .await
+    }
+}
+
+/// A `GET` request to the admin with this `Cookie` header, or none.
+fn admin_request(admin_origin: &str, cookie: Option<&str>) -> laravel::http::Request {
+    let mut request = laravel::axum::http::Request::builder()
+        .uri(format!("{}/admin", admin_origin.trim_end_matches('/')));
+    if let Some(cookie) = cookie {
+        request = request.header("cookie", cookie);
+    }
+    laravel::http::Request::from_http(
+        request
+            .body(laravel::axum::body::Body::empty())
+            .expect("an admin request"),
+    )
 }
 
 #[cfg(test)]

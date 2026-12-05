@@ -1,6 +1,6 @@
 //! The test schemas of docs/spec/content-model.md 13, of docs/spec/multisite.md, of
-//! docs/spec/storage.md and of docs/spec/editorial-access.md ("Test schemas"), `HarnessMini` of
-//! docs/spec/harness.md 14.1, and the variants the ACs name.
+//! docs/spec/storage.md, of docs/spec/editorial-access.md and of docs/spec/actions.md ("Test
+//! schemas"), `HarnessMini` of docs/spec/harness.md 14.1, and the variants the ACs name.
 //!
 //! Unless a schema says otherwise it has one site group `main` with the sites `main-en` (locale
 //! `en`) and `main-nl` (locale `nl`, prefix `/nl`), the role `admin` with every leaf action and
@@ -11,6 +11,7 @@
 //! [`admin_role`]: [`main_group`] and [`main_group_with`] do, and the schemas with other site
 //! groups call it themselves.
 
+pub mod action_lab;
 pub mod bare;
 pub mod harness_mini;
 pub mod hosts;

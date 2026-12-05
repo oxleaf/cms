@@ -5,7 +5,7 @@
 //! default, and registers its transport, which keeps each mail in the app's [`Mailbox`]. One
 //! mailbox per app, so two apps in one process capture separately. `TestApp::mailbox` reads it,
 //! `TestApp::fail_next_mail` makes the next hand-off fail, and the test-mode endpoint
-//! `GET /__oxleaf/test/mail` answers the same list.
+//! `GET /__oxleaf/test/mail` answers the same list; a reset empties it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -44,6 +44,15 @@ impl Mailbox {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// Empties the mailbox and forgets a failure asked for (a test-mode reset).
+    pub(crate) fn clear(&self) {
+        self.mails
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        self.fail_next.store(false, Ordering::SeqCst);
     }
 
     /// Makes the next hand-off fail.

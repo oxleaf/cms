@@ -1,0 +1,1099 @@
+//! ACTION: the action layer (docs/spec/actions.md): principals, the dispatcher, the error model,
+//! the input schemas, events and the write log.
+//!
+//! The ACs that test the dispatcher use the schema `ActionLab` (actions.md 14) and its test action
+//! `TouchNote`. AC-ACTION-18 is a static check (`tests/harness/checks/actions.checks.ts`) and
+//! AC-ACTION-01 a compile-fail case (`tests/compile-fail/`). The tests without an AC ID check what
+//! the ACs stand on: the pipeline's steps, its atomicity and cancellation, the registry, the
+//! decoding, events and the write log. Every test runs on both databases.
+
+use std::time::Duration;
+
+use oxleaf::action::{ActionRegistry, Actor, ErrorData, Event, Principal, ReadRegistry, Source};
+use oxleaf::audit::{AuditEntry, AuditList, AuditLog};
+use oxleaf::testing::{CapturedEvent, Fixture, TestApp, fixture_id};
+use oxleaf::{Error, ErrorKind};
+use serde_json::{Value, json};
+
+use crate::schemas::action_lab::{self, LabClash, LeafState, TouchMode, touch};
+
+// --- Helpers -----------------------------------------------------------------------------------
+
+/// The number of audit entries `audit_list` returns to `lab-editor`, who holds `audit.view`.
+async fn audit_total(app: &TestApp) -> u64 {
+    app.as_user("lab-editor")
+        .read_json("audit_list", json!({}))
+        .await
+        .expect("audit_list")["total"]
+        .as_u64()
+        .expect("a total")
+}
+
+/// The newest audit entry, through the audit log itself.
+async fn newest(app: &TestApp) -> AuditEntry {
+    app.resolve::<AuditLog>()
+        .list(AuditList::default())
+        .await
+        .expect("a page")
+        .items
+        .into_iter()
+        .next()
+        .expect("an entry")
+}
+
+/// The first issue of an `InvalidInput` error, as (pointer, code).
+fn first_issue(error: &Error) -> (String, String) {
+    assert_eq!(error.kind, ErrorKind::InvalidInput, "{error}");
+    match &error.data {
+        ErrorData::InvalidInput { issues } => {
+            let issue = issues.first().expect("at least one issue");
+            (issue.pointer.clone(), issue.code.clone())
+        }
+        other => panic!("not an invalid_input payload: {other:?}"),
+    }
+}
+
+fn names(events: &[CapturedEvent]) -> Vec<&'static str> {
+    events.iter().map(Event::name).collect()
+}
+
+/// Compiles `schema` with a JSON Schema 2020-12 validator; `Err` with the validator's message.
+fn compile(name: &str, schema: &Value) -> Result<(), String> {
+    let url = format!("urn:oxleaf:schema:{name}");
+    let mut compiler = boon::Compiler::new();
+    let mut schemas = boon::Schemas::new();
+    compiler
+        .add_resource(&url, schema.clone())
+        .map_err(|error| error.to_string())?;
+    compiler
+        .compile(&url, &mut schemas)
+        .map(|_| ())
+        .map_err(|error| format!("{error:#}"))
+}
+
+/// The checks of AC-ACTION-27 on one input schema.
+fn assert_input_schema(name: &str, schema: &Value) {
+    assert_eq!(
+        schema["$schema"], "https://json-schema.org/draft/2020-12/schema",
+        "{name}"
+    );
+    assert_eq!(schema["type"], "object", "{name}");
+    assert_eq!(schema["additionalProperties"], false, "{name}");
+    assert_eq!(schema["title"], name, "{name}");
+    if let Err(error) = compile(name, schema) {
+        panic!("the input schema of {name} does not compile: {error}");
+    }
+}
+
+// --- AC-ACTION-11, AC-ACTION-26 ------------------------------------------------------------------
+
+#[laravel::test]
+async fn ac_action_11_a_no_op_returns_the_version_and_records_nothing() {
+    let app = action_lab::app().await;
+    let v = action_lab::version(&app).await;
+    let audit_before = audit_total(&app).await;
+    let log_before = app.write_log().len();
+    let events_before = app.events().len();
+
+    let output = app
+        .as_user("lab-editor")
+        .dispatch(touch(TouchMode::Unchanged))
+        .await
+        .expect("a no-op is Ok");
+
+    assert_eq!(output.version, v);
+    assert_eq!(action_lab::version(&app).await, v);
+    assert_eq!(audit_total(&app).await, audit_before);
+    assert_eq!(app.events().len(), events_before, "no event was emitted");
+    assert_eq!(app.write_log().len(), log_before);
+}
+
+#[laravel::test]
+async fn ac_action_26_an_internal_error_says_only_internal_error() {
+    let app = action_lab::app().await;
+
+    let error = app
+        .as_user("lab-editor")
+        .dispatch(touch(TouchMode::FailAfterWrite))
+        .await
+        .expect_err("the action fails after its write");
+
+    assert_eq!(error.kind, ErrorKind::Internal);
+    assert_eq!(
+        error.to_json(),
+        json!({ "error": { "kind": "internal", "message": "Internal error." } })
+    );
+}
+
+// --- AC-ACTION-20 --------------------------------------------------------------------------------
+
+#[test]
+fn ac_action_20_every_error_kind_has_its_wire_form_status_and_exit_code() {
+    let rows = [
+        (ErrorKind::InvalidInput, "invalid_input", 400, 2),
+        (ErrorKind::Unauthenticated, "unauthenticated", 401, 3),
+        (ErrorKind::PermissionDenied, "permission_denied", 403, 4),
+        (ErrorKind::NotFound, "not_found", 404, 5),
+        (ErrorKind::StaleVersion, "stale_version", 409, 6),
+        (ErrorKind::InUse, "in_use", 409, 6),
+        (ErrorKind::Conflict, "conflict", 409, 6),
+        (ErrorKind::Trashed, "trashed", 410, 6),
+        (ErrorKind::ValidationFailed, "validation_failed", 422, 7),
+        (ErrorKind::NotAllowedHere, "not_allowed_here", 422, 7),
+        (ErrorKind::RateLimited, "rate_limited", 429, 8),
+        (ErrorKind::Unavailable, "unavailable", 503, 1),
+        (ErrorKind::Internal, "internal", 500, 1),
+    ];
+
+    for (kind, wire, status, exit) in rows {
+        assert_eq!(
+            (kind.wire(), kind.http_status(), kind.exit_code()),
+            (wire, status, exit),
+            "{kind:?}"
+        );
+    }
+}
+
+// --- AC-ACTION-27 --------------------------------------------------------------------------------
+
+#[laravel::test]
+async fn ac_action_27_every_input_schema_is_a_draft_2020_12_object_that_compiles() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let actions = app.resolve::<ActionRegistry>();
+    let reads = app.resolve::<ReadRegistry>();
+
+    // The reads of the slice exist, so the check below cannot pass on empty registries.
+    assert!(!reads.all().is_empty());
+    for entry in actions.all() {
+        assert_input_schema(entry.meta.name, &entry.input_schema);
+    }
+    for entry in reads.all() {
+        assert_input_schema(entry.meta.struct_name, &entry.input_schema);
+    }
+}
+
+// --- The pipeline (no AC ID) ---------------------------------------------------------------------
+
+#[laravel::test]
+async fn a_change_is_written_audited_emitted_and_recorded_once() {
+    let app = action_lab::app().await;
+    let v = action_lab::version(&app).await;
+
+    let output: LeafState = app
+        .as_user("lab-editor")
+        .dispatch(touch(TouchMode::Ok))
+        .await
+        .expect("a change");
+
+    let next = v.get() + 1;
+    assert_eq!(output.version.get(), next);
+    assert_eq!(output.leaf, action_lab::note());
+    assert_eq!(output.site, "lab-en");
+    assert_eq!(output.status, "draft");
+    assert_eq!(action_lab::version(&app).await.get(), next);
+
+    // Step 8: one audit entry with the actor's current names.
+    assert_eq!(audit_total(&app).await, 1);
+    let entry = serde_json::to_value(newest(&app).await).expect("serializes");
+    let lab = fixture_id("user.lab").to_string();
+    let note = action_lab::note().to_string();
+    assert_eq!(entry["code"], "updated");
+    assert_eq!(entry["action"], "TouchNote");
+    assert_eq!(
+        entry["actor"],
+        json!({ "kind": "user", "user": lab, "name": "Lab Editor" })
+    );
+    assert_eq!(entry["source"], "admin");
+    assert_eq!(entry["at"], "2026-12-01T12:00:00Z");
+    assert_eq!(
+        entry["target"],
+        json!({ "kind": "leaf", "id": note, "label": "Note", "state": "exists" })
+    );
+    assert_eq!(entry["site"], "lab-en");
+    assert_eq!(entry["site_group"], "lab");
+    assert_eq!(entry["details"], json!({ "mode": "ok" }));
+
+    // Step 10: one event, then one write log entry.
+    let events = app.events();
+    assert_eq!(names(&events), ["NoteTouched"]);
+    assert_eq!(
+        events[0].to_json(),
+        json!({
+            "event": "NoteTouched",
+            "action": "TouchNote",
+            "actor": { "kind": "user", "user": lab },
+            "source": "admin",
+            "at": "2026-12-01T12:00:00Z",
+            "leaf": note,
+            "site": "lab-en",
+            "version": next
+        })
+    );
+    let log = app.write_log();
+    assert_eq!(log.len(), 1);
+    assert_eq!(
+        serde_json::to_value(&log[0]).expect("serializes"),
+        json!({
+            "action": "TouchNote",
+            "actor": { "kind": "user", "user": lab },
+            "source": "admin",
+            "leafId": note,
+            "site": "lab-en",
+            "at": "2026-12-01T12:00:00Z"
+        })
+    );
+}
+
+#[laravel::test]
+async fn a_failure_after_the_write_rolls_everything_back() {
+    let app = action_lab::app().await;
+    let v = action_lab::version(&app).await;
+
+    let error = app
+        .as_user("lab-editor")
+        .dispatch(touch(TouchMode::FailAfterWrite))
+        .await
+        .expect_err("it fails");
+
+    assert_eq!(error.kind, ErrorKind::Internal);
+    assert_eq!(error.message, "Internal error.");
+    assert_eq!(action_lab::version(&app).await, v);
+    assert_eq!(audit_total(&app).await, 0);
+    assert!(app.events().is_empty());
+    assert!(app.write_log().is_empty());
+}
+
+#[laravel::test]
+async fn a_dispatch_dropped_before_its_commit_rolls_back() {
+    let app = action_lab::app().await;
+    let v = action_lab::version(&app).await;
+    let editor = app.as_user("lab-editor");
+
+    // `sleep` writes, then waits 2000 ms before it returns: the caller gives up after 200 ms.
+    let dropped = tokio::time::timeout(
+        Duration::from_millis(200),
+        editor.dispatch(touch(TouchMode::Sleep)),
+    )
+    .await;
+
+    assert!(dropped.is_err(), "the dispatch was still running");
+    assert_eq!(action_lab::version(&app).await, v);
+    assert_eq!(audit_total(&app).await, 0);
+    assert!(app.events().is_empty());
+    assert!(app.write_log().is_empty());
+    // The transaction is gone: the next dispatch writes.
+    editor
+        .dispatch(touch(TouchMode::Ok))
+        .await
+        .expect("the next dispatch");
+    assert_eq!(action_lab::version(&app).await.get(), v.get() + 1);
+}
+
+#[laravel::test]
+async fn the_dynamic_path_decodes_and_runs_the_same_pipeline() {
+    let app = action_lab::app().await;
+    let editor = app.as_user("lab-editor");
+    let note = action_lab::note().to_string();
+
+    let output = editor
+        .dispatch_json("note_touch", json!({ "leaf": note, "site": "lab-en" }))
+        .await
+        .expect("a change");
+    assert_eq!(output["leaf"], note.as_str());
+    assert_eq!(output["version"], 2);
+    assert_eq!(app.write_log().len(), 1);
+
+    let unknown = editor
+        .dispatch_json("no_such_action", json!({}))
+        .await
+        .expect_err("an unknown wire name");
+    assert_eq!(unknown.kind, ErrorKind::NotFound);
+    assert_eq!(
+        unknown.to_json()["error"]["resource"],
+        "action",
+        "{unknown}"
+    );
+
+    let cases = [
+        (json!({ "leaf": note }), ("/site", "missing")),
+        (
+            json!({ "leaf": note, "site": "lab-en", "colour": "blue" }),
+            ("/colour", "unknown_field"),
+        ),
+        (json!({ "leaf": 7, "site": "lab-en" }), ("/leaf", "type")),
+        (
+            json!({ "leaf": "person-1", "site": "lab-en" }),
+            ("/leaf", "format"),
+        ),
+        (
+            json!({ "leaf": note, "site": "Lab EN" }),
+            ("/site", "format"),
+        ),
+        (
+            json!({ "leaf": note, "site": "lab-en", "mode": "loud" }),
+            ("/mode", "enum"),
+        ),
+        (
+            json!({ "leaf": note, "site": "lab-en", "mode": null }),
+            ("/mode", "type"),
+        ),
+    ];
+    for (input, (pointer, code)) in cases {
+        let error = editor
+            .dispatch_json("note_touch", input.clone())
+            .await
+            .expect_err("refused");
+        assert_eq!(
+            first_issue(&error),
+            (pointer.to_owned(), code.to_owned()),
+            "{input}"
+        );
+    }
+    // Nothing of the refused inputs was written.
+    assert_eq!(action_lab::version(&app).await.get(), 2);
+    assert_eq!(app.write_log().len(), 1);
+}
+
+#[laravel::test]
+async fn an_unknown_site_or_leaf_is_not_found_and_a_principal_without_edit_is_denied() {
+    let app = action_lab::app().await;
+    let editor = app.as_user("lab-editor");
+    let note = action_lab::note().to_string();
+
+    let site = editor
+        .dispatch_json(
+            "note_touch",
+            json!({ "leaf": note, "site": "no-such-site" }),
+        )
+        .await
+        .expect_err("an unknown site");
+    assert_eq!(site.to_json()["error"]["resource"], "site");
+
+    let leaf = editor
+        .dispatch_json(
+            "note_touch",
+            json!({ "leaf": "00000000-0000-4000-8000-00000000abcd", "site": "lab-en" }),
+        )
+        .await
+        .expect_err("an unknown leaf");
+    assert_eq!(leaf.to_json()["error"]["resource"], "leaf");
+
+    // An agent token holds nothing until the agent token store exists (S-09); its owner is
+    // active, so it is authenticated and denied.
+    let token = oxleaf::id::TokenId::new();
+    let owner = oxleaf::id::UserId::from_uuid(fixture_id("user.lab")).expect("never nil");
+    let denied = app
+        .as_principal(Principal::mcp(token, owner))
+        .dispatch(touch(TouchMode::Ok))
+        .await
+        .expect_err("denied");
+    assert_eq!(denied.kind, ErrorKind::PermissionDenied);
+    assert_eq!(audit_total(&app).await, 0);
+}
+
+#[laravel::test]
+async fn the_system_actor_passes_and_is_recorded_as_the_system() {
+    let app = action_lab::app().await;
+
+    app.as_system()
+        .dispatch(touch(TouchMode::Ok))
+        .await
+        .expect("the system actor passes every check");
+
+    let entry = newest(&app).await;
+    assert_eq!(
+        serde_json::to_value(&entry.actor).expect("serializes"),
+        json!({ "kind": "system" })
+    );
+    assert_eq!(entry.source, Source::Cli);
+    let log = app.write_log();
+    assert_eq!(log[0].actor, Actor::System);
+    assert_eq!(log[0].source, Source::Cli);
+}
+
+#[laravel::test]
+async fn a_listener_sees_each_event_and_a_panicking_one_changes_nothing() {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorded = std::sync::Arc::clone(&seen);
+    let app = action_lab::app_from(
+        action_lab::builder()
+            .listener(|event: &dyn Event| panic!("a listener of {} panics", event.name()))
+            .listener(move |event: &dyn Event| {
+                recorded
+                    .lock()
+                    .expect("not poisoned")
+                    .push(event.to_json()["version"].clone());
+            }),
+    )
+    .await;
+
+    let output = app
+        .as_user("lab-editor")
+        .dispatch(touch(TouchMode::Ok))
+        .await
+        .expect("the dispatch is Ok whatever its listeners do");
+
+    assert_eq!(output.version.get(), 2);
+    assert_eq!(*seen.lock().expect("not poisoned"), [json!(2)]);
+    assert_eq!(names(&app.events()), ["NoteTouched"]);
+    assert_eq!(audit_total(&app).await, 1);
+}
+
+#[laravel::test]
+async fn the_futures_of_dispatch_and_read_can_move_between_threads() {
+    fn assert_send<T: Send>(_: &T) {}
+    let app = action_lab::builder().build().await;
+    let editor = app.as_user("lab-editor");
+
+    // Never polled: the futures only have to be `Send` (harness.md 4.3 rule 9).
+    assert_send(&editor.dispatch(touch(TouchMode::Ok)));
+    assert_send(&editor.dispatch_json("note_touch", json!({})));
+    assert_send(&editor.read_json("audit_list", json!({})));
+}
+
+// --- The registry and its schemas (no AC ID) -----------------------------------------------------
+
+#[laravel::test]
+async fn the_registry_holds_the_registered_test_action_with_its_schemas() {
+    let app = action_lab::app().await;
+    let registry = app.resolve::<ActionRegistry>();
+
+    let entry = registry
+        .get("note_touch")
+        .expect("note_touch is registered");
+    assert_eq!(
+        registry
+            .by_name("TouchNote")
+            .map(|entry| entry.meta.wire_name),
+        Some("note_touch")
+    );
+    assert!(registry.get("no_such").is_none());
+    let wire_names: Vec<&str> = registry.all().iter().map(|e| e.meta.wire_name).collect();
+    let mut sorted = wire_names.clone();
+    sorted.sort_unstable();
+    assert_eq!(wire_names, sorted);
+
+    let schema = &entry.input_schema;
+    assert_input_schema("TouchNote", schema);
+    assert_eq!(
+        schema["description"],
+        "Writes the working draft of a note back unchanged, or fails or waits as `mode` says. \
+         A test action of the schema ActionLab."
+    );
+    assert_eq!(schema["required"], json!(["leaf", "site"]));
+    let properties: Vec<&str> = schema["properties"]
+        .as_object()
+        .expect("properties")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(properties, ["leaf", "site", "mode"]);
+    assert_eq!(schema["properties"]["leaf"]["format"], "uuid");
+    assert_eq!(schema["properties"]["site"]["maxLength"], 64);
+    assert_eq!(
+        compile("LeafState", &entry.output_schema),
+        Ok(()),
+        "the output schema compiles"
+    );
+    assert_eq!(entry.output_schema["properties"]["version"]["minimum"], 1);
+}
+
+#[laravel::test]
+async fn the_schemas_are_byte_identical_on_every_boot() {
+    let first = action_lab::builder().build().await;
+    let second = action_lab::builder().build().await;
+
+    let text = |app: &TestApp| {
+        let actions = app.resolve::<ActionRegistry>();
+        let reads = app.resolve::<ReadRegistry>();
+        let mut texts: Vec<String> = Vec::new();
+        for entry in actions.all() {
+            texts.push(serde_json::to_string(&entry.input_schema).expect("serializes"));
+            texts.push(serde_json::to_string(&entry.output_schema).expect("serializes"));
+        }
+        for entry in reads.all() {
+            texts.push(serde_json::to_string(&entry.input_schema).expect("serializes"));
+            texts.push(serde_json::to_string(&entry.output_schema).expect("serializes"));
+        }
+        texts
+    };
+
+    assert_eq!(text(&first), text(&second));
+}
+
+#[laravel::test]
+async fn an_action_registered_twice_stops_the_boot() {
+    let failure = TestApp::builder()
+        .configure(|ox| {
+            action_lab::configure(ox);
+            ox.action::<LabClash>();
+            ox.action::<LabClash>();
+        })
+        .try_build()
+        .await
+        .err()
+        .expect("the boot fails");
+
+    assert!(
+        failure
+            .message
+            .contains("duplicate action wire name: leaf_update"),
+        "{}",
+        failure.message
+    );
+}
+
+// --- Authentication (no AC ID) -------------------------------------------------------------------
+
+#[laravel::test]
+async fn a_user_who_is_not_active_is_unauthenticated_before_anything_else() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    for name in ["dirk", "ivy"] {
+        let acting = app.as_user(name);
+        let dispatch = acting
+            .dispatch_json("no_such_action", json!({}))
+            .await
+            .expect_err("refused");
+        assert_eq!(dispatch.kind, ErrorKind::Unauthenticated, "{name}");
+        assert_eq!(
+            dispatch.to_json(),
+            json!({ "error": { "kind": "unauthenticated", "message": "The principal is not authenticated." } })
+        );
+        let read = acting
+            .read_json("audit_list", json!({}))
+            .await
+            .expect_err("refused");
+        assert_eq!(read.kind, ErrorKind::Unauthenticated, "{name}");
+    }
+    // An active user gets the next error in line.
+    let ada = app
+        .as_user("ada")
+        .dispatch_json("no_such_action", json!({}))
+        .await
+        .expect_err("refused");
+    assert_eq!(ada.kind, ErrorKind::NotFound);
+}
+
+#[laravel::test]
+async fn a_read_that_does_not_exist_is_not_found_with_resource_read() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = app
+        .as_user("ada")
+        .read_json("no_such_read", json!({}))
+        .await
+        .expect_err("an unknown read");
+
+    assert_eq!(error.kind, ErrorKind::NotFound);
+    assert_eq!(error.to_json()["error"]["resource"], "read");
+}
+
+// --- schema_describe and the capability-gated reads (S-08: actions.md 8.3, 8.4) ----------------
+
+/// `schema_describe` as a user of the UX fixture.
+async fn describe(app: &TestApp, name: &str) -> Value {
+    app.as_user(name)
+        .read_json("schema_describe", json!({}))
+        .await
+        .unwrap_or_else(|error| panic!("{name} describes the schema: {error}"))
+}
+
+/// The handles of a JSON array of objects.
+fn handles(items: &Value) -> Vec<&str> {
+    items
+        .as_array()
+        .expect("an array")
+        .iter()
+        .map(|item| item["handle"].as_str().expect("a handle"))
+        .collect()
+}
+
+#[laravel::test]
+async fn ac_action_59_bob_sees_brand_b_with_its_panels_and_the_whole_schema() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let view = describe(&app, "bob").await;
+
+    let groups = &view["site_groups"];
+    assert_eq!(handles(groups), ["brand-b"]);
+    assert_eq!(handles(&groups[0]["sites"]), ["brand-b-en"]);
+    assert_eq!(handles(&groups[0]["panels"]), ["pages", "news", "settings"]);
+    let mut can: Vec<&str> = groups[0]["sites"][0]["can"]
+        .as_array()
+        .expect("can")
+        .iter()
+        .map(|action| action.as_str().expect("a leaf action"))
+        .collect();
+    can.sort_unstable();
+    let mut expected = ["view", "edit", "publish", "delete", "move"];
+    expected.sort_unstable();
+    assert_eq!(can, expected);
+    // The content model, unfiltered: the canonical JSON form, member order included.
+    let description = app.resolve::<oxleaf::schema::SchemaDescription>();
+    let canonical: Value = serde_json::from_str(&description.to_json()).expect("JSON");
+    assert_eq!(view["schema"], canonical);
+    assert_eq!(
+        format!(
+            "{}\n",
+            serde_json::to_string_pretty(&view["schema"]).expect("JSON")
+        ),
+        description.to_json()
+    );
+    // Brand B's panels are the description's own panel objects.
+    let brand_b_panels = canonical["panels"]
+        .as_array()
+        .expect("panels")
+        .iter()
+        .find(|group| group["site_group"] == "brand-b")
+        .expect("brand-b")["sections"][0]["panels"]
+        .clone();
+    assert_eq!(groups[0]["panels"], brand_b_panels);
+}
+
+#[laravel::test]
+async fn ac_action_60_nora_sees_only_the_news_panel_of_demo() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let view = describe(&app, "nora").await;
+
+    assert_eq!(handles(&view["site_groups"]), ["demo"]);
+    assert_eq!(handles(&view["site_groups"][0]["panels"]), ["news"]);
+    assert_eq!(
+        handles(&view["site_groups"][0]["sites"]),
+        ["demo-en", "demo-nl"]
+    );
+    assert_eq!(
+        view["site_groups"][0]["sites"][0]["can"],
+        json!(["view", "edit"])
+    );
+    assert_eq!(
+        view["site_groups"][0]["sites"][0]["capabilities"],
+        json!(["redirects.view"])
+    );
+    assert_eq!(
+        view["capabilities"],
+        json!(["assets.view", "assets.upload", "assets.edit"])
+    );
+}
+
+#[laravel::test]
+async fn ac_action_62_capability_gated_reads_name_the_missing_capability() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let audit = app
+        .as_user("paula")
+        .read_json("audit_list", json!({}))
+        .await
+        .expect_err("paula lacks audit.view");
+    let users = app
+        .as_user("eddie")
+        .read_json("user_list", json!({}))
+        .await
+        .expect_err("eddie lacks users.manage");
+
+    for (error, permission) in [(audit, "audit.view"), (users, "users.manage")] {
+        assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
+        assert_eq!(
+            error.data,
+            ErrorData::PermissionDenied {
+                permission: Some(permission.to_owned()),
+                site: None,
+                reason: None
+            }
+        );
+    }
+}
+
+// What the ACs above stand on (no AC ID).
+
+#[laravel::test]
+async fn the_reads_of_the_slice_are_in_the_registry_with_their_meta() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let reads = app.resolve::<ReadRegistry>();
+
+    let rows: Vec<(&str, bool, bool, bool)> = reads
+        .all()
+        .iter()
+        .map(|entry| {
+            (
+                entry.meta.name,
+                entry.meta.user_only,
+                entry.meta.cli,
+                entry.meta.mcp,
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("audit_get", false, true, false),
+            ("audit_list", false, true, false),
+            ("role_get", true, true, false),
+            ("role_list", true, true, false),
+            ("schema_describe", false, true, true),
+            ("session_get", true, false, false),
+            ("user_get", true, true, false),
+            ("user_list", true, true, false),
+        ]
+    );
+    let user_list = reads.get("user_list").expect("user_list");
+    assert_eq!(
+        user_list.input_schema["properties"]["per_page"]["maximum"],
+        100
+    );
+    assert_eq!(
+        reads
+            .get("schema_describe")
+            .expect("schema_describe")
+            .input_schema["properties"],
+        json!({})
+    );
+}
+
+#[laravel::test]
+async fn schema_describe_shows_the_system_actor_everything_and_a_viewer_what_it_holds() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let system = app
+        .as_system()
+        .read_json("schema_describe", json!({}))
+        .await
+        .expect("any principal");
+    assert_eq!(handles(&system["site_groups"]), ["demo", "brand-b"]);
+    assert_eq!(
+        handles(&system["site_groups"][0]["panels"]),
+        ["pages", "news", "categories", "main-menu", "settings"]
+    );
+    assert_eq!(
+        system["site_groups"][0]["sites"][0]["can"],
+        json!(["view", "edit", "translate", "publish", "delete", "move"])
+    );
+    // The member `assets` arrives with the assets slice.
+    let keys: Vec<&str> = system
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(keys, ["schema", "site_groups", "capabilities"]);
+
+    let tess = describe(&app, "tess").await;
+    assert_eq!(handles(&tess["site_groups"]), ["demo"]);
+    assert_eq!(
+        tess["site_groups"][0]["sites"][1]["can"],
+        json!(["view", "translate"])
+    );
+    assert_eq!(tess["capabilities"], json!(["assets.view", "assets.edit"]));
+}
+
+/// Validates `instance` against `schema` with a JSON Schema 2020-12 validator; `Err` with the
+/// validator's message.
+fn validate(name: &str, schema: &Value, instance: &Value) -> Result<(), String> {
+    let url = format!("urn:oxleaf:output:{name}");
+    let mut compiler = boon::Compiler::new();
+    let mut schemas = boon::Schemas::new();
+    compiler
+        .add_resource(&url, schema.clone())
+        .map_err(|error| error.to_string())?;
+    let index = compiler
+        .compile(&url, &mut schemas)
+        .map_err(|error| format!("{error:#}"))?;
+    schemas
+        .validate(instance, index)
+        .map_err(|error| format!("{error:#}"))
+}
+
+#[laravel::test]
+async fn the_outputs_of_the_reads_fit_their_output_schemas() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let reads = app.resolve::<ReadRegistry>();
+    let ada = fixture_id("user.ada").to_string();
+    let input = oxleaf::auth::SignIn {
+        email: "ada@oxleaf.test".to_owned(),
+        password: oxleaf::testing::FIXTURE_PASSWORD.to_owned(),
+    };
+    let started = app
+        .scope(async move || oxleaf::auth::sign_in(input).await)
+        .await
+        .expect("ada signs in");
+
+    let mut checked = Vec::new();
+    for (name, input) in [
+        ("schema_describe", json!({})),
+        ("user_list", json!({})),
+        ("user_get", json!({ "user": ada })),
+        (
+            "user_get",
+            json!({ "user": fixture_id("user.ivy").to_string() }),
+        ),
+        ("role_list", json!({})),
+        ("role_get", json!({ "role": "editor" })),
+        ("session_get", json!({})),
+        ("audit_list", json!({})),
+        ("audit_get", json!({ "seq": 7 })),
+    ] {
+        let output = app
+            .with_session(&started)
+            .read_json(name, input)
+            .await
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        let entry = reads.get(name).expect("a read of the registry");
+        if let Err(error) = validate(name, &entry.output_schema, &output) {
+            panic!("the output of {name} does not fit its output schema: {error}\n{output:#}");
+        }
+        checked.push(name);
+    }
+    // Every read of the registry was checked.
+    let mut names: Vec<&str> = reads.all().iter().map(|entry| entry.meta.name).collect();
+    checked.sort_unstable();
+    checked.dedup();
+    names.sort_unstable();
+    assert_eq!(checked, names);
+}
+
+// --- The user and account actions (S-08: actions.md 6.1 rule 4, 6.8, 6.11) ------------------------
+
+#[laravel::test]
+async fn ac_action_41_a_new_password_appears_in_no_audit_entry_event_or_write_log() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let secret = "correct horse battery 42";
+
+    let output = app
+        .as_user("eddie")
+        .dispatch(oxleaf::auth::ChangePassword {
+            current_password: oxleaf::testing::FIXTURE_PASSWORD.to_owned(),
+            new_password: secret.to_owned(),
+        })
+        .await
+        .expect("eddie changes his password");
+
+    assert_eq!(output.user.as_uuid(), fixture_id("user.eddie"));
+    let audit = serde_json::to_string(&newest(&app).await).expect("serializes");
+    assert!(
+        audit.contains("password"),
+        "the entry of the change: {audit}"
+    );
+    assert!(!audit.contains(secret), "{audit}");
+    let events = app.events();
+    assert_eq!(names(&events), ["PasswordChanged"]);
+    let event = events[0].to_json().to_string();
+    assert!(!event.contains(secret), "{event}");
+    let write_log = serde_json::to_string(&app.write_log()).expect("serializes");
+    assert!(write_log.contains("ChangePassword"), "{write_log}");
+    assert!(!write_log.contains(secret), "{write_log}");
+    // The new password works.
+    let input = oxleaf::auth::SignIn {
+        email: "eddie@oxleaf.test".to_owned(),
+        password: secret.to_owned(),
+    };
+    app.scope(async move || oxleaf::auth::sign_in(input).await)
+        .await
+        .expect("the new password signs eddie in");
+}
+
+/// The keys of the `properties` of a schema, in order.
+fn property_keys(schema: &Value) -> Vec<&str> {
+    schema["properties"]
+        .as_object()
+        .expect("properties")
+        .keys()
+        .map(String::as_str)
+        .collect()
+}
+
+/// What the registry holds for one user or account action (actions.md 6.8, 6.11; architecture.md
+/// 5.1).
+struct Expected {
+    name: &'static str,
+    wire: &'static str,
+    code: &'static str,
+    event: &'static str,
+    needs: &'static [oxleaf::action::Permission],
+    /// `cli`, `mcp`, `destructive`.
+    flags: [bool; 3],
+    properties: &'static [&'static str],
+    required: &'static [&'static str],
+}
+
+const USERS_MANAGE: &[oxleaf::action::Permission] = &[oxleaf::action::Permission::Capability(
+    oxleaf::auth::Capability::UsersManage,
+)];
+const SELF_SERVICE: &[oxleaf::action::Permission] = &[oxleaf::action::Permission::SelfService];
+
+/// The seven actions in wire-name order.
+const USER_ACTIONS: [Expected; 7] = [
+    Expected {
+        name: "UpdateAccount",
+        wire: "account_update",
+        code: "user_updated",
+        event: "AccountUpdated",
+        needs: SELF_SERVICE,
+        flags: [true, true, false],
+        properties: &["name", "admin_language", "theme"],
+        required: &[],
+    },
+    Expected {
+        name: "ResendInvitation",
+        wire: "invitation_resend",
+        code: "user_invited",
+        event: "InvitationResent",
+        needs: USERS_MANAGE,
+        flags: [true, true, false],
+        properties: &["user"],
+        required: &["user"],
+    },
+    Expected {
+        name: "ChangePassword",
+        wire: "password_change",
+        code: "user_updated",
+        event: "PasswordChanged",
+        needs: SELF_SERVICE,
+        flags: [false, false, false],
+        properties: &["current_password", "new_password"],
+        required: &["current_password", "new_password"],
+    },
+    Expected {
+        name: "DeactivateUser",
+        wire: "user_deactivate",
+        code: "user_deactivated",
+        event: "UserDeactivated",
+        needs: USERS_MANAGE,
+        flags: [true, true, true],
+        properties: &["user"],
+        required: &["user"],
+    },
+    Expected {
+        name: "InviteUser",
+        wire: "user_invite",
+        code: "user_invited",
+        event: "UserInvited",
+        needs: USERS_MANAGE,
+        flags: [true, true, false],
+        properties: &["name", "email", "admin_language", "assignments"],
+        required: &["name", "email", "assignments"],
+    },
+    Expected {
+        name: "ReactivateUser",
+        wire: "user_reactivate",
+        code: "user_reactivated",
+        event: "UserReactivated",
+        needs: USERS_MANAGE,
+        flags: [true, true, false],
+        properties: &["user"],
+        required: &["user"],
+    },
+    Expected {
+        name: "UpdateUser",
+        wire: "user_update",
+        code: "user_updated",
+        event: "UserUpdated",
+        needs: USERS_MANAGE,
+        flags: [true, true, false],
+        properties: &[
+            "user",
+            "base_version",
+            "name",
+            "admin_language",
+            "assignments",
+        ],
+        required: &["user", "base_version"],
+    },
+];
+
+#[laravel::test]
+async fn the_user_and_account_actions_are_in_the_registry_with_the_meta_and_inputs_of_6_8() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let actions = app.resolve::<ActionRegistry>();
+
+    let wire_names: Vec<&str> = actions.all().iter().map(|e| e.meta.wire_name).collect();
+    assert_eq!(
+        wire_names,
+        USER_ACTIONS.iter().map(|row| row.wire).collect::<Vec<_>>(),
+        "the registry is sorted by wire name"
+    );
+    for row in &USER_ACTIONS {
+        let wire = row.wire;
+        let entry = actions.get(wire).expect("registered");
+        let meta = &entry.meta;
+        assert_eq!(
+            (meta.name, meta.audit_code, meta.event, meta.needs),
+            (row.name, row.code, row.event, row.needs),
+            "{wire}"
+        );
+        assert!(meta.user_only, "{wire} is for users only");
+        assert_eq!([meta.cli, meta.mcp, meta.destructive], row.flags, "{wire}");
+        assert_eq!(property_keys(&entry.input_schema), row.properties, "{wire}");
+        let mut listed: Vec<&str> = entry.input_schema["required"]
+            .as_array()
+            .map(|required| required.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        listed.sort_unstable();
+        let mut expected = row.required.to_vec();
+        expected.sort_unstable();
+        assert_eq!(listed, expected, "{wire}");
+        assert_eq!(
+            actions.by_name(row.name).map(|e| e.meta.wire_name),
+            Some(wire)
+        );
+    }
+    let invite = actions.get("user_invite").expect("registered");
+    assert_eq!(
+        invite.input_schema["properties"]["admin_language"]["default"],
+        "en"
+    );
+    let update = actions.get("user_update").expect("registered");
+    assert_eq!(
+        update.input_schema["properties"]["base_version"]["minimum"],
+        1
+    );
+    assert_eq!(update.input_schema["properties"]["user"]["format"], "uuid");
+}
+
+#[laravel::test]
+async fn the_outputs_of_the_user_and_account_actions_fit_their_output_schemas() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let actions = app.resolve::<ActionRegistry>();
+    let ada = app.as_user("ada");
+    let ivy = fixture_id("user.ivy").to_string();
+    let paula = fixture_id("user.paula").to_string();
+    let demo_viewer =
+        json!([{ "role": "viewer", "scope": { "site_group": "demo" }, "panels": "all" }]);
+
+    let mut checked = Vec::new();
+    for (wire, input) in [
+        (
+            "user_invite",
+            json!({ "name": "New Person", "email": "new@oxleaf.test", "assignments": demo_viewer }),
+        ),
+        ("invitation_resend", json!({ "user": ivy })),
+        (
+            "user_update",
+            json!({ "user": paula, "base_version": 1, "assignments": demo_viewer }),
+        ),
+        ("user_deactivate", json!({ "user": paula })),
+        ("user_reactivate", json!({ "user": paula })),
+        ("account_update", json!({ "theme": "dark" })),
+        (
+            "password_change",
+            json!({
+                "current_password": oxleaf::testing::FIXTURE_PASSWORD,
+                "new_password": "a new password 1",
+            }),
+        ),
+    ] {
+        let output = ada
+            .dispatch_json(wire, input)
+            .await
+            .unwrap_or_else(|error| panic!("{wire}: {error}"));
+        let entry = actions.get(wire).expect("registered");
+        if let Err(error) = validate(wire, &entry.output_schema, &output) {
+            panic!("the output of {wire} does not fit its output schema: {error}\n{output:#}");
+        }
+        checked.push(wire);
+    }
+    assert_eq!(checked.len(), actions.all().len());
+    // Every change wrote one audit entry, emitted one event and recorded one write.
+    assert_eq!(app.events().len(), 7);
+    assert_eq!(app.write_log().len(), 7);
+}

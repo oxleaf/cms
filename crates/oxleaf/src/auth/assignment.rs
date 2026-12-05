@@ -10,7 +10,7 @@ use crate::id::AssignmentId;
 /// Where an assignment applies: a whole site group, or one site.
 ///
 /// JSON: `{ "site_group": "demo" }` or `{ "site": "demo-nl" }`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
     SiteGroup(String),
@@ -29,7 +29,7 @@ pub enum PanelLimit {
 
 /// One stored assignment of a user: its identifier, the role handle, the scope and the panel
 /// limit. JSON: `{ "id", "role", "scope", "panels" }`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RoleAssignment {
     pub id: AssignmentId,
     pub role: String,
@@ -38,12 +38,30 @@ pub struct RoleAssignment {
 }
 
 /// An assignment as an input names it (editorial-access.md 11.6): a role handle, a scope and a
-/// panel limit. JSON: `{ "role", "scope", "panels" }`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// panel limit. JSON: `{ "role", "scope", "panels" }`; other keys are refused, as in every input
+/// (docs/spec/actions.md 5.1).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct AssignmentInput {
     pub role: String,
     pub scope: Scope,
     pub panels: PanelLimit,
+}
+
+impl AssignmentInput {
+    /// Whether two assignments are equal in role, scope and panels (11.6: equal ones are stored
+    /// once), whatever the order of the panels and however often one is named.
+    pub(crate) fn same_as(&self, other: &AssignmentInput) -> bool {
+        fn panels(limit: &PanelLimit) -> Option<std::collections::BTreeSet<&str>> {
+            match limit {
+                PanelLimit::All => None,
+                PanelLimit::Only(panels) => Some(panels.iter().map(String::as_str).collect()),
+            }
+        }
+        self.role == other.role
+            && self.scope == other.scope
+            && panels(&self.panels) == panels(&other.panels)
+    }
 }
 
 impl Serialize for PanelLimit {
@@ -52,6 +70,30 @@ impl Serialize for PanelLimit {
             PanelLimit::All => serializer.serialize_str("all"),
             PanelLimit::Only(panels) => panels.serialize(serializer),
         }
+    }
+}
+
+/// `"all"` or an array of panel handles, inline.
+impl schemars::JsonSchema for PanelLimit {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "PanelLimit".into()
+    }
+
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        "oxleaf::auth::PanelLimit".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "anyOf": [
+                { "type": "string", "const": "all" },
+                { "type": "array", "items": { "type": "string" } }
+            ]
+        })
     }
 }
 

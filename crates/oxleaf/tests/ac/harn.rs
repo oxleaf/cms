@@ -22,8 +22,9 @@ use crate::schemas::harness_mini;
 const CHILD_ROLE: &str = "OXLEAF_KIT_CHILD";
 
 /// The migrations every app's database has run: the six of docs/spec/storage.md 3.10 and the
-/// four of docs/spec/editorial-access.md 11.1 (block `30`).
-const OXLEAF_MIGRATIONS: u64 = 10;
+/// five of docs/spec/editorial-access.md (block `30`): the four user tables of 11.1 and the
+/// audit log of 14.2.
+const OXLEAF_MIGRATIONS: u64 = 11;
 
 /// The repository root: two directories above this crate.
 fn workspace_root() -> PathBuf {
@@ -792,8 +793,8 @@ async fn an_app_runs_on_the_database_of_the_process_with_the_defaults_of_the_kit
     }
 
     // Every migration ran on the template the database was copied from: the six storage
-    // migrations of docs/spec/storage.md 3.10 and the four user migrations of
-    // docs/spec/editorial-access.md 11.1.
+    // migrations of docs/spec/storage.md 3.10, the four user migrations of
+    // docs/spec/editorial-access.md 11.1 and its audit log migration (14.2).
     assert_eq!(app.database().count("migrations").await, OXLEAF_MIGRATIONS);
 }
 
@@ -971,8 +972,16 @@ async fn a_console_command_runs_in_the_test_process() {
         .filter(|line| line.ends_with(" ran"))
         .filter_map(|line| line.split_whitespace().next())
         .collect();
+    // The embedded migrations, in order: the ten of the storage and user tables by name, then the
+    // audit log's. Its name holds a table name that only the audit module and the migrations
+    // may name (AC-AUDLOG-17), so it is compared with the file in `database/migrations`.
     assert_eq!(
-        ran,
+        ran.len(),
+        usize::try_from(OXLEAF_MIGRATIONS).expect("a count"),
+        "{status:?}"
+    );
+    assert_eq!(
+        ran[..10],
         [
             "2026_12_02_100001_oxleaf_trees",
             "2026_12_02_100002_oxleaf_localizations",
@@ -987,6 +996,17 @@ async fn a_console_command_runs_in_the_test_process() {
         ],
         "{status:?}"
     );
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("database/migrations");
+    let mut files: Vec<String> = std::fs::read_dir(&directory)
+        .expect("the migrations directory")
+        .filter_map(|entry| {
+            let name = entry.expect("an entry").file_name();
+            name.to_str()?.strip_suffix(".rs").map(str::to_owned)
+        })
+        .collect();
+    files.sort();
+    assert_eq!(ran, files, "{status:?}");
+    assert!(ran[10].starts_with("2026_12_02_300005_"), "{status:?}");
 
     let list = app.command(&["list"]).await;
     assert_eq!(list.exit_code, 0, "{list:?}");
@@ -999,6 +1019,42 @@ async fn a_console_command_runs_in_the_test_process() {
         unknown.stderr.contains("kit:no-such-command"),
         "{unknown:?}"
     );
+}
+
+#[laravel::test]
+async fn a_console_command_reads_the_given_stdin_and_writes_to_the_apps_log_and_mailbox() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let input = json!({
+        "name": "Piped Person",
+        "email": "piped@oxleaf.test",
+        "assignments": [{ "role": "editor", "scope": { "site_group": "demo" }, "panels": "all" }],
+    })
+    .to_string();
+
+    let output = app
+        .command_with_stdin(
+            &[
+                "oxleaf:user:invite",
+                "--as",
+                "ada@oxleaf.test",
+                "--input",
+                "-",
+            ],
+            &input,
+        )
+        .await;
+
+    // The input came from the given text, and what lives in memory per app (the write log, the
+    // mailbox) is this app's: the in-process run of the AC-INSTALL-20 and AC-INSTALL-25 checks
+    // relies on it.
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    let log = app.write_log();
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert_eq!(log[0].action, "InviteUser");
+    assert_eq!(log[0].source, Source::Cli);
+    let mails = app.mailbox();
+    assert_eq!(mails.len(), 1, "{mails:?}");
+    assert_eq!(mails[0].to, "piped@oxleaf.test");
 }
 
 #[laravel::test]
@@ -1391,4 +1447,61 @@ fn skip_unless_outcome_returns_from_the_test_unless_the_outcome_is_recorded() {
         "{stderr}"
     );
     assert!(stderr.contains("child: ran=false"), "{stderr}");
+}
+
+// --- The mailbox (S-08: harness.md 4.3, editorial-access.md 11.8) --------------------------------
+
+/// The `InviteUser` of AC-HARN-38: `new@oxleaf.test` with one assignment, Editor on `demo`.
+fn invite_new() -> oxleaf::auth::InviteUser {
+    oxleaf::auth::InviteUser {
+        name: "New Person".to_owned(),
+        email: "new@oxleaf.test".to_owned(),
+        admin_language: oxleaf::auth::AdminLanguage::En,
+        assignments: vec![oxleaf::auth::AssignmentInput {
+            role: "editor".to_owned(),
+            scope: oxleaf::auth::Scope::SiteGroup("demo".to_owned()),
+            panels: oxleaf::auth::PanelLimit::All,
+        }],
+    }
+}
+
+#[laravel::test]
+async fn ac_harn_38_the_mailbox_captures_the_mail_of_an_invitation() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    app.as_user("ada")
+        .dispatch(invite_new())
+        .await
+        .expect("ada invites");
+
+    let mails = app.mailbox();
+    assert_eq!(mails.len(), 1, "{mails:?}");
+    assert_eq!(mails[0].to, "new@oxleaf.test");
+    assert_eq!(mails[0].links.len(), 1, "{:?}", mails[0]);
+    assert!(
+        mails[0].links[0].starts_with("http://localhost:8000/admin/invitation/"),
+        "{:?}",
+        mails[0]
+    );
+    assert!(
+        mails[0].text.contains(&mails[0].links[0]),
+        "the link is in the text: {:?}",
+        mails[0]
+    );
+}
+
+#[laravel::test]
+async fn ac_harn_39_fail_next_mail_fails_one_hand_off() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    app.fail_next_mail();
+
+    let first = app.as_user("ada").dispatch(invite_new()).await;
+    let second = app.as_user("ada").dispatch(invite_new()).await;
+
+    let error = first.expect_err("the first hand-off fails");
+    assert_eq!(error.kind, oxleaf::ErrorKind::Unavailable, "{error}");
+    second.expect("the second hand-off succeeds");
+    let mails = app.mailbox();
+    assert_eq!(mails.len(), 1, "{mails:?}");
+    assert_eq!(mails[0].to, "new@oxleaf.test");
 }

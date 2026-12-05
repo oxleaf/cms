@@ -1,0 +1,1180 @@
+//! AUDLOG: the audit log (docs/spec/editorial-access.md 14).
+//!
+//! AC-AUDLOG-17 is a static check (`tests/harness/checks/editorial.checks.ts`). The ACs of the
+//! reads `audit_list` and `audit_get` run through the read registry as a principal (the end of
+//! this file). The tests without an AC ID test what the audit ACs stand on, through `AuditLog`
+//! itself: the store (`append`, `list`, `get`), the ten entries of the UX seed (admin-ux.md 4.10),
+//! the target states, and "Framework assumptions to verify" #4 (one transaction covers storage
+//! and the audit log) and #7 (the sequence number grows in insertion order) with the real table.
+//! Every test runs on both databases.
+
+use std::sync::Arc;
+
+use chrono::{DateTime, Utc};
+use oxleaf::action::Source;
+use oxleaf::audit::{
+    ActorKind, ActorRef, ActorType, AuditCode, AuditEntry, AuditList, AuditLog, AuditTargetDraft,
+    NewAuditEntry, TargetKind, TargetState,
+};
+use oxleaf::id::{LeafId, RevisionId, TokenId, UserId};
+use oxleaf::storage::{
+    DocKind, DraftWrite, NewRevision, Stamp, StampActor, StampNames, StampSource, Variant,
+};
+use oxleaf::testing::{Fixture, TestApp, fixture_id};
+use oxleaf::{Error, ErrorKind};
+use serde_json::{Value, json};
+
+fn at(text: &str) -> DateTime<Utc> {
+    text.parse().expect("a time")
+}
+
+fn log(app: &TestApp) -> Arc<AuditLog> {
+    app.resolve::<AuditLog>()
+}
+
+fn user(name: &str) -> UserId {
+    UserId::from_uuid(fixture_id(name)).expect("never nil")
+}
+
+fn leaf(name: &str) -> LeafId {
+    LeafId::from_uuid(fixture_id(name)).expect("never nil")
+}
+
+/// `ada` as an audit actor.
+fn ada() -> ActorRef {
+    ActorRef {
+        kind: ActorKind::User,
+        user: Some(user("user.ada")),
+        name: Some("Ada Admin".to_owned()),
+        token: None,
+        token_name: None,
+    }
+}
+
+/// A stamp of `paula` in the admin at the fixture's now.
+fn paula_stamp() -> Stamp {
+    Stamp {
+        actor: StampActor::User(user("user.paula")),
+        source: StampSource::Admin,
+        at: at("2026-12-01T12:00:00Z"),
+        names: StampNames {
+            user: Some(user("user.paula")),
+            name: Some("Paula Publisher".to_owned()),
+            token_name: None,
+        },
+    }
+}
+
+/// An entry by `ada` in the admin at `at`, numbered `n` in its details.
+fn numbered(at_text: &str, n: u32) -> NewAuditEntry {
+    NewAuditEntry {
+        at: at(at_text),
+        actor: ada(),
+        source: Source::Admin,
+        code: AuditCode::Updated,
+        action: "UpdateLeaf".to_owned(),
+        target: Some(AuditTargetDraft {
+            kind: TargetKind::Leaf,
+            id: Some(fixture_id("leaf.contact")),
+            label: "Contact".to_owned(),
+        }),
+        site: Some("demo-en".to_owned()),
+        site_group: Some("demo".to_owned()),
+        details: json!({ "n": n }),
+    }
+}
+
+async fn list(app: &TestApp, filter: AuditList) -> Vec<AuditEntry> {
+    log(app).list(filter).await.expect("a page").items
+}
+
+fn codes(entries: &[AuditEntry]) -> Vec<&'static str> {
+    entries.iter().map(|entry| entry.code.as_str()).collect()
+}
+
+fn issue_pointer(error: &Error) -> Option<String> {
+    match &error.data {
+        oxleaf::action::ErrorData::InvalidInput { issues } => {
+            issues.first().map(|issue| issue.pointer.clone())
+        }
+        _ => None,
+    }
+}
+
+// --- The seed's entries ------------------------------------------------------------------------
+
+/// What a test compares of one entry: seq, time, target label, site, source, code, action.
+type Row<'a> = (
+    u64,
+    String,
+    String,
+    Option<String>,
+    Source,
+    &'a str,
+    &'a str,
+);
+
+#[laravel::test]
+async fn the_ux_seed_holds_the_ten_entries_of_admin_ux_4_10() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let page = log(&app).list(AuditList::default()).await.expect("a page");
+
+    assert_eq!((page.total, page.page, page.per_page), (10, 1, 50));
+    let rows: Vec<Row<'_>> = page
+        .items
+        .iter()
+        .map(|entry| {
+            (
+                entry.seq,
+                entry.at.to_rfc3339(),
+                entry
+                    .target
+                    .as_ref()
+                    .map(|target| target.label.clone())
+                    .unwrap_or_default(),
+                entry.site.clone(),
+                entry.source,
+                entry.code.as_str(),
+                entry.action.as_str(),
+            )
+        })
+        .collect();
+    let row = |seq, at: &str, label: &str, site: Option<&str>, source, code, action| {
+        (
+            seq,
+            DateTime::parse_from_rfc3339(at)
+                .expect("a time")
+                .with_timezone(&Utc)
+                .to_rfc3339(),
+            label.to_owned(),
+            site.map(str::to_owned),
+            source,
+            code,
+            action,
+        )
+    };
+    let en = Some("demo-en");
+    assert_eq!(
+        rows,
+        [
+            row(
+                10,
+                "2026-11-30T16:00:00Z",
+                "Ivy Invited",
+                None,
+                Source::Cli,
+                "user_invited",
+                "InviteUser"
+            ),
+            row(
+                9,
+                "2026-11-29T09:00:00Z",
+                "Spring campaign",
+                en,
+                Source::Admin,
+                "scheduled_publish",
+                "ScheduleLeaf"
+            ),
+            row(
+                8,
+                "2026-11-28T14:00:00Z",
+                "Services",
+                en,
+                Source::Admin,
+                "updated",
+                "UpdateLeaf"
+            ),
+            row(
+                7,
+                "2026-11-27T07:15:00Z",
+                "Hello Oxleaf",
+                en,
+                Source::Mcp,
+                "updated",
+                "UpdateLeaf"
+            ),
+            row(
+                6,
+                "2026-11-26T12:00:00Z",
+                "Content agent",
+                None,
+                Source::Admin,
+                "token_created",
+                "CreateToken"
+            ),
+            row(
+                5,
+                "2026-11-25T10:00:00Z",
+                "hero-mountains.jpg",
+                None,
+                Source::Admin,
+                "asset_uploaded",
+                "CreateAsset"
+            ),
+            row(
+                4,
+                "2026-11-21T08:30:00Z",
+                "Hello Oxleaf",
+                en,
+                Source::Admin,
+                "published",
+                "PublishLeaf"
+            ),
+            row(
+                3,
+                "2026-11-21T08:00:00Z",
+                "Hello Oxleaf",
+                en,
+                Source::Admin,
+                "created",
+                "CreateLeaf"
+            ),
+            row(
+                2,
+                "2026-11-20T09:30:00Z",
+                "Services",
+                en,
+                Source::Admin,
+                "published",
+                "PublishLeaf"
+            ),
+            row(
+                1,
+                "2026-11-20T09:00:00Z",
+                "Services",
+                en,
+                Source::Admin,
+                "created",
+                "CreateLeaf"
+            ),
+        ]
+    );
+    let actors: Vec<(&str, Option<&str>, Option<&str>)> = page
+        .items
+        .iter()
+        .map(|entry| {
+            (
+                entry.actor.kind.as_str(),
+                entry.actor.name.as_deref(),
+                entry.actor.token_name.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        actors,
+        [
+            ("user", Some("Ada Admin"), None),
+            ("user", Some("Paula Publisher"), None),
+            ("user", Some("Eddie Editor"), None),
+            ("token", Some("Paula Publisher"), Some("Content agent")),
+            ("user", Some("Paula Publisher"), None),
+            ("user", Some("Ada Admin"), None),
+            ("user", Some("Paula Publisher"), None),
+            ("user", Some("Ada Admin"), None),
+            ("user", Some("Paula Publisher"), None),
+            ("user", Some("Ada Admin"), None),
+        ]
+    );
+    // Leaf targets carry their site group; the others none.
+    for entry in &page.items {
+        let is_leaf = entry
+            .target
+            .as_ref()
+            .is_some_and(|target| target.kind == TargetKind::Leaf);
+        assert_eq!(
+            entry.site_group.as_deref(),
+            is_leaf.then_some("demo"),
+            "{}",
+            entry.seq
+        );
+        assert_eq!(
+            entry.target.as_ref().map(|target| target.state),
+            Some(TargetState::Exists),
+            "{}",
+            entry.seq
+        );
+    }
+}
+
+#[laravel::test]
+async fn an_entry_reads_back_in_the_json_form_of_editorial_access_14_2() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let eight = log(&app).get(8).await.expect("entry 8");
+    let seven = log(&app).get(7).await.expect("entry 7");
+    let ten = log(&app).get(10).await.expect("entry 10");
+
+    assert_eq!(
+        serde_json::to_value(&eight).expect("serializes"),
+        json!({
+            "seq": 8, "at": "2026-11-28T14:00:00Z",
+            "actor": { "kind": "user", "user": fixture_id("user.eddie").to_string(), "name": "Eddie Editor" },
+            "source": "admin", "code": "updated", "action": "UpdateLeaf",
+            "target": {
+                "kind": "leaf", "id": fixture_id("leaf.services").to_string(),
+                "label": "Services", "state": "exists"
+            },
+            "site": "demo-en", "site_group": "demo",
+            "details": {
+                "changed_fields": ["blocks"], "slug_changed": false, "revision": 3,
+                "previous_revision": 2, "synced_sites": []
+            }
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(&seven.actor).expect("serializes"),
+        json!({
+            "kind": "token",
+            "user": fixture_id("user.paula").to_string(),
+            "name": "Paula Publisher",
+            "token": fixture_id("token.contentAgent").to_string(),
+            "token_name": "Content agent"
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(&ten).expect("serializes")["details"],
+        json!({
+            "assignments": [{ "panels": "all", "role": "editor", "scope": { "site_group": "demo" } }],
+            "email": "ivy@oxleaf.test"
+        })
+    );
+    // The first entries name the parent by its id, the asset entry its file.
+    let one = log(&app).get(1).await.expect("entry 1");
+    assert_eq!(
+        one.details,
+        json!({ "content_type": "page", "parent": fixture_id("leaf.home").to_string(), "revision": 1 })
+    );
+    let five = log(&app).get(5).await.expect("entry 5");
+    assert_eq!(
+        five.details,
+        json!({ "file_type": "jpeg", "folder": "images", "size": 421_888 })
+    );
+    assert_eq!(
+        five.target.map(|target| target.id),
+        Some(Some(fixture_id("asset.heroMountains")))
+    );
+}
+
+// --- list and get ------------------------------------------------------------------------------
+
+#[laravel::test]
+async fn the_filters_combine_and_match_as_editorial_access_14_3_says() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let paula = fixture_id("user.paula");
+    let agent = fixture_id("token.contentAgent");
+
+    let by_paula = list(
+        &app,
+        AuditList {
+            actor: Some(paula),
+            ..AuditList::default()
+        },
+    )
+    .await;
+    let by_agent = list(
+        &app,
+        AuditList {
+            actor: Some(agent),
+            ..AuditList::default()
+        },
+    )
+    .await;
+    let agents = list(
+        &app,
+        AuditList {
+            actor_type: Some(ActorType::Agent),
+            ..AuditList::default()
+        },
+    )
+    .await;
+    let people = list(
+        &app,
+        AuditList {
+            actor_type: Some(ActorType::Person),
+            ..AuditList::default()
+        },
+    )
+    .await;
+    let published = list(
+        &app,
+        AuditList {
+            action: Some(AuditCode::Published),
+            ..AuditList::default()
+        },
+    )
+    .await;
+    let english = list(
+        &app,
+        AuditList {
+            site: Some("demo-en".to_owned()),
+            ..AuditList::default()
+        },
+    )
+    .await;
+    let services = list(
+        &app,
+        AuditList {
+            leaf: Some(leaf("leaf.services")),
+            ..AuditList::default()
+        },
+    )
+    .await;
+    let window = list(
+        &app,
+        AuditList {
+            from: Some(at("2026-11-27T07:15:00Z")),
+            to: Some(at("2026-11-28T14:00:00Z")),
+            ..AuditList::default()
+        },
+    )
+    .await;
+    let wider = list(
+        &app,
+        AuditList {
+            from: Some(at("2026-11-26T23:00:00Z")),
+            to: Some(at("2026-11-28T23:00:00Z")),
+            ..AuditList::default()
+        },
+    )
+    .await;
+    let paula_published = list(
+        &app,
+        AuditList {
+            actor: Some(paula),
+            action: Some(AuditCode::Published),
+            ..AuditList::default()
+        },
+    )
+    .await;
+
+    // The entries of `paula`'s token do not match her identifier.
+    assert_eq!(
+        codes(&by_paula),
+        [
+            "scheduled_publish",
+            "token_created",
+            "published",
+            "published"
+        ]
+    );
+    assert_eq!(
+        by_agent.iter().map(|entry| entry.seq).collect::<Vec<_>>(),
+        [7]
+    );
+    assert_eq!(
+        agents.iter().map(|entry| entry.seq).collect::<Vec<_>>(),
+        [7]
+    );
+    assert_eq!(
+        agents[0].actor.token,
+        Some(TokenId::from_uuid(agent).expect("never nil"))
+    );
+    assert_eq!(people.len(), 9);
+    assert_eq!(published.len(), 2);
+    assert_eq!(english.len(), 7);
+    assert_eq!(codes(&services), ["updated", "published", "created"]);
+    // `from` is inclusive, `to` exclusive.
+    assert_eq!(
+        window.iter().map(|entry| entry.seq).collect::<Vec<_>>(),
+        [7]
+    );
+    assert_eq!(
+        wider.iter().map(|entry| entry.seq).collect::<Vec<_>>(),
+        [8, 7]
+    );
+    assert_eq!(
+        paula_published
+            .iter()
+            .map(|entry| entry.seq)
+            .collect::<Vec<_>>(),
+        [4, 2]
+    );
+}
+
+#[laravel::test]
+async fn an_unknown_site_and_page_0_are_invalid_input_and_a_page_past_the_end_is_empty() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let site = log(&app)
+        .list(AuditList {
+            site: Some("no-such-site".to_owned()),
+            ..AuditList::default()
+        })
+        .await
+        .expect_err("an unknown site");
+    let zero = log(&app)
+        .list(AuditList {
+            page: Some(0),
+            ..AuditList::default()
+        })
+        .await
+        .expect_err("page 0");
+    let past = log(&app)
+        .list(AuditList {
+            page: Some(2),
+            ..AuditList::default()
+        })
+        .await
+        .expect("page 2");
+
+    assert_eq!(site.kind, ErrorKind::InvalidInput);
+    assert_eq!(issue_pointer(&site).as_deref(), Some("/site"));
+    assert_eq!(zero.kind, ErrorKind::InvalidInput);
+    assert_eq!(issue_pointer(&zero).as_deref(), Some("/page"));
+    assert_eq!(
+        (past.items.len(), past.total, past.page, past.per_page),
+        (0, 10, 2, 50)
+    );
+}
+
+#[laravel::test]
+async fn get_answers_not_found_for_a_number_no_entry_has() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = log(&app).get(999).await.expect_err("no entry 999");
+
+    assert_eq!(error.kind, ErrorKind::NotFound);
+    assert_eq!(
+        error.to_json()["error"],
+        json!({
+            "kind": "not_found",
+            "message": "No audit entry has the number 999.",
+            "resource": "audit_entry",
+            "id": "999"
+        })
+    );
+    assert_eq!(log(&app).get(10).await.expect("entry 10").seq, 10);
+}
+
+#[laravel::test]
+async fn a_committed_append_reads_back_with_every_member() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let storage = app.storage();
+    let entry = NewAuditEntry {
+        at: at("2026-12-01T12:00:00Z"),
+        actor: ActorRef {
+            kind: ActorKind::Token,
+            user: Some(user("user.paula")),
+            name: Some("Paula Publisher".to_owned()),
+            token: Some(TokenId::from_uuid(fixture_id("token.contentAgent")).expect("never nil")),
+            token_name: Some("Content agent".to_owned()),
+        },
+        source: Source::Mcp,
+        code: AuditCode::TrashEmptied,
+        action: "EmptyTrash".to_owned(),
+        target: None,
+        site: None,
+        site_group: None,
+        details: json!({ "items": [{ "label": "Old promo", "kind": "leaf" }], "count": 1 }),
+    };
+
+    let mut tx = storage.begin().await.expect("a transaction");
+    let seq = log(&app)
+        .append(&mut tx, entry.clone())
+        .await
+        .expect("appended");
+    tx.commit().await.expect("committed");
+    let read = log(&app).get(seq).await.expect("the entry");
+    let system = {
+        let mut tx = storage.begin().await.expect("a transaction");
+        let seq = log(&app)
+            .append(
+                &mut tx,
+                NewAuditEntry {
+                    actor: ActorRef {
+                        kind: ActorKind::System,
+                        user: None,
+                        name: None,
+                        token: None,
+                        token_name: None,
+                    },
+                    source: Source::Cli,
+                    target: Some(AuditTargetDraft {
+                        kind: TargetKind::Folder,
+                        id: None,
+                        label: "images/archive".to_owned(),
+                    }),
+                    ..entry.clone()
+                },
+            )
+            .await
+            .expect("appended");
+        tx.commit().await.expect("committed");
+        log(&app).get(seq).await.expect("the entry")
+    };
+
+    assert_eq!(seq, 11);
+    assert_eq!(
+        (
+            read.seq,
+            read.at,
+            read.actor.clone(),
+            read.source,
+            read.code,
+            read.action.as_str()
+        ),
+        (
+            11,
+            entry.at,
+            entry.actor.clone(),
+            Source::Mcp,
+            AuditCode::TrashEmptied,
+            "EmptyTrash"
+        )
+    );
+    assert_eq!(
+        (read.target, read.site, read.site_group),
+        (None, None, None)
+    );
+    // The details read back with sorted keys, the same from both databases.
+    assert_eq!(
+        serde_json::to_string(&read.details).expect("serializes"),
+        r#"{"count":1,"items":[{"kind":"leaf","label":"Old promo"}]}"#
+    );
+    assert_eq!(system.seq, 12);
+    assert_eq!(
+        serde_json::to_value(&system.actor).expect("serializes"),
+        json!({ "kind": "system" })
+    );
+    let target = system.target.expect("a folder target");
+    assert_eq!(
+        (target.kind, target.id, target.label.as_str(), target.state),
+        (
+            TargetKind::Folder,
+            None,
+            "images/archive",
+            TargetState::Exists
+        )
+    );
+    assert_eq!(
+        log(&app)
+            .list(AuditList::default())
+            .await
+            .expect("a page")
+            .total,
+        12
+    );
+}
+
+#[laravel::test]
+async fn details_that_are_not_an_object_are_refused() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let mut tx = app.storage().begin().await.expect("a transaction");
+
+    let error = log(&app)
+        .append(
+            &mut tx,
+            NewAuditEntry {
+                details: json!([1, 2]),
+                ..numbered("2026-12-01T12:00:00Z", 1)
+            },
+        )
+        .await
+        .expect_err("refused");
+
+    assert_eq!(error.kind, ErrorKind::Internal);
+}
+
+// --- Target states ------------------------------------------------------------------------------
+
+#[laravel::test]
+async fn a_leaf_target_reads_trashed_in_the_trash_and_gone_once_purged() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let storage = app.storage();
+    let spring = AuditList {
+        leaf: Some(leaf("leaf.spring")),
+        ..AuditList::default()
+    };
+    let states = async |app: &TestApp| -> Vec<(u64, TargetState)> {
+        list(app, spring.clone())
+            .await
+            .into_iter()
+            .map(|entry| (entry.seq, entry.target.expect("a target").state))
+            .collect()
+    };
+    let before = states(&app).await;
+
+    let mut tx = storage.begin().await.expect("a transaction");
+    tx.trash(leaf("leaf.spring"), paula_stamp())
+        .await
+        .expect("trashed");
+    tx.commit().await.expect("committed");
+    let trashed = states(&app).await;
+    let by_seq = log(&app).get(9).await.expect("entry 9");
+    let services = list(
+        &app,
+        AuditList {
+            leaf: Some(leaf("leaf.services")),
+            ..AuditList::default()
+        },
+    )
+    .await;
+
+    let mut tx = storage.begin().await.expect("a transaction");
+    tx.purge(leaf("leaf.spring")).await.expect("purged");
+    tx.commit().await.expect("committed");
+    let gone = states(&app).await;
+
+    assert_eq!(before, [(9, TargetState::Exists)]);
+    assert_eq!(trashed, [(9, TargetState::Trashed)]);
+    assert_eq!(
+        by_seq.target.map(|target| target.state),
+        Some(TargetState::Trashed)
+    );
+    assert!(
+        services
+            .iter()
+            .all(|entry| entry.target.as_ref().map(|t| t.state) == Some(TargetState::Exists))
+    );
+    // The entry keeps its label after the purge.
+    assert_eq!(gone, [(9, TargetState::Gone)]);
+    assert_eq!(
+        log(&app)
+            .get(9)
+            .await
+            .expect("entry 9")
+            .target
+            .map(|target| target.label),
+        Some("Spring campaign".to_owned())
+    );
+}
+
+// --- Framework assumptions #4 and #7 with the real table ---------------------------------------
+
+/// "Framework assumptions to verify" #4: a storage write, a revision and an audit entry in one
+/// `Tx` that is dropped without a commit leave nothing.
+#[laravel::test]
+async fn a_storage_write_a_revision_and_an_audit_entry_in_one_dropped_transaction_leave_nothing() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let storage = app.storage();
+    let contact = leaf("leaf.contact");
+    let head_before = storage
+        .head(contact, "demo-en")
+        .await
+        .expect("head")
+        .expect("a head");
+    let draft = storage
+        .load(contact, "demo-en", Variant::Draft)
+        .await
+        .expect("load")
+        .expect("a draft")
+        .document;
+    let mut changed = draft.clone();
+    changed
+        .fields
+        .insert("title".to_owned(), json!("Never committed"));
+
+    let mut tx = storage.begin().await.expect("a transaction");
+    tx.write_draft(
+        contact,
+        "demo-en",
+        DraftWrite {
+            expected: head_before.version,
+            document: changed,
+            stamp: paula_stamp(),
+        },
+    )
+    .await
+    .expect("written");
+    let number = tx
+        .append_revision(
+            contact,
+            "demo-en",
+            NewRevision {
+                id: RevisionId::new(),
+                event: "updated".to_owned(),
+                from: DocKind::Draft,
+                details: Some(json!({})),
+                autosave_run: None,
+                stamp: paula_stamp(),
+            },
+        )
+        .await
+        .expect("appended");
+    let seq = log(&app)
+        .append(&mut tx, numbered("2026-12-01T12:00:00Z", 1))
+        .await
+        .expect("appended");
+    drop(tx);
+
+    // The writes were made inside the transaction ...
+    assert_eq!((number, seq), (head_before.last_revision + 1, 11));
+    // ... and none of them is left.
+    let head_after = storage
+        .head(contact, "demo-en")
+        .await
+        .expect("head")
+        .expect("a head");
+    assert_eq!(
+        (
+            head_after.version,
+            head_after.last_revision,
+            head_after.title.as_str()
+        ),
+        (head_before.version, head_before.last_revision, "Contact")
+    );
+    assert_eq!(
+        log(&app)
+            .list(AuditList::default())
+            .await
+            .expect("a page")
+            .total,
+        10
+    );
+    assert_eq!(
+        log(&app).get(11).await.expect_err("no entry 11").kind,
+        ErrorKind::NotFound
+    );
+}
+
+/// "Framework assumptions to verify" #7: 60 entries with the same time keep their insertion
+/// order, written one per transaction, five per transaction and twenty in one transaction.
+#[laravel::test]
+async fn sixty_entries_with_the_same_time_keep_their_insertion_order() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let storage = app.storage();
+    let now = "2026-12-01T12:00:00Z";
+    let mut n = 0;
+    let mut seqs = Vec::new();
+    // Twenty transactions of one entry, four of five, one of twenty.
+    for size in std::iter::repeat_n(1, 20)
+        .chain(std::iter::repeat_n(5, 4))
+        .chain([20])
+    {
+        let mut tx = storage.begin().await.expect("a transaction");
+        for _ in 0..size {
+            n += 1;
+            seqs.push(
+                log(&app)
+                    .append(&mut tx, numbered(now, n))
+                    .await
+                    .expect("appended"),
+            );
+        }
+        tx.commit().await.expect("committed");
+    }
+
+    let first = log(&app).list(AuditList::default()).await.expect("page 1");
+    let second = log(&app)
+        .list(AuditList {
+            page: Some(2),
+            ..AuditList::default()
+        })
+        .await
+        .expect("page 2");
+
+    assert_eq!(n, 60);
+    assert_eq!(seqs, (11..=70).collect::<Vec<u64>>());
+    assert_eq!(
+        (first.total, first.items.len(), second.items.len()),
+        (70, 50, 20)
+    );
+    let order: Vec<(u64, Value)> = first
+        .items
+        .iter()
+        .chain(&second.items)
+        .map(|entry| {
+            (
+                entry.seq,
+                entry.details.get("n").cloned().unwrap_or(Value::Null),
+            )
+        })
+        .collect();
+    let mut expected: Vec<(u64, Value)> = (1..=60_u32)
+        .rev()
+        .map(|n| (u64::from(n) + 10, json!(n)))
+        .collect();
+    expected.extend((1..=10).rev().map(|seq| (seq, Value::Null)));
+    assert_eq!(order, expected);
+    // The last item of page 2 is the oldest fixture entry.
+    assert_eq!(
+        second.items.last().map(|entry| entry.at),
+        Some(at("2026-11-20T09:00:00Z"))
+    );
+}
+
+// --- The reads `audit_list` and `audit_get` (editorial-access.md 14.3, actions.md 8.3) ----------
+
+/// `audit_list` as `name` with a JSON input, through the read registry.
+async fn read_list(app: &TestApp, name: &str, input: Value) -> Value {
+    app.as_user(name)
+        .read_json("audit_list", input)
+        .await
+        .expect("audit_list")
+}
+
+/// The `code` of every item of a page.
+fn item_codes(page: &Value) -> Vec<String> {
+    page["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["code"].as_str().expect("a code").to_owned())
+        .collect()
+}
+
+#[laravel::test]
+async fn ac_audlog_01_audit_list_returns_the_ten_fixture_entries_newest_first() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let page = read_list(&app, "ada", json!({})).await;
+
+    assert_eq!(page["total"], 10);
+    let items = page["items"].as_array().expect("items");
+    assert_eq!(items.len(), 10);
+    let first = &items[0];
+    assert_eq!(first["code"], "user_invited");
+    assert_eq!(first["at"], "2026-11-30T16:00:00Z");
+    assert_eq!(first["actor"]["name"], "Ada Admin");
+    assert_eq!(first["source"], "cli");
+    assert_eq!(first["target"]["kind"], "user");
+    assert_eq!(first["target"]["label"], "Ivy Invited");
+    let last = &items[9];
+    assert_eq!(last["code"], "created");
+    assert_eq!(last["at"], "2026-11-20T09:00:00Z");
+    assert_eq!(last["target"]["label"], "Services");
+    assert_eq!(last["site"], "demo-en");
+}
+
+#[laravel::test]
+async fn ac_audlog_02_actor_type_agent_returns_the_one_token_entry() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let page = read_list(&app, "ada", json!({ "actor_type": "agent" })).await;
+
+    assert_eq!(page["total"], 1);
+    let items = page["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1);
+    let item = &items[0];
+    assert_eq!(item["actor"]["kind"], "token");
+    assert_eq!(item["actor"]["name"], "Paula Publisher");
+    assert_eq!(item["actor"]["token_name"], "Content agent");
+    assert_eq!(item["source"], "mcp");
+    assert_eq!(item["code"], "updated");
+    assert_eq!(item["target"]["label"], "Hello Oxleaf");
+    assert_eq!(item["site"], "demo-en");
+}
+
+#[laravel::test]
+async fn ac_audlog_04_the_action_site_and_leaf_filters() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let services = fixture_id("leaf.services").to_string();
+
+    let published = read_list(&app, "ada", json!({ "action": "published" })).await;
+    let on_site = read_list(&app, "ada", json!({ "site": "demo-en" })).await;
+    let on_leaf = read_list(&app, "ada", json!({ "leaf": services })).await;
+
+    assert_eq!(published["total"], 2);
+    assert_eq!(item_codes(&published), ["published", "published"]);
+    assert_eq!(on_site["total"], 7);
+    assert_eq!(item_codes(&on_site).len(), 7);
+    assert_eq!(on_leaf["total"], 3);
+    assert_eq!(item_codes(&on_leaf), ["updated", "published", "created"]);
+}
+
+#[laravel::test]
+async fn ac_audlog_05_from_is_inclusive_and_to_exclusive() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let narrow = read_list(
+        &app,
+        "ada",
+        json!({ "from": "2026-11-27T07:15:00Z", "to": "2026-11-28T14:00:00Z" }),
+    )
+    .await;
+    let wide = read_list(
+        &app,
+        "ada",
+        json!({ "from": "2026-11-26T23:00:00Z", "to": "2026-11-28T23:00:00Z" }),
+    )
+    .await;
+
+    let times = |page: &Value| -> Vec<String> {
+        page["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|item| item["at"].as_str().expect("a time").to_owned())
+            .collect()
+    };
+    assert_eq!(narrow["total"], 1);
+    assert_eq!(times(&narrow), ["2026-11-27T07:15:00Z"]);
+    assert_eq!(wide["total"], 2);
+    assert_eq!(
+        times(&wide),
+        ["2026-11-28T14:00:00Z", "2026-11-27T07:15:00Z"]
+    );
+}
+
+#[laravel::test]
+async fn ac_audlog_07_a_user_without_audit_view_reads_neither_the_list_nor_an_entry() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let newest = log(&app)
+        .list(AuditList::default())
+        .await
+        .expect("a page")
+        .items[0]
+        .seq;
+    let paula = app.as_user("paula");
+
+    let list = paula
+        .read_json("audit_list", json!({}))
+        .await
+        .expect_err("denied");
+    let get = paula
+        .read_json("audit_get", json!({ "seq": newest }))
+        .await
+        .expect_err("denied");
+
+    for error in [list, get] {
+        assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
+        assert_eq!(error.to_json()["error"]["permission"], "audit.view");
+    }
+}
+
+#[laravel::test]
+async fn ac_audlog_14_audit_get_returns_one_entry_with_its_details() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let ada = app.as_user("ada");
+    let found = read_list(
+        &app,
+        "ada",
+        json!({ "from": "2026-11-28T14:00:00Z", "to": "2026-11-28T14:00:01Z" }),
+    )
+    .await;
+    let seq = found["items"][0]["seq"].clone();
+    assert!(
+        seq.is_u64(),
+        "the fixture entry of 2026-11-28T14:00:00Z: {found}"
+    );
+
+    let entry = ada
+        .read_json("audit_get", json!({ "seq": seq }))
+        .await
+        .expect("audit_get");
+
+    assert_eq!(entry["seq"], seq);
+    assert_eq!(entry["at"], "2026-11-28T14:00:00Z");
+    assert_eq!(entry["code"], "updated");
+    assert_eq!(entry["actor"]["name"], "Eddie Editor");
+    assert_eq!(entry["target"]["kind"], "leaf");
+    assert_eq!(
+        entry["target"]["id"],
+        fixture_id("leaf.services").to_string()
+    );
+    assert_eq!(entry["details"]["changed_fields"], json!(["blocks"]));
+    assert_eq!(entry["details"]["revision"], 3);
+    assert_eq!(entry["details"]["previous_revision"], 2);
+}
+
+#[laravel::test]
+async fn ac_audlog_16_an_unknown_code_or_site_is_invalid_input() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let ada = app.as_user("ada");
+
+    let code = ada
+        .read_json("audit_list", json!({ "action": "no_such_code" }))
+        .await
+        .expect_err("an unknown code");
+    let site = ada
+        .read_json("audit_list", json!({ "site": "no-such-site" }))
+        .await
+        .expect_err("an unknown site");
+
+    assert_eq!(code.kind, ErrorKind::InvalidInput, "{code}");
+    assert_eq!(issue_pointer(&code).as_deref(), Some("/action"));
+    assert_eq!(site.kind, ErrorKind::InvalidInput, "{site}");
+    assert_eq!(issue_pointer(&site).as_deref(), Some("/site"));
+}
+
+#[laravel::test]
+async fn ac_audlog_19_audit_get_of_an_unknown_number_is_not_found() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = app
+        .as_user("ada")
+        .read_json("audit_get", json!({ "seq": 999 }))
+        .await
+        .expect_err("no entry 999");
+
+    assert_eq!(error.kind, ErrorKind::NotFound, "{error}");
+}
+
+#[laravel::test]
+async fn the_audit_reads_are_listed_with_their_meta_and_page_past_the_end_is_empty() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let reads = app.resolve::<oxleaf::action::ReadRegistry>();
+
+    for name in ["audit_get", "audit_list"] {
+        let entry = reads.get(name).expect("registered");
+        assert!(
+            entry.meta.cli && !entry.meta.mcp && !entry.meta.user_only,
+            "{name}"
+        );
+        assert_eq!(
+            entry.meta.needs,
+            [oxleaf::action::Permission::Capability(
+                oxleaf::auth::Capability::AuditView
+            )]
+        );
+    }
+    let list = &reads.get("audit_list").expect("registered").input_schema;
+    assert_eq!(list["required"], json!([]));
+    assert_eq!(list["properties"]["page"]["minimum"], 1);
+    assert_eq!(list["properties"]["actor"]["format"], "uuid");
+    assert_eq!(list["properties"]["from"]["format"], "date-time");
+    let get = &reads.get("audit_get").expect("registered").input_schema;
+    assert_eq!(get["required"], json!(["seq"]));
+
+    let empty = read_list(&app, "ada", json!({ "page": 2 })).await;
+    assert_eq!(empty["items"], json!([]));
+    assert_eq!(empty["total"], 10);
+    assert_eq!(
+        (empty["page"].clone(), empty["per_page"].clone()),
+        (json!(2), json!(50))
+    );
+    let page_zero = app
+        .as_user("ada")
+        .read_json("audit_list", json!({ "page": 0 }))
+        .await
+        .expect_err("page 0");
+    assert_eq!(issue_pointer(&page_zero).as_deref(), Some("/page"));
+    let null = app
+        .as_user("ada")
+        .read_json("audit_list", json!({ "site": null }))
+        .await
+        .expect_err("null is not a site");
+    assert_eq!(issue_pointer(&null).as_deref(), Some("/site"));
+}
+
+#[laravel::test]
+async fn ac_audlog_15_an_entry_keeps_the_actor_name_it_was_written_with() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    app.as_user("ada")
+        .dispatch(oxleaf::auth::UpdateAccount {
+            name: Some("Ada Lovelace".to_owned()),
+            ..oxleaf::auth::UpdateAccount::default()
+        })
+        .await
+        .expect("ada renames herself");
+    let page = read_list(&app, "ada", json!({})).await;
+
+    assert_eq!(page["total"], 11);
+    let items = page["items"].as_array().expect("items");
+    assert_eq!(items[0]["code"], "user_updated");
+    assert_eq!(items[0]["action"], "UpdateAccount");
+    assert_eq!(items[0]["actor"]["name"], "Ada Lovelace");
+    assert_eq!(
+        items[0]["actor"]["user"],
+        json!(fixture_id("user.ada").to_string())
+    );
+    assert_eq!(items[0]["target"]["label"], "Ada Lovelace");
+    let invited = items
+        .iter()
+        .find(|item| item["at"] == "2026-11-30T16:00:00Z")
+        .expect("the fixture entry of 2026-11-30T16:00:00Z");
+    assert_eq!(invited["code"], "user_invited");
+    assert_eq!(invited["actor"]["name"], "Ada Admin");
+}

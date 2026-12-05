@@ -35,6 +35,7 @@ use super::store::{self, UserRecord};
 use super::{AdminLanguage, AssignmentInput, PanelLimit, RoleAssignment, Scope, Theme, UserStatus};
 use super::{password, secret};
 use crate::action::{Error, ErrorData, ErrorKind, InputIssue};
+use crate::audit::{ActorKind, ActorRef};
 use crate::id::{AssignmentId, UserId};
 use crate::schema::{Email, FieldPath, Problem, Tier};
 use crate::storage::{Shared, Tx};
@@ -98,76 +99,64 @@ impl fmt::Debug for ProvisionUser {
 ///   (`users.choosePanel`).
 /// - `Internal` when the database fails.
 pub async fn user(tx: &mut Tx, input: ProvisionUser) -> Result<UserId, Error> {
+    let now = tx.shared().clock.now();
+    create(tx, input, &system(), now)
+        .await
+        .map(|created| created.id)
+}
+
+/// A user [`create`] stored: what `InviteUser` reports in its audit entry.
+pub(super) struct Created {
+    pub(super) id: UserId,
+    /// Trimmed.
+    pub(super) name: String,
+    /// As entered, without surrounding blanks.
+    pub(super) email: String,
+    /// The assignments as stored: equal ones once, each panel named once.
+    pub(super) assignments: Vec<AssignmentInput>,
+}
+
+/// Creates a user with its role assignments inside `tx` (the body of [`user`] and of
+/// `InviteUser`): the form rules first, then the rows, with version 1, `created_at` and
+/// `updated_at` at `now`, and `by` as the actor of that version.
+///
+/// # Errors
+///
+/// As [`user`].
+pub(super) async fn create(
+    tx: &mut Tx,
+    input: ProvisionUser,
+    by: &ActorRef,
+    now: DateTime<Utc>,
+) -> Result<Created, Error> {
     let shared = tx.shared();
     let resolved = resolve(&input.assignments, &shared)?;
 
     let mut problems = Vec::new();
     let name = input.name.trim().to_owned();
-    let length = name.chars().count();
-    if length == 0 {
-        problems.push(Problem::new(
-            FieldPath::from("name"),
-            "validation.required",
-            Tier::Save,
-        ));
-    } else if length > NAME_MAX as usize {
-        problems.push(
-            Problem::new(FieldPath::from("name"), "validation.maxLength", Tier::Save)
-                .with("max", NAME_MAX),
-        );
-    }
-    let email = Email::try_from(input.email.as_str()).ok();
-    match &email {
-        None => problems.push(Problem::new(
-            FieldPath::from("email"),
-            "validation.email",
-            Tier::Save,
-        )),
-        Some(email) => {
-            if store::email_key_taken(tx, &store::email_key(email.as_str())).await? {
-                problems.push(Problem::new(
-                    FieldPath::from("email"),
-                    EMAIL_TAKEN,
-                    Tier::Save,
-                ));
-            }
+    problems.extend(name_problem(&name));
+    let email = match email_check(tx, &input.email).await? {
+        Ok(email) => Some(email),
+        Err(problem) => {
+            problems.push(problem);
+            None
         }
-    }
+    };
     if let Some(password) = &input.password {
         problems.extend(password::problem(password, "password"));
     }
-    if input.assignments.is_empty() {
-        problems.push(Problem::new(
-            FieldPath::from("assignments"),
-            ROLES_REQUIRED,
-            Tier::Save,
-        ));
-    }
-    for (index, assignment) in input.assignments.iter().enumerate() {
-        if matches!(&assignment.panels, PanelLimit::Only(panels) if panels.is_empty()) {
-            problems.push(Problem::new(
-                FieldPath::from(format!("assignments.{index}.panels")),
-                CHOOSE_PANEL,
-                Tier::Save,
-            ));
-        }
-    }
+    problems.extend(assignment_problems(&input.assignments));
     let Some(email) = email.filter(|_| problems.is_empty()) else {
-        return Err(Error::new(
-            ErrorKind::ValidationFailed,
-            "The user breaks the form rules.",
-            ErrorData::ValidationFailed { problems },
-        ));
+        return Err(form_failed(problems));
     };
 
     let id = input.id.unwrap_or_else(UserId::new);
-    let now = shared.clock.now();
     let password_hash = input.password.as_deref().map(password::hash).transpose()?;
     store::insert_user(
         tx,
         &UserRecord {
             id,
-            name,
+            name: name.clone(),
             email: email.as_str().to_owned(),
             email_key: store::email_key(email.as_str()),
             password_hash,
@@ -179,18 +168,112 @@ pub async fn user(tx: &mut Tx, input: ProvisionUser) -> Result<UserId, Error> {
             created_at: now,
             updated_at: now,
         },
+        by,
     )
     .await?;
+    let mut assignments = Vec::with_capacity(resolved.len());
     for (index, (site_group, assignment)) in resolved.into_iter().enumerate() {
         let stored = RoleAssignment {
             id: assignment_id(id, index),
-            role: assignment.role,
-            scope: assignment.scope,
-            panels: assignment.panels,
+            role: assignment.role.clone(),
+            scope: assignment.scope.clone(),
+            panels: assignment.panels.clone(),
         };
         store::insert_assignment(tx, id, &site_group, &stored, now).await?;
+        assignments.push(assignment);
     }
-    Ok(id)
+    Ok(Created {
+        id,
+        name,
+        email: email.as_str().to_owned(),
+        assignments,
+    })
+}
+
+/// The `system` actor as a record names it (12.10): the actor of a provisioned user's first
+/// version.
+fn system() -> ActorRef {
+    ActorRef {
+        kind: ActorKind::System,
+        user: None,
+        name: None,
+        token: None,
+        token_name: None,
+    }
+}
+
+/// The problem of the name rule of 11.6 for a trimmed name: 1 to 120 characters
+/// (`validation.required`, `validation.maxLength` with `max`), on the path `name`.
+pub(super) fn name_problem(trimmed: &str) -> Option<Problem> {
+    let length = trimmed.chars().count();
+    if length == 0 {
+        Some(Problem::new(
+            FieldPath::from("name"),
+            "validation.required",
+            Tier::Save,
+        ))
+    } else if length > NAME_MAX as usize {
+        Some(
+            Problem::new(FieldPath::from("name"), "validation.maxLength", Tier::Save)
+                .with("max", NAME_MAX),
+        )
+    } else {
+        None
+    }
+}
+
+/// The email rules of 11.6 on the path `email`: a valid address (content-model.md 6.6,
+/// `validation.email`) that no user has as `email_key` yet (`users.emailTaken`). The address
+/// without surrounding blanks when both hold.
+pub(super) async fn email_check(tx: &mut Tx, email: &str) -> Result<Result<Email, Problem>, Error> {
+    let Ok(email) = Email::try_from(email) else {
+        return Ok(Err(Problem::new(
+            FieldPath::from("email"),
+            "validation.email",
+            Tier::Save,
+        )));
+    };
+    if store::email_key_taken(tx, &store::email_key(email.as_str())).await? {
+        return Ok(Err(Problem::new(
+            FieldPath::from("email"),
+            EMAIL_TAKEN,
+            Tier::Save,
+        )));
+    }
+    Ok(Ok(email))
+}
+
+/// The assignment rules of 11.6: at least one assignment (`users.rolesRequired` on
+/// `assignments`), and a panel limit names at least one panel (`users.choosePanel` on
+/// `assignments.{index}.panels`).
+pub(super) fn assignment_problems(assignments: &[AssignmentInput]) -> Vec<Problem> {
+    let mut problems = Vec::new();
+    if assignments.is_empty() {
+        problems.push(Problem::new(
+            FieldPath::from("assignments"),
+            ROLES_REQUIRED,
+            Tier::Save,
+        ));
+    }
+    for (index, assignment) in assignments.iter().enumerate() {
+        if matches!(&assignment.panels, PanelLimit::Only(panels) if panels.is_empty()) {
+            problems.push(Problem::new(
+                FieldPath::from(format!("assignments.{index}.panels")),
+                CHOOSE_PANEL,
+                Tier::Save,
+            ));
+        }
+    }
+    problems
+}
+
+/// `ValidationFailed` with the problems of the user form rules.
+pub(super) fn form_failed(problems: Vec<Problem>) -> Error {
+    Error::new(
+        ErrorKind::ValidationFailed,
+        "The user breaks the form rules.",
+        ErrorData::ValidationFailed { problems },
+    )
 }
 
 /// Stores the pending invitation of an invited user inside `tx`, replacing an earlier one, and
@@ -238,17 +321,34 @@ pub async fn invitation(
             },
         ));
     }
+    let now = tx.shared().clock.now();
+    replace_invitation(tx, user, token, now, expires_at).await
+}
+
+/// Stores the pending invitation of a user inside `tx`, replacing an earlier one, created at
+/// `created_at`, and returns its token: `token` when one is given, else a new secret. The token
+/// is stored only as its hash. It checks nothing (the callers do).
+///
+/// # Errors
+///
+/// `Internal` when the database fails or the system has no random bytes.
+pub(super) async fn replace_invitation(
+    tx: &mut Tx,
+    user: UserId,
+    token: Option<&str>,
+    created_at: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
+) -> Result<String, Error> {
     let secret = match token {
         Some(token) => secret::Secret::from_token(token.to_owned()),
         None => secret::Secret::generate()?,
     };
-    let now = tx.shared().clock.now();
     store::replace_invitation(
         tx,
         derived_uuid("oxleaf.invitation", secret.hash.as_bytes()),
         user,
         &secret.hash,
-        now,
+        created_at,
         crate::clock::truncate_to_millis(expires_at),
     )
     .await?;
@@ -258,7 +358,12 @@ pub async fn invitation(
 /// Checks the handles of the assignments against the registration and returns, for each
 /// assignment that is not equal to an earlier one, the handle of its scope's site group and the
 /// assignment with each panel named once.
-fn resolve(
+///
+/// # Errors
+///
+/// `InvalidInput` (code `enum`, a pointer into `assignments`) for a role, site group, site or
+/// panel handle that is not registered, or a panel of another site group.
+pub(super) fn resolve(
     assignments: &[AssignmentInput],
     shared: &Shared,
 ) -> Result<Vec<(String, AssignmentInput)>, Error> {
@@ -321,7 +426,10 @@ fn resolve(
             scope: assignment.scope.clone(),
             panels,
         };
-        if !resolved.iter().any(|(_, earlier)| *earlier == assignment) {
+        if !resolved
+            .iter()
+            .any(|(_, earlier)| earlier.same_as(&assignment))
+        {
             resolved.push((site_group, assignment));
         }
     }

@@ -174,6 +174,38 @@ pub async fn authenticate(request: &Request) -> Result<CurrentUser, Error> {
     }
 }
 
+tokio::task_local! {
+    /// The signed-in user of the request whose operation runs on this task: set by the
+    /// transport once [`authenticate`] resolved the request's session.
+    static SIGNED_IN: CurrentUser;
+}
+
+/// Runs `operation` as the request of a signed-in user: the session context that the transport
+/// sets after [`authenticate`] resolved the request's session (which refreshed its
+/// `last_active_at`), around the call of the dispatcher or the read registry.
+///
+/// `docs/spec/actions.md` 2.1 allows no further `Principal` constructor and keeps the dispatcher's
+/// signatures free of transport types, so the session travels beside the principal: the
+/// `ActionCx` and `ReadCx` of the operation carry it. `session_get` reads the session from it, and
+/// `ChangePassword` keeps that session (editorial-access.md 11.7). An operation outside such a
+/// context has no session.
+#[cfg_attr(
+    not(feature = "testing"),
+    allow(
+        dead_code,
+        reason = "the test kit sets the context now; the admin's transport (S-25) sets it later"
+    )
+)]
+pub(crate) async fn as_signed_in<F: Future>(current: CurrentUser, operation: F) -> F::Output {
+    SIGNED_IN.scope(current, operation).await
+}
+
+/// The signed-in user of the request whose operation runs on this task (see [`as_signed_in`]),
+/// if any.
+pub(crate) fn signed_in() -> Option<CurrentUser> {
+    SIGNED_IN.try_with(|current| *current).ok()
+}
+
 /// Cross-site request forgery (11.2 rule 6): a request with a method other than `GET`, `HEAD`
 /// or `OPTIONS` that authenticates through the session cookie must carry an `Origin` header
 /// equal to the admin origin. Origins compare without regard to ASCII case and to a trailing
@@ -309,7 +341,6 @@ pub(crate) async fn end_sessions(tx: &mut Tx, user: UserId) -> Result<u64, Error
 
 /// Ends every session of a user but `keep` inside `tx` (`ChangePassword` keeps the acting
 /// session; 11.3, 11.7); returns how many ended.
-#[allow(dead_code, reason = "ChangePassword (S-08) calls it")]
 pub(crate) async fn end_other_sessions(
     tx: &mut Tx,
     user: UserId,
@@ -373,7 +404,7 @@ fn wrong_credentials() -> Error {
 }
 
 /// The one answer to a request without a valid session (11.2 rule 2).
-fn no_session() -> Error {
+pub(crate) fn no_session() -> Error {
     Error::new(
         ErrorKind::Unauthenticated,
         "The request has no valid session.",

@@ -130,6 +130,25 @@ macro_rules! identifier {
                 text.parse().map_err(serde::de::Error::custom)
             }
         }
+
+        /// `{ "type": "string", "format": "uuid" }` (docs/spec/actions.md 5.1), inline.
+        impl ::schemars::JsonSchema for $name {
+            fn inline_schema() -> bool {
+                true
+            }
+
+            fn schema_name() -> std::borrow::Cow<'static, str> {
+                stringify!($name).into()
+            }
+
+            fn schema_id() -> std::borrow::Cow<'static, str> {
+                concat!(module_path!(), "::", stringify!($name)).into()
+            }
+
+            fn json_schema(_: &mut ::schemars::SchemaGenerator) -> ::schemars::Schema {
+                ::schemars::json_schema!({ "type": "string", "format": "uuid" })
+            }
+        }
     };
 }
 

@@ -111,7 +111,6 @@ fn compose(kind: Kind, admin_origin: &str, to: Recipient<'_>, token: &str) -> Ma
 /// # Panics
 ///
 /// Panics outside an app (a request, a console command, a job or `Application::scope`).
-#[allow(dead_code, reason = "InviteUser and ResendInvitation (S-08) send it")]
 pub(crate) async fn send_invitation(
     tx: &mut Tx,
     to: Recipient<'_>,

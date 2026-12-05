@@ -6,9 +6,11 @@
 //! snapshot of `leaf.spring` (`demo-en`), every revision of admin-ux.md 4.5 and the default
 //! revisions of completion 9, and `leaf.oldPromo` in the trash at the storage level. The users
 //! slice adds the part "Users, the invitation of `ivy`, the stored last used site": the eight
-//! users of admin-ux.md 4.8 (completion 11), through `oxleaf::auth::provision`. The audit
-//! entries, the token, the assets, the schedule rows, the redirects and the trash items are later
-//! parts; asset references are fixture ids without asset rows.
+//! users of admin-ux.md 4.8 (completion 11), through `oxleaf::auth::provision`. The action slice
+//! adds the ten audit entries of admin-ux.md 4.10 (completion 12), through `AuditLog::append`,
+//! each written at its own time; their targets name the token and the asset by their fixture ids
+//! before those parts load. The token, the assets, the schedule rows, the redirects and the trash
+//! items are later parts; asset references are fixture ids without asset rows.
 //!
 //! The writes follow the history the fixture describes, oldest first, with the app clock at
 //! each recorded time; the clock ends at `FIXTURE_NOW` (harness.md 7.1 rule 5). The users come
@@ -22,8 +24,12 @@
 //! | 2026-11-10 09:05 | `ada`, CLI | the publish of each of them that has a live version |
 //! | 2026-11-10 09:10 | `ada`, CLI | the save of `leaf.about` (`demo-nl`): its quote |
 //! | 2026-11-12 10:00 | `paula`, Admin | `leaf.oldPromo` to the trash |
-//! | 2026-11-20 to 11-29 | as 4.5 | `leaf.services`, `leaf.helloOxleaf` and `leaf.spring` on `demo-en` |
-//! | 2026-11-30 16:00 | | `ivy`, invited, and her invitation (expires 2026-12-07 16:00) |
+//! | 2026-11-20 to 11-29 | as 4.5 | `leaf.services`, `leaf.helloOxleaf` and `leaf.spring` on `demo-en`, each change with its audit entry (4.10, entries 1 to 4 and 7 to 9) |
+//! | 2026-11-25 10:00 | `ada`, Admin | the audit entry of the upload of `asset.heroMountains` (entry 5) |
+//! | 2026-11-26 12:00 | `paula`, Admin | the audit entry of the creation of `token.contentAgent` (entry 6) |
+//! | 2026-11-30 16:00 | | `ivy`, invited, and her invitation (expires 2026-12-07 16:00), with the audit entry of `ada`'s invitation through the CLI (entry 10) |
+
+use serde_json::{Value, json};
 
 use super::{FIXTURE_IVY_INVITATION_TOKEN, leaves};
 use crate::action::Source;
@@ -182,6 +188,26 @@ fn first_day() -> Vec<FirstDay> {
     leaves
 }
 
+/// The 44 leaves of the seed in tree order (completion 1): the leaves of admin-ux.md 4.4 and
+/// 4.12, `leaf.generated01` to `leaf.generated22` included.
+pub(super) fn leaf_names() -> Vec<String> {
+    first_day().into_iter().map(|leaf| leaf.name).collect()
+}
+
+/// The localizations of the first day with the number of revisions each got that day: 1
+/// ("created"), and 2 for one that was published.
+pub(super) fn first_day_revisions() -> Vec<(String, &'static str, u32)> {
+    first_day()
+        .into_iter()
+        .flat_map(|leaf| {
+            let name = leaf.name;
+            leaf.sites
+                .into_iter()
+                .map(move |(site, _, _, published)| (name.clone(), site, 1 + u32::from(published)))
+        })
+        .collect()
+}
+
 /// One user of admin-ux.md 4.8: symbolic name, the user, status, last sign-in.
 type FixtureUser = (&'static str, SeedUser, &'static str, Option<&'static str>);
 
@@ -297,6 +323,171 @@ const LAST_SITES: [(&str, &str); 3] = [
     ("user.nora", "demo-en"),
 ];
 
+/// The audit entry of a leaf change on `demo-en` (admin-ux.md 4.10): the leaf's title there is
+/// its label, and the entry carries the site and its group.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "every member of the entry is given"
+)]
+fn leaf_entry(
+    at: &str,
+    actor: &str,
+    source: &str,
+    code: &str,
+    action: &str,
+    leaf: &str,
+    label: &str,
+    details: Value,
+) -> Value {
+    json!({
+        "at": at, "actor": actor, "source": source, "code": code, "action": action,
+        "target": { "kind": "leaf", "id": leaf, "label": label },
+        "site": "demo-en", "site_group": "demo",
+        "details": details,
+    })
+}
+
+/// The details of a `PublishLeaf` of a localization that had no live version
+/// (editorial-access.md 5.1 step 8).
+fn first_publish(revision: u32) -> Value {
+    json!({
+        "revision": revision,
+        "previous_live_revision": null,
+        "redirects_created": 0,
+        "superseded_schedule": false,
+    })
+}
+
+/// The details of an `UpdateLeaf` of one field of a localization that has no other site's
+/// draft to sync (editorial-access.md 3.3 step 9).
+fn update(field: &str, revision: u32) -> Value {
+    json!({
+        "changed_fields": [field],
+        "slug_changed": false,
+        "revision": revision,
+        "previous_revision": revision - 1,
+        "synced_sites": [],
+    })
+}
+
+/// The ten audit entries of admin-ux.md 4.10, oldest first (completion 12), with the action names
+/// of docs/spec/architecture.md 5.1 and the details of docs/spec/actions.md 6.10 as the semantics
+/// owners define them, consistent with admin-ux.md 4.4 to 4.9: the revisions of 4.5, the asset of
+/// 4.6, the token of 4.9 and the invitation of 4.8.
+pub(crate) fn audit_entries() -> [Value; 10] {
+    [
+        // 1. `ada` creates Services on English (revision 1 under Home).
+        leaf_entry(
+            "2026-11-20T09:00:00Z",
+            "user.ada",
+            "admin",
+            "created",
+            "CreateLeaf",
+            "leaf.services",
+            "Services",
+            json!({ "content_type": "page", "parent": "@id:leaf.home", "revision": 1 }),
+        ),
+        // 2. `paula` publishes it: revision 2 becomes the live version.
+        leaf_entry(
+            "2026-11-20T09:30:00Z",
+            "user.paula",
+            "admin",
+            "published",
+            "PublishLeaf",
+            "leaf.services",
+            "Services",
+            first_publish(2),
+        ),
+        // 3. `ada` creates Hello Oxleaf on English (revision 1 under News).
+        leaf_entry(
+            "2026-11-21T08:00:00Z",
+            "user.ada",
+            "admin",
+            "created",
+            "CreateLeaf",
+            "leaf.helloOxleaf",
+            "Hello Oxleaf",
+            json!({ "content_type": "article", "parent": "@id:leaf.news", "revision": 1 }),
+        ),
+        // 4. `paula` publishes it.
+        leaf_entry(
+            "2026-11-21T08:30:00Z",
+            "user.paula",
+            "admin",
+            "published",
+            "PublishLeaf",
+            "leaf.helloOxleaf",
+            "Hello Oxleaf",
+            first_publish(2),
+        ),
+        // 5. `ada` uploads hero-mountains.jpg to `images` (421,888 bytes, harness.md 7.4
+        //    completion 13; assets.md 4.4).
+        json!({
+            "at": "2026-11-25T10:00:00Z", "actor": "user.ada", "source": "admin",
+            "code": "asset_uploaded", "action": "CreateAsset",
+            "target": { "kind": "asset", "id": "asset.heroMountains", "label": "hero-mountains.jpg" },
+            "details": { "folder": "images", "size": 421_888, "file_type": "jpeg" },
+        }),
+        // 6. `paula` creates the content agent: view and edit on both Demo sites, 30 days
+        //    (editorial-access.md 13.4 step 7).
+        json!({
+            "at": "2026-11-26T12:00:00Z", "actor": "user.paula", "source": "admin",
+            "code": "token_created", "action": "CreateToken",
+            "target": { "kind": "token", "id": "token.contentAgent", "label": "Content agent" },
+            "details": {
+                "scopes": { "demo-en": ["view", "edit"], "demo-nl": ["view", "edit"] },
+                "expires_at": "2026-12-26T12:00:00Z",
+            },
+        }),
+        // 7. The content agent changes the summary of Hello Oxleaf through MCP (revision 3).
+        leaf_entry(
+            "2026-11-27T07:15:00Z",
+            "token.contentAgent",
+            "mcp",
+            "updated",
+            "UpdateLeaf",
+            "leaf.helloOxleaf",
+            "Hello Oxleaf",
+            update("summary", 3),
+        ),
+        // 8. `eddie` changes the blocks of Services (revision 3; editorial-access.md 14.2).
+        leaf_entry(
+            "2026-11-28T14:00:00Z",
+            "user.eddie",
+            "admin",
+            "updated",
+            "UpdateLeaf",
+            "leaf.services",
+            "Services",
+            update("blocks", 3),
+        ),
+        // 9. `paula` schedules the publish of Spring campaign (revision 2, harness.md 7.4
+        //    completion 10).
+        leaf_entry(
+            "2026-11-29T09:00:00Z",
+            "user.paula",
+            "admin",
+            "scheduled_publish",
+            "ScheduleLeaf",
+            "leaf.spring",
+            "Spring campaign",
+            json!({ "publish_at": "2026-12-08T09:00:00Z", "unpublish_at": null, "revision": 2 }),
+        ),
+        // 10. `ada` invites `ivy` through the CLI as Editor of Oxleaf Demo, all panels.
+        json!({
+            "at": "2026-11-30T16:00:00Z", "actor": "user.ada", "source": "cli",
+            "code": "user_invited", "action": "InviteUser",
+            "target": { "kind": "user", "id": "user.ivy", "label": "Ivy Invited" },
+            "details": {
+                "email": "ivy@oxleaf.test",
+                "assignments": [
+                    { "role": "editor", "scope": { "site_group": "demo" }, "panels": "all" }
+                ],
+            },
+        }),
+    ]
+}
+
 /// Loads the UX seed's parts into an app with the UX registration and no content.
 pub(crate) async fn load(seed: &mut SeedWriter<'_>) {
     // Completion 11: every user was created at 2026-11-10T08:00:00Z, `ivy` later.
@@ -355,7 +546,8 @@ pub(crate) async fn load(seed: &mut SeedWriter<'_>) {
     seed.source(Source::Admin).at("2026-11-12T10:00:00Z");
     seed.trash_leaf("leaf.oldPromo", PAULA).await;
 
-    // admin-ux.md 4.5.
+    // admin-ux.md 4.5, with the audit entries of 4.10 (each moves the clock to its own time).
+    let [e1, e2, e3, e4, e5, e6, e7, e8, e9, e10] = audit_entries();
     seed.at("2026-11-20T09:00:00Z");
     seed.localize(
         "leaf.services",
@@ -365,8 +557,10 @@ pub(crate) async fn load(seed: &mut SeedWriter<'_>) {
         ADA,
     )
     .await;
+    seed.audit(e1).await;
     seed.at("2026-11-20T09:30:00Z");
     seed.publish("leaf.services", "demo-en", PAULA).await;
+    seed.audit(e2).await;
 
     seed.at("2026-11-21T08:00:00Z");
     seed.localize(
@@ -377,8 +571,15 @@ pub(crate) async fn load(seed: &mut SeedWriter<'_>) {
         ADA,
     )
     .await;
+    seed.audit(e3).await;
     seed.at("2026-11-21T08:30:00Z");
     seed.publish("leaf.helloOxleaf", "demo-en", PAULA).await;
+    seed.audit(e4).await;
+
+    // The upload of `asset.heroMountains` and the creation of `token.contentAgent`: their
+    // audit entries now, the asset and the token with their own parts.
+    seed.audit(e5).await;
+    seed.audit(e6).await;
 
     seed.source(Source::Mcp).at("2026-11-27T07:15:00Z");
     seed.save(
@@ -388,6 +589,7 @@ pub(crate) async fn load(seed: &mut SeedWriter<'_>) {
         CONTENT_AGENT,
     )
     .await;
+    seed.audit(e7).await;
 
     seed.source(Source::Admin).at("2026-11-28T14:00:00Z");
     seed.save(
@@ -397,6 +599,7 @@ pub(crate) async fn load(seed: &mut SeedWriter<'_>) {
         EDDIE,
     )
     .await;
+    seed.audit(e8).await;
 
     // Completion 10: the scheduled publish of `leaf.spring` (`demo-en`), revision 2.
     seed.at("2026-11-29T08:45:00Z");
@@ -417,6 +620,7 @@ pub(crate) async fn load(seed: &mut SeedWriter<'_>) {
         PAULA,
     )
     .await;
+    seed.audit(e9).await;
 
     // admin-ux.md 4.8: `ivy`'s invitation, sent 2026-11-30T16:00:00Z, expires 2026-12-07T16:00:00Z.
     let (name, user, status, last_sign_in_at) = ivy;
@@ -424,6 +628,7 @@ pub(crate) async fn load(seed: &mut SeedWriter<'_>) {
     seed.user(name, user, status, last_sign_in_at).await;
     seed.invitation(name, FIXTURE_IVY_INVITATION_TOKEN, "2026-12-07T16:00:00Z")
         .await;
+    seed.audit(e10).await;
 
     seed.at(crate::clock::FIXTURE_NOW);
 }
@@ -447,6 +652,68 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn the_audit_entries_are_the_ten_of_admin_ux_4_10_oldest_first() {
+        let entries = audit_entries();
+        let rows: Vec<(&str, &str, &str, &str)> = entries
+            .iter()
+            .map(|entry| {
+                (
+                    entry["at"].as_str().expect("at"),
+                    entry["actor"].as_str().expect("actor"),
+                    entry["source"].as_str().expect("source"),
+                    entry["code"].as_str().expect("code"),
+                )
+            })
+            .collect();
+
+        assert_eq!(
+            rows,
+            [
+                ("2026-11-20T09:00:00Z", "user.ada", "admin", "created"),
+                ("2026-11-20T09:30:00Z", "user.paula", "admin", "published"),
+                ("2026-11-21T08:00:00Z", "user.ada", "admin", "created"),
+                ("2026-11-21T08:30:00Z", "user.paula", "admin", "published"),
+                (
+                    "2026-11-25T10:00:00Z",
+                    "user.ada",
+                    "admin",
+                    "asset_uploaded"
+                ),
+                (
+                    "2026-11-26T12:00:00Z",
+                    "user.paula",
+                    "admin",
+                    "token_created"
+                ),
+                (
+                    "2026-11-27T07:15:00Z",
+                    "token.contentAgent",
+                    "mcp",
+                    "updated"
+                ),
+                ("2026-11-28T14:00:00Z", "user.eddie", "admin", "updated"),
+                (
+                    "2026-11-29T09:00:00Z",
+                    "user.paula",
+                    "admin",
+                    "scheduled_publish"
+                ),
+                ("2026-11-30T16:00:00Z", "user.ada", "cli", "user_invited"),
+            ]
+        );
+        assert_eq!(
+            entries[7]["details"],
+            json!({
+                "changed_fields": ["blocks"],
+                "slug_changed": false,
+                "revision": 3,
+                "previous_revision": 2,
+                "synced_sites": [],
+            })
+        );
     }
 
     #[test]

@@ -14,7 +14,19 @@ pub(crate) const ADMIN_LANGUAGES: [&str; 2] = ["en", "nl"];
 
 /// What a principal may do with a leaf on a site (12.1). The wire form is the lower-case name;
 /// the order of the variants is the order lists of leaf actions use.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum LeafAction {
     View,
@@ -70,7 +82,19 @@ impl FromStr for LeafAction {
 /// A permission that is not a leaf action (12.1, 12.7). A scoped capability is held on the sites
 /// an assignment covers; an install-wide one is held through any assignment. The order of the
 /// variants is the order of 12.1, which lists of capabilities use.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+)]
 pub enum Capability {
     /// `redirects.view`, scoped.
     #[serde(rename = "redirects.view")]

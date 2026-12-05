@@ -1085,3 +1085,53 @@ async fn oxleaf_fixture_is_ignored_when_empty_or_outside_test_mode() {
             .is_some()
     );
 }
+
+// --- The id map ---------------------------------------------------------------------------------
+
+/// `tests/e2e/fixture-ids.json` (docs/spec/harness.md 7.3, 7.4; slices.md 3.2) is the id map of
+/// the UX seed, byte for byte: every symbolic name, sorted, two-space indentation, a final
+/// newline.
+#[test]
+fn the_committed_fixture_ids_file_is_the_id_map_of_the_ux_seed() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/e2e/fixture-ids.json");
+    let committed = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+    let expected = oxleaf::testing::ux::fixture_ids_json();
+
+    if committed != expected {
+        let read = |text: &str| -> std::collections::BTreeMap<String, String> {
+            serde_json::from_str(text).unwrap_or_default()
+        };
+        let (committed_map, expected_map) = (read(&committed), read(&expected));
+        let missing: Vec<&String> = expected_map
+            .keys()
+            .filter(|name| committed_map.get(*name) != expected_map.get(*name))
+            .collect();
+        let extra: Vec<&String> = committed_map
+            .keys()
+            .filter(|name| !expected_map.contains_key(*name))
+            .collect();
+        panic!(
+            "{} differs from oxleaf::testing::ux::fixture_ids_json(): missing or different {missing:?}, \
+             not in the map {extra:?} (or only the formatting differs)",
+            path.display()
+        );
+    }
+}
+
+/// An app built from `Fixture::Ux` knows every name of the id map, the parts that load later
+/// included (docs/spec/harness.md 4.3, `id`).
+#[laravel::test]
+async fn the_ux_app_knows_every_name_of_the_id_map() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    for (name, id) in oxleaf::testing::ux::fixture_ids() {
+        assert_eq!(app.id(&name), id, "{name}");
+    }
+    assert_eq!(app.id("asset.office"), fixture_id("asset.office"));
+    assert_eq!(
+        app.id("redirect.oldContact"),
+        fixture_id("redirect.oldContact")
+    );
+}

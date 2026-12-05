@@ -1,10 +1,15 @@
 //! The document lifecycle (docs/spec/editorial-access.md).
 //!
-//! The storage slice brings only the shared type [`Status`] (editorial-access.md 2.2), which
-//! storage stores and returns; the lifecycle, publishing, scheduling, revisions and the trash
-//! arrive with the slices that own them.
+//! The storage slice brought the shared type [`Status`] (editorial-access.md 2.2), which storage
+//! stores and returns; the action slice brings the [`SchedulerRunner`] (6.5) with its job
+//! registry. The lifecycle, publishing, scheduling, revisions and the trash arrive with the
+//! slices that own them.
+
+mod scheduler;
 
 use serde::{Deserialize, Serialize};
+
+pub use self::scheduler::{ExecutedJob, JobOutcome, ScheduledJob, SchedulerRunner};
 
 /// The status of a leaf on a site (docs/spec/architecture.md 5.11). Its wire form is lowercase.
 ///

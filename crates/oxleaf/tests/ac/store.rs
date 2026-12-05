@@ -5715,3 +5715,28 @@ async fn rewriting_a_working_draft_follows_the_title_and_the_status() {
     assert_eq!(rows[0]["title_key"], json!("alpha migrated"));
     assert_eq!(rows[0]["updated_at"], json!("2026-12-01T12:00:00.000Z"));
 }
+
+#[laravel::test]
+async fn ac_store_84_oxleaf_storage_stats_prints_the_statistics_as_one_json_object() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let output = app
+        .bin("starter")
+        .args(&["oxleaf:storage:stats"])
+        .run()
+        .await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    assert_eq!(output.stdout.lines().count(), 1, "{output:?}");
+    let stats: Value = serde_json::from_str(output.stdout.trim_end()).expect("one JSON object");
+    assert!(stats.is_object(), "{stats}");
+    assert_eq!(stats["leaves_in_trash"], 1, "{stats}");
+    assert_eq!(stats["scheduled"]["count"], 1, "{stats}");
+    assert_eq!(stats["backend"], app.db().name(), "{stats}");
+    assert!(
+        stats["revisions"]["bytes"]
+            .as_u64()
+            .is_some_and(|bytes| bytes > 0),
+        "{stats}"
+    );
+}

@@ -52,6 +52,25 @@ impl<'de> serde::Deserialize<'de> for Version {
     }
 }
 
+/// `{ "type": "integer", "minimum": 1 }` (docs/spec/actions.md 5.1), inline.
+impl schemars::JsonSchema for Version {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Version".into()
+    }
+
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        "oxleaf::storage::Version".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "type": "integer", "minimum": 1 })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

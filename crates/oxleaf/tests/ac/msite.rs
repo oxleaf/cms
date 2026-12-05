@@ -789,3 +789,83 @@ async fn a_loaded_description_with_mixed_routability_stops_the_boot() {
         (None, None, None)
     );
 }
+
+// --- The registry in `schema_describe` (S-08) --------------------------------------------------
+
+#[laravel::test]
+async fn ac_msite_26_schema_describe_carries_the_registry_in_its_json_form() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let registry = app.resolve::<SiteRegistry>();
+
+    let view = app
+        .as_user("ada")
+        .read_json("schema_describe", serde_json::json!({}))
+        .await
+        .expect("any principal may describe the schema");
+
+    let groups = view["site_groups"].as_array().expect("site_groups");
+    let handles: Vec<&str> = groups
+        .iter()
+        .map(|group| group["handle"].as_str().expect("a handle"))
+        .collect();
+    assert_eq!(handles, ["demo", "brand-b"]);
+    let demo = &groups[0];
+    assert_eq!(demo["name"], "Oxleaf Demo");
+    let sites = demo["sites"].as_array().expect("sites");
+    assert_eq!(sites.len(), 2);
+    let nl = &sites[1];
+    let keys: Vec<&str> = nl
+        .as_object()
+        .expect("a site object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "handle",
+            "name",
+            "locale",
+            "origin",
+            "prefix",
+            "url",
+            "can",
+            "capabilities"
+        ]
+    );
+    let origin = registry.site("demo-nl").expect("demo-nl").origin();
+    assert_eq!(nl["handle"], "demo-nl");
+    assert_eq!(nl["name"], "Nederlands");
+    assert_eq!(nl["locale"], "nl");
+    assert_eq!(nl["origin"], origin);
+    assert_eq!(nl["prefix"], "/nl");
+    assert_eq!(nl["url"], format!("{origin}/nl/"));
+    assert_eq!(
+        sites[0]["url"],
+        format!("{}/", registry.site("demo-en").expect("demo-en").origin())
+    );
+    assert_eq!(sites[0]["prefix"], "");
+}
+
+#[laravel::test]
+async fn ac_msite_27_no_operation_adds_changes_or_removes_a_site() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let actions = app.resolve::<oxleaf::action::ActionRegistry>();
+    let reads = app.resolve::<oxleaf::action::ReadRegistry>();
+
+    let names: Vec<&str> = actions
+        .all()
+        .iter()
+        .map(|entry| entry.meta.wire_name)
+        .chain(reads.all().iter().map(|entry| entry.meta.name))
+        .collect();
+
+    // The registries hold the actions and reads built so far, so the check cannot pass empty.
+    assert!(names.contains(&"user_update"), "{names:?}");
+    assert!(names.contains(&"schema_describe"), "{names:?}");
+    let site_operations: Vec<&&str> = names
+        .iter()
+        .filter(|name| name.starts_with("site_") || name.starts_with("site_group_"))
+        .collect();
+    assert!(site_operations.is_empty(), "{site_operations:?}");
+}

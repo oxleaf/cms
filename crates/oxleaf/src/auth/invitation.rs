@@ -2,7 +2,8 @@
 //! public invitation screen whether its token is pending, and `invitation_accept` sets the
 //! invited user's password, makes the user `active` and signs them in.
 //!
-//! Neither is an action (docs/spec/architecture.md 5.4): no write-log entry. Like `sign_in`,
+//! Neither is an action (docs/spec/architecture.md 5.4): no write-log entry; `invitation_accept`
+//! writes its own audit entry (14.1). Like `sign_in`,
 //! they get the app's storage from the app context: call them inside a request handler, a
 //! console command, a job or `Application::scope`.
 
@@ -61,8 +62,10 @@ pub async fn invitation_check(token: &str) -> Result<InvitationState, Error> {
 /// Accepts an invitation with a password, and starts a session (11.6).
 ///
 /// The password rules come first (path `password`). On success the password is set, the user
-/// becomes `active` with the version grown by 1, the invitation is deleted, and a session starts
-/// as in `sign_in` (the user's sign-in throttle is removed and `last_sign_in_at` set).
+/// becomes `active` with the version grown by 1, the invitation is deleted, a session starts as
+/// in `sign_in` (the user's sign-in throttle is removed and `last_sign_in_at` set), and an audit
+/// entry is written (code `user_updated`, the user as actor and target, source `admin`, details
+/// `{ "change": "invitation_accepted" }`).
 ///
 /// # Errors
 ///
@@ -102,7 +105,14 @@ pub async fn invitation_accept(token: &str, password: &str) -> Result<SessionSta
     }
     store::delete_tokens_of(&mut tx, TokenTable::Invitations, invitation.user).await?;
     let started = session::start_session(&mut tx, invitation.user, &invitation.email_key).await?;
-    audit_user_updated(&mut tx, invitation.user, "invitation_accepted").await?;
+    audit_user_updated(
+        &mut tx,
+        invitation.user,
+        "invitation_accept",
+        "invitation_accepted",
+        now,
+    )
+    .await?;
     tx.commit().await?;
     Ok(started)
 }

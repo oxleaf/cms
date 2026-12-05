@@ -12,7 +12,8 @@ use super::{
     AdminLanguage, PanelLimit, RecentLeaf, RoleAssignment, Scope, SessionId, Theme, UserStatus,
 };
 use crate::action::Error;
-use crate::id::{AssignmentId, UserId};
+use crate::audit::{ActorKind, ActorRef};
+use crate::id::{AssignmentId, TokenId, UserId};
 use crate::storage::{Backend, Bind, Exec, Row, StorageError, Tx};
 
 /// A user as `oxleaf_users` stores it, without the actor of the last change.
@@ -63,8 +64,13 @@ fn database(error: StorageError) -> Error {
     Error::from(error)
 }
 
-/// Inserts a user. `version` is 1 and the actor of the change is `system` (provisioning).
-pub(crate) async fn insert_user(tx: &mut Tx, user: &UserRecord) -> Result<(), Error> {
+/// Inserts a user with `user.version`; `by` is the actor of that first version (`system` for
+/// provisioning, the inviting actor for `InviteUser`).
+pub(crate) async fn insert_user(
+    tx: &mut Tx,
+    user: &UserRecord,
+    by: &ActorRef,
+) -> Result<(), Error> {
     let mut exec = tx.framework();
     let b = exec.backend();
     let sql = format!(
@@ -92,11 +98,11 @@ pub(crate) async fn insert_user(tx: &mut Tx, user: &UserRecord) -> Result<(), Er
             Bind::from(version),
             Bind::Time(Some(user.created_at)),
             Bind::Time(Some(user.updated_at)),
-            Bind::from("system"),
-            Bind::Uuid(None),
-            Bind::Uuid(None),
-            Bind::Text(None),
-            Bind::Text(None),
+            Bind::from(by.kind.as_str()),
+            Bind::Uuid(by.user.map(|user| user.as_uuid())),
+            Bind::Uuid(by.token.map(|token| token.as_uuid())),
+            Bind::Text(by.name.clone()),
+            Bind::Text(by.token_name.clone()),
         ],
     )
     .await
@@ -142,6 +148,65 @@ pub(crate) async fn insert_assignment(
     )
     .await
     .map_err(database)?;
+    Ok(())
+}
+
+/// Writes the name, admin language, theme and status of `user` to its row, when the stored version
+/// is still `expected_version`. With `versioned`, the change is a versioned one (11.6): the
+/// version grows by 1, `updated_at` becomes the given time and `updated_by_*` name the given
+/// actor. Returns false, changing nothing, when the stored version is another one (a concurrent
+/// writer committed first); on Postgres the statement waits for such a writer's row lock.
+pub(crate) async fn update_user(
+    tx: &mut Tx,
+    user: &UserRecord,
+    expected_version: u64,
+    versioned: Option<(&ActorRef, DateTime<Utc>)>,
+) -> Result<bool, Error> {
+    let mut exec = tx.framework();
+    let b = exec.backend();
+    let mut binds = vec![
+        uuid(user.id.as_uuid()),
+        Bind::from(user.name.as_str()),
+        Bind::from(user.admin_language.as_str()),
+        Bind::from(user.theme.as_str()),
+        Bind::from(user.status.as_str()),
+        Bind::from(i64::try_from(expected_version).unwrap_or(i64::MAX)),
+    ];
+    let sql = match versioned {
+        None => "UPDATE oxleaf_users SET name = $2, admin_language = $3, theme = $4, status = $5 \
+                 WHERE id = $1 AND version = $6"
+            .to_owned(),
+        Some((by, at)) => {
+            binds.extend([
+                Bind::Time(Some(at)),
+                Bind::from(by.kind.as_str()),
+                Bind::Uuid(by.user.map(|user| user.as_uuid())),
+                Bind::Uuid(by.token.map(|token| token.as_uuid())),
+                Bind::Text(by.name.clone()),
+                Bind::Text(by.token_name.clone()),
+            ]);
+            format!(
+                "UPDATE oxleaf_users SET name = $2, admin_language = $3, theme = $4, status = $5, \
+                 version = version + 1, updated_at = {}, updated_by_kind = $8, \
+                 updated_by_user_id = $9, updated_by_token_id = $10, updated_by_name = $11, \
+                 updated_by_token_name = $12 WHERE id = $1 AND version = $6",
+                b.time_param(7)
+            )
+        }
+    };
+    let changed = exec.execute(&sql, binds).await.map_err(database)?;
+    Ok(changed == 1)
+}
+
+/// Deletes one role assignment.
+pub(crate) async fn delete_assignment(tx: &mut Tx, id: AssignmentId) -> Result<(), Error> {
+    tx.framework()
+        .execute(
+            "DELETE FROM oxleaf_role_assignments WHERE id = $1",
+            vec![uuid(id.as_uuid())],
+        )
+        .await
+        .map_err(database)?;
     Ok(())
 }
 
@@ -256,37 +321,62 @@ pub(crate) async fn assignments_in(
         .fetch_all(&sql, vec![uuid(user.as_uuid())])
         .await
         .map_err(database)?;
-    rows.iter()
-        .map(|row| {
-            let id = AssignmentId::from_uuid(row.uuid("id").map_err(database)?).map_err(|_| {
-                Error::from(StorageError::Database {
-                    message: "oxleaf_role_assignments.id holds the nil UUID".to_owned(),
-                })
-            })?;
-            let scope = match row.opt_text("site").map_err(database)? {
-                Some(site) => Scope::Site(site),
-                None => Scope::SiteGroup(row.text("site_group").map_err(database)?),
-            };
-            let panels = match row.opt_json("panels").map_err(database)? {
-                None => PanelLimit::All,
-                Some(value) => serde_json::from_value(value).map_err(|error| {
-                    Error::from(StorageError::Database {
-                        message: format!("oxleaf_role_assignments.panels: {error}"),
-                    })
-                })?,
-            };
-            Ok(RoleAssignment {
-                id,
-                role: row.text("role").map_err(database)?,
-                scope,
-                panels,
-            })
+    rows.iter().map(assignment_record).collect()
+}
+
+/// A row of `oxleaf_role_assignments` with the columns `id`, `role`, `site_group`, `site` and
+/// `panels`.
+fn assignment_record(row: &Row) -> Result<RoleAssignment, Error> {
+    let id = AssignmentId::from_uuid(row.uuid("id").map_err(database)?).map_err(|_| {
+        Error::from(StorageError::Database {
+            message: "oxleaf_role_assignments.id holds the nil UUID".to_owned(),
         })
-        .collect()
+    })?;
+    let scope = match row.opt_text("site").map_err(database)? {
+        Some(site) => Scope::Site(site),
+        None => Scope::SiteGroup(row.text("site_group").map_err(database)?),
+    };
+    let panels = match row.opt_json("panels").map_err(database)? {
+        None => PanelLimit::All,
+        Some(value) => serde_json::from_value(value).map_err(|error| {
+            Error::from(StorageError::Database {
+                message: format!("oxleaf_role_assignments.panels: {error}"),
+            })
+        })?,
+    };
+    Ok(RoleAssignment {
+        id,
+        role: row.text("role").map_err(database)?,
+        scope,
+        panels,
+    })
+}
+
+/// The status of a user, if the user exists, on any `Exec`: what the dispatcher checks before it
+/// runs anything for the user (docs/spec/architecture.md 5.10).
+pub(crate) async fn user_status_in(
+    exec: &mut Exec<'_>,
+    id: UserId,
+) -> Result<Option<UserStatus>, Error> {
+    let row = exec
+        .fetch_optional(
+            "SELECT status FROM oxleaf_users WHERE id = $1",
+            vec![uuid(id.as_uuid())],
+        )
+        .await
+        .map_err(database)?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let status = row.text("status").map_err(database)?;
+    status.parse().map(Some).map_err(|_| {
+        Error::from(StorageError::Database {
+            message: format!("oxleaf_users.status holds an unknown value {status:?}"),
+        })
+    })
 }
 
 /// The name of a user, if the user exists: what a record written now stores beside its actor.
-#[cfg(feature = "testing")]
 pub(crate) async fn user_name(tx: &mut Tx, id: UserId) -> Result<Option<String>, Error> {
     let row = tx
         .framework()
@@ -525,6 +615,147 @@ pub(crate) async fn activate_invited_user(
         .await
         .map_err(database)?;
     Ok(changed == 1)
+}
+
+// --- What the reads of users, roles and the session return (actions.md 8.3, 11.6, 11.10, 12.12) ---
+
+/// Every user, in no particular order, on any `Exec`; the reads order them.
+pub(crate) async fn users_in(exec: &mut Exec<'_>) -> Result<Vec<UserRecord>, Error> {
+    let sql = format!("SELECT {} FROM oxleaf_users", user_columns(exec.backend()));
+    let rows = exec.fetch_all(&sql, Vec::new()).await.map_err(database)?;
+    rows.iter().map(user_record).collect()
+}
+
+/// A stored role assignment with its user and the site group its scope lies in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StoredAssignment {
+    pub(crate) user: UserId,
+    /// The group of the scope: the scope itself, or the group of its site.
+    pub(crate) site_group: String,
+    pub(crate) assignment: RoleAssignment,
+}
+
+/// Every role assignment with its user, in no particular order, on any `Exec`.
+pub(crate) async fn all_assignments_in(
+    exec: &mut Exec<'_>,
+) -> Result<Vec<StoredAssignment>, Error> {
+    let sql = format!(
+        "SELECT id, user_id, role, site_group, site, {} FROM oxleaf_role_assignments",
+        exec.backend().json_column("panels"),
+    );
+    let rows = exec.fetch_all(&sql, Vec::new()).await.map_err(database)?;
+    rows.iter()
+        .map(|row| {
+            let user = UserId::from_uuid(row.uuid("user_id").map_err(database)?).map_err(|_| {
+                Error::from(StorageError::Database {
+                    message: "oxleaf_role_assignments.user_id holds the nil UUID".to_owned(),
+                })
+            })?;
+            Ok(StoredAssignment {
+                user,
+                site_group: row.text("site_group").map_err(database)?,
+                assignment: assignment_record(row)?,
+            })
+        })
+        .collect()
+}
+
+/// The actor of the last versioned change of a user (`updated_by_*`, 11.1), with the names it had
+/// then; `None` for an unknown user.
+pub(crate) async fn updated_by_in(
+    exec: &mut Exec<'_>,
+    user: UserId,
+) -> Result<Option<ActorRef>, Error> {
+    let row = exec
+        .fetch_optional(
+            "SELECT updated_by_kind, updated_by_user_id, updated_by_token_id, updated_by_name, \
+             updated_by_token_name FROM oxleaf_users WHERE id = $1",
+            vec![uuid(user.as_uuid())],
+        )
+        .await
+        .map_err(database)?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let corrupt = |message: String| Error::from(StorageError::Database { message });
+    let kind = row.text("updated_by_kind").map_err(database)?;
+    let id = |column: &str| row.opt_uuid(column).map_err(database);
+    Ok(Some(ActorRef {
+        kind: ActorKind::from_wire(&kind).ok_or_else(|| {
+            corrupt(format!(
+                "oxleaf_users.updated_by_kind holds an unknown value {kind:?}"
+            ))
+        })?,
+        user: id("updated_by_user_id")?
+            .map(|id| {
+                UserId::from_uuid(id).map_err(|_| {
+                    corrupt("oxleaf_users.updated_by_user_id holds the nil UUID".to_owned())
+                })
+            })
+            .transpose()?,
+        name: row.opt_text("updated_by_name").map_err(database)?,
+        token: id("updated_by_token_id")?
+            .map(|id| {
+                TokenId::from_uuid(id).map_err(|_| {
+                    corrupt("oxleaf_users.updated_by_token_id holds the nil UUID".to_owned())
+                })
+            })
+            .transpose()?,
+        token_name: row.opt_text("updated_by_token_name").map_err(database)?,
+    }))
+}
+
+/// The pending invitation of a user, `(created_at, expires_at)`, if one is stored.
+pub(crate) async fn invitation_in(
+    exec: &mut Exec<'_>,
+    user: UserId,
+) -> Result<Option<(DateTime<Utc>, DateTime<Utc>)>, Error> {
+    let b = exec.backend();
+    let sql = format!(
+        "SELECT {}, {} FROM oxleaf_invitations WHERE user_id = $1",
+        b.time_column("created_at"),
+        b.time_column("expires_at"),
+    );
+    let row = exec
+        .fetch_optional(&sql, vec![uuid(user.as_uuid())])
+        .await
+        .map_err(database)?;
+    row.map(|row| {
+        Ok((
+            row.time("created_at").map_err(database)?,
+            row.time("expires_at").map_err(database)?,
+        ))
+    })
+    .transpose()
+}
+
+/// The stored UI state of a user, if any, on any `Exec`, without a lock.
+pub(crate) async fn ui_state_in(
+    exec: &mut Exec<'_>,
+    user: UserId,
+) -> Result<Option<UiStateRecord>, Error> {
+    let sql = format!(
+        "SELECT last_site, sidebar_collapsed, {} FROM oxleaf_ui_state WHERE user_id = $1",
+        exec.backend().json_column("recent_leaves"),
+    );
+    let Some(row) = exec
+        .fetch_optional(&sql, vec![uuid(user.as_uuid())])
+        .await
+        .map_err(database)?
+    else {
+        return Ok(None);
+    };
+    let recent = row.json("recent_leaves").map_err(database)?;
+    let recent_leaves = serde_json::from_value(recent).map_err(|error| {
+        Error::from(StorageError::Database {
+            message: format!("oxleaf_ui_state.recent_leaves: {error}"),
+        })
+    })?;
+    Ok(Some(UiStateRecord {
+        last_site: row.opt_text("last_site").map_err(database)?,
+        sidebar_collapsed: row.bool("sidebar_collapsed").map_err(database)?,
+        recent_leaves,
+    }))
 }
 
 // --- Invitations and password resets (11.5, 11.6) -------------------------------------------------

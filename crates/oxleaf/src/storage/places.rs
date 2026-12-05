@@ -98,6 +98,30 @@ pub(crate) async fn subtree(
     collect(exec, &rows)
 }
 
+/// The trash marks of stored leaves, for the target states of the audit log
+/// (docs/spec/editorial-access.md 14.2): each of `leaves` that is stored, in the tree or in the
+/// trash, with the trash item it was trashed with (`None` in the tree). A purged or unknown leaf
+/// is left out. One statement; none for an empty list.
+pub(crate) async fn trash_marks(
+    exec: &mut Exec<'_>,
+    leaves: &[LeafId],
+) -> Result<Vec<(LeafId, Option<LeafId>)>, StorageError> {
+    if leaves.is_empty() {
+        return Ok(Vec::new());
+    }
+    let list: Vec<String> = (1..=leaves.len()).map(|i| format!("${i}")).collect();
+    let sql = format!(
+        "SELECT l.id, l.trashed_in FROM oxleaf_leaves l WHERE l.id IN ({})",
+        list.join(", ")
+    );
+    let binds: Vec<Bind> = leaves.iter().map(|leaf| Bind::from(*leaf)).collect();
+    exec.fetch_all(&sql, binds)
+        .await?
+        .iter()
+        .map(|row| Ok((leaf_id(row, "id")?, opt_leaf_id(row, "trashed_in")?)))
+        .collect()
+}
+
 /// The leaves, not in the trash, whose effective path on `site` is one of `paths`: what
 /// `resolve_path(site, path, Variant::Draft)` answers for each path, in one statement and
 /// without the documents. A path that resolves to nothing is left out.

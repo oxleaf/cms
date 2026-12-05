@@ -23,6 +23,15 @@
 //! two mails (11.8) go through the framework's mailer, inside the operation's transaction.
 //! [`ui_state_set`] stores the last used site, the sidebar state and the recent leaves (11.10).
 //!
+//! The user actions ([`InviteUser`], [`ResendInvitation`], [`UpdateUser`], [`DeactivateUser`],
+//! [`ReactivateUser`]; 11.6) and the account actions ([`UpdateAccount`], [`ChangePassword`];
+//! 11.7) run through the dispatcher of `oxleaf::action`, for users only.
+//!
+//! The reads of the read registry ([`UserList`], [`UserGet`], [`RoleList`], [`RoleGet`] and
+//! [`SessionGet`]; docs/spec/actions.md 8.3) return users, roles and the signed-in session.
+//! `session_get` needs the session context that the transport sets after [`authenticate`]
+//! resolved the request's session.
+//!
 //! [`Access`] evaluates permissions (12.3 to 12.11): leaf actions with panel limits, scoped and
 //! install-wide capabilities, the subtree rules and the no-escalation rule. It is the one place
 //! where a permission rule is implemented.
@@ -35,11 +44,14 @@
 )]
 
 mod access;
+mod account;
 mod assignment;
 mod invitation;
 pub(crate) mod mail;
 mod password;
 pub mod provision;
+pub(crate) mod prune;
+mod read;
 mod reset;
 mod role;
 pub(crate) mod secret;
@@ -48,10 +60,16 @@ pub(crate) mod store;
 pub(crate) mod throttle;
 mod ui_state;
 mod user;
+mod users;
 
 pub use self::access::{Access, AccessSummary, PanelAccess, SiteAccess, ViewFilter};
+pub use self::account::{ChangePassword, UpdateAccount};
 pub use self::assignment::{AssignmentInput, PanelLimit, RoleAssignment, Scope};
 pub use self::invitation::{InvitationState, invitation_accept, invitation_check};
+pub use self::read::{
+    InvitationInfo, RoleDetail, RoleGet, RoleHolder, RoleItems, RoleList, RoleSummary, SessionGet,
+    SessionUser, SessionView, UiStateView, UserDetail, UserGet, UserList, UserSummary,
+};
 pub use self::reset::{password_forgot, password_reset, password_reset_check};
 pub(crate) use self::role::validate as validate_roles;
 pub use self::role::{
@@ -63,6 +81,11 @@ pub use self::session::{
 };
 pub use self::ui_state::{RecentLeaf, UiStateSet, ui_state_set};
 pub use self::user::{AdminLanguage, Theme, UserStatus};
+pub(crate) use self::users::INVITATION_LIFETIME;
+pub use self::users::{
+    DeactivateUser, InvitationResult, InviteUser, ReactivateUser, ResendInvitation, UpdateUser,
+    UserResult, UserStatusResult, UserVersionResult,
+};
 
 /// The name of Oxleaf's guard (11.2).
 pub const GUARD: &str = "oxleaf";

@@ -1062,3 +1062,67 @@ async fn the_environment_check_comes_before_the_schema_check() {
         failure.schema_errors
     );
 }
+
+// --- The registries name no schema write and no forms feature (S-08) -----------------------------
+
+/// The wire names of every action and the names of every read of an app's registries.
+fn operation_names(app: &TestApp) -> Vec<String> {
+    let actions = app.resolve::<oxleaf::action::ActionRegistry>();
+    let reads = app.resolve::<oxleaf::action::ReadRegistry>();
+    actions
+        .all()
+        .iter()
+        .map(|entry| entry.meta.wire_name.to_owned())
+        .chain(reads.all().iter().map(|entry| entry.meta.name.to_owned()))
+        .collect()
+}
+
+#[laravel::test]
+async fn ac_schema_46_no_operation_changes_the_schema() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let names = operation_names(&app);
+
+    // The registries hold the actions and reads built so far, so the check cannot pass empty.
+    assert!(names.iter().any(|name| name == "user_invite"), "{names:?}");
+    assert!(
+        names.iter().any(|name| name == "schema_describe"),
+        "{names:?}"
+    );
+    let schema_writes: Vec<&String> = names
+        .iter()
+        .filter(|name| {
+            ["schema_", "content_type_", "field_", "block_", "panel_"]
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
+        })
+        .filter(|name| *name != "schema_describe")
+        .collect();
+    assert!(schema_writes.is_empty(), "{schema_writes:?}");
+}
+
+#[laravel::test]
+async fn ac_schema_64_nothing_is_named_for_forms_or_spam() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let actions = app.resolve::<oxleaf::action::ActionRegistry>();
+    let schema = app.resolve::<SchemaDescription>();
+
+    let mut names = operation_names(&app);
+    names.extend(actions.all().iter().map(|entry| entry.meta.name.to_owned()));
+    names.extend(schema.content_types().iter().map(|def| def.handle.clone()));
+    names.extend(schema.blocks().iter().map(|def| def.handle.clone()));
+    names.extend(schema.groups().iter().map(|def| def.handle.clone()));
+
+    assert!(names.iter().any(|name| name == "InviteUser"), "{names:?}");
+    assert!(names.iter().any(|name| name == "article"), "{names:?}");
+    let forms: Vec<&String> = names
+        .iter()
+        .filter(|name| {
+            let name = name.to_lowercase();
+            ["form", "submission", "captcha", "spam"]
+                .iter()
+                .any(|word| name.contains(word))
+        })
+        .collect();
+    assert!(forms.is_empty(), "{forms:?}");
+}

@@ -133,6 +133,14 @@ impl SiteEnvironment {
             app_url: env.get(APP_VARIABLE),
         }
     }
+
+    /// The admin origin these variables give (2.3): `OXLEAF_ADMIN_URL`, else the origin of
+    /// `APP_URL`. `None` when it is not valid; boot check 3 reports why.
+    pub(crate) fn admin_origin(&self) -> Option<String> {
+        admin_origin(self, &app_origin(self))
+            .ok()
+            .map(|origin| origin.origin)
+    }
 }
 
 /// What the validation knows about one declared site.

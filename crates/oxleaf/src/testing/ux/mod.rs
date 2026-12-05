@@ -11,18 +11,23 @@
 //! site's variable. The registration has no renderer. The registration and the seed hold the
 //! parts whose modules exist (docs/spec/slices.md 3.2): from the storage slice on, the leaves;
 //! from the users slice on, the roles, the eight users of admin-ux.md 4.8, the invitation of
-//! `ivy` and the stored last used sites. The transforms, asset settings and the later parts of
-//! the seed arrive with the slices that build their modules.
+//! `ivy` and the stored last used sites; from the action slice on, the ten audit entries. The
+//! transforms, asset settings and the later parts of the seed arrive with the slices that build
+//! their modules. [`fixture_ids`] is the one list of the seed's symbolic names, the parts that
+//! load later included.
 //!
 //! The constants of harness.md 7.4 are defined here once; `tests/e2e/fixture.ts` repeats them.
 //!
 //! The module is declared with the derives of `oxleaf-macros` inside this crate, so compiling it
 //! is the check of docs/spec/harness.md 16 #8.
 
+mod ids;
 mod leaves;
 pub(crate) mod people;
 mod schema;
 pub(crate) mod seed;
+
+pub use self::ids::{fixture_ids, fixture_ids_json, fixture_names};
 
 pub use self::schema::{
     Article, Category, Column, ColumnContent, ColumnSet, Columns, Cta, Format, Gallery, Hero,

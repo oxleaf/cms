@@ -2,18 +2,20 @@
 //! link, `password_reset_check` tells the public reset screen whether its token is still good,
 //! and `password_reset` sets the new password.
 //!
-//! None of them is an action (docs/spec/architecture.md 5.4): no write-log entry. Like
+//! None of them is an action (docs/spec/architecture.md 5.4): no write-log entry, and only
+//! `password_reset` writes an audit entry (14.1). Like
 //! `sign_in`, they get the app's storage from the app context: call them inside a request
 //! handler, a console command, a job or `Application::scope`.
 
-use chrono::TimeDelta;
+use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::json;
 
 use super::mail::{self, Recipient};
 use super::store::{self, TokenRecord, TokenTable};
 use super::throttle::{self, FORGOT};
 use super::{UserStatus, password, secret, session};
-use crate::action::{Error, ErrorData, ErrorKind};
+use crate::action::{Actor, Error, ErrorData, ErrorKind, Source};
+use crate::audit::{AuditCode, AuditLog, AuditTargetDraft, NewAuditEntry, TargetKind};
 use crate::id::UserId;
 use crate::storage::Tx;
 
@@ -102,8 +104,9 @@ pub async fn password_reset_check(token: &str) -> Result<bool, Error> {
 /// Sets a new password with a reset token (11.5).
 ///
 /// The password rules come first (path `password`). On success the user's password hash is
-/// replaced, every reset token and every session of the user is deleted and the user's sign-in
-/// throttle is removed; no session is started.
+/// replaced, every reset token and every session of the user is deleted, the user's sign-in
+/// throttle is removed, and an audit entry is written (code `user_updated`, the user as actor and
+/// target, source `admin`, details `{ "change": "password_reset" }`); no session is started.
 ///
 /// # Errors
 ///
@@ -141,7 +144,7 @@ pub async fn password_reset(token: &str, password: &str) -> Result<(), Error> {
     store::delete_tokens_of(&mut tx, TokenTable::PasswordResets, reset.user).await?;
     session::end_sessions(&mut tx, reset.user).await?;
     throttle::clear(&mut tx, &throttle::sign_in_key(&reset.email_key)).await?;
-    audit_user_updated(&mut tx, reset.user, "password_reset").await?;
+    audit_user_updated(&mut tx, reset.user, "password_reset", "password_reset", now).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -152,16 +155,52 @@ async fn find(tx: &mut Tx, token: &str, lock: bool) -> Result<Option<TokenRecord
 }
 
 /// The audit entry of a password set through a token: code `user_updated`, the user as actor and
-/// target, source `admin`, details `{ "change": <change> }` (11.5, 11.6; architecture.md 5.4).
+/// target, source `admin`, details `{ "change": <change> }` (11.5, 11.6, 14.1; architecture.md
+/// 5.4). `action` is the operation's name (`password_reset`, `invitation_accept`), `at` its now.
+/// It is appended inside the operation's transaction, so it exists exactly when the operation
+/// committed.
 ///
-/// The audit log is built by a later slice (S-08, D-3 of the S-07 plan): this is the one place
-/// where `password_reset` and `invitation_accept` write the entry, inside their transaction. Until
-/// then it writes nothing.
+/// # Errors
+///
+/// `Internal` when the app has no audit log or the database fails.
 pub(super) async fn audit_user_updated(
-    _tx: &mut Tx,
-    _user: UserId,
-    _change: &'static str,
+    tx: &mut Tx,
+    user: UserId,
+    action: &'static str,
+    change: &'static str,
+    at: DateTime<Utc>,
 ) -> Result<(), Error> {
+    let audit = laravel::resolve::<AuditLog>().await.map_err(|error| {
+        Error::new(
+            ErrorKind::Internal,
+            format!(
+                "oxleaf::auth found no audit log; add OxleafServiceProvider to the app: {error}"
+            ),
+            ErrorData::None,
+        )
+    })?;
+    let actor = crate::action::actor_ref(tx, Actor::User { user }).await?;
+    let label = actor.name.clone().unwrap_or_default();
+    audit
+        .append(
+            tx,
+            NewAuditEntry {
+                at,
+                actor,
+                source: Source::Admin,
+                code: AuditCode::UserUpdated,
+                action: action.to_owned(),
+                target: Some(AuditTargetDraft {
+                    kind: TargetKind::User,
+                    id: Some(user.as_uuid()),
+                    label,
+                }),
+                site: None,
+                site_group: None,
+                details: json!({ "change": change }),
+            },
+        )
+        .await?;
     Ok(())
 }
 

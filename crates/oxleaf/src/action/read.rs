@@ -1,0 +1,284 @@
+//! Read operations (docs/spec/actions.md 8.1, 8.2): the `Read` trait, its context and the read
+//! registry, which runs a read as a principal.
+
+use std::future::Future;
+use std::sync::Arc;
+
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use super::registry::BoxFuture;
+use super::runtime::{conceal, user_only};
+use super::{Error, ErrorData, ErrorKind, Permission, Principal, Runtime, decode, schema};
+use crate::audit::AuditLog;
+use crate::auth::{Access, CurrentUser};
+use crate::schema::SchemaDescription;
+use crate::site::SiteRegistry;
+use crate::storage::StorageRead;
+
+/// A read operation: one Rust struct that is its input (8.1). A read writes no audit entry, emits
+/// no event, is not recorded in the write log and changes no version (8.2 rule 3).
+///
+/// `run` is written as `async fn` in an implementation; its future must be `Send`.
+pub trait Read: Sized + Send + Sync + 'static + DeserializeOwned + schemars::JsonSchema {
+    type Output: Serialize + schemars::JsonSchema + Send;
+    const META: ReadMeta;
+
+    /// Runs the read as `cx.principal()`, filtered by its permissions (8.2 rule 1).
+    fn run(self, cx: &ReadCx<'_>) -> impl Future<Output = Result<Self::Output, Error>> + Send;
+}
+
+/// What the registry and the transports know of a read (8.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReadMeta {
+    /// `"leaf_get"`: the wire name and MCP tool name; CLI command `oxleaf:leaf:get`.
+    pub name: &'static str,
+    /// `"LeafGet"`: the input struct's name, the `title` of its input schema.
+    pub struct_name: &'static str,
+    pub title: &'static str,
+    pub description: &'static str,
+    /// Any one of these, somewhere: used to list tools and commands.
+    pub needs: &'static [Permission],
+    /// `true`: `PermissionDenied` (reason `user_only`) for every `Actor::Token`.
+    pub user_only: bool,
+    pub cli: bool,
+    pub mcp: bool,
+}
+
+/// What a read sees (8.1): the principal, the app clock's now, the schema description, the
+/// sites, permission evaluation and read access to storage. No transaction, no way to write
+/// content.
+pub struct ReadCx<'a> {
+    principal: &'a Principal,
+    now: DateTime<Utc>,
+    runtime: &'a Runtime,
+    /// The signed-in session the transport ran the read in, if any.
+    session: Option<CurrentUser>,
+}
+
+impl std::fmt::Debug for ReadCx<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReadCx")
+            .field("principal", &self.principal)
+            .field("now", &self.now)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ReadCx<'_> {
+    /// Who reads.
+    #[must_use]
+    pub fn principal(&self) -> &Principal {
+        self.principal
+    }
+
+    /// The app clock's now, read once for the read.
+    #[must_use]
+    pub fn now(&self) -> DateTime<Utc> {
+        self.now
+    }
+
+    /// The schema description.
+    #[must_use]
+    pub fn schema(&self) -> &SchemaDescription {
+        &self.runtime.schema
+    }
+
+    /// The sites and site groups.
+    #[must_use]
+    pub fn sites(&self) -> &SiteRegistry {
+        &self.runtime.sites
+    }
+
+    /// Permission evaluation.
+    #[must_use]
+    pub fn access(&self) -> &Access {
+        &self.runtime.access
+    }
+
+    /// Committed content, read through the storage contract.
+    #[must_use]
+    pub fn storage(&self) -> &dyn StorageRead {
+        &*self.runtime.storage
+    }
+
+    /// The audit log, for `audit_list` and `audit_get`.
+    pub(crate) fn audit(&self) -> &AuditLog {
+        &self.runtime.audit
+    }
+
+    /// Committed state outside any transaction: the auth tables and the roles.
+    pub(crate) fn reader(&self) -> &crate::storage::Reader {
+        &self.runtime.reader
+    }
+
+    /// The session of the request the read runs for: the context that the transport set after
+    /// `oxleaf::auth::authenticate` resolved it (`session_get`). `None` outside such a context.
+    pub(crate) fn session(&self) -> Option<CurrentUser> {
+        self.session
+    }
+}
+
+/// How the dynamic path runs one entry: decode, run, encode.
+type RunRead = for<'a> fn(
+    &'a ReadRegistry,
+    &'a Principal,
+    Value,
+    &'a [String],
+) -> BoxFuture<'a, Result<Value, Error>>;
+
+/// One read of the registry (8.1).
+#[derive(Clone)]
+pub struct ReadEntry {
+    pub meta: ReadMeta,
+    /// JSON Schema 2020-12 of the input struct.
+    pub input_schema: Value,
+    /// JSON Schema 2020-12 of `Read::Output`.
+    pub output_schema: Value,
+    run: RunRead,
+    /// The optional input fields that never take `null` (5.1).
+    non_nullable: Vec<String>,
+    /// Registers the entry's generated command (11.2).
+    command: crate::cli::Register,
+}
+
+impl std::fmt::Debug for ReadEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReadEntry")
+            .field("meta", &self.meta)
+            .field("input_schema", &self.input_schema)
+            .field("output_schema", &self.output_schema)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ReadEntry {
+    /// The entry of `R`, its schemas generated now.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when the input struct does not fit section 5.
+    pub(crate) fn of<R: Read>() -> Result<ReadEntry, String> {
+        let input = schema::input_schema::<R>(R::META.struct_name, R::META.description)?;
+        Ok(ReadEntry {
+            meta: R::META,
+            input_schema: input.schema,
+            output_schema: schema::output_schema::<R::Output>(),
+            run: run::<R>,
+            non_nullable: input.non_nullable,
+            command: crate::cli::read_command::<R>,
+        })
+    }
+
+    /// The hook that registers the entry's generated command (actions.md 11.2).
+    pub(crate) fn command(&self) -> crate::cli::Register {
+        self.command
+    }
+}
+
+fn run<'a, R: Read>(
+    registry: &'a ReadRegistry,
+    principal: &'a Principal,
+    input: Value,
+    non_nullable: &'a [String],
+) -> BoxFuture<'a, Result<Value, Error>> {
+    Box::pin(async move {
+        let read: R = decode::decode(R::META.name, input, non_nullable)?;
+        let output = registry.execute(principal, read).await?;
+        serde_json::to_value(output).map_err(|error| {
+            Error::new(
+                ErrorKind::Internal,
+                format!("the output of {} does not serialize: {error}", R::META.name),
+                ErrorData::None,
+            )
+        })
+    })
+}
+
+/// Every read operation of the app (8.1), sorted by name. A singleton of the app's container.
+pub struct ReadRegistry {
+    entries: Vec<ReadEntry>,
+    runtime: Arc<Runtime>,
+}
+
+impl std::fmt::Debug for ReadRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReadRegistry")
+            .field("entries", &self.entries)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ReadRegistry {
+    /// The registry of `entries` over the app's services.
+    pub(crate) fn new(mut entries: Vec<ReadEntry>, runtime: Arc<Runtime>) -> ReadRegistry {
+        entries.sort_by(|a, b| a.meta.name.cmp(b.meta.name));
+        ReadRegistry { entries, runtime }
+    }
+
+    /// Every entry, sorted by name.
+    #[must_use]
+    pub fn all(&self) -> &[ReadEntry] {
+        &self.entries
+    }
+
+    /// The entry with this name.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&ReadEntry> {
+        self.entries
+            .binary_search_by(|entry| entry.meta.name.cmp(name))
+            .ok()
+            .map(|index| &self.entries[index])
+    }
+
+    /// Runs a read as `principal`: the typed path.
+    ///
+    /// # Errors
+    ///
+    /// `Unauthenticated` for a principal whose user is not active; `PermissionDenied` with
+    /// `reason: "user_only"` for a token on a user-only read; the read's own errors.
+    pub async fn run<R: Read>(&self, principal: &Principal, read: R) -> Result<R::Output, Error> {
+        let outcome = async {
+            self.runtime.authenticate(principal).await?;
+            self.execute(principal, read).await
+        };
+        outcome.await.map_err(conceal)
+    }
+
+    /// Runs the read named `name` with a JSON input: the dynamic path of every adapter.
+    ///
+    /// # Errors
+    ///
+    /// In the order of 4.4: `Unauthenticated`; `NotFound` with `resource: "read"` for a name that
+    /// is not in the registry; `InvalidInput` when the input does not decode (5.2); then as
+    /// [`run`](Self::run).
+    pub async fn run_json(
+        &self,
+        principal: &Principal,
+        name: &str,
+        input: Value,
+    ) -> Result<Value, Error> {
+        let outcome = async {
+            self.runtime.authenticate(principal).await?;
+            let entry = self
+                .get(name)
+                .ok_or_else(|| Error::not_found("read", name))?;
+            (entry.run)(self, principal, input, &entry.non_nullable).await
+        };
+        outcome.await.map_err(conceal)
+    }
+
+    /// The user-only check, then the read.
+    async fn execute<R: Read>(&self, principal: &Principal, read: R) -> Result<R::Output, Error> {
+        user_only(R::META.user_only, R::META.name, principal)?;
+        let cx = ReadCx {
+            principal,
+            now: self.runtime.clock.now(),
+            runtime: &self.runtime,
+            session: crate::auth::session::signed_in(),
+        };
+        read.run(&cx).await
+    }
+}

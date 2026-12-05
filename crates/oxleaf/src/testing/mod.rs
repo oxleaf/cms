@@ -37,20 +37,28 @@
 
 mod app;
 pub mod bench;
+mod bin;
 pub mod compile_fail;
 mod database;
+pub(crate) mod endpoints;
+mod events;
+pub mod faults;
 mod ids;
 pub(crate) mod mail;
+pub(crate) mod mode;
 mod outcome;
 mod paths;
 mod query;
 mod request;
 pub mod seed;
+mod snapshot;
 mod storage;
 mod users;
 pub mod ux;
 
 pub use self::app::{BootFailure, CommandOutput, TestApp, TestAppBuilder, TestStore};
+pub use self::bin::BinCommand;
+pub use self::events::CapturedEvent;
 pub use self::ids::fixture_id;
 pub use self::mail::CapturedMail;
 pub use self::outcome::outcome;
@@ -88,6 +96,24 @@ impl Fixture {
         }
     }
 
+    /// The seed of a name: what `OXLEAF_FIXTURE` and `oxleaf:fixture:load` take.
+    pub(crate) fn from_name(name: &str) -> Option<Fixture> {
+        match name {
+            "ux" => Some(Fixture::Ux),
+            _ => None,
+        }
+    }
+
+    /// The seed's now: where its writes end and where a test-mode reset puts the clock
+    /// (docs/spec/harness.md 5.2 rule 5, 7.1 rule 5).
+    pub(crate) fn now(self) -> chrono::DateTime<chrono::Utc> {
+        match self {
+            Fixture::Ux => {
+                crate::clock::test_clock_start(None).expect("FIXTURE_NOW is an RFC 3339 UTC time")
+            }
+        }
+    }
+
     /// The seed's registration.
     pub(crate) fn configure(self, ox: &mut crate::Oxleaf) {
         match self {
@@ -111,19 +137,28 @@ impl Fixture {
         }
     }
 
-    /// The symbolic names the seed's content uses, with their UUIDs, and its users: the seed run
-    /// through a writer that writes nothing.
+    /// The symbolic names of the seed, with their UUIDs, and its users: the seed run through a
+    /// writer that writes nothing, and every name of the seed's id map (`ux::fixture_ids`), the
+    /// parts that load later included.
     pub(crate) async fn names(self) -> seed::Known {
         let names = seed::Names::default();
         self.load(&mut seed::SeedWriter::names_only(&names)).await;
-        names
+        let mut known = names
             .into_inner()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match self {
+            Fixture::Ux => known.names.extend(ux::fixture_ids()),
+        }
+        known
     }
 }
 
 /// The environment variable that selects the database of every app the kit builds in a process.
 const TEST_DB_VARIABLE: &str = "OXLEAF_TEST_DB";
+
+/// The variables the test kit reads in its own process, never an app (docs/spec/starter-hosting.md
+/// 8.1): not in the catalogue, and not reported as unknown by an app the kit builds.
+pub(crate) const KIT_VARIABLES: [&str; 2] = [TEST_DB_VARIABLE, database::PG_URL_VARIABLE];
 
 /// The two databases every `rust`, `cli`, `mcp` and `bench` check runs on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

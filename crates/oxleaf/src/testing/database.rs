@@ -26,7 +26,7 @@ use laravel::db::sqlx::{self, AssertSqlSafe, Connection as _};
 use super::{Db, Fixture, paths};
 
 /// The variable that holds the URL of the harness's Postgres cluster.
-const PG_URL_VARIABLE: &str = "OXLEAF_TEST_PG_URL";
+pub(super) const PG_URL_VARIABLE: &str = "OXLEAF_TEST_PG_URL";
 
 /// The advisory lock the kit holds on the maintenance database around every statement that
 /// creates, renames or drops a template: Postgres refuses two concurrent copies of one template.
@@ -121,7 +121,10 @@ impl TestDb {
 impl Drop for TestDb {
     fn drop(&mut self) {
         match &self.place {
-            Place::Sqlite { path } => remove_sqlite_files(path),
+            Place::Sqlite { path } => {
+                remove_sqlite_files(path);
+                remove_sqlite_files(&super::snapshot::beside(path));
+            }
             Place::Postgres { name, maintenance } => {
                 let (name, maintenance) = (name.clone(), maintenance.clone());
                 // On a thread of its own, with its own runtime: `drop` cannot wait for a future
@@ -411,7 +414,12 @@ async fn copy_sqlite_template(
             continue;
         }
         match std::fs::copy(&template, &path) {
-            Ok(_) => return (id, path),
+            Ok(_) => {
+                if fixture.is_some() {
+                    snapshot_of_seed(&template, &path);
+                }
+                return (id, path);
+            }
             // The template went away between the check and the copy; build it again, once.
             Err(error) if error.kind() == std::io::ErrorKind::NotFound && attempts < 2 => {}
             Err(error) => panic!(
@@ -420,6 +428,22 @@ async fn copy_sqlite_template(
                 path.display()
             ),
         }
+    }
+}
+
+/// Gives the copy of a seed's template its fixture snapshot (section 7.3): the template holds
+/// exactly the state right after the seed was loaded, so it is the snapshot. A hard link costs no
+/// space; the snapshot is only read, and a newer snapshot replaces the file instead of writing
+/// into it.
+fn snapshot_of_seed(template: &Path, copy: &Path) {
+    let snapshot = super::snapshot::beside(copy);
+    if std::fs::hard_link(template, &snapshot).is_err() {
+        std::fs::copy(template, &snapshot).unwrap_or_else(|error| {
+            panic!(
+                "cannot write the fixture snapshot {}: {error}",
+                snapshot.display()
+            )
+        });
     }
 }
 
@@ -774,9 +798,9 @@ mod tests {
     }
 
     /// The migrations `OxleafServiceProvider` registers: the six storage files of
-    /// docs/spec/storage.md 3.10 and the four of editorial-access.md (block `30`). A template has
+    /// docs/spec/storage.md 3.10 and the five of editorial-access.md (block `30`). A template has
     /// run every one of them.
-    const OXLEAF_MIGRATIONS: i64 = 10;
+    const OXLEAF_MIGRATIONS: i64 = 11;
 
     /// The number of rows of the `migrations` table of a SQLite file.
     async fn migrations_in(path: &Path) -> i64 {

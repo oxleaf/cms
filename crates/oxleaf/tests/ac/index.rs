@@ -2981,3 +2981,79 @@ async fn a_forced_rebuild_of_the_ux_fixture_changes_no_row() {
     }
     assert_eq!(app.database().count("oxleaf_documents").await, documents);
 }
+
+#[laravel::test]
+async fn ac_index_19_rebuild_check_on_the_ux_seed_finds_the_indexes_current() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let output = app
+        .bin("starter")
+        .args(&["oxleaf:index:rebuild", "--check"])
+        .run()
+        .await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    assert_eq!(output.stdout, "indexes are current\n");
+}
+
+#[laravel::test]
+async fn ac_index_21_rebuild_of_an_unknown_content_type_exits_2() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let output = app
+        .bin("starter")
+        .args(&["oxleaf:index:rebuild", "--content-type=nope"])
+        .run()
+        .await;
+
+    assert_eq!(output.exit_code, 2, "{output:?}");
+    assert!(
+        output.stderr.contains("unknown content type: nope"),
+        "{output:?}"
+    );
+}
+
+#[laravel::test]
+async fn oxleaf_index_rebuild_reports_the_stale_types_and_rebuilds_them() {
+    let (stale, _base) = lab_base_opened_with(lab::configure_v2).await;
+
+    let check = stale.command(&["oxleaf:index:rebuild", "--check"]).await;
+    assert_eq!(check.exit_code, 10, "{check:?}");
+    assert_eq!(check.stdout, "stale: item\n");
+
+    let json = stale
+        .command(&["oxleaf:index:rebuild", "--check", "--json"])
+        .await;
+    assert_eq!(json.exit_code, 10, "{json:?}");
+    let report: Value = serde_json::from_str(json.stdout.trim_end()).expect("JSON");
+    assert_eq!(
+        report["stale_before"]["stale_content_types"],
+        json!(["item"])
+    );
+    assert_eq!(report["rebuilt"], json!([]));
+
+    let rebuilt = stale.command(&["oxleaf:index:rebuild"]).await;
+    assert_eq!(rebuilt.exit_code, 0, "{rebuilt:?}");
+    assert_eq!(
+        rebuilt.stdout,
+        "rebuilt item: 4 leaves, 8 documents\nindex rebuild complete\n"
+    );
+    let current = stale.command(&["oxleaf:index:rebuild"]).await;
+    assert_eq!(current.stdout, "indexes are current\n");
+
+    let forced = stale
+        .command(&[
+            "oxleaf:index:rebuild",
+            "--force",
+            "--json",
+            "--content-type=datum",
+        ])
+        .await;
+    assert_eq!(forced.exit_code, 0, "{forced:?}");
+    let report: Value = serde_json::from_str(forced.stdout.trim_end()).expect("JSON");
+    assert_eq!(
+        report["rebuilt"],
+        json!([{ "content_type": "datum", "leaves": 1, "documents": 2 }])
+    );
+    assert_eq!(report["site_layout_rebuilt"], true);
+}

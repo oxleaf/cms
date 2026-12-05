@@ -1,0 +1,79 @@
+//! `target.state`, looked up when an entry is read (docs/spec/editorial-access.md 14.2):
+//! `trashed` for a leaf or asset in the trash, `gone` for one that no longer exists (purged,
+//! revoked, deleted), else `exists`.
+//!
+//! Each kind of target has its lookup. A slice that builds the table behind a kind registers its
+//! lookup in [`lookup`]; until then the kind's targets read as `exists`, and nothing queries a
+//! table that does not exist yet.
+
+use std::collections::HashMap;
+
+use uuid::Uuid;
+
+use super::store::{self, StoredEntry};
+use super::{TargetKind, TargetState};
+use crate::action::Error;
+use crate::id::LeafId;
+use crate::storage::Exec;
+
+/// How the state of one kind of target is found.
+enum Lookup {
+    /// Leaves: storage's existence and trash mark (docs/spec/storage.md 6.7).
+    Leaves,
+    /// Users are never deleted (editorial-access.md 11.6), so a user target always exists.
+    AlwaysExists,
+    /// No lookup is registered yet: the kind's table arrives with a later slice (assets and
+    /// folders with the asset library, tokens with the agent tokens, redirects with delivery).
+    Unregistered,
+}
+
+/// The registered lookup of a kind.
+fn lookup(kind: TargetKind) -> Lookup {
+    match kind {
+        TargetKind::Leaf => Lookup::Leaves,
+        TargetKind::User => Lookup::AlwaysExists,
+        TargetKind::Asset | TargetKind::Folder | TargetKind::Redirect | TargetKind::Token => {
+            Lookup::Unregistered
+        }
+    }
+}
+
+/// The states of the targets of `entries`, by kind and identifier. A target without an
+/// identifier (a folder) and a kind without a lookup are not in the map: they read as `exists`.
+pub(super) async fn states(
+    exec: &mut Exec<'_>,
+    entries: &[StoredEntry],
+) -> Result<HashMap<(TargetKind, Uuid), TargetState>, Error> {
+    let mut states = HashMap::new();
+    for kind in TargetKind::ALL {
+        let ids = store::target_ids(entries, kind);
+        if ids.is_empty() {
+            continue;
+        }
+        match lookup(kind) {
+            Lookup::Leaves => {
+                let leaves: Vec<LeafId> = ids
+                    .iter()
+                    .filter_map(|id| LeafId::from_uuid(*id).ok())
+                    .collect();
+                let marks: HashMap<Uuid, Option<LeafId>> =
+                    crate::storage::trash_marks(exec, &leaves)
+                        .await
+                        .map_err(Error::from)?
+                        .into_iter()
+                        .map(|(leaf, mark)| (leaf.as_uuid(), mark))
+                        .collect();
+                for id in ids {
+                    let state = match marks.get(&id) {
+                        None => TargetState::Gone,
+                        Some(Some(_)) => TargetState::Trashed,
+                        Some(None) => TargetState::Exists,
+                    };
+                    states.insert((kind, id), state);
+                }
+            }
+            Lookup::AlwaysExists | Lookup::Unregistered => {}
+        }
+    }
+    Ok(states)
+}

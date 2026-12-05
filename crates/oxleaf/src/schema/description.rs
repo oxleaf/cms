@@ -830,7 +830,9 @@ pub struct PanelDef {
 }
 
 impl PanelDef {
-    fn to_value(&self) -> Value {
+    /// The panel's JSON form in the description (8.3): `PanelJson`, which `schema_describe` also
+    /// lists per site group (docs/spec/actions.md 8.4).
+    pub(crate) fn to_value(&self) -> Value {
         object([
             ("handle", Value::from(self.handle.as_str())),
             ("kind", Value::from(self.kind.wire())),

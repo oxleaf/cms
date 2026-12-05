@@ -7,14 +7,17 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use laravel::http::Method;
 use oxleaf::ErrorKind;
-use oxleaf::action::{ErrorData, Principal};
+use oxleaf::action::{ErrorData, Event, Principal, Source};
+use oxleaf::audit::{ActorKind, AuditCode, AuditEntry, AuditList, AuditLog, TargetKind};
 use oxleaf::auth::provision::{self, ProvisionUser};
 use oxleaf::auth::{
-    AdminLanguage, AssignmentInput, CurrentUser, InvitationState, PanelLimit, RecentLeaf, Scope,
-    SessionId, SessionStarted, SignIn, UiStateSet, UserStatus,
+    AdminLanguage, AssignmentInput, ChangePassword, CurrentUser, DeactivateUser, InvitationState,
+    InviteUser, PanelLimit, ReactivateUser, RecentLeaf, ResendInvitation, Scope, SessionId,
+    SessionStarted, SignIn, Theme, UiStateSet, UpdateAccount, UpdateUser, UserStatus,
 };
 use oxleaf::editorial::Status;
-use oxleaf::id::{LeafId, UserId};
+use oxleaf::id::{LeafId, TokenId, UserId};
+use oxleaf::storage::Version;
 use oxleaf::testing::ux::FIXTURE_IVY_INVITATION_TOKEN;
 use oxleaf::testing::{
     CapturedMail, FIXTURE_PASSWORD, Fixture, TestApp, fixture_id, framework_execute,
@@ -1945,4 +1948,1902 @@ async fn ui_state_set_creates_the_defaults_and_refuses_a_user_who_may_access_not
     .expect_err("Dirk is deactivated");
     assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
     assert_eq!(ui_state_of(&app, "dirk").await, None);
+}
+
+// --- The reads of users and the session (S-08: actions.md 8.3, 11.6 "Reads", 11.10) -----------
+
+/// `session_get` through the admin in a session: the kit authenticates the session's cookie
+/// first, as the admin's transport does.
+#[allow(
+    clippy::result_large_err,
+    reason = "it hands on the read's result, whose error is oxleaf::Error"
+)]
+async fn session_get(app: &TestApp, session: &SessionStarted) -> Result<Value, oxleaf::Error> {
+    app.with_session(session)
+        .read_json("session_get", json!({}))
+        .await
+}
+
+/// A fresh session of a fixture user, by `sign_in` with `FIXTURE_PASSWORD`.
+async fn session_of(app: &TestApp, name: &str) -> SessionStarted {
+    sign_in(app, &format!("{name}@oxleaf.test"), FIXTURE_PASSWORD)
+        .await
+        .unwrap_or_else(|error| panic!("{name} signs in: {error}"))
+}
+
+/// Asserts the `Unauthenticated` error.
+#[track_caller]
+#[allow(
+    clippy::result_large_err,
+    clippy::needless_pass_by_value,
+    reason = "it takes a read's result as it comes"
+)]
+fn assert_unauthenticated(result: Result<Value, oxleaf::Error>) {
+    let error = result.expect_err("no valid session");
+    assert_eq!(error.kind, ErrorKind::Unauthenticated, "{error}");
+    assert_eq!(error.data, ErrorData::None, "{error:?}");
+}
+
+/// The number of audit entries, through the audit log itself.
+async fn audit_count(app: &TestApp) -> u64 {
+    app.resolve::<oxleaf::audit::AuditLog>()
+        .list(oxleaf::audit::AuditList::default())
+        .await
+        .expect("a page")
+        .total
+}
+
+#[laravel::test]
+async fn ac_ident_01_a_sign_in_gives_a_session_that_session_get_and_user_get_reflect() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let started = sign_in(&app, "ada@oxleaf.test", FIXTURE_PASSWORD)
+        .await
+        .expect("ada signs in");
+
+    assert_eq!(started.user, user_id(&app, "ada"));
+    let view = session_get(&app, &started).await.expect("a valid session");
+    assert_eq!(view["user"]["name"], "Ada Admin");
+    assert_eq!(view["user"]["id"], json!(user_id(&app, "ada").to_string()));
+    let ada = app
+        .as_user("ada")
+        .read_json("user_get", json!({ "user": user_id(&app, "ada") }))
+        .await
+        .expect("ada holds users.manage");
+    assert_eq!(ada["last_sign_in_at"], "2026-12-01T12:00:00Z");
+}
+
+#[laravel::test]
+async fn ac_ident_09_a_session_ends_8_hours_after_its_last_request() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let started = session_of(&app, "ada").await;
+
+    app.clock().set(at("2026-12-01T19:59:59Z"));
+    let first = session_get(&app, &started).await;
+    app.clock().set(at("2026-12-02T03:59:59Z"));
+    let second = session_get(&app, &started).await;
+
+    assert_eq!(
+        first.expect("7:59:59 after sign-in")["user"]["name"],
+        "Ada Admin"
+    );
+    assert_unauthenticated(second);
+}
+
+#[laravel::test]
+async fn ac_ident_10_a_session_ends_7_days_after_sign_in() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let started = session_of(&app, "ada").await;
+
+    // Every 7 hours from FIXTURE_NOW up to 2026-12-08T05:00:00Z: 23 reads.
+    let mut now = at("2026-12-01T12:00:00Z");
+    let last = at("2026-12-08T05:00:00Z");
+    let mut reads = 0;
+    while now < last {
+        now += chrono::TimeDelta::hours(7);
+        app.clock().set(now);
+        session_get(&app, &started)
+            .await
+            .unwrap_or_else(|error| panic!("the read at {now}: {error}"));
+        reads += 1;
+    }
+    assert_eq!((now, reads), (last, 23));
+    app.clock().set(at("2026-12-08T12:00:00Z"));
+    assert_unauthenticated(session_get(&app, &started).await);
+}
+
+#[laravel::test]
+async fn ac_ident_11_signing_out_ends_only_that_session() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let a = session_of(&app, "ada").await;
+    let b = session_of(&app, "ada").await;
+
+    let session = a.session;
+    app.scope(async move || oxleaf::auth::sign_out(session).await)
+        .await
+        .expect("signed out");
+
+    assert_unauthenticated(session_get(&app, &a).await);
+    let view = session_get(&app, &b).await.expect("B stays signed in");
+    assert_eq!(view["user"]["name"], "Ada Admin");
+}
+
+#[laravel::test]
+async fn ac_ident_36_session_get_needs_a_valid_session_cookie() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    // A session exists, so the refusals below are not for want of any session.
+    let started = session_of(&app, "ada").await;
+    assert!(session_get(&app, &started).await.is_ok());
+
+    let without = app
+        .with_session_cookie(None)
+        .read_json("session_get", json!({}))
+        .await;
+    let random = app
+        // 43 characters of base64url: the form of a secret, but no session's.
+        .with_session_cookie(Some(
+            "oxleaf_session=randomSecretRandomSecretRandomSecretRandomS",
+        ))
+        .read_json("session_get", json!({}))
+        .await;
+
+    assert_unauthenticated(without);
+    assert_unauthenticated(random);
+}
+
+#[laravel::test]
+async fn ac_ident_40_session_get_returns_the_ui_state_that_ui_state_set_stored() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let started = session_of(&app, "ada").await;
+    let ada = CurrentUser {
+        user: started.user,
+        session: started.session,
+    };
+
+    ui_state_set(
+        &app,
+        ada,
+        UiStateSet {
+            last_site: Some("demo-nl".to_owned()),
+            sidebar_collapsed: Some(true),
+            recent_leaf: None,
+        },
+    )
+    .await
+    .expect("ada may access demo-nl");
+    for name in [
+        "leaf.home",
+        "leaf.about",
+        "leaf.services",
+        "leaf.contact",
+        "leaf.news",
+        "leaf.about",
+    ] {
+        ui_state_set(
+            &app,
+            ada,
+            UiStateSet {
+                recent_leaf: Some(recent(&app, name, "demo-en")),
+                ..UiStateSet::default()
+            },
+        )
+        .await
+        .expect("a recent leaf is stored");
+    }
+
+    let view = session_get(&app, &started).await.expect("a valid session");
+    let entry = |name: &str| json!({ "leaf": app.id(name).to_string(), "site": "demo-en" });
+    assert_eq!(
+        view["ui_state"],
+        json!({
+            "last_site": "demo-nl",
+            "sidebar_collapsed": true,
+            "recent_leaves": [
+                entry("leaf.about"),
+                entry("leaf.news"),
+                entry("leaf.contact"),
+                entry("leaf.services"),
+                entry("leaf.home"),
+            ]
+        })
+    );
+    assert!(app.write_log().is_empty(), "{:?}", app.write_log());
+    assert_eq!(audit_count(&app).await, 10);
+}
+
+#[laravel::test]
+async fn ac_ident_44_session_reauth_gives_a_new_session_after_the_old_one_ended() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let old = session_of(&app, "ada").await;
+
+    app.clock().set(at("2026-12-01T20:00:00Z"));
+    let read = session_get(&app, &old).await;
+    let renewed = session_reauth(&app, "ada@oxleaf.test", FIXTURE_PASSWORD).await;
+
+    assert_unauthenticated(read);
+    let renewed = renewed.expect("the re-authentication succeeds");
+    assert_ne!(renewed.session, old.session);
+    assert_eq!(renewed.user, user_id(&app, "ada"));
+    let view = session_get(&app, &renewed)
+        .await
+        .expect("the new session is valid");
+    assert_eq!(view["user"]["name"], "Ada Admin");
+}
+
+#[laravel::test]
+async fn ac_ident_45_user_list_orders_by_name_and_user_get_lists_the_assignments() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let list = app
+        .as_user("ada")
+        .read_json("user_list", json!({}))
+        .await
+        .expect("ada holds users.manage");
+    let tess = app
+        .as_user("ada")
+        .read_json("user_get", json!({ "user": user_id(&app, "tess") }))
+        .await
+        .expect("tess exists");
+
+    assert_eq!(list["total"], 8);
+    let items = list["items"].as_array().expect("items");
+    let names: Vec<&str> = items
+        .iter()
+        .map(|item| item["name"].as_str().expect("a name"))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Ada Admin",
+            "Bob Brand",
+            "Dirk Deactivated",
+            "Eddie Editor",
+            "Ivy Invited",
+            "Nora News",
+            "Paula Publisher",
+            "Tess Translator",
+        ]
+    );
+    let status_of = |name: &str| {
+        items
+            .iter()
+            .find(|item| item["name"] == name)
+            .map(|item| item["status"].clone())
+    };
+    assert_eq!(status_of("Ivy Invited"), Some(json!("invited")));
+    assert_eq!(status_of("Dirk Deactivated"), Some(json!("deactivated")));
+    assert_eq!(status_of("Ada Admin"), Some(json!("active")));
+    let assignments: Vec<Value> = tess["assignments"]
+        .as_array()
+        .expect("assignments")
+        .iter()
+        .map(|assignment| {
+            assert!(assignment["id"].is_string(), "{assignment}");
+            json!({
+                "role": assignment["role"],
+                "scope": assignment["scope"],
+                "panels": assignment["panels"]
+            })
+        })
+        .collect();
+    assert_eq!(
+        assignments,
+        [
+            json!({ "role": "translator", "scope": { "site": "demo-nl" }, "panels": "all" }),
+            json!({ "role": "viewer", "scope": { "site": "demo-en" }, "panels": "all" }),
+        ]
+    );
+}
+
+#[laravel::test]
+async fn ac_ident_52_provisioning_writes_no_audit_entry_and_sends_no_mail() {
+    let app = mini_note::build().await;
+    let audit_before = app
+        .as_user("mia")
+        .read_json("audit_list", json!({}))
+        .await
+        .expect("mia holds audit.view")["total"]
+        .clone();
+
+    let mut tx = app.storage().begin().await.expect("a transaction");
+    let zoe_id = provision::user(&mut tx, zoe()).await.expect("provisioned");
+    tx.commit().await.expect("the commit");
+    let session = sign_in(&app, "zoe@oxleaf.test", FIXTURE_PASSWORD).await;
+
+    assert_eq!(session.expect("zoe signs in").user, zoe_id);
+    let users = app
+        .as_user("mia")
+        .read_json("user_list", json!({}))
+        .await
+        .expect("mia holds users.manage");
+    assert_eq!(users["total"], 4);
+    assert_eq!(users["items"].as_array().map(Vec::len), Some(4));
+    let audit_after = app
+        .as_user("mia")
+        .read_json("audit_list", json!({}))
+        .await
+        .expect("mia holds audit.view")["total"]
+        .clone();
+    assert!(audit_before.is_u64(), "{audit_before}");
+    assert_eq!(audit_after, audit_before);
+    assert!(app.mailbox().is_empty(), "{:?}", app.mailbox());
+}
+
+// What the ACs above stand on (no AC ID).
+
+#[laravel::test]
+async fn session_get_needs_the_principals_own_session() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let _started = session_of(&app, "ada").await;
+
+    // A principal without the session context of a request: no session.
+    assert_unauthenticated(app.as_user("ada").read_json("session_get", json!({})).await);
+    // The system actor has no session either.
+    assert_unauthenticated(app.as_system().read_json("session_get", json!({})).await);
+}
+
+#[laravel::test]
+async fn session_get_returns_the_user_the_defaults_and_refreshes_the_session() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let eddie = session_of(&app, "eddie").await;
+
+    app.clock().set(at("2026-12-01T12:05:00Z"));
+    let view = session_get(&app, &eddie).await.expect("a valid session");
+
+    assert_eq!(
+        view["user"],
+        json!({
+            "id": user_id(&app, "eddie").to_string(),
+            "name": "Eddie Editor",
+            "email": "eddie@oxleaf.test",
+            "admin_language": "en",
+            "theme": "system"
+        })
+    );
+    // Eddie has no stored UI state.
+    assert_eq!(
+        view["ui_state"],
+        json!({ "last_site": null, "sidebar_collapsed": false, "recent_leaves": [] })
+    );
+    assert_eq!(
+        view["access"]["capabilities"],
+        json!(["assets.view", "assets.upload", "assets.edit"])
+    );
+    // Authenticating the request stored its time (more than 60 seconds after the last one).
+    let rows = app
+        .database()
+        .query(
+            "SELECT last_active_at FROM oxleaf_sessions WHERE id = $1",
+            &[json!(eddie.session.to_string())],
+        )
+        .await;
+    assert_eq!(rows[0]["last_active_at"], "2026-12-01T12:05:00.000Z");
+    // Tess has her stored last used site.
+    let tess = session_of(&app, "tess").await;
+    let view = session_get(&app, &tess).await.expect("a valid session");
+    assert_eq!(view["ui_state"]["last_site"], "demo-nl");
+    assert_eq!(view["user"]["admin_language"], "nl");
+}
+
+#[laravel::test]
+async fn session_get_leaves_out_recent_leaves_in_the_trash_or_not_viewable() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let started = session_of(&app, "nora").await;
+    let nora = CurrentUser {
+        user: started.user,
+        session: started.session,
+    };
+    // Nora holds the News panel only: `leaf.about` is not viewable for her; `leaf.oldPromo` is
+    // in the trash; `leaf.helloOxleaf` is a News article.
+    for (name, site) in [
+        ("leaf.helloOxleaf", "demo-en"),
+        ("leaf.about", "demo-en"),
+        ("leaf.oldPromo", "demo-en"),
+        ("leaf.helloOxleaf", "demo-nl"),
+    ] {
+        ui_state_set(
+            &app,
+            nora,
+            UiStateSet {
+                recent_leaf: Some(recent(&app, name, site)),
+                ..UiStateSet::default()
+            },
+        )
+        .await
+        .expect("a recent leaf is stored");
+    }
+
+    let view = session_get(&app, &started).await.expect("a valid session");
+
+    let hello = app.id("leaf.helloOxleaf").to_string();
+    assert_eq!(
+        view["ui_state"]["recent_leaves"],
+        json!([
+            { "leaf": hello, "site": "demo-nl" },
+            { "leaf": hello, "site": "demo-en" },
+        ])
+    );
+    // The stored list keeps all four.
+    assert_eq!(
+        ui_state_of(&app, "nora")
+            .await
+            .map(|state| state[2].as_array().map(Vec::len)),
+        Some(Some(4))
+    );
+}
+
+#[laravel::test]
+async fn user_list_filters_pages_and_checks_its_bounds() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let ada = app.as_user("ada");
+    let names = |page: &Value| -> Vec<String> {
+        page["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|item| item["name"].as_str().expect("a name").to_owned())
+            .collect()
+    };
+
+    // `q`: a case-insensitive part of the name or the email.
+    let found = ada
+        .read_json("user_list", json!({ "q": " ED" }))
+        .await
+        .expect("a page");
+    assert_eq!(
+        names(&found),
+        ["Dirk Deactivated", "Eddie Editor", "Ivy Invited"]
+    );
+    assert_eq!(
+        (
+            found["total"].clone(),
+            found["page"].clone(),
+            found["per_page"].clone()
+        ),
+        (json!(3), json!(1), json!(50))
+    );
+    let by_email = ada
+        .read_json("user_list", json!({ "q": "NORA@" }))
+        .await
+        .expect("a page");
+    assert_eq!(names(&by_email), ["Nora News"]);
+
+    // Pages of 3; a page past the end is empty.
+    let second = ada
+        .read_json("user_list", json!({ "page": 2, "per_page": 3 }))
+        .await
+        .expect("a page");
+    assert_eq!(names(&second), ["Eddie Editor", "Ivy Invited", "Nora News"]);
+    assert_eq!(second["total"], 8);
+    let past = ada
+        .read_json("user_list", json!({ "page": 4, "per_page": 3 }))
+        .await
+        .expect("a page");
+    assert_eq!(
+        (past["items"].clone(), past["total"].clone()),
+        (json!([]), json!(8))
+    );
+    let all = ada
+        .read_json("user_list", json!({ "per_page": 100 }))
+        .await
+        .expect("the largest page");
+    assert_eq!(all["items"].as_array().map(Vec::len), Some(8));
+
+    // Out of range: InvalidInput, before the permission check.
+    for (input, at) in [
+        (json!({ "per_page": 101 }), "/per_page"),
+        (json!({ "per_page": 0 }), "/per_page"),
+        (json!({ "page": 0 }), "/page"),
+    ] {
+        for who in ["ada", "eddie"] {
+            let error = app
+                .as_user(who)
+                .read_json("user_list", input.clone())
+                .await
+                .expect_err("out of range");
+            assert_eq!(error.kind, ErrorKind::InvalidInput, "{error}");
+            let ErrorData::InvalidInput { issues } = &error.data else {
+                panic!("no issues: {error:?}");
+            };
+            assert_eq!(
+                (issues[0].pointer.as_str(), issues[0].code.as_str()),
+                (at, "range")
+            );
+        }
+    }
+    let error = ada
+        .read_json("user_list", json!({ "q": null }))
+        .await
+        .expect_err("q is never null");
+    assert_eq!(pointer(&error), "/q");
+}
+
+#[laravel::test]
+async fn user_get_adds_the_last_change_and_the_pending_invitation() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let ada = app.as_user("ada");
+
+    let ivy = ada
+        .read_json("user_get", json!({ "user": user_id(&app, "ivy") }))
+        .await
+        .expect("ivy exists");
+    assert_eq!(
+        ivy,
+        json!({
+            "id": user_id(&app, "ivy").to_string(),
+            "name": "Ivy Invited",
+            "email": "ivy@oxleaf.test",
+            "status": "invited",
+            "admin_language": "en",
+            "last_sign_in_at": null,
+            "version": 1,
+            "assignments": [{
+                "id": ivy["assignments"][0]["id"],
+                "role": "editor",
+                "scope": { "site_group": "demo" },
+                "panels": "all"
+            }],
+            "updated_at": "2026-11-30T16:00:00Z",
+            "updated_by": { "kind": "system" },
+            "invitation": {
+                "sent_at": "2026-11-30T16:00:00Z",
+                "expires_at": "2026-12-07T16:00:00Z",
+                "expired": false
+            }
+        })
+    );
+    app.clock().set(at("2026-12-07T16:00:00Z"));
+    let expired = ada
+        .read_json("user_get", json!({ "user": user_id(&app, "ivy") }))
+        .await
+        .expect("ivy exists");
+    assert_eq!(expired["invitation"]["expired"], true);
+
+    // Only an invited user has an invitation.
+    let dirk = ada
+        .read_json("user_get", json!({ "user": user_id(&app, "dirk") }))
+        .await
+        .expect("dirk exists");
+    assert_eq!(dirk["invitation"], Value::Null);
+    assert_eq!(dirk["status"], "deactivated");
+
+    // An unknown user is NotFound; a principal without users.manage is refused first.
+    let unknown = UserId::new();
+    let error = ada
+        .read_json("user_get", json!({ "user": unknown }))
+        .await
+        .expect_err("no such user");
+    assert_eq!(error.kind, ErrorKind::NotFound, "{error}");
+    assert_eq!(
+        error.data,
+        ErrorData::NotFound {
+            resource: "user".to_owned(),
+            id: Some(unknown.to_string())
+        }
+    );
+    let error = app
+        .as_user("eddie")
+        .read_json("user_get", json!({ "user": unknown }))
+        .await
+        .expect_err("eddie lacks users.manage");
+    assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
+}
+
+#[laravel::test]
+async fn the_user_reads_are_for_users_only() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let token = Principal::mcp(
+        oxleaf::id::TokenId::from_uuid(app.id("token.contentAgent")).expect("never nil"),
+        user_id(&app, "paula"),
+    );
+
+    for (read, input) in [
+        ("user_list", json!({})),
+        ("user_get", json!({ "user": user_id(&app, "ada") })),
+        ("role_list", json!({})),
+        ("role_get", json!({ "role": "editor" })),
+        ("session_get", json!({})),
+    ] {
+        let error = app
+            .as_principal(token.clone())
+            .read_json(read, input)
+            .await
+            .expect_err("an agent token may not run it");
+        assert_eq!(
+            error.data,
+            ErrorData::PermissionDenied {
+                permission: None,
+                site: None,
+                reason: Some("user_only".to_owned())
+            },
+            "{read}"
+        );
+    }
+}
+
+// --- The user and account actions (S-08: 11.5 to 11.7, 14.1) -------------------------------------
+
+/// One assignment of a role on the site group `demo`, without a panel limit.
+fn on_demo(role: &str) -> AssignmentInput {
+    assignment(role, group("demo"), PanelLimit::All)
+}
+
+/// `InviteUser` with `admin_language` `en`.
+fn invite(name: &str, email: &str, assignments: Vec<AssignmentInput>) -> InviteUser {
+    InviteUser {
+        name: name.to_owned(),
+        email: email.to_owned(),
+        admin_language: AdminLanguage::En,
+        assignments,
+    }
+}
+
+/// `UpdateUser` with only the assignments.
+fn reassign(user: UserId, base_version: Version, assignments: Vec<AssignmentInput>) -> UpdateUser {
+    UpdateUser {
+        user,
+        base_version,
+        name: None,
+        admin_language: None,
+        assignments: Some(assignments),
+    }
+}
+
+/// `user_get` as `ada`.
+async fn user_detail(app: &TestApp, user: UserId) -> Value {
+    app.as_user("ada")
+        .read_json("user_get", json!({ "user": user }))
+        .await
+        .unwrap_or_else(|error| panic!("user_get for {user}: {error}"))
+}
+
+/// The version of a user, through `user_get` as `ada`.
+async fn version_of(app: &TestApp, user: UserId) -> Version {
+    let version = user_detail(app, user).await["version"]
+        .as_u64()
+        .expect("a version");
+    Version::new(version).expect("a version from 1")
+}
+
+/// The number of users `ada` lists.
+async fn user_count(app: &TestApp) -> u64 {
+    app.as_user("ada")
+        .read_json("user_list", json!({}))
+        .await
+        .expect("ada lists the users")["total"]
+        .as_u64()
+        .expect("a total")
+}
+
+/// The newest audit entry, through the audit log itself.
+async fn newest_audit(app: &TestApp) -> AuditEntry {
+    app.resolve::<AuditLog>()
+        .list(AuditList::default())
+        .await
+        .expect("a page")
+        .items
+        .into_iter()
+        .next()
+        .expect("an entry")
+}
+
+/// The (role, scope, panels) of each assignment of a user as `user_get` returns them.
+fn assignments_of(user: &Value) -> Vec<Value> {
+    user["assignments"]
+        .as_array()
+        .expect("assignments")
+        .iter()
+        .map(|a| json!([a["role"], a["scope"], a["panels"]]))
+        .collect()
+}
+
+/// The token of an invitation mail: what its one link ends with.
+fn invitation_token(mail: &CapturedMail) -> String {
+    assert_eq!(mail.links.len(), 1, "{mail:?}");
+    mail.links[0]
+        .strip_prefix(&format!("{ADMIN_ORIGIN}/admin/invitation/"))
+        .unwrap_or_else(|| panic!("not an invitation link: {mail:?}"))
+        .to_owned()
+}
+
+/// The names of the events the app emitted, oldest first.
+fn event_names(app: &TestApp) -> Vec<&'static str> {
+    app.events().iter().map(Event::name).collect()
+}
+
+/// Asserts the `PermissionDenied` error and returns its reason.
+#[track_caller]
+fn denied_reason(error: &oxleaf::Error) -> Option<String> {
+    assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
+    match &error.data {
+        ErrorData::PermissionDenied { reason, .. } => reason.clone(),
+        other => panic!("not a permission_denied payload: {other:?}"),
+    }
+}
+
+#[laravel::test]
+async fn ac_ident_14_a_password_reset_ends_the_sessions_and_writes_its_audit_entry() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let token = forgot_for_eddie(&app).await;
+    let s = session_of(&app, "eddie").await;
+    let before = audit_count(&app).await;
+
+    password_reset(&app, &token, NEW_PASSWORD)
+        .await
+        .expect("the reset succeeds");
+
+    let started = sign_in(&app, "eddie@oxleaf.test", NEW_PASSWORD)
+        .await
+        .expect("the new password signs eddie in");
+    assert_eq!(started.user, user_id(&app, "eddie"));
+    let old = sign_in(&app, "eddie@oxleaf.test", FIXTURE_PASSWORD)
+        .await
+        .expect_err("the old password no longer works");
+    assert_eq!(old.kind, ErrorKind::Unauthenticated, "{old}");
+    assert_unauthenticated(session_get(&app, &s).await);
+    assert_eq!(audit_count(&app).await, before + 1);
+    let entry = newest_audit(&app).await;
+    assert_eq!(entry.code, AuditCode::UserUpdated);
+    assert_eq!(entry.action, "password_reset");
+    assert_eq!(entry.source, Source::Admin);
+    assert_eq!(entry.actor.kind, ActorKind::User);
+    assert_eq!(entry.actor.user, Some(user_id(&app, "eddie")));
+    assert_eq!(entry.actor.name.as_deref(), Some("Eddie Editor"));
+    let target = entry.target.expect("a target");
+    assert_eq!(target.kind, TargetKind::User);
+    assert_eq!(target.id, Some(user_id(&app, "eddie").as_uuid()));
+    assert_eq!(target.label, "Eddie Editor");
+    assert_eq!(entry.details, json!({ "change": "password_reset" }));
+    assert_eq!((entry.site, entry.site_group), (None, None));
+    // Nothing of the entry names the token or a password.
+    let text = serde_json::to_string(&newest_audit(&app).await).expect("serializes");
+    for secret in [token.as_str(), NEW_PASSWORD, FIXTURE_PASSWORD] {
+        assert!(!text.contains(secret), "{text}");
+    }
+}
+
+#[laravel::test]
+async fn ac_ident_19_an_invitation_creates_an_invited_user_and_mails_the_link() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let output = app
+        .as_user("ada")
+        .dispatch(invite(
+            "New Person",
+            "new@oxleaf.test",
+            vec![on_demo("editor")],
+        ))
+        .await
+        .expect("ada invites");
+
+    let user = user_detail(&app, output.user).await;
+    assert_eq!(user["status"], "invited");
+    assert_eq!(user["version"], 1);
+    assert_eq!(
+        assignments_of(&user),
+        [json!(["editor", { "site_group": "demo" }, "all"])]
+    );
+    assert_eq!(user["invitation"]["expires_at"], "2026-12-08T12:00:00Z");
+    let mails = app.mailbox();
+    assert_eq!(mails.len(), 1, "{mails:?}");
+    assert_eq!(mails[0].to, "new@oxleaf.test");
+    assert_eq!(mails[0].subject, "You're invited to Oxleaf");
+    assert_eq!(mails[0].links.len(), 1, "{:?}", mails[0]);
+    assert!(
+        mails[0].links[0].starts_with(&format!("{ADMIN_ORIGIN}/admin/invitation/")),
+        "{:?}",
+        mails[0]
+    );
+    let entry = newest_audit(&app).await;
+    assert_eq!(entry.code, AuditCode::UserInvited);
+    let target = entry.target.expect("a target");
+    assert_eq!(target.label, "New Person");
+    assert_eq!(target.id, Some(output.user.as_uuid()));
+    let events = app.events();
+    assert_eq!(event_names(&app), ["UserInvited"]);
+    assert_eq!(events[0].to_json()["user"], json!(output.user.to_string()));
+}
+
+#[laravel::test]
+async fn ac_ident_20_an_email_another_user_has_is_taken_whatever_its_case() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = app
+        .as_user("ada")
+        .dispatch(invite(
+            "Paula Again",
+            "PAULA@oxleaf.test",
+            vec![on_demo("editor")],
+        ))
+        .await
+        .expect_err("paula has the address");
+
+    assert_eq!(
+        problems(&error),
+        [("email".to_owned(), "users.emailTaken".to_owned(), json!({}))]
+    );
+    assert!(app.mailbox().is_empty(), "{:?}", app.mailbox());
+    assert_eq!(user_count(&app).await, 8);
+}
+
+#[laravel::test]
+async fn ac_ident_21_an_invitation_needs_an_assignment_and_a_panel_limit_a_panel() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let ada = app.as_user("ada");
+
+    let none = ada
+        .dispatch(invite("New Person", "new@oxleaf.test", Vec::new()))
+        .await
+        .expect_err("no assignment");
+    let empty = ada
+        .dispatch(invite(
+            "New Person",
+            "new@oxleaf.test",
+            vec![assignment("editor", group("demo"), only(&[]))],
+        ))
+        .await
+        .expect_err("a panel limit without a panel");
+
+    assert_eq!(
+        problems(&none),
+        [(
+            "assignments".to_owned(),
+            "users.rolesRequired".to_owned(),
+            json!({})
+        )]
+    );
+    assert_eq!(
+        problems(&empty),
+        [(
+            "assignments.0.panels".to_owned(),
+            "users.choosePanel".to_owned(),
+            json!({})
+        )]
+    );
+    assert!(app.mailbox().is_empty(), "{:?}", app.mailbox());
+}
+
+#[laravel::test]
+async fn ac_ident_22_an_editor_can_neither_invite_nor_list_users() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let eddie = app.as_user("eddie");
+
+    let invited = eddie
+        .dispatch(invite(
+            "New Person",
+            "new@oxleaf.test",
+            vec![on_demo("viewer")],
+        ))
+        .await
+        .expect_err("eddie does not hold users.manage");
+    let listed = eddie
+        .read_json("user_list", json!({}))
+        .await
+        .expect_err("eddie does not hold users.manage");
+
+    assert_eq!(invited.kind, ErrorKind::PermissionDenied, "{invited}");
+    assert_eq!(listed.kind, ErrorKind::PermissionDenied, "{listed}");
+    assert!(app.mailbox().is_empty(), "{:?}", app.mailbox());
+    assert_eq!(user_count(&app).await, 8);
+}
+
+#[laravel::test]
+async fn ac_ident_23_accepting_an_invitation_activates_the_user_and_writes_its_audit_entry() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let ivy = user_id(&app, "ivy");
+
+    let started = invitation_accept(&app, FIXTURE_IVY_INVITATION_TOKEN, NEW_PASSWORD)
+        .await
+        .expect("ivy accepts");
+
+    assert_eq!(started.user, ivy);
+    assert_eq!(user_detail(&app, ivy).await["status"], "active");
+    let entry = newest_audit(&app).await;
+    assert_eq!(entry.code, AuditCode::UserUpdated);
+    assert_eq!(entry.action, "invitation_accept");
+    assert_eq!(entry.source, Source::Admin);
+    assert_eq!(entry.actor.kind, ActorKind::User);
+    assert_eq!(entry.actor.user, Some(ivy));
+    assert_eq!(entry.actor.name.as_deref(), Some("Ivy Invited"));
+    assert_eq!(
+        entry
+            .target
+            .map(|target| (target.kind, target.id, target.label)),
+        Some((
+            TargetKind::User,
+            Some(ivy.as_uuid()),
+            "Ivy Invited".to_owned()
+        ))
+    );
+    assert_eq!(entry.details, json!({ "change": "invitation_accepted" }));
+    let again = invitation_accept(&app, FIXTURE_IVY_INVITATION_TOKEN, NEW_PASSWORD)
+        .await
+        .expect_err("the invitation was accepted");
+    assert_eq!(conflict_reason(&again), "token_invalid");
+    assert_eq!(audit_count(&app).await, 11);
+}
+
+#[laravel::test]
+async fn ac_ident_26_a_resent_invitation_replaces_the_previous_one() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let ivy = user_id(&app, "ivy");
+
+    let output = app
+        .as_user("ada")
+        .dispatch(ResendInvitation { user: ivy })
+        .await
+        .expect("ivy is invited");
+
+    let mails = app.mailbox();
+    assert_eq!(mails.len(), 1, "{mails:?}");
+    assert_eq!(mails[0].to, "ivy@oxleaf.test");
+    assert_eq!(mails[0].subject, "You're invited to Oxleaf");
+    let token = invitation_token(&mails[0]);
+    assert_eq!(
+        invitation_check(&app, FIXTURE_IVY_INVITATION_TOKEN).await,
+        Ok(InvitationState::Invalid)
+    );
+    assert_eq!(
+        invitation_check(&app, &token).await,
+        Ok(InvitationState::Pending {
+            email: "ivy@oxleaf.test".to_owned(),
+            name: "Ivy Invited".to_owned(),
+        })
+    );
+    assert_eq!(
+        user_detail(&app, ivy).await["invitation"]["expires_at"],
+        "2026-12-08T12:00:00Z"
+    );
+    assert_eq!(
+        (output.user, output.expires_at),
+        (ivy, at("2026-12-08T12:00:00Z"))
+    );
+    let entry = newest_audit(&app).await;
+    assert_eq!(entry.code, AuditCode::UserInvited);
+    assert_eq!(entry.action, "ResendInvitation");
+    assert_eq!(entry.details, json!({ "resend": true }));
+    assert_eq!(event_names(&app), ["InvitationResent"]);
+}
+
+#[laravel::test]
+async fn ac_ident_27_only_an_invited_user_gets_an_invitation_again() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = app
+        .as_user("ada")
+        .dispatch(ResendInvitation {
+            user: user_id(&app, "paula"),
+        })
+        .await
+        .expect_err("paula is active");
+
+    assert_eq!(conflict_reason(&error), "not_invited");
+    assert!(app.mailbox().is_empty(), "{:?}", app.mailbox());
+}
+
+#[laravel::test]
+async fn ac_ident_29_a_user_cannot_deactivate_themselves() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = app
+        .as_user("ada")
+        .dispatch(DeactivateUser {
+            user: user_id(&app, "ada"),
+        })
+        .await
+        .expect_err("ada is the actor");
+
+    assert_eq!(conflict_reason(&error), "self_deactivation");
+    assert_eq!(
+        user_detail(&app, user_id(&app, "ada")).await["status"],
+        "active"
+    );
+}
+
+#[laravel::test]
+async fn ac_ident_31_a_change_at_a_stale_version_is_refused() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let paula = user_id(&app, "paula");
+    let v = version_of(&app, paula).await;
+    let ada = app.as_user("ada");
+
+    let first = ada
+        .dispatch(reassign(paula, v, vec![on_demo("editor")]))
+        .await;
+    let second = ada
+        .dispatch(reassign(paula, v, vec![on_demo("viewer")]))
+        .await
+        .expect_err("the version moved on");
+
+    assert_eq!(first.expect("the first change").version.get(), v.get() + 1);
+    assert_eq!(second.kind, ErrorKind::StaleVersion, "{second}");
+    let ErrorData::StaleVersion {
+        current_version,
+        actor,
+        at: when,
+    } = &second.data
+    else {
+        panic!("no stale-version payload: {second:?}");
+    };
+    assert_eq!(current_version.get(), v.get() + 1);
+    assert_eq!(actor.name.as_deref(), Some("Ada Admin"));
+    assert_eq!(actor.user, Some(user_id(&app, "ada")));
+    assert_eq!(*when, at("2026-12-01T12:00:00Z"));
+    assert_eq!(
+        assignments_of(&user_detail(&app, paula).await),
+        [json!(["editor", { "site_group": "demo" }, "all"])]
+    );
+}
+
+#[laravel::test]
+async fn ac_ident_32_the_last_administrator_keeps_users_manage() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let ada = user_id(&app, "ada");
+    let v = version_of(&app, ada).await;
+
+    let error = app
+        .as_user("ada")
+        .dispatch(reassign(ada, v, vec![on_demo("editor")]))
+        .await
+        .expect_err("nobody else holds users.manage");
+
+    assert_eq!(conflict_reason(&error), "last_administrator");
+    let roles: Vec<Value> = assignments_of(&user_detail(&app, ada).await)
+        .into_iter()
+        .map(|a| a[0].clone())
+        .collect();
+    assert_eq!(roles, [json!("administrator"), json!("administrator")]);
+}
+
+#[laravel::test]
+async fn ac_ident_35_a_password_change_keeps_the_acting_session_only() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let a = session_of(&app, "ada").await;
+    let b = session_of(&app, "ada").await;
+
+    let wrong = app
+        .with_session(&a)
+        .dispatch(ChangePassword {
+            current_password: WRONG_PASSWORD.to_owned(),
+            new_password: NEW_PASSWORD.to_owned(),
+        })
+        .await
+        .expect_err("a wrong current password");
+    app.with_session(&a)
+        .dispatch(ChangePassword {
+            current_password: FIXTURE_PASSWORD.to_owned(),
+            new_password: NEW_PASSWORD.to_owned(),
+        })
+        .await
+        .expect("the password changes");
+
+    assert_eq!(
+        problems(&wrong),
+        [(
+            "current_password".to_owned(),
+            "account.currentPasswordWrong".to_owned(),
+            json!({})
+        )]
+    );
+    let view = session_get(&app, &a).await.expect("A stays signed in");
+    assert_eq!(view["user"]["name"], "Ada Admin");
+    assert_unauthenticated(session_get(&app, &b).await);
+    let started = sign_in(&app, "ada@oxleaf.test", NEW_PASSWORD)
+        .await
+        .expect("the new password signs ada in");
+    assert_eq!(started.user, user_id(&app, "ada"));
+    let write_log = serde_json::to_string(&app.write_log()).expect("serializes");
+    let audit = serde_json::to_string(&newest_audit(&app).await).expect("serializes");
+    assert!(write_log.contains("ChangePassword"), "{write_log}");
+    assert!(audit.contains("ChangePassword"), "{audit}");
+    for password in [FIXTURE_PASSWORD, NEW_PASSWORD, WRONG_PASSWORD] {
+        assert!(!write_log.contains(password), "{write_log}");
+        assert!(!audit.contains(password), "{audit}");
+    }
+}
+
+#[laravel::test]
+async fn ac_ident_42_the_invitation_mail_is_in_the_new_users_language() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    app.as_user("ada")
+        .dispatch(InviteUser {
+            admin_language: AdminLanguage::Nl,
+            ..invite(
+                "Nieuw Persoon",
+                "nieuw@oxleaf.test",
+                vec![on_demo("viewer")],
+            )
+        })
+        .await
+        .expect("ada invites");
+
+    let mails = app.mailbox();
+    assert_eq!(mails.len(), 1, "{mails:?}");
+    assert_eq!(mails[0].to, "nieuw@oxleaf.test");
+    assert_eq!(mails[0].subject, "Je bent uitgenodigd voor Oxleaf");
+}
+
+#[laravel::test]
+async fn ac_ident_47_a_failed_mail_hand_off_stores_no_invited_user() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    app.fail_next_mail();
+
+    let error = app
+        .as_user("ada")
+        .dispatch(invite(
+            "New Person",
+            "new@oxleaf.test",
+            vec![on_demo("viewer")],
+        ))
+        .await
+        .expect_err("the hand-off fails");
+
+    assert_eq!(error.kind, ErrorKind::Unavailable, "{error}");
+    assert_eq!(user_count(&app).await, 8);
+    assert_eq!(audit_count(&app).await, 10);
+    assert_eq!(app.database().count("oxleaf_invitations").await, 1);
+    assert!(app.events().is_empty());
+}
+
+#[laravel::test]
+async fn ac_ident_48_the_sixth_wrong_current_password_within_a_minute_is_rate_limited() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let s = session_of(&app, "eddie").await;
+
+    let mut results = Vec::new();
+    for _ in 0..6 {
+        results.push(
+            app.with_session(&s)
+                .dispatch(ChangePassword {
+                    current_password: WRONG_PASSWORD.to_owned(),
+                    new_password: NEW_PASSWORD.to_owned(),
+                })
+                .await
+                .expect_err("a wrong current password changes nothing"),
+        );
+    }
+
+    for wrong in &results[..5] {
+        assert_eq!(
+            problems(wrong),
+            [(
+                "current_password".to_owned(),
+                "account.currentPasswordWrong".to_owned(),
+                json!({})
+            )]
+        );
+    }
+    assert_eq!(retry_after(&results[5]), 60);
+    // The password stayed.
+    sign_in(&app, "eddie@oxleaf.test", FIXTURE_PASSWORD)
+        .await
+        .expect_err("the throttle of eddie's email is full");
+    app.clock().advance(Duration::from_secs(60));
+    sign_in(&app, "eddie@oxleaf.test", FIXTURE_PASSWORD)
+        .await
+        .expect("the old password still works once the window ended");
+}
+
+#[laravel::test]
+async fn ac_ident_50_a_deactivated_user_is_not_deactivated_again() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = app
+        .as_user("ada")
+        .dispatch(DeactivateUser {
+            user: user_id(&app, "dirk"),
+        })
+        .await
+        .expect_err("dirk is deactivated");
+
+    assert_eq!(conflict_reason(&error), "already_deactivated");
+    assert_eq!(audit_count(&app).await, 10);
+}
+
+#[laravel::test]
+async fn ac_ident_51_a_role_or_panel_that_is_not_registered_is_invalid_input() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let ada = app.as_user("ada");
+
+    let role = ada
+        .dispatch(invite(
+            "New Person",
+            "new@oxleaf.test",
+            vec![on_demo("no-such-role")],
+        ))
+        .await
+        .expect_err("no such role");
+    let panel = ada
+        .dispatch(invite(
+            "New Person",
+            "new@oxleaf.test",
+            vec![assignment(
+                "editor",
+                group("demo"),
+                only(&["no-such-panel"]),
+            )],
+        ))
+        .await
+        .expect_err("no such panel in demo");
+
+    assert_eq!(pointer(&role), "/assignments/0/role");
+    assert_eq!(pointer(&panel), "/assignments/0/panels/0");
+    assert_eq!(user_count(&app).await, 8);
+    assert!(app.mailbox().is_empty(), "{:?}", app.mailbox());
+}
+
+// What the ACs above stand on (no AC ID).
+
+#[laravel::test]
+async fn invite_user_stores_the_invitation_by_its_hash_and_audits_the_seed_form() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let output = app
+        .as_user("ada")
+        .dispatch(invite(
+            "  New Person ",
+            " new@oxleaf.test",
+            vec![
+                assignment("editor", group("demo"), only(&["news", "pages"])),
+                assignment("editor", group("demo"), only(&["pages", "news", "news"])),
+            ],
+        ))
+        .await
+        .expect("ada invites");
+
+    let token = invitation_token(&app.mailbox()[0]);
+    assert_eq!(
+        rows(
+            &app,
+            "SELECT token_hash, created_at, expires_at FROM oxleaf_invitations WHERE user_id = $1",
+            &[json!(output.user.to_string())]
+        )
+        .await,
+        [json!({
+            "token_hash": sha256_hex(&token),
+            "created_at": "2026-12-01T12:00:00.000Z",
+            "expires_at": "2026-12-08T12:00:00.000Z",
+        })]
+    );
+    let user = user_detail(&app, output.user).await;
+    assert_eq!(user["name"], "New Person");
+    assert_eq!(user["email"], "new@oxleaf.test");
+    assert_eq!(user["admin_language"], "en");
+    assert_eq!(user["last_sign_in_at"], Value::Null);
+    // Equal assignments are stored once.
+    assert_eq!(
+        assignments_of(&user),
+        [json!(["editor", { "site_group": "demo" }, ["news", "pages"]])]
+    );
+    // The inviting actor made the first version.
+    assert_eq!(user["updated_by"]["name"], "Ada Admin");
+    assert_eq!(user["updated_at"], "2026-12-01T12:00:00Z");
+    let entry = newest_audit(&app).await;
+    assert_eq!(entry.action, "InviteUser");
+    assert_eq!(entry.actor.name.as_deref(), Some("Ada Admin"));
+    assert_eq!(
+        entry.details,
+        json!({
+            "email": "new@oxleaf.test",
+            "assignments": [{ "role": "editor", "scope": { "site_group": "demo" }, "panels": ["news", "pages"] }],
+        })
+    );
+    assert_eq!(app.write_log().len(), 1);
+    // The invitation works: the new user can accept it.
+    let started = invitation_accept(&app, &token, NEW_PASSWORD)
+        .await
+        .expect("the new user accepts");
+    assert_eq!(started.user, output.user);
+}
+
+#[laravel::test]
+async fn an_unknown_user_is_not_found_after_the_capability_check() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let nobody = UserId::new();
+
+    let by_eddie = app
+        .as_user("eddie")
+        .dispatch(DeactivateUser { user: nobody })
+        .await
+        .expect_err("eddie does not hold users.manage");
+    let by_ada = app
+        .as_user("ada")
+        .dispatch(reassign(nobody, Version::FIRST, vec![on_demo("viewer")]))
+        .await
+        .expect_err("no such user");
+
+    assert_eq!(by_eddie.kind, ErrorKind::PermissionDenied, "{by_eddie}");
+    assert_eq!(by_ada.kind, ErrorKind::NotFound, "{by_ada}");
+    assert!(
+        matches!(&by_ada.data, ErrorData::NotFound { resource, id } if resource == "user" && id.as_deref() == Some(nobody.to_string().as_str())),
+        "{by_ada:?}"
+    );
+}
+
+#[laravel::test]
+async fn update_user_is_a_no_op_when_nothing_differs_and_the_language_keeps_the_version() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let eddie = user_id(&app, "eddie");
+    let v = version_of(&app, eddie).await;
+    let ada = app.as_user("ada");
+
+    let same = ada
+        .dispatch(UpdateUser {
+            name: Some(" Eddie Editor ".to_owned()),
+            admin_language: Some(AdminLanguage::En),
+            ..reassign(eddie, v, vec![on_demo("editor")])
+        })
+        .await
+        .expect("a no-op");
+    assert_eq!(same.version, v);
+    assert_eq!(audit_count(&app).await, 10);
+    assert!(app.events().is_empty());
+    assert!(app.write_log().is_empty());
+
+    let language = ada
+        .dispatch(UpdateUser {
+            user: eddie,
+            base_version: v,
+            name: None,
+            admin_language: Some(AdminLanguage::Nl),
+            assignments: None,
+        })
+        .await
+        .expect("the language changes");
+    assert_eq!(
+        language.version, v,
+        "the version does not cover the language"
+    );
+    let user = user_detail(&app, eddie).await;
+    assert_eq!(user["admin_language"], "nl");
+    assert_eq!(user["version"], v.get());
+    let entry = newest_audit(&app).await;
+    assert_eq!(entry.code, AuditCode::UserUpdated);
+    assert_eq!(entry.details["changed"], json!(["admin_language"]));
+    assert_eq!(
+        entry.details["assignments_before"],
+        entry.details["assignments_after"]
+    );
+    assert_eq!(event_names(&app), ["UserUpdated"]);
+
+    let renamed = ada
+        .dispatch(UpdateUser {
+            user: eddie,
+            base_version: v,
+            name: Some("Eddie Writer".to_owned()),
+            admin_language: None,
+            assignments: None,
+        })
+        .await
+        .expect("the name changes");
+    assert_eq!(renamed.version.get(), v.get() + 1);
+    assert_eq!(
+        newest_audit(&app).await.target.expect("a target").label,
+        "Eddie Writer"
+    );
+    // A form rule of the name.
+    let blank = ada
+        .dispatch(UpdateUser {
+            user: eddie,
+            base_version: renamed.version,
+            name: Some("   ".to_owned()),
+            admin_language: None,
+            assignments: None,
+        })
+        .await
+        .expect_err("a blank name");
+    assert_eq!(
+        problems(&blank),
+        [(
+            "name".to_owned(),
+            "validation.required".to_owned(),
+            json!({})
+        )]
+    );
+}
+
+#[laravel::test]
+async fn update_user_keeps_the_identifier_of_an_assignment_that_stays() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let tess = user_id(&app, "tess");
+    let v = version_of(&app, tess).await;
+    let before = user_detail(&app, tess).await;
+    let translator = before["assignments"]
+        .as_array()
+        .expect("assignments")
+        .iter()
+        .find(|a| a["role"] == "translator")
+        .expect("tess translates")
+        .clone();
+
+    app.as_user("ada")
+        .dispatch(reassign(
+            tess,
+            v,
+            vec![
+                assignment(
+                    "translator",
+                    Scope::Site("demo-nl".to_owned()),
+                    PanelLimit::All,
+                ),
+                assignment("editor", Scope::Site("demo-en".to_owned()), only(&["news"])),
+            ],
+        ))
+        .await
+        .expect("ada reassigns tess");
+
+    let after = user_detail(&app, tess).await;
+    assert_eq!(
+        assignments_of(&after),
+        [
+            json!(["editor", { "site": "demo-en" }, ["news"]]),
+            json!(["translator", { "site": "demo-nl" }, "all"]),
+        ]
+    );
+    let kept = after["assignments"]
+        .as_array()
+        .expect("assignments")
+        .iter()
+        .find(|a| a["role"] == "translator")
+        .expect("tess still translates")
+        .clone();
+    assert_eq!(kept["id"], translator["id"]);
+    assert_eq!(after["version"], v.get() + 1);
+    assert_eq!(after["updated_by"]["name"], "Ada Admin");
+    let entry = newest_audit(&app).await;
+    assert_eq!(entry.details["changed"], json!(["assignments"]));
+    assert_eq!(
+        entry.details["assignments_before"],
+        json!([
+            { "role": "translator", "scope": { "site": "demo-nl" }, "panels": "all" },
+            { "role": "viewer", "scope": { "site": "demo-en" }, "panels": "all" },
+        ])
+    );
+    assert_eq!(
+        entry.details["assignments_after"],
+        json!([
+            { "role": "editor", "scope": { "site": "demo-en" }, "panels": ["news"] },
+            { "role": "translator", "scope": { "site": "demo-nl" }, "panels": "all" },
+        ])
+    );
+    // The change applies to the next request.
+    let view = app
+        .as_user("tess")
+        .read_json("schema_describe", json!({}))
+        .await
+        .expect("any principal");
+    assert_eq!(
+        view["site_groups"][0]["sites"][0]["can"],
+        json!(["view", "edit"])
+    );
+}
+
+#[laravel::test]
+async fn deactivating_ends_every_session_and_reactivating_follows_the_password() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let paula = user_id(&app, "paula");
+    let ivy = user_id(&app, "ivy");
+    let s = session_of(&app, "paula").await;
+    let v = version_of(&app, paula).await;
+    let ada = app.as_user("ada");
+
+    let deactivated = ada
+        .dispatch(DeactivateUser { user: paula })
+        .await
+        .expect("ada deactivates paula");
+    assert_eq!(
+        (deactivated.user, deactivated.status),
+        (paula, UserStatus::Deactivated)
+    );
+    assert_unauthenticated(session_get(&app, &s).await);
+    let user = user_detail(&app, paula).await;
+    assert_eq!(user["status"], "deactivated");
+    assert_eq!(user["version"], v.get() + 1);
+    let entry = newest_audit(&app).await;
+    assert_eq!(entry.code, AuditCode::UserDeactivated);
+    assert_eq!(entry.details, json!({}));
+    let error = sign_in(&app, "paula@oxleaf.test", FIXTURE_PASSWORD)
+        .await
+        .expect_err("a deactivated user cannot sign in");
+    assert_eq!(error.kind, ErrorKind::Unauthenticated);
+
+    let reactivated = ada
+        .dispatch(ReactivateUser { user: paula })
+        .await
+        .expect("ada reactivates paula");
+    assert_eq!(reactivated.status, UserStatus::Active);
+    assert_eq!(newest_audit(&app).await.code, AuditCode::UserReactivated);
+    sign_in(&app, "paula@oxleaf.test", FIXTURE_PASSWORD)
+        .await
+        .expect("paula signs in again");
+
+    // An invited user without a password comes back invited.
+    ada.dispatch(DeactivateUser { user: ivy })
+        .await
+        .expect("ada deactivates ivy");
+    let back = ada
+        .dispatch(ReactivateUser { user: ivy })
+        .await
+        .expect("ada reactivates ivy");
+    assert_eq!(back.status, UserStatus::Invited);
+    let not = ada
+        .dispatch(ReactivateUser {
+            user: user_id(&app, "eddie"),
+        })
+        .await
+        .expect_err("eddie is active");
+    assert_eq!(conflict_reason(&not), "not_deactivated");
+    assert_eq!(
+        event_names(&app),
+        [
+            "UserDeactivated",
+            "UserReactivated",
+            "UserDeactivated",
+            "UserReactivated"
+        ]
+    );
+}
+
+#[laravel::test]
+async fn update_account_changes_the_users_own_settings_and_only_the_name_grows_the_version() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let eddie = user_id(&app, "eddie");
+    let v = version_of(&app, eddie).await;
+    let me = app.as_user("eddie");
+
+    let themed = me
+        .dispatch(UpdateAccount {
+            name: None,
+            admin_language: Some(AdminLanguage::Nl),
+            theme: Some(Theme::Dark),
+        })
+        .await
+        .expect("eddie changes his settings");
+    assert_eq!(themed.user, eddie);
+    assert_eq!(version_of(&app, eddie).await, v);
+    let entry = newest_audit(&app).await;
+    assert_eq!(entry.code, AuditCode::UserUpdated);
+    assert_eq!(entry.action, "UpdateAccount");
+    assert_eq!(
+        entry.details,
+        json!({ "changed": ["admin_language", "theme"] })
+    );
+
+    let unchanged = me
+        .dispatch(UpdateAccount {
+            name: Some("Eddie Editor".to_owned()),
+            admin_language: Some(AdminLanguage::Nl),
+            theme: Some(Theme::Dark),
+        })
+        .await
+        .expect("a no-op");
+    assert_eq!(unchanged.user, eddie);
+    assert_eq!(audit_count(&app).await, 11);
+
+    me.dispatch(UpdateAccount {
+        name: Some("Eddie Writer".to_owned()),
+        ..UpdateAccount::default()
+    })
+    .await
+    .expect("eddie renames himself");
+    let user = user_detail(&app, eddie).await;
+    assert_eq!(user["version"], v.get() + 1);
+    assert_eq!(user["updated_by"]["name"], "Eddie Writer");
+    let entry = newest_audit(&app).await;
+    assert_eq!(entry.details, json!({ "changed": ["name"] }));
+    assert_eq!(entry.actor.name.as_deref(), Some("Eddie Writer"));
+    assert_eq!(event_names(&app), ["AccountUpdated", "AccountUpdated"]);
+
+    let long = me
+        .dispatch(UpdateAccount {
+            name: Some("x".repeat(121)),
+            ..UpdateAccount::default()
+        })
+        .await
+        .expect_err("a name over 120 characters");
+    assert_eq!(
+        problems(&long),
+        [(
+            "name".to_owned(),
+            "validation.maxLength".to_owned(),
+            json!({ "max": 120 })
+        )]
+    );
+}
+
+#[laravel::test]
+async fn the_account_actions_need_a_user_actor_and_a_valid_new_password() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let system = app
+        .as_system()
+        .dispatch(UpdateAccount::default())
+        .await
+        .expect_err("the system actor has no account");
+    assert_eq!(denied_reason(&system), None);
+    let short = app
+        .as_user("eddie")
+        .dispatch(ChangePassword {
+            current_password: FIXTURE_PASSWORD.to_owned(),
+            new_password: "short".to_owned(),
+        })
+        .await
+        .expect_err("too short");
+    assert_eq!(
+        problems(&short),
+        [(
+            "new_password".to_owned(),
+            "auth.passwordTooShort".to_owned(),
+            json!({ "min": 12 })
+        )]
+    );
+    // A right current password counts nothing for the throttle.
+    assert_eq!(app.database().count("oxleaf_throttles").await, 0);
+    let both = app
+        .as_user("eddie")
+        .dispatch(ChangePassword {
+            current_password: WRONG_PASSWORD.to_owned(),
+            new_password: "x".repeat(129),
+        })
+        .await
+        .expect_err("both are wrong");
+    assert_eq!(
+        problems(&both),
+        [
+            (
+                "current_password".to_owned(),
+                "account.currentPasswordWrong".to_owned(),
+                json!({})
+            ),
+            (
+                "new_password".to_owned(),
+                "auth.passwordTooLong".to_owned(),
+                json!({ "max": 128 })
+            ),
+        ]
+    );
+    assert_eq!(
+        rows(&app, "SELECT \"key\" FROM oxleaf_throttles", &[]).await,
+        [json!({ "key": "sign_in:eddie@oxleaf.test" })]
+    );
+    assert_eq!(audit_count(&app).await, 10);
+    // Without a session context every session of the user is another one.
+    let s = session_of(&app, "eddie").await;
+    app.as_user("eddie")
+        .dispatch(ChangePassword {
+            current_password: FIXTURE_PASSWORD.to_owned(),
+            new_password: NEW_PASSWORD.to_owned(),
+        })
+        .await
+        .expect("the password changes");
+    assert_unauthenticated(session_get(&app, &s).await);
+    assert_eq!(
+        newest_audit(&app).await.details,
+        json!({ "change": "password" })
+    );
+}
+
+#[laravel::test]
+async fn an_agent_token_is_refused_by_every_user_and_account_action_before_anything_else() {
+    // The When of AC-ACTION-14 with a token principal of `paula` through the CLI; AC-ACTION-14
+    // itself needs `CreateToken` (S-09).
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let token = app.as_principal(Principal::cli_token(TokenId::new(), user_id(&app, "paula")));
+    let ivy = user_id(&app, "ivy");
+
+    let mut errors = vec![
+        token
+            .dispatch(invite(
+                "Mallory",
+                "mallory@oxleaf.test",
+                vec![on_demo("administrator")],
+            ))
+            .await
+            .expect_err("user only"),
+        token
+            .dispatch(ResendInvitation { user: ivy })
+            .await
+            .expect_err("user only"),
+        token
+            .dispatch(DeactivateUser { user: ivy })
+            .await
+            .expect_err("user only"),
+        token
+            .dispatch(ReactivateUser { user: ivy })
+            .await
+            .expect_err("user only"),
+        token
+            .dispatch(UpdateAccount::default())
+            .await
+            .expect_err("user only"),
+    ];
+    errors.push(
+        token
+            .dispatch_json(
+                "user_update",
+                json!({ "user": ivy, "base_version": 1, "name": "Mallory" }),
+            )
+            .await
+            .expect_err("user only"),
+    );
+    errors.push(
+        token
+            .dispatch_json(
+                "password_change",
+                json!({ "current_password": FIXTURE_PASSWORD, "new_password": NEW_PASSWORD }),
+            )
+            .await
+            .expect_err("user only"),
+    );
+
+    for error in &errors {
+        assert_eq!(
+            denied_reason(error).as_deref(),
+            Some("user_only"),
+            "{error}"
+        );
+    }
+    assert_eq!(user_count(&app).await, 8);
+    assert!(app.mailbox().is_empty(), "{:?}", app.mailbox());
+    assert_eq!(audit_count(&app).await, 10);
+}
+
+#[laravel::test]
+async fn the_last_holder_of_users_manage_is_kept_and_an_app_without_one_is_not_blocked() {
+    // MiniNote: `mia` is the only user who holds users.manage.
+    let app = mini_note::build().await;
+    let mia = user_id(&app, "mia");
+    let system = app.as_system();
+
+    let deactivated = system
+        .dispatch(DeactivateUser { user: mia })
+        .await
+        .expect_err("mia is the last manager");
+    let demoted = system
+        .dispatch(reassign(
+            mia,
+            Version::FIRST,
+            vec![assignment("pub-only", group("g"), PanelLimit::All)],
+        ))
+        .await
+        .expect_err("mia is the last manager");
+    assert_eq!(conflict_reason(&deactivated), "last_administrator");
+    assert_eq!(conflict_reason(&demoted), "last_administrator");
+    // Another user's change takes nothing away.
+    system
+        .dispatch(DeactivateUser {
+            user: user_id(&app, "pat"),
+        })
+        .await
+        .expect("pat holds no users.manage");
+
+    // ActionLab: nobody holds users.manage, so a change takes nothing away either.
+    let lab = crate::schemas::action_lab::app().await;
+    let lab_editor = UserId::from_uuid(lab.id("user.lab")).expect("never nil");
+    let renamed = lab
+        .as_system()
+        .dispatch(UpdateUser {
+            user: lab_editor,
+            base_version: Version::FIRST,
+            name: Some("Lab Writer".to_owned()),
+            admin_language: None,
+            assignments: None,
+        })
+        .await
+        .expect("nothing is taken away");
+    assert_eq!(renamed.version.get(), 2);
+}
+
+// --- auth.prune (11.9) -------------------------------------------------------------------------
+
+/// The rows of the auth tables that `auth.prune` removes.
+async fn auth_rows(app: &TestApp) -> [u64; 4] {
+    let database = app.database();
+    [
+        database.count("oxleaf_sessions").await,
+        database.count("oxleaf_invitations").await,
+        database.count("oxleaf_password_resets").await,
+        database.count("oxleaf_throttles").await,
+    ]
+}
+
+#[laravel::test]
+async fn ac_ident_43_the_scheduler_prunes_expired_resets_and_ended_throttle_windows() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    // AC-IDENT-12: a reset token that expires at 13:00, and the throttle row of its mail.
+    password_forgot(&app, "eddie@oxleaf.test")
+        .await
+        .expect("password_forgot succeeds");
+    assert_eq!(app.mailbox().len(), 1);
+    assert_eq!(app.database().count("oxleaf_password_resets").await, 1);
+    assert_eq!(app.database().count("oxleaf_throttles").await, 1);
+
+    app.clock().set(at("2026-12-02T13:00:01Z"));
+    let executed = app.run_scheduler().await;
+
+    assert_eq!(app.database().count("oxleaf_password_resets").await, 0);
+    assert_eq!(app.database().count("oxleaf_throttles").await, 0);
+    assert!(
+        !executed.iter().any(|job| job.job == "auth.prune"),
+        "{executed:?}"
+    );
+    assert_eq!(audit_count(&app).await, 10);
+}
+
+#[laravel::test]
+async fn auth_prune_keeps_a_reset_until_24_hours_after_it_expired_and_a_throttle_until_its_window_ends()
+ {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    password_forgot(&app, "eddie@oxleaf.test")
+        .await
+        .expect("password_forgot succeeds");
+    // The sign-in throttle's window is 60 seconds, the reset mail's 60 minutes.
+    let _ = sign_in(&app, "ada@oxleaf.test", "not the password").await;
+    assert_eq!(auth_rows(&app).await, [0, 1, 1, 2]);
+
+    app.clock().set(at("2026-12-01T12:00:59Z"));
+    assert!(app.run_scheduler().await.is_empty());
+    assert_eq!(
+        auth_rows(&app).await,
+        [0, 1, 1, 2],
+        "both windows still run"
+    );
+
+    app.clock().set(at("2026-12-01T12:01:00Z"));
+    app.run_scheduler().await;
+    assert_eq!(
+        auth_rows(&app).await,
+        [0, 1, 1, 1],
+        "the sign-in window ended"
+    );
+
+    app.clock().set(at("2026-12-02T13:00:00Z"));
+    app.run_scheduler().await;
+    assert_eq!(
+        auth_rows(&app).await,
+        [0, 1, 1, 0],
+        "the reset expired exactly 24 hours ago"
+    );
+}
+
+#[laravel::test]
+async fn auth_prune_ends_sessions_that_are_no_longer_valid_and_drops_old_invitations() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    sign_in(&app, "ada@oxleaf.test", FIXTURE_PASSWORD)
+        .await
+        .expect("a session");
+    app.clock().set(at("2026-12-01T16:00:00Z"));
+    sign_in(&app, "paula@oxleaf.test", FIXTURE_PASSWORD)
+        .await
+        .expect("a session");
+    assert_eq!(auth_rows(&app).await, [2, 1, 0, 0]);
+
+    // ada's session has been idle for 8 hours, paula's for 4.
+    app.clock().set(at("2026-12-01T20:00:00Z"));
+    app.run_scheduler().await;
+    assert_eq!(auth_rows(&app).await, [1, 1, 0, 0]);
+
+    // A session whose user is no longer active is not valid either (written below the
+    // dispatcher, since `DeactivateUser` deletes the sessions itself).
+    let mut tx = app.storage().begin().await.expect("a transaction");
+    framework_execute(
+        &mut tx,
+        "UPDATE oxleaf_users SET status = 'deactivated' WHERE email_key = $1",
+        &[json!("paula@oxleaf.test")],
+    )
+    .await;
+    tx.commit().await.expect("committed");
+    app.run_scheduler().await;
+    assert_eq!(app.database().count("oxleaf_sessions").await, 0);
+
+    // ivy's invitation expires at 2026-12-07T16:00:00Z and is kept for 30 days after.
+    app.clock().set(at("2027-01-06T16:00:00Z"));
+    app.run_scheduler().await;
+    assert_eq!(app.database().count("oxleaf_invitations").await, 1);
+    app.clock().set(at("2027-01-06T16:00:01Z"));
+    let executed = app.run_scheduler().await;
+    assert_eq!(app.database().count("oxleaf_invitations").await, 0);
+    assert!(executed.is_empty(), "{executed:?}");
+    assert_eq!(audit_count(&app).await, 10);
 }

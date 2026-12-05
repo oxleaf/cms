@@ -288,7 +288,7 @@ fn registry() -> Option<Arc<SiteRegistry>> {
 }
 
 /// The route middleware of every route under a system path (multisite.md 3.6): `/admin`,
-/// `/mcp` and `/__oxleaf/test/` are served on the admin origin only.
+/// `/mcp` and the test-mode endpoints are served on the admin origin only.
 ///
 /// On the admin origin it passes the request to the route. On any other host it does not run
 /// the route: it hands the request to the site handler and returns that response, so the client

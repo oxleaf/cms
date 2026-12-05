@@ -53,7 +53,7 @@ pub use self::error::StorageError;
 /// on committed state (`Reader`), and what a `Tx` shares with its storage handle.
 pub(crate) use self::exec::{Bind, Exec, Row, Shared};
 /// Where stored leaves sit, for permission evaluation (docs/spec/editorial-access.md 12.4, 12.6).
-pub(crate) use self::places::{StoredPlace, leaves_at, place, subtree};
+pub(crate) use self::places::{StoredPlace, leaves_at, place, subtree, trash_marks};
 pub use self::plan::{INDEX_PLAN_VERSION, IndexPlan, IndexedField};
 pub(crate) use self::reader::Reader;
 pub use self::rebuild::{RebuildOptions, RebuildReport, RebuiltType, rebuild};
@@ -63,6 +63,10 @@ pub use self::shapes::{
     RevisionMeta, ScanCursor, ScanItem, ScanPage, ScanSpec, StorageStats, StoredLeaf, TargetRow,
     Usage, UsageList, UsagePath, UsageQuery, UsageTarget,
 };
+/// The process-wide write lock of a SQLite database, which test mode's reset takes too
+/// (docs/spec/harness.md 5.2).
+#[cfg(all(feature = "sqlite", feature = "testing"))]
+pub(crate) use self::sqlite::write_lock as database_write_lock;
 pub use self::stamp::{Stamp, StampActor, StampNames, StampSource};
 pub use self::tx::Tx;
 pub use self::version::Version;

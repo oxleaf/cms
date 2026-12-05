@@ -1,0 +1,740 @@
+//! CLI: the generated commands and the `oxleaf:` commands (docs/spec/actions.md 11).
+//!
+//! The tests whose names start with `ac_` are the checks of their ACs. AC-CLI-23 is a static check
+//! (`tests/harness/checks/actions.checks.ts`). Every test runs on both databases. The tests that
+//! run the `starter` binary need `target/<profile>/starter`, which the gate `build` builds.
+
+use oxleaf::action::{ActionRegistry, ReadRegistry, Source};
+use oxleaf::audit::{AuditList, AuditLog};
+use oxleaf::testing::{Fixture, TestApp};
+use serde_json::{Value, json};
+
+use crate::schemas::action_lab::{self, LabFlagClash};
+use crate::schemas::harness_mini;
+
+#[laravel::test]
+async fn ac_cli_24_no_operation_imports_or_names_craft() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let actions = app.resolve::<ActionRegistry>();
+    let reads = app.resolve::<ReadRegistry>();
+
+    let names: Vec<&str> = actions
+        .all()
+        .iter()
+        .flat_map(|entry| [entry.meta.name, entry.meta.wire_name])
+        .chain(
+            reads
+                .all()
+                .iter()
+                .flat_map(|entry| [entry.meta.name, entry.meta.struct_name]),
+        )
+        .collect();
+
+    // The registries hold the actions and reads built so far, so the check cannot pass empty.
+    assert!(names.contains(&"InviteUser"), "{names:?}");
+    assert!(names.contains(&"audit_list"), "{names:?}");
+    let importers: Vec<&&str> = names
+        .iter()
+        .filter(|name| {
+            let name = name.to_lowercase();
+            name.contains("import") || name.contains("craft")
+        })
+        .collect();
+    assert!(importers.is_empty(), "{importers:?}");
+}
+
+#[laravel::test]
+async fn ac_cli_28_an_input_field_named_like_a_common_flag_stops_the_boot() {
+    let failure = TestApp::builder()
+        .configure(|ox| {
+            action_lab::configure(ox);
+            ox.action::<LabFlagClash>();
+        })
+        .user(action_lab::lab_editor())
+        .try_build()
+        .await
+        .err()
+        .expect("the boot fails");
+
+    assert!(
+        failure
+            .message
+            .contains("input field collides with a common flag: flag_clash.as"),
+        "{}",
+        failure.message
+    );
+}
+
+// --- The generator (actions.md 11.2 to 11.5), proven on the commands of this slice -------------
+//
+// AC-CLI-01 (every command of 11.1), AC-CLI-06, AC-CLI-08 and AC-CLI-12 (which run
+// `oxleaf:leaf:update`) wait for the slices that register those actions. These tests carry no AC
+// ID and run the same generator on `oxleaf:user:invite` and the reads of this slice, through the
+// `starter` binary as the `cli` ACs do.
+
+/// The assignment Editor on `demo`, as the CLI takes it.
+const EDITOR_ON_DEMO: &str = r#"[{"role":"editor","scope":{"site_group":"demo"},"panels":"all"}]"#;
+
+/// The one JSON line of an output stream.
+#[track_caller]
+fn one_json_line(text: &str) -> Value {
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 1, "one line: {text:?}");
+    assert!(text.ends_with('\n'), "a final newline: {text:?}");
+    serde_json::from_str(lines[0]).unwrap_or_else(|error| panic!("{error}: {text:?}"))
+}
+
+/// The users `ada` lists.
+async fn user_total(app: &TestApp) -> u64 {
+    app.as_user("ada")
+        .read_json("user_list", json!({}))
+        .await
+        .expect("ada lists the users")["total"]
+        .as_u64()
+        .expect("a total")
+}
+
+/// The newest audit entry, as JSON.
+async fn newest_audit(app: &TestApp) -> Value {
+    let page = app
+        .resolve::<AuditLog>()
+        .list(AuditList::default())
+        .await
+        .expect("a page");
+    serde_json::to_value(page.items.first().expect("an entry")).expect("serializes")
+}
+
+#[laravel::test]
+async fn the_help_of_a_generated_command_needs_no_actor_and_names_its_flags() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let output = app
+        .bin("starter")
+        .args(&["oxleaf:user:invite", "--help"])
+        .run()
+        .await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    for text in [
+        "Invite a user",
+        "user_invite",
+        "--name",
+        "--email",
+        "--admin-language",
+        "--assignments",
+        "--as",
+        "--input",
+        "--json",
+        "--help",
+        "required",
+        "default \"en\"",
+    ] {
+        assert!(output.stdout.contains(text), "{text}: {}", output.stdout);
+    }
+}
+
+#[laravel::test]
+async fn a_command_without_cli_is_not_generated() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let output = app
+        .bin("starter")
+        .args(&["oxleaf:password:change", "--help"])
+        .run()
+        .await;
+
+    assert_ne!(output.exit_code, 0, "{output:?}");
+}
+
+#[laravel::test]
+async fn the_app_has_one_command_per_entry_with_cli_and_the_commands_of_this_slice() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let names = app.command_names();
+    let oxleaf: Vec<&str> = names
+        .iter()
+        .map(String::as_str)
+        .filter(|name| name.starts_with("oxleaf:"))
+        .collect();
+
+    assert_eq!(
+        oxleaf,
+        [
+            "oxleaf:account:update",
+            "oxleaf:audit:get",
+            "oxleaf:audit:list",
+            "oxleaf:fixture:ids",
+            "oxleaf:fixture:load",
+            "oxleaf:fixture:reset",
+            "oxleaf:fixture:snapshot",
+            "oxleaf:index:rebuild",
+            "oxleaf:invitation:resend",
+            "oxleaf:role:get",
+            "oxleaf:role:list",
+            "oxleaf:schema:describe",
+            "oxleaf:storage:stats",
+            "oxleaf:user",
+            "oxleaf:user:deactivate",
+            "oxleaf:user:get",
+            "oxleaf:user:invite",
+            "oxleaf:user:list",
+            "oxleaf:user:reactivate",
+            "oxleaf:user:update",
+        ]
+    );
+    // Every entry with `meta.cli` has its command, and no other entry has one.
+    let actions = app.resolve::<ActionRegistry>();
+    let reads = app.resolve::<ReadRegistry>();
+    let generated = actions
+        .all()
+        .iter()
+        .map(|entry| (entry.meta.wire_name, entry.meta.cli))
+        .chain(
+            reads
+                .all()
+                .iter()
+                .map(|entry| (entry.meta.name, entry.meta.cli)),
+        );
+    for (wire_name, cli) in generated {
+        let (resource, verb) = wire_name.rsplit_once('_').expect("a verb");
+        let command = format!("oxleaf:{}:{verb}", resource.replace('_', "-"));
+        assert_eq!(oxleaf.contains(&command.as_str()), cli, "{command}");
+    }
+}
+
+#[laravel::test]
+async fn a_flag_that_is_no_field_exits_2_with_its_pointer_and_changes_nothing() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let output = app
+        .bin("starter")
+        .args(&[
+            "oxleaf:user:invite",
+            "--as",
+            "ada@oxleaf.test",
+            "--name",
+            "X",
+            "--email",
+            "x@oxleaf.test",
+            "--assignments",
+            EDITOR_ON_DEMO,
+            "--colour",
+            "blue",
+        ])
+        .run()
+        .await;
+
+    assert_eq!(output.exit_code, 2, "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error = one_json_line(&output.stderr);
+    assert_eq!(error["error"]["kind"], "invalid_input");
+    let issue = &error["error"]["issues"][0];
+    assert_eq!(issue["pointer"], "/colour");
+    assert_eq!(issue["code"], "unknown_field");
+    assert_eq!(user_total(&app).await, 8);
+}
+
+#[laravel::test]
+async fn an_actor_who_is_unknown_or_not_active_exits_3_with_one_message() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let mut lines = Vec::new();
+
+    for actor in ["dirk@oxleaf.test", "ivy@oxleaf.test", "nobody@oxleaf.test"] {
+        let output = app
+            .bin("starter")
+            .args(&[
+                "oxleaf:user:invite",
+                "--as",
+                actor,
+                "--name",
+                "X",
+                "--email",
+                "x@oxleaf.test",
+                "--assignments",
+                EDITOR_ON_DEMO,
+            ])
+            .run()
+            .await;
+        assert_eq!(output.exit_code, 3, "{actor}: {output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert_eq!(
+            one_json_line(&output.stderr)["error"]["kind"],
+            "unauthenticated"
+        );
+        lines.push(output.stderr);
+    }
+
+    assert_eq!(lines[0], lines[1]);
+    assert_eq!(lines[1], lines[2]);
+    assert_eq!(user_total(&app).await, 8);
+}
+
+#[laravel::test]
+async fn without_an_actor_a_command_says_how_to_pass_one() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let output = app.bin("starter").args(&["oxleaf:user:list"]).run().await;
+
+    assert_eq!(output.exit_code, 3, "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error = one_json_line(&output.stderr);
+    assert_eq!(
+        error,
+        json!({ "error": {
+            "kind": "unauthenticated",
+            "message": "No actor. Pass --as <email> or set OXLEAF_TOKEN.",
+        } })
+    );
+
+    // The agent tokens arrive with slice S-09: until then every token is unknown.
+    let token = app
+        .bin("starter")
+        .args(&["oxleaf:user:list"])
+        .env(
+            "OXLEAF_TOKEN",
+            "oxl_unknownTokenUnknownTokenUnknownTokenUnknownT",
+        )
+        .run()
+        .await;
+    assert_eq!(token.exit_code, 3, "{token:?}");
+    assert_eq!(
+        one_json_line(&token.stderr)["error"]["message"],
+        "The principal is not authenticated."
+    );
+}
+
+#[laravel::test]
+async fn a_generated_action_command_dispatches_as_the_user_with_the_source_cli() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let output = app
+        .bin("starter")
+        .args(&[
+            "oxleaf:user:invite",
+            "--as",
+            "ADA@oxleaf.test",
+            "--name",
+            "Xavier",
+            "--email",
+            "x@oxleaf.test",
+            "--admin-language",
+            "nl",
+            "--assignments",
+            EDITOR_ON_DEMO,
+        ])
+        .run()
+        .await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let invited = one_json_line(&output.stdout);
+    let user = invited["user"].as_str().expect("the new user");
+    let detail = app
+        .as_user("ada")
+        .read_json("user_get", json!({ "user": user }))
+        .await
+        .expect("ada reads the user");
+    assert_eq!(detail["status"], "invited");
+    assert_eq!(detail["admin_language"], "nl");
+    let entry = newest_audit(&app).await;
+    assert_eq!(entry["action"], "InviteUser");
+    assert_eq!(entry["source"], "cli");
+    assert_eq!(entry["actor"]["kind"], "user");
+    assert_eq!(entry["actor"]["user"], json!(app.id("user.ada")));
+}
+
+#[laravel::test]
+async fn a_generated_read_command_runs_the_read_and_keeps_its_exit_codes() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let list = app
+        .bin("starter")
+        .args(&[
+            "oxleaf:user:list",
+            "--as",
+            "ada@oxleaf.test",
+            "--per-page",
+            "3",
+        ])
+        .run()
+        .await;
+    assert_eq!(list.exit_code, 0, "{list:?}");
+    assert!(list.stderr.is_empty(), "{list:?}");
+    let page = one_json_line(&list.stdout);
+    assert_eq!(page["total"], 8);
+    assert_eq!(page["per_page"], 3);
+    assert_eq!(page["items"].as_array().map(Vec::len), Some(3));
+
+    let denied = app
+        .bin("starter")
+        .args(&["oxleaf:user:list", "--as", "eddie@oxleaf.test"])
+        .run()
+        .await;
+    assert_eq!(denied.exit_code, 4, "{denied:?}");
+    assert_eq!(
+        one_json_line(&denied.stderr)["error"]["kind"],
+        "permission_denied"
+    );
+
+    let missing = app
+        .bin("starter")
+        .args(&[
+            "oxleaf:user:get",
+            "--as",
+            "ada@oxleaf.test",
+            "--user",
+            "00000000-0000-4000-8000-00000000abcd",
+        ])
+        .run()
+        .await;
+    assert_eq!(missing.exit_code, 5, "{missing:?}");
+    let error = one_json_line(&missing.stderr);
+    assert_eq!(error["error"]["kind"], "not_found");
+    assert_eq!(error["error"]["resource"], "user");
+
+    // A value of the wrong type goes to the dispatcher, which refuses it as every channel does.
+    let wrong = app
+        .bin("starter")
+        .args(&[
+            "oxleaf:user:list",
+            "--as",
+            "ada@oxleaf.test",
+            "--page",
+            "first",
+        ])
+        .run()
+        .await;
+    assert_eq!(wrong.exit_code, 2, "{wrong:?}");
+    let issue = &one_json_line(&wrong.stderr)["error"]["issues"][0];
+    assert_eq!(issue["pointer"], "/page");
+    assert_eq!(issue["code"], "type");
+}
+
+#[laravel::test]
+async fn input_comes_from_a_file_standard_input_and_flags_and_bad_input_exits_2() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let file = app.asset_root().join("invite.json");
+    std::fs::write(
+        &file,
+        json!({
+            "name": "From the file",
+            "email": "file@oxleaf.test",
+            "assignments": [{ "role": "editor", "scope": { "site_group": "demo" }, "panels": "all" }],
+        })
+        .to_string(),
+    )
+    .expect("the file is written");
+    let at_file = format!("@{}", file.display());
+
+    // A flag replaces the key of `--input`.
+    let flagged = app
+        .bin("starter")
+        .args(&[
+            "oxleaf:user:invite",
+            "--as",
+            "ada@oxleaf.test",
+            "--input",
+            &at_file,
+            "--name",
+            "From the flag",
+        ])
+        .run()
+        .await;
+    assert_eq!(flagged.exit_code, 0, "{flagged:?}");
+    let user = one_json_line(&flagged.stdout)["user"].clone();
+    let detail = app
+        .as_user("ada")
+        .read_json("user_get", json!({ "user": user }))
+        .await
+        .expect("ada reads the user");
+    assert_eq!(detail["name"], "From the flag");
+    assert_eq!(detail["email"], "file@oxleaf.test");
+
+    let piped = app
+        .bin("starter")
+        .args(&[
+            "oxleaf:user:invite",
+            "--as",
+            "ada@oxleaf.test",
+            "--input",
+            "-",
+        ])
+        .stdin(
+            &json!({ "name": "From stdin", "email": "stdin@oxleaf.test", "assignments": [
+                { "role": "editor", "scope": { "site_group": "demo" }, "panels": "all" }
+            ] })
+            .to_string(),
+        )
+        .run()
+        .await;
+    assert_eq!(piped.exit_code, 0, "{piped:?}");
+    assert_eq!(user_total(&app).await, 10);
+
+    let not_an_object = app
+        .bin("starter")
+        .args(&[
+            "oxleaf:user:invite",
+            "--as",
+            "ada@oxleaf.test",
+            "--input",
+            "[1]",
+        ])
+        .run()
+        .await;
+    assert_eq!(not_an_object.exit_code, 2, "{not_an_object:?}");
+    assert_eq!(
+        one_json_line(&not_an_object.stderr)["error"]["issues"][0]["pointer"],
+        ""
+    );
+
+    let twice = app
+        .bin("starter")
+        .args(&[
+            "oxleaf:user:invite",
+            "--as",
+            "ada@oxleaf.test",
+            "--name",
+            "Y",
+            "--email",
+            "y@oxleaf.test",
+            "--email",
+            "z@oxleaf.test",
+            "--assignments",
+            EDITOR_ON_DEMO,
+        ])
+        .run()
+        .await;
+    assert_eq!(twice.exit_code, 2, "{twice:?}");
+    let error = one_json_line(&twice.stderr);
+    assert_eq!(error["error"]["kind"], "invalid_input");
+    assert_eq!(error["error"]["issues"][0]["pointer"], "/email");
+    assert_eq!(user_total(&app).await, 10);
+}
+
+#[laravel::test]
+async fn a_generated_command_runs_in_the_apps_process_with_the_registrations_test_actions() {
+    let app = action_lab::app().await;
+    let note = action_lab::note().to_string();
+    let before = action_lab::version(&app).await;
+
+    let output = app
+        .command(&[
+            "oxleaf:note:touch",
+            "--as",
+            "lab-editor@oxleaf.test",
+            "--leaf",
+            &note,
+            "--site",
+            action_lab::SITE,
+            "--mode",
+            "ok",
+            // Compact also when the test runs on a terminal.
+            "--json",
+        ])
+        .await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let state = one_json_line(&output.stdout);
+    assert_eq!(state["version"], before.get() + 1);
+    let log = app.write_log();
+    assert_eq!(log.len(), 1);
+    assert_eq!(log[0].source, Source::Cli);
+
+    let refused = app
+        .command(&[
+            "oxleaf:note:touch",
+            "--as",
+            "lab-editor@oxleaf.test",
+            "--leaf",
+            &note,
+            "--site",
+            action_lab::SITE,
+            "--mode",
+            "loud",
+            "--json",
+        ])
+        .await;
+    assert_eq!(refused.exit_code, 2, "{refused:?}");
+    let issue = &one_json_line(&refused.stderr)["error"]["issues"][0];
+    assert_eq!(issue["pointer"], "/mode");
+    assert_eq!(issue["code"], "enum");
+    assert_eq!(app.write_log().len(), 1);
+}
+
+#[laravel::test]
+#[should_panic(expected = "fixture app binary not found: ")]
+async fn a_missing_fixture_app_binary_names_the_gate_that_builds_it() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    app.bin("no-such-app").run().await;
+}
+
+#[laravel::test]
+async fn the_binary_runs_on_the_apps_database_and_clock() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    app.clock()
+        .advance(std::time::Duration::from_secs(24 * 3600));
+
+    let output = app
+        .bin("starter")
+        .args(&[
+            "oxleaf:user",
+            "--email",
+            "later@oxleaf.test",
+            "--name",
+            "Later",
+            "--invite",
+            "--json",
+        ])
+        .run()
+        .await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    let user = one_json_line(&output.stdout)["user"].clone();
+    let detail = app
+        .as_user("ada")
+        .read_json("user_get", json!({ "user": user }))
+        .await
+        .expect("the user is in the test's database");
+    assert_eq!(detail["invitation"]["expires_at"], "2026-12-09T12:00:00Z");
+}
+
+// --- The fixture commands (harness.md 7.3), in the app's process ---------------------------------
+
+#[laravel::test]
+async fn the_fixture_commands_need_test_mode() {
+    let app = harness_mini::builder()
+        .env("OXLEAF_TEST_MODE", "0")
+        .build()
+        .await;
+
+    for command in [
+        &["oxleaf:fixture:load", "ux"][..],
+        &["oxleaf:fixture:snapshot"],
+        &["oxleaf:fixture:reset"],
+        &["oxleaf:fixture:ids"],
+    ] {
+        let output = app.command(command).await;
+        assert_eq!(output.exit_code, 13, "{command:?}: {output:?}");
+        assert_eq!(output.stderr, "test mode is off\n", "{command:?}");
+    }
+}
+
+#[laravel::test]
+async fn fixture_ids_prints_writes_and_checks_the_id_map() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let map = oxleaf::testing::ux::fixture_ids_json();
+
+    let printed = app.command(&["oxleaf:fixture:ids"]).await;
+    assert_eq!(printed.exit_code, 0, "{printed:?}");
+    assert_eq!(printed.stdout, map);
+
+    let file = app.asset_root().join("ids.json");
+    let path = file.to_string_lossy().into_owned();
+    let written = app.command(&["oxleaf:fixture:ids", "--out", &path]).await;
+    assert_eq!(written.exit_code, 0, "{written:?}");
+    assert_eq!(std::fs::read_to_string(&file).expect("written"), map);
+
+    let same = app.command(&["oxleaf:fixture:ids", "--check", &path]).await;
+    assert_eq!(same.exit_code, 0, "{same:?}");
+
+    std::fs::write(&file, "{}\n").expect("rewritten");
+    let differ = app.command(&["oxleaf:fixture:ids", "--check", &path]).await;
+    assert_eq!(differ.exit_code, 10, "{differ:?}");
+    assert_eq!(differ.stderr, format!("fixture ids differ: {path}\n"));
+}
+
+#[laravel::test]
+async fn fixture_reset_restores_the_snapshot_and_fixture_snapshot_replaces_it() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let invite = |email: &'static str| {
+        json!({ "name": "Snap", "email": email, "assignments": [
+            { "role": "editor", "scope": { "site_group": "demo" }, "panels": "all" }
+        ] })
+    };
+    app.as_user("ada")
+        .dispatch_json("user_invite", invite("first@oxleaf.test"))
+        .await
+        .expect("ada invites");
+    assert_eq!(user_total(&app).await, 9);
+
+    let reset = app.command(&["oxleaf:fixture:reset"]).await;
+    assert_eq!(reset.exit_code, 0, "{reset:?}");
+    assert_eq!(reset.stdout, "reset\n");
+    assert_eq!(user_total(&app).await, 8);
+
+    app.as_user("ada")
+        .dispatch_json("user_invite", invite("second@oxleaf.test"))
+        .await
+        .expect("ada invites");
+    let snapshot = app.command(&["oxleaf:fixture:snapshot"]).await;
+    assert_eq!(snapshot.exit_code, 0, "{snapshot:?}");
+    assert_eq!(snapshot.stdout, "snapshot written\n");
+    app.as_user("ada")
+        .dispatch_json("user_invite", invite("third@oxleaf.test"))
+        .await
+        .expect("ada invites");
+    assert_eq!(app.command(&["oxleaf:fixture:reset"]).await.exit_code, 0);
+    assert_eq!(user_total(&app).await, 9);
+}
+
+#[laravel::test]
+async fn fixture_reset_without_a_snapshot_exits_10() {
+    let app = harness_mini::builder().build().await;
+
+    let output = app.command(&["oxleaf:fixture:reset"]).await;
+
+    assert_eq!(output.exit_code, 10, "{output:?}");
+    assert_eq!(output.stderr, "no fixture snapshot\n");
+}
+
+#[laravel::test]
+async fn fixture_load_loads_a_seed_into_an_empty_database_once() {
+    let app = TestApp::builder()
+        .configure(oxleaf::testing::ux::configure)
+        .build()
+        .await;
+
+    let loaded = app.command(&["oxleaf:fixture:load", "ux"]).await;
+    assert_eq!(loaded.exit_code, 0, "{loaded:?}");
+    // The asset library and its assets arrive with slice S-14.
+    assert_eq!(loaded.stdout, "loaded ux: 44 leaves, 0 assets, 8 users\n");
+    let current = app.command(&["oxleaf:index:rebuild", "--check"]).await;
+    assert_eq!(current.exit_code, 0, "{current:?}");
+    assert_eq!(current.stdout, "indexes are current\n");
+
+    let again = app.command(&["oxleaf:fixture:load", "ux"]).await;
+    assert_eq!(again.exit_code, 11, "{again:?}");
+    assert!(
+        again.stderr.contains("the database is not empty"),
+        "{again:?}"
+    );
+
+    let unknown = app.command(&["oxleaf:fixture:load", "nope"]).await;
+    assert_eq!(unknown.exit_code, 2, "{unknown:?}");
+    assert_eq!(unknown.stderr, "unknown seed: nope\n");
+}
+
+#[laravel::test]
+async fn fixture_load_of_a_seed_that_does_not_fit_stores_nothing() {
+    // `HarnessMini` without its user: an empty database whose schema has none of the seed's
+    // content types, sites or roles.
+    let app = TestApp::builder()
+        .configure(harness_mini::configure)
+        .build()
+        .await;
+
+    let output = app.command(&["oxleaf:fixture:load", "ux"]).await;
+
+    assert_eq!(output.exit_code, 12, "{output:?}");
+    assert!(
+        output
+            .stderr
+            .starts_with("seed does not fit this app's schema: "),
+        "{output:?}"
+    );
+    assert_eq!(app.database().count("oxleaf_leaves").await, 0);
+    assert_eq!(app.database().count("oxleaf_users").await, 0);
+}

@@ -29,6 +29,7 @@ extern crate self as oxleaf;
 pub mod action;
 pub mod audit;
 pub mod auth;
+pub mod cli;
 pub mod clock;
 pub mod editorial;
 pub mod id;
@@ -77,6 +78,9 @@ pub struct Oxleaf {
     /// The canonical JSON of `load_description`, which replaces the registered types.
     #[cfg(feature = "testing")]
     pub(crate) description: Option<String>,
+    /// The further actions `action` registered (docs/spec/actions.md 3.2), in registration order.
+    #[cfg(feature = "testing")]
+    pub(crate) actions: Vec<fn() -> Result<crate::action::ActionEntry, String>>,
 }
 
 /// A registered content type: what `describe` it has.
@@ -94,6 +98,8 @@ impl Oxleaf {
             roles: Vec::new(),
             #[cfg(feature = "testing")]
             description: None,
+            #[cfg(feature = "testing")]
+            actions: Vec::new(),
         }
     }
 
@@ -147,6 +153,16 @@ impl Oxleaf {
     #[cfg(feature = "testing")]
     pub fn load_description(&mut self, json: &str) -> &mut Self {
         self.description = Some(json.to_owned());
+        self
+    }
+
+    /// Registers a further action beside Oxleaf's own (docs/spec/actions.md 3.2): the test actions
+    /// of the specs' test schemas. The beta has no public way for an app to add actions, so the
+    /// method exists only with the cargo feature `testing`. The boot fails when its struct name or
+    /// wire name is taken (`duplicate action wire name: <wire_name>`).
+    #[cfg(feature = "testing")]
+    pub fn action<A: crate::action::Action>(&mut self) -> &mut Self {
+        self.actions.push(crate::action::ActionEntry::of::<A>);
         self
     }
 }

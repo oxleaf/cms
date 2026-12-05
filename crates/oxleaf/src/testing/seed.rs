@@ -21,8 +21,9 @@
 //!
 //! The storage slice builds the storage-level calls: `at`, `source`, `leaf`, `localize`, `save`,
 //! `publish` and `trash_leaf`. The users slice adds `user`, `invitation` and `ui_state`, written
-//! through `oxleaf::auth::provision` and the auth module's store. Tokens, schedules, assets,
-//! folders, redirects and audit entries arrive with the slices that build their stores.
+//! through `oxleaf::auth::provision` and the auth module's store. The action slice adds `audit`,
+//! written through `AuditLog::append`. Tokens, schedules, assets, folders and redirects arrive
+//! with the slices that build their stores.
 //!
 //! A stamp names its actor with the name `oxleaf_users` holds for the user (for a token: for its
 //! owner). A user without a row (a test schema that seeds as a user of the UX fixture without
@@ -39,6 +40,9 @@ use uuid::Uuid;
 use super::fixture_id;
 use super::users::{self, KnownUser, SeedUser};
 use crate::action::Source;
+use crate::audit::{
+    ActorKind, ActorRef, AuditCode, AuditLog, AuditTargetDraft, NewAuditEntry, TargetKind,
+};
 use crate::auth::UserStatus;
 use crate::clock::TestClock;
 use crate::id::{AssetId, LeafId, RevisionId, TokenId, UserId};
@@ -54,6 +58,34 @@ use crate::storage::{
 pub enum By {
     User(&'static str),
     Token(&'static str),
+}
+
+/// Who a write is made by, as a symbolic name of any lifetime: what [`By`] names, and the actor
+/// of an audit entry.
+#[derive(Clone, Copy, Debug)]
+enum Who<'n> {
+    User(&'n str),
+    Token(&'n str),
+}
+
+impl From<By> for Who<'static> {
+    fn from(by: By) -> Self {
+        match by {
+            By::User(user) => Who::User(user),
+            By::Token(token) => Who::Token(token),
+        }
+    }
+}
+
+impl<'n> Who<'n> {
+    /// The actor of a symbolic name: a token for `token.*`, else a user.
+    fn of(name: &'n str) -> Self {
+        if name.starts_with("token.") {
+            Who::Token(name)
+        } else {
+            Who::User(name)
+        }
+    }
 }
 
 /// What an app knows by name: the symbolic names of its seed and of what tests seeded, with
@@ -97,6 +129,7 @@ pub(crate) struct Target<'a> {
     pub(crate) clock: &'a TestClock,
     pub(crate) schema: Arc<SchemaDescription>,
     pub(crate) sites: Arc<SiteRegistry>,
+    pub(crate) audit: Arc<AuditLog>,
 }
 
 /// A reference lookup that knows no target: a seed's references are stored as given
@@ -562,6 +595,169 @@ impl<'a> SeedWriter<'a> {
         commit(tx, user).await;
     }
 
+    // --- Audit entries ----------------------------------------------------------------------
+
+    /// One audit entry with explicit members, through `AuditLog::append` at the app clock's
+    /// time (docs/spec/harness.md 7.2). Seeding writes no other entry (7.1 rule 3).
+    ///
+    /// ```ignore
+    /// seed.audit(json!({
+    ///     "code": "updated", "action": "UpdateLeaf",
+    ///     "actor": "user.eddie", "source": "admin",
+    ///     "target": { "kind": "leaf", "id": "leaf.services", "label": "Services" },
+    ///     "site": "demo-en",
+    ///     "details": { "changed_fields": ["blocks"], "revision": 3 }
+    /// })).await;
+    /// ```
+    ///
+    /// The members: `code` (an audit code) and `action` (the struct name); `actor`, a symbolic
+    /// name (`"user.ada"`, `"token.contentAgent"`) or `"system"`, stored with the names it has
+    /// now (a token's from the UX fixture's people until the token store exists); `source`
+    /// (`admin`, `cli`, `mcp`, `scheduler`); `target`, `null` or `{ kind, id, label }` with `id`
+    /// a symbolic name or `null`; `site`; `site_group`, which a leaf target without it takes from
+    /// `site` or else from the stored leaf; `details`, an object (`{}` when absent) in which a
+    /// string `"@id:<name>"` becomes the UUID of that name; and `at`, an RFC 3339 time that
+    /// moves the app clock first. Unknown members are refused.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a member that is missing, unknown or of the wrong form, and when the entry
+    /// cannot be stored.
+    pub async fn audit(&mut self, entry: Value) {
+        let Value::Object(mut members) = entry else {
+            panic!("seed: an audit entry is not a JSON object")
+        };
+        let text = |members: &mut Map<String, Value>, key: &str| -> Option<String> {
+            match members.remove(key) {
+                None | Some(Value::Null) => None,
+                Some(Value::String(text)) => Some(text),
+                Some(other) => panic!("seed: the audit member {key} is not a string: {other}"),
+            }
+        };
+        if let Some(at) = text(&mut members, "at") {
+            self.at(&at);
+        }
+        let code_text = text(&mut members, "code").expect("seed: an audit entry needs `code`");
+        let code: AuditCode = code_text
+            .parse()
+            .unwrap_or_else(|error| panic!("seed: {error}"));
+        let action = text(&mut members, "action").expect("seed: an audit entry needs `action`");
+        let actor = text(&mut members, "actor").expect("seed: an audit entry needs `actor`");
+        let source = text(&mut members, "source").expect("seed: an audit entry needs `source`");
+        let source = Source::from_wire(&source)
+            .unwrap_or_else(|| panic!("seed: unknown audit source {source:?}"));
+        let site = text(&mut members, "site");
+        let mut site_group = text(&mut members, "site_group");
+        let target = match members.remove("target") {
+            None | Some(Value::Null) => None,
+            Some(Value::Object(mut target)) => {
+                let kind = text(&mut target, "kind").expect("seed: an audit target needs `kind`");
+                let kind = TargetKind::from_wire(&kind)
+                    .unwrap_or_else(|| panic!("seed: unknown audit target kind {kind:?}"));
+                let id = text(&mut target, "id").map(|name| self.remember(&name));
+                let label =
+                    text(&mut target, "label").expect("seed: an audit target needs `label`");
+                assert!(
+                    target.is_empty(),
+                    "seed: unknown audit target members {:?}",
+                    target.keys().collect::<Vec<_>>()
+                );
+                Some(AuditTargetDraft { kind, id, label })
+            }
+            Some(other) => panic!("seed: the audit target is not an object: {other}"),
+        };
+        let details = match members.remove("details") {
+            None | Some(Value::Null) => json!({}),
+            Some(details @ Value::Object(_)) => self.substitute(details),
+            Some(other) => panic!("seed: the audit details are not an object: {other}"),
+        };
+        assert!(
+            members.is_empty(),
+            "seed: unknown audit members {:?}",
+            members.keys().collect::<Vec<_>>()
+        );
+        if actor != "system" {
+            self.remember_who(Who::of(&actor));
+        }
+        let Some(target_app) = &self.target else {
+            return;
+        };
+
+        let mut tx = begin(target_app, &action).await;
+        let actor = self.actor_ref(&mut tx, &actor).await;
+        if site_group.is_none()
+            && let Some(AuditTargetDraft {
+                kind: TargetKind::Leaf,
+                id: Some(leaf),
+                ..
+            }) = &target
+        {
+            site_group = match &site {
+                Some(site) => target_app
+                    .sites
+                    .group_of(site)
+                    .map(|group| group.handle().to_owned()),
+                None => {
+                    let leaf = LeafId::from_uuid(*leaf).expect("never nil");
+                    tx.localizations(leaf)
+                        .await
+                        .unwrap_or_else(|error| panic!("seed: reading {leaf}: {error}"))
+                        .first()
+                        .map(|summary| summary.site_group.clone())
+                }
+            };
+        }
+        let entry = NewAuditEntry {
+            at: crate::clock::Clock::now(target_app.clock),
+            actor,
+            source,
+            code,
+            action: action.clone(),
+            target,
+            site,
+            site_group,
+            details,
+        };
+        target_app
+            .audit
+            .append(&mut tx, entry)
+            .await
+            .unwrap_or_else(|error| panic!("seed: the audit entry {action}: {error}"));
+        commit(tx, &action).await;
+    }
+
+    /// The actor of an audit entry with the names it has now: a user's from `oxleaf_users` (else
+    /// the UX fixture's people), a token's from the UX fixture's people, or the system actor.
+    async fn actor_ref(&self, tx: &mut Tx, actor: &str) -> ActorRef {
+        if actor == "system" {
+            return ActorRef {
+                kind: ActorKind::System,
+                user: None,
+                name: None,
+                token: None,
+                token_name: None,
+            };
+        }
+        let stamp = self.stamp_of(tx, Who::of(actor)).await;
+        match stamp.actor {
+            StampActor::User(user) => ActorRef {
+                kind: ActorKind::User,
+                user: Some(user),
+                name: stamp.names.name,
+                token: None,
+                token_name: None,
+            },
+            StampActor::Token(token) => ActorRef {
+                kind: ActorKind::Token,
+                user: stamp.names.user,
+                name: stamp.names.name,
+                token: Some(token),
+                token_name: stamp.names.token_name,
+            },
+            StampActor::System => unreachable!("a symbolic name is a user or a token"),
+        }
+    }
+
     // --- Names and stamps -------------------------------------------------------------------
 
     /// The UUID of a symbolic name, remembered.
@@ -577,11 +773,16 @@ impl<'a> SeedWriter<'a> {
 
     /// Remembers the names a stamp by `by` uses: the user, or the token and its owner.
     fn remember_actor(&self, by: By) {
-        match by {
-            By::User(user) => {
+        self.remember_who(by.into());
+    }
+
+    /// Remembers the names a write by `who` uses: the user, or the token and its owner.
+    fn remember_who(&self, who: Who<'_>) {
+        match who {
+            Who::User(user) => {
                 self.remember(user);
             }
-            By::Token(token) => {
+            Who::Token(token) => {
                 self.remember(token);
                 if let Some((_, owner)) = super::ux::people::token(token) {
                     self.remember(owner);
@@ -620,8 +821,13 @@ impl<'a> SeedWriter<'a> {
     /// The stamp of a write by `by` now, read through `tx`: the actor with its names
     /// (docs/spec/harness.md 7.2), the writer's source and the app clock's time.
     async fn stamp(&self, tx: &mut Tx, by: By) -> Stamp {
-        let (actor, names) = match by {
-            By::User(user) => {
+        self.stamp_of(tx, by.into()).await
+    }
+
+    /// The stamp of a write by `who` now, as [`stamp`](Self::stamp).
+    async fn stamp_of(&self, tx: &mut Tx, who: Who<'_>) -> Stamp {
+        let (actor, names) = match who {
+            Who::User(user) => {
                 let id = UserId::from_uuid(self.remember(user)).expect("never nil");
                 let names = StampNames {
                     user: Some(id),
@@ -630,7 +836,7 @@ impl<'a> SeedWriter<'a> {
                 };
                 (StampActor::User(id), names)
             }
-            By::Token(token) => {
+            Who::Token(token) => {
                 let id = TokenId::from_uuid(self.remember(token)).expect("never nil");
                 let (label, owner) = super::ux::people::token(token)
                     .unwrap_or_else(|| panic!("seed: unknown token {token:?}"));

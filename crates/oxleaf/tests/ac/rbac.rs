@@ -10,11 +10,13 @@ use oxleaf::ErrorKind;
 use oxleaf::action::{ErrorData, Principal, Source};
 use oxleaf::auth::provision::{self, ProvisionUser};
 use oxleaf::auth::{
-    Access, AccessSummary, AdminLanguage, AssignmentInput, Capability, LeafAction, PanelAccess,
-    PanelLimit, Roles, Scope, SiteAccess, UserStatus, ViewFilter,
+    Access, AccessSummary, AdminLanguage, AssignmentInput, Capability, DeactivateUser, InviteUser,
+    LeafAction, PanelAccess, PanelLimit, Roles, Scope, SiteAccess, UpdateUser, UserStatus,
+    ViewFilter,
 };
 use oxleaf::id::{LeafId, TokenId, UserId};
 use oxleaf::query::{Load, QuerySpec, ReadScope};
+use oxleaf::storage::Version;
 use oxleaf::storage::{StorageRead, Variant};
 use oxleaf::testing::{
     BootFailure, FIXTURE_PASSWORD, Fixture, TestApp, fixture_id, framework_execute,
@@ -35,8 +37,7 @@ async fn boot_failure(configure: fn(&mut oxleaf::Oxleaf)) -> BootFailure {
         .expect("the app does not boot")
 }
 
-/// The first line of the role errors (boot check 4): Oxleaf's message starts with `oxleaf: `,
-/// behind the framework's `booting … failed: `.
+/// The first line of the role errors (boot check 4): Oxleaf's message starts with `oxleaf: `.
 const ROLES_INVALID: &str = "oxleaf: the roles are invalid:";
 
 /// The line of the boot message that starts with `text`: the role errors stand one per line.
@@ -1434,5 +1435,613 @@ async fn the_summary_lists_the_sites_panels_and_capabilities_a_user_holds() {
             .map(|site| site.site.as_str())
             .collect::<Vec<_>>(),
         ["brand-b-en"]
+    );
+}
+
+// --- The reads of roles and the access summary (S-08: actions.md 8.3, 12.9, 12.12) -------------
+
+/// A read as a user of the app, in the admin.
+#[allow(
+    clippy::result_large_err,
+    reason = "it hands on the read's result, whose error is oxleaf::Error"
+)]
+async fn read(
+    app: &TestApp,
+    name: &str,
+    operation: &str,
+    input: serde_json::Value,
+) -> Result<serde_json::Value, oxleaf::Error> {
+    app.as_user(name).read_json(operation, input).await
+}
+
+/// `session_get` in a fresh session of a fixture user.
+async fn session_view(app: &TestApp, name: &str) -> serde_json::Value {
+    let input = oxleaf::auth::SignIn {
+        email: format!("{name}@oxleaf.test"),
+        password: FIXTURE_PASSWORD.to_owned(),
+    };
+    let started = app
+        .scope(async move || oxleaf::auth::sign_in(input).await)
+        .await
+        .unwrap_or_else(|error| panic!("{name} signs in: {error}"));
+    app.with_session(&started)
+        .read_json("session_get", json!({}))
+        .await
+        .unwrap_or_else(|error| panic!("{name}'s session_get: {error}"))
+}
+
+/// The access summary of `session_get` as `[site, leaf_actions, capabilities, panels]` per site,
+/// each panel as `[panel, leaf_actions]`.
+fn sites_of(access: &serde_json::Value) -> Vec<serde_json::Value> {
+    access["sites"]
+        .as_array()
+        .expect("sites")
+        .iter()
+        .map(|site| {
+            let panels: Vec<serde_json::Value> = site["panels"]
+                .as_array()
+                .expect("panels")
+                .iter()
+                .map(|panel| json!([panel["panel"], panel["leaf_actions"]]))
+                .collect();
+            json!([
+                site["site"],
+                site["leaf_actions"],
+                site["capabilities"],
+                panels
+            ])
+        })
+        .collect()
+}
+
+#[laravel::test]
+async fn ac_rbac_01_role_list_returns_the_roles_in_order_with_their_holder_counts() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let roles = read(&app, "ada", "role_list", json!({}))
+        .await
+        .expect("ada holds users.manage");
+
+    let rows: Vec<(String, u64)> = roles["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|role| {
+            (
+                role["handle"].as_str().expect("a handle").to_owned(),
+                role["user_count"].as_u64().expect("a count"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("administrator".to_owned(), 1),
+            ("publisher".to_owned(), 2),
+            ("editor".to_owned(), 4),
+            ("translator".to_owned(), 1),
+            ("viewer".to_owned(), 1),
+        ]
+    );
+    assert_eq!(
+        roles["items"][2],
+        json!({ "handle": "editor", "label": "Editor", "description": null, "user_count": 4 })
+    );
+}
+
+#[laravel::test]
+async fn ac_rbac_02_role_get_lists_the_permissions_and_the_holders_of_a_role() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let editor = read(&app, "ada", "role_get", json!({ "role": "editor" }))
+        .await
+        .expect("ada holds users.manage");
+
+    assert_eq!(editor["handle"], "editor");
+    assert_eq!(editor["leaf_actions"], json!(["view", "edit"]));
+    assert_eq!(
+        editor["capabilities"],
+        json!([
+            "redirects.view",
+            "assets.view",
+            "assets.upload",
+            "assets.edit"
+        ])
+    );
+    let holders = editor["assigned_to"].as_array().expect("holders");
+    let names: Vec<&str> = holders
+        .iter()
+        .map(|holder| holder["name"].as_str().expect("a name"))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Dirk Deactivated",
+            "Eddie Editor",
+            "Ivy Invited",
+            "Nora News"
+        ]
+    );
+    let nora = &holders[3];
+    assert_eq!(nora["panels"], json!(["news"]));
+    assert_eq!(nora["user"], json!(fixture_id("user.nora").to_string()));
+    assert_eq!(nora["scope"], json!({ "site_group": "demo" }));
+    for holder in &holders[..3] {
+        assert_eq!(holder["panels"], "all", "{holder}");
+    }
+}
+
+#[laravel::test]
+async fn ac_rbac_03_the_role_reads_need_users_manage() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let list = read(&app, "paula", "role_list", json!({})).await;
+    let get = read(&app, "paula", "role_get", json!({ "role": "editor" })).await;
+
+    for result in [list, get] {
+        let error = result.expect_err("paula lacks users.manage");
+        assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
+        assert_eq!(
+            error.data,
+            ErrorData::PermissionDenied {
+                permission: Some("users.manage".to_owned()),
+                site: None,
+                reason: None
+            }
+        );
+    }
+}
+
+#[laravel::test]
+async fn ac_rbac_06_a_role_without_label_is_labelled_by_its_humanized_handle() {
+    let app = mini_note::build().await;
+
+    let role = read(&app, "mia", "role_get", json!({ "role": "edit-only" }))
+        .await
+        .expect("mia holds users.manage");
+
+    assert_eq!(role["leaf_actions"], json!(["view", "edit"]));
+    assert_eq!(role["label"], "Edit only");
+    assert_eq!(role["capabilities"], json!([]));
+    assert_eq!(role["assigned_to"][0]["name"], "Ed Editor");
+}
+
+#[laravel::test]
+async fn ac_rbac_21_session_get_gives_nora_the_news_panel_on_both_demo_sites() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let view = session_view(&app, "nora").await;
+
+    let site = |handle: &str| {
+        json!([
+            handle,
+            ["view", "edit"],
+            ["redirects.view"],
+            [["news", ["view", "edit"]]]
+        ])
+    };
+    assert_eq!(
+        sites_of(&view["access"]),
+        [site("demo-en"), site("demo-nl")]
+    );
+    assert_eq!(
+        view["access"]["capabilities"],
+        json!(["assets.view", "assets.upload", "assets.edit"])
+    );
+}
+
+#[laravel::test]
+async fn ac_rbac_22_session_get_gives_tess_her_two_sites_with_every_panel() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let view = session_view(&app, "tess").await;
+
+    let panels = |actions: serde_json::Value| -> serde_json::Value {
+        json!(
+            ["pages", "news", "categories", "main-menu", "settings"]
+                .map(|panel| json!([panel, actions.clone()]))
+        )
+    };
+    assert_eq!(
+        sites_of(&view["access"]),
+        [
+            json!(["demo-en", ["view"], [], panels(json!(["view"]))]),
+            json!([
+                "demo-nl",
+                ["view", "translate"],
+                [],
+                panels(json!(["view", "translate"]))
+            ]),
+        ]
+    );
+    assert_eq!(
+        view["access"]["capabilities"],
+        json!(["assets.view", "assets.edit"])
+    );
+}
+
+#[laravel::test]
+async fn ac_rbac_30_an_unknown_role_is_not_found() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = read(&app, "ada", "role_get", json!({ "role": "no-such-role" }))
+        .await
+        .expect_err("no such role");
+
+    assert_eq!(error.kind, ErrorKind::NotFound, "{error}");
+    assert_eq!(
+        error.data,
+        ErrorData::NotFound {
+            resource: "role".to_owned(),
+            id: Some("no-such-role".to_owned())
+        }
+    );
+}
+
+// What the ACs above stand on (no AC ID).
+
+#[laravel::test]
+async fn role_get_orders_the_holders_by_name_and_scope() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let administrator = read(&app, "ada", "role_get", json!({ "role": "administrator" }))
+        .await
+        .expect("ada holds users.manage");
+    let publisher = read(&app, "ada", "role_get", json!({ "role": "publisher" }))
+        .await
+        .expect("ada holds users.manage");
+    let translator = read(&app, "ada", "role_get", json!({ "role": "translator" }))
+        .await
+        .expect("ada holds users.manage");
+
+    let ada = fixture_id("user.ada").to_string();
+    // One entry per assignment: Ada on both groups, Brand B after Oxleaf Demo by handle.
+    assert_eq!(
+        administrator["assigned_to"],
+        json!([
+            { "user": ada, "name": "Ada Admin", "scope": { "site_group": "brand-b" }, "panels": "all" },
+            { "user": ada, "name": "Ada Admin", "scope": { "site_group": "demo" }, "panels": "all" },
+        ])
+    );
+    assert_eq!(administrator["capabilities"], json!(Capability::ALL));
+    let names: Vec<&str> = publisher["assigned_to"]
+        .as_array()
+        .expect("holders")
+        .iter()
+        .map(|holder| holder["name"].as_str().expect("a name"))
+        .collect();
+    assert_eq!(names, ["Bob Brand", "Paula Publisher"]);
+    assert_eq!(
+        translator["assigned_to"][0]["scope"],
+        json!({ "site": "demo-nl" })
+    );
+    // A handle that is not a type handle does not decode.
+    let error = read(&app, "ada", "role_get", json!({ "role": "No Such Role" }))
+        .await
+        .expect_err("not a handle");
+    assert_eq!(error.kind, ErrorKind::InvalidInput, "{error}");
+}
+
+#[laravel::test]
+async fn role_labels_and_descriptions_follow_the_readers_admin_language() {
+    let app = TestApp::builder()
+        .configure(|ox| {
+            ox.site_group("g", |group| {
+                group.site("g-en", |site| site.locale("en"));
+            });
+            ox.role(
+                oxleaf::auth::Role::new("chief")
+                    .label("en", "Chief")
+                    .label("nl", "Hoofd")
+                    .description("en", "Runs everything.")
+                    .allow(LeafAction::ALL)
+                    .capabilities(Capability::ALL),
+            );
+            ox.role(oxleaf::auth::Role::new("reader").allow([View]));
+        })
+        .user(oxleaf::testing::SeedUser {
+            name: "Noor Chief",
+            email: "noor@oxleaf.test",
+            admin_language: "nl",
+            assignments: vec![("chief", "g", None)],
+        })
+        .user(oxleaf::testing::SeedUser {
+            name: "Emma Chief",
+            email: "emma@oxleaf.test",
+            admin_language: "en",
+            assignments: vec![("chief", "g", None)],
+        })
+        .build()
+        .await;
+
+    let in_dutch = read(&app, "noor", "role_list", json!({}))
+        .await
+        .expect("noor holds users.manage");
+    let in_english = read(&app, "emma", "role_list", json!({}))
+        .await
+        .expect("emma holds users.manage");
+
+    assert_eq!(
+        in_dutch["items"],
+        json!([
+            { "handle": "chief", "label": "Hoofd", "description": "Runs everything.", "user_count": 2 },
+            { "handle": "reader", "label": "Reader", "description": null, "user_count": 0 },
+        ])
+    );
+    assert_eq!(in_english["items"][0]["label"], "Chief");
+    let reader = read(&app, "noor", "role_get", json!({ "role": "reader" }))
+        .await
+        .expect("a role nobody holds");
+    assert_eq!(
+        reader,
+        json!({
+            "handle": "reader", "label": "Reader", "description": null,
+            "leaf_actions": ["view"], "capabilities": [], "assigned_to": []
+        })
+    );
+}
+
+// --- No escalation through the user actions (S-08: 12.8, 11.6) -----------------------------------
+
+/// The identifier of a fixture user.
+fn user_id(app: &TestApp, name: &str) -> UserId {
+    UserId::from_uuid(app.id(&format!("user.{name}"))).expect("never nil")
+}
+
+/// `ada` replaces the assignments of a fixture user at the user's current version.
+async fn reassigned_by_ada(app: &TestApp, name: &str, assignments: Vec<AssignmentInput>) {
+    let user = user_id(app, name);
+    let version = current_version(app, user).await;
+    app.as_user("ada")
+        .dispatch(UpdateUser {
+            user,
+            base_version: version,
+            name: None,
+            admin_language: None,
+            assignments: Some(assignments),
+        })
+        .await
+        .unwrap_or_else(|error| panic!("ada reassigns {name}: {error}"));
+}
+
+/// The version of a user, through `user_get` as `ada`.
+async fn current_version(app: &TestApp, user: UserId) -> Version {
+    let version = read(app, "ada", "user_get", json!({ "user": user }))
+        .await
+        .expect("ada reads the user")["version"]
+        .as_u64()
+        .expect("a version");
+    Version::new(version).expect("a version from 1")
+}
+
+/// `InviteUser` for `x@oxleaf.test` with one assignment.
+fn invite_x(assignment: AssignmentInput) -> InviteUser {
+    InviteUser {
+        name: "X".to_owned(),
+        email: "x@oxleaf.test".to_owned(),
+        admin_language: AdminLanguage::En,
+        assignments: vec![assignment],
+    }
+}
+
+/// The number of users `ada` lists.
+async fn user_count(app: &TestApp) -> u64 {
+    read(app, "ada", "user_list", json!({}))
+        .await
+        .expect("ada lists the users")["total"]
+        .as_u64()
+        .expect("a total")
+}
+
+/// Asserts the `PermissionDenied` error of an assignment the actor does not hold (12.8).
+#[track_caller]
+fn assert_escalation(error: &oxleaf::Error) {
+    assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
+    assert!(
+        matches!(&error.data, ErrorData::PermissionDenied { reason: Some(reason), .. } if reason == "escalation"),
+        "{error:?}"
+    );
+}
+
+/// The (role, scope, panels) of each assignment of a user, through `user_get` as `ada`.
+async fn assignments_of(app: &TestApp, name: &str) -> Vec<serde_json::Value> {
+    read(
+        app,
+        "ada",
+        "user_get",
+        json!({ "user": user_id(app, name) }),
+    )
+    .await
+    .expect("ada reads the user")["assignments"]
+        .as_array()
+        .expect("assignments")
+        .iter()
+        .map(|a| json!([a["role"], a["scope"], a["panels"]]))
+        .collect()
+}
+
+/// The setup of AC-RBAC-16: `ada` made `bob` Administrator on `brand-b`.
+async fn bob_administers_brand_b(app: &TestApp) {
+    reassigned_by_ada(
+        app,
+        "bob",
+        vec![grant("administrator", on_group("brand-b"), PanelLimit::All)],
+    )
+    .await;
+}
+
+#[laravel::test]
+async fn ac_rbac_16_an_administrator_of_one_group_invites_only_into_that_group() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    bob_administers_brand_b(&app).await;
+    let bob = app.as_user("bob");
+
+    let demo = bob
+        .dispatch(invite_x(grant("editor", on_group("demo"), PanelLimit::All)))
+        .await
+        .expect_err("bob holds nothing on demo");
+    assert_escalation(&demo);
+    assert_eq!(user_count(&app).await, 8);
+    assert!(app.mailbox().is_empty(), "{:?}", app.mailbox());
+
+    let brand_b = bob
+        .dispatch(invite_x(grant(
+            "editor",
+            on_group("brand-b"),
+            PanelLimit::All,
+        )))
+        .await
+        .expect("bob administers brand-b");
+    assert_eq!(user_count(&app).await, 9);
+    assert_eq!(app.mailbox().len(), 1);
+    assert_eq!(app.mailbox()[0].to, "x@oxleaf.test");
+    let x = read(&app, "ada", "user_get", json!({ "user": brand_b.user }))
+        .await
+        .expect("ada reads x");
+    assert_eq!(x["email"], "x@oxleaf.test");
+}
+
+#[laravel::test]
+async fn ac_rbac_17_an_administrator_limited_to_a_panel_invites_only_within_it() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    reassigned_by_ada(
+        &app,
+        "nora",
+        vec![grant("administrator", on_group("demo"), only(&["news"]))],
+    )
+    .await;
+    let nora = app.as_user("nora");
+
+    let all = nora
+        .dispatch(invite_x(grant("editor", on_group("demo"), PanelLimit::All)))
+        .await
+        .expect_err("nora holds demo for the news panel only");
+    let news = nora
+        .dispatch(invite_x(grant("editor", on_group("demo"), only(&["news"]))))
+        .await;
+
+    assert_escalation(&all);
+    news.expect("nora may give the news panel");
+    assert_eq!(user_count(&app).await, 9);
+}
+
+#[laravel::test]
+async fn ac_rbac_18_an_administrator_of_one_site_invites_only_onto_that_site() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    reassigned_by_ada(
+        &app,
+        "eddie",
+        vec![grant("administrator", on_site("demo-en"), PanelLimit::All)],
+    )
+    .await;
+    let eddie = app.as_user("eddie");
+
+    let group = eddie
+        .dispatch(invite_x(grant("editor", on_group("demo"), PanelLimit::All)))
+        .await
+        .expect_err("eddie holds demo-en only, not demo-nl");
+    let site = eddie
+        .dispatch(invite_x(grant(
+            "editor",
+            on_site("demo-en"),
+            PanelLimit::All,
+        )))
+        .await;
+
+    assert_escalation(&group);
+    assert!(
+        matches!(&group.data, ErrorData::PermissionDenied { site: Some(site), .. } if site == "demo-nl"),
+        "{group:?}"
+    );
+    site.expect("eddie may give demo-en");
+}
+
+#[laravel::test]
+async fn ac_rbac_19_what_the_actor_does_not_hold_cannot_be_taken_away() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    bob_administers_brand_b(&app).await;
+    let eddie = user_id(&app, "eddie");
+    let version = current_version(&app, eddie).await;
+    let bob = app.as_user("bob");
+
+    let update = bob
+        .dispatch(UpdateUser {
+            user: eddie,
+            base_version: version,
+            name: None,
+            admin_language: None,
+            assignments: Some(vec![grant("viewer", on_group("brand-b"), PanelLimit::All)]),
+        })
+        .await
+        .expect_err("bob cannot take away Editor on demo");
+    let deactivate = bob
+        .dispatch(DeactivateUser { user: eddie })
+        .await
+        .expect_err("bob cannot assign Editor on demo");
+
+    assert_escalation(&update);
+    assert_escalation(&deactivate);
+    assert_eq!(
+        assignments_of(&app, "eddie").await,
+        [json!(["editor", { "site_group": "demo" }, "all"])]
+    );
+    assert_eq!(current_version(&app, eddie).await, version);
+}
+
+#[laravel::test]
+async fn ac_rbac_20_the_generated_invite_command_refuses_bob_an_assignment_outside_his_group() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    bob_administers_brand_b(&app).await;
+
+    let output = app
+        .bin("starter")
+        .args(&[
+            "oxleaf:user:invite",
+            "--as",
+            "bob@oxleaf.test",
+            "--name",
+            "X",
+            "--email",
+            "x@oxleaf.test",
+            "--assignments",
+            r#"[{"role":"editor","scope":{"site_group":"demo"},"panels":"all"}]"#,
+        ])
+        .run()
+        .await;
+
+    assert_eq!(output.exit_code, 4, "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error: serde_json::Value =
+        serde_json::from_str(output.stderr.trim_end()).expect("the error as JSON");
+    assert_eq!(error["error"]["kind"], "permission_denied", "{output:?}");
+    assert_eq!(user_count(&app).await, 8);
+}
+
+#[laravel::test]
+async fn the_system_actor_assigns_anything_without_escalation() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let output = app
+        .as_system()
+        .dispatch(invite_x(grant(
+            "administrator",
+            on_group("demo"),
+            PanelLimit::All,
+        )))
+        .await
+        .expect("the system actor is not bound by 12.8");
+
+    let entry = app
+        .resolve::<oxleaf::audit::AuditLog>()
+        .list(oxleaf::audit::AuditList::default())
+        .await
+        .expect("a page")
+        .items
+        .remove(0);
+    assert_eq!(entry.actor.kind, oxleaf::audit::ActorKind::System);
+    assert_eq!(entry.source, Source::Cli);
+    assert_eq!(
+        entry.target.map(|target| target.id),
+        Some(Some(output.user.as_uuid()))
     );
 }

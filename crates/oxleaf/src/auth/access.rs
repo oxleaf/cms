@@ -47,7 +47,7 @@ impl fmt::Debug for Access {
 
 /// What a principal sees (12.9): the sites it may access and the install-wide capabilities it
 /// holds. `session_get` returns it as `access`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct AccessSummary {
     /// The sites the principal may access, in group order, then site order.
     pub sites: Vec<SiteAccess>,
@@ -56,7 +56,7 @@ pub struct AccessSummary {
 }
 
 /// What a principal may do on one site (12.9).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct SiteAccess {
     pub site: String,
     pub site_group: String,
@@ -71,7 +71,7 @@ pub struct SiteAccess {
 
 /// One panel a principal may view on a site, with the leaf actions the assignments that reach it
 /// allow (12.9).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct PanelAccess {
     pub panel: String,
     pub leaf_actions: Vec<LeafAction>,

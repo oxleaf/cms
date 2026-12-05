@@ -73,6 +73,21 @@ argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "p
 getrandom = "=0.4.3"
 # Unpadded base64url of the auth secrets (editorial-access.md 11.1); argon2 already depends on it.
 base64ct = { version = "=1.7.3", features = ["alloc"] }
+# The input and output schemas of every action and read (docs/spec/actions.md 5.1): JSON Schema
+# draft 2020-12, generated at boot. The 1.x version `rmcp` 3.12.1 resolves to (its requirement is
+# `1.0`), so the schemas do not depend on the cargo feature `mcp`. `uuid1` and `chrono04` give
+# identifiers `format: uuid` and times `format: date-time`.
+schemars = { version = "=1.2.3", default-features = false, features = ["derive", "std", "uuid1", "chrono04"] }
+# The JSON Pointer of the first problem when an input does not decode (docs/spec/actions.md 5.2);
+# the version the lockfile already holds.
+serde_path_to_error = "=0.1.20"
+# The warning lines of the boot: unknown `OXLEAF_` variables and test mode
+# (docs/spec/starter-hosting.md 8.2 rule 5, harness.md 5.1 rule 5), on the framework's logging; the
+# version the lockfile already holds.
+tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
+# A JSON Schema 2020-12 validator for the tests that compile the generated schemas
+# (AC-ACTION-27). It has no features and no HTTP client.
+boon = "=0.6.1"
 
 # These profile settings are part of what the benchmark gates measure. A change to
 # `[profile.release]` is made here and in the starter kit's own manifest together.

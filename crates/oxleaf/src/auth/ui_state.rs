@@ -24,7 +24,7 @@ pub struct UiStateSet {
 }
 
 /// A recently opened leaf: `{ "leaf": …, "site": … }`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RecentLeaf {
     pub leaf: LeafId,
     pub site: String,

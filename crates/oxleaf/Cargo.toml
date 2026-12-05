@@ -48,12 +48,18 @@ getrandom = { workspace = true }
 laravel-rust = { workspace = true }
 # The exact requirement keeps the two crates in step; the path is for the monorepo.
 oxleaf-macros = { version = "=0.1.0", path = "../oxleaf-macros" }
+# The JSON Schemas of the action and read inputs and outputs (docs/spec/actions.md 5.1).
+schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# The pointer of the first decoding problem of an action or read input (actions.md 5.2).
+serde_path_to_error = { workspace = true }
 # Content hashes, digests and fingerprints (docs/spec/storage.md 4.3, 8.4, 8.6).
 sha2 = { workspace = true }
 # `sync`: the state of a transaction and the SQLite write lock (docs/spec/storage.md 5.5).
 tokio = { workspace = true, features = ["sync"] }
+# The boot's warning lines (docs/spec/starter-hosting.md 8.2, harness.md 5.1).
+tracing = { workspace = true }
 unicode-normalization = { workspace = true }
 unicode-properties = { workspace = true }
 url = { workspace = true }
@@ -63,6 +69,8 @@ sha1 = { workspace = true, optional = true }
 tower-service = { workspace = true, optional = true }
 
 [dev-dependencies]
+# Compiles the generated input schemas as JSON Schema 2020-12 (AC-ACTION-27).
+boon = { workspace = true }
 trybuild = { workspace = true }
 
 # The one integration-test binary of the crate (docs/spec/harness.md 3.1). Its tests build apps
