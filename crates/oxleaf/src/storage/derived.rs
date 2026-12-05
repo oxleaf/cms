@@ -13,7 +13,7 @@
 //! whose rowid is the document's id. A document's `updated_at` is when the working draft was
 //! written; a placeholder's is that of its fallback localization (11.3).
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 
 use super::exec::{Bind, Exec, Shared};
 use super::plan::{Extracted, SearchColumns, cut_tokens, target_parts, token_string};
@@ -114,7 +114,7 @@ pub(crate) async fn draft_written(
     site: &str,
     derived: &Derived,
     previous: Previous<'_>,
-    at: DateTime<Utc>,
+    at: Timestamp,
     title_changed: bool,
 ) -> Result<(), StorageError> {
     let shared = exec.shared();
@@ -187,7 +187,7 @@ pub(crate) async fn leaf_created(
     exec: &mut Exec<'_>,
     leaf: LeafId,
     sites: &[String],
-    at: DateTime<Utc>,
+    at: Timestamp,
 ) -> Result<(), StorageError> {
     put_placeholder_documents(exec, leaf, sites, "", at).await
 }
@@ -199,7 +199,7 @@ pub(crate) async fn put_placeholder_documents(
     leaf: LeafId,
     sites: &[String],
     title: &str,
-    updated_at: DateTime<Utc>,
+    updated_at: Timestamp,
 ) -> Result<(), StorageError> {
     let columns = SearchColumns::title_only(title);
     let docs: Vec<SearchDoc> = sites
@@ -357,7 +357,7 @@ pub(crate) struct LeafDoc {
     pub(crate) leaf: LeafId,
     pub(crate) site: String,
     pub(crate) columns: SearchColumns,
-    pub(crate) updated_at: DateTime<Utc>,
+    pub(crate) updated_at: Timestamp,
 }
 
 /// Search documents per statement of a rebuild, well below every bind limit.
@@ -633,7 +633,7 @@ struct SearchDoc {
     site: Option<String>,
     asset: Option<AssetId>,
     columns: SearchColumns,
-    updated_at: DateTime<Utc>,
+    updated_at: Timestamp,
 }
 
 /// `leaf:{leaf id}:{site}` (3.8).
@@ -769,7 +769,7 @@ async fn touch_documents(
     exec: &mut Exec<'_>,
     leaf: LeafId,
     site: &str,
-    at: DateTime<Utc>,
+    at: Timestamp,
     own: bool,
     placeholders: bool,
 ) -> Result<(), StorageError> {

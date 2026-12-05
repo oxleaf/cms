@@ -21,7 +21,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use laravel::time::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use super::read::{opt_wire_time, wire_time};
@@ -60,10 +60,10 @@ const NAME_TAKEN: &str = "tokens.nameTaken";
 const SCOPE_REQUIRED: &str = "tokens.scopeRequired";
 
 /// A successful authentication stores its time when the stored one is older than this (13.2).
-const LAST_USE_GRANULARITY: TimeDelta = TimeDelta::seconds(60);
+const LAST_USE_GRANULARITY: SignedDuration = SignedDuration::from_secs(60);
 
 /// A token whose remaining time is at most this is `soon` to expire (13.5, D-EDIT-70).
-const SOON: TimeDelta = TimeDelta::days(7);
+const SOON: SignedDuration = SignedDuration::from_hours(7 * 24);
 
 /// A token's scopes (13.1): a site handle to a list of `view`, `edit`, `publish` and `delete`.
 /// The JSON form is `{ "<site>": ["view", "edit"] }`.
@@ -116,7 +116,7 @@ pub async fn authenticate_token(secret: &str) -> Result<TokenIdentity, Error> {
     if found
         .record
         .last_used_at
-        .is_none_or(|at| now - at > LAST_USE_GRANULARITY)
+        .is_none_or(|at| now.duration_since(at) > LAST_USE_GRANULARITY)
     {
         set_last_used(&mut tx, found.record.id, now).await?;
     }
@@ -313,9 +313,9 @@ pub(crate) struct TokenRecord {
     pub(crate) name: String,
     /// As stored: `view` with every other action, in the order of 12.1.
     pub(crate) scopes: TokenScopes,
-    pub(crate) created_at: DateTime<Utc>,
-    pub(crate) expires_at: DateTime<Utc>,
-    pub(crate) last_used_at: Option<DateTime<Utc>>,
+    pub(crate) created_at: Timestamp,
+    pub(crate) expires_at: Timestamp,
+    pub(crate) last_used_at: Option<Timestamp>,
 }
 
 /// A token found by its secret's hash, with what authentication needs of its owner.
@@ -511,7 +511,7 @@ pub(crate) async fn name_taken(tx: &mut Tx, owner: UserId, name: &str) -> Result
 }
 
 /// Sets the time of a token's last use.
-async fn set_last_used(tx: &mut Tx, id: TokenId, at: DateTime<Utc>) -> Result<(), Error> {
+async fn set_last_used(tx: &mut Tx, id: TokenId, at: Timestamp) -> Result<(), Error> {
     let mut exec = tx.framework();
     let sql = format!(
         "UPDATE oxleaf_tokens SET last_used_at = {} WHERE id = $1",
@@ -583,15 +583,15 @@ pub struct TokenSummary {
     /// As stored: `view` with every other action.
     pub scopes: BTreeMap<String, Vec<LeafAction>>,
     #[serde(serialize_with = "wire_time")]
-    #[schemars(with = "DateTime<Utc>")]
-    pub created_at: DateTime<Utc>,
+    #[schemars(with = "crate::time::WireTime")]
+    pub created_at: Timestamp,
     #[serde(serialize_with = "wire_time")]
-    #[schemars(with = "DateTime<Utc>")]
-    pub expires_at: DateTime<Utc>,
+    #[schemars(with = "crate::time::WireTime")]
+    pub expires_at: Timestamp,
     /// `null` until the first use.
     #[serde(serialize_with = "opt_wire_time")]
-    #[schemars(with = "Option<DateTime<Utc>>")]
-    pub last_used_at: Option<DateTime<Utc>>,
+    #[schemars(with = "Option<crate::time::WireTime>")]
+    pub last_used_at: Option<Timestamp>,
     pub expiry: TokenExpiry,
     /// At least one site and action of the scopes is not held by the owner now.
     pub scopes_exceeded: bool,
@@ -625,9 +625,9 @@ pub enum ExpiryState {
 impl TokenExpiry {
     /// The expiry of a token that expires at `expires_at`, at `now`.
     #[must_use]
-    pub fn at(now: DateTime<Utc>, expires_at: DateTime<Utc>) -> TokenExpiry {
-        let left = expires_at - now;
-        if left <= TimeDelta::zero() {
+    pub fn at(now: Timestamp, expires_at: Timestamp) -> TokenExpiry {
+        let left = expires_at.duration_since(now);
+        if left <= SignedDuration::ZERO {
             return TokenExpiry {
                 state: ExpiryState::Expired,
                 days_left: 0,
@@ -639,7 +639,7 @@ impl TokenExpiry {
             } else {
                 ExpiryState::Ok
             },
-            days_left: u32::try_from(left.num_days()).unwrap_or(u32::MAX),
+            days_left: u32::try_from(left.as_hours() / 24).unwrap_or(u32::MAX),
         }
     }
 }
@@ -723,7 +723,7 @@ mod tests {
     use super::*;
     use crate::auth::SiteAccess;
 
-    fn at(text: &str) -> DateTime<Utc> {
+    fn at(text: &str) -> Timestamp {
         text.parse().expect("a time")
     }
 

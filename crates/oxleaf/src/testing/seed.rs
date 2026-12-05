@@ -34,7 +34,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
@@ -138,6 +138,9 @@ pub struct SeedWriter<'a> {
 pub(crate) struct Target<'a> {
     pub(crate) storage: Arc<dyn Storage>,
     pub(crate) clock: &'a TestClock,
+    /// The kit's application, whose framework clock moves with the test clock; `None` in a
+    /// served process, which cannot move it (docs/spec/harness.md 4.1 item 4).
+    pub(crate) app: Option<&'a laravel::Application>,
     pub(crate) schema: Arc<SchemaDescription>,
     pub(crate) sites: Arc<SiteRegistry>,
     pub(crate) audit: Arc<AuditLog>,
@@ -179,17 +182,19 @@ impl<'a> SeedWriter<'a> {
         }
     }
 
-    /// Moves the app clock; every later write is stamped with this time.
+    /// Moves the app clock, and in a kit app its framework clock with it; every later write is
+    /// stamped with this time.
     ///
     /// # Panics
     ///
     /// Panics when `time` is not an RFC 3339 time.
     pub fn at(&mut self, time: &str) -> &mut Self {
-        let at: DateTime<Utc> = DateTime::parse_from_rfc3339(time)
-            .unwrap_or_else(|error| panic!("seed time {time:?} is not RFC 3339: {error}"))
-            .with_timezone(&Utc);
+        let at = parse_time(time);
         if let Some(target) = &self.target {
-            target.clock.set(crate::clock::truncate_to_millis(at));
+            target.clock.set(at);
+            if let Some(app) = target.app {
+                app.travel_to(at);
+            }
         }
         self
     }
@@ -942,7 +947,7 @@ impl<'a> SeedWriter<'a> {
         };
         let at = match &self.target {
             Some(target) => crate::clock::Clock::now(target.clock),
-            None => DateTime::<Utc>::UNIX_EPOCH,
+            None => Timestamp::UNIX_EPOCH,
         };
         Stamp {
             actor,
@@ -1037,20 +1042,15 @@ async fn user_name(tx: &mut Tx, symbolic: &str, id: UserId) -> Option<String> {
 }
 
 /// A time of a seed: RFC 3339, truncated to whole milliseconds.
-fn parse_time(time: &str) -> DateTime<Utc> {
+fn parse_time(time: &str) -> Timestamp {
     crate::clock::truncate_to_millis(
-        DateTime::parse_from_rfc3339(time)
-            .unwrap_or_else(|error| panic!("seed time {time:?} is not RFC 3339: {error}"))
-            .with_timezone(&Utc),
+        crate::time::parse(time).unwrap_or_else(|error| panic!("seed time {time:?}: {error}")),
     )
 }
 
-/// The time of a schedule in its wire form: RFC 3339 UTC with `Z` and whole seconds.
+/// The time of a schedule in its wire form (docs/spec/architecture.md 4.1).
 fn wire_time(time: &str) -> String {
-    DateTime::parse_from_rfc3339(time)
-        .unwrap_or_else(|error| panic!("seed time {time:?} is not RFC 3339: {error}"))
-        .with_timezone(&Utc)
-        .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
+    crate::time::wire(parse_time(time))
 }
 
 /// The stored document of a seed's fields: `apply` on the stored working draft, or on a new

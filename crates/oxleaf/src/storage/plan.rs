@@ -10,12 +10,13 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, NaiveDate, Timelike as _, Utc};
+use laravel::time::{Timestamp, Unit};
 use serde_json::{Value, json};
 
 use super::document::{canonical_json, sha256_hex};
 use super::limits::{MAX_SEARCH_TEXT_BYTES, MAX_TEXT_INDEX_CHARS};
 use super::{Document, IndexKind};
+use crate::schema::document::read::{midnight_utc, parse_date};
 use crate::schema::{FieldDef, FieldKind, RefTarget, SchemaDescription, rich_text_plain};
 use crate::site::SiteRegistry;
 
@@ -250,7 +251,7 @@ pub(crate) struct Extracted {
     pub(crate) content_type: String,
     pub(crate) text: Vec<TextValue>,
     pub(crate) number: Vec<IndexEntry<f64>>,
-    pub(crate) datetime: Vec<IndexEntry<DateTime<Utc>>>,
+    pub(crate) datetime: Vec<IndexEntry<Timestamp>>,
     pub(crate) boolean: Vec<IndexEntry<bool>>,
     pub(crate) references: Vec<ReferenceRow>,
     /// The search document's columns: only for a working draft (11.3).
@@ -433,20 +434,17 @@ fn single<T>(key: &str, value: T) -> IndexEntry<T> {
 /// precision `date` at midnight UTC), with the milliseconds of the stored string when it holds
 /// the same time with a fraction (8.4: "in UTC, truncated to milliseconds"; the read form keeps
 /// whole seconds only).
-fn date_time(read: &Value, stored: Option<&Value>) -> Option<DateTime<Utc>> {
+fn date_time(read: &Value, stored: Option<&Value>) -> Option<Timestamp> {
     let text = read.as_str()?;
-    let whole = match DateTime::parse_from_rfc3339(text) {
-        Ok(at) => at.with_timezone(&Utc),
-        Err(_) => NaiveDate::parse_from_str(text, "%Y-%m-%d")
-            .ok()?
-            .and_hms_opt(0, 0, 0)?
-            .and_utc(),
+    // The read form holds only dates that have a midnight in UTC (content-model.md 6.6).
+    let whole = match crate::time::parse(text) {
+        Ok(at) => at,
+        Err(_) => midnight_utc(parse_date(text)?)?,
     };
     if let Some(precise) = stored
         .and_then(Value::as_str)
-        .and_then(|stored| DateTime::parse_from_rfc3339(stored).ok())
-        .map(|at| at.with_timezone(&Utc))
-        && precise.with_nanosecond(0) == Some(whole)
+        .and_then(|stored| crate::time::parse(stored).ok())
+        && crate::clock::floor(precise, Unit::Second) == whole
     {
         return Some(super::time::truncate(precise));
     }
@@ -496,7 +494,7 @@ mod tests {
     #[test]
     fn a_date_time_keeps_the_stored_milliseconds_of_the_same_second() {
         let read = Value::from("2026-11-05T10:00:00Z");
-        let at = |text: &str| -> DateTime<Utc> { text.parse().expect("a time") };
+        let at = |text: &str| -> Timestamp { text.parse().expect("a time") };
 
         assert_eq!(
             date_time(&read, Some(&Value::from("2026-11-05T10:00:00.123456Z"))),
@@ -518,6 +516,11 @@ mod tests {
         assert_eq!(
             date_time(&Value::from("2026-11-05"), None),
             Some(at("2026-11-05T00:00:00Z"))
+        );
+        // The last date the input rule accepts has an index value.
+        assert_eq!(
+            date_time(&Value::from("9999-12-30"), None),
+            Some(at("9999-12-30T00:00:00Z"))
         );
         assert_eq!(date_time(&Value::Null, None), None);
         assert_eq!(date_time(&Value::from("not a date"), None), None);

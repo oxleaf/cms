@@ -149,7 +149,7 @@ impl<'a> TestRequest<'a> {
     /// Panics when the method, the path, the host or a header is not valid HTTP, and when the
     /// response body fails part way.
     pub async fn send(self) -> TestResponse {
-        let application = self.app.application();
+        let application = self.app.app();
         let sites = self.app.sites();
         let path = if self.path.starts_with('/') {
             self.path

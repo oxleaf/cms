@@ -13,7 +13,7 @@
 //! configured), which would let more attempts through and forget them on a deploy
 //! (docs/spec/architecture.md 10), so the lockout keeps its own durable, shared fixed window.
 
-use chrono::{DateTime, TimeDelta, Utc};
+use laravel::time::{SignedDuration, Timestamp};
 
 use super::store;
 use crate::action::{Error, ErrorData, ErrorKind};
@@ -24,21 +24,21 @@ use crate::storage::{Storage, Tx};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct Limit {
     pub(crate) max: u32,
-    pub(crate) window: TimeDelta,
+    pub(crate) window: SignedDuration,
 }
 
 /// Sign-in attempts (`sign_in`, `session_reauth` and the current-password check of
 /// `ChangePassword`): 5 within 60 seconds, per email, cleared by a success (11.4).
 pub(crate) const SIGN_IN: Limit = Limit {
     max: 5,
-    window: TimeDelta::seconds(60),
+    window: SignedDuration::from_secs(60),
 };
 
 /// Password reset requests, whether or not they send a mail: 3 within 60 minutes, per email
 /// (11.4).
 pub(crate) const FORGOT: Limit = Limit {
     max: 3,
-    window: TimeDelta::minutes(60),
+    window: SignedDuration::from_mins(60),
 };
 
 /// The throttle key of the sign-in limit: `sign_in:{email_key}`.
@@ -73,7 +73,7 @@ pub(crate) async fn attempt(
     storage: &dyn Storage,
     key: &str,
     limit: Limit,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Attempt, Error> {
     let counted = async {
         let mut tx = storage.begin().await?;
@@ -108,13 +108,13 @@ pub(crate) async fn clear(tx: &mut Tx, key: &str) -> Result<(), Error> {
 /// The seconds until the window of `row` ends, rounded up, when `row` counts more than
 /// `limit.max` attempts at `now`. A window that started after `now` (the test clock moved back)
 /// is still the current one.
-fn retry_after(row: store::ThrottleRecord, limit: Limit, now: DateTime<Utc>) -> Option<u32> {
+fn retry_after(row: store::ThrottleRecord, limit: Limit, now: Timestamp) -> Option<u32> {
     let ends = row.window_started_at + limit.window;
     if row.count <= limit.max || now >= ends {
         return None;
     }
-    let millis = (ends - now).num_milliseconds();
-    let seconds = millis.div_euclid(1000) + i64::from(millis.rem_euclid(1000) != 0);
+    let millis = ends.duration_since(now).as_millis();
+    let seconds = millis.div_euclid(1000) + i128::from(millis.rem_euclid(1000) != 0);
     Some(u32::try_from(seconds).unwrap_or(u32::MAX))
 }
 
@@ -122,7 +122,7 @@ fn retry_after(row: store::ThrottleRecord, limit: Limit, now: DateTime<Utc>) -> 
 mod tests {
     use super::*;
 
-    fn at(text: &str) -> DateTime<Utc> {
+    fn at(text: &str) -> Timestamp {
         text.parse().expect("an RFC 3339 time")
     }
 

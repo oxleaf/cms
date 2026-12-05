@@ -9,7 +9,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 use serde::Serialize;
 
 use super::error::time_text;
@@ -43,10 +43,10 @@ pub struct WriteLogEntry {
     pub site: Option<String>,
     /// The dispatch's now.
     #[serde(serialize_with = "wire_time")]
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
 }
 
-fn wire_time<S: serde::Serializer>(at: &DateTime<Utc>, serializer: S) -> Result<S::Ok, S::Error> {
+fn wire_time<S: serde::Serializer>(at: &Timestamp, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.serialize_str(&time_text(*at))
 }
 

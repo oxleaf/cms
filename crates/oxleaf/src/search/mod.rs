@@ -155,7 +155,7 @@ pub struct AssetSearchDoc {
     pub folder: String,
     /// The asset's title and its alt text on every site, empty strings left out.
     pub texts: Vec<String>,
-    pub updated_at: chrono::DateTime<chrono::Utc>,
+    pub updated_at: laravel::time::Timestamp,
 }
 
 #[cfg(test)]

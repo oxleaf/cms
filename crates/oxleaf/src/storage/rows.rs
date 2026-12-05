@@ -3,7 +3,7 @@
 //! that every write primitive starts with, the reasons a write cannot happen, the stored status
 //! as a SQL expression, stored titles and their sort keys, and the stamp's columns.
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 use uuid::Uuid;
 
 use super::exec::{Bind, Exec, Row, Shared};
@@ -174,7 +174,7 @@ pub(crate) struct LocRow {
     pub(crate) live_hash: Option<String>,
     pub(crate) scheduled_hash: Option<String>,
     pub(crate) live_derived: Option<String>,
-    pub(crate) draft_updated_at: Option<DateTime<Utc>>,
+    pub(crate) draft_updated_at: Option<Timestamp>,
     pub(crate) draft_actor: Option<StampActor>,
     pub(crate) draft_actor_names: StampNames,
     /// The hash of the joined stored copy, on the row of its site; `None` when it does not exist.
@@ -380,7 +380,7 @@ pub(crate) struct StampColumns {
     pub(crate) user: Option<Uuid>,
     pub(crate) name: Option<String>,
     pub(crate) token_name: Option<String>,
-    pub(crate) at: DateTime<Utc>,
+    pub(crate) at: Timestamp,
 }
 
 impl StampColumns {

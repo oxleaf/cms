@@ -130,7 +130,7 @@ pub(crate) fn stale_message(mut error: Error, base: Option<u64>) -> Error {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{DateTime, Utc};
+    use laravel::time::Timestamp;
     use serde_json::json;
 
     use super::*;
@@ -151,9 +151,7 @@ mod tests {
                     name: Some("Eddie Editor".to_owned()),
                     token_name: None,
                 },
-                at: "2026-12-01T12:00:00Z"
-                    .parse::<DateTime<Utc>>()
-                    .expect("a time"),
+                at: "2026-12-01T12:00:00Z".parse::<Timestamp>().expect("a time"),
             },
         )
     }

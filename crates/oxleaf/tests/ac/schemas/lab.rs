@@ -10,7 +10,7 @@
 //! The content `Lab/base` is written by [`write_base`] through the primitives of storage.md
 //! sections 6 and 7; [`base_app`] gives an app that holds it.
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 use oxleaf::id::RevisionId;
 use oxleaf::prelude::*;
 use oxleaf::storage::{
@@ -38,7 +38,7 @@ pub struct Item {
     #[indexed]
     pub flag: bool,
     #[indexed]
-    pub seen_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub seen_at: Option<laravel::time::Timestamp>,
     #[indexed]
     pub kind: Option<Kind>,
     #[indexed]
@@ -124,7 +124,7 @@ pub struct ItemV2 {
     #[indexed]
     pub flag: bool,
     #[indexed]
-    pub seen_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub seen_at: Option<laravel::time::Timestamp>,
     #[indexed]
     pub kind: Option<Kind>,
     #[indexed]
@@ -234,7 +234,7 @@ pub fn revision_id(leaf: &str, site: &str, number: u32) -> RevisionId {
 }
 
 /// The time `Lab/base` is written at; the app clock stands there.
-pub fn base_time() -> DateTime<Utc> {
+pub fn base_time() -> Timestamp {
     "2026-12-01T12:00:00Z".parse().expect("a time")
 }
 

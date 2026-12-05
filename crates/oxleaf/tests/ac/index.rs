@@ -929,7 +929,7 @@ fn eq(key: &str, value: impl Into<IndexValue>) -> Filter {
     Filter::Eq(key.to_owned(), value.into())
 }
 
-fn at(text: &str) -> chrono::DateTime<chrono::Utc> {
+fn at(text: &str) -> laravel::time::Timestamp {
     text.parse().expect("a time")
 }
 

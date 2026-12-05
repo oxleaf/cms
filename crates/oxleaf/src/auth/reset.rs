@@ -7,8 +7,8 @@
 //! `sign_in`, they get the app's storage from the app context: call them inside a request
 //! handler, a console command, a job or `Application::scope`.
 
-use chrono::{DateTime, TimeDelta, Utc};
 use laravel::hash::Password;
+use laravel::time::{SignedDuration, Timestamp};
 use serde_json::json;
 
 use super::mail::{self, Recipient};
@@ -21,7 +21,7 @@ use crate::id::UserId;
 use crate::storage::Tx;
 
 /// A reset token works for 60 minutes after `password_forgot` stored it (11.5).
-const RESET_LIFETIME: TimeDelta = TimeDelta::minutes(60);
+const RESET_LIFETIME: SignedDuration = SignedDuration::from_mins(60);
 
 /// Mails a password reset link (11.5, 11.8).
 ///
@@ -165,7 +165,7 @@ pub(super) async fn audit_user_updated(
     user: UserId,
     action: &'static str,
     change: &'static str,
-    at: DateTime<Utc>,
+    at: Timestamp,
 ) -> Result<(), Error> {
     let audit = laravel::resolve::<AuditLog>().await.map_err(|error| {
         Error::new(

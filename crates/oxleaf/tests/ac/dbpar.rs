@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use laravel::time::Timestamp;
 use oxleaf::id::LeafId;
 use oxleaf::query::{Filter, Load, OrderBy, OrderKey, QuerySpec, ReadScope};
 use oxleaf::search::{LeafSearch, MatchTier};
@@ -545,7 +545,7 @@ async fn ac_dbpar_05_times_compare_at_millisecond_precision() {
     )
     .await;
     let storage = app.storage();
-    let at: chrono::DateTime<chrono::Utc> = "2026-11-05T10:00:00.123Z".parse().expect("a time");
+    let at: laravel::time::Timestamp = "2026-11-05T10:00:00.123Z".parse().expect("a time");
 
     let spec = QuerySpec {
         filters: vec![Filter::Eq("seen_at".to_owned(), IndexValue::DateTime(at))],
@@ -554,8 +554,7 @@ async fn ac_dbpar_05_times_compare_at_millisecond_precision() {
 
     assert_eq!(names(&*storage, &spec).await, ["lab.b", "lab.c"]);
     // A finer filter value is truncated the same way before it is bound (2.2 rule 2).
-    let finer: chrono::DateTime<chrono::Utc> =
-        "2026-11-05T10:00:00.123999Z".parse().expect("a time");
+    let finer: laravel::time::Timestamp = "2026-11-05T10:00:00.123999Z".parse().expect("a time");
     let spec = QuerySpec {
         filters: vec![Filter::Eq(
             "seen_at".to_owned(),
@@ -619,8 +618,8 @@ fn leaf_ref(leaf: LeafId) -> &'static str {
     lab_ref(leaf.as_uuid())
 }
 
-fn time_json(at: DateTime<Utc>) -> Value {
-    json!(at.to_rfc3339_opts(SecondsFormat::Millis, true))
+fn time_json(at: Timestamp) -> Value {
+    json!(format!("{at:.3}"))
 }
 
 fn actor_json(actor: StampActor) -> Value {

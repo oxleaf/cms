@@ -10,7 +10,8 @@
 )]
 use laravel::prelude::*;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use laravel::time::Timestamp;
+use laravel::time::civil::Date;
 use oxleaf::prelude::*;
 use oxleaf::schema::{AssetFacts, AssetKind, LeafFacts, RefLookup};
 
@@ -33,8 +34,8 @@ pub struct Kitchen {
     #[field(required)]
     #[indexed]
     #[shared]
-    pub starts_at: Option<DateTime<Utc>>,
-    pub day: Option<NaiveDate>,
+    pub starts_at: Option<Timestamp>,
+    pub day: Option<Date>,
     pub contact: Option<Email>,
     #[field(default = Mode::Fast)]
     pub mode: Mode,

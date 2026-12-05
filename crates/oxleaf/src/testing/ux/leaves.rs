@@ -236,8 +236,8 @@ pub(super) fn winter_sale(site: &str) -> Value {
 /// `leaf.generatedNN` (`demo-en`): published at 2026-11-20T09:00:00Z for 01 and one day earlier
 /// for each next number; category `leaf.catEngineering`.
 pub(super) fn generated(n: u32) -> Value {
-    let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 20).expect("a date")
-        - chrono::Days::new(u64::from(n - 1));
+    let day =
+        laravel::time::civil::date(2026, 11, 20) - laravel::time::ToSpan::days(i64::from(n - 1));
     json!({
         "title": format!("Generated article {n:02}"),
         "published_at": format!("{day}T09:00:00Z"),

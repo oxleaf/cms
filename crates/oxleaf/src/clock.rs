@@ -2,36 +2,43 @@
 //!
 //! [`OxleafServiceProvider`](crate::OxleafServiceProvider) registers exactly one `Arc<dyn Clock>`
 //! in the app's container, and every Oxleaf module gets the time from it. Outside test mode it
-//! is the [`SystemClock`]; in test mode (cargo feature `testing` and `OXLEAF_TEST_MODE=1`) it is
-//! a `TestClock`.
+//! is the [`SystemClock`], which reads the framework clock; in test mode (cargo feature `testing`
+//! and `OXLEAF_TEST_MODE=1`) it is a `TestClock`.
 //!
 //! Every value a clock returns is truncated to whole milliseconds, so a time survives the round
 //! trip through both databases unchanged. Time may move backwards in test mode: nothing in
 //! Oxleaf may assume that it only grows.
 //!
 //! This file and `testing/bench.rs` are the only ones under `crates/oxleaf/src` that read the
-//! wall clock.
+//! wall clock or the framework clock.
 
 use std::future::Future;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
-use std::time::SystemTime;
 
-use chrono::{DateTime, Utc};
+use laravel::time::{RoundMode, Timestamp, TimestampRound, Unit};
 
 /// The source of the current time for one app.
 pub trait Clock: Send + Sync {
     /// The current time, truncated to whole milliseconds.
-    fn now(&self) -> DateTime<Utc>;
+    fn now(&self) -> Timestamp;
 }
 
-/// The wall clock. Used unless test mode is on.
+/// The system clock, read through the framework. Used unless test mode is on.
+///
+/// Inside an app context it returns `laravel::now()`, so a test that moves the framework clock
+/// with `Application::travel` moves Oxleaf's time too; outside one, the system time.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemClock;
 
 impl Clock for SystemClock {
-    fn now(&self) -> DateTime<Utc> {
-        truncate_to_millis(DateTime::<Utc>::from(SystemTime::now()))
+    fn now(&self) -> Timestamp {
+        let now = if laravel::context::Context::current().is_some() {
+            laravel::now().timestamp()
+        } else {
+            Timestamp::now()
+        };
+        truncate_to_millis(now)
     }
 }
 
@@ -42,7 +49,7 @@ impl Clock for SystemClock {
 /// Panics outside an app (a request, a console command, a job or `Application::scope`), and in
 /// an app that did not add `OxleafServiceProvider`.
 #[track_caller]
-pub fn now() -> DateTime<Utc> {
+pub fn now() -> Timestamp {
     // The provider registers the clock as a finished instance, never through a factory, so the
     // container hands it out on the first poll and this function can stay synchronous.
     let resolve = pin!(laravel::resolve::<dyn Clock>());
@@ -61,11 +68,16 @@ pub fn now() -> DateTime<Utc> {
     }
 }
 
-/// Drops everything below a millisecond.
-pub(crate) fn truncate_to_millis(at: DateTime<Utc>) -> DateTime<Utc> {
-    // `timestamp_millis` rounds towards the past, also before 1970, and every time a `DateTime`
-    // can hold fits back into one.
-    DateTime::from_timestamp_millis(at.timestamp_millis()).unwrap_or(at)
+/// Drops everything below a millisecond, towards the past (also before 1970).
+pub(crate) fn truncate_to_millis(at: Timestamp) -> Timestamp {
+    floor(at, Unit::Millisecond)
+}
+
+/// The time at the start of its `unit` (a second, a millisecond), towards the past.
+pub(crate) fn floor(at: Timestamp, unit: Unit) -> Timestamp {
+    // Rounding down to a unit of a second or less stays inside the range of a timestamp.
+    at.round(TimestampRound::new().smallest(unit).mode(RoundMode::Floor))
+        .unwrap_or(at)
 }
 
 /// Where a `TestClock` starts when `OXLEAF_TEST_NOW` is not set: the now of the fixtures.
@@ -77,23 +89,27 @@ pub const FIXTURE_NOW: &str = "2026-12-01T12:00:00Z";
 pub(crate) const INVALID_TEST_NOW: &str = "oxleaf: OXLEAF_TEST_NOW is not an RFC 3339 UTC time";
 
 /// The clock of test mode (cargo feature `testing`). It stands still until it is moved.
+///
+/// It moves only Oxleaf's time. The test kit's handle (`TestApp::clock()`) moves the framework
+/// clock with it; the handle lives in the kit because the container holds this clock, and a clock
+/// that held the `Application` would keep the app alive.
 #[cfg(feature = "testing")]
 #[derive(Debug)]
 pub struct TestClock {
-    at: std::sync::Mutex<DateTime<Utc>>,
+    at: std::sync::Mutex<Timestamp>,
 }
 
 #[cfg(feature = "testing")]
 impl TestClock {
     /// A clock that stands at `at`.
-    pub fn new(at: DateTime<Utc>) -> TestClock {
+    pub fn new(at: Timestamp) -> TestClock {
         TestClock {
             at: std::sync::Mutex::new(at),
         }
     }
 
     /// Moves the clock to `at`, forwards or backwards.
-    pub fn set(&self, at: DateTime<Utc>) {
+    pub fn set(&self, at: Timestamp) {
         *self.lock() = at;
     }
 
@@ -101,16 +117,20 @@ impl TestClock {
     ///
     /// # Panics
     ///
-    /// Panics when the result is a time `chrono` cannot hold.
+    /// Panics when the result is a time a `Timestamp` cannot hold.
     pub fn advance(&self, by: std::time::Duration) {
         let mut at = self.lock();
-        *at = chrono::TimeDelta::from_std(by)
-            .ok()
-            .and_then(|by| at.checked_add_signed(by))
+        *at = at
+            .checked_add(by)
             .expect("TestClock::advance moved the clock out of range");
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, DateTime<Utc>> {
+    /// The time the clock stands at, with what is below a millisecond.
+    pub(crate) fn exact(&self) -> Timestamp {
+        *self.lock()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Timestamp> {
         // The guarded value is one plain time, so a poisoned lock still holds a usable one.
         self.at
             .lock()
@@ -120,7 +140,7 @@ impl TestClock {
 
 #[cfg(feature = "testing")]
 impl Clock for TestClock {
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> Timestamp {
         truncate_to_millis(*self.lock())
     }
 }
@@ -132,13 +152,13 @@ impl Clock for TestClock {
 ///
 /// Returns [`INVALID_TEST_NOW`] when the value is not such a time.
 #[cfg(feature = "testing")]
-pub(crate) fn test_clock_start(test_now: Option<&str>) -> Result<DateTime<Utc>, &'static str> {
+pub(crate) fn test_clock_start(test_now: Option<&str>) -> Result<Timestamp, &'static str> {
     let value = test_now.unwrap_or(FIXTURE_NOW);
     if !value.ends_with('Z') {
         return Err(INVALID_TEST_NOW);
     }
-    DateTime::parse_from_rfc3339(value)
-        .map(|at| truncate_to_millis(at.with_timezone(&Utc)))
+    crate::time::parse(value)
+        .map(truncate_to_millis)
         .map_err(|_| INVALID_TEST_NOW)
 }
 
@@ -146,10 +166,8 @@ pub(crate) fn test_clock_start(test_now: Option<&str>) -> Result<DateTime<Utc>, 
 mod tests {
     use super::*;
 
-    fn at(text: &str) -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(text)
-            .expect("a valid time")
-            .with_timezone(&Utc)
+    fn at(text: &str) -> Timestamp {
+        text.parse().expect("a valid time")
     }
 
     #[test]
@@ -174,18 +192,22 @@ mod tests {
             truncate_to_millis(at("1969-12-31T23:59:59.999900Z")),
             at("1969-12-31T23:59:59.999Z")
         );
+        assert_eq!(
+            floor(at("1960-01-01T00:00:00.5Z"), Unit::Second),
+            at("1960-01-01T00:00:00Z")
+        );
     }
 
     #[test]
     fn the_system_clock_returns_whole_milliseconds_near_the_wall_clock() {
-        let before = SystemTime::now();
+        let before = Timestamp::now();
         let now = SystemClock.now();
-        let after = SystemTime::now();
+        let after = Timestamp::now();
 
-        assert_eq!(now.timestamp_subsec_nanos() % 1_000_000, 0);
+        assert_eq!(now.subsec_nanosecond() % 1_000_000, 0);
         // Truncation can move the value up to a millisecond before `before`.
-        assert!(now >= truncate_to_millis(DateTime::<Utc>::from(before)));
-        assert!(now <= DateTime::<Utc>::from(after));
+        assert!(now >= truncate_to_millis(before));
+        assert!(now <= after);
     }
 
     #[cfg(feature = "testing")]
@@ -249,6 +271,11 @@ mod tests {
                 "2027-01-05T08:30:00+01:00",
                 "2027-01-05T08:30:00+00:00",
                 "2027-13-05T08:30:00Z",
+                "2027-01-05T08:30Z",
+                "2027-01-05T08:30:00+01",
+                "2027-01-05T08:30:00+01:00[Europe/Amsterdam]",
+                "20270105T083000Z",
+                "2027-01-05 08:30:00Z",
             ] {
                 assert_eq!(
                     test_clock_start(Some(value)),

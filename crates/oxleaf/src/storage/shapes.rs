@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 
 use super::{
     Backend, DocKind, Document, Stamp, StampActor, StampNames, StampSource, Variant, Version,
@@ -121,14 +121,14 @@ pub struct LeafSummary {
     pub version: Option<Version>,
     pub has_live: bool,
     pub has_scheduled: bool,
-    pub draft_updated_at: Option<DateTime<Utc>>,
+    pub draft_updated_at: Option<Timestamp>,
     pub draft_actor: Option<StampActor>,
     pub draft_actor_names: StampNames,
     /// The revision pointers of the three copies (7.4).
     pub draft_revision: Option<u32>,
     pub live_revision: Option<u32>,
     pub scheduled_revision: Option<u32>,
-    pub published_at: Option<DateTime<Utc>>,
+    pub published_at: Option<Timestamp>,
     pub last_revision: u32,
     pub trashed_in: Option<LeafId>,
     /// Only when the read asked for it (10.4).
@@ -144,7 +144,7 @@ pub struct StoredLeaf {
     pub variant: Variant,
     pub document: Document,
     pub hash: String,
-    pub written_at: DateTime<Utc>,
+    pub written_at: Timestamp,
 }
 
 /// One path that a slug change or a move changed.
@@ -221,7 +221,7 @@ pub struct RevisionMeta {
     pub actor_names: StampNames,
     pub source: StampSource,
     pub autosave_run: Option<uuid::Uuid>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub title: String,
     pub hash: String,
     pub bytes: u32,
@@ -243,7 +243,7 @@ pub enum IndexValue {
     Text(String),
     Number(f64),
     Bool(bool),
-    DateTime(DateTime<Utc>),
+    DateTime(Timestamp),
     /// Only in `LeafSummary.values`, for a relation key.
     Leaf(LeafId),
     /// Only in `LeafSummary.values`, for an asset key.
@@ -298,8 +298,8 @@ impl From<bool> for IndexValue {
     }
 }
 
-impl From<DateTime<Utc>> for IndexValue {
-    fn from(at: DateTime<Utc>) -> IndexValue {
+impl From<Timestamp> for IndexValue {
+    fn from(at: Timestamp) -> IndexValue {
         IndexValue::DateTime(at)
     }
 }

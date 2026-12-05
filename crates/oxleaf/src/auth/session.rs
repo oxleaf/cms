@@ -19,10 +19,10 @@ use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use chrono::{DateTime, TimeDelta, Utc};
 use laravel::auth::{Authenticatable, RequestGuard};
 use laravel::hash::{Password, PasswordHash};
 use laravel::http::{Method, Request};
+use laravel::time::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 use super::store::{self, SessionRecord, UserRecord};
@@ -45,13 +45,13 @@ pub(crate) const COOKIE: &str = "oxleaf_session";
 const COOKIE_PATH: &str = "/admin";
 
 /// A session ends after 8 hours without a request (TC-EDITORIAL-09).
-pub(crate) const IDLE_TIMEOUT: TimeDelta = TimeDelta::hours(8);
+pub(crate) const IDLE_TIMEOUT: SignedDuration = SignedDuration::from_hours(8);
 
 /// A session ends at the latest 7 days after sign-in (TC-EDITORIAL-09); the cookie's `Max-Age`.
-pub(crate) const ABSOLUTE_LIFETIME: TimeDelta = TimeDelta::days(7);
+pub(crate) const ABSOLUTE_LIFETIME: SignedDuration = SignedDuration::from_hours(7 * 24);
 
 /// An authenticated request stores its time when the stored one is older than this (11.3).
-const ACTIVITY_GRANULARITY: TimeDelta = TimeDelta::seconds(60);
+const ACTIVITY_GRANULARITY: SignedDuration = SignedDuration::from_secs(60);
 
 /// The signed-in Oxleaf user of a request (11.2): the user and the session it came through.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -300,7 +300,7 @@ pub(crate) async fn authenticate_secret(token: &str) -> Result<CurrentUser, Erro
         tx.rollback().await?;
         return Err(no_session());
     };
-    if now - session.last_active_at > ACTIVITY_GRANULARITY {
+    if now.duration_since(session.last_active_at) > ACTIVITY_GRANULARITY {
         store::touch_session(&mut tx, session.id, now).await?;
     }
     tx.commit().await?;
@@ -311,10 +311,10 @@ pub(crate) async fn authenticate_secret(token: &str) -> Result<CurrentUser, Erro
 }
 
 /// Whether a session is valid at `now` (11.3).
-fn is_valid(session: &SessionRecord, now: DateTime<Utc>) -> bool {
+fn is_valid(session: &SessionRecord, now: Timestamp) -> bool {
     session.status == UserStatus::Active
-        && now - session.last_active_at < IDLE_TIMEOUT
-        && now - session.created_at < ABSOLUTE_LIFETIME
+        && now.duration_since(session.last_active_at) < IDLE_TIMEOUT
+        && now.duration_since(session.created_at) < ABSOLUTE_LIFETIME
 }
 
 /// One sign-in of [`sign_in`] or [`session_reauth`]: count the attempt, read the user, verify the
@@ -409,7 +409,7 @@ pub(crate) async fn end_other_sessions(
 
 /// The `Set-Cookie` value that hands out a session's secret (11.2 rule 5).
 fn session_cookie(token: &str, secure: bool) -> String {
-    cookie(token, ABSOLUTE_LIFETIME.num_seconds(), secure)
+    cookie(token, ABSOLUTE_LIFETIME.as_secs(), secure)
 }
 
 /// The `Set-Cookie` value that clears the session cookie on sign-out (11.2 rule 5): no value,
@@ -581,7 +581,7 @@ mod tests {
 
     #[test]
     fn a_session_is_valid_for_8_idle_hours_and_7_days_while_its_user_is_active() {
-        let at = |text: &str| -> DateTime<Utc> { text.parse().expect("a time") };
+        let at = |text: &str| -> Timestamp { text.parse().expect("a time") };
         let session = SessionRecord {
             id: SessionId::new(),
             user: UserId::new(),
@@ -612,7 +612,7 @@ mod kit_tests {
     use super::*;
     use crate::testing::{Fixture, TestApp};
 
-    fn at(text: &str) -> DateTime<Utc> {
+    fn at(text: &str) -> Timestamp {
         text.parse().expect("an RFC 3339 time")
     }
 

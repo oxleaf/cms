@@ -43,7 +43,6 @@ argon2 = { workspace = true }
 async-trait = { workspace = true }
 # The unpadded base64url form of the auth secrets (docs/spec/editorial-access.md 11.1).
 base64ct = { workspace = true }
-chrono = { workspace = true }
 # The random bytes of the auth secrets and the password salts.
 getrandom = { workspace = true }
 laravel-rust = { workspace = true }

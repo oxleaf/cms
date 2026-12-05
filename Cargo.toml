@@ -25,7 +25,6 @@ repository = "https://github.com/oxleaf/cms"
 [workspace.dependencies]
 laravel-rust = { version = "=0.2.0", default-features = false }
 inertia-laravel-rust = "=0.1.1"
-chrono = { version = "=0.4.45", default-features = false, features = ["std"] }
 # JSON: documents, the schema description and its canonical form (docs/spec/content-model.md 4.4,
 # 5.1), and the values in the test kit's signatures. The framework switches `preserve_order` on for
 # every build; naming it here states that Oxleaf relies on it: a JSON object keeps the key order it
@@ -75,9 +74,10 @@ getrandom = "=0.4.3"
 base64ct = { version = "=1.7.3", features = ["alloc"] }
 # The input and output schemas of every action and read (docs/spec/actions.md 5.1): JSON Schema
 # draft 2020-12, generated at boot. The 1.x version `rmcp` 3.12.1 resolves to (its requirement is
-# `1.0`), so the schemas do not depend on the cargo feature `mcp`. `uuid1` and `chrono04` give
-# identifiers `format: uuid` and times `format: date-time`.
-schemars = { version = "=1.2.3", default-features = false, features = ["derive", "std", "uuid1", "chrono04"] }
+# `1.0`), so the schemas do not depend on the cargo feature `mcp`. `uuid1` gives identifiers
+# `format: uuid`; times (`laravel::time::Timestamp`, jiff 1.x, which schemars does not know) get
+# `format: date-time` through Oxleaf's own schema (`crates/oxleaf/src/time.rs`).
+schemars = { version = "=1.2.3", default-features = false, features = ["derive", "std", "uuid1"] }
 # The JSON Pointer of the first problem when an input does not decode (docs/spec/actions.md 5.2);
 # the version the lockfile already holds.
 serde_path_to_error = "=0.1.20"

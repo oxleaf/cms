@@ -5,7 +5,7 @@
 //! docs/spec/admin-ux.md 4.4, 4.5 and 4.12, the seed writer and the `OXLEAF_FIXTURE` switch;
 //! they carry no AC ID. Every test runs on both databases.
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 use oxleaf::editorial::Status;
 use oxleaf::id::{AssetId, LeafId, RevisionId, TokenId, UserId};
 use oxleaf::schema::{AssetFacts, LeafFacts, RefLookup, SchemaDescription, Tier};
@@ -22,7 +22,7 @@ fn leaf(app: &TestApp, name: &str) -> LeafId {
     LeafId::from_uuid(app.id(name)).expect("a fixture id is never nil")
 }
 
-fn at(text: &str) -> DateTime<Utc> {
+fn at(text: &str) -> Timestamp {
     text.parse().expect("a time")
 }
 

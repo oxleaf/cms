@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 use oxleaf::action::{Principal, Source};
 use oxleaf::clock::Clock;
 use oxleaf::id::UserId;
@@ -60,7 +60,7 @@ fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-fn at(text: &str) -> DateTime<Utc> {
+fn at(text: &str) -> Timestamp {
     text.parse().expect("an RFC 3339 time")
 }
 
@@ -200,10 +200,7 @@ async fn ac_harn_27_the_test_clock_starts_at_oxleaf_test_now_in_whole_millisecon
     let now = app.clock().now();
 
     assert_eq!(now, at("2027-01-05T08:30:00.123Z"));
-    assert_eq!(
-        now.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
-        "2027-01-05T08:30:00.123Z"
-    );
+    assert_eq!(now.to_string(), "2027-01-05T08:30:00.123Z");
     // The container's clock is the same one.
     assert_eq!(
         app.resolve::<dyn Clock>().now(),
@@ -224,6 +221,69 @@ async fn ac_harn_30_outside_test_mode_the_container_holds_the_system_clock() {
     let second = clock.now();
 
     assert!(second > first, "{second} is not later than {first}");
+}
+
+#[laravel::test]
+async fn ac_harn_67_the_kit_clock_moves_the_framework_clock_with_oxleafs() {
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .routing(|routing| {
+            routing.routes(|router| {
+                router.get("/times", || async {
+                    format!("{} {}", laravel::now().timestamp(), oxleaf::clock::now())
+                });
+            });
+        })
+        .build()
+        .await;
+    let times = async || {
+        let response = app.request("GET", "/times").send().await;
+        assert_eq!(response.status, 200, "{}", response.text());
+        response.text()
+    };
+
+    // Building the app traveled the framework clock to the test clock's start.
+    assert_eq!(times().await, "2026-12-01T12:00:00Z 2026-12-01T12:00:00Z");
+    app.clock().advance(Duration::from_secs(90));
+    assert_eq!(times().await, "2026-12-01T12:01:30Z 2026-12-01T12:01:30Z");
+}
+
+#[laravel::test]
+async fn ac_harn_68_outside_test_mode_the_container_clock_follows_framework_time_travel() {
+    let app = harness_mini::builder()
+        .env("OXLEAF_TEST_MODE", "0")
+        .build()
+        .await;
+
+    app.app().travel_to(at("2030-01-01T00:00:00Z"));
+    let clock = app.resolve::<dyn Clock>();
+    let now = app.app().scope(async || clock.now()).await;
+
+    assert_eq!(now, at("2030-01-01T00:00:00Z"));
+}
+
+#[laravel::test]
+async fn ac_harn_69_the_framework_request_builder_and_assertions_work_on_a_kit_app() {
+    use laravel::testing::{InteractsWithDatabase as _, MakesHttpRequests as _};
+
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    app.app().get("/up").await.assert_ok();
+    app.app().assert_database_count("oxleaf_leaves", 44).await;
+}
+
+#[laravel::test]
+async fn the_kit_clock_and_the_seed_writer_set_the_framework_clock_too() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let framework_now = || async { app.app().scope(async || laravel::now().timestamp()).await };
+
+    app.clock().set(at("2026-12-03T10:00:00.250Z"));
+    assert_eq!(framework_now().await, at("2026-12-03T10:00:00.250Z"));
+    assert_eq!(app.clock().now(), at("2026-12-03T10:00:00.250Z"));
+
+    app.seed().at("2026-12-05T08:00:00Z");
+    assert_eq!(framework_now().await, at("2026-12-05T08:00:00Z"));
+    assert_eq!(app.clock().now(), at("2026-12-05T08:00:00Z"));
 }
 
 #[laravel::test]
@@ -737,12 +797,7 @@ async fn an_app_runs_on_the_database_of_the_process_with_the_defaults_of_the_kit
 
     assert_eq!(app.db(), current_db());
     // The clock is a test clock at the fixtures' now.
-    assert_eq!(
-        app.clock()
-            .now()
-            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-        FIXTURE_NOW
-    );
+    assert_eq!(format!("{:.0}", app.clock().now()), FIXTURE_NOW);
 
     let name = database_name(&app).await;
     let harness = workspace_root().join("target/harness");

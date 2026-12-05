@@ -17,7 +17,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use laravel::time::{SignedDuration, Timestamp};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
@@ -147,11 +147,11 @@ pub struct TokenCreated {
     /// As stored: `view` with every other action.
     pub scopes: BTreeMap<String, Vec<LeafAction>>,
     #[serde(serialize_with = "wire_time")]
-    #[schemars(with = "DateTime<Utc>")]
-    pub created_at: DateTime<Utc>,
+    #[schemars(with = "crate::time::WireTime")]
+    pub created_at: Timestamp,
     #[serde(serialize_with = "wire_time")]
-    #[schemars(with = "DateTime<Utc>")]
-    pub expires_at: DateTime<Utc>,
+    #[schemars(with = "crate::time::WireTime")]
+    pub expires_at: Timestamp,
 }
 
 impl fmt::Debug for TokenCreated {
@@ -230,7 +230,7 @@ impl Action for CreateToken {
         let owner = acting_user::<Self>(cx)?;
         let days = lifetime(self.expires_in_days)?;
         let now = crate::clock::truncate_to_millis(cx.now());
-        let expires_at = now + TimeDelta::seconds(i64::from(days) * DAY_SECONDS);
+        let expires_at = now + SignedDuration::from_secs(i64::from(days) * DAY_SECONDS);
         let secret = store::new_secret()?;
         let record = TokenRecord {
             id: TokenId::new(),
@@ -433,8 +433,8 @@ mod tests {
             secret: "oxl_fixtureAgentTokenFixtureAgentTokenFixtureAA".to_owned(),
             name: "Bot".to_owned(),
             scopes: BTreeMap::new(),
-            created_at: DateTime::UNIX_EPOCH,
-            expires_at: DateTime::UNIX_EPOCH,
+            created_at: Timestamp::UNIX_EPOCH,
+            expires_at: Timestamp::UNIX_EPOCH,
         };
 
         let debug = format!("{created:?}");

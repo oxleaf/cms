@@ -6,7 +6,7 @@
 //! A field that admin-ux.md 4.2 lists with a handle only has no `#[label]`: its label is the
 //! humanized handle in every language.
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 
 use crate::prelude::*;
 
@@ -45,7 +45,7 @@ pub struct Article {
     #[indexed]
     #[shared]
     #[label(en = "Published at", nl = "Publicatiedatum")]
-    pub published_at: Option<DateTime<Utc>>,
+    pub published_at: Option<Timestamp>,
     #[field(required)]
     #[indexed]
     #[shared]

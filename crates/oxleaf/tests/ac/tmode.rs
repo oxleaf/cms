@@ -3,16 +3,15 @@
 //! The tests whose names start with `ac_` are the checks of their ACs. AC-TMODE-24 is a static
 //! check (`tests/harness/checks/harness.checks.ts`).
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 use oxleaf::audit::{AuditList, AuditLog};
-use oxleaf::clock::Clock as _;
 use oxleaf::testing::faults::Fault;
 use oxleaf::testing::{FIXTURE_NOW, Fixture, TestApp, TestResponse};
 use serde_json::{Value, json};
 
 use crate::schemas::harness_mini;
 
-fn at(text: &str) -> DateTime<Utc> {
+fn at(text: &str) -> Timestamp {
     text.parse().expect("an RFC 3339 time")
 }
 

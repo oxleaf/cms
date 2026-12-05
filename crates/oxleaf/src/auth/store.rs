@@ -6,8 +6,8 @@
 //! These functions check nothing: the operations that call them (`provision`, sign-in, the
 //! invitation and reset flows, the actions of a later slice) own the rules.
 
-use chrono::{DateTime, Utc};
 use laravel::hash::PasswordHash;
+use laravel::time::Timestamp;
 
 use super::{
     AdminLanguage, PanelLimit, RecentLeaf, RoleAssignment, Scope, SessionId, Theme, UserStatus,
@@ -29,10 +29,10 @@ pub(crate) struct UserRecord {
     pub(crate) admin_language: AdminLanguage,
     pub(crate) theme: Theme,
     pub(crate) status: UserStatus,
-    pub(crate) last_sign_in_at: Option<DateTime<Utc>>,
+    pub(crate) last_sign_in_at: Option<Timestamp>,
     pub(crate) version: u64,
-    pub(crate) created_at: DateTime<Utc>,
-    pub(crate) updated_at: DateTime<Utc>,
+    pub(crate) created_at: Timestamp,
+    pub(crate) updated_at: Timestamp,
 }
 
 /// The trimmed, lowercased form of an email that identifies a user (`email_key`, 11.1).
@@ -100,7 +100,7 @@ pub(crate) async fn insert_assignment(
     user: UserId,
     site_group: &str,
     assignment: &RoleAssignment,
-    at: DateTime<Utc>,
+    at: Timestamp,
 ) -> Result<(), Error> {
     let mut exec = tx.framework();
     let b = exec.backend();
@@ -144,7 +144,7 @@ pub(crate) async fn update_user(
     tx: &mut Tx,
     user: &UserRecord,
     expected_version: u64,
-    versioned: Option<(&ActorRef, DateTime<Utc>)>,
+    versioned: Option<(&ActorRef, Timestamp)>,
 ) -> Result<bool, Error> {
     let mut exec = tx.framework();
     let b = exec.backend();
@@ -383,8 +383,8 @@ pub(crate) async fn replace_invitation(
     id: uuid::Uuid,
     user: UserId,
     token_hash: &str,
-    created_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
+    created_at: Timestamp,
+    expires_at: Timestamp,
 ) -> Result<(), Error> {
     tx.framework()
         .execute(
@@ -542,7 +542,7 @@ pub(crate) async fn put_ui_state(
 pub(crate) async fn set_last_sign_in(
     tx: &mut Tx,
     user: UserId,
-    at: DateTime<Utc>,
+    at: Timestamp,
 ) -> Result<(), Error> {
     let mut exec = tx.framework();
     let sql = format!(
@@ -580,7 +580,7 @@ pub(crate) async fn activate_invited_user(
     tx: &mut Tx,
     user: UserId,
     password_hash: &PasswordHash,
-    at: DateTime<Utc>,
+    at: Timestamp,
 ) -> Result<bool, Error> {
     let mut exec = tx.framework();
     let sql = format!(
@@ -696,7 +696,7 @@ pub(crate) async fn updated_by_in(
 pub(crate) async fn invitation_in(
     exec: &mut Exec<'_>,
     user: UserId,
-) -> Result<Option<(DateTime<Utc>, DateTime<Utc>)>, Error> {
+) -> Result<Option<(Timestamp, Timestamp)>, Error> {
     let b = exec.backend();
     let sql = format!(
         "SELECT {}, {} FROM oxleaf_invitations WHERE user_id = $1",
@@ -751,7 +751,7 @@ pub(crate) async fn ui_state_in(
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct TokenRecord {
     pub(crate) user: UserId,
-    pub(crate) expires_at: DateTime<Utc>,
+    pub(crate) expires_at: Timestamp,
     pub(crate) status: UserStatus,
     pub(crate) name: String,
     pub(crate) email: String,
@@ -838,8 +838,8 @@ pub(crate) async fn insert_password_reset(
     id: uuid::Uuid,
     user: UserId,
     token_hash: &str,
-    created_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
+    created_at: Timestamp,
+    expires_at: Timestamp,
 ) -> Result<(), Error> {
     let mut exec = tx.framework();
     let b = exec.backend();
@@ -886,8 +886,8 @@ pub(crate) async fn delete_tokens_of(
 pub(crate) struct SessionRecord {
     pub(crate) id: SessionId,
     pub(crate) user: UserId,
-    pub(crate) created_at: DateTime<Utc>,
-    pub(crate) last_active_at: DateTime<Utc>,
+    pub(crate) created_at: Timestamp,
+    pub(crate) last_active_at: Timestamp,
     pub(crate) status: UserStatus,
 }
 
@@ -897,7 +897,7 @@ pub(crate) async fn insert_session(
     id: SessionId,
     user: UserId,
     secret_hash: &str,
-    at: DateTime<Utc>,
+    at: Timestamp,
 ) -> Result<(), Error> {
     let mut exec = tx.framework();
     let b = exec.backend();
@@ -964,11 +964,7 @@ pub(crate) async fn find_session(
 }
 
 /// Sets the time of a session's last request.
-pub(crate) async fn touch_session(
-    tx: &mut Tx,
-    id: SessionId,
-    at: DateTime<Utc>,
-) -> Result<(), Error> {
+pub(crate) async fn touch_session(tx: &mut Tx, id: SessionId, at: Timestamp) -> Result<(), Error> {
     let mut exec = tx.framework();
     let sql = format!(
         "UPDATE oxleaf_sessions SET last_active_at = {} WHERE id = $1",
@@ -1021,7 +1017,7 @@ pub(crate) async fn delete_sessions_of(
 /// A row of `oxleaf_throttles`: when its window started and how many hits it counted since.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct ThrottleRecord {
-    pub(crate) window_started_at: DateTime<Utc>,
+    pub(crate) window_started_at: Timestamp,
     pub(crate) count: u32,
 }
 
@@ -1033,8 +1029,8 @@ pub(crate) struct ThrottleRecord {
 pub(crate) async fn count_attempt(
     tx: &mut Tx,
     key: &str,
-    now: DateTime<Utc>,
-    ended_by: DateTime<Utc>,
+    now: Timestamp,
+    ended_by: Timestamp,
 ) -> Result<ThrottleRecord, Error> {
     let mut exec = tx.framework();
     let b = exec.backend();

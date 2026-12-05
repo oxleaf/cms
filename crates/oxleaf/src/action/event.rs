@@ -13,7 +13,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 use serde_json::{Map, Value};
 
 use super::error::time_text;
@@ -38,14 +38,14 @@ pub struct EventMeta {
     pub actor: Actor,
     pub source: Source,
     /// The dispatch's now.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
 }
 
 impl EventMeta {
     /// The meta of an event of the action named `action` (its struct name), dispatched by
     /// `principal` at `at` (the dispatch's now, `ActionCx::now`).
     #[must_use]
-    pub fn new(action: &'static str, principal: &Principal, at: DateTime<Utc>) -> EventMeta {
+    pub fn new(action: &'static str, principal: &Principal, at: Timestamp) -> EventMeta {
         EventMeta {
             action,
             actor: *principal.actor(),

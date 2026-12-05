@@ -29,8 +29,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use chrono::{DateTime, Utc};
 use laravel::hash::Password;
+use laravel::time::Timestamp;
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 
@@ -64,7 +64,7 @@ pub struct ProvisionUser {
     pub password: Option<String>,
     pub status: UserStatus,
     pub assignments: Vec<AssignmentInput>,
-    pub last_sign_in_at: Option<DateTime<Utc>>,
+    pub last_sign_in_at: Option<Timestamp>,
 }
 
 /// The `Debug` form leaves the password out (11.5).
@@ -131,7 +131,7 @@ pub(super) async fn create(
     tx: &mut Tx,
     input: ProvisionUser,
     by: &ActorRef,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<Created, Error> {
     let shared = tx.shared();
     let resolved = resolve(&input.assignments, &shared)?;
@@ -297,7 +297,7 @@ pub async fn invitation(
     tx: &mut Tx,
     user: UserId,
     token: Option<&str>,
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
 ) -> Result<String, Error> {
     if let Some(token) = token
         && !secret::is_well_formed(token)
@@ -343,8 +343,8 @@ pub(super) async fn replace_invitation(
     tx: &mut Tx,
     user: UserId,
     token: Option<&str>,
-    created_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
+    created_at: Timestamp,
+    expires_at: Timestamp,
 ) -> Result<String, Error> {
     let secret = match token {
         Some(token) => secret::Secret::from_token(token.to_owned()),
@@ -376,9 +376,9 @@ pub struct ProvisionToken {
     pub secret: Option<String>,
     /// Site handle to leaf actions: `view`, `edit`, `publish` and `delete`.
     pub scopes: BTreeMap<String, Vec<LeafAction>>,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
     /// `None` for a token that was never used.
-    pub last_used_at: Option<DateTime<Utc>>,
+    pub last_used_at: Option<Timestamp>,
 }
 
 /// The `Debug` form leaves the secret out (13.1).

@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 use oxleaf::action::Source;
 use oxleaf::audit::{
     ActorKind, ActorRef, ActorType, AuditCode, AuditEntry, AuditList, AuditLog, AuditTargetDraft,
@@ -24,7 +24,7 @@ use oxleaf::testing::{Fixture, TestApp, fixture_id};
 use oxleaf::{Error, ErrorKind};
 use serde_json::{Value, json};
 
-fn at(text: &str) -> DateTime<Utc> {
+fn at(text: &str) -> Timestamp {
     text.parse().expect("a time")
 }
 
@@ -127,7 +127,7 @@ async fn the_ux_seed_holds_the_ten_entries_of_admin_ux_4_10() {
         .map(|entry| {
             (
                 entry.seq,
-                entry.at.to_rfc3339(),
+                entry.at.to_string(),
                 entry
                     .target
                     .as_ref()
@@ -143,10 +143,7 @@ async fn the_ux_seed_holds_the_ten_entries_of_admin_ux_4_10() {
     let row = |seq, at: &str, label: &str, site: Option<&str>, source, code, action| {
         (
             seq,
-            DateTime::parse_from_rfc3339(at)
-                .expect("a time")
-                .with_timezone(&Utc)
-                .to_rfc3339(),
+            at.parse::<Timestamp>().expect("a time").to_string(),
             label.to_owned(),
             site.map(str::to_owned),
             source,

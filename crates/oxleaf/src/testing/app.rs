@@ -27,7 +27,7 @@ use super::{Db, Fixture, current_db, paths};
 use crate::action::{Event, Observer, Principal, WriteLog, WriteLogEntry};
 use crate::audit::AuditLog;
 use crate::auth::{SessionStarted, UserStatus};
-use crate::clock::TestClock;
+use crate::clock::{Clock, TestClock};
 use crate::editorial::{ExecutedJob, SchedulerRunner};
 use crate::id::{TokenId, UserId};
 use crate::install::OxleafConfig;
@@ -70,10 +70,11 @@ pub struct TestApp {
 }
 
 struct Inner {
-    // Dropped in this order: the app with its connection pool first, then its database.
+    // Dropped in this order: the app with its connection pool first (the clock handle holds the
+    // last clone of the app), then its database.
     app: Application,
     /// `None` when the test switched test mode off.
-    clock: Option<Inject<TestClock>>,
+    clock: Option<TestAppClock>,
     /// The mails the app handed to its mailer; `None` when the test switched test mode off.
     mailbox: Option<Arc<Mailbox>>,
     /// The app's fault registry; `None` when the test switched test mode off.
@@ -100,6 +101,56 @@ struct Inner {
     /// The environment the app was built with, in order (a later value wins): what a fixture
     /// app's binary gets to run against the same database and asset disk.
     environment: Vec<(String, String)>,
+}
+
+/// The clock handle of a test-mode app (docs/spec/harness.md 4.1 item 4, 4.3): it moves the app's
+/// `TestClock` and the framework clock of its `Application` together, so Oxleaf's time and the
+/// time that framework features read (rate limits, sessions, signed URLs) agree in a kit test.
+///
+/// The handle lives here, not inside `TestClock`: the container holds the clock, and a clock that
+/// held the `Application` would keep the app and its database pool alive.
+pub struct TestAppClock {
+    clock: Inject<TestClock>,
+    app: Application,
+}
+
+impl TestAppClock {
+    /// The `TestClock`'s time, truncated to whole milliseconds.
+    #[must_use]
+    pub fn now(&self) -> laravel::time::Timestamp {
+        self.clock.now()
+    }
+
+    /// Moves the clock to `at`, forwards or backwards, and the framework clock with it.
+    ///
+    /// # Panics
+    ///
+    /// Panics, as `Application::travel_to` does, when `at` is before 1970 or after 2554.
+    pub fn set(&self, at: laravel::time::Timestamp) {
+        self.clock.set(at);
+        self.travel();
+    }
+
+    /// Moves the clock forwards by `by`, and the framework clock to the new time.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the new time is before 1970 or after 2554.
+    pub fn advance(&self, by: std::time::Duration) {
+        self.clock.advance(by);
+        self.travel();
+    }
+
+    /// Moves the framework clock to the `TestClock`'s time.
+    fn travel(&self) {
+        self.app.travel_to(self.clock.exact());
+    }
+}
+
+impl Clock for TestAppClock {
+    fn now(&self) -> laravel::time::Timestamp {
+        self.clock.now()
+    }
 }
 
 /// The database and the asset directory of an app, kept alive for an app built over them with
@@ -294,7 +345,8 @@ impl TestApp {
         SeedWriter::new(
             Target {
                 storage: self.storage(),
-                clock: self.clock(),
+                clock: &self.clock().clock,
+                app: Some(self.app()),
                 schema: self.resolve::<SchemaDescription>(),
                 sites: Arc::clone(&self.inner.sites),
                 audit: self.resolve::<AuditLog>(),
@@ -309,17 +361,29 @@ impl TestApp {
         self.inner.database.db()
     }
 
-    /// The app's clock. It stands at `FIXTURE_NOW` until the test moves it.
+    /// The app's clock handle. It stands at `FIXTURE_NOW` until the test moves it; its `set` and
+    /// `advance` move the framework clock too (docs/spec/harness.md 4.1 item 4).
     ///
     /// # Panics
     ///
     /// Panics when the test built the app with test mode off (`OXLEAF_TEST_MODE` other than `1`):
-    /// such an app runs on the system clock.
+    /// such an app runs on the system clock, which follows the framework clock
+    /// (`app.app().travel_to(…)`).
     #[must_use]
-    pub fn clock(&self) -> &TestClock {
-        self.inner.clock.as_deref().unwrap_or_else(|| {
+    pub fn clock(&self) -> &TestAppClock {
+        self.inner.clock.as_ref().unwrap_or_else(|| {
             panic!("the app has no test clock: it was built with OXLEAF_TEST_MODE other than 1")
         })
+    }
+
+    /// The framework application of this app: its request builder
+    /// (`laravel::testing::MakesHttpRequests`), its database assertions, `travel` and `swap`
+    /// (docs/spec/harness.md 4.3). A swap after the build does not reach the services the app
+    /// already built, such as Oxleaf's dispatcher and stores. Host, origin, CSRF and wire-level
+    /// tests use [`request`](Self::request) instead (4.3 rule 12).
+    #[must_use]
+    pub fn app(&self) -> &Application {
+        &self.inner.app
     }
 
     /// The mails the app handed to its mailer, oldest first (docs/spec/harness.md 5.7): in test
@@ -652,13 +716,8 @@ impl TestApp {
     }
 
     /// The app clock's now, when the app has a test clock.
-    pub(crate) fn clock_now(&self) -> Option<chrono::DateTime<chrono::Utc>> {
-        self.inner.clock.as_deref().map(crate::clock::Clock::now)
-    }
-
-    /// The framework's application behind this handle.
-    pub(crate) fn application(&self) -> &Application {
-        &self.inner.app
+    pub(crate) fn clock_now(&self) -> Option<laravel::time::Timestamp> {
+        self.inner.clock.as_ref().map(TestAppClock::now)
     }
 }
 
@@ -913,8 +972,14 @@ impl TestAppBuilder {
             .await
             .map_err(|error| BootFailure::new(boot_text(&error), Some(&error)))?;
         let (clock, mailbox, faults) = if test_mode {
+            let clock = TestAppClock {
+                clock: app.resolve::<TestClock>().await,
+                app: app.clone(),
+            };
+            // Both clocks start at the same instant (docs/spec/harness.md 4.1 item 4).
+            clock.travel();
             (
-                Some(app.resolve::<TestClock>().await),
+                Some(clock),
                 Some(app.resolve::<Mailbox>().await.into()),
                 Some(app.resolve::<FaultRegistry>().await.into()),
             )
@@ -1102,7 +1167,7 @@ fn respond(answer: &Answer, request: &Request) -> Response {
         Answer::Json(compute) => Response::new(compute().to_string())
             .with_header(header::CONTENT_TYPE, "application/json"),
     };
-    let now = crate::clock::now().to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
+    let now = crate::time::wire(crate::clock::now());
     response
         .with_header(NOW_HEADER, now)
         .with_header(URL_HEADER, request.full_url())
@@ -1177,6 +1242,7 @@ pub(crate) async fn load_seed(db: Db, url: &str, seed: Fixture) {
         Target {
             storage: app.resolve::<dyn Storage>().await.into(),
             clock: &clock,
+            app: None,
             schema: app.resolve::<SchemaDescription>().await.into(),
             sites: app.resolve::<SiteRegistry>().await.into(),
             audit: app.resolve::<AuditLog>().await.into(),

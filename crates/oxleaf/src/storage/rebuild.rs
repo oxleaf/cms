@@ -19,7 +19,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 
 use super::derived::{self, Derived, LeafDoc};
 use super::exec::{Bind, Exec, Row, Shared};
@@ -156,7 +156,7 @@ struct LeafRec {
     parent: Option<LeafId>,
     depth: u32,
     trashed: bool,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 /// The next batch of leaves after `after` in `seq` order, of one content type or of all.
@@ -293,7 +293,7 @@ struct LocRec {
     leaf: LeafId,
     site: String,
     state: LocalizationState,
-    draft_updated_at: Option<DateTime<Utc>>,
+    draft_updated_at: Option<Timestamp>,
     stored: Derivable,
 }
 
@@ -394,8 +394,8 @@ fn checked(doc: &DocRec) -> Result<(String, i64, bool), StorageError> {
 /// time its working draft was written.
 fn fallback<'a>(
     order: &[&str],
-    localized: &'a HashMap<String, (String, Option<DateTime<Utc>>)>,
-) -> Option<(&'a str, &'a str, Option<DateTime<Utc>>)> {
+    localized: &'a HashMap<String, (String, Option<Timestamp>)>,
+) -> Option<(&'a str, &'a str, Option<Timestamp>)> {
     order.iter().find_map(|site| {
         localized
             .get_key_value(*site)
@@ -471,7 +471,7 @@ async fn recompute(exec: &mut Exec<'_>, mut leaves: Vec<LeafRec>) -> Result<u64,
     let mut search: Vec<LeafDoc> = Vec::new();
     for leaf in &leaves {
         let rows_of = by_leaf.get(&leaf.id).map_or(&[][..], Vec::as_slice);
-        let mut localized: HashMap<String, (String, Option<DateTime<Utc>>)> = HashMap::new();
+        let mut localized: HashMap<String, (String, Option<Timestamp>)> = HashMap::new();
         for loc in rows_of
             .iter()
             .filter(|loc| loc.state != LocalizationState::Absent)
@@ -706,7 +706,7 @@ async fn layout(exec: &mut Exec<'_>, leaves: Vec<LeafRec>) -> Result<u64, Storag
         };
         let order: Vec<&str> = group.sites().iter().map(|site| site.handle()).collect();
         let rows_of = by_leaf.get(&leaf.id).map_or(&[][..], Vec::as_slice);
-        let localized: HashMap<String, (String, Option<DateTime<Utc>>)> = rows_of
+        let localized: HashMap<String, (String, Option<Timestamp>)> = rows_of
             .iter()
             .filter(|loc| loc.state != LocalizationState::Absent)
             .map(|loc| {
@@ -836,7 +836,7 @@ mod tests {
 
     #[test]
     fn the_display_title_comes_from_the_first_localized_site_in_group_order() {
-        let at: DateTime<Utc> = "2026-12-01T12:00:00Z".parse().expect("a time");
+        let at: Timestamp = "2026-12-01T12:00:00Z".parse().expect("a time");
         let mut localized = HashMap::new();
         localized.insert("lab-nl".to_owned(), ("Alfa".to_owned(), Some(at)));
         localized.insert("lab-de".to_owned(), ("Alpha DE".to_owned(), None));

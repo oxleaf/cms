@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, TimeDelta, Utc};
+use laravel::time::{SignedDuration, Timestamp};
 
 use super::session::{ABSOLUTE_LIFETIME, IDLE_TIMEOUT};
 use super::throttle::{FORGOT, SIGN_IN};
@@ -17,10 +17,10 @@ use crate::editorial::{ExecutedJob, ScheduledJob};
 use crate::storage::{Bind, Storage, StorageError};
 
 /// How long after `expires_at` an invitation stays stored.
-const INVITATION_KEPT: TimeDelta = TimeDelta::days(30);
+const INVITATION_KEPT: SignedDuration = SignedDuration::from_hours(30 * 24);
 
 /// How long after `expires_at` a password reset stays stored.
-const RESET_KEPT: TimeDelta = TimeDelta::hours(24);
+const RESET_KEPT: SignedDuration = SignedDuration::from_hours(24);
 
 /// The job `auth.prune`, over the app's storage.
 pub(crate) struct AuthPrune {
@@ -33,7 +33,7 @@ impl AuthPrune {
     }
 
     /// Deletes what is due at `now`, in one transaction; returns how many rows went.
-    pub(crate) async fn prune(&self, now: DateTime<Utc>) -> Result<u64, StorageError> {
+    pub(crate) async fn prune(&self, now: Timestamp) -> Result<u64, StorageError> {
         let mut tx = self.storage.begin().await?;
         let mut exec = tx.framework();
         let b = exec.backend();
@@ -102,7 +102,7 @@ impl ScheduledJob for AuthPrune {
         "auth.prune"
     }
 
-    async fn run(&self, now: DateTime<Utc>) -> Vec<ExecutedJob> {
+    async fn run(&self, now: Timestamp) -> Vec<ExecutedJob> {
         // A housekeeping job reports no executed job; a failure is logged, and the next run tries
         // again.
         if let Err(error) = self.prune(now).await {

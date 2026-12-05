@@ -3,7 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -29,8 +29,8 @@ pub struct AuditEntry {
     #[schemars(range(min = 1))]
     pub seq: u64,
     #[serde(with = "wire_time")]
-    #[schemars(with = "DateTime<Utc>")]
-    pub at: DateTime<Utc>,
+    #[schemars(with = "crate::time::WireTime")]
+    pub at: Timestamp,
     /// The actor with the names it had when the entry was written.
     pub actor: ActorRef,
     pub source: Source,
@@ -56,7 +56,7 @@ pub struct AuditEntry {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NewAuditEntry {
     #[serde(with = "wire_time")]
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     pub actor: ActorRef,
     pub source: Source,
     pub code: AuditCode,
@@ -195,12 +195,12 @@ pub struct AuditList {
     pub leaf: Option<LeafId>,
     /// Inclusive.
     #[serde(default, with = "opt_wire_time")]
-    #[schemars(with = "Option<DateTime<Utc>>")]
-    pub from: Option<DateTime<Utc>>,
+    #[schemars(with = "Option<crate::time::WireTime>")]
+    pub from: Option<Timestamp>,
     /// Exclusive.
     #[serde(default, with = "opt_wire_time")]
-    #[schemars(with = "Option<DateTime<Utc>>")]
-    pub to: Option<DateTime<Utc>>,
+    #[schemars(with = "Option<crate::time::WireTime>")]
+    pub to: Option<Timestamp>,
     /// From 1; 1 when absent.
     #[serde(default)]
     #[schemars(range(min = 1))]
@@ -252,37 +252,31 @@ mod opt_uuid {
 }
 
 /// A time in its JSON form (docs/spec/architecture.md 4.1): an RFC 3339 UTC string with the `Z`
-/// suffix and no more fraction digits than it needs. Any RFC 3339 offset reads, as UTC. The crate
-/// builds `chrono` without its `serde` feature.
+/// suffix, without a fraction for a whole second and with three fraction digits otherwise. Any
+/// RFC 3339 offset reads, as UTC.
 mod wire_time {
-    use chrono::{DateTime, SecondsFormat, Utc};
+    use laravel::time::Timestamp;
     use serde::de::Error as _;
     use serde::{Deserialize, Deserializer, Serializer};
 
     pub(super) fn serialize<S: Serializer>(
-        at: &DateTime<Utc>,
+        at: &Timestamp,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&at.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+        serializer.serialize_str(&crate::time::wire(*at))
     }
 
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
-    ) -> Result<DateTime<Utc>, D::Error> {
+    ) -> Result<Timestamp, D::Error> {
         let text = String::deserialize(deserializer)?;
-        parse(&text).map_err(D::Error::custom)
-    }
-
-    pub(super) fn parse(text: &str) -> Result<DateTime<Utc>, String> {
-        DateTime::parse_from_rfc3339(text)
-            .map(|at| at.with_timezone(&Utc))
-            .map_err(|_| format!("not an RFC 3339 time: {text:?}"))
+        crate::time::parse(&text).map_err(D::Error::custom)
     }
 }
 
 /// An optional time in its JSON form: as [`wire_time`], or `null`.
 mod opt_wire_time {
-    use chrono::{DateTime, SecondsFormat, Utc};
+    use laravel::time::Timestamp;
     use serde::de::Error as _;
     use serde::{Deserialize, Deserializer, Serializer};
 
@@ -291,20 +285,20 @@ mod opt_wire_time {
         reason = "the signature serde's `with` attribute calls"
     )]
     pub(super) fn serialize<S: Serializer>(
-        at: &Option<DateTime<Utc>>,
+        at: &Option<Timestamp>,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
         match at {
-            Some(at) => serializer.serialize_str(&at.to_rfc3339_opts(SecondsFormat::AutoSi, true)),
+            Some(at) => super::wire_time::serialize(at, serializer),
             None => serializer.serialize_none(),
         }
     }
 
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
-    ) -> Result<Option<DateTime<Utc>>, D::Error> {
+    ) -> Result<Option<Timestamp>, D::Error> {
         Option::<String>::deserialize(deserializer)?
-            .map(|text| super::wire_time::parse(&text).map_err(D::Error::custom))
+            .map(|text| crate::time::parse(&text).map_err(D::Error::custom))
             .transpose()
     }
 }

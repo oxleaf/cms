@@ -93,7 +93,7 @@ enum ClockSetting {
     System,
     /// Test mode: a `TestClock` that starts at this time.
     #[cfg(feature = "testing")]
-    Test(chrono::DateTime<chrono::Utc>),
+    Test(laravel::time::Timestamp),
     /// Test mode with an `OXLEAF_TEST_NOW` that is no RFC 3339 UTC time: the boot stops.
     #[cfg(feature = "testing")]
     InvalidTestNow,
@@ -872,7 +872,7 @@ fn storage_error(error: crate::storage::StorageError) -> laravel::Error {
 /// Registers the test clock under its own type too, so that the test kit and the test-mode
 /// endpoints can move the same clock that `Arc<dyn Clock>` reads.
 #[cfg(feature = "testing")]
-fn test_clock(app: &mut Registrar, start: chrono::DateTime<chrono::Utc>) -> Arc<dyn Clock> {
+fn test_clock(app: &mut Registrar, start: laravel::time::Timestamp) -> Arc<dyn Clock> {
     let clock = Arc::new(crate::clock::TestClock::new(start));
     app.instance_as::<crate::clock::TestClock>(Arc::clone(&clock));
     clock
@@ -883,16 +883,14 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use chrono::{DateTime, Utc};
     use laravel::Application;
     use laravel::foundation::ApplicationBuilder;
+    use laravel::time::Timestamp;
 
     use super::*;
 
-    fn at(text: &str) -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(text)
-            .expect("a valid time")
-            .with_timezone(&Utc)
+    fn at(text: &str) -> Timestamp {
+        text.parse().expect("a valid time")
     }
 
     /// One site group, because an app without one does not boot (`site.no_groups`), and the

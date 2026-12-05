@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Mutex, PoisonError};
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 
 use super::exec::{Bind, Exec, Shared};
 use super::{IndexStatus, StorageError};
@@ -76,7 +76,7 @@ pub(crate) fn scopes(shared: &Shared) -> Vec<(String, String)> {
 /// current fingerprint and the time `at`; returns the scopes it wrote. One statement.
 pub(crate) async fn record_empty_scopes(
     exec: &mut Exec<'_>,
-    at: DateTime<Utc>,
+    at: Timestamp,
 ) -> Result<Vec<String>, StorageError> {
     let shared = exec.shared();
     let backend = exec.backend();

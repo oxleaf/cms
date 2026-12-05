@@ -8,7 +8,7 @@
 use std::str::FromStr as _;
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 use oxleaf::editorial::Status;
 use oxleaf::id::{AssetId, IdError, LeafId, RevisionId, TokenId, UserId};
 use oxleaf::query::{Load, QueryError, QuerySpec, ReadScope, TreeSet};
@@ -106,7 +106,7 @@ async fn ac_store_78_revisions_come_highest_number_first_with_their_metadata() {
             )
         })
         .collect();
-    let at = |text: &str| text.parse::<DateTime<Utc>>().expect("a time");
+    let at = |text: &str| text.parse::<Timestamp>().expect("a time");
     assert_eq!(
         found,
         [
@@ -480,7 +480,7 @@ fn ac_store_24_every_storage_error_has_its_kind_and_reason() {
 
 // --- ACs on `Lab/base`: documents, titles and the tree ----------------------------------------
 
-fn at(text: &str) -> DateTime<Utc> {
+fn at(text: &str) -> Timestamp {
     text.parse().expect("a time")
 }
 

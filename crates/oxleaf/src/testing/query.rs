@@ -85,7 +85,7 @@ impl TestDatabase {
     ) -> Result<Vec<Map<String, Value>>, BoxDynError> {
         let manager = self
             .app
-            .application()
+            .app()
             .resolve::<laravel::db::DatabaseManager>()
             .await;
         let mut connection = manager
@@ -117,7 +117,7 @@ impl TestDatabase {
     ) -> Result<Vec<Map<String, Value>>, BoxDynError> {
         let manager = self
             .app
-            .application()
+            .app()
             .resolve::<laravel::db::DatabaseManager>()
             .await;
         let mut connection = manager

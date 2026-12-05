@@ -364,7 +364,8 @@ pub fn read_option<E: Options>(value: &Value) -> Option<E> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{DateTime, NaiveDate, Utc};
+    use laravel::time::Timestamp;
+    use laravel::time::civil::Date;
 
     use super::*;
     use crate::Seo;
@@ -419,8 +420,8 @@ mod tests {
             ("decimal", info::<f64>()),
             ("optional decimal", info::<Option<f64>>()),
             ("boolean", info::<bool>()),
-            ("date-time", info::<Option<DateTime<Utc>>>()),
-            ("date", info::<Option<NaiveDate>>()),
+            ("date-time", info::<Option<Timestamp>>()),
+            ("date", info::<Option<Date>>()),
             ("email", info::<Option<Email>>()),
             ("select", info::<Mode>()),
             ("optional select", info::<Option<Mode>>()),

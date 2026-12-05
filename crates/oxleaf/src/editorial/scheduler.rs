@@ -12,7 +12,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 use serde::Serialize;
 
 use crate::clock::Clock;
@@ -38,7 +38,7 @@ pub trait ScheduledJob: Send + Sync {
     fn name(&self) -> &'static str;
     /// Runs the job once at `now`. Returns one entry per system operation it ran, in execution
     /// order; empty for a housekeeping job.
-    async fn run(&self, now: DateTime<Utc>) -> Vec<ExecutedJob>;
+    async fn run(&self, now: Timestamp) -> Vec<ExecutedJob>;
 }
 
 /// One system operation a run executed. Its JSON form is the object of
@@ -142,7 +142,7 @@ mod tests {
     use super::*;
 
     /// Which job ran at which time, in run order.
-    type Log = Arc<Mutex<Vec<(&'static str, DateTime<Utc>)>>>;
+    type Log = Arc<Mutex<Vec<(&'static str, Timestamp)>>>;
 
     /// A job that records the time it ran at and reports one executed operation when `reports`.
     struct Recorder {
@@ -157,7 +157,7 @@ mod tests {
             self.name
         }
 
-        async fn run(&self, now: DateTime<Utc>) -> Vec<ExecutedJob> {
+        async fn run(&self, now: Timestamp) -> Vec<ExecutedJob> {
             self.log.lock().expect("the log").push((self.name, now));
             if self.reports {
                 vec![ExecutedJob {
@@ -174,17 +174,17 @@ mod tests {
         }
     }
 
-    struct Fixed(DateTime<Utc>);
+    struct Fixed(Timestamp);
 
     impl Clock for Fixed {
-        fn now(&self) -> DateTime<Utc> {
+        fn now(&self) -> Timestamp {
             self.0
         }
     }
 
     #[laravel::test]
     async fn a_run_runs_the_fixed_jobs_in_their_order_then_the_registered_ones_at_one_now() {
-        let now: DateTime<Utc> = "2026-12-08T09:00:01Z".parse().expect("a time");
+        let now: Timestamp = "2026-12-08T09:00:01Z".parse().expect("a time");
         let log = Arc::new(Mutex::new(Vec::new()));
         let job = |name, reports| {
             Box::new(Recorder {

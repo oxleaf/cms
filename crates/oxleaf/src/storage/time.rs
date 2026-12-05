@@ -2,16 +2,25 @@
 //! fixed-width text `YYYY-MM-DDTHH:MM:SS.sssZ` in which a time is bound on both databases and
 //! stored on SQLite.
 
-use chrono::{DateTime, NaiveDateTime, Utc};
+use laravel::time::Timestamp;
 
 use super::StorageError;
 
-/// The fixed-width form of a stored time.
-const FORMAT: &str = "%Y-%m-%dT%H:%M:%S%.3fZ";
+/// The fixed-width form of a stored time: where its separators stand, and its length.
+const SEPARATORS: [(usize, u8); 7] = [
+    (4, b'-'),
+    (7, b'-'),
+    (10, b'T'),
+    (13, b':'),
+    (16, b':'),
+    (19, b'.'),
+    (23, b'Z'),
+];
+const LENGTH: usize = 24;
 
 /// A time truncated to whole milliseconds, as storage writes and binds it.
 #[allow(dead_code, reason = "the primitives of the storage slice use it")]
-pub(crate) fn truncate(at: DateTime<Utc>) -> DateTime<Utc> {
+pub(crate) fn truncate(at: Timestamp) -> Timestamp {
     crate::clock::truncate_to_millis(at)
 }
 
@@ -20,17 +29,23 @@ pub(crate) fn truncate(at: DateTime<Utc>) -> DateTime<Utc> {
     not(any(feature = "postgres", feature = "sqlite")),
     allow(dead_code, reason = "nothing binds a time without a database feature")
 )]
-pub(crate) fn to_text(at: DateTime<Utc>) -> String {
-    truncate(at).format(FORMAT).to_string()
+pub(crate) fn to_text(at: Timestamp) -> String {
+    format!("{:.3}", truncate(at))
 }
 
 /// A time read back from its fixed-width text.
 #[allow(dead_code, reason = "the reads of the storage slice use it")]
-pub(crate) fn from_text(text: &str) -> Result<DateTime<Utc>, StorageError> {
-    if text.len() == 24
-        && let Ok(at) = NaiveDateTime::parse_from_str(text, FORMAT)
-    {
-        return Ok(at.and_utc());
+pub(crate) fn from_text(text: &str) -> Result<Timestamp, StorageError> {
+    let bytes = text.as_bytes();
+    let fixed_width = bytes.len() == LENGTH
+        && bytes.iter().enumerate().all(|(at, byte)| {
+            match SEPARATORS.iter().find(|(position, _)| *position == at) {
+                Some((_, separator)) => byte == separator,
+                None => byte.is_ascii_digit(),
+            }
+        });
+    if fixed_width && let Ok(at) = text.parse::<Timestamp>() {
+        return Ok(at);
     }
     Err(StorageError::Database {
         message: format!("a stored time is not in the form YYYY-MM-DDTHH:MM:SS.sssZ: {text:?}"),
@@ -41,10 +56,8 @@ pub(crate) fn from_text(text: &str) -> Result<DateTime<Utc>, StorageError> {
 mod tests {
     use super::*;
 
-    fn at(text: &str) -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(text)
-            .expect("a time")
-            .with_timezone(&Utc)
+    fn at(text: &str) -> Timestamp {
+        text.parse().expect("a time")
     }
 
     #[test]
@@ -62,6 +75,10 @@ mod tests {
             "2026-11-05T10:00:00.123Z"
         );
         assert_eq!(
+            to_text(at("0999-11-05T10:00:00.1Z")),
+            "0999-11-05T10:00:00.100Z"
+        );
+        assert_eq!(
             truncate(at("2026-11-05T10:00:00.1239Z")),
             at("2026-11-05T10:00:00.123Z")
         );
@@ -77,6 +94,9 @@ mod tests {
             "2026-12-01T12:00:00Z",
             "2026-12-01T12:00:00.123+00:00",
             "2026-12-01 12:00:00.123Z",
+            "2026-12-01t12:00:00.123Z",
+            "2026-12-01T12:00:00.123z",
+            "2026-13-01T12:00:00.123Z",
             "",
         ] {
             assert!(from_text(text).is_err(), "{text}");

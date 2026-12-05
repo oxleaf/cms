@@ -2,7 +2,7 @@
 
 use std::future::Future;
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -79,7 +79,7 @@ pub enum Permission {
 /// transaction.
 pub struct ActionCx<'a> {
     principal: &'a Principal,
-    now: DateTime<Utc>,
+    now: Timestamp,
     runtime: &'a Runtime,
     tx: Tx,
     /// The signed-in session the transport ran the dispatch in, if any.
@@ -98,7 +98,7 @@ impl std::fmt::Debug for ActionCx<'_> {
 impl<'a> ActionCx<'a> {
     pub(crate) fn new(
         principal: &'a Principal,
-        now: DateTime<Utc>,
+        now: Timestamp,
         runtime: &'a Runtime,
         tx: Tx,
     ) -> ActionCx<'a> {
@@ -127,7 +127,7 @@ impl ActionCx<'_> {
     /// The dispatch's now: read once from `oxleaf::clock::Clock`; every timestamp the action
     /// writes is this value.
     #[must_use]
-    pub fn now(&self) -> DateTime<Utc> {
+    pub fn now(&self) -> Timestamp {
         self.now
     }
 

@@ -1868,8 +1868,8 @@ async fn the_typed_read_is_the_typed_value_of_the_read_form() {
     })));
     assert_eq!(typed.tags, [Tag::Red, Tag::Blue]);
     assert_eq!(
-        typed.starts_at.map(|time| time.to_rfc3339()).as_deref(),
-        Some("2026-12-03T09:15:30+00:00")
+        typed.starts_at.map(|time| time.to_string()).as_deref(),
+        Some("2026-12-03T09:15:30Z")
     );
     assert_eq!(typed.friends.len(), 2);
     assert_eq!(

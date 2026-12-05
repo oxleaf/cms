@@ -57,7 +57,7 @@ mod storage;
 mod users;
 pub mod ux;
 
-pub use self::app::{BootFailure, CommandOutput, TestApp, TestAppBuilder, TestStore};
+pub use self::app::{BootFailure, CommandOutput, TestApp, TestAppBuilder, TestAppClock, TestStore};
 pub use self::bin::{BinCommand, StdioProcess};
 pub use self::events::CapturedEvent;
 pub use self::ids::fixture_id;
@@ -111,7 +111,7 @@ impl Fixture {
 
     /// The seed's now: where its writes end and where a test-mode reset puts the clock
     /// (docs/spec/harness.md 5.2 rule 5, 7.1 rule 5).
-    pub(crate) fn now(self) -> chrono::DateTime<chrono::Utc> {
+    pub(crate) fn now(self) -> laravel::time::Timestamp {
         match self {
             Fixture::Ux => {
                 crate::clock::test_clock_start(None).expect("FIXTURE_NOW is an RFC 3339 UTC time")

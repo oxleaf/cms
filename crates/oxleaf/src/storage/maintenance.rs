@@ -7,7 +7,7 @@
 //! working draft's version grows. The scan and the rewrite reach leaves in the trash too, so a
 //! content migration transforms every stored copy.
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 
 use super::derived::{self, Derived, INDEX_TABLES, Previous};
 use super::exec::{Bind, Exec};
@@ -158,7 +158,7 @@ struct CopyRow {
     title: String,
     draft_derived: Option<String>,
     live_derived: Option<String>,
-    draft_updated_at: Option<DateTime<Utc>>,
+    draft_updated_at: Option<Timestamp>,
 }
 
 /// Replaces one stored copy with `document`: its body, hash, size and title, and the derived

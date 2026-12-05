@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 
 use super::TestApp;
 use crate::action::{Action, Actor, Dispatcher, Principal, ReadRegistry, Source};
@@ -89,7 +89,7 @@ pub(crate) async fn provision_user(
     user: &SeedUser,
     status: UserStatus,
     password: Option<&str>,
-    last_sign_in_at: Option<DateTime<Utc>>,
+    last_sign_in_at: Option<Timestamp>,
 ) {
     let admin_language = user.admin_language.parse().unwrap_or_else(|_| {
         panic!(

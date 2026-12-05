@@ -11,7 +11,8 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Deref;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use laravel::time::Timestamp;
+use laravel::time::civil::Date;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -620,9 +621,9 @@ impl SealedFieldValue for bool {
 }
 
 #[diagnostic::do_not_recommend]
-impl FieldValue for Option<DateTime<Utc>> {}
+impl FieldValue for Option<Timestamp> {}
 #[diagnostic::do_not_recommend]
-impl SealedFieldValue for Option<DateTime<Utc>> {
+impl SealedFieldValue for Option<Timestamp> {
     const TYPE: FieldType = FieldType::DateTime;
     type DefaultArg = NoDefault;
 
@@ -656,9 +657,9 @@ impl SealedFieldValue for Option<DateTime<Utc>> {
 }
 
 #[diagnostic::do_not_recommend]
-impl FieldValue for Option<NaiveDate> {}
+impl FieldValue for Option<Date> {}
 #[diagnostic::do_not_recommend]
-impl SealedFieldValue for Option<NaiveDate> {
+impl SealedFieldValue for Option<Date> {
     const TYPE: FieldType = FieldType::DateTime;
     type DefaultArg = NoDefault;
 
@@ -1219,12 +1220,12 @@ mod tests {
     #[test]
     fn times_are_written_in_utc_with_whole_seconds() {
         let time =
-            <Option<DateTime<Utc>>>::__read(&json!("2026-12-03T10:15:30+01:00")).expect("readable");
+            <Option<Timestamp>>::__read(&json!("2026-12-03T10:15:30+01:00")).expect("readable");
         assert_eq!(time.__write(), json!("2026-12-03T09:15:30Z"));
 
-        let date = <Option<NaiveDate>>::__read(&json!("2026-02-28")).expect("readable");
+        let date = <Option<Date>>::__read(&json!("2026-02-28")).expect("readable");
         assert_eq!(date.__write(), json!("2026-02-28"));
-        assert_eq!(<Option<NaiveDate>>::__read(&json!("2026-02-30")), None);
+        assert_eq!(<Option<Date>>::__read(&json!("2026-02-30")), None);
     }
 
     #[test]

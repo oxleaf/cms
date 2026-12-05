@@ -9,7 +9,6 @@
 //! and changes nothing (5.1 rule 4). Each endpoint does what the matching test kit method does,
 //! through the same code (rule 6).
 
-use chrono::{DateTime, Utc};
 use laravel::axum::body::Bytes;
 use laravel::http::{Response, header};
 use laravel::routing::Router;
@@ -198,12 +197,12 @@ async fn clock(body: Bytes) -> Response {
         Ok(text) => text,
         Err(response) => return response,
     };
-    let Ok(now) = DateTime::parse_from_rfc3339(text) else {
+    let Ok(now) = crate::time::parse(text) else {
         return invalid_input(format!("now must be an RFC 3339 time, not \"{text}\""));
     };
     match service::<TestClock>().await {
         Ok(clock) => {
-            clock.set(now.with_timezone(&Utc));
+            clock.set(now);
             no_content()
         }
         Err(response) => response,

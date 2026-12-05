@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::panic::AssertUnwindSafe;
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 use oxleaf::action::{Actor, ErrorData, Event, Principal, Source};
 use oxleaf::audit::{AuditCode, AuditEntry, AuditList, AuditLog, TargetKind, TargetState};
 use oxleaf::auth::provision::{self, ProvisionToken};
@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 use crate::schemas::action_lab::{self, LAB_TOKEN};
 
-fn at(text: &str) -> DateTime<Utc> {
+fn at(text: &str) -> Timestamp {
     text.parse().expect("an RFC 3339 time")
 }
 

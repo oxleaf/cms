@@ -17,7 +17,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize, Serializer};
 
 use super::store::{self, UserRecord};
@@ -97,8 +97,8 @@ pub struct UserSummary {
     pub status: UserStatus,
     pub admin_language: AdminLanguage,
     #[serde(serialize_with = "opt_wire_time")]
-    #[schemars(with = "Option<DateTime<Utc>>")]
-    pub last_sign_in_at: Option<DateTime<Utc>>,
+    #[schemars(with = "Option<crate::time::WireTime>")]
+    pub last_sign_in_at: Option<Timestamp>,
     /// Covers the name, the status and the role assignments.
     #[schemars(range(min = 1))]
     pub version: u64,
@@ -116,15 +116,15 @@ pub struct UserDetail {
     pub status: UserStatus,
     pub admin_language: AdminLanguage,
     #[serde(serialize_with = "opt_wire_time")]
-    #[schemars(with = "Option<DateTime<Utc>>")]
-    pub last_sign_in_at: Option<DateTime<Utc>>,
+    #[schemars(with = "Option<crate::time::WireTime>")]
+    pub last_sign_in_at: Option<Timestamp>,
     #[schemars(range(min = 1))]
     pub version: u64,
     pub assignments: Vec<RoleAssignment>,
     /// The time of the last versioned change.
     #[serde(serialize_with = "wire_time")]
-    #[schemars(with = "DateTime<Utc>")]
-    pub updated_at: DateTime<Utc>,
+    #[schemars(with = "crate::time::WireTime")]
+    pub updated_at: Timestamp,
     /// Who made the last versioned change, with the names stored then.
     pub updated_by: ActorRef,
     /// The pending invitation of an `invited` user; `null` for every other user.
@@ -136,11 +136,11 @@ pub struct UserDetail {
 pub struct InvitationInfo {
     /// When the invitation (or its last resend) was sent.
     #[serde(serialize_with = "wire_time")]
-    #[schemars(with = "DateTime<Utc>")]
-    pub sent_at: DateTime<Utc>,
+    #[schemars(with = "crate::time::WireTime")]
+    pub sent_at: Timestamp,
     #[serde(serialize_with = "wire_time")]
-    #[schemars(with = "DateTime<Utc>")]
-    pub expires_at: DateTime<Utc>,
+    #[schemars(with = "crate::time::WireTime")]
+    pub expires_at: Timestamp,
     /// The app clock's now is at or past `expires_at`.
     pub expired: bool,
 }
@@ -617,12 +617,9 @@ fn summary(user: UserRecord, held: Vec<store::StoredAssignment>) -> UserSummary 
     }
 }
 
-/// A time as an RFC 3339 UTC string (actions.md 8.2 rule 6).
-pub(super) fn wire_time<S: Serializer>(
-    at: &DateTime<Utc>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.serialize_str(&at.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+/// A time in its JSON form (actions.md 8.2 rule 6, architecture.md 4.1).
+pub(super) fn wire_time<S: Serializer>(at: &Timestamp, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&crate::time::wire(*at))
 }
 
 /// An optional time as an RFC 3339 UTC string or `null`.
@@ -631,7 +628,7 @@ pub(super) fn wire_time<S: Serializer>(
     reason = "the signature serde's `serialize_with` attribute calls"
 )]
 pub(super) fn opt_wire_time<S: Serializer>(
-    at: &Option<DateTime<Utc>>,
+    at: &Option<Timestamp>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
     match at {

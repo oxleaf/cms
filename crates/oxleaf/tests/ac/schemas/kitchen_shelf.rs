@@ -2,7 +2,8 @@
 //! `owner`, `friends` and `any`, and with `children(Kitchen, Shelf)` where `Shelf` is a routable
 //! content type that is not registered.
 
-use chrono::{DateTime, NaiveDate, Utc};
+use laravel::time::Timestamp;
+use laravel::time::civil::Date;
 use oxleaf::prelude::*;
 
 use super::kitchen::{KBlock, Level, Meta, Mode, Row, Tag};
@@ -26,8 +27,8 @@ pub struct Kitchen {
     #[field(required)]
     #[indexed]
     #[shared]
-    pub starts_at: Option<DateTime<Utc>>,
-    pub day: Option<NaiveDate>,
+    pub starts_at: Option<Timestamp>,
+    pub day: Option<Date>,
     pub contact: Option<Email>,
     #[field(default = Mode::Fast)]
     pub mode: Mode,

@@ -15,8 +15,8 @@
 //! appears in an output, an error, an audit entry, an event, the write log or a log line (11.5,
 //! actions.md 6.1 rule 4).
 
-use chrono::{DateTime, Utc};
 use laravel::hash::Password;
+use laravel::time::Timestamp;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -233,7 +233,7 @@ pub(crate) async fn count_change_attempt(
     principal: &Principal,
     storage: &dyn Storage,
     reader: &Reader,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(), Error> {
     let Actor::User { user } = *principal.actor() else {
         return Ok(());

@@ -12,8 +12,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use chrono::{DateTime, Utc};
 use laravel::container::Registrar;
+use laravel::time::Timestamp;
 
 use super::Fixture;
 use super::faults::FaultRegistry;
@@ -35,7 +35,7 @@ pub(crate) struct TestMode {
     /// `OXLEAF_FIXTURE` names.
     seed: Option<Fixture>,
     /// Where the test clock started: where a reset puts it when there is no seed.
-    start: DateTime<Utc>,
+    start: Timestamp,
     hooks: Vec<ResetHook>,
 }
 
@@ -47,7 +47,7 @@ impl TestMode {
 
     /// The time a reset sets the clock to: the seed's now (5.2 rule 5), else where the clock
     /// started.
-    fn now_after_reset(&self) -> DateTime<Utc> {
+    fn now_after_reset(&self) -> Timestamp {
         self.seed.map_or(self.start, Fixture::now)
     }
 }
@@ -91,7 +91,7 @@ impl HeldJobs {
 pub(crate) fn register(
     app: &mut Registrar,
     seed: Option<Fixture>,
-    start: DateTime<Utc>,
+    start: Timestamp,
     hooks: Vec<ResetHook>,
 ) {
     app.instance_as::<FaultRegistry>(Arc::new(FaultRegistry::default()));
@@ -269,6 +269,7 @@ async fn load_into(fixture: Fixture) -> Result<(), laravel::Error> {
         super::seed::Target {
             storage: service::<dyn Storage>().await?,
             clock: &clock,
+            app: None,
             schema: service::<crate::schema::SchemaDescription>().await?,
             sites: service::<crate::site::SiteRegistry>().await?,
             audit: service::<crate::audit::AuditLog>().await?,

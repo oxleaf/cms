@@ -5,9 +5,9 @@
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use laravel::auth::{Authenticate, Authenticated};
 use laravel::http::{Method, Request, Response};
+use laravel::time::Timestamp;
 use oxleaf::ErrorKind;
 use oxleaf::action::{ErrorData, Event, Principal, Source};
 use oxleaf::audit::{ActorKind, AuditCode, AuditEntry, AuditList, AuditLog, TargetKind};
@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 
 use crate::schemas::mini_note;
 
-fn at(text: &str) -> DateTime<Utc> {
+fn at(text: &str) -> Timestamp {
     text.parse().expect("an RFC 3339 time")
 }
 
@@ -2148,7 +2148,7 @@ async fn ac_ident_10_a_session_ends_7_days_after_sign_in() {
     let last = at("2026-12-08T05:00:00Z");
     let mut reads = 0;
     while now < last {
-        now += chrono::TimeDelta::hours(7);
+        now += laravel::time::SignedDuration::from_hours(7);
         app.clock().set(now);
         session_get(&app, &started)
             .await

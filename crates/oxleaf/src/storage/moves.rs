@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 
 use super::document::reject_nul;
 use super::exec::{Bind, Exec, Shared};
@@ -395,7 +395,7 @@ async fn place(
     leaf: LeafId,
     row: &LeafRow,
     index: u32,
-    at: DateTime<Utc>,
+    at: Timestamp,
 ) -> Result<(), StorageError> {
     let count = count_siblings(exec, &row.site_group, &row.area, row.parent).await?;
     let to = index.min(count.saturating_sub(1));

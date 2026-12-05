@@ -14,7 +14,9 @@
 //! `sanitize.rs`). Rules that are not about shape (lengths, ranges, maximum counts, duplicates in
 //! a relation) are not applied.
 
-use chrono::{DateTime, Datelike, NaiveDate, TimeDelta, Utc};
+use laravel::time::Timestamp;
+use laravel::time::civil::{Date, Time};
+use laravel::time::tz::Offset;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -291,12 +293,12 @@ pub(crate) fn boolean(value: &Value) -> Option<bool> {
 }
 
 /// A time of precision `date-time`: a string that the input rule of 6.6 accepts, in UTC.
-pub(crate) fn date_time(value: &Value) -> Option<DateTime<Utc>> {
+pub(crate) fn date_time(value: &Value) -> Option<Timestamp> {
     value.as_str().and_then(parse_date_time)
 }
 
 /// A date of precision `date`: a string that the input rule of 6.6 accepts.
-pub(crate) fn date(value: &Value) -> Option<NaiveDate> {
+pub(crate) fn date(value: &Value) -> Option<Date> {
     value.as_str().and_then(parse_date)
 }
 
@@ -409,32 +411,48 @@ fn digits(bytes: &[u8], range: std::ops::Range<usize>) -> Option<u32> {
 }
 
 /// `YYYY-MM-DD` at the start of `bytes`: a date that exists, in the years 0001 to 9999.
-fn full_date(bytes: &[u8]) -> Option<NaiveDate> {
+fn full_date(bytes: &[u8]) -> Option<Date> {
     if bytes.get(4) != Some(&b'-') || bytes.get(7) != Some(&b'-') {
         return None;
     }
     let year = digits(bytes, 0..4).filter(|year| (1..=9999).contains(year))?;
     let month = digits(bytes, 5..7)?;
     let day = digits(bytes, 8..10)?;
-    NaiveDate::from_ymd_opt(i32::try_from(year).ok()?, month, day)
+    Date::new(
+        i16::try_from(year).ok()?,
+        i8::try_from(month).ok()?,
+        i8::try_from(day).ok()?,
+    )
+    .ok()
 }
 
-/// Precision `date`: exactly `YYYY-MM-DD` of a date that exists, years 0001 to 9999.
-pub(crate) fn parse_date(text: &str) -> Option<NaiveDate> {
+/// Precision `date`: exactly `YYYY-MM-DD` of a date that exists, from 0001-01-01 to 9999-12-30.
+/// The bound is that of [`midnight_utc`]: a date's index value is its midnight in UTC.
+pub(crate) fn parse_date(text: &str) -> Option<Date> {
     let bytes = text.as_bytes();
     if bytes.len() == 10 {
-        full_date(bytes)
+        full_date(bytes).filter(|date| midnight_utc(*date).is_some())
     } else {
         None
     }
 }
 
+/// A date's midnight in UTC, its index value (storage.md 8.4). `None` for 9999-12-31: a
+/// `Timestamp` ends at 9999-12-30T22:00:00.999999999Z, so that every instant has a civil time
+/// at every offset.
+pub(crate) fn midnight_utc(date: Date) -> Option<Timestamp> {
+    Offset::UTC
+        .to_timestamp(date.to_datetime(Time::midnight()))
+        .ok()
+}
+
 /// Precision `date-time`: the `date-time` production of RFC 3339 section 5.6 (`T` and `Z` in
 /// either case, as its note allows), with `Z` or a numeric offset, converted to UTC with the
 /// fractional seconds dropped (not rounded). The years of the given time and of its UTC time are
-/// 0001 to 9999, so the stored form reads back. A space separator, missing seconds, a leap second
-/// (`:60`, which the admin's JavaScript cannot represent) and anything else are refused.
-pub(crate) fn parse_date_time(text: &str) -> Option<DateTime<Utc>> {
+/// 0001 to 9999, so the stored form reads back, and the UTC time is at most
+/// 9999-12-30T22:00:00Z, where a `Timestamp` ends. A space separator, missing seconds, a leap
+/// second (`:60`, which the admin's JavaScript cannot represent) and anything else are refused.
+pub(crate) fn parse_date_time(text: &str) -> Option<Timestamp> {
     let bytes = text.as_bytes();
     let date = full_date(bytes)?;
     if !matches!(bytes.get(10), Some(b'T' | b't'))
@@ -471,7 +489,7 @@ pub(crate) fn parse_date_time(text: &str) -> Option<DateTime<Utc>> {
                 return None;
             }
             at += 6;
-            let seconds = i64::from(hours * 3600 + minutes * 60);
+            let seconds = i32::try_from(hours * 3600 + minutes * 60).ok()?;
             if *sign == b'-' { -seconds } else { seconds }
         }
         _ => return None,
@@ -480,21 +498,30 @@ pub(crate) fn parse_date_time(text: &str) -> Option<DateTime<Utc>> {
         return None;
     }
 
-    // local time = UTC + offset
-    let utc = date
-        .and_hms_opt(hour, minute, second)?
-        .checked_sub_signed(TimeDelta::try_seconds(offset)?)?;
-    (1..=9999).contains(&utc.year()).then(|| utc.and_utc())
+    let time = Time::new(
+        i8::try_from(hour).ok()?,
+        i8::try_from(minute).ok()?,
+        i8::try_from(second).ok()?,
+        0,
+    )
+    .ok()?;
+    let utc = Offset::from_seconds(offset)
+        .ok()?
+        .to_timestamp(date.to_datetime(time))
+        .ok()?;
+    (1..=9999)
+        .contains(&Offset::UTC.to_datetime(utc).year())
+        .then_some(utc)
 }
 
 /// A time as stored: `YYYY-MM-DDTHH:MM:SSZ`.
-pub(crate) fn format_date_time(time: &DateTime<Utc>) -> String {
-    time.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+pub(crate) fn format_date_time(time: &Timestamp) -> String {
+    time.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
 /// A date as stored: `YYYY-MM-DD`.
-pub(crate) fn format_date(date: &NaiveDate) -> String {
-    date.format("%Y-%m-%d").to_string()
+pub(crate) fn format_date(date: &Date) -> String {
+    date.strftime("%Y-%m-%d").to_string()
 }
 
 #[cfg(test)]
@@ -523,7 +550,20 @@ mod tests {
             utc("0001-01-01T00:00:00Z").as_deref(),
             Some("0001-01-01T00:00:00Z")
         );
+        // The last time a `Timestamp` holds, given in UTC and at an offset east of it.
+        assert_eq!(
+            utc("9999-12-30T22:00:00.999Z").as_deref(),
+            Some("9999-12-30T22:00:00Z")
+        );
+        assert_eq!(
+            utc("9999-12-31T03:00:00+05:00").as_deref(),
+            Some("9999-12-30T22:00:00Z")
+        );
         for refused in [
+            "9999-12-30T22:00:01Z",
+            "9999-12-31T00:00:00Z",
+            "9999-12-31T23:59:59Z",
+            "9999-12-31T03:00:01+05:00",
             "2026-13-01T00:00:00Z",
             "2026-12-03T10:15",
             "2026-12-03 10:15:30Z",
@@ -553,7 +593,14 @@ mod tests {
                 .as_deref(),
             Some("2026-02-28")
         );
+        for bound in ["0001-01-01", "9999-12-30"] {
+            assert_eq!(
+                parse_date(bound).map(|date| format_date(&date)).as_deref(),
+                Some(bound)
+            );
+        }
         for refused in [
+            "9999-12-31",
             "2026-02-30",
             "2026-02-28T00:00:00Z",
             "2026-2-28",

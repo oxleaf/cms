@@ -19,7 +19,7 @@
 
 use std::collections::HashSet;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use laravel::time::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -45,7 +45,7 @@ use crate::storage::{Tx, Version};
 const USERS_MANAGE: &[Permission] = &[Permission::Capability(Capability::UsersManage)];
 
 /// An invitation works for 7 days after it was sent (11.6).
-pub(crate) const INVITATION_LIFETIME: TimeDelta = TimeDelta::days(7);
+pub(crate) const INVITATION_LIFETIME: SignedDuration = SignedDuration::from_hours(7 * 24);
 
 // --- Inputs --------------------------------------------------------------------------------------
 
@@ -120,8 +120,8 @@ pub struct UserResult {
 pub struct InvitationResult {
     pub user: UserId,
     #[serde(serialize_with = "wire_time")]
-    #[schemars(with = "DateTime<Utc>")]
-    pub expires_at: DateTime<Utc>,
+    #[schemars(with = "crate::time::WireTime")]
+    pub expires_at: Timestamp,
 }
 
 /// The output of `UpdateUser`: the user and its version after the action.
@@ -711,7 +711,7 @@ pub(super) async fn write(
     tx: &mut Tx,
     user: &UserRecord,
     base: Version,
-    versioned: Option<(&ActorRef, DateTime<Utc>)>,
+    versioned: Option<(&ActorRef, Timestamp)>,
 ) -> Result<(), Error> {
     if store::update_user(tx, user, base.get(), versioned).await? {
         Ok(())
@@ -772,7 +772,7 @@ pub(super) fn conflict(reason: &str, message: &str) -> Error {
 }
 
 /// A time as an RFC 3339 UTC string (actions.md 8.2 rule 6).
-fn wire_time<S: serde::Serializer>(at: &DateTime<Utc>, serializer: S) -> Result<S::Ok, S::Error> {
+fn wire_time<S: serde::Serializer>(at: &Timestamp, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.serialize_str(&time_text(*at))
 }
 

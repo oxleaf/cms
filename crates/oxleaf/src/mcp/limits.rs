@@ -21,10 +21,10 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use chrono::{DateTime, TimeDelta, Utc};
 use laravel::axum;
 use laravel::axum::body::{Body, Bytes, HttpBody};
 use laravel::http::{Middleware, Next, Request, Response, header};
+use laravel::time::{SignedDuration, Timestamp};
 
 use super::auth::{McpPrincipal, error_response};
 use crate::action::{Actor, Error, ErrorData, ErrorKind};
@@ -35,7 +35,7 @@ use crate::install::OxleafConfig;
 pub(crate) const BODY_LIMIT: usize = 2_097_152;
 
 /// The length of a rate-limit window (12.9).
-const WINDOW: TimeDelta = TimeDelta::seconds(60);
+const WINDOW: SignedDuration = SignedDuration::from_secs(60);
 
 /// How far the route's framework timeout lies above the time limit (12.8).
 const BACKSTOP_MARGIN: Duration = Duration::from_secs(5);
@@ -195,12 +195,12 @@ pub(crate) struct RateLimiter {
 /// One token's window: when it started, and the requests counted in it.
 #[derive(Clone, Copy, Debug)]
 struct Window {
-    start: DateTime<Utc>,
+    start: Timestamp,
     count: u32,
 }
 
 impl Window {
-    fn end(self) -> DateTime<Utc> {
+    fn end(self) -> Timestamp {
         self.start + WINDOW
     }
 }
@@ -215,7 +215,7 @@ impl RateLimiter {
     ///
     /// When the token already made `limit` requests in its window: the seconds until the window
     /// ends, rounded up and at least 1. The request is not counted.
-    pub(crate) fn hit(&self, token: TokenId, now: DateTime<Utc>, limit: u32) -> Result<(), u32> {
+    pub(crate) fn hit(&self, token: TokenId, now: Timestamp, limit: u32) -> Result<(), u32> {
         if limit == 0 {
             return Ok(());
         }
@@ -252,8 +252,8 @@ impl RateLimiter {
 }
 
 /// The whole seconds from `now` until `end`, rounded up, and at least 1.
-fn seconds_until(end: DateTime<Utc>, now: DateTime<Utc>) -> u32 {
-    let millis = u64::try_from((end - now).num_milliseconds()).unwrap_or(0);
+fn seconds_until(end: Timestamp, now: Timestamp) -> u32 {
+    let millis = u64::try_from(end.duration_since(now).as_millis()).unwrap_or(0);
     u32::try_from(millis.div_ceil(1000))
         .unwrap_or(u32::MAX)
         .max(1)
@@ -315,7 +315,7 @@ fn rate_limited(seconds: u32) -> Response {
 mod tests {
     use super::*;
 
-    fn at(text: &str) -> DateTime<Utc> {
+    fn at(text: &str) -> Timestamp {
         text.parse().expect("an RFC 3339 time")
     }
 

@@ -267,7 +267,7 @@ pub(crate) async fn shift_siblings(
     parent: Option<LeafId>,
     (from, to): (u32, Option<u32>),
     delta: i64,
-    at: chrono::DateTime<chrono::Utc>,
+    at: laravel::time::Timestamp,
 ) -> Result<(), StorageError> {
     let backend = exec.backend();
     let mut binds = Vec::new();
@@ -298,7 +298,7 @@ pub(crate) async fn shift_siblings(
 pub(crate) async fn touch_leaf(
     exec: &mut Exec<'_>,
     leaf: LeafId,
-    at: chrono::DateTime<chrono::Utc>,
+    at: laravel::time::Timestamp,
 ) -> Result<(), StorageError> {
     let backend = exec.backend();
     exec.execute(

@@ -18,7 +18,7 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 
 use super::exec::{Bind, Exec, Row, Shared};
 use super::limits::{
@@ -60,7 +60,7 @@ impl Statement {
     }
 
     /// Appends a time, truncated to milliseconds (2.2 rule 2), and returns its placeholder.
-    pub(crate) fn time(&mut self, at: DateTime<Utc>) -> String {
+    pub(crate) fn time(&mut self, at: Timestamp) -> String {
         self.binds.push(Bind::Time(Some(super::time::truncate(at))));
         self.backend.time_param(self.binds.len())
     }
@@ -1182,7 +1182,7 @@ async fn load_documents(
     variant: Variant,
     site: &str,
     summaries: &[LeafSummary],
-) -> Result<BTreeMap<uuid::Uuid, (Document, String, DateTime<Utc>)>, StorageError> {
+) -> Result<BTreeMap<uuid::Uuid, (Document, String, Timestamp)>, StorageError> {
     let backend = exec.backend();
     let mut st = Statement::new(backend);
     let site_sql = st.bind(site);

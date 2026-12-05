@@ -1,6 +1,6 @@
 //! The stamp of a write (docs/spec/storage.md 5.3): who and when.
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 use uuid::Uuid;
 
 use crate::audit::{ActorKind, ActorRef};
@@ -13,7 +13,7 @@ pub struct Stamp {
     pub actor: StampActor,
     pub source: StampSource,
     /// Truncated to milliseconds when stored.
-    pub at: DateTime<Utc>,
+    pub at: Timestamp,
     /// Stored beside the actor, never interpreted by storage.
     pub names: StampNames,
 }

@@ -13,7 +13,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 
 use super::Backend;
 use super::index_state::CurrentScopes;
@@ -100,7 +100,7 @@ pub(crate) enum Bind {
     Bool(Option<bool>),
     Uuid(Option<uuid::Uuid>),
     /// A time, bound as its fixed-width text (2.2 rule 2); place it with `Backend::time_param`.
-    Time(Option<DateTime<Utc>>),
+    Time(Option<Timestamp>),
     /// Canonical JSON text; place it with `Backend::json_param`.
     Json(Option<String>),
 }
@@ -195,8 +195,8 @@ impl From<f64> for Bind {
     }
 }
 
-impl From<DateTime<Utc>> for Bind {
-    fn from(at: DateTime<Utc>) -> Bind {
+impl From<Timestamp> for Bind {
+    fn from(at: Timestamp) -> Bind {
         Bind::Time(Some(at))
     }
 }
@@ -214,9 +214,9 @@ pub(crate) use self::none::{Connection, Exec, Row, Transaction, commit, rollback
 mod framework {
     use std::borrow::Cow;
 
-    use chrono::{DateTime, Utc};
     use laravel::db::sqlx::{self, AssertSqlSafe};
     use laravel::db::{AnyConnection, AnyQuery, AnyRow, AnyTransaction, Value};
+    use laravel::time::Timestamp;
     use serde_json::Value as Json;
 
     use super::{Bind, Shared};
@@ -420,11 +420,11 @@ mod framework {
             self.get(column)
         }
 
-        pub(crate) fn time(&self, column: &str) -> Result<DateTime<Utc>, StorageError> {
+        pub(crate) fn time(&self, column: &str) -> Result<Timestamp, StorageError> {
             time::from_text(&self.text(column)?)
         }
 
-        pub(crate) fn opt_time(&self, column: &str) -> Result<Option<DateTime<Utc>>, StorageError> {
+        pub(crate) fn opt_time(&self, column: &str) -> Result<Option<Timestamp>, StorageError> {
             self.opt_text(column)?
                 .map(|text| time::from_text(&text))
                 .transpose()
@@ -490,7 +490,7 @@ mod none {
     use std::convert::Infallible;
     use std::marker::PhantomData;
 
-    use chrono::{DateTime, Utc};
+    use laravel::time::Timestamp;
 
     use super::{Bind, Shared};
     use crate::storage::{Backend, StorageError};
@@ -606,14 +606,11 @@ mod none {
             match self.never {}
         }
 
-        pub(crate) fn time(&self, _column: &str) -> Result<DateTime<Utc>, StorageError> {
+        pub(crate) fn time(&self, _column: &str) -> Result<Timestamp, StorageError> {
             match self.never {}
         }
 
-        pub(crate) fn opt_time(
-            &self,
-            _column: &str,
-        ) -> Result<Option<DateTime<Utc>>, StorageError> {
+        pub(crate) fn opt_time(&self, _column: &str) -> Result<Option<Timestamp>, StorageError> {
             match self.never {}
         }
 
@@ -640,17 +637,15 @@ mod none {
 
 #[cfg(all(test, feature = "testing"))]
 mod tests {
-    use chrono::{DateTime, Utc};
+    use laravel::time::Timestamp;
     use serde_json::json;
 
     use super::Bind;
     use crate::storage::{Backend, StorageError};
     use crate::testing::TestApp;
 
-    fn at(text: &str) -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(text)
-            .expect("a time")
-            .with_timezone(&Utc)
+    fn at(text: &str) -> Timestamp {
+        text.parse().expect("a time")
     }
 
     /// The statements of the storage slice stand on this: runtime SQL with typed parameters,

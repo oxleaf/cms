@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 use serde_json::{Value, json};
 
 use super::stamp::actor_ref;
@@ -25,7 +25,7 @@ pub enum StorageError {
         current: Version,
         actor: StampActor,
         names: StampNames,
-        at: DateTime<Utc>,
+        at: Timestamp,
     },
     NotFound {
         leaf: Option<LeafId>,

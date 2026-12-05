@@ -4,7 +4,7 @@
 
 use std::fmt;
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use laravel::time::Timestamp;
 use serde_json::{Map, Value, json};
 
 use crate::audit::ActorRef;
@@ -96,7 +96,7 @@ pub enum ErrorData {
     StaleVersion {
         current_version: Version,
         actor: ActorRef,
-        at: DateTime<Utc>,
+        at: Timestamp,
     },
     InUse {
         usages: Vec<Value>,
@@ -108,7 +108,7 @@ pub enum ErrorData {
     },
     Trashed {
         trashed_by: ActorRef,
-        trashed_at: DateTime<Utc>,
+        trashed_at: Timestamp,
     },
     ValidationFailed {
         problems: Vec<Problem>,
@@ -282,10 +282,8 @@ fn actor_json(actor: &ActorRef) -> Value {
     serde_json::to_value(actor).unwrap_or(Value::Null)
 }
 
-/// An RFC 3339 UTC time with the `Z` suffix and no more fraction digits than it needs.
-pub(crate) fn time_text(at: DateTime<Utc>) -> String {
-    at.to_rfc3339_opts(SecondsFormat::AutoSi, true)
-}
+/// The JSON form of a time (docs/spec/architecture.md 4.1).
+pub(crate) use crate::time::wire as time_text;
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -315,7 +313,7 @@ mod tests {
         }
     }
 
-    fn at() -> DateTime<Utc> {
+    fn at() -> Timestamp {
         "2026-12-01T12:00:00Z".parse().expect("a time")
     }
 

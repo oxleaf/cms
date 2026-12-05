@@ -4,7 +4,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use laravel::time::Timestamp;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -52,7 +52,7 @@ pub struct ReadMeta {
 /// content.
 pub struct ReadCx<'a> {
     principal: &'a Principal,
-    now: DateTime<Utc>,
+    now: Timestamp,
     runtime: &'a Runtime,
     /// The signed-in session the transport ran the read in, if any.
     session: Option<CurrentUser>,
@@ -76,7 +76,7 @@ impl ReadCx<'_> {
 
     /// The app clock's now, read once for the read.
     #[must_use]
-    pub fn now(&self) -> DateTime<Utc> {
+    pub fn now(&self) -> Timestamp {
         self.now
     }
 
