@@ -2,12 +2,13 @@
 //! typed binds (`laravel::db::Value`) on the app's default connection of Laravel Rust, on the
 //! storage handle or on the transaction of a `Tx`, read back with `laravel::db::FromRow`.
 //!
-//! Every statement goes through [`Exec`], the one wrapper of 2.1. It counts the statement for
-//! `Storage::statements_executed` (13.2), truncates a bound time to whole milliseconds (2.2 rule
-//! 2), sends a read on the connection to the write connection (5.5 rule 3, D-FIT-08), runs a write
-//! that returns rows through the framework's returning methods, and maps database errors to
-//! `StorageError` (`Busy` for a lock timeout, a deadlock or a serialization failure; `Database`
-//! for the rest, 5.5 rule 9). Placeholders are `$1`, `$2`, … on both databases; the forms that
+//! Every statement goes through [`Exec`], the one wrapper of 2.1. Inside `Tx::scope` a `Tx` runs
+//! its statements on the default connection, which then joins the transaction (5.1). It counts the
+//! statement for `Storage::statements_executed` (13.2), truncates a bound time to whole
+//! milliseconds (2.2 rule 2), sends a read on the connection to the write connection (5.5 rule 3,
+//! D-FIT-08), runs a write that returns rows through the framework's returning methods, and maps
+//! database errors to `StorageError` (`Busy` for a lock timeout, a deadlock or a serialization
+//! failure; `Database` for the rest, 5.5 rule 9). Placeholders are `$1`, `$2`, … on both databases; the forms that
 //! differ per database are those of [`Backend`].
 
 use std::sync::Arc;
@@ -94,6 +95,10 @@ pub(crate) struct Exec<'a> {
 enum Target<'a> {
     Connection(&'a AnyConnection),
     Transaction(&'a mut AnyTransaction<'static>),
+    /// A `Tx` whose transaction ended without `commit` or `rollback`: its `scope` was dropped
+    /// before it finished, which rolled the transaction back. Every statement fails, so none runs
+    /// outside the transaction.
+    Ended,
 }
 
 impl<'a> Exec<'a> {
@@ -115,6 +120,28 @@ impl<'a> Exec<'a> {
             target: Target::Transaction(transaction),
             shared,
             counted: true,
+        }
+    }
+
+    /// Statements of another module on the default connection, not counted: `Tx::framework`
+    /// while the `Tx`'s scope runs, where the connection joins its transaction.
+    pub(crate) fn uncounted_connection(
+        connection: &'a AnyConnection,
+        shared: &'a Shared,
+    ) -> Exec<'a> {
+        Exec {
+            target: Target::Connection(connection),
+            shared,
+            counted: false,
+        }
+    }
+
+    /// Statements of a `Tx` whose transaction ended: each fails with `StorageError::Database`.
+    pub(crate) fn ended(shared: &'a Shared, counted: bool) -> Exec<'a> {
+        Exec {
+            target: Target::Ended,
+            shared,
+            counted,
         }
     }
 
@@ -140,6 +167,7 @@ impl<'a> Exec<'a> {
         let target = match &mut self.target {
             Target::Connection(connection) => Target::Connection(connection),
             Target::Transaction(transaction) => Target::Transaction(transaction),
+            Target::Ended => Target::Ended,
         };
         Exec {
             target,
@@ -158,23 +186,46 @@ impl<'a> Exec<'a> {
         self.shared.backend
     }
 
+    /// Runs `work` once what these statements wrote and read is committed: right away on storage's
+    /// connection when its task has no transaction open, else as after-commit work of the
+    /// outermost transaction, which a rollback discards (5.5 rule 10). On the connection the
+    /// framework finds the transaction its task runs in (`db::after_commit`), the scope of a `Tx`
+    /// included; a `Tx` outside its scope registers on its own transaction.
+    ///
+    /// # Errors
+    ///
+    /// `Database` when the transaction has already rolled back.
+    pub(crate) async fn after_commit<F, Fut>(&mut self, work: F) -> Result<(), StorageError>
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: Future<Output = laravel::Result<()>> + Send + 'static,
+    {
+        let registered = match &mut self.target {
+            Target::Connection(_) => laravel::db::after_commit(work).await,
+            Target::Transaction(transaction) => transaction.after_commit(work).await,
+            Target::Ended => return Err(ended()),
+        };
+        registered.map_err(database_error)
+    }
+
     /// The statement with its binds, counted. A read on the connection asks for the write
     /// connection, so it never reads from a replica that lags behind (5.5 rule 3); a statement
     /// in a transaction runs on the writer anyway.
-    fn query(&mut self, sql: &str, binds: Vec<Value<'_>>) -> AnyQuery<'_> {
-        if self.counted {
-            self.shared.count();
-        }
+    fn query(&mut self, sql: &str, binds: Vec<Value<'_>>) -> Result<AnyQuery<'_>, StorageError> {
         let mut query = match &mut self.target {
             Target::Connection(connection) => connection
                 .query(AssertSqlSafe(sql.to_owned()))
                 .use_write_connection(),
             Target::Transaction(transaction) => transaction.query(AssertSqlSafe(sql.to_owned())),
+            Target::Ended => return Err(ended()),
         };
+        if self.counted {
+            self.shared.count();
+        }
         for bind in binds {
             query = query.bind(milliseconds(bind));
         }
-        query
+        Ok(query)
     }
 
     /// Runs a statement and returns the number of rows it changed.
@@ -183,7 +234,7 @@ impl<'a> Exec<'a> {
         sql: &str,
         binds: Vec<Value<'_>>,
     ) -> Result<u64, StorageError> {
-        self.query(sql, binds)
+        self.query(sql, binds)?
             .statement()
             .await
             .map(|result| result.rows_affected())
@@ -196,7 +247,7 @@ impl<'a> Exec<'a> {
         sql: &str,
         binds: Vec<Value<'_>>,
     ) -> Result<Vec<T>, StorageError> {
-        self.query(sql, binds)
+        self.query(sql, binds)?
             .select_as()
             .await
             .map_err(database_error)
@@ -208,7 +259,7 @@ impl<'a> Exec<'a> {
         sql: &str,
         binds: Vec<Value<'_>>,
     ) -> Result<Option<T>, StorageError> {
-        self.query(sql, binds)
+        self.query(sql, binds)?
             .select_one_as()
             .await
             .map_err(database_error)
@@ -220,7 +271,7 @@ impl<'a> Exec<'a> {
         sql: &str,
         binds: Vec<Value<'_>>,
     ) -> Result<Vec<T>, StorageError> {
-        self.query(sql, binds)
+        self.query(sql, binds)?
             .insert_returning_all_as()
             .await
             .map_err(database_error)
@@ -232,7 +283,7 @@ impl<'a> Exec<'a> {
         sql: &str,
         binds: Vec<Value<'_>>,
     ) -> Result<Vec<T>, StorageError> {
-        self.query(sql, binds)
+        self.query(sql, binds)?
             .update_returning_all_as()
             .await
             .map_err(database_error)
@@ -261,9 +312,26 @@ impl Decode for StoredJson {
     }
 }
 
-/// Commits the framework transaction.
+/// Commits the framework transaction, or releases its savepoint. After-commit work that fails does
+/// not undo a root commit: the framework then returns an `AfterCommitError` although the data is
+/// committed (`laravel-rust-core-0.2.0/src/db/callbacks.rs:306-327`), so the error is reported and
+/// the commit succeeds (5.5 rule 10; actions.md 3.4 step 10).
 pub(crate) async fn commit(transaction: Transaction) -> Result<(), StorageError> {
-    transaction.commit().await.map_err(database_error)
+    match transaction.commit().await {
+        Ok(()) => Ok(()),
+        Err(error) if error.is::<laravel::db::AfterCommitError>() => {
+            laravel::report(error);
+            Ok(())
+        }
+        Err(error) => Err(database_error(error)),
+    }
+}
+
+/// The error of every statement of a `Tx` whose scope was dropped before it finished.
+pub(crate) fn ended() -> StorageError {
+    StorageError::Database {
+        message: "the transaction ended when its scope was dropped".to_owned(),
+    }
 }
 
 /// Rolls the framework transaction back.

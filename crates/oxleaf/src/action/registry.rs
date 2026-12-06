@@ -7,6 +7,7 @@ use std::str::FromStr;
 
 use serde_json::Value;
 
+use super::dispatcher::Prelude;
 use super::{Action, ActionMeta, Dispatcher, Error, Principal, decode, schema};
 use crate::audit::AuditCode;
 
@@ -20,6 +21,7 @@ type RunAction = for<'a> fn(
     &'a Principal,
     Value,
     &'a [String],
+    Prelude,
 ) -> BoxFuture<'a, Result<Value, Error>>;
 
 /// One action of the registry (3.2).
@@ -70,14 +72,16 @@ impl ActionEntry {
         self.command
     }
 
-    /// Runs the entry with a JSON input: decode (3.4 step 2), then the pipeline from step 3.
+    /// Runs the entry with a JSON input: decode (3.4 step 2), then the pipeline from step 3 with
+    /// what the dispatch did before it authenticated the principal.
     pub(crate) fn run<'a>(
         &'a self,
         dispatcher: &'a Dispatcher,
         principal: &'a Principal,
         input: Value,
+        prelude: Prelude,
     ) -> BoxFuture<'a, Result<Value, Error>> {
-        (self.run)(dispatcher, principal, input, &self.non_nullable)
+        (self.run)(dispatcher, principal, input, &self.non_nullable, prelude)
     }
 }
 
@@ -86,10 +90,13 @@ fn run<'a, A: Action>(
     principal: &'a Principal,
     input: Value,
     non_nullable: &'a [String],
+    prelude: Prelude,
 ) -> BoxFuture<'a, Result<Value, Error>> {
     Box::pin(async move {
         let action: A = decode::decode(A::META.wire_name, input, non_nullable)?;
-        let output = dispatcher.pipeline(principal, action, true).await?;
+        let output = dispatcher
+            .pipeline(principal, action, Some(prelude))
+            .await?;
         serde_json::to_value(output).map_err(|error| {
             Error::new(
                 super::ErrorKind::Internal,

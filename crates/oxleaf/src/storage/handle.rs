@@ -2,6 +2,10 @@
 //!
 //! Both implementations share it; what differs per database (the version check, how a
 //! transaction begins, the SQLite write lock) is in `postgres/` and `sqlite/`.
+//!
+//! Its reads and `begin` join a framework transaction that their task has open on the default
+//! connection, as every framework query does (5.5 rules 3 and 4, D-FIT-07): a read there sees that
+//! transaction's state, and `begin` opens a savepoint of it.
 
 use std::sync::Arc;
 
@@ -25,8 +29,7 @@ use crate::site::SiteRegistry;
 
 pub(crate) struct Handle {
     shared: Arc<Shared>,
-    /// The default connection, opted out of any transaction a caller has open in its task: the
-    /// handle reads committed state, and `begin` always opens a transaction of its own.
+    /// The default connection.
     connection: Connection,
     engine: Engine,
     /// Set once the database's version was found supported. The check runs on first use, not at
@@ -51,7 +54,6 @@ impl Handle {
         clock: Arc<dyn Clock>,
         roles: Arc<Roles>,
     ) -> Result<Handle, StorageError> {
-        let connection = connection.outside_transaction();
         let engine = match backend {
             #[cfg(feature = "postgres")]
             Backend::Postgres => Engine::Postgres,
@@ -111,12 +113,12 @@ impl Storage for Handle {
             #[cfg(feature = "postgres")]
             Engine::Postgres => {
                 let transaction = super::postgres::begin(&self.connection).await?;
-                Ok(Tx::new(transaction, shared, None))
+                Ok(Tx::new(transaction, self.connection.clone(), shared, None))
             }
             #[cfg(feature = "sqlite")]
             Engine::Sqlite(lock) => {
                 let (transaction, guard) = super::sqlite::begin(&self.connection, lock).await?;
-                Ok(Tx::new(transaction, shared, Some(guard)))
+                Ok(Tx::new(transaction, self.connection.clone(), shared, guard))
             }
         }
     }

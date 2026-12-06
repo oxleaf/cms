@@ -109,7 +109,7 @@ impl ReadCx<'_> {
         &self.runtime.audit
     }
 
-    /// Committed state outside any transaction: the auth tables and the roles.
+    /// Reads on the default connection: the auth tables and the roles.
     pub(crate) fn reader(&self) -> &crate::storage::Reader {
         &self.runtime.reader
     }

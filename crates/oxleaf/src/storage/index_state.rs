@@ -13,7 +13,7 @@
 //! the primitives leaves nothing stale (docs/spec/harness.md 7.1 rule 4).
 
 use std::collections::{BTreeMap, HashSet};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use laravel::time::Timestamp;
 
@@ -28,9 +28,10 @@ pub(crate) const LAYOUT_SCOPE: &str = "*";
 
 /// The content types this process found current, so that a query does not read
 /// `oxleaf_index_state` every time. Only "current" is remembered: a stale scope is read again
-/// before a query fails, so a rebuild by another process is noticed without a restart.
-#[derive(Debug, Default)]
-pub(crate) struct CurrentScopes(Mutex<HashSet<String>>);
+/// before a query fails, so a rebuild by another process is noticed without a restart. A clone
+/// shares the set, so after-commit work can change it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CurrentScopes(Arc<Mutex<HashSet<String>>>);
 
 impl CurrentScopes {
     fn contains(&self, scope: &str) -> bool {
@@ -106,7 +107,9 @@ pub(crate) async fn record_empty_scopes(
 }
 
 /// Which scopes are stale (8.6): reads `oxleaf_index_state` and writes the rows of scopes that
-/// have none and no leaf, at the app clock's time. One statement, two when a row was missing.
+/// have none and no leaf, at the app clock's time. One statement, two when a row was missing. The
+/// scopes it found current are remembered once what it read is committed: at once outside a
+/// transaction, else after the outermost commit.
 pub(crate) async fn status(exec: &mut Exec<'_>) -> Result<IndexStatus, StorageError> {
     let shared = exec.shared();
     let stored: BTreeMap<String, String> = exec
@@ -144,7 +147,14 @@ pub(crate) async fn status(exec: &mut Exec<'_>) -> Result<IndexStatus, StorageEr
         }
     }
     status.stale_content_types.sort();
-    shared.current_scopes.remember(current);
+    // Remembered once committed: inside a framework transaction, a rollback can still undo the
+    // rows this read saw or wrote, such as those of a rebuild or of the rows written above.
+    let known = shared.current_scopes.clone();
+    exec.after_commit(move || async move {
+        known.remember(current);
+        Ok(())
+    })
+    .await?;
     Ok(status)
 }
 

@@ -4,9 +4,10 @@
 //!
 //! `Access` reads the principal's user and role assignments at every call and caches nothing, so
 //! a role change, a deactivation or a new assignment applies to the next call (12.11). It reads
-//! committed state on the app's default connection outside any transaction (`storage::Reader`),
-//! because the dispatcher authorizes with the action's `Tx` already open; only
-//! [`read_scope`](Access::read_scope) reads through the `Tx` it is given.
+//! through `storage::Reader` on the app's default connection, as any framework query does:
+//! committed state, or the state of the framework transaction its task runs in, the scope of the
+//! action's `Tx` included (storage.md 5.5 rule 3); only [`read_scope`](Access::read_scope) reads
+//! through the `Tx` it is given.
 //!
 //! Panel-limited access needs the panels that include a leaf (content-model.md 8.5): the panel
 //! paths of the leaf's group are resolved on the group's first site, and the leaf's place comes
@@ -99,17 +100,16 @@ pub enum ViewFilter {
     Panels(Vec<String>),
 }
 
-/// The app's one `Access` (editorial-access.md 12.11), which reads committed state on the
-/// default connection outside any transaction.
+/// The app's one `Access` (editorial-access.md 12.11), which reads on the default connection.
 #[laravel::container::singleton]
 async fn access(container: laravel::container::Container) -> laravel::Result<Access> {
     Ok(Access::new(
-        crate::install::committed_reader(&container).await?,
+        crate::install::storage_reader(&container).await?,
     ))
 }
 
 impl Access {
-    /// Permission evaluation over the committed state of an app's database.
+    /// Permission evaluation that reads an app's database through `reader`.
     pub(crate) fn new(reader: Reader) -> Access {
         Access { reader }
     }
@@ -119,7 +119,7 @@ impl Access {
         self.reader.shared()
     }
 
-    /// What the principal holds now, read from committed state.
+    /// What the principal holds now, as the reader sees it.
     async fn holder(&self, principal: &Principal) -> Result<Holder, Error> {
         holder(&mut self.reader.exec(), self.shared(), principal).await
     }

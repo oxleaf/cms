@@ -166,15 +166,16 @@ fn panic_text(panic: &(dyn Any + Send)) -> &str {
         .unwrap_or("a panic without a message")
 }
 
-/// A delivery that turns a panic while it is polled into an `Err`.
-struct CatchUnwind(Delivery);
+/// A boxed future (a delivery, a seed's load) that turns a panic while it is polled into an
+/// `Err`, in the task that polls it.
+pub(crate) struct CatchUnwind<T>(pub(crate) Pin<Box<dyn Future<Output = T> + Send>>);
 
-impl Future for CatchUnwind {
-    type Output = Result<laravel::Result<()>, Box<dyn Any + Send>>;
+impl<T> Future for CatchUnwind<T> {
+    type Output = Result<T, Box<dyn Any + Send>>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let delivery = self.0.as_mut();
-        match catch_unwind(AssertUnwindSafe(|| delivery.poll(cx))) {
+        let future = self.0.as_mut();
+        match catch_unwind(AssertUnwindSafe(|| future.poll(cx))) {
             Ok(Poll::Pending) => Poll::Pending,
             Ok(Poll::Ready(output)) => Poll::Ready(Ok(output)),
             Err(panic) => Poll::Ready(Err(panic)),

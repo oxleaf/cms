@@ -327,7 +327,7 @@ async fn password_sign_in(input: SignIn) -> Result<SessionStarted, Error> {
     let key = throttle::sign_in_key(&email_key);
     if let Attempt::Limited {
         retry_after_seconds,
-    } = throttle::attempt(&*storage, &key, SIGN_IN, now).await?
+    } = throttle::attempt(&runtime().await?.reader, &key, SIGN_IN, now).await?
     {
         return Err(rate_limited(retry_after_seconds));
     }
@@ -434,6 +434,22 @@ fn is_https(origin: &str) -> bool {
     origin
         .get(..8)
         .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
+}
+
+/// What actions and reads run with, from the app context: the throttle counts with its reader.
+pub(super) async fn runtime() -> Result<Arc<crate::action::Runtime>, Error> {
+    laravel::resolve::<crate::action::Runtime>()
+        .await
+        .map(Into::into)
+        .map_err(|error| {
+            Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "oxleaf::auth found no runtime; add OxleafServiceProvider to the app: {error}"
+                ),
+                ErrorData::None,
+            )
+        })
 }
 
 /// The app's storage, from the app context.
@@ -675,7 +691,7 @@ mod kit_tests {
         let app = TestApp::fixture(Fixture::Ux).await;
         app.clock().set(at("2026-12-02T09:30:00Z"));
         throttle::attempt(
-            &*app.storage(),
+            &app.resolve::<crate::action::Runtime>().reader,
             "sign_in:eddie@oxleaf.test",
             SIGN_IN,
             at("2026-12-02T09:29:00Z"),

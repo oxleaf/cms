@@ -4166,3 +4166,106 @@ async fn auth_prune_ends_sessions_that_are_no_longer_valid_and_drops_old_invitat
     assert!(executed.is_empty(), "{executed:?}");
     assert_eq!(audit_count(&app).await, 10);
 }
+
+// --- AC-IDENT-58: a caller's rollback keeps a counted attempt ------------------------------------
+
+#[laravel::test]
+async fn ac_ident_58_a_callers_rollback_keeps_a_counted_change_password_attempt() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let eddie = app.as_user("eddie");
+    let mut kinds = Vec::new();
+
+    for _ in 0..6 {
+        let rolled_back = app
+            .app()
+            .scope(async || {
+                laravel::db::transaction(async |_| {
+                    let error = eddie
+                        .dispatch(ChangePassword {
+                            current_password: WRONG_PASSWORD.into(),
+                            new_password: NEW_PASSWORD.into(),
+                        })
+                        .await
+                        .expect_err("a wrong current password");
+                    Err::<(), _>(laravel::Error::from(error))
+                })
+                .await
+            })
+            .await;
+        let error = rolled_back.expect_err("the transaction rolls back");
+        let error = error
+            .downcast_ref::<oxleaf::Error>()
+            .expect("the dispatch's error")
+            .clone();
+        kinds.push(error.kind);
+        if error.kind == ErrorKind::ValidationFailed {
+            assert_eq!(
+                problems(&error),
+                [(
+                    "current_password".to_owned(),
+                    "account.currentPasswordWrong".to_owned(),
+                    json!({})
+                )]
+            );
+        }
+    }
+
+    assert_eq!(
+        kinds,
+        [
+            ErrorKind::ValidationFailed,
+            ErrorKind::ValidationFailed,
+            ErrorKind::ValidationFailed,
+            ErrorKind::ValidationFailed,
+            ErrorKind::ValidationFailed,
+            ErrorKind::RateLimited,
+        ],
+        "each rolled-back transaction kept its counted attempt"
+    );
+}
+
+/// A success clears the sign-in key inside the caller's transaction, which then holds that key's
+/// row until it ends, while the next count for the key waits on its own connection. The wait ends
+/// after 5 seconds on both databases and the attempt is refused (storage.md 5.5 rule 11): the
+/// busy timeout on SQLite, the count's lock timeout on Postgres, where it would wait for ever.
+#[laravel::test]
+async fn a_count_after_a_success_in_the_same_callers_transaction_is_unavailable_within_seconds() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let eddie = app.as_user("eddie");
+    let started = std::time::Instant::now();
+
+    let second = app
+        .app()
+        .scope(async || {
+            laravel::db::transaction(async |_| {
+                eddie
+                    .dispatch(ChangePassword {
+                        current_password: FIXTURE_PASSWORD.into(),
+                        new_password: NEW_PASSWORD.into(),
+                    })
+                    .await
+                    .expect("the password changes");
+                let second = eddie
+                    .dispatch(ChangePassword {
+                        current_password: NEW_PASSWORD.into(),
+                        new_password: "another-password-2".into(),
+                    })
+                    .await;
+                Ok::<_, laravel::Error>(second)
+            })
+            .await
+        })
+        .await
+        .expect("the caller commits");
+
+    let error = second.expect_err("the second count cannot commit beside the cleared key");
+    assert_eq!(error.kind, ErrorKind::Unavailable, "{error}");
+    assert!(
+        started.elapsed() < Duration::from_secs(30),
+        "the count's wait is bounded: {:?}",
+        started.elapsed()
+    );
+    sign_in(&app, "eddie@oxleaf.test", NEW_PASSWORD)
+        .await
+        .expect("the first change committed with the caller");
+}

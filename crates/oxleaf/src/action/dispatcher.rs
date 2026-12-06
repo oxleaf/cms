@@ -4,6 +4,7 @@ use std::any::TypeId;
 use std::str::FromStr;
 use std::sync::Arc;
 
+use laravel::time::Timestamp;
 use serde_json::Value;
 
 use super::runtime::{actor_ref, conceal, user_only};
@@ -19,13 +20,14 @@ use crate::storage::{StorageError, Tx};
 /// Runs actions: a singleton of the app's container (`resolve::<Dispatcher>()`).
 ///
 /// One dispatch runs the steps of 3.4 in order: look up and decode (the dynamic path only), the
-/// user-only check, one transaction with one reading of the clock, authorize, validate, execute,
-/// one audit entry in the same transaction, commit, and after the commit the events and the write
-/// log entry. A failed step ends the dispatch with its error and rolls everything back; so does
-/// dropping the dispatch's future before the commit. Once the commit has started, the events and
-/// the write log entry follow even when the caller is gone. The one write outside the
-/// transaction is the attempt `ChangePassword` counts between the user-only check and the
-/// transaction (3.4 "Atomicity"; editorial-access.md 11.7).
+/// user-only check, one transaction with one reading of the clock, authorize, validate, execute
+/// and one audit entry inside the transaction's scope, commit, and after the outermost commit the
+/// events and the write log entry, as after-commit work of the transaction. Inside a caller's
+/// framework transaction the transaction is a savepoint of it. A failed step ends the dispatch
+/// with its error and rolls everything back; so does dropping the dispatch's future before the
+/// commit. The whole dispatch runs in the calling task. The one write outside the transaction is
+/// the attempt `ChangePassword` counts on a connection of its own before anything else is read
+/// (3.4 "Atomicity"; editorial-access.md 11.7).
 pub struct Dispatcher {
     registry: Arc<ActionRegistry>,
     runtime: Arc<Runtime>,
@@ -49,6 +51,25 @@ async fn dispatcher(
     write_log: Arc<WriteLog>,
 ) -> laravel::Result<Dispatcher> {
     Ok(Dispatcher::new(registry, runtime, emitter, write_log))
+}
+
+/// What a dispatch of a typed or dynamic path did before it authenticated the principal: its one
+/// reading of the clock, and the attempt `ChangePassword` counted, whose result the pipeline
+/// returns after the user-only check.
+pub(crate) struct Prelude {
+    now: Timestamp,
+    attempt: Result<(), Error>,
+}
+
+/// What steps 5 to 8 leave for the commit.
+enum Done<O> {
+    /// No change (TC-ACTIONS-01): nothing is audited, emitted or recorded.
+    Unchanged(O),
+    Changed {
+        output: O,
+        events: Vec<Box<dyn ContentEvent>>,
+        entry: WriteLogEntry,
+    },
 }
 
 impl Dispatcher {
@@ -89,8 +110,11 @@ impl Dispatcher {
         action: A,
     ) -> Result<A::Output, Error> {
         let outcome = async {
+            let counts = TypeId::of::<A>() == TypeId::of::<ChangePassword>();
+            let prelude = self.prelude(counts, principal).await;
             let token = self.runtime.authenticate(principal).await?;
-            with_loaded_token(token, self.pipeline(principal, action, true)).await
+            let pipeline = Box::pin(self.pipeline(principal, action, Some(prelude)));
+            with_loaded_token(token, pipeline).await
         };
         outcome.await.map_err(conceal)
     }
@@ -111,23 +135,27 @@ impl Dispatcher {
         input: Value,
     ) -> Result<Value, Error> {
         let outcome = async {
+            // Wire names are unique in the registry, and `ChangePassword` is always in it.
+            let counts = wire_name == ChangePassword::META.wire_name;
+            let prelude = self.prelude(counts, principal).await;
             let token = self.runtime.authenticate(principal).await?;
             let entry = self
                 .registry
                 .get(wire_name)
                 .ok_or_else(|| Error::not_found("action", wire_name))?;
-            with_loaded_token(token, entry.run(self, principal, input)).await
+            with_loaded_token(token, entry.run(self, principal, input, prelude)).await
         };
         outcome.await.map_err(conceal)
     }
 
     /// The path of the system operations (actions.md 7): only `SchedulerRunner` calls it, with a
     /// principal of the source `scheduler`. It runs the pipeline from step 4: no user-only check,
-    /// and the principal is not authenticated again (2.3 rule 4).
+    /// and the principal is not authenticated again (2.3 rule 4). As on every path, a
+    /// `ChangePassword` attempt is counted first.
     ///
     /// # Errors
     ///
-    /// The errors of steps 5 to 9.
+    /// `RateLimited` or `Unavailable` of a counted attempt, then the errors of steps 5 to 9.
     #[allow(
         dead_code,
         reason = "the system operations of later slices (S-16, S-23) run through it"
@@ -137,46 +165,100 @@ impl Dispatcher {
         principal: &Principal,
         action: A,
     ) -> Result<A::Output, Error> {
-        self.pipeline(principal, action, false)
+        self.pipeline(principal, action, None)
             .await
             .map_err(conceal)
     }
 
-    /// Steps 3 to 11; step 3 only when `check_user_only`.
+    /// The dispatch's one reading of the clock and, for `ChangePassword`, its counted attempt
+    /// (editorial-access.md 11.7). The count runs first, on the throttle's own connection: on
+    /// SQLite a write beside a caller's transaction that has read or written cannot commit
+    /// (storage.md 5.5 rule 11), and the dispatch's own reads join that transaction.
+    async fn prelude(&self, counts: bool, principal: &Principal) -> Prelude {
+        let now = self.runtime.clock.now();
+        let attempt = if counts {
+            crate::auth::count_change_attempt(principal, &self.runtime.reader, now).await
+        } else {
+            Ok(())
+        };
+        Prelude { now, attempt }
+    }
+
+    /// Steps 3 to 11; step 3 only with a `prelude` (the typed and dynamic paths). Without one (the
+    /// system path) the pipeline reads the clock and counts the attempt of `ChangePassword` itself,
+    /// so every path counts it.
     pub(crate) async fn pipeline<A: Action>(
         &self,
         principal: &Principal,
         action: A,
-        check_user_only: bool,
+        prelude: Option<Prelude>,
     ) -> Result<A::Output, Error> {
-        // Step 3: the user-only check.
-        if check_user_only {
-            user_only(A::META.user_only, A::META.wire_name, principal)?;
-        }
-        // Step 4: one reading of the clock, one transaction.
-        let now = self.runtime.clock.now();
-        if TypeId::of::<A>() == TypeId::of::<ChangePassword>() {
-            // Before the transaction: on SQLite it holds the write lock, and the count commits
-            // whatever the action answers.
-            crate::auth::count_change_attempt(
-                principal,
-                &*self.runtime.storage,
-                &self.runtime.reader,
-                now,
-            )
-            .await?;
-        }
-        let tx = self.runtime.storage.begin().await.map_err(storage)?;
-        let mut cx = ActionCx::new(principal, now, &self.runtime, tx);
-        // Steps 5 to 7. Dropping `cx` on an error drops the transaction, which rolls back.
-        let outcome = steps(action, &mut cx).await?;
-        let mut tx = cx.into_tx();
-        if !outcome.changed {
-            // No change (TC-ACTIONS-01): nothing is audited, emitted or recorded.
-            if let Err(error) = tx.rollback().await {
-                report_storage("rolling back a no-op", &error);
+        let Prelude { now, attempt } = match prelude {
+            Some(prelude) => {
+                // Step 3: the user-only check; the counted attempt's answer follows it.
+                user_only(A::META.user_only, A::META.wire_name, principal)?;
+                prelude
             }
-            return Ok(outcome.output);
+            None => {
+                let counts = TypeId::of::<A>() == TypeId::of::<ChangePassword>();
+                self.prelude(counts, principal).await
+            }
+        };
+        attempt?;
+        // Step 4: one transaction, a savepoint inside a caller's transaction.
+        let mut tx = self.runtime.storage.begin().await.map_err(storage)?;
+        // Steps 5 to 8 inside the transaction's scope. Dropping `tx` on an error rolls it back.
+        // The steps are boxed: the framework's scope nests them in futures of its own.
+        let done = tx
+            .scope(async |tx| Box::pin(self.steps(principal, now, action, tx)).await)
+            .await?;
+        let (output, events, entry) = match done {
+            Done::Unchanged(output) => {
+                if let Err(error) = tx.rollback().await {
+                    report_storage("rolling back a no-op", &error);
+                }
+                return Ok(output);
+            }
+            Done::Changed {
+                output,
+                events,
+                entry,
+            } => (output, events, entry),
+        };
+        // Step 10, registered before step 9: the framework runs it after the outermost commit,
+        // in this context, and discards it on a rollback. It never fails.
+        let emitter = Arc::clone(&self.emitter);
+        let write_log = Arc::clone(&self.write_log);
+        tx.after_commit(move || async move {
+            emitter.emit(events).await;
+            write_log.record(entry);
+            Ok(())
+        })
+        .await
+        .map_err(|error| {
+            report_storage("registering a dispatch's after-commit work", &error);
+            Error::internal()
+        })?;
+        // Step 9, then step 11.
+        commit(tx).await?;
+        Ok(output)
+    }
+
+    /// Steps 5 to 8: authorize, validate, execute, and the audit entry in the same transaction,
+    /// with the actor's current names.
+    async fn steps<A: Action>(
+        &self,
+        principal: &Principal,
+        now: Timestamp,
+        action: A,
+        tx: &mut Tx,
+    ) -> Result<Done<A::Output>, Error> {
+        let mut cx = ActionCx::new(principal, now, &self.runtime, tx);
+        action.authorize(&mut cx).await?;
+        action.validate(&mut cx).await?;
+        let outcome = action.execute(&mut cx).await?;
+        if !outcome.changed {
+            return Ok(Done::Unchanged(outcome.output));
         }
         let draft = outcome.audit;
         let entry = WriteLogEntry {
@@ -198,16 +280,16 @@ impl Dispatcher {
             site: draft.site.clone(),
             at: now,
         };
-        // Step 8: the audit entry, in the same transaction, with the actor's current names.
         if outcome.audit_entry {
             let code = AuditCode::from_str(A::META.audit_code).map_err(|error| {
                 Error::new(ErrorKind::Internal, error.to_string(), ErrorData::None)
             })?;
-            let actor = actor_ref(&mut tx, *principal.actor()).await?;
+            let tx = cx.tx();
+            let actor = actor_ref(tx, *principal.actor()).await?;
             self.runtime
                 .audit
                 .append(
-                    &mut tx,
+                    tx,
                     NewAuditEntry {
                         at: now,
                         actor,
@@ -222,57 +304,17 @@ impl Dispatcher {
                 )
                 .await?;
         }
-        // Steps 9 and 10, then step 11.
-        self.commit_and_emit(tx, outcome.events, entry).await?;
-        Ok(outcome.output)
-    }
-
-    /// Step 9, the commit, and step 10 after it: the events, then the write log entry. Both run
-    /// in a task of their own, so they finish even when the caller drops the dispatch's future
-    /// while they run (3.4 "Cancellation"); the task runs in the caller's app context, where the
-    /// framework's event bus lives.
-    async fn commit_and_emit(
-        &self,
-        tx: Tx,
-        events: Vec<Box<dyn ContentEvent>>,
-        entry: WriteLogEntry,
-    ) -> Result<(), Error> {
-        let emitter = Arc::clone(&self.emitter);
-        let write_log = Arc::clone(&self.write_log);
-        let work = async move {
-            commit(tx).await?;
-            emitter.emit(events).await;
-            write_log.record(entry);
-            Ok::<(), Error>(())
-        };
-        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
-            return work.await;
-        };
-        let task = match laravel::context::Context::current() {
-            Some(context) => runtime.spawn(context.scope(work)),
-            None => runtime.spawn(work),
-        };
-        task.await.unwrap_or_else(|error| {
-            laravel::report(laravel::Error::msg(format!(
-                "oxleaf: the commit of a dispatch did not finish: {error}"
-            )));
-            Err(Error::internal())
+        Ok(Done::Changed {
+            output: outcome.output,
+            events: outcome.events,
+            entry,
         })
     }
 }
 
-/// Steps 5 to 7: authorize, validate, execute.
-async fn steps<A: Action>(
-    action: A,
-    cx: &mut ActionCx<'_>,
-) -> Result<super::Outcome<A::Output>, Error> {
-    action.authorize(cx).await?;
-    action.validate(cx).await?;
-    action.execute(cx).await
-}
-
 /// Step 9: a failed commit is `Unavailable` when the database did not answer in time, else
-/// `Internal`, whose cause is logged.
+/// `Internal`, whose cause is logged. After-commit work of another package that failed after the
+/// commit is reported by the commit, which then succeeds (3.4 step 10).
 async fn commit(tx: Tx) -> Result<(), Error> {
     tx.commit().await.map_err(|error| match error {
         StorageError::Busy => Error::new(
@@ -314,5 +356,43 @@ mod tests {
         assert_send_sync::<ActionRegistry>();
         assert_send_sync::<ReadRegistry>();
         assert_send_sync::<WriteLog>();
+    }
+
+    /// The system path counts a `ChangePassword` attempt as the typed and dynamic paths do, so
+    /// the lockout does not depend on the entry point (actions.md 3.4 "Atomicity").
+    #[cfg(feature = "testing")]
+    #[laravel::test]
+    async fn the_system_path_counts_a_change_password_attempt() {
+        use crate::testing::{Fixture, TestApp, fixture_id};
+
+        let app = TestApp::fixture(Fixture::Ux).await;
+        let eddie = crate::id::UserId::from_uuid(fixture_id("user.eddie")).expect("never nil");
+        let principal = Principal::scheduler(crate::action::Actor::User { user: eddie });
+        let dispatcher = app.resolve::<Dispatcher>();
+        let mut kinds = Vec::new();
+
+        for _ in 0..6 {
+            let attempt = ChangePassword {
+                current_password: "not-the-fixture-password".into(),
+                new_password: "new-password-1".into(),
+            };
+            let error = app
+                .scope(async || dispatcher.dispatch_system(&principal, attempt).await)
+                .await
+                .expect_err("a wrong current password");
+            kinds.push(error.kind);
+        }
+
+        assert_eq!(
+            kinds,
+            [
+                ErrorKind::ValidationFailed,
+                ErrorKind::ValidationFailed,
+                ErrorKind::ValidationFailed,
+                ErrorKind::ValidationFailed,
+                ErrorKind::ValidationFailed,
+                ErrorKind::RateLimited,
+            ]
+        );
     }
 }

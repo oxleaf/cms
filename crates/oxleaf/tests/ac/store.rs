@@ -5890,3 +5890,86 @@ async fn ac_store_84_oxleaf_storage_stats_prints_the_statistics_as_one_json_obje
         "{stats}"
     );
 }
+
+// --- AC-STORE-94: a dispatch inside a caller's framework transaction ---------------------------
+
+#[laravel::test]
+async fn ac_store_94_a_callers_rollback_undoes_a_dispatch_its_audit_entry_and_its_event() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let ada = UserId::from_uuid(app.id("user.ada")).expect("never nil");
+    let user_get = async || {
+        app.as_user("ada")
+            .read_json("user_get", json!({ "user": ada }))
+            .await
+            .expect("user_get")
+    };
+    let audit_total = async || {
+        app.as_user("ada")
+            .read_json("audit_list", json!({}))
+            .await
+            .expect("audit_list")["total"]
+            .as_u64()
+            .expect("a total")
+    };
+    let rename = oxleaf::auth::UpdateAccount {
+        name: Some("Ada Lovelace".to_owned()),
+        ..oxleaf::auth::UpdateAccount::default()
+    };
+    let before = user_get().await;
+
+    let rolled_back = app
+        .app()
+        .scope(async || {
+            laravel::db::transaction(async |_| {
+                app.as_user("ada")
+                    .dispatch(rename.clone())
+                    .await
+                    .expect("UpdateAccount");
+                Err::<(), _>(laravel::Error::msg("the caller rolls back"))
+            })
+            .await
+        })
+        .await;
+
+    let error = rolled_back.expect_err("db::transaction returns the closure's error");
+    assert_eq!(error.to_string(), "the caller rolls back");
+    let after = user_get().await;
+    assert_eq!(after["name"], "Ada Admin");
+    assert_eq!(after["version"], before["version"]);
+    assert_eq!(audit_total().await, 10);
+    assert!(app.events().is_empty(), "no event was emitted");
+    assert!(app.write_log().is_empty(), "nothing was recorded");
+
+    app.app()
+        .scope(async || {
+            laravel::db::transaction(async |_| {
+                app.as_user("ada")
+                    .dispatch(rename.clone())
+                    .await
+                    .expect("UpdateAccount");
+                Ok(())
+            })
+            .await
+        })
+        .await
+        .expect("the caller commits");
+
+    assert_eq!(user_get().await["name"], "Ada Lovelace");
+    assert_eq!(audit_total().await, 11);
+    let events: Vec<&str> = app
+        .events()
+        .iter()
+        .map(oxleaf::action::ContentEvent::name)
+        .collect();
+    assert_eq!(
+        events,
+        ["AccountUpdated"],
+        "the event follows the caller's commit"
+    );
+    let log = app.write_log();
+    assert_eq!(log.len(), 1);
+    assert_eq!(
+        serde_json::to_value(&log[0]).expect("serializes")["action"],
+        "UpdateAccount"
+    );
+}

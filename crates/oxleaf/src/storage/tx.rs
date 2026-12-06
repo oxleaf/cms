@@ -3,6 +3,7 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use tokio::sync::{Mutex, OwnedMutexGuard};
@@ -24,8 +25,9 @@ use crate::search::{AssetHit, AssetSearch, LeafHit, LeafSearch, SearchPage};
 ///
 /// After [`commit`](Tx::commit) all of its writes are visible; after
 /// [`rollback`](Tx::rollback), or when the `Tx` is dropped without `commit`, none of them is,
-/// including rows other modules wrote through the same transaction (5.5 rule 2). A `Tx` opens no
-/// other transaction and offers no savepoint (rule 4).
+/// including rows other modules wrote through the same transaction (5.5 rule 2). Opened inside a
+/// framework transaction of its task, it is a savepoint of that transaction, and `commit` releases
+/// it (rule 4). A `Tx` offers no nesting API of its own.
 pub struct Tx {
     // Reads of `StorageRead` take `&self`, writes `&mut self`: the state sits behind an async
     // lock that the writes pass by with `get_mut`.
@@ -35,12 +37,53 @@ pub struct Tx {
 struct TxState {
     // Dropped in this order: the framework transaction (which rolls back when it was not
     // committed), then the SQLite write lock.
-    handle: exec::Transaction,
+    /// `None` while [`Tx::scope`] lends it to the framework, and after a scope was dropped before
+    /// it finished, which rolled the transaction back.
+    handle: Option<exec::Transaction>,
+    /// The app's default connection: while the scope runs, it joins the transaction, and the
+    /// `Tx`'s statements run on it.
+    connection: exec::Connection,
+    /// Whether the scope runs.
+    scoped: Arc<AtomicBool>,
     shared: Arc<Shared>,
+    /// The SQLite write lock of a `Tx` that is a savepoint. A `Tx` of its own leaves it to its
+    /// transaction's first after-commit callback (`sqlite::begin`).
     write_lock: Option<OwnedMutexGuard<()>>,
-    /// A write marked index scopes stale (`rename_content_type`): after the commit this process
-    /// forgets which scopes it found current, so no query it answers relies on the old state.
-    forget_scopes: bool,
+}
+
+impl TxState {
+    /// Runs statements in the transaction: on its handle, or on the joining default connection
+    /// while the scope runs. `counted`: storage's own statements (13.2).
+    fn exec(&mut self, counted: bool) -> Exec<'_> {
+        match (&mut self.handle, counted) {
+            (Some(handle), true) => Exec::transaction(handle, &self.shared),
+            (Some(handle), false) => Exec::uncounted_transaction(handle, &self.shared),
+            (None, _) if !self.scoped.load(Ordering::Acquire) => Exec::ended(&self.shared, counted),
+            (None, true) => Exec::connection(&self.connection, &self.shared),
+            (None, false) => Exec::uncounted_connection(&self.connection, &self.shared),
+        }
+    }
+
+    /// The handle, outside the scope; a `Tx` without one has ended.
+    fn take_handle(&mut self) -> Result<exec::Transaction, StorageError> {
+        self.handle.take().ok_or_else(exec::ended)
+    }
+}
+
+/// Marks a scope as running until it is dropped, also when its future is dropped midway.
+struct Scoped(Arc<AtomicBool>);
+
+impl Scoped {
+    fn enter(flag: &Arc<AtomicBool>) -> Scoped {
+        flag.store(true, Ordering::Release);
+        Scoped(Arc::clone(flag))
+    }
+}
+
+impl Drop for Scoped {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 impl fmt::Debug for Tx {
@@ -50,41 +93,39 @@ impl fmt::Debug for Tx {
 }
 
 impl Tx {
-    /// A `Tx` over an open framework transaction. On SQLite it holds the process-wide write lock
-    /// of its database until it ends (5.5 rule 8).
+    /// A `Tx` over an open framework transaction (or savepoint) of the app's default connection.
+    /// On SQLite it holds the process-wide write lock of its database until it ends, a `Tx` of its
+    /// own until the database has committed, before any after-commit work (5.5 rule 8).
     #[allow(dead_code, reason = "used only with a database feature")]
     pub(crate) fn new(
         handle: exec::Transaction,
+        connection: exec::Connection,
         shared: Arc<Shared>,
         write_lock: Option<OwnedMutexGuard<()>>,
     ) -> Tx {
         Tx {
             state: Mutex::new(TxState {
-                handle,
+                handle: Some(handle),
+                connection,
+                scoped: Arc::default(),
                 shared,
                 write_lock,
-                forget_scopes: false,
             }),
         }
     }
 
-    /// Commits every write of the transaction.
+    /// Commits every write of the transaction, or releases its savepoint (5.5 rule 4).
     ///
     /// # Errors
     ///
     /// `Busy` for a serialization failure at commit, `Database` for any other failure.
     pub async fn commit(self) -> Result<(), StorageError> {
-        let TxState {
-            handle,
-            shared,
-            write_lock,
-            forget_scopes,
-        } = self.state.into_inner();
-        let result = exec::commit(handle).await;
-        drop(write_lock);
-        if forget_scopes && result.is_ok() {
-            shared.current_scopes.forget();
-        }
+        let mut state = self.state.into_inner();
+        let result = match state.take_handle() {
+            Ok(handle) => exec::commit(handle).await,
+            Err(ended) => Err(ended),
+        };
+        drop(state.write_lock.take());
         result
     }
 
@@ -94,21 +135,66 @@ impl Tx {
     ///
     /// `Database` when the database cannot roll back.
     pub async fn rollback(self) -> Result<(), StorageError> {
-        let TxState {
-            handle, write_lock, ..
-        } = self.state.into_inner();
-        let result = exec::rollback(handle).await;
-        drop(write_lock);
+        let mut state = self.state.into_inner();
+        let result = match state.take_handle() {
+            Ok(handle) => exec::rollback(handle).await,
+            Err(ended) => Err(ended),
+        };
+        drop(state.write_lock.take());
         result
+    }
+
+    /// Runs `f` with the `Tx` inside the scope of its framework transaction
+    /// (`AnyTransaction::scope`, 5.1) and returns its result; it neither commits nor rolls back.
+    /// While `f` runs, every framework query, query-builder chain and model statement of the task
+    /// on the default connection, every queued job and framework event it dispatches and every
+    /// `db::after_commit` it registers joins the transaction, and so do the `Tx`'s own statements.
+    /// Called inside the scope, it runs `f` as it is. Not public API.
+    pub(crate) async fn scope<T>(&mut self, f: impl AsyncFnOnce(&mut Tx) -> T) -> T {
+        let state = self.state.get_mut();
+        let Some(mut handle) = state.handle.take() else {
+            return f(self).await;
+        };
+        let scoped = Scoped::enter(&state.scoped);
+        let mut output = None;
+        let entered = handle
+            .scope(async |_| {
+                output = Some(f(&mut *self).await);
+                Ok(())
+            })
+            .await;
+        self.state.get_mut().handle = Some(handle);
+        drop(scoped);
+        match (entered, output) {
+            (Ok(()), Some(output)) => output,
+            // The framework's scope returns only its callback's result.
+            _ => unreachable!("a transaction's scope runs its callback to the end"),
+        }
+    }
+
+    /// Registers `work` to run once the outermost transaction has committed; a rollback of the
+    /// `Tx`, or of a transaction it is a savepoint of, discards it (5.5 rule 10). The framework
+    /// runs it in the context it was registered in. Not public API.
+    ///
+    /// # Errors
+    ///
+    /// `Database` when the transaction has already rolled back.
+    pub(crate) async fn after_commit<F, Fut>(&mut self, work: F) -> Result<(), StorageError>
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: Future<Output = laravel::Result<()>> + Send + 'static,
+    {
+        self.state.get_mut().exec(false).after_commit(work).await
     }
 
     /// The framework's transaction handle, so that the other modules write their tables (users,
     /// tokens, the audit log, asset metadata, redirects, schedules, the trash) in the same
-    /// database transaction (5.1, FA-1). Framework code joins it with the handle
-    /// (`db::query!(tx, …)`, `tx.query(…)`) or inside `AnyTransaction::scope`. Not public API.
+    /// database transaction (5.1, FA-1): `db::query!(tx, …)`, `tx.query(…)`. `None` while
+    /// [`scope`](Tx::scope) runs, where a framework query on the default connection joins the
+    /// transaction instead. Not public API.
     #[allow(dead_code, reason = "the modules of later slices write through it")]
-    pub(crate) fn db(&mut self) -> &mut exec::Transaction {
-        &mut self.state.get_mut().handle
+    pub(crate) fn db(&mut self) -> Option<&mut exec::Transaction> {
+        self.state.get_mut().handle.as_mut()
     }
 
     /// What the storage handle and its transactions share: the schema description, the sites,
@@ -119,8 +205,7 @@ impl Tx {
 
     /// Runs storage's own statements inside the transaction.
     pub(crate) fn exec(&mut self) -> Exec<'_> {
-        let state = self.state.get_mut();
-        Exec::transaction(&mut state.handle, &state.shared)
+        self.state.get_mut().exec(true)
     }
 
     /// Runs another module's statements inside the transaction: the users, sessions and other
@@ -129,8 +214,7 @@ impl Tx {
     /// `Exec::shared` give the forms that differ per database, the clock, the sites and the
     /// roles.
     pub(crate) fn framework(&mut self) -> Exec<'_> {
-        let state = self.state.get_mut();
-        Exec::uncounted_transaction(&mut state.handle, &state.shared)
+        self.state.get_mut().exec(false)
     }
 }
 
@@ -432,7 +516,14 @@ impl Tx {
     /// `UnknownContentType` when `to` is not a content type of the schema description.
     pub async fn rename_content_type(&mut self, from: &str, to: &str) -> Result<u64, StorageError> {
         let changed = maintenance::rename_content_type(&mut self.exec(), from, to).await?;
-        self.state.get_mut().forget_scopes = true;
+        // The write forgot which scopes this process found current; a read beside the transaction
+        // may have found them current again before it commits (8.6).
+        let known = self.state.get_mut().shared.current_scopes.clone();
+        self.after_commit(move || async move {
+            known.forget();
+            Ok(())
+        })
+        .await?;
         Ok(changed)
     }
 
@@ -461,22 +552,12 @@ impl Tx {
 impl StorageRead for Tx {
     async fn find(&self, spec: &QuerySpec) -> Result<Found, StorageError> {
         let mut state = self.state.lock().await;
-        let state = &mut *state;
-        reads::find(
-            &mut Exec::transaction(&mut state.handle, &state.shared),
-            spec,
-        )
-        .await
+        reads::find(&mut state.exec(true), spec).await
     }
 
     async fn count(&self, spec: &QuerySpec) -> Result<u64, StorageError> {
         let mut state = self.state.lock().await;
-        let state = &mut *state;
-        reads::count(
-            &mut Exec::transaction(&mut state.handle, &state.shared),
-            spec,
-        )
-        .await
+        reads::count(&mut state.exec(true), spec).await
     }
 
     async fn resolve_path(
@@ -486,8 +567,7 @@ impl StorageRead for Tx {
         variant: Variant,
     ) -> Result<Option<StoredLeaf>, StorageError> {
         let mut state = self.state.lock().await;
-        let state = &mut *state;
-        let mut exec = Exec::transaction(&mut state.handle, &state.shared);
+        let mut exec = state.exec(true);
         reads::resolve_path(&mut exec, site, path, variant).await
     }
 
@@ -498,41 +578,23 @@ impl StorageRead for Tx {
         variant: Variant,
     ) -> Result<Option<StoredLeaf>, StorageError> {
         let mut state = self.state.lock().await;
-        let state = &mut *state;
-        let mut exec = Exec::transaction(&mut state.handle, &state.shared);
+        let mut exec = state.exec(true);
         reads::load(&mut exec, leaf, site, variant).await
     }
 
     async fn head(&self, leaf: LeafId, site: &str) -> Result<Option<LeafSummary>, StorageError> {
         let mut state = self.state.lock().await;
-        let state = &mut *state;
-        reads::head(
-            &mut Exec::transaction(&mut state.handle, &state.shared),
-            leaf,
-            site,
-        )
-        .await
+        reads::head(&mut state.exec(true), leaf, site).await
     }
 
     async fn localizations(&self, leaf: LeafId) -> Result<Vec<LeafSummary>, StorageError> {
         let mut state = self.state.lock().await;
-        let state = &mut *state;
-        reads::localizations(
-            &mut Exec::transaction(&mut state.handle, &state.shared),
-            leaf,
-        )
-        .await
+        reads::localizations(&mut state.exec(true), leaf).await
     }
 
     async fn ancestors(&self, leaf: LeafId, site: &str) -> Result<Vec<LeafSummary>, StorageError> {
         let mut state = self.state.lock().await;
-        let state = &mut *state;
-        reads::ancestors(
-            &mut Exec::transaction(&mut state.handle, &state.shared),
-            leaf,
-            site,
-        )
-        .await
+        reads::ancestors(&mut state.exec(true), leaf, site).await
     }
 
     async fn descendant_count(
@@ -541,20 +603,13 @@ impl StorageRead for Tx {
         include_trashed: bool,
     ) -> Result<u64, StorageError> {
         let mut state = self.state.lock().await;
-        let state = &mut *state;
-        let mut exec = Exec::transaction(&mut state.handle, &state.shared);
+        let mut exec = state.exec(true);
         reads::descendant_count(&mut exec, leaf, include_trashed).await
     }
 
     async fn revisions(&self, leaf: LeafId, site: &str) -> Result<Vec<RevisionMeta>, StorageError> {
         let mut state = self.state.lock().await;
-        let state = &mut *state;
-        reads::revisions(
-            &mut Exec::transaction(&mut state.handle, &state.shared),
-            leaf,
-            site,
-        )
-        .await
+        reads::revisions(&mut state.exec(true), leaf, site).await
     }
 
     async fn revision(
@@ -564,19 +619,13 @@ impl StorageRead for Tx {
         number: u32,
     ) -> Result<Option<Revision>, StorageError> {
         let mut state = self.state.lock().await;
-        let state = &mut *state;
-        let mut exec = Exec::transaction(&mut state.handle, &state.shared);
+        let mut exec = state.exec(true);
         reads::revision(&mut exec, leaf, site, number).await
     }
 
     async fn usages(&self, query: &UsageQuery) -> Result<UsageList, StorageError> {
         let mut state = self.state.lock().await;
-        let state = &mut *state;
-        reads::usages(
-            &mut Exec::transaction(&mut state.handle, &state.shared),
-            query,
-        )
-        .await
+        reads::usages(&mut state.exec(true), query).await
     }
 
     async fn targets(
@@ -586,50 +635,92 @@ impl StorageRead for Tx {
         variant: Variant,
     ) -> Result<Vec<TargetRow>, StorageError> {
         let mut state = self.state.lock().await;
-        let state = &mut *state;
-        let mut exec = Exec::transaction(&mut state.handle, &state.shared);
+        let mut exec = state.exec(true);
         reads::targets(&mut exec, sources, site, variant).await
     }
 
     async fn search_leaves(&self, spec: &LeafSearch) -> Result<SearchPage<LeafHit>, StorageError> {
         let mut state = self.state.lock().await;
-        let state = &mut *state;
-        reads::search_leaves(
-            &mut Exec::transaction(&mut state.handle, &state.shared),
-            spec,
-        )
-        .await
+        reads::search_leaves(&mut state.exec(true), spec).await
     }
 
     async fn search_assets(&self, spec: &AssetSearch) -> Result<Vec<AssetHit>, StorageError> {
         let mut state = self.state.lock().await;
-        let state = &mut *state;
-        reads::search_assets(
-            &mut Exec::transaction(&mut state.handle, &state.shared),
-            spec,
-        )
-        .await
+        reads::search_assets(&mut state.exec(true), spec).await
     }
 
     async fn scan(&self, spec: &ScanSpec) -> Result<ScanPage, StorageError> {
         let mut state = self.state.lock().await;
-        let state = &mut *state;
-        reads::scan(
-            &mut Exec::transaction(&mut state.handle, &state.shared),
-            spec,
-        )
-        .await
+        reads::scan(&mut state.exec(true), spec).await
     }
 
     async fn index_status(&self) -> Result<IndexStatus, StorageError> {
         let mut state = self.state.lock().await;
-        let state = &mut *state;
-        reads::index_status(&mut Exec::transaction(&mut state.handle, &state.shared)).await
+        reads::index_status(&mut state.exec(true)).await
     }
 
     async fn stats(&self) -> Result<StorageStats, StorageError> {
         let mut state = self.state.lock().await;
-        let state = &mut *state;
-        reads::stats(&mut Exec::transaction(&mut state.handle, &state.shared)).await
+        reads::stats(&mut state.exec(true)).await
+    }
+}
+
+#[cfg(all(test, feature = "testing"))]
+mod tests {
+    use crate::storage::StorageError;
+    use crate::testing::TestApp;
+
+    /// A `Tx` whose scope was dropped before it finished has ended: dropping the scope rolled its
+    /// transaction back, and every later statement, `commit` and `rollback` fails with `Database`,
+    /// so nothing of it runs outside the transaction (5.1).
+    #[laravel::test]
+    async fn a_tx_whose_scope_was_dropped_midway_fails_its_statements_commit_and_rollback() {
+        let app = TestApp::builder()
+            .configure(|ox| {
+                ox.site_group("main", |group| {
+                    group.site("main-en", |site| site.locale("en"));
+                });
+                ox.role(crate::testing::admin_role());
+            })
+            .build()
+            .await;
+        let storage = app.storage();
+
+        for commit in [true, false] {
+            let mut tx = storage.begin().await.expect("a transaction");
+            let (inserted, wait) = tokio::sync::oneshot::channel();
+            let scope = tx.scope(async move |tx| {
+                tx.exec()
+                    .execute(
+                        "INSERT INTO oxleaf_trees (site_group, tree_version) VALUES ('main', 1)",
+                        Vec::new(),
+                    )
+                    .await
+                    .expect("inserted");
+                let _ = inserted.send(());
+                std::future::pending::<()>().await;
+            });
+            tokio::select! {
+                () = scope => unreachable!("the scope never finishes"),
+                sent = wait => sent.expect("the scope wrote its row before it was dropped"),
+            }
+
+            let statement = tx.exec().execute("SELECT 1", Vec::new()).await;
+            let ended = if commit {
+                tx.commit().await
+            } else {
+                tx.rollback().await
+            };
+
+            assert!(
+                matches!(statement, Err(StorageError::Database { .. })),
+                "{statement:?}"
+            );
+            assert!(
+                matches!(ended, Err(StorageError::Database { .. })),
+                "commit {commit}: {ended:?}"
+            );
+            assert_eq!(app.database().count("oxleaf_trees").await, 0);
+        }
     }
 }

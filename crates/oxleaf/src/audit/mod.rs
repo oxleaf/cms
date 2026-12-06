@@ -46,8 +46,9 @@ pub const PER_PAGE: u32 = 50;
 /// The audit log of an app (editorial-access.md 14.2). Resolve it from the app's container:
 /// `container.resolve::<AuditLog>()`.
 ///
-/// Its reads run on committed state outside any transaction, like permission evaluation, so the
-/// dispatcher's open `Tx` (which holds SQLite's write lock) does not block them.
+/// Its reads run on the app's default connection, like permission evaluation: they see committed
+/// state, or the state of the framework transaction their task runs in (docs/spec/storage.md 5.5
+/// rule 3).
 pub struct AuditLog {
     reader: Reader,
 }
@@ -63,11 +64,11 @@ pub(crate) fn open(reader: Reader) -> AuditLog {
     AuditLog { reader }
 }
 
-/// The app's one `AuditLog` (14.2), which appends inside the caller's transaction and reads
-/// committed state outside any transaction.
+/// The app's one `AuditLog` (14.2), which appends inside the caller's transaction and reads on the
+/// default connection.
 #[laravel::container::singleton]
 async fn audit_log(container: laravel::container::Container) -> laravel::Result<AuditLog> {
-    Ok(open(crate::install::committed_reader(&container).await?))
+    Ok(open(crate::install::storage_reader(&container).await?))
 }
 
 impl AuditLog {

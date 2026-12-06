@@ -46,7 +46,8 @@ pub async fn password_forgot(email: &str) -> Result<(), Error> {
     let now = crate::clock::now();
 
     let key = throttle::forgot_key(&email_key);
-    if let Attempt::Limited { .. } = throttle::attempt(&*storage, &key, FORGOT, now).await? {
+    let reader = &session::runtime().await?.reader;
+    if let Attempt::Limited { .. } = throttle::attempt(reader, &key, FORGOT, now).await? {
         return Ok(());
     }
 

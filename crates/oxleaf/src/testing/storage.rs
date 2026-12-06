@@ -7,14 +7,13 @@
 use std::borrow::Cow;
 
 use laravel::db::Value as Bound;
-use laravel::db::sqlx::AssertSqlSafe;
 use serde_json::Value;
 
 use crate::storage::Tx;
 
-/// Runs one statement through the framework transaction handle of `tx`, as another module's
-/// write in the same action would, and returns the number of rows it changed. The statement is
-/// not storage's own, so `Storage::statements_executed` does not count it.
+/// Runs one statement through the framework transaction handle of `tx` (`Tx::framework`), as
+/// another module's write in the same action would, and returns the number of rows it changed.
+/// The statement is not storage's own, so `Storage::statements_executed` does not count it.
 ///
 /// Placeholders are written `$1`, `$2`, … on both databases. A parameter is bound by its JSON
 /// type: `null` (as text), a boolean, a whole number (64 bits) or another number, a string in
@@ -26,13 +25,10 @@ use crate::storage::Tx;
 ///
 /// Panics when the statement fails.
 pub async fn framework_execute(tx: &mut Tx, sql: &str, params: &[Value]) -> u64 {
-    let mut query = tx.db().query(AssertSqlSafe(sql.to_owned()));
-    for param in params {
-        query = query.bind(bound(param));
-    }
-    match query.statement().await {
-        Ok(result) => result.rows_affected(),
-        Err(error) => panic!("framework_execute failed: {error:#}\n\n{sql}"),
+    let binds = params.iter().map(bound).collect();
+    match tx.framework().execute(sql, binds).await {
+        Ok(changed) => changed,
+        Err(error) => panic!("framework_execute failed: {error}\n\n{sql}"),
     }
 }
 

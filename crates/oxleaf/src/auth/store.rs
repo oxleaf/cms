@@ -232,7 +232,7 @@ pub(crate) async fn find_user(tx: &mut Tx, id: UserId) -> Result<Option<UserReco
     find_user_in(&mut tx.framework(), id).await
 }
 
-/// [`find_user`] on any `Exec`: inside a `Tx`, or on committed state (`storage::Reader`).
+/// [`find_user`] on any `Exec`: inside a `Tx`, or through the `storage::Reader`.
 pub(crate) async fn find_user_in(
     exec: &mut Exec<'_>,
     id: UserId,
@@ -879,13 +879,12 @@ pub(crate) struct ThrottleRecord {
 /// attempt; any other window counts one attempt more. The statement reads and writes the row
 /// atomically on both databases, so concurrent attempts each get a count of their own.
 pub(crate) async fn count_attempt(
-    tx: &mut Tx,
+    exec: &mut Exec<'_>,
     key: &str,
     now: Timestamp,
     ended_by: Timestamp,
 ) -> Result<ThrottleRecord, Error> {
-    let rows: Vec<(Timestamp, i64)> = tx
-        .framework()
+    let rows: Vec<(Timestamp, i64)> = exec
         .insert_returning(
             "INSERT INTO oxleaf_throttles (\"key\", window_started_at, \"count\") VALUES ($1, $2, 1) \
              ON CONFLICT (\"key\") DO UPDATE SET \

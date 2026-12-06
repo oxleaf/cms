@@ -1,6 +1,6 @@
 //! The rows of the audit log (docs/spec/editorial-access.md 14.2): written inside the caller's
-//! `Tx` through the framework's transaction handle (`Tx::framework`), read on committed state
-//! through the [`Reader`](crate::storage::Reader), with the logical types of docs/spec/storage.md
+//! `Tx` through the framework's transaction handle (`Tx::framework`), read through the
+//! [`Reader`](crate::storage::Reader), with the logical types of docs/spec/storage.md
 //! 2.2: typed binds and row decoding of the framework, JSON bound as text and cast to `jsonb` on
 //! Postgres (`Backend::json_param`).
 //!

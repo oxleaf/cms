@@ -4,8 +4,9 @@
 //!
 //! The four user and role reads need the install-wide capability `users.manage` and are for users
 //! only. The capability does not depend on the target, so it is checked before the target is
-//! looked up (actions.md 4.4 item 6). They read committed state of the auth tables, outside any
-//! transaction.
+//! looked up (actions.md 4.4 item 6). They read the auth tables through `storage::Reader` on the
+//! default connection: committed state, or the state of a framework transaction their task runs
+//! in (storage.md 5.5 rule 3).
 //!
 //! `session_get` is the signed-in user's own read: it needs the session context that the
 //! transport sets after `oxleaf::auth::authenticate` resolved the request's session (see

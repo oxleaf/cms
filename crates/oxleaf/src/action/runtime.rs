@@ -20,7 +20,7 @@ pub(crate) struct Runtime {
     pub(crate) schema: Arc<SchemaDescription>,
     pub(crate) sites: Arc<SiteRegistry>,
     pub(crate) clock: Arc<dyn Clock>,
-    /// Committed state, outside any transaction: the actor's status.
+    /// Reads on the default connection without a `Tx`: the actor's status.
     pub(crate) reader: Reader,
 }
 
@@ -31,7 +31,7 @@ impl std::fmt::Debug for Runtime {
 }
 
 /// What actions and reads run with (actions.md 3.3, 8.1): the app's storage, permission
-/// evaluation, audit log and clock, and a reader of committed state on its default connection.
+/// evaluation, audit log and clock, and a reader of its default connection.
 #[laravel::container::singleton]
 async fn runtime(
     storage: Arc<dyn Storage>,
@@ -42,7 +42,7 @@ async fn runtime(
     clock: Arc<dyn Clock>,
     container: laravel::container::Container,
 ) -> laravel::Result<Runtime> {
-    let reader = crate::install::committed_reader(&container).await?;
+    let reader = crate::install::storage_reader(&container).await?;
     Ok(Runtime {
         storage,
         access,

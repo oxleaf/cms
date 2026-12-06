@@ -31,7 +31,7 @@ use crate::action::{
 };
 use crate::id::UserId;
 use crate::schema::{FieldPath, Problem, Tier};
-use crate::storage::{Reader, Storage, Version};
+use crate::storage::{Exec, Reader, Version};
 
 /// What the account actions need to be listed (actions.md 6.11): every user actor has it.
 const SELF_SERVICE: &[Permission] = &[Permission::SelfService];
@@ -220,29 +220,41 @@ impl Action for ChangePassword {
 }
 
 /// Counts a `ChangePassword` dispatch as an attempt on the acting user's sign-in throttle (11.4,
-/// 11.7), in a transaction of its own that commits at once. The dispatcher calls it after the
-/// user-only check and before it opens the action's transaction, with the dispatch's now; this is
-/// the one write outside an action's transaction (actions.md 3.4 "Atomicity"). A principal that
-/// is not a user, or whose user is not found, counts nothing: the action's own steps refuse it.
+/// 11.7). It reads the user and counts on the throttle's own connection, where the count commits
+/// at once (storage.md 5.5 rule 11). The dispatcher calls it before it authenticates the principal,
+/// with the dispatch's now, and returns its result after the user-only check; before any read of
+/// the dispatch, because on SQLite a count cannot commit beside a caller's transaction that has
+/// read or written (actions.md 3.4 "Atomicity"). This is the one write outside an action's
+/// transaction. A principal that is not a user, or whose user is not found, counts nothing: the
+/// dispatch refuses it later.
 ///
 /// # Errors
 ///
 /// `RateLimited` with `retry_after_seconds` once the window holds 5 attempts; `Unavailable` when
-/// the attempt cannot be counted; `Internal` when the user cannot be read.
+/// the attempt cannot be counted, the user's read included.
 pub(crate) async fn count_change_attempt(
     principal: &Principal,
-    storage: &dyn Storage,
     reader: &Reader,
     now: Timestamp,
 ) -> Result<(), Error> {
     let Actor::User { user } = *principal.actor() else {
         return Ok(());
     };
-    let Some(user) = store::find_user_in(&mut reader.exec(), user).await? else {
+    // The user is read on the throttle's connection too, and a failed read refuses the attempt as
+    // a failed count does: in an app's SQLite `refresh_database` test that connection is the
+    // test's one pooled connection, which a caller's transaction holds (storage.md 5.5 rule 11).
+    let connection = throttle::connection(reader);
+    let user = store::find_user_in(
+        &mut Exec::uncounted_connection(&connection, reader.shared()),
+        user,
+    )
+    .await
+    .map_err(|error| throttle::not_counted(&error))?;
+    let Some(user) = user else {
         return Ok(());
     };
     let key = throttle::sign_in_key(&user.email_key);
-    match throttle::attempt(storage, &key, SIGN_IN, now).await? {
+    match throttle::attempt(reader, &key, SIGN_IN, now).await? {
         Attempt::Allowed => Ok(()),
         Attempt::Limited {
             retry_after_seconds,

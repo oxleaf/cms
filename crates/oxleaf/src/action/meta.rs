@@ -81,7 +81,7 @@ pub struct ActionCx<'a> {
     principal: &'a Principal,
     now: Timestamp,
     runtime: &'a Runtime,
-    tx: Tx,
+    tx: &'a mut Tx,
     /// The signed-in session the transport ran the dispatch in, if any.
     session: Option<CurrentUser>,
 }
@@ -100,7 +100,7 @@ impl<'a> ActionCx<'a> {
         principal: &'a Principal,
         now: Timestamp,
         runtime: &'a Runtime,
-        tx: Tx,
+        tx: &'a mut Tx,
     ) -> ActionCx<'a> {
         ActionCx {
             principal,
@@ -109,11 +109,6 @@ impl<'a> ActionCx<'a> {
             tx,
             session: crate::auth::session::signed_in(),
         }
-    }
-
-    /// The transaction, handed back to the dispatcher after `execute`.
-    pub(crate) fn into_tx(self) -> Tx {
-        self.tx
     }
 }
 
@@ -151,7 +146,7 @@ impl ActionCx<'_> {
 
     /// The action's one transaction (`oxleaf::storage::Tx`).
     pub fn tx(&mut self) -> &mut Tx {
-        &mut self.tx
+        self.tx
     }
 
     /// The session of the request the dispatch runs for: the context that the transport set

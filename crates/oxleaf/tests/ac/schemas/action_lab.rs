@@ -23,9 +23,12 @@
 //!   `app.as_token("lab.token")`.
 //! - The test action [`TouchNote`], registered with `Oxleaf::action::<TouchNote>()`.
 //!
-//! [`LabClash`] and [`LabFlagClash`] are the two further test actions of actions.md 14; only the
-//! tests that need them register them.
+//! [`LabClash`], [`LabFlagClash`], [`QueueNote`] and [`ProbeNote`] are the further test actions of
+//! actions.md 14; only the tests that need them register them. [`LateNote`] is a test action of
+//! the kit's own tests, not of actions.md 14.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use oxleaf::action::{
@@ -269,15 +272,7 @@ impl Action for TouchNote {
 
     /// `edit` on the leaf on `site`; an unknown site or leaf is `NotFound`.
     async fn authorize(&self, cx: &mut ActionCx<'_>) -> Result<(), Error> {
-        if cx.sites().site(&self.site).is_none() {
-            return Err(not_found("site", self.site.to_string()));
-        }
-        if cx.tx().head(self.leaf, &self.site).await?.is_none() {
-            return Err(not_found("leaf", self.leaf.to_string()));
-        }
-        cx.access()
-            .leaf(cx.principal(), LeafAction::Edit, self.leaf, &self.site)
-            .await
+        authorize_note(self, cx).await
     }
 
     async fn validate(&self, _cx: &mut ActionCx<'_>) -> Result<(), Error> {
@@ -285,71 +280,353 @@ impl Action for TouchNote {
     }
 
     async fn execute(self, cx: &mut ActionCx<'_>) -> Result<Outcome<LeafState>, Error> {
-        let stored = cx
-            .tx()
-            .load(self.leaf, &self.site, Variant::Draft)
-            .await?
-            .ok_or_else(|| not_found("leaf", self.leaf.to_string()))?;
-        let summary = stored.summary;
-        let current = summary.version.unwrap_or(Version::FIRST);
-        if self.mode == TouchMode::Unchanged {
-            return Ok(Outcome::unchanged(LeafState::of(&summary, current)));
-        }
-        let stamp = Stamp {
-            actor: match *cx.principal().actor() {
-                Actor::User { user } => StampActor::User(user),
-                Actor::Token { token, .. } => StampActor::Token(token),
-                Actor::System => StampActor::System,
+        touch_note(Self::META.name, self, Added::Nothing, cx).await
+    }
+}
+
+/// `edit` on the leaf of a note action on its site; an unknown site or leaf is `NotFound`.
+#[allow(
+    clippy::result_large_err,
+    reason = "the error of an action's step, as `Action` returns it"
+)]
+async fn authorize_note(note: &TouchNote, cx: &mut ActionCx<'_>) -> Result<(), Error> {
+    if cx.sites().site(&note.site).is_none() {
+        return Err(not_found("site", note.site.to_string()));
+    }
+    if cx.tx().head(note.leaf, &note.site).await?.is_none() {
+        return Err(not_found("leaf", note.leaf.to_string()));
+    }
+    cx.access()
+        .leaf(cx.principal(), LeafAction::Edit, note.leaf, &note.site)
+        .await
+}
+
+/// The step `QueueNote` and `ProbeNote` add to `TouchNote`, right after the write and before the
+/// mode takes effect (actions.md 14).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Added {
+    Nothing,
+    /// Dispatches `LabNoteJob { leaf }`.
+    Queue,
+    /// Reads the leaf's version with a plain framework query and records it in [`PROBED`].
+    Probe,
+    /// Registers after-commit work that counts itself in [`LATE_RAN`] and fails.
+    FailAfterCommit,
+}
+
+/// What `TouchNote` executes, as the action named `name`, with the step `added`.
+#[allow(
+    clippy::result_large_err,
+    reason = "the error of an action's step, as `Action` returns it"
+)]
+async fn touch_note(
+    name: &'static str,
+    note: TouchNote,
+    added: Added,
+    cx: &mut ActionCx<'_>,
+) -> Result<Outcome<LeafState>, Error> {
+    let this = note;
+    let stored = cx
+        .tx()
+        .load(this.leaf, &this.site, Variant::Draft)
+        .await?
+        .ok_or_else(|| not_found("leaf", this.leaf.to_string()))?;
+    let summary = stored.summary;
+    let current = summary.version.unwrap_or(Version::FIRST);
+    if this.mode == TouchMode::Unchanged {
+        return Ok(Outcome::unchanged(LeafState::of(&summary, current)));
+    }
+    let stamp = Stamp {
+        actor: match *cx.principal().actor() {
+            Actor::User { user } => StampActor::User(user),
+            Actor::Token { token, .. } => StampActor::Token(token),
+            Actor::System => StampActor::System,
+        },
+        source: cx.principal().source().into(),
+        at: cx.now(),
+        names: StampNames::default(),
+    };
+    // The same storage call `UpdateLeaf` writes the working draft with: a checked write.
+    let version = cx
+        .tx()
+        .write_draft(
+            this.leaf,
+            &this.site,
+            DraftWrite {
+                expected: Some(current),
+                document: stored.document,
+                stamp,
             },
-            source: cx.principal().source().into(),
-            at: cx.now(),
-            names: StampNames::default(),
-        };
-        // The same storage call `UpdateLeaf` writes the working draft with: a checked write.
-        let version = cx
-            .tx()
-            .write_draft(
-                self.leaf,
-                &self.site,
-                DraftWrite {
-                    expected: Some(current),
-                    document: stored.document,
-                    stamp,
-                },
-            )
-            .await?;
-        match self.mode {
-            TouchMode::FailAfterWrite => {
-                return Err(Error::new(
-                    ErrorKind::Internal,
-                    "TouchNote failed after its write, as its mode asks.",
-                    ErrorData::None,
-                ));
-            }
-            TouchMode::Sleep => tokio::time::sleep(Duration::from_millis(2000)).await,
-            TouchMode::Ok | TouchMode::Unchanged => {}
+        )
+        .await?;
+    match added {
+        Added::Nothing => {}
+        Added::Queue => {
+            LabNoteJob { leaf: this.leaf }
+                .dispatch()
+                .await
+                .map_err(|error| internal(&format!("LabNoteJob was not dispatched: {error}")))?;
         }
-        let event = NoteTouched {
-            meta: EventMeta::new(Self::META.name, cx.principal(), cx.now()),
+        Added::Probe => {
+            let read = probe(this.leaf, &this.site).await?;
+            PROBED
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(read);
+        }
+        Added::FailAfterCommit => {
+            laravel::db::after_commit(|| async {
+                LATE_RAN.fetch_add(1, Ordering::SeqCst);
+                Err(laravel::Error::msg("LateNote's after-commit work fails"))
+            })
+            .await
+            .map_err(|error| {
+                internal(&format!(
+                    "the after-commit work was not registered: {error}"
+                ))
+            })?;
+        }
+    }
+    match this.mode {
+        TouchMode::FailAfterWrite => {
+            return Err(internal(&format!(
+                "{name} failed after its write, as its mode asks."
+            )));
+        }
+        TouchMode::Sleep => tokio::time::sleep(Duration::from_millis(2000)).await,
+        TouchMode::Ok | TouchMode::Unchanged => {}
+    }
+    let event = NoteTouched {
+        meta: EventMeta::new(name, cx.principal(), cx.now()),
+        leaf: this.leaf,
+        site: this.site.to_string(),
+        version,
+    };
+    let audit = AuditDraft {
+        target: Some(AuditTargetDraft {
+            kind: TargetKind::Leaf,
+            id: Some(this.leaf.as_uuid()),
+            label: summary.title.clone(),
+        }),
+        site: Some(this.site.to_string()),
+        site_group: Some(summary.site_group.clone()),
+        details: json!({ "mode": this.mode }),
+    };
+    Ok(Outcome::changed(
+        LeafState::of(&summary, version),
+        audit,
+        vec![Box::new(event)],
+    ))
+}
+
+fn internal(message: &str) -> Error {
+    Error::new(ErrorKind::Internal, message, ErrorData::None)
+}
+
+// --- QueueNote and ProbeNote ---------------------------------------------------------------------
+
+/// The versions `ProbeNote` read, oldest first, failed dispatches included.
+pub static PROBED: Mutex<Vec<i64>> = Mutex::new(Vec::new());
+
+/// The working draft's version of `leaf` on `site`, read with a plain framework query on the
+/// default connection: no transaction argument, not through `cx.tx()`.
+#[allow(
+    clippy::result_large_err,
+    reason = "the error of an action's step, as `Action` returns it"
+)]
+async fn probe(leaf: LeafId, site: &Handle) -> Result<i64, Error> {
+    let site = site.to_string();
+    laravel::db::query!(
+        "SELECT version FROM oxleaf_localizations WHERE leaf_id = {leaf} AND site = {site}"
+    )
+    .scalar::<i64>()
+    .await
+    .map_err(|error| internal(&format!("the probe failed: {error:#}")))?
+    .ok_or_else(|| not_found("leaf", leaf.to_string()))
+}
+
+/// The queued job `QueueNote` dispatches; its `handle` does nothing.
+#[derive(laravel::queue::Queueable)]
+pub struct LabNoteJob {
+    pub leaf: LeafId,
+}
+
+#[laravel::queue::job]
+impl LabNoteJob {
+    async fn handle(self) -> laravel::Result<()> {
+        Ok(())
+    }
+}
+
+/// The test action `QueueNote` (wire name `note_queue`): `TouchNote` that dispatches the framework
+/// queued job `LabNoteJob { leaf }` right after its write (AC-ACTION-79).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct QueueNote {
+    pub leaf: LeafId,
+    pub site: Handle,
+    #[serde(default)]
+    pub mode: TouchMode,
+}
+
+/// `QueueNote` on `lab.note` (`lab-en`) with a mode.
+pub fn queue(mode: TouchMode) -> QueueNote {
+    QueueNote {
+        leaf: note(),
+        site: Handle::new(SITE).expect("a handle"),
+        mode,
+    }
+}
+
+impl QueueNote {
+    fn note(&self) -> TouchNote {
+        TouchNote {
             leaf: self.leaf,
-            site: self.site.to_string(),
-            version,
-        };
-        let audit = AuditDraft {
-            target: Some(AuditTargetDraft {
-                kind: TargetKind::Leaf,
-                id: Some(self.leaf.as_uuid()),
-                label: summary.title.clone(),
-            }),
-            site: Some(self.site.to_string()),
-            site_group: Some(summary.site_group.clone()),
-            details: json!({ "mode": self.mode }),
-        };
-        Ok(Outcome::changed(
-            LeafState::of(&summary, version),
-            audit,
-            vec![Box::new(event)],
-        ))
+            site: self.site.clone(),
+            mode: self.mode,
+        }
+    }
+}
+
+impl Action for QueueNote {
+    type Output = LeafState;
+    const META: ActionMeta = ActionMeta {
+        name: "QueueNote",
+        wire_name: "note_queue",
+        title: "Touch a note and queue a job",
+        description: "TouchNote that dispatches a queued job right after its write. A test \
+                      action of the schema ActionLab.",
+        cli: false,
+        mcp: false,
+        ..TouchNote::META
+    };
+
+    async fn authorize(&self, cx: &mut ActionCx<'_>) -> Result<(), Error> {
+        authorize_note(&self.note(), cx).await
+    }
+
+    async fn validate(&self, _cx: &mut ActionCx<'_>) -> Result<(), Error> {
+        Ok(())
+    }
+
+    async fn execute(self, cx: &mut ActionCx<'_>) -> Result<Outcome<LeafState>, Error> {
+        touch_note(Self::META.name, self.note(), Added::Queue, cx).await
+    }
+}
+
+/// The test action `ProbeNote` (wire name `note_probe`): `TouchNote` that reads its leaf's version
+/// with a plain framework query right after its write and records it in [`PROBED`]
+/// (AC-ACTION-80).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProbeNote {
+    pub leaf: LeafId,
+    pub site: Handle,
+    #[serde(default)]
+    pub mode: TouchMode,
+}
+
+/// `ProbeNote` on `lab.note` (`lab-en`) with a mode.
+pub fn probe_note(mode: TouchMode) -> ProbeNote {
+    ProbeNote {
+        leaf: note(),
+        site: Handle::new(SITE).expect("a handle"),
+        mode,
+    }
+}
+
+impl ProbeNote {
+    fn note(&self) -> TouchNote {
+        TouchNote {
+            leaf: self.leaf,
+            site: self.site.clone(),
+            mode: self.mode,
+        }
+    }
+}
+
+impl Action for ProbeNote {
+    type Output = LeafState;
+    const META: ActionMeta = ActionMeta {
+        name: "ProbeNote",
+        wire_name: "note_probe",
+        title: "Touch a note and probe it",
+        description: "TouchNote that reads its note's version with a plain query right after \
+                      its write. A test action of the schema ActionLab.",
+        cli: false,
+        mcp: false,
+        ..TouchNote::META
+    };
+
+    async fn authorize(&self, cx: &mut ActionCx<'_>) -> Result<(), Error> {
+        authorize_note(&self.note(), cx).await
+    }
+
+    async fn validate(&self, _cx: &mut ActionCx<'_>) -> Result<(), Error> {
+        Ok(())
+    }
+
+    async fn execute(self, cx: &mut ActionCx<'_>) -> Result<Outcome<LeafState>, Error> {
+        touch_note(Self::META.name, self.note(), Added::Probe, cx).await
+    }
+}
+
+// --- LateNote ------------------------------------------------------------------------------------
+
+/// How often the after-commit work of `LateNote` ran.
+pub static LATE_RAN: AtomicUsize = AtomicUsize::new(0);
+
+/// The test action `LateNote` (wire name `note_late`): `TouchNote` that registers after-commit
+/// work with `db::after_commit` right after its write, which fails once it runs: another package's
+/// after-commit work that fails after the commit (actions.md 3.4 step 10).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LateNote {
+    pub leaf: LeafId,
+    pub site: Handle,
+}
+
+/// `LateNote` on `lab.note` (`lab-en`).
+pub fn late_note() -> LateNote {
+    LateNote {
+        leaf: note(),
+        site: Handle::new(SITE).expect("a handle"),
+    }
+}
+
+impl LateNote {
+    fn note(&self) -> TouchNote {
+        TouchNote {
+            leaf: self.leaf,
+            site: self.site.clone(),
+            mode: TouchMode::Ok,
+        }
+    }
+}
+
+impl Action for LateNote {
+    type Output = LeafState;
+    const META: ActionMeta = ActionMeta {
+        name: "LateNote",
+        wire_name: "note_late",
+        title: "Touch a note with failing after-commit work",
+        description: "TouchNote that registers after-commit work which fails. A test action of \
+                      the kit's own tests.",
+        cli: false,
+        mcp: false,
+        ..TouchNote::META
+    };
+
+    async fn authorize(&self, cx: &mut ActionCx<'_>) -> Result<(), Error> {
+        authorize_note(&self.note(), cx).await
+    }
+
+    async fn validate(&self, _cx: &mut ActionCx<'_>) -> Result<(), Error> {
+        Ok(())
+    }
+
+    async fn execute(self, cx: &mut ActionCx<'_>) -> Result<Outcome<LeafState>, Error> {
+        touch_note(Self::META.name, self.note(), Added::FailAfterCommit, cx).await
     }
 }
 

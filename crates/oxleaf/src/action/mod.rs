@@ -58,6 +58,9 @@ pub use self::write_log::{WriteLog, WriteLogEntry};
 pub use crate::audit::AuditTargetDraft;
 
 pub(crate) use self::error::time_text;
+/// Test mode loads a seed under it (docs/spec/harness.md 7.3).
+#[cfg(feature = "testing")]
+pub(crate) use self::event::CatchUnwind;
 pub(crate) use self::event::Emitter;
 #[cfg(feature = "testing")]
 pub(crate) use self::event::Observer;

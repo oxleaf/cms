@@ -293,32 +293,36 @@ impl<'a> Acting<'a> {
             .await
     }
 
-    /// Runs `operation` inside the app as the principal; through a session, as the transport
-    /// does: `oxleaf::auth::authenticate` for an admin request with the session's cookie (which
-    /// refreshes the session's activity), then the operation as the session's user inside the
-    /// session context.
+    /// Runs `operation` inside the app as the principal, in the calling task; through a session,
+    /// as the transport does: `oxleaf::auth::authenticate` for an admin request with the
+    /// session's cookie (which refreshes the session's activity), then the operation as the
+    /// session's user inside the session context.
     async fn call<T>(
         &self,
         operation: impl AsyncFnOnce(Principal) -> Result<T, crate::Error>,
     ) -> Result<T, crate::Error> {
         let Some(cookie) = &self.session else {
             let principal = self.principal().clone();
-            return self
-                .app
-                .scope(async move || operation(principal).await)
-                .await;
+            return self.in_app(async move || operation(principal).await).await;
         };
         let request = admin_request(self.app.sites().admin_origin(), cookie.as_deref());
-        self.app
-            .scope(async move || {
-                let current = crate::auth::authenticate(&request).await?;
-                crate::auth::session::as_signed_in(
-                    current,
-                    operation(Principal::admin(current.user)),
-                )
+        self.in_app(async move || {
+            let current = crate::auth::authenticate(&request).await?;
+            crate::auth::session::as_signed_in(current, operation(Principal::admin(current.user)))
                 .await
-            })
-            .await
+        })
+        .await
+    }
+
+    /// Runs `f` in the app's context: in the caller's when it already runs inside an app, so that
+    /// a dispatch joins a framework transaction the caller has open there (harness.md 4.3 rule 1;
+    /// `Application::scope` would start a context without it), else in a new one of the app.
+    async fn in_app<T>(&self, f: impl AsyncFnOnce() -> T) -> T {
+        if laravel::context::Context::current().is_some() {
+            f().await
+        } else {
+            self.app.scope(f).await
+        }
     }
 }
 

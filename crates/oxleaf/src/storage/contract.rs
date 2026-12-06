@@ -11,8 +11,8 @@ use crate::id::LeafId;
 use crate::query::{Found, QuerySpec};
 use crate::search::{AssetHit, AssetSearch, LeafHit, LeafSearch, SearchPage};
 
-/// The read half of the storage contract. The storage handle reads committed state; a [`Tx`]
-/// reads its own writes.
+/// The read half of the storage contract. The storage handle reads committed state, or the state
+/// of the framework transaction its task runs in (5.5 rule 3); a [`Tx`] reads its own writes.
 #[async_trait]
 pub trait StorageRead: Send + Sync {
     // Leaves: section 10.

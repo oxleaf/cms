@@ -2,7 +2,11 @@
 //!
 //! A limit allows `max` attempts within a window that starts at the first attempt and lasts
 //! `window`, on the app clock. Every attempt is counted before it is checked: [`attempt`] counts
-//! it with one atomic statement, in a transaction of its own that commits at once, and tells
+//! it with one atomic statement that commits at once on a connection of its own, the default
+//! connection's `outside_transaction()` handle, also when its caller runs inside a framework
+//! transaction, so that a caller's rollback never erases a counted attempt (storage.md 5.5 rule
+//! 11, D-FIT-07). It is the only Oxleaf code that opts out of an enclosing transaction. A wait
+//! for a lock that a caller's transaction holds ends after 5 seconds on both databases. It tells
 //! whether the attempt is within the limit. An attempt over the limit is refused without a check,
 //! and still counts, but never extends the window; the first attempt after the window ended
 //! starts a new one. A success clears the key with [`clear`], inside the transaction that records
@@ -17,7 +21,7 @@ use laravel::time::{SignedDuration, Timestamp};
 
 use super::store;
 use crate::action::{Error, ErrorData, ErrorKind};
-use crate::storage::{Storage, Tx};
+use crate::storage::{Exec, Reader, Tx};
 
 /// A rate limit: at most `max` attempts within `window`, counted from the first attempt of the
 /// window.
@@ -61,43 +65,55 @@ pub(crate) enum Attempt {
     Limited { retry_after_seconds: u32 },
 }
 
-/// Counts one attempt for `key` at `now`, commits it at once in a transaction of its own, and
-/// tells whether the attempt is within `limit`. Concurrent attempts each get a count of their
-/// own, so no more than `limit.max` of them are allowed within a window.
+/// The connection the throttle counts on: the default connection opted out of any transaction its
+/// task has open, so a count commits at once and a caller's rollback cannot undo it.
+pub(crate) fn connection(reader: &Reader) -> laravel::db::AnyConnection {
+    reader.connection().clone().outside_transaction()
+}
+
+/// Counts one attempt for `key` at `now` on the throttle's [`connection`], where it commits at
+/// once, and tells whether the attempt is within `limit`. Concurrent attempts each get a count of
+/// their own, so no more than `limit.max` of them are allowed within a window. On SQLite it takes
+/// its turn with storage's transactions (5.5 rule 8). A wait for a lock that a caller's
+/// transaction holds ends after 5 seconds on both databases, and the attempt fails: on SQLite
+/// once that transaction has read or written, on Postgres once it cleared the same key
+/// (`Reader::commit_apart`).
 ///
 /// # Errors
 ///
 /// `Unavailable` when the attempt cannot be counted and committed: the caller refuses the attempt
 /// before any check. The cause is reported, not returned.
 pub(crate) async fn attempt(
-    storage: &dyn Storage,
+    reader: &Reader,
     key: &str,
     limit: Limit,
     now: Timestamp,
 ) -> Result<Attempt, Error> {
-    let counted = async {
-        let mut tx = storage.begin().await?;
-        let row = store::count_attempt(&mut tx, key, now, now - limit.window).await?;
-        tx.commit().await?;
-        Ok::<_, Error>(row)
-    };
-    let row = counted.await.map_err(|error| {
-        laravel::report(laravel::Error::msg(format!(
-            "oxleaf: an attempt could not be counted: {}",
-            error.message
-        )));
-        Error::new(
-            ErrorKind::Unavailable,
-            "The attempt could not be counted; try again.",
-            ErrorData::None,
-        )
-    })?;
+    let connection = connection(reader);
+    let counted = reader.commit_apart(&connection, async |exec: &mut Exec<'_>| {
+        store::count_attempt(exec, key, now, now - limit.window).await
+    });
+    let row = counted.await.map_err(|error: Error| not_counted(&error))?;
     Ok(match retry_after(row, limit, now) {
         None => Attempt::Allowed,
         Some(retry_after_seconds) => Attempt::Limited {
             retry_after_seconds,
         },
     })
+}
+
+/// The error of an attempt that could not be counted, whatever the cause: `Unavailable`, which
+/// refuses the attempt (11.4). The cause is reported, not returned.
+pub(crate) fn not_counted(cause: &Error) -> Error {
+    laravel::report(laravel::Error::msg(format!(
+        "oxleaf: an attempt could not be counted: {}",
+        cause.message
+    )));
+    Error::new(
+        ErrorKind::Unavailable,
+        "The attempt could not be counted; try again.",
+        ErrorData::None,
+    )
 }
 
 /// Removes the row of `key`: its count starts again from nothing.

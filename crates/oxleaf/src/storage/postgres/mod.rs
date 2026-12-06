@@ -32,9 +32,26 @@ pub(crate) async fn check_version(exec: &mut Exec<'_>) -> Result<(), StorageErro
     Ok(())
 }
 
-/// Opens a transaction at the default isolation level.
+/// Opens a transaction at the default isolation level, or a savepoint inside a transaction of the
+/// task (5.5 rule 4).
 pub(crate) async fn begin(
     connection: &AnyConnection,
 ) -> Result<AnyTransaction<'static>, StorageError> {
     connection.begin().await.map_err(database_error)
+}
+
+/// Opens a transaction of its own on `connection`, the sign-in throttle's `outside_transaction()`
+/// handle, in which a wait for a lock ends after 5 seconds with `55P03`, a `Busy` (5.5 rules 9
+/// and 11), as the busy timeout ends one on SQLite. `SET LOCAL` lasts only until the transaction
+/// ends, so it leaves no session state behind a pooler (5.6 rule 2).
+pub(crate) async fn begin_apart(
+    connection: &AnyConnection,
+) -> Result<AnyTransaction<'static>, StorageError> {
+    let mut transaction = connection.begin().await.map_err(database_error)?;
+    transaction
+        .query("SET LOCAL lock_timeout = '5s'")
+        .statement()
+        .await
+        .map_err(database_error)?;
+    Ok(transaction)
 }

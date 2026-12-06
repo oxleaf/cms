@@ -542,10 +542,10 @@ async fn open_storage(container: &Container) -> laravel::Result<Arc<dyn crate::s
     .map_err(storage_error)
 }
 
-/// A reader of committed state on the app's default connection, opened after its storage
-/// (docs/spec/storage.md 5): what permission evaluation, the audit log and the runtime of actions
-/// read with, outside any transaction.
-pub(crate) async fn committed_reader(
+/// A reader of the app's default connection, opened after its storage (docs/spec/storage.md 5):
+/// what permission evaluation, the audit log and the runtime of actions read with. Its reads join
+/// a framework transaction that their task has open (5.5 rule 3).
+pub(crate) async fn storage_reader(
     container: &Container,
 ) -> laravel::Result<crate::storage::Reader> {
     container.resolve::<dyn crate::storage::Storage>().await?;

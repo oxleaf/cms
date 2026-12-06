@@ -2720,6 +2720,38 @@ async fn ac_index_15_a_rebuild_makes_a_stale_content_type_current() {
     assert_eq!(rows[0]["fingerprint"], json!(plan.fingerprint("item")));
 }
 
+/// storage.md 8.6: a scope found current inside a framework transaction is remembered only once
+/// the outermost transaction commits, so a caller's rollback of a rebuild leaves it stale.
+#[laravel::test]
+async fn a_rebuild_that_a_callers_transaction_rolls_back_leaves_the_scope_stale() {
+    let (app, _base) = lab_base_opened_with(lab::configure_v2).await;
+    let storage = app.storage();
+    let note = items_where(Variant::Draft, vec![eq("note", "hidden words")]);
+
+    let rolled_back = app
+        .app()
+        .scope(async || {
+            laravel::db::transaction(async |_| {
+                rebuild(&*storage, RebuildOptions::default())
+                    .await
+                    .expect("rebuilt");
+                assert_eq!(found(&*storage, &note).await, ["lab.a"]);
+                Err::<(), _>(laravel::Error::msg("the caller rolls back"))
+            })
+            .await
+        })
+        .await;
+
+    let error = rolled_back.expect_err("db::transaction returns the closure's error");
+    assert_eq!(error.to_string(), "the caller rolls back");
+    assert_eq!(
+        refused(&*storage, &note).await,
+        StorageError::Query(QueryError::IndexStale {
+            content_type: "item".to_owned()
+        })
+    );
+}
+
 #[laravel::test]
 async fn ac_index_16_a_check_only_rebuild_reports_and_changes_nothing() {
     let (app, _base) = lab_base_opened_with(lab::configure_v2).await;

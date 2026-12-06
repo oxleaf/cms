@@ -28,7 +28,7 @@ use super::Fixture;
 use super::faults::FaultRegistry;
 use super::mail::Mailbox;
 use crate::Oxleaf;
-use crate::action::{Observer, WriteLog};
+use crate::action::{CatchUnwind, Observer, WriteLog};
 use crate::auth::{SessionStarted, UserStatus};
 use crate::clock::{Clock, TestClock};
 use crate::install::TestModeConfig;
@@ -293,32 +293,17 @@ pub(crate) async fn load(seed: &str) -> Result<Loaded, LoadFailure> {
     }
     write_snapshot().await.map_err(LoadFailure::Failed)?;
 
-    let work = load_into(fixture);
-    let outcome = match (
-        tokio::runtime::Handle::try_current(),
-        laravel::context::Context::current(),
-    ) {
-        (Ok(runtime), Some(context)) => runtime.spawn(context.scope(work)).await,
-        _ => {
-            return Err(LoadFailure::Failed(laravel::Error::msg(
-                "oxleaf: a seed loads inside a running app",
-            )));
-        }
-    };
-    match outcome {
+    // The seed writer panics at the first write that does not fit; the load runs in this task,
+    // where the panic is caught.
+    match CatchUnwind(Box::pin(load_into(fixture))).await {
         Ok(Ok(())) => {}
         Ok(Err(error)) => return Err(LoadFailure::Failed(error)),
-        Err(join) => {
-            let problem = if join.is_panic() {
-                let panic = join.into_panic();
-                panic
-                    .downcast_ref::<&str>()
-                    .map(|text| (*text).to_owned())
-                    .or_else(|| panic.downcast_ref::<String>().cloned())
-                    .unwrap_or_else(|| "a write of the seed failed".to_owned())
-            } else {
-                join.to_string()
-            };
+        Err(panic) => {
+            let problem = panic
+                .downcast_ref::<&str>()
+                .map(|text| (*text).to_owned())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "a write of the seed failed".to_owned());
             restore_empty().await.map_err(LoadFailure::Failed)?;
             return Err(LoadFailure::DoesNotFit(problem));
         }

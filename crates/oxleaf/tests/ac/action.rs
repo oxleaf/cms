@@ -10,14 +10,17 @@
 use std::time::Duration;
 
 use oxleaf::action::{
-    ActionRegistry, Actor, ContentEvent, ErrorData, Principal, ReadRegistry, Source,
+    ActionRegistry, Actor, ContentEvent, Dispatcher, ErrorData, Principal, ReadRegistry, Source,
 };
 use oxleaf::audit::{AuditEntry, AuditList, AuditLog};
 use oxleaf::testing::{CapturedEvent, Fixture, TestApp, fixture_id};
 use oxleaf::{Error, ErrorKind};
 use serde_json::{Value, json};
 
-use crate::schemas::action_lab::{self, LabClash, LeafState, TouchMode, touch};
+use crate::schemas::action_lab::{
+    self, LabClash, LabNoteJob, LateNote, LeafState, NoteTouched, ProbeNote, QueueNote, TouchMode,
+    touch,
+};
 
 // --- Helpers -----------------------------------------------------------------------------------
 
@@ -459,6 +462,54 @@ async fn a_listener_sees_each_event_and_a_panicking_one_changes_nothing() {
     assert_eq!(*seen.lock().expect("not poisoned"), [json!(2)]);
     assert_eq!(names(&app.events()), ["NoteTouched"]);
     assert_eq!(audit_total(&app).await, 1);
+}
+
+/// Whether [`touch_again`] has dispatched its one action.
+static TOUCHED_AGAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A listener of the app that is not queued and dispatches an action itself, once.
+async fn touch_again(
+    _event: laravel::event::Event<NoteTouched>,
+    dispatcher: laravel::container::Inject<Dispatcher>,
+) -> laravel::Result<()> {
+    if TOUCHED_AGAIN.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return Ok(());
+    }
+    let lab = oxleaf::id::UserId::from_uuid(fixture_id("user.lab")).expect("never nil");
+    dispatcher
+        .dispatch(&Principal::admin(lab), touch(TouchMode::Ok))
+        .await?;
+    Ok(())
+}
+
+/// A listener runs once the commit is done, also of the write lock on SQLite (storage.md 5.5 rule
+/// 8): the framework's commit returns only after its after-commit work, so a listener's dispatch
+/// that waited for the lock would never end, nor would the dispatch that emitted its event.
+#[laravel::test]
+async fn a_listener_that_is_not_queued_can_dispatch_an_action() {
+    let app = action_lab::app_from(action_lab::builder().events(|events| {
+        events.listen(touch_again);
+    }))
+    .await;
+    let v = action_lab::version(&app).await;
+
+    let output = tokio::time::timeout(
+        Duration::from_secs(30),
+        app.as_user("lab-editor").dispatch(touch(TouchMode::Ok)),
+    )
+    .await
+    .expect("the dispatch and its listener's dispatch end")
+    .expect("TouchNote");
+
+    assert_eq!(output.version.get(), v.get() + 1);
+    assert_eq!(
+        action_lab::version(&app).await.get(),
+        v.get() + 2,
+        "the listener's dispatch committed"
+    );
+    assert_eq!(names(&app.events()), ["NoteTouched", "NoteTouched"]);
+    assert_eq!(app.write_log().len(), 2);
+    assert_eq!(audit_total(&app).await, 2);
 }
 
 #[laravel::test]
@@ -1558,5 +1609,117 @@ async fn ac_action_78_a_queued_listener_on_an_oxleaf_event_gets_one_job_that_car
     assert_eq!(
         serde_json::to_value(event.meta.actor).expect("serializes"),
         json!({ "kind": "user", "user": ada })
+    );
+}
+
+// --- AC-ACTION-79, AC-ACTION-80: the action's steps run inside its transaction's scope ----------
+
+/// `ActionLab` with one more of its test actions registered.
+async fn lab_with(register: fn(&mut oxleaf::Oxleaf)) -> TestApp {
+    action_lab::app_from(
+        TestApp::builder()
+            .configure(move |ox| {
+                action_lab::configure(ox);
+                register(ox);
+            })
+            .user(action_lab::lab_editor()),
+    )
+    .await
+}
+
+#[laravel::test]
+async fn ac_action_79_a_queued_job_of_a_failed_action_is_never_pushed() {
+    let app = lab_with(|ox| {
+        ox.action::<QueueNote>();
+    })
+    .await;
+    let queue = app.scope(async || laravel::queue::fake()).await;
+
+    let error = app
+        .as_user("lab-editor")
+        .dispatch(action_lab::queue(TouchMode::FailAfterWrite))
+        .await
+        .expect_err("QueueNote fails after its write");
+
+    assert_eq!(error.kind, ErrorKind::Internal);
+    queue.assert_nothing_pushed();
+
+    app.as_user("lab-editor")
+        .dispatch(action_lab::queue(TouchMode::Ok))
+        .await
+        .expect("QueueNote");
+
+    let jobs = queue.pushed::<LabNoteJob>();
+    assert_eq!(jobs.len(), 1, "one job, pushed after the commit");
+    assert_eq!(jobs[0].leaf, action_lab::note());
+}
+
+#[laravel::test]
+async fn ac_action_80_a_plain_query_in_the_steps_sees_the_actions_write() {
+    let app = lab_with(|ox| {
+        ox.action::<ProbeNote>();
+    })
+    .await;
+    let v = action_lab::version(&app).await;
+    let editor = app.as_user("lab-editor");
+
+    let output = editor
+        .dispatch(action_lab::probe_note(TouchMode::Ok))
+        .await
+        .expect("ProbeNote");
+    let error = editor
+        .dispatch(action_lab::probe_note(TouchMode::FailAfterWrite))
+        .await
+        .expect_err("ProbeNote fails after its write");
+
+    let grown = |by: u64| v.get() + by;
+    assert_eq!(output.version.get(), grown(1));
+    assert_eq!(error.kind, ErrorKind::Internal);
+    let probed: Vec<u64> = action_lab::PROBED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .map(|read| u64::try_from(*read).expect("a version is positive"))
+        .collect();
+    assert_eq!(
+        probed,
+        [grown(1), grown(2)],
+        "each query saw its action's write"
+    );
+    assert_eq!(
+        action_lab::version(&app).await.get(),
+        grown(1),
+        "the failed write rolled back"
+    );
+}
+
+/// Another package's after-commit work that fails once the action committed does not fail the
+/// action: the framework's commit returns an `AfterCommitError`, which the dispatcher reports, and
+/// the dispatch returns its success, because the data is committed (storage.md 5.1; actions.md
+/// 3.4 step 10). A client that got an error would retry a committed action.
+#[laravel::test]
+async fn failing_after_commit_work_of_another_package_leaves_the_action_committed_and_successful() {
+    let app = lab_with(|ox| {
+        ox.action::<LateNote>();
+    })
+    .await;
+    let v = action_lab::version(&app).await;
+
+    let output = app
+        .as_user("lab-editor")
+        .dispatch(action_lab::late_note())
+        .await
+        .expect("the dispatch succeeds");
+
+    assert_eq!(
+        action_lab::LATE_RAN.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the failing after-commit work ran"
+    );
+    assert_eq!(output.version.get(), v.get() + 1);
+    assert_eq!(
+        action_lab::version(&app).await.get(),
+        v.get() + 1,
+        "the write is committed"
     );
 }

@@ -429,8 +429,8 @@ pub(crate) async fn find_by_hash(tx: &mut Tx, hash: &str) -> Result<Option<Found
         .map_err(database)
 }
 
-/// The token with this identifier, if any, on any `Exec`: inside a `Tx` (`tx.framework()`), or on
-/// committed state (`storage::Reader`).
+/// The token with this identifier, if any, on any `Exec`: inside a `Tx` (`tx.framework()`), or
+/// through the `storage::Reader`.
 ///
 /// # Errors
 ///
