@@ -1,140 +1,84 @@
-//! The four typed index tables and `oxleaf_index_state` (docs/spec/storage.md 3.6, 3.9), with
-//! the logical types of 2.2 for each database.
+//! The four typed index tables and `oxleaf_index_state` (docs/spec/storage.md 3.6, 3.9), built
+//! with the framework's schema builder in the logical types of 2.2 (3.10).
 
-use laravel::db::{AnyTransaction, Driver};
+use laravel::db::AnyTransaction;
+use laravel::db::schema::Blueprint;
 
-const POSTGRES: &[&str] = &[
-    r#"CREATE TABLE oxleaf_index_text (
-        leaf_id uuid NOT NULL,
-        site text COLLATE "C" NOT NULL,
-        variant text COLLATE "C" NOT NULL,
-        field text COLLATE "C" NOT NULL,
-        ord integer NOT NULL,
-        content_type text COLLATE "C" NOT NULL,
-        value text COLLATE "C" NOT NULL,
-        sort_key text COLLATE "C" NOT NULL,
-        PRIMARY KEY (leaf_id, site, variant, field, ord)
-    )"#,
-    "CREATE INDEX oxleaf_index_text_value \
-        ON oxleaf_index_text (site, variant, content_type, field, value)",
-    "CREATE INDEX oxleaf_index_text_sort_key \
-        ON oxleaf_index_text (site, variant, content_type, field, sort_key)",
-    r#"CREATE TABLE oxleaf_index_number (
-        leaf_id uuid NOT NULL,
-        site text COLLATE "C" NOT NULL,
-        variant text COLLATE "C" NOT NULL,
-        field text COLLATE "C" NOT NULL,
-        ord integer NOT NULL,
-        content_type text COLLATE "C" NOT NULL,
-        value double precision NOT NULL,
-        PRIMARY KEY (leaf_id, site, variant, field, ord)
-    )"#,
-    "CREATE INDEX oxleaf_index_number_value \
-        ON oxleaf_index_number (site, variant, content_type, field, value)",
-    r#"CREATE TABLE oxleaf_index_datetime (
-        leaf_id uuid NOT NULL,
-        site text COLLATE "C" NOT NULL,
-        variant text COLLATE "C" NOT NULL,
-        field text COLLATE "C" NOT NULL,
-        ord integer NOT NULL,
-        content_type text COLLATE "C" NOT NULL,
-        value timestamptz NOT NULL,
-        PRIMARY KEY (leaf_id, site, variant, field, ord)
-    )"#,
-    "CREATE INDEX oxleaf_index_datetime_value \
-        ON oxleaf_index_datetime (site, variant, content_type, field, value)",
-    r#"CREATE TABLE oxleaf_index_bool (
-        leaf_id uuid NOT NULL,
-        site text COLLATE "C" NOT NULL,
-        variant text COLLATE "C" NOT NULL,
-        field text COLLATE "C" NOT NULL,
-        ord integer NOT NULL,
-        content_type text COLLATE "C" NOT NULL,
-        value boolean NOT NULL,
-        PRIMARY KEY (leaf_id, site, variant, field, ord)
-    )"#,
-    "CREATE INDEX oxleaf_index_bool_value \
-        ON oxleaf_index_bool (site, variant, content_type, field, value)",
-    r#"CREATE TABLE oxleaf_index_state (
-        scope text COLLATE "C" NOT NULL,
-        fingerprint text COLLATE "C" NOT NULL,
-        rebuilt_at timestamptz NOT NULL,
-        PRIMARY KEY (scope)
-    )"#,
-];
+use crate::storage::migration::Columns;
 
-const SQLITE: &[&str] = &[
-    "CREATE TABLE oxleaf_index_text (
-        leaf_id TEXT NOT NULL,
-        site TEXT NOT NULL,
-        variant TEXT NOT NULL,
-        field TEXT NOT NULL,
-        ord INTEGER NOT NULL,
-        content_type TEXT NOT NULL,
-        value TEXT NOT NULL,
-        sort_key TEXT NOT NULL,
-        PRIMARY KEY (leaf_id, site, variant, field, ord)
-    )",
-    "CREATE INDEX oxleaf_index_text_value \
-        ON oxleaf_index_text (site, variant, content_type, field, value)",
-    "CREATE INDEX oxleaf_index_text_sort_key \
-        ON oxleaf_index_text (site, variant, content_type, field, sort_key)",
-    "CREATE TABLE oxleaf_index_number (
-        leaf_id TEXT NOT NULL,
-        site TEXT NOT NULL,
-        variant TEXT NOT NULL,
-        field TEXT NOT NULL,
-        ord INTEGER NOT NULL,
-        content_type TEXT NOT NULL,
-        value REAL NOT NULL,
-        PRIMARY KEY (leaf_id, site, variant, field, ord)
-    )",
-    "CREATE INDEX oxleaf_index_number_value \
-        ON oxleaf_index_number (site, variant, content_type, field, value)",
-    "CREATE TABLE oxleaf_index_datetime (
-        leaf_id TEXT NOT NULL,
-        site TEXT NOT NULL,
-        variant TEXT NOT NULL,
-        field TEXT NOT NULL,
-        ord INTEGER NOT NULL,
-        content_type TEXT NOT NULL,
-        value TEXT NOT NULL,
-        PRIMARY KEY (leaf_id, site, variant, field, ord)
-    )",
-    "CREATE INDEX oxleaf_index_datetime_value \
-        ON oxleaf_index_datetime (site, variant, content_type, field, value)",
-    "CREATE TABLE oxleaf_index_bool (
-        leaf_id TEXT NOT NULL,
-        site TEXT NOT NULL,
-        variant TEXT NOT NULL,
-        field TEXT NOT NULL,
-        ord INTEGER NOT NULL,
-        content_type TEXT NOT NULL,
-        value INTEGER NOT NULL,
-        PRIMARY KEY (leaf_id, site, variant, field, ord)
-    )",
-    "CREATE INDEX oxleaf_index_bool_value \
-        ON oxleaf_index_bool (site, variant, content_type, field, value)",
-    "CREATE TABLE oxleaf_index_state (
-        scope TEXT NOT NULL,
-        fingerprint TEXT NOT NULL,
-        rebuilt_at TEXT NOT NULL,
-        PRIMARY KEY (scope)
-    )",
-];
+/// The key columns every typed index table starts with (3.6).
+fn key_columns(columns: &Columns, table: &mut Blueprint) {
+    table.uuid("leaf_id");
+    columns.text(table, "site");
+    columns.text(table, "variant");
+    columns.text(table, "field");
+    table.integer("ord");
+    columns.text(table, "content_type");
+}
+
+const PRIMARY_KEY: [&str; 5] = ["leaf_id", "site", "variant", "field", "ord"];
+const VALUE_INDEX: [&str; 5] = ["site", "variant", "content_type", "field", "value"];
 
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    let statements = match tx.driver() {
-        Driver::Postgres => POSTGRES,
-        Driver::Sqlite => SQLITE,
-        driver => {
-            return Err(laravel::Error::msg(format!(
-                "oxleaf: the content tables need Postgres or SQLite, not {driver}"
-            )));
-        }
-    };
-    for statement in statements {
-        tx.query(*statement).statement().await?;
-    }
-    Ok(())
+    let text = Columns::new(tx)?;
+    tx.schema()
+        .create("oxleaf_index_text", |table| {
+            key_columns(&text, table);
+            text.text(table, "value");
+            text.text(table, "sort_key");
+
+            table.primary(PRIMARY_KEY);
+            table.index(VALUE_INDEX).name("oxleaf_index_text_value");
+            table
+                .index(["site", "variant", "content_type", "field", "sort_key"])
+                .name("oxleaf_index_text_sort_key");
+        })
+        .await?;
+    text.timestamptz(tx, "oxleaf_index_text").await?;
+
+    let number = Columns::new(tx)?;
+    tx.schema()
+        .create("oxleaf_index_number", |table| {
+            key_columns(&number, table);
+            table.double("value");
+
+            table.primary(PRIMARY_KEY);
+            table.index(VALUE_INDEX).name("oxleaf_index_number_value");
+        })
+        .await?;
+    number.timestamptz(tx, "oxleaf_index_number").await?;
+
+    let mut datetime = Columns::new(tx)?;
+    tx.schema()
+        .create("oxleaf_index_datetime", |table| {
+            key_columns(&datetime, table);
+            datetime.time(table, "value");
+
+            table.primary(PRIMARY_KEY);
+            table.index(VALUE_INDEX).name("oxleaf_index_datetime_value");
+        })
+        .await?;
+    datetime.timestamptz(tx, "oxleaf_index_datetime").await?;
+
+    let boolean = Columns::new(tx)?;
+    tx.schema()
+        .create("oxleaf_index_bool", |table| {
+            key_columns(&boolean, table);
+            table.boolean("value");
+
+            table.primary(PRIMARY_KEY);
+            table.index(VALUE_INDEX).name("oxleaf_index_bool_value");
+        })
+        .await?;
+    boolean.timestamptz(tx, "oxleaf_index_bool").await?;
+
+    let mut state = Columns::new(tx)?;
+    tx.schema()
+        .create("oxleaf_index_state", |table| {
+            state.text(table, "scope").primary();
+            state.text(table, "fingerprint");
+            state.time(table, "rebuilt_at");
+        })
+        .await?;
+    state.timestamptz(tx, "oxleaf_index_state").await
 }

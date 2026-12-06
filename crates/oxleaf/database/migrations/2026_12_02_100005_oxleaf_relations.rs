@@ -1,53 +1,29 @@
-//! `oxleaf_relations`, the relation index (docs/spec/storage.md 3.7), with the logical types of
-//! 2.2 for each database. `target_id` is not a foreign key: a target may be in the trash,
-//! purged, or in another site group.
+//! `oxleaf_relations`, the relation index (docs/spec/storage.md 3.7), built with the framework's
+//! schema builder in the logical types of 2.2 (3.10). `target_id` is not a foreign key: a target
+//! may be in the trash, purged, or in another site group.
 
-use laravel::db::{AnyTransaction, Driver};
+use laravel::db::AnyTransaction;
 
-const POSTGRES: &[&str] = &[
-    r#"CREATE TABLE oxleaf_relations (
-        source_leaf_id uuid NOT NULL,
-        site text COLLATE "C" NOT NULL,
-        variant text COLLATE "C" NOT NULL,
-        ord integer NOT NULL,
-        field_key text COLLATE "C" NULL,
-        field_path text COLLATE "C" NOT NULL,
-        target_kind text COLLATE "C" NOT NULL,
-        target_id uuid NOT NULL,
-        PRIMARY KEY (source_leaf_id, site, variant, ord)
-    )"#,
-    "CREATE INDEX oxleaf_relations_target \
-        ON oxleaf_relations (target_id, target_kind, field_key, site, variant)",
-];
-
-const SQLITE: &[&str] = &[
-    "CREATE TABLE oxleaf_relations (
-        source_leaf_id TEXT NOT NULL,
-        site TEXT NOT NULL,
-        variant TEXT NOT NULL,
-        ord INTEGER NOT NULL,
-        field_key TEXT NULL,
-        field_path TEXT NOT NULL,
-        target_kind TEXT NOT NULL,
-        target_id TEXT NOT NULL,
-        PRIMARY KEY (source_leaf_id, site, variant, ord)
-    )",
-    "CREATE INDEX oxleaf_relations_target \
-        ON oxleaf_relations (target_id, target_kind, field_key, site, variant)",
-];
+use crate::storage::migration::Columns;
 
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    let statements = match tx.driver() {
-        Driver::Postgres => POSTGRES,
-        Driver::Sqlite => SQLITE,
-        driver => {
-            return Err(laravel::Error::msg(format!(
-                "oxleaf: the content tables need Postgres or SQLite, not {driver}"
-            )));
-        }
-    };
-    for statement in statements {
-        tx.query(*statement).statement().await?;
-    }
-    Ok(())
+    let relations = Columns::new(tx)?;
+    tx.schema()
+        .create("oxleaf_relations", |table| {
+            table.uuid("source_leaf_id");
+            relations.text(table, "site");
+            relations.text(table, "variant");
+            table.integer("ord");
+            relations.text(table, "field_key").nullable();
+            relations.text(table, "field_path");
+            relations.text(table, "target_kind");
+            table.uuid("target_id");
+
+            table.primary(["source_leaf_id", "site", "variant", "ord"]);
+            table
+                .index(["target_id", "target_kind", "field_key", "site", "variant"])
+                .name("oxleaf_relations_target");
+        })
+        .await?;
+    relations.timestamptz(tx, "oxleaf_relations").await
 }

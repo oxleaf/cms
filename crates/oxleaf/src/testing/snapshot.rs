@@ -376,8 +376,9 @@ async fn copy_postgres_tables(native: &mut PoolConnection<Postgres>) -> Result<(
         .execute(&mut **native)
         .await?;
     for table in referenced_first(native, &tables).await? {
-        // The columns both have, without generated ones; an identity column takes the stored
-        // value (`OVERRIDING SYSTEM VALUE`).
+        // The columns both have, without generated ones. A key column takes the stored value:
+        // a serial column, like every `seq` column of Oxleaf (storage.md 2.2), as is; an identity
+        // column of an app's own table through `OVERRIDING SYSTEM VALUE`.
         let columns: Vec<String> = sqlx::query_scalar(
             "SELECT a.attname::text FROM pg_attribute a \
              WHERE a.attrelid = to_regclass(quote_ident(current_schema()) || '.' || quote_ident($1)) \
@@ -404,7 +405,8 @@ async fn copy_postgres_tables(native: &mut PoolConnection<Postgres>) -> Result<(
         .execute(&mut **native)
         .await?;
     }
-    // The sequences continue where they stood when the snapshot was written.
+    // The sequences, those of the serial columns among them, continue where they stood when the
+    // snapshot was written.
     let stored: Option<i32> = sqlx::query_scalar(
         "SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
          WHERE n.nspname = $1 AND c.relname = $2",

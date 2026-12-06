@@ -1,93 +1,55 @@
-//! `oxleaf_users` and `oxleaf_role_assignments` (docs/spec/editorial-access.md 11.1), with the
-//! logical types of docs/spec/storage.md 2.2 for each database. `updated_by_*` are the five
-//! `ActorRef` columns of editorial-access.md 6.1: the actor of the user's last versioned change.
+//! `oxleaf_users` and `oxleaf_role_assignments` (docs/spec/editorial-access.md 11.1), built with
+//! the framework's schema builder in the logical types of docs/spec/storage.md 2.2 (3.10).
+//! `updated_by_*` are the five `ActorRef` columns of editorial-access.md 6.1: the actor of the
+//! user's last versioned change.
 
-use laravel::db::{AnyTransaction, Driver};
+use laravel::db::AnyTransaction;
 
-const POSTGRES: &[&str] = &[
-    r#"CREATE TABLE oxleaf_users (
-        id uuid NOT NULL,
-        name text COLLATE "C" NOT NULL,
-        email text COLLATE "C" NOT NULL,
-        email_key text COLLATE "C" NOT NULL,
-        password_hash text COLLATE "C" NULL,
-        admin_language text COLLATE "C" NOT NULL,
-        theme text COLLATE "C" NOT NULL,
-        status text COLLATE "C" NOT NULL,
-        last_sign_in_at timestamptz NULL,
-        version bigint NOT NULL,
-        created_at timestamptz NOT NULL,
-        updated_at timestamptz NOT NULL,
-        updated_by_kind text COLLATE "C" NOT NULL,
-        updated_by_user_id uuid NULL,
-        updated_by_token_id uuid NULL,
-        updated_by_name text COLLATE "C" NULL,
-        updated_by_token_name text COLLATE "C" NULL,
-        PRIMARY KEY (id)
-    )"#,
-    "CREATE UNIQUE INDEX oxleaf_users_email_key ON oxleaf_users (email_key)",
-    r#"CREATE TABLE oxleaf_role_assignments (
-        id uuid NOT NULL,
-        user_id uuid NOT NULL REFERENCES oxleaf_users (id),
-        role text COLLATE "C" NOT NULL,
-        site_group text COLLATE "C" NOT NULL,
-        site text COLLATE "C" NULL,
-        panels jsonb NULL,
-        created_at timestamptz NOT NULL,
-        PRIMARY KEY (id)
-    )"#,
-    "CREATE INDEX oxleaf_role_assignments_user ON oxleaf_role_assignments (user_id)",
-    "CREATE INDEX oxleaf_role_assignments_role ON oxleaf_role_assignments (role)",
-];
-
-const SQLITE: &[&str] = &[
-    "CREATE TABLE oxleaf_users (
-        id TEXT NOT NULL,
-        name TEXT NOT NULL,
-        email TEXT NOT NULL,
-        email_key TEXT NOT NULL,
-        password_hash TEXT NULL,
-        admin_language TEXT NOT NULL,
-        theme TEXT NOT NULL,
-        status TEXT NOT NULL,
-        last_sign_in_at TEXT NULL,
-        version INTEGER NOT NULL,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        updated_by_kind TEXT NOT NULL,
-        updated_by_user_id TEXT NULL,
-        updated_by_token_id TEXT NULL,
-        updated_by_name TEXT NULL,
-        updated_by_token_name TEXT NULL,
-        PRIMARY KEY (id)
-    )",
-    "CREATE UNIQUE INDEX oxleaf_users_email_key ON oxleaf_users (email_key)",
-    "CREATE TABLE oxleaf_role_assignments (
-        id TEXT NOT NULL,
-        user_id TEXT NOT NULL REFERENCES oxleaf_users (id),
-        role TEXT NOT NULL,
-        site_group TEXT NOT NULL,
-        site TEXT NULL,
-        panels TEXT NULL,
-        created_at TEXT NOT NULL,
-        PRIMARY KEY (id)
-    )",
-    "CREATE INDEX oxleaf_role_assignments_user ON oxleaf_role_assignments (user_id)",
-    "CREATE INDEX oxleaf_role_assignments_role ON oxleaf_role_assignments (role)",
-];
+use crate::storage::migration::Columns;
 
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    let statements = match tx.driver() {
-        Driver::Postgres => POSTGRES,
-        Driver::Sqlite => SQLITE,
-        driver => {
-            return Err(laravel::Error::msg(format!(
-                "oxleaf: the user tables need Postgres or SQLite, not {driver}"
-            )));
-        }
-    };
-    for statement in statements {
-        tx.query(*statement).statement().await?;
-    }
-    Ok(())
+    let mut users = Columns::new(tx)?;
+    tx.schema()
+        .create("oxleaf_users", |table| {
+            table.uuid("id").primary();
+            users.text(table, "name");
+            users.text(table, "email");
+            users.text(table, "email_key");
+            users.text(table, "password_hash").nullable();
+            users.text(table, "admin_language");
+            users.text(table, "theme");
+            users.text(table, "status");
+            users.time(table, "last_sign_in_at").nullable();
+            table.big_integer("version");
+            users.time(table, "created_at");
+            users.time(table, "updated_at");
+            users.text(table, "updated_by_kind");
+            table.uuid("updated_by_user_id").nullable();
+            table.uuid("updated_by_token_id").nullable();
+            users.text(table, "updated_by_name").nullable();
+            users.text(table, "updated_by_token_name").nullable();
+
+            table.unique("email_key").name("oxleaf_users_email_key");
+        })
+        .await?;
+    users.timestamptz(tx, "oxleaf_users").await?;
+
+    let mut assignments = Columns::new(tx)?;
+    tx.schema()
+        .create("oxleaf_role_assignments", |table| {
+            table.uuid("id").primary();
+            table.uuid("user_id").references("oxleaf_users");
+            assignments.text(table, "role");
+            assignments.text(table, "site_group");
+            assignments.text(table, "site").nullable();
+            table.jsonb("panels").nullable();
+            assignments.time(table, "created_at");
+
+            table.index("user_id").name("oxleaf_role_assignments_user");
+            table.index("role").name("oxleaf_role_assignments_role");
+        })
+        .await?;
+    assignments
+        .timestamptz(tx, "oxleaf_role_assignments")
+        .await
 }

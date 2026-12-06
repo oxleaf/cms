@@ -34,7 +34,7 @@ use crate::action::{
 use crate::id::{TokenId, UserId};
 use crate::schema::{FieldPath, Problem, Tier};
 use crate::site::SiteRegistry;
-use crate::storage::{Backend, Exec, StorageError, StoredJson, Tx};
+use crate::storage::{Exec, StorageError, StoredJson, Tx};
 
 /// The text every secret starts with (13.1).
 pub const SECRET_PREFIX: &str = "oxl_";
@@ -370,9 +370,7 @@ impl FromRow for FoundToken {
     }
 }
 
-/// Inserts a token with the hash of its secret. Its insertion order is the next one: assigned by
-/// the database on Postgres, the highest plus 1 on SQLite, whose transaction holds the database's
-/// write lock.
+/// Inserts a token with the hash of its secret. The database assigns its insertion order `seq`.
 ///
 /// # Errors
 ///
@@ -382,18 +380,10 @@ pub(crate) async fn insert(tx: &mut Tx, token: &TokenRecord, hash: &str) -> Resu
     let scopes = serde_json::to_string(&token.scopes)
         .map_err(|error| corrupt(format!("oxleaf_tokens.scopes: {error}")))?;
     let mut exec = tx.framework();
-    let b = exec.backend();
-    let (seq_column, seq_value) = match b {
-        Backend::Postgres => ("", ""),
-        Backend::Sqlite => (
-            ", seq",
-            ", (SELECT COALESCE(MAX(s.seq), 0) + 1 FROM oxleaf_tokens s)",
-        ),
-    };
     let sql = format!(
         "INSERT INTO oxleaf_tokens (id, user_id, name, secret_hash, scopes, created_at, \
-         expires_at, last_used_at{seq_column}) VALUES ($1, $2, $3, $4, {}, $6, $7, $8{seq_value})",
-        b.json_param(5),
+         expires_at, last_used_at) VALUES ($1, $2, $3, $4, {}, $6, $7, $8)",
+        exec.backend().json_param(5),
     );
     exec.execute(
         &sql,

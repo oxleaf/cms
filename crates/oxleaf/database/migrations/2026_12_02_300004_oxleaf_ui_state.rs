@@ -1,37 +1,20 @@
-//! `oxleaf_ui_state` (docs/spec/editorial-access.md 11.1, 11.10), with the logical types of
-//! docs/spec/storage.md 2.2 for each database: one row per user, `recent_leaves` a JSON array of
-//! `{ leaf, site }`, newest first, at most 5.
+//! `oxleaf_ui_state` (docs/spec/editorial-access.md 11.1, 11.10), built with the framework's
+//! schema builder in the logical types of docs/spec/storage.md 2.2 (3.10): one row per user,
+//! `recent_leaves` a JSON array of `{ leaf, site }`, newest first, at most 5.
 
-use laravel::db::{AnyTransaction, Driver};
+use laravel::db::AnyTransaction;
 
-const POSTGRES: &[&str] = &[r#"CREATE TABLE oxleaf_ui_state (
-        user_id uuid NOT NULL REFERENCES oxleaf_users (id),
-        last_site text COLLATE "C" NULL,
-        sidebar_collapsed boolean NOT NULL,
-        recent_leaves jsonb NOT NULL,
-        PRIMARY KEY (user_id)
-    )"#];
-
-const SQLITE: &[&str] = &["CREATE TABLE oxleaf_ui_state (
-        user_id TEXT NOT NULL REFERENCES oxleaf_users (id),
-        last_site TEXT NULL,
-        sidebar_collapsed INTEGER NOT NULL,
-        recent_leaves TEXT NOT NULL,
-        PRIMARY KEY (user_id)
-    )"];
+use crate::storage::migration::Columns;
 
 pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    let statements = match tx.driver() {
-        Driver::Postgres => POSTGRES,
-        Driver::Sqlite => SQLITE,
-        driver => {
-            return Err(laravel::Error::msg(format!(
-                "oxleaf: the UI state table needs Postgres or SQLite, not {driver}"
-            )));
-        }
-    };
-    for statement in statements {
-        tx.query(*statement).statement().await?;
-    }
-    Ok(())
+    let state = Columns::new(tx)?;
+    tx.schema()
+        .create("oxleaf_ui_state", |table| {
+            table.uuid("user_id").primary().references("oxleaf_users");
+            state.text(table, "last_site").nullable();
+            table.boolean("sidebar_collapsed");
+            table.jsonb("recent_leaves");
+        })
+        .await?;
+    state.timestamptz(tx, "oxleaf_ui_state").await
 }

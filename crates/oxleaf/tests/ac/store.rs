@@ -2,8 +2,8 @@
 //! 12, 13).
 //!
 //! The tests whose names start with `ac_` are the checks of their ACs. The others test what the
-//! ACs stand on; they carry no AC ID. Every test runs on both databases, except the two tagged
-//! `@sqlite` and `@postgres`.
+//! ACs stand on; they carry no AC ID. Every test runs on both databases, except the ACs tagged
+//! `@sqlite` or `@postgres` and the test of the `timestamptz` columns, which skip the other one.
 
 use std::str::FromStr as _;
 use std::sync::Arc;
@@ -306,6 +306,33 @@ async fn ac_store_09_text_compares_by_code_point_and_search_is_tsvector_with_gin
         }),
         "{indexes:?}"
     );
+}
+
+/// The schema builder writes a time column as `timestamp without time zone`; each migration's
+/// statement changes it to `timestamptz` (storage.md 2.2, 3.10).
+#[laravel::test]
+async fn every_time_column_of_the_oxleaf_tables_is_timestamptz() {
+    skip_unless_db!(Db::Postgres);
+    let app = lab_app().await;
+
+    let columns = app
+        .database()
+        .query(
+            "SELECT table_name::text AS table_name, column_name::text AS column_name, \
+             data_type::text AS data_type FROM information_schema.columns \
+             WHERE table_schema = current_schema() AND table_name::text LIKE 'oxleaf\\_%' \
+             AND data_type::text LIKE 'timestamp%'",
+            &[],
+        )
+        .await;
+
+    let without_zone: Vec<String> = columns
+        .iter()
+        .filter(|row| row["data_type"] != json!("timestamp with time zone"))
+        .map(|row| format!("{}.{}", row["table_name"], row["column_name"]))
+        .collect();
+    assert_eq!(without_zone, Vec::<String>::new());
+    assert!(columns.len() >= 25, "only {} time columns", columns.len());
 }
 
 /// The kind of 5.4 for an error, and the reason code for `Conflict` and `NotAllowedHere`. The

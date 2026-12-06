@@ -24,6 +24,7 @@ mod handle;
 mod index_state;
 mod limits;
 mod maintenance;
+pub(crate) mod migration;
 mod moves;
 mod places;
 mod plan;
