@@ -160,7 +160,7 @@ pub(crate) async fn actor_ref(tx: &mut Tx, actor: Actor) -> Result<ActorRef, Err
             user: Some(owner),
             name: crate::auth::store::user_name(tx, owner).await?,
             token: Some(token),
-            token_name: crate::auth::token::get_in(&mut tx.framework(), token)
+            token_name: crate::auth::token::get(tx, token)
                 .await?
                 .map(|record| record.name),
         },

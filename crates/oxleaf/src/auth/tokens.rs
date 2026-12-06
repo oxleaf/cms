@@ -356,7 +356,7 @@ impl Action for RevokeToken {
 ///
 /// `NotFound` with the resource `token` for an unknown token (a revoked one included).
 async fn stored(cx: &mut ActionCx<'_>, token: TokenId) -> Result<TokenRecord, Error> {
-    store::get_in(&mut cx.tx().framework(), token)
+    store::get(cx.tx(), token)
         .await?
         .ok_or_else(|| Error::not_found("token", token.to_string()))
 }

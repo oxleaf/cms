@@ -15,7 +15,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use laravel::db::sqlx::{self, AssertSqlSafe};
-use laravel::db::{AnyConnection, AnyQuery, AnyRow, AnyTransaction, Decode, FromRow, Value};
+use laravel::db::{
+    AnyConnection, AnyQuery, AnyRow, AnyTransaction, Builder, Decode, FromRow, Value,
+};
 
 use super::index_state::CurrentScopes;
 use super::plan::{IndexPlan, layout_fingerprint};
@@ -287,6 +289,29 @@ impl<'a> Exec<'a> {
             .update_returning_all_as()
             .await
             .map_err(database_error)
+    }
+
+    /// A query-builder chain on `table` for the audit log and the auth tables (D-FIT-05), on the
+    /// default connection with the write connection for reads (5.5 rule 3). Inside `Tx::scope`
+    /// the connection joins the `Tx`'s transaction; through the `Reader` it reads committed
+    /// state. The builder takes the connection handle, not `db::table`, because a `Tx` also runs
+    /// outside an app context (provisioning, the test kit), where `db::table` cannot resolve the
+    /// default connection. Not counted (13.2): these statements are not storage's own.
+    ///
+    /// # Errors
+    ///
+    /// `Database` for a `Tx` outside its scope, whose statements run on its transaction handle,
+    /// which no builder chain can use, and for a `Tx` that has ended.
+    pub(crate) fn table(&self, table: &str) -> Result<Builder, StorageError> {
+        match &self.target {
+            Target::Connection(connection) => Ok(connection.table(table).use_write_connection()),
+            Target::Transaction(_) => Err(StorageError::Database {
+                message: format!(
+                    "a query on {table} ran outside the scope of its transaction (Tx::scope)"
+                ),
+            }),
+            Target::Ended => Err(ended()),
+        }
     }
 }
 

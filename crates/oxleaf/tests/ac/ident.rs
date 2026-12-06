@@ -4269,3 +4269,48 @@ async fn a_count_after_a_success_in_the_same_callers_transaction_is_unavailable_
         .await
         .expect("the first change committed with the caller");
 }
+
+// --- AC-IDENT-59: provisioning and a password change store Argon2id ----------------------------
+
+#[laravel::test]
+async fn ac_ident_59_provisioning_and_change_password_store_an_argon2id_hash() {
+    let app = mini_note::build().await;
+    let mia = UserId::from_uuid(fixture_id("user.mia")).expect("never nil");
+    let stored_hash = async || {
+        let rows = app
+            .database()
+            .query(
+                "SELECT password_hash FROM oxleaf_users WHERE id = $1",
+                &[json!(mia.to_string())],
+            )
+            .await;
+        rows[0]["password_hash"]
+            .as_str()
+            .expect("mia has a password hash")
+            .to_owned()
+    };
+
+    let provisioned = stored_hash().await;
+    app.as_user("mia")
+        .dispatch(ChangePassword {
+            current_password: FIXTURE_PASSWORD.into(),
+            new_password: "fourteen-chars".into(),
+        })
+        .await
+        .expect("the password changes");
+    let changed = stored_hash().await;
+
+    // The hashes stay out of the failure messages (11.5).
+    assert!(
+        provisioned.starts_with("$argon2id$"),
+        "the provisioned hash is not an Argon2id PHC string"
+    );
+    assert!(
+        changed.starts_with("$argon2id$"),
+        "the changed hash is not an Argon2id PHC string"
+    );
+    assert!(
+        provisioned != changed,
+        "the change kept the provisioned hash"
+    );
+}

@@ -917,7 +917,7 @@ impl<'a> SeedWriter<'a> {
             }
             Who::Token(token) => {
                 let id = TokenId::from_uuid(self.remember(token)).expect("never nil");
-                let stored = crate::auth::token::get_in(&mut tx.framework(), id)
+                let stored = crate::auth::token::get(tx, id)
                     .await
                     .unwrap_or_else(|error| panic!("seed: reading the token {token}: {error}"));
                 let names = match stored {

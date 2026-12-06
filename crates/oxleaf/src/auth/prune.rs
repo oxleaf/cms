@@ -9,12 +9,14 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use laravel::model::Model;
 use laravel::time::{SignedDuration, Timestamp};
 
 use super::session::{ABSOLUTE_LIFETIME, IDLE_TIMEOUT};
 use super::throttle::{FORGOT, SIGN_IN};
+use super::{UserStatus, models};
 use crate::editorial::{ExecutedJob, ScheduledJob};
-use crate::storage::{Storage, StorageError};
+use crate::storage::{Storage, StorageError, database_error};
 
 /// How long after `expires_at` an invitation stays stored.
 const INVITATION_KEPT: SignedDuration = SignedDuration::from_hours(30 * 24);
@@ -32,45 +34,66 @@ impl AuthPrune {
         AuthPrune { storage }
     }
 
-    /// Deletes what is due at `now`, in one transaction; returns how many rows went.
+    /// Deletes what is due at `now`, in one transaction; returns how many rows went. The deletes
+    /// use the query builder on the crate-private models (11.1, D-FIT-05) inside the scope of
+    /// that transaction.
     pub(crate) async fn prune(&self, now: Timestamp) -> Result<u64, StorageError> {
+        let now = crate::clock::truncate_to_millis(now);
         let mut tx = self.storage.begin().await?;
-        let mut exec = tx.framework();
-        let mut deleted = 0;
+        let deleted = tx
+            .scope(async |tx| -> Result<u64, StorageError> {
+                let exec = tx.framework();
+                let mut deleted = 0;
 
-        // A session is valid while `now - last_active_at < 8 h`, `now - created_at < 7 d` and its
-        // user is active (11.3).
-        deleted += exec
-            .execute(
-                "DELETE FROM oxleaf_sessions WHERE last_active_at <= $1 OR created_at <= $2 \
-                 OR user_id IN (SELECT u.id FROM oxleaf_users u WHERE u.status <> 'active')",
-                vec![
-                    (now - IDLE_TIMEOUT).into(),
-                    (now - ABSOLUTE_LIFETIME).into(),
-                ],
-            )
-            .await?;
-        deleted += exec
-            .execute(
-                "DELETE FROM oxleaf_invitations WHERE expires_at < $1",
-                vec![(now - INVITATION_KEPT).into()],
-            )
-            .await?;
-        deleted += exec
-            .execute(
-                "DELETE FROM oxleaf_password_resets WHERE expires_at < $1",
-                vec![(now - RESET_KEPT).into()],
-            )
-            .await?;
-        // A window ends at its start plus the window of its limit, which the key's prefix names
-        // (`sign_in:` or `forgot:`).
-        deleted += exec
-            .execute(
-                "DELETE FROM oxleaf_throttles \
-                 WHERE (\"key\" LIKE 'sign!_in:%' ESCAPE '!' AND window_started_at <= $1) \
-                 OR (\"key\" LIKE 'forgot:%' ESCAPE '!' AND window_started_at <= $2)",
-                vec![(now - SIGN_IN.window).into(), (now - FORGOT.window).into()],
-            )
+                // A session is valid while `now - last_active_at < 8 h`, `now - created_at < 7 d`
+                // and its user is active (11.3).
+                let inactive = exec
+                    .table(models::User::META.table)?
+                    .select(["id"])
+                    .filter(models::User::status.ne(UserStatus::Active.as_str()));
+                deleted += exec
+                    .table(models::Session::META.table)?
+                    .filter(
+                        models::Session::last_active_at.le(now - IDLE_TIMEOUT)
+                            | models::Session::created_at.le(now - ABSOLUTE_LIFETIME)
+                            | models::Session::user_id.is_in(inactive),
+                    )
+                    .delete()
+                    .await
+                    .map_err(database_error)?;
+                deleted += exec
+                    .table(models::Invitation::META.table)?
+                    .filter(models::Invitation::expires_at.lt(now - INVITATION_KEPT))
+                    .delete()
+                    .await
+                    .map_err(database_error)?;
+                deleted += exec
+                    .table(models::PasswordReset::META.table)?
+                    .filter(models::PasswordReset::expires_at.lt(now - RESET_KEPT))
+                    .delete()
+                    .await
+                    .map_err(database_error)?;
+                // A window ends at its start plus the window of its limit, which the key's prefix
+                // names (`sign_in:` or `forgot:`). A prefix is the half-open range of keys up to
+                // the same text ending in `;`, the character after `:`: a plain comparison that
+                // matches the same keys on both databases, where the builder's `starts_with` is a
+                // case-insensitive `like` (D-FIT-05).
+                let key = models::Throttle::throttle_key;
+                deleted += exec
+                    .table(models::Throttle::META.table)?
+                    .filter(
+                        (key.ge("sign_in:")
+                            & key.lt("sign_in;")
+                            & models::Throttle::window_started_at.le(now - SIGN_IN.window))
+                            | (key.ge("forgot:")
+                                & key.lt("forgot;")
+                                & models::Throttle::window_started_at.le(now - FORGOT.window)),
+                    )
+                    .delete()
+                    .await
+                    .map_err(database_error)?;
+                Ok(deleted)
+            })
             .await?;
 
         tx.commit().await?;

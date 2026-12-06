@@ -161,6 +161,24 @@ macro_rules! identifier {
             }
         }
 
+        /// The key of a crate-private model (docs/spec/editorial-access.md 11.1): a create sets
+        /// it, because Oxleaf assigns its identifiers itself. Like a `Uuid` key, it has no
+        /// `max` or `min` on Postgres.
+        impl ::laravel::model::ModelKey for $name {
+            const AGGREGATES: bool = false;
+
+            fn source() -> ::laravel::model::KeySource<Self> {
+                ::laravel::model::KeySource::Input
+            }
+        }
+
+        /// A route parameter in its 36-character form; `#[model]` asks it of a model's key.
+        impl ::laravel::url::RouteParam for $name {
+            fn to_route_param(&self) -> String {
+                self.to_string()
+            }
+        }
+
         /// `{ "type": "string", "format": "uuid" }` (docs/spec/actions.md 5.1), inline.
         impl ::schemars::JsonSchema for $name {
             fn inline_schema() -> bool {

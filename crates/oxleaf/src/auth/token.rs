@@ -19,22 +19,23 @@
 //! share `created_at` (docs/spec/architecture.md 4.1).
 
 use std::collections::{BTreeMap, HashSet};
-use std::fmt::Write as _;
 
-use laravel::db::{AnyRow, FromRow};
+use laravel::db::{AnyRow, Builder, FromRow, Value, col, values};
+use laravel::model::Model;
 use laravel::time::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use super::read::{opt_wire_time, wire_time};
 use super::store::{self as users, UserRecord};
-use super::{AccessSummary, Capability, LeafAction, UserStatus, secret};
+use super::{AccessSummary, Capability, LeafAction, UserStatus, models, secret};
 use crate::action::{
     Actor, Error, ErrorData, ErrorKind, InputIssue, Permission, Principal, Read, ReadCx, ReadMeta,
 };
+use crate::clock::truncate_to_millis;
 use crate::id::{TokenId, UserId};
 use crate::schema::{FieldPath, Problem, Tier};
 use crate::site::SiteRegistry;
-use crate::storage::{Exec, StorageError, StoredJson, Tx};
+use crate::storage::{Exec, StoredJson, Tx, database_error};
 
 /// The text every secret starts with (13.1).
 pub const SECRET_PREFIX: &str = "oxl_";
@@ -327,41 +328,48 @@ pub(crate) struct FoundToken {
     pub(crate) owner_status: UserStatus,
 }
 
-fn database(error: StorageError) -> Error {
-    Error::from(error)
+/// The error of a failed statement: `Unavailable` for a busy database, else `Internal`
+/// (docs/spec/storage.md 5.5 rule 9).
+fn query_error(error: laravel::Error) -> Error {
+    Error::from(database_error(error))
 }
 
-fn corrupt(message: String) -> Error {
-    Error::from(StorageError::Database { message })
+/// The builder on `oxleaf_tokens`, a crate-private model (13.1, D-FIT-05), on `exec`.
+fn tokens(exec: &Exec<'_>) -> Result<Builder, Error> {
+    Ok(exec.table(models::Token::META.table)?)
 }
 
-/// The columns of a [`TokenRecord`] of the table aliased `t`.
-const COLUMNS: &str = "t.id, t.user_id, t.name, t.scopes, t.created_at, t.expires_at, \
-     t.last_used_at";
-
-/// A row of [`COLUMNS`].
-impl FromRow for TokenRecord {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
-        let scopes = row.try_get::<StoredJson>("scopes")?.0;
-        Ok(TokenRecord {
-            id: row.try_get("id")?,
-            owner: row.try_get("user_id")?,
-            name: row.try_get("name")?,
-            scopes: serde_json::from_value(scopes)
-                .map_err(|error| laravel::Error::msg(format!("oxleaf_tokens.scopes: {error}")))?,
-            created_at: row.try_get("created_at")?,
-            expires_at: row.try_get("expires_at")?,
-            last_used_at: row.try_get("last_used_at")?,
-        })
+impl From<models::Token> for TokenRecord {
+    fn from(row: models::Token) -> TokenRecord {
+        TokenRecord {
+            id: row.id,
+            owner: row.user_id,
+            name: row.name,
+            scopes: row.scopes.0,
+            created_at: row.created_at,
+            expires_at: row.expires_at,
+            last_used_at: row.last_used_at,
+        }
     }
 }
 
-/// A row of [`COLUMNS`] with the owner's name and status.
+/// A row of the token columns of a join with the owner's `owner_name` and `owner_status`.
 impl FromRow for FoundToken {
     fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+        let scopes = row.try_get::<StoredJson>("scopes")?.0;
         let status = row.try_get::<String>("owner_status")?;
         Ok(FoundToken {
-            record: TokenRecord::from_row(row)?,
+            record: TokenRecord {
+                id: row.try_get("id")?,
+                owner: row.try_get("user_id")?,
+                name: row.try_get("name")?,
+                scopes: serde_json::from_value(scopes).map_err(|error| {
+                    laravel::Error::msg(format!("oxleaf_tokens.scopes: {error}"))
+                })?,
+                created_at: row.try_get("created_at")?,
+                expires_at: row.try_get("expires_at")?,
+                last_used_at: row.try_get("last_used_at")?,
+            },
             owner_name: row.try_get("owner_name")?,
             owner_status: status.parse().map_err(|_| {
                 laravel::Error::msg(format!("oxleaf_users.status holds {status:?}"))
@@ -370,37 +378,32 @@ impl FromRow for FoundToken {
     }
 }
 
-/// Inserts a token with the hash of its secret. The database assigns its insertion order `seq`.
+/// Inserts a token with the hash of its secret, inside the scope of `tx`. The database assigns
+/// its insertion order `seq`.
 ///
 /// # Errors
 ///
 /// The storage errors of the write (a second token of the owner with the name, or a second token
 /// with the hash, breaks a unique index).
 pub(crate) async fn insert(tx: &mut Tx, token: &TokenRecord, hash: &str) -> Result<(), Error> {
-    let scopes = serde_json::to_string(&token.scopes)
-        .map_err(|error| corrupt(format!("oxleaf_tokens.scopes: {error}")))?;
-    let mut exec = tx.framework();
-    let sql = format!(
-        "INSERT INTO oxleaf_tokens (id, user_id, name, secret_hash, scopes, created_at, \
-         expires_at, last_used_at) VALUES ($1, $2, $3, $4, {}, $6, $7, $8)",
-        exec.backend().json_param(5),
-    );
-    exec.execute(
-        &sql,
-        vec![
-            token.id.into(),
-            token.owner.into(),
-            token.name.as_str().into(),
-            hash.into(),
-            scopes.into(),
-            token.created_at.into(),
-            token.expires_at.into(),
-            token.last_used_at.into(),
-        ],
-    )
+    let row = values! {
+        id: token.id,
+        user_id: token.owner,
+        name: token.name.as_str(),
+        secret_hash: hash,
+        scopes: Value::json(&token.scopes),
+        created_at: truncate_to_millis(token.created_at),
+        expires_at: truncate_to_millis(token.expires_at),
+        last_used_at: token.last_used_at.map(truncate_to_millis),
+    };
+    tx.scope(async |tx| -> Result<(), Error> {
+        tokens(&tx.framework())?
+            .insert(row)
+            .await
+            .map_err(query_error)?;
+        Ok(())
+    })
     .await
-    .map_err(database)?;
-    Ok(())
 }
 
 /// The token whose secret has this hash, with its owner's name and status, if any.
@@ -409,27 +412,55 @@ pub(crate) async fn insert(tx: &mut Tx, token: &TokenRecord, hash: &str) -> Resu
 ///
 /// The storage errors of the read.
 pub(crate) async fn find_by_hash(tx: &mut Tx, hash: &str) -> Result<Option<FoundToken>, Error> {
-    let sql = format!(
-        "SELECT {COLUMNS}, u.name AS owner_name, u.status AS owner_status FROM oxleaf_tokens t \
-         JOIN oxleaf_users u ON u.id = t.user_id WHERE t.secret_hash = $1"
-    );
-    tx.framework()
-        .fetch_optional(&sql, vec![hash.into()])
-        .await
-        .map_err(database)
+    tx.scope(async |tx| -> Result<Option<FoundToken>, Error> {
+        tx.framework()
+            .table(&format!("{} as t", models::Token::META.table))?
+            .join(
+                format!("{} as u", models::User::META.table),
+                col("u.id").eq(col("t.user_id")),
+            )
+            .select([
+                "t.id",
+                "t.user_id",
+                "t.name",
+                "t.scopes",
+                "t.created_at",
+                "t.expires_at",
+                "t.last_used_at",
+                "u.name as owner_name",
+                "u.status as owner_status",
+            ])
+            .filter(col("t.secret_hash").eq(hash))
+            .first()
+            .await
+            .map_err(query_error)
+    })
+    .await
 }
 
-/// The token with this identifier, if any, on any `Exec`: inside a `Tx` (`tx.framework()`), or
-/// through the `storage::Reader`.
+/// The token with this identifier, if any, read inside the scope of `tx`.
+///
+/// # Errors
+///
+/// The storage errors of the read.
+pub(crate) async fn get(tx: &mut Tx, id: TokenId) -> Result<Option<TokenRecord>, Error> {
+    tx.scope(async |tx| get_in(&mut tx.framework(), id).await)
+        .await
+}
+
+/// The token with this identifier, if any, on any `Exec`: inside a `Tx`'s scope
+/// (`tx.framework()`), or through the `storage::Reader`.
 ///
 /// # Errors
 ///
 /// The storage errors of the read.
 pub(crate) async fn get_in(exec: &mut Exec<'_>, id: TokenId) -> Result<Option<TokenRecord>, Error> {
-    let sql = format!("SELECT {COLUMNS} FROM oxleaf_tokens t WHERE t.id = $1");
-    exec.fetch_optional(&sql, vec![id.into()])
+    let row: Option<models::Token> = tokens(exec)?
+        .filter(models::Token::id.eq(id))
+        .first()
         .await
-        .map_err(database)
+        .map_err(query_error)?;
+    Ok(row.map(TokenRecord::from))
 }
 
 /// The tokens of a user, newest first: by `created_at` descending, then by insertion order
@@ -442,13 +473,14 @@ pub(crate) async fn list_by_owner_in(
     exec: &mut Exec<'_>,
     owner: UserId,
 ) -> Result<Vec<TokenRecord>, Error> {
-    let sql = format!(
-        "SELECT {COLUMNS} FROM oxleaf_tokens t WHERE t.user_id = $1 \
-         ORDER BY t.created_at DESC, t.seq DESC"
-    );
-    exec.fetch_all(&sql, vec![owner.into()])
+    let rows: Vec<models::Token> = tokens(exec)?
+        .filter(models::Token::user_id.eq(owner))
+        .order_by(models::Token::created_at.desc())
+        .order_by(models::Token::seq.desc())
+        .get()
         .await
-        .map_err(database)
+        .map_err(query_error)?;
+    Ok(rows.into_iter().map(TokenRecord::from).collect())
 }
 
 /// Deletes a token; returns whether it existed.
@@ -458,10 +490,14 @@ pub(crate) async fn list_by_owner_in(
 /// The storage errors of the write.
 pub(crate) async fn delete(tx: &mut Tx, id: TokenId) -> Result<bool, Error> {
     let deleted = tx
-        .framework()
-        .execute("DELETE FROM oxleaf_tokens WHERE id = $1", vec![id.into()])
-        .await
-        .map_err(database)?;
+        .scope(async |tx| -> Result<u64, Error> {
+            tokens(&tx.framework())?
+                .filter(models::Token::id.eq(id))
+                .delete()
+                .await
+                .map_err(query_error)
+        })
+        .await?;
     Ok(deleted == 1)
 }
 
@@ -471,27 +507,27 @@ pub(crate) async fn delete(tx: &mut Tx, id: TokenId) -> Result<bool, Error> {
 ///
 /// The storage errors of the read.
 pub(crate) async fn name_taken(tx: &mut Tx, owner: UserId, name: &str) -> Result<bool, Error> {
-    let row = tx
-        .framework()
-        .fetch_optional::<TokenId>(
-            "SELECT id FROM oxleaf_tokens WHERE user_id = $1 AND name = $2",
-            vec![owner.into(), name.into()],
-        )
-        .await
-        .map_err(database)?;
-    Ok(row.is_some())
+    tx.scope(async |tx| -> Result<bool, Error> {
+        tokens(&tx.framework())?
+            .filter(models::Token::user_id.eq(owner) & models::Token::name.eq(name))
+            .exists()
+            .await
+            .map_err(query_error)
+    })
+    .await
 }
 
 /// Sets the time of a token's last use.
 async fn set_last_used(tx: &mut Tx, id: TokenId, at: Timestamp) -> Result<(), Error> {
-    tx.framework()
-        .execute(
-            "UPDATE oxleaf_tokens SET last_used_at = $2 WHERE id = $1",
-            vec![id.into(), at.into()],
-        )
-        .await
-        .map_err(database)?;
-    Ok(())
+    tx.scope(async |tx| -> Result<(), Error> {
+        tokens(&tx.framework())?
+            .filter(models::Token::id.eq(id))
+            .update(values! { last_used_at: truncate_to_millis(at) })
+            .await
+            .map_err(query_error)?;
+        Ok(())
+    })
+    .await
 }
 
 /// The identifiers of `ids` that are stored tokens: the `target.state` of an audit entry whose
@@ -507,16 +543,11 @@ pub(crate) async fn existing_in(
     if ids.is_empty() {
         return Ok(HashSet::new());
     }
-    let mut placeholders = String::new();
-    for n in 1..=ids.len() {
-        if n > 1 {
-            placeholders.push_str(", ");
-        }
-        let _ = write!(placeholders, "${n}");
-    }
-    let sql = format!("SELECT id FROM oxleaf_tokens WHERE id IN ({placeholders})");
-    let binds = ids.iter().map(Into::into).collect();
-    let rows: Vec<uuid::Uuid> = exec.fetch_all(&sql, binds).await.map_err(database)?;
+    let rows: Vec<uuid::Uuid> = tokens(exec)?
+        .filter(col("id").is_in(ids.to_vec()))
+        .pluck("id")
+        .await
+        .map_err(query_error)?;
     Ok(rows.into_iter().collect())
 }
 

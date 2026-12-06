@@ -52,7 +52,9 @@ pub async fn ui_state_set(user: &CurrentUser, input: UiStateSet) -> Result<(), E
     let mut tx = storage.begin().await?;
     if let Some(site) = &input.last_site {
         let shared = tx.shared();
-        let holder = user_holder(&mut tx.framework(), &shared.roles, user.user).await?;
+        let holder = tx
+            .scope(async |tx| user_holder(&mut tx.framework(), &shared.roles, user.user).await)
+            .await?;
         if !holder.may_access(site, &shared.sites) {
             return Err(Error::new(
                 ErrorKind::PermissionDenied,

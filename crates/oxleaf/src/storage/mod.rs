@@ -53,7 +53,7 @@ pub use self::error::StorageError;
 /// How the other modules run their statements inside a `Tx` (`Tx::framework`) or on committed
 /// state (`Reader`), how they read a `json` column, and what a `Tx` shares with its storage
 /// handle.
-pub(crate) use self::exec::{Exec, Shared, StoredJson};
+pub(crate) use self::exec::{Exec, Shared, StoredJson, database_error};
 /// Where stored leaves sit, for permission evaluation (docs/spec/editorial-access.md 12.4, 12.6).
 pub(crate) use self::places::{StoredPlace, leaves_at, place, subtree, trash_marks};
 pub use self::plan::{INDEX_PLAN_VERSION, IndexPlan, IndexedField};

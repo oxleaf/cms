@@ -357,7 +357,7 @@ impl Action for UpdateUser {
 
     async fn execute(self, cx: &mut ActionCx<'_>) -> Result<Outcome<UserVersionResult>, Error> {
         let mut user = target(cx.tx(), self.user).await?;
-        let stored = store::assignments_in(&mut cx.tx().framework(), user.id).await?;
+        let stored = store::assignments(cx.tx(), user.id).await?;
         let before: Vec<AssignmentInput> = stored.iter().map(input_of).collect();
         let shared = cx.tx().shared();
         let resolved = self
@@ -607,7 +607,7 @@ pub(super) async fn target(tx: &mut Tx, user: UserId) -> Result<UserRecord, Erro
 
 /// The assignments a user holds, as inputs name them.
 async fn held(tx: &mut Tx, user: UserId) -> Result<Vec<AssignmentInput>, Error> {
-    Ok(store::assignments_in(&mut tx.framework(), user)
+    Ok(store::assignments(tx, user)
         .await?
         .iter()
         .map(input_of)
@@ -670,15 +670,21 @@ async fn last_administrator(
     if status == UserStatus::Active && assignments.iter().any(|a| manages(&a.role)) {
         return Ok(());
     }
-    let mut exec = tx.framework();
-    let active: HashSet<UserId> = store::users_in(&mut exec)
-        .await?
+    let (users, stored) = tx
+        .scope(async |tx| -> Result<_, Error> {
+            let mut exec = tx.framework();
+            Ok((
+                store::users_in(&mut exec).await?,
+                store::all_assignments_in(&mut exec).await?,
+            ))
+        })
+        .await?;
+    let active: HashSet<UserId> = users
         .into_iter()
         .filter(|candidate| candidate.status == UserStatus::Active)
         .map(|candidate| candidate.id)
         .collect();
-    let holders: HashSet<UserId> = store::all_assignments_in(&mut exec)
-        .await?
+    let holders: HashSet<UserId> = stored
         .into_iter()
         .filter(|held| active.contains(&held.user) && manages(&held.assignment.role))
         .map(|held| held.user)
@@ -724,7 +730,7 @@ pub(super) async fn write(
 /// `StaleVersion` for a user whose version is not `base` (9.2): the user's version as
 /// `current_version`, the last writer as `actor`, the time of that write as `at`.
 async fn stale(tx: &mut Tx, user: &UserRecord, base: Version) -> Error {
-    let actor = match store::updated_by_in(&mut tx.framework(), user.id).await {
+    let actor = match store::updated_by(tx, user.id).await {
         Ok(Some(actor)) => actor,
         Ok(None) => return Error::not_found("user", user.id.to_string()),
         Err(error) => return error,

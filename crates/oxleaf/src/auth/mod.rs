@@ -54,6 +54,7 @@ mod account;
 mod assignment;
 mod invitation;
 pub(crate) mod mail;
+mod models;
 mod password;
 pub mod provision;
 pub(crate) mod prune;

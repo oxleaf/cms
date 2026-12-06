@@ -545,7 +545,9 @@ impl Access {
         tx: &mut Tx,
     ) -> Result<ReadScope, Error> {
         let shared = self.shared();
-        let holder = holder(&mut tx.framework(), shared, p).await?;
+        let holder = tx
+            .scope(async |tx| holder(&mut tx.framework(), shared, p).await)
+            .await?;
         let rule = |include: TreeSet, exclude: Vec<TreeSet>, content_types: Option<Vec<String>>| {
             ScopeRule {
                 site: site.to_owned(),
@@ -568,7 +570,9 @@ impl Access {
         let Some(group) = shared.sites.group_of(site).map(|group| group.handle()) else {
             return Ok(ReadScope::none());
         };
-        let paths = panel_paths::load(&mut tx.framework(), group).await?;
+        let paths = tx
+            .scope(async |tx| panel_paths::load(&mut tx.framework(), group).await)
+            .await?;
         let mut rules = Vec::new();
         for handle in &panels {
             let Some(def) = shared

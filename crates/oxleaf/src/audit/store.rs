@@ -1,20 +1,24 @@
-//! The rows of the audit log (docs/spec/editorial-access.md 14.2): written inside the caller's
-//! `Tx` through the framework's transaction handle (`Tx::framework`), read through the
-//! [`Reader`](crate::storage::Reader), with the logical types of docs/spec/storage.md
-//! 2.2: typed binds and row decoding of the framework, JSON bound as text and cast to `jsonb` on
-//! Postgres (`Backend::json_param`).
+//! The rows of the audit log (docs/spec/editorial-access.md 14.2, D-FIT-05): appended with the
+//! framework's query builder inside the scope of the caller's `Tx`, read as one count and one page
+//! on the write connection, decoded through `FromRow`. JSON goes in as a framework JSON value;
+//! `details` comes back with sorted keys.
 //!
-//! This is the only code that names the table besides its migration (AC-AUDLOG-17).
+//! This is the only code that names the table besides its migration (AC-AUDLOG-17). The table has
+//! no model: a public model would be a read path around `audit.view` (14.3).
 
-use laravel::db::{self, FromRow};
+use laravel::db::{Builder, FromRow, col, values};
 use laravel::time::Timestamp;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use super::{ActorKind, ActorRef, AuditCode, AuditList, AuditTargetDraft, NewAuditEntry};
 use crate::action::{Error, ErrorData, ErrorKind, Source};
+use crate::clock::truncate_to_millis;
 use crate::id::{TokenId, UserId};
-use crate::storage::{Exec, StoredJson, Tx};
+use crate::storage::{Exec, StoredJson, Tx, database_error};
+
+/// The audit log's table.
+const TABLE: &str = "oxleaf_audit_log";
 
 /// An entry as it is stored: the target without its state.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,169 +27,121 @@ pub(super) struct StoredEntry {
     pub(super) entry: NewAuditEntry,
 }
 
-/// Appends one entry inside `tx` and returns the sequence number the database assigned.
+/// Appends one entry inside the scope of `tx` and returns the sequence number the database
+/// assigned. Its time is kept to whole milliseconds, as every stored time is (docs/spec/storage.md
+/// 2.2 rule 2).
 pub(super) async fn insert(tx: &mut Tx, entry: &NewAuditEntry) -> Result<u64, Error> {
     if !entry.details.is_object() {
         return Err(internal(
             "the details of an audit entry are not a JSON object",
         ));
     }
-    let mut exec = tx.framework();
-    let sql = format!(
-        "INSERT INTO oxleaf_audit_log (at, actor_kind, actor_user_id, actor_token_id, actor_name, \
-         actor_token_name, source, code, action, target_kind, target_id, target_label, site, \
-         site_group, details) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, {}) RETURNING id",
-        exec.backend().json_param(15),
-    );
     let target = entry.target.as_ref();
-    let rows: Vec<i64> = exec
-        .insert_returning(
-            &sql,
-            vec![
-                entry.at.into(),
-                entry.actor.kind.as_str().into(),
-                entry.actor.user.into(),
-                entry.actor.token.into(),
-                entry.actor.name.as_deref().into(),
-                entry.actor.token_name.as_deref().into(),
-                entry.source.wire().into(),
-                entry.code.as_str().into(),
-                entry.action.as_str().into(),
-                target.map(|target| target.kind.as_str()).into(),
-                target.and_then(|target| target.id).into(),
-                target.map(|target| target.label.as_str()).into(),
-                entry.site.as_deref().into(),
-                entry.site_group.as_deref().into(),
-                entry.details.to_string().into(),
-            ],
-        )
-        .await
-        .map_err(Error::from)?;
-    let id = rows
-        .first()
-        .ok_or_else(|| internal("appending an audit entry returned no sequence number"))?;
-    seq(*id)
+    let row = values! {
+        at: truncate_to_millis(entry.at),
+        actor_kind: entry.actor.kind.as_str(),
+        actor_user_id: entry.actor.user,
+        actor_token_id: entry.actor.token,
+        actor_name: entry.actor.name.as_deref(),
+        actor_token_name: entry.actor.token_name.as_deref(),
+        source: entry.source.wire(),
+        code: entry.code.as_str(),
+        action: entry.action.as_str(),
+        target_kind: target.map(|target| target.kind.as_str()),
+        target_id: target.and_then(|target| target.id),
+        target_label: target.map(|target| target.label.as_str()),
+        site: entry.site.as_deref(),
+        site_group: entry.site_group.as_deref(),
+        details: laravel::db::Value::json(&entry.details),
+    };
+    let id = tx
+        .scope(async |tx| -> Result<i64, Error> {
+            tx.framework()
+                .table(TABLE)?
+                .insert_get_id(row, "id")
+                .await
+                .map_err(query_error)
+        })
+        .await?;
+    seq(id)
 }
 
-/// The `WHERE` clause of a filter with its parameters, numbered from `$1`, over the alias `a`.
-pub(super) struct Condition {
-    sql: String,
-    binds: Vec<db::Value<'static>>,
-}
-
-impl Condition {
-    /// The condition of a filter whose values were checked (`AuditLog::list`).
-    pub(super) fn of(filter: &AuditList) -> Condition {
-        let mut parts: Vec<String> = Vec::new();
-        let mut binds: Vec<db::Value<'static>> = Vec::new();
-        let next = |bind: db::Value<'static>, binds: &mut Vec<db::Value<'static>>| {
-            binds.push(bind);
-            binds.len()
-        };
-        if let Some(actor) = filter.actor {
-            let user = next(actor.into(), &mut binds);
-            let token = next(actor.into(), &mut binds);
-            parts.push(format!(
-                "((a.actor_kind = 'user' AND a.actor_user_id = ${user}) \
-                 OR (a.actor_kind = 'token' AND a.actor_token_id = ${token}))"
-            ));
-        }
-        if let Some(actor_type) = filter.actor_type {
-            let kind = match actor_type {
-                super::ActorType::Person => ActorKind::User,
-                super::ActorType::Agent => ActorKind::Token,
-            };
-            let n = next(kind.as_str().into(), &mut binds);
-            parts.push(format!("a.actor_kind = ${n}"));
-        }
-        if let Some(code) = filter.action {
-            let n = next(code.as_str().into(), &mut binds);
-            parts.push(format!("a.code = ${n}"));
-        }
-        if let Some(site) = &filter.site {
-            let n = next(site.clone().into(), &mut binds);
-            parts.push(format!("a.site = ${n}"));
-        }
-        if let Some(leaf) = filter.leaf {
-            let n = next(leaf.into(), &mut binds);
-            parts.push(format!("a.target_kind = 'leaf' AND a.target_id = ${n}"));
-        }
-        if let Some(from) = filter.from {
-            let n = next(from.into(), &mut binds);
-            parts.push(format!("a.at >= ${n}"));
-        }
-        if let Some(to) = filter.to {
-            let n = next(to.into(), &mut binds);
-            parts.push(format!("a.at < ${n}"));
-        }
-        let sql = if parts.is_empty() {
-            String::new()
-        } else {
-            format!(" WHERE {}", parts.join(" AND "))
-        };
-        Condition { sql, binds }
-    }
+/// The entries that match a filter whose values were checked (`AuditLog::list`), on `exec`.
+pub(super) fn matching(exec: &Exec<'_>, filter: &AuditList) -> Result<Builder, Error> {
+    let kind_of = |actor_type| match actor_type {
+        super::ActorType::Person => ActorKind::User,
+        super::ActorType::Agent => ActorKind::Token,
+    };
+    Ok(exec
+        .table(TABLE)?
+        .when_some(filter.actor, |query, actor| {
+            query.filter(
+                (col("actor_kind").eq(ActorKind::User.as_str()) & col("actor_user_id").eq(actor))
+                    | (col("actor_kind").eq(ActorKind::Token.as_str())
+                        & col("actor_token_id").eq(actor)),
+            )
+        })
+        .when_some(filter.actor_type, |query, actor_type| {
+            query.filter(col("actor_kind").eq(kind_of(actor_type).as_str()))
+        })
+        .when_some(filter.action, |query, code| {
+            query.filter(col("code").eq(code.as_str()))
+        })
+        .when_some(filter.site.as_deref(), |query, site| {
+            query.filter(col("site").eq(site))
+        })
+        .when_some(filter.leaf, |query, leaf| {
+            query.filter(
+                col("target_kind").eq(super::TargetKind::Leaf.as_str()) & col("target_id").eq(leaf),
+            )
+        })
+        .when_some(filter.from, |query, from| {
+            query.filter(col("at").ge(truncate_to_millis(from)))
+        })
+        .when_some(filter.to, |query, to| {
+            query.filter(col("at").lt(truncate_to_millis(to)))
+        }))
 }
 
 /// The number of entries that match.
-pub(super) async fn count(exec: &mut Exec<'_>, condition: &Condition) -> Result<u64, Error> {
-    let sql = format!(
-        "SELECT COUNT(*) AS total FROM oxleaf_audit_log a{}",
-        condition.sql
-    );
-    let total = exec
-        .fetch_optional::<i64>(&sql, condition.binds.clone())
-        .await
-        .map_err(Error::from)?;
-    match total {
-        Some(total) => u64::try_from(total)
-            .map_err(|_| internal("the audit log counted a negative number of entries")),
-        None => Ok(0),
-    }
+pub(super) async fn count(matching: &Builder) -> Result<u64, Error> {
+    matching.count().await.map_err(query_error)
 }
 
 /// The matching entries newest first (`at` descending, then the sequence number descending),
 /// `limit` of them after skipping `offset`.
 pub(super) async fn page(
-    exec: &mut Exec<'_>,
-    condition: &Condition,
+    matching: &Builder,
     limit: u32,
     offset: u64,
 ) -> Result<Vec<StoredEntry>, Error> {
-    let mut binds = condition.binds.clone();
-    binds.push(i64::from(limit).into());
-    let limit_param = binds.len();
-    binds.push(i64::try_from(offset).unwrap_or(i64::MAX).into());
-    let offset_param = binds.len();
-    let sql = format!(
-        "SELECT {COLUMNS} FROM oxleaf_audit_log a{} ORDER BY a.at DESC, a.id DESC \
-         LIMIT ${limit_param} OFFSET ${offset_param}",
-        condition.sql,
-    );
-    let rows: Vec<EntryRow> = exec.fetch_all(&sql, binds).await.map_err(Error::from)?;
+    let rows: Vec<EntryRow> = matching
+        .clone()
+        .order_by(col("at").desc())
+        .order_by(col("id").desc())
+        .limit(u64::from(limit))
+        .offset(offset)
+        .get()
+        .await
+        .map_err(query_error)?;
     rows.into_iter().map(stored).collect()
 }
 
 /// The entry with the sequence number, if it exists.
-pub(super) async fn by_seq(exec: &mut Exec<'_>, seq: u64) -> Result<Option<StoredEntry>, Error> {
+pub(super) async fn by_seq(exec: &Exec<'_>, seq: u64) -> Result<Option<StoredEntry>, Error> {
     let Ok(id) = i64::try_from(seq) else {
         return Ok(None);
     };
-    let sql = format!("SELECT {COLUMNS} FROM oxleaf_audit_log a WHERE a.id = $1");
     let row: Option<EntryRow> = exec
-        .fetch_optional(&sql, vec![id.into()])
+        .table(TABLE)?
+        .filter(col("id").eq(id))
+        .first()
         .await
-        .map_err(Error::from)?;
+        .map_err(query_error)?;
     row.map(stored).transpose()
 }
 
-/// The columns of an entry.
-const COLUMNS: &str = "a.id, a.at, a.actor_kind, a.actor_user_id, a.actor_token_id, \
-     a.actor_name, a.actor_token_name, a.source, a.code, a.action, a.target_kind, a.target_id, \
-     a.target_label, a.site, a.site_group, a.details";
-
-/// A row of [`COLUMNS`] as stored.
+/// A row of the table as stored.
 #[derive(FromRow)]
 struct EntryRow {
     id: i64,
@@ -268,6 +224,12 @@ fn sorted(value: Value) -> Value {
         Value::Array(items) => Value::Array(items.into_iter().map(sorted).collect()),
         other => other,
     }
+}
+
+/// The error of a failed statement: `Unavailable` for a busy database, else `Internal`
+/// (docs/spec/storage.md 5.5 rule 9).
+fn query_error(error: laravel::Error) -> Error {
+    Error::from(database_error(error))
 }
 
 /// An `internal` error; its cause stays in the message for the log (docs/spec/actions.md 4.2).

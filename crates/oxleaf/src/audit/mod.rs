@@ -34,7 +34,7 @@ pub use self::entry::{
     Page, TargetKind, TargetState, UnknownAuditCode,
 };
 pub use self::read::AuditGet;
-use self::store::{Condition, StoredEntry};
+use self::store::StoredEntry;
 use crate::action::Error;
 use crate::id::{TokenId, UserId};
 use crate::site::SiteRegistry;
@@ -95,11 +95,11 @@ impl AuditLog {
         check_filter(&filter, &self.reader.shared().sites)?;
         let page = filter.page.unwrap_or(1);
         let mut exec = self.reader.exec();
-        let condition = Condition::of(&filter);
-        let total = store::count(&mut exec, &condition).await?;
+        let matching = store::matching(&exec, &filter)?;
+        let total = store::count(&matching).await?;
         let offset = u64::from(page - 1) * u64::from(PER_PAGE);
         let stored = if offset < total {
-            store::page(&mut exec, &condition, PER_PAGE, offset).await?
+            store::page(&matching, PER_PAGE, offset).await?
         } else {
             Vec::new()
         };
@@ -123,7 +123,7 @@ impl AuditLog {
     /// reads.
     pub async fn get(&self, seq: u64) -> Result<AuditEntry, Error> {
         let mut exec = self.reader.exec();
-        let stored = store::by_seq(&mut exec, seq)
+        let stored = store::by_seq(&exec, seq)
             .await?
             .ok_or_else(|| store::not_found(seq))?;
         let stored = [stored];
