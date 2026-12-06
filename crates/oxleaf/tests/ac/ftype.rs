@@ -1,5 +1,4 @@
-//! FTYPE: documents, field paths, validation and the field types (docs/spec/content-model.md 5,
-//! 6).
+//! FTYPE: documents, field paths, validation and the field types.
 //!
 //! The tests whose names start with `ac_` are the checks of their ACs. The others test what the
 //! ACs stand on and the functions the UX fixture's ACs check again on its documents (`title_of`,
@@ -73,8 +72,7 @@ fn keys(fields: &Fields) -> Vec<&str> {
     fields.keys().map(String::as_str).collect()
 }
 
-/// `apply(input)` of docs/spec/content-model.md 5.9: `apply("kitchen", None, input, the test
-/// lookup)`.
+/// `apply(input)`: `apply("kitchen", None, input, the test lookup)`.
 fn apply(description: &SchemaDescription, input: Value) -> Result<Applied, ApplyError> {
     description.apply("kitchen", None, &doc(input), &TestLookup)
 }
@@ -149,8 +147,6 @@ fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         .map(|(path, key)| ((*path).to_owned(), (*key).to_owned()))
         .collect()
 }
-
-// --- ACs ---------------------------------------------------------------------------------------
 
 #[laravel::test]
 async fn ac_ftype_01_blank_sets_every_field_to_its_default() {
@@ -344,7 +340,7 @@ fn ac_ftype_12_the_typed_read_of_the_empty_object_takes_the_defaults() {
 
 #[test]
 fn ac_ftype_19_message_keys_are_the_table_of_5_8_without_missing_item() {
-    // The table of docs/spec/content-model.md 5.8, in its order, without `validation.missingItem`.
+    // The table of message keys, in its order, without `validation.missingItem`.
     let table = [
         "validation.required",
         "validation.email",
@@ -508,7 +504,7 @@ async fn ac_ftype_29_a_decimal_field_checks_its_bounds_with_decimal_arguments() 
     let outside = refused(apply(&description, json!({ "ratio": 1.5 })));
     let inside = applied(apply(&description, json!({ "ratio": 0.25 })));
 
-    // D6: the arguments are floats; `json!` keeps 0.0 apart from 0.
+    // The arguments are floats; `json!` keeps 0.0 apart from 0.
     assert_eq!(
         outside,
         [problem(
@@ -1004,8 +1000,6 @@ async fn ac_ftype_66_a_link_of_the_wrong_shape_is_a_type_problem_and_its_text_ha
         )]
     );
 }
-
-// --- ACs of blocks, lists, identifiers, nesting and references ---------------------------------
 
 #[laravel::test]
 async fn ac_ftype_11_no_string_anywhere_in_a_document_may_hold_a_control_character() {
@@ -1554,8 +1548,6 @@ async fn ac_ftype_65_applying_the_read_form_of_a_document_with_blocks_and_rows_c
     assert_eq!(applied.changed, Vec::<String>::new());
 }
 
-// --- What the ACs stand on ---------------------------------------------------------------------
-
 #[laravel::test]
 async fn the_document_functions_refuse_an_unknown_content_type() {
     let description = describe(kitchen::configure).await;
@@ -2030,8 +2022,6 @@ fn uuid_version(text: &str) -> u32 {
         .expect("a hyphenated UUID")
 }
 
-// --- Writing: what the ACs of `apply` stand on --------------------------------------------------
-
 #[laravel::test]
 async fn apply_problems_and_publish_problems_refuse_an_unknown_content_type() {
     let description = describe(kitchen::configure).await;
@@ -2452,8 +2442,6 @@ async fn the_document_size_limit_is_exact() {
         pairs(&[("", "validation.documentTooLarge")])
     );
 }
-
-// --- Relation, asset and link: what the ACs stand on --------------------------------------------
 
 /// `Kitchen`'s description read back from its canonical JSON form after `change` was made to the
 /// field `handle` of `kitchen`.
@@ -2890,8 +2878,6 @@ impl RefLookup for GoneLookup {
     }
 }
 
-// --- Blocks, lists, identifiers and references: what the ACs stand on -----------------------------
-
 #[laravel::test]
 async fn a_collection_reports_its_own_problems_in_the_order_of_its_table_before_its_items() {
     let description = describe(kitchen::configure).await;
@@ -2948,7 +2934,7 @@ async fn a_collection_reports_its_own_problems_in_the_order_of_its_table_before_
 #[laravel::test]
 async fn a_uid_is_any_uuid_string_stored_in_lowercase_and_compared_as_a_uuid() {
     let description = describe(kitchen::configure).await;
-    // Version 1 and the nil UUID are UUID strings too (plan D5).
+    // Version 1 and the nil UUID are UUID strings too.
     let v1 = "6BA7B810-9DAD-11D1-80B4-00C04FD430C8";
     let nil = "00000000-0000-0000-0000-000000000000";
 
@@ -3220,7 +3206,7 @@ async fn schema_path_replaces_block_uids_by_their_type_and_removes_item_uids() {
     ] {
         assert_eq!(schema_path(&path).as_deref(), expected, "{path:?}");
     }
-    // A block that rule 5 leaves out of the read form has no schema path.
+    // A block of a type outside the field's set is left out of the read form and has no schema path.
     let gone = doc(json!({ "blocks": [ { "_uid": U1, "_type": "gone", "x": 1 } ] }));
     assert_eq!(
         description.schema_path(
@@ -3239,8 +3225,8 @@ async fn schema_path_replaces_block_uids_by_their_type_and_removes_item_uids() {
 #[laravel::test]
 async fn references_are_read_from_the_read_form_once_per_field_and_target() {
     let description = describe(kitchen::configure).await;
-    // Stored outside `apply`: a duplicate, upper case, a block left out by rule 5, a link that is
-    // not a page link, an unreadable relation.
+    // Stored outside `apply`: a duplicate, upper case, a block left out of the read form, a link
+    // that is not a page link, an unreadable relation.
     let stored = doc(json!({
         "friends": [L_PERSON, L_PERSON.to_uppercase(), "x"],
         "owner": 5,

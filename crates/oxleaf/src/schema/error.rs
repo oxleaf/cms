@@ -1,4 +1,4 @@
-//! The errors of building the description (docs/spec/content-model.md 4.3, 8.4, 9.3).
+//! The errors of building the description.
 
 use std::fmt;
 
@@ -17,13 +17,13 @@ pub enum SchemaError {
         field: String,
         target: String,
     },
-    /// A panel of a site group is invalid (8.4).
+    /// A panel of a site group is invalid.
     Panel {
         site_group: String,
         panel: String,
         reason: PanelError,
     },
-    /// A content migration's ID is invalid or used twice (9.3).
+    /// A content migration's ID is invalid or used twice.
     Migration {
         id: String,
         reason: MigrationIdError,
@@ -79,7 +79,7 @@ impl fmt::Display for SchemaError {
 impl std::error::Error for SchemaError {}
 
 /// The boot error of an invalid content model: every error of the group. Its message starts with
-/// `oxleaf: ` and holds each error on its own line (docs/spec/starter-hosting.md 3.2).
+/// `oxleaf: ` and holds each error on its own line.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SchemaErrors(pub Vec<SchemaError>);
 
@@ -95,7 +95,7 @@ impl fmt::Display for SchemaErrors {
 
 impl std::error::Error for SchemaErrors {}
 
-/// Why a panel is invalid (8.4).
+/// Why a panel is invalid.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum PanelError {
     DuplicateHandle,
@@ -153,7 +153,7 @@ impl fmt::Display for PanelError {
     }
 }
 
-/// Why a content migration's ID is rejected (9.3).
+/// Why a content migration's ID is rejected.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MigrationIdError {
     /// The ID does not match `^[0-9]{4}_[0-9]{2}_[0-9]{2}_[0-9]{6}_[a-z0-9]+(_[a-z0-9]+)*$`.

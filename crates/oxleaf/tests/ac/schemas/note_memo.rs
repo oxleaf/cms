@@ -1,5 +1,5 @@
-//! A block set that wraps two block structs with one handle (AC-SCHEMA-42): `Note`, and `Memo`
-//! with `#[block(handle = "note")]`.
+//! A block set that wraps two block structs with one handle: `Note`, and `Memo` with
+//! `#[block(handle = "note")]`.
 
 use oxleaf::prelude::*;
 

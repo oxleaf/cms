@@ -1,8 +1,7 @@
-//! Calling a tool (docs/spec/actions.md 12.6).
+//! Calling a tool.
 //!
 //! 1. A name outside the principal's tool set (it does not exist, it is withheld, or the token may
-//!    not use it) is the JSON-RPC error -32602 `Unknown tool: <name>`, and nothing is dispatched
-//!    (TC-ACTIONS-09).
+//!    not use it) is the JSON-RPC error -32602 `Unknown tool: <name>`, and nothing is dispatched.
 //! 2. Otherwise `arguments` (or `{}` when absent) is the input of `Dispatcher::dispatch_json` or
 //!    `ReadRegistry::run_json`, as the principal of the request. The dispatcher authorizes again.
 //! 3. Success: `isError: false`, `structuredContent` the output, and one text item holding the same
@@ -81,12 +80,12 @@ pub(crate) async fn call(
     Ok(tool_result(outcome))
 }
 
-/// The JSON-RPC error of a name outside the tool set (12.6 rule 1).
+/// The JSON-RPC error of a name outside the tool set.
 pub(crate) fn unknown_tool(name: &str) -> McpError {
     McpError::invalid_params(format!("Unknown tool: {name}"), None)
 }
 
-/// The tool result of a dispatch or a read (12.6 rules 3 and 4).
+/// The tool result of a dispatch or a read.
 pub(crate) fn tool_result(outcome: Result<Value, Error>) -> CallToolResult {
     match outcome {
         // `structured` puts the same object, as compact JSON, into one text item.
@@ -106,8 +105,8 @@ pub(crate) fn tool_result(outcome: Result<Value, Error>) -> CallToolResult {
     }
 }
 
-/// The message of a leaf action's `StaleVersion` (12.6 rule 5, D-EDIT-25), when the call named
-/// the `base_version` it was stale against. Any other error is returned as it is.
+/// The message of a leaf action's `StaleVersion`, when the call named the `base_version` it was
+/// stale against. Any other error is returned as it is.
 pub(crate) fn stale_message(mut error: Error, base: Option<u64>) -> Error {
     if error.kind != ErrorKind::StaleVersion {
         return error;

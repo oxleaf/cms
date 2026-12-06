@@ -1,6 +1,6 @@
 // expect: routable and non-routable content types cannot be parent and child
 //
-// AC-SCHEMA-23 (CE-17): a routable `Page` cannot list the non-routable `Settings` as a child.
+// AC-SCHEMA-23: a routable `Page` cannot list the non-routable `Settings` as a child.
 
 use oxleaf::prelude::*;
 

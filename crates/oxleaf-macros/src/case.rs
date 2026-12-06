@@ -1,4 +1,4 @@
-//! Type handles from Rust identifiers (docs/spec/content-model.md 2.2).
+//! Type handles from Rust identifiers.
 
 /// The kebab-case form of a Rust identifier:
 ///

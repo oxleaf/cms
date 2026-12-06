@@ -1,18 +1,17 @@
-//! The read form of a stored document (docs/spec/content-model.md 5.5): `blank`, `read`, `same`
-//! and `title_of`, and the read of one stored value per field kind.
+//! The read form of a stored document: `blank`, `read`, `same` and `title_of`, and the read of one
+//! stored value per field kind.
 //!
 //! The functions at the bottom of this file are the one implementation of "readable" and of the
-//! canonical shape of each field kind (the "Readable" rows of section 6). `read` uses them, and
-//! so do the typed reads of `crate::schema::values` (`T::from_fields` is the typed value of the
-//! read form), so the two can never disagree.
+//! canonical shape of each field kind. `read` uses them, and so do the typed reads of
+//! `crate::schema::values` (`T::from_fields` is the typed value of the read form), so the two can
+//! never disagree.
 //!
-//! A readable value is returned in its canonical shape: an integer as a JSON integer (`5.0`
-//! reads as `5`), a decimal as a JSON float, a time in UTC with whole seconds, a multi-select
-//! without duplicates in declaration order, an identifier in lowercase, a link with only the
-//! members of its type (6.10 rules 2 to 5), a block or list item with a lowercase `_uid` and
-//! exactly its fields, rich text sanitized for the field's profile (5.5 rule 6, 7.6,
-//! `sanitize.rs`). Rules that are not about shape (lengths, ranges, maximum counts, duplicates in
-//! a relation) are not applied.
+//! A readable value is returned in its canonical shape: an integer as a JSON integer (`5.0` reads
+//! as `5`), a decimal as a JSON float, a time in UTC with whole seconds, a multi-select without
+//! duplicates in declaration order, an identifier in lowercase, a link with only the members of its
+//! type, a block or list item with a lowercase `_uid` and exactly its fields, rich text sanitized
+//! for the field's profile (`sanitize.rs`). Rules that are not about shape (lengths, ranges,
+//! maximum counts, duplicates in a relation) are not applied.
 
 use laravel::time::Timestamp;
 use laravel::time::civil::{Date, Time};
@@ -185,8 +184,8 @@ impl SchemaDescription {
         self.block(block).map_or(&[], |def| def.fields.as_slice())
     }
 
-    /// The read form of a blocks field (5.5 rule 5): the elements that are objects with a valid
-    /// `_uid` and an allowed `_type`, each as `{ _uid, _type, <its fields> }`.
+    /// The read form of a blocks field: the elements that are objects with a valid `_uid` and an
+    /// allowed `_type`, each as `{ _uid, _type, <its fields> }`.
     fn read_blocks(&self, value: &Value, allowed: &[String]) -> Option<Value> {
         let elements = value.as_array()?;
         let blocks = elements.iter().filter_map(|element| {
@@ -203,8 +202,8 @@ impl SchemaDescription {
         Some(Value::Array(blocks.collect()))
     }
 
-    /// The read form of a list of structs (5.5 rule 5): the elements that are objects with a
-    /// valid `_uid`, each as `{ _uid, <the group's fields> }`.
+    /// The read form of a list of structs: the elements that are objects with a valid `_uid`, each
+    /// as `{ _uid, <the group's fields> }`.
     fn read_items(&self, value: &Value, group: &str) -> Option<Value> {
         let elements = value.as_array()?;
         let fields = self.group_fields(group);
@@ -238,8 +237,6 @@ pub(crate) fn identifier_value(id: &Uuid) -> Value {
     Value::from(id.to_string())
 }
 
-// --- One stored value per field kind -------------------------------------------------------------
-//
 // Shared with the typed reads of `crate::schema::values`. Each returns `None` for an unreadable
 // value.
 
@@ -260,9 +257,9 @@ pub(crate) fn text(value: &Value) -> Option<&str> {
     value.as_str()
 }
 
-/// Rich text: the stored value sanitized for the field's profile (5.5 rule 6, 7.6), with its
-/// mark sets in `mark_order`. Every value is readable: one that is not an object with
-/// `"type": "doc"` reads as the empty document (7.6 rule 1), the default of every rich text field.
+/// Rich text: the stored value sanitized for the field's profile, with its mark sets in
+/// `mark_order`. Every value is readable: one that is not an object with `"type": "doc"` reads as
+/// the empty document, the default of every rich text field.
 pub(crate) fn rich_text<S: AsRef<str>>(
     value: &Value,
     profile: &RichTextProfile,
@@ -292,12 +289,12 @@ pub(crate) fn boolean(value: &Value) -> Option<bool> {
     value.as_bool()
 }
 
-/// A time of precision `date-time`: a string that the input rule of 6.6 accepts, in UTC.
+/// A time of precision `date-time`: a string that the input rule accepts, in UTC.
 pub(crate) fn date_time(value: &Value) -> Option<Timestamp> {
     value.as_str().and_then(parse_date_time)
 }
 
-/// A date of precision `date`: a string that the input rule of 6.6 accepts.
+/// A date of precision `date`: a string that the input rule accepts.
 pub(crate) fn date(value: &Value) -> Option<Date> {
     value.as_str().and_then(parse_date)
 }
@@ -308,7 +305,7 @@ pub(crate) fn option<T>(value: &Value, find: impl FnOnce(&str) -> Option<T>) -> 
 }
 
 /// A multi-select: an array, whose elements that are not option values are dropped. Returns the
-/// positions of the chosen options in declaration order, each once (the stored shape of 6.7).
+/// positions of the chosen options in declaration order, each once (the stored shape).
 pub(crate) fn chosen(value: &Value, options: &[OptionDef]) -> Option<Vec<usize>> {
     let elements = value.as_array()?;
     let mut chosen: Vec<usize> = elements
@@ -321,8 +318,8 @@ pub(crate) fn chosen(value: &Value, options: &[OptionDef]) -> Option<Vec<usize>>
     Some(chosen)
 }
 
-/// A single relation or asset: a UUID string of 36 characters with hyphens, in any letter case.
-/// The same test decides whether a `_uid` is valid (plan D5).
+/// A single relation or asset: a UUID string of 36 characters with hyphens, in any letter case. The
+/// same test decides whether a `_uid` is valid.
 pub(crate) fn identifier(value: &Value) -> Option<Uuid> {
     value.as_str().and_then(parse_uuid)
 }
@@ -345,11 +342,11 @@ pub(crate) fn block_type(object: &Map<String, Value>) -> Option<&str> {
     object.get("_type").and_then(Value::as_str)
 }
 
-/// A link: `null` (`Some(None)`), or an object with a known `type` whose target is complete,
-/// in its canonical form (6.10 rules 2 to 5): only the members of its type, `text` a non-empty
-/// string or `null`, `new_tab` a boolean (missing or of another type: `false`), `leaf` a UUID
-/// string (stored in lowercase), `url`, `email` and `phone` with leading and trailing tabs, line
-/// breaks and spaces removed and not empty.
+/// A link: `null` (`Some(None)`), or an object with a known `type` whose target is complete, in its
+/// canonical form: only the members of its type, `text` a non-empty string or `null`, `new_tab` a
+/// boolean (missing or of another type: `false`), `leaf` a UUID string (stored in lowercase),
+/// `url`, `email` and `phone` with leading and trailing tabs, line breaks and spaces removed and
+/// not empty.
 pub(crate) fn link(value: &Value) -> Option<Option<Link>> {
     if value.is_null() {
         return Some(None);
@@ -399,8 +396,6 @@ pub(crate) fn trim_blank(text: &str) -> &str {
     text.trim_matches(['\t', '\n', '\r', ' '])
 }
 
-// --- Times (6.6; plan D9) ------------------------------------------------------------------------
-
 /// The value of the ASCII digits at `range`; `None` when a byte is not a digit or the range is
 /// outside the text.
 fn digits(bytes: &[u8], range: std::ops::Range<usize>) -> Option<u32> {
@@ -437,9 +432,8 @@ pub(crate) fn parse_date(text: &str) -> Option<Date> {
     }
 }
 
-/// A date's midnight in UTC, its index value (storage.md 8.4). `None` for 9999-12-31: a
-/// `Timestamp` ends at 9999-12-30T22:00:00.999999999Z, so that every instant has a civil time
-/// at every offset.
+/// A date's midnight in UTC, its index value. `None` for 9999-12-31: a `Timestamp` ends at
+/// 9999-12-30T22:00:00.999999999Z, so that every instant has a civil time at every offset.
 pub(crate) fn midnight_utc(date: Date) -> Option<Timestamp> {
     Offset::UTC
         .to_timestamp(date.to_datetime(Time::midnight()))

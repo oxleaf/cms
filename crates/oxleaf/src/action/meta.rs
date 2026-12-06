@@ -1,4 +1,4 @@
-//! The `Action` trait and what an action hands the dispatcher (docs/spec/actions.md 3.1).
+//! The `Action` trait and what an action hands the dispatcher.
 
 use std::future::Future;
 
@@ -14,8 +14,8 @@ use crate::schema::SchemaDescription;
 use crate::site::SiteRegistry;
 use crate::storage::Tx;
 
-/// A write: one Rust struct that is the action's input (D-ACT-01). The dispatcher runs it through
-/// the pipeline of 3.4: authorize, validate, execute in one transaction, audit, emit.
+/// A write: one Rust struct that is the action's input. The dispatcher runs it through the
+/// pipeline: authorize, validate, execute in one transaction, audit, emit.
 ///
 /// The three steps are written as `async fn` in an implementation; their futures must be `Send`,
 /// so the dispatcher can run on any task of the app.
@@ -34,7 +34,7 @@ pub trait Action: Sized + Send + Sync + 'static + DeserializeOwned + schemars::J
     ) -> impl Future<Output = Result<Outcome<Self::Output>, Error>> + Send;
 }
 
-/// What the registry, the transports and the audit log know of an action (3.1).
+/// What the registry, the transports and the audit log know of an action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ActionMeta {
     /// `"UpdateLeaf"`: the struct name, `<Verb><Resource>`; recorded in audit entries and the
@@ -43,7 +43,7 @@ pub struct ActionMeta {
     /// `"leaf_update"`: the resource in snake case, `_`, the verb in lower case. The MCP tool name
     /// and the name in the JSON transports.
     pub wire_name: &'static str,
-    /// `"updated"`: one of the audit codes of editorial-access.md 14.2.
+    /// `"updated"`: one of the audit codes of [`AuditCode`](crate::audit::AuditCode).
     pub audit_code: &'static str,
     /// `"LeafUpdated"`: the action's own event.
     pub event: &'static str,
@@ -51,9 +51,9 @@ pub struct ActionMeta {
     pub title: &'static str,
     /// One to three English sentences for agents and `--help`.
     pub description: &'static str,
-    /// Any one of these, somewhere: used only to list tools and commands (12.5).
+    /// Any one of these, somewhere: used only to list tools and commands.
     pub needs: &'static [Permission],
-    /// `true`: rejected for every `Actor::Token` (2.3 rule 2).
+    /// `true`: rejected for every `Actor::Token`.
     pub user_only: bool,
     /// Has a generated CLI command.
     pub cli: bool,
@@ -63,7 +63,7 @@ pub struct ActionMeta {
     pub destructive: bool,
 }
 
-/// A permission an action or read needs to be listed (3.1, 8.1).
+/// A permission an action or read needs to be listed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Permission {
     /// A leaf action (`oxleaf::auth::LeafAction`).
@@ -74,8 +74,8 @@ pub enum Permission {
     SelfService,
 }
 
-/// What an action sees while it runs (3.1): the principal, the dispatch's now (read once from the
-/// app clock), the schema description, the sites, permission evaluation and the action's one
+/// What an action sees while it runs: the principal, the dispatch's now (read once from the app
+/// clock), the schema description, the sites, permission evaluation and the action's one
 /// transaction.
 pub struct ActionCx<'a> {
     principal: &'a Principal,
@@ -149,25 +149,23 @@ impl ActionCx<'_> {
         self.tx
     }
 
-    /// The session of the request the dispatch runs for: the context that the transport set
-    /// after `oxleaf::auth::authenticate` resolved it. `ChangePassword` keeps it
-    /// (editorial-access.md 11.7). `None` outside such a context.
+    /// The session of the request the dispatch runs for: the context that the transport set after
+    /// `oxleaf::auth::authenticate` resolved it. `ChangePassword` keeps it. `None` outside such a
+    /// context.
     pub(crate) fn session(&self) -> Option<CurrentUser> {
         self.session
     }
 }
 
-/// What `execute` returns (3.1).
+/// What `execute` returns.
 pub struct Outcome<O> {
     pub output: O,
-    /// `false`: the action wrote nothing (3.4 step 7); the dispatcher rolls back and records
-    /// nothing.
+    /// `false`: the action wrote nothing; the dispatcher rolls back and records nothing.
     pub changed: bool,
     pub audit: AuditDraft,
-    /// `false` only for a coalescing autosave (editorial-access.md 7.3): no audit entry is
-    /// appended.
+    /// `false` only for a coalescing autosave: no audit entry is appended.
     pub audit_entry: bool,
-    /// In emission order; the first is the action's own event (section 9).
+    /// In emission order; the first is the action's own event.
     pub events: Vec<Box<dyn ContentEvent>>,
 }
 
@@ -183,7 +181,7 @@ impl<O> Outcome<O> {
         }
     }
 
-    /// A no-op (TC-ACTIONS-01): nothing is written, audited, emitted or recorded.
+    /// A no-op: nothing is written, audited, emitted or recorded.
     pub fn unchanged(output: O) -> Outcome<O> {
         Outcome {
             output,
@@ -214,8 +212,8 @@ impl<O: std::fmt::Debug> std::fmt::Debug for Outcome<O> {
     }
 }
 
-/// What the audit entry of a change says beside what the dispatcher knows (3.1, 6.10). The
-/// dispatcher turns it into the `oxleaf::audit::NewAuditEntry` of editorial-access.md 14.2.
+/// What the audit entry of a change says beside what the dispatcher knows. The dispatcher turns it
+/// into an `oxleaf::audit::NewAuditEntry`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AuditDraft {
     /// `None` only for `EmptyTrash`.
@@ -224,7 +222,7 @@ pub struct AuditDraft {
     pub site: Option<String>,
     /// Set for a leaf target (also when `site` is set); `None` otherwise.
     pub site_group: Option<String>,
-    /// A JSON object; the semantics owner defines its keys (6.10).
+    /// A JSON object; the semantics owner defines its keys.
     pub details: Value,
 }
 

@@ -1,11 +1,10 @@
-//! Principals (docs/spec/actions.md 2): who an operation runs as, an actor plus a source.
+//! Principals: who an operation runs as, an actor plus a source.
 
 use serde::{Deserialize, Serialize};
 
 use crate::id::{TokenId, UserId};
 
-/// The channel of a write (docs/spec/actions.md 2.1, architecture.md 5.6). Wire form: `admin`,
-/// `cli`, `mcp`, `scheduler`.
+/// The channel of a write. Wire form: `admin`, `cli`, `mcp`, `scheduler`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
@@ -47,12 +46,10 @@ impl From<Source> for crate::storage::StampSource {
     }
 }
 
-/// Who acts: a user, an agent token with its owner, or the `system` actor
-/// (docs/spec/architecture.md 5.6).
+/// Who acts: a user, an agent token with its owner, or the `system` actor.
 ///
-/// The JSON form is the bare one of actions.md 2.2, which the write log and events use:
-/// `{ "kind": "user", "user": id }`, `{ "kind": "token", "token": id, "user": owner }` or
-/// `{ "kind": "system" }`.
+/// The bare JSON form, which the write log and events use: `{ "kind": "user", "user": id }`, `{
+/// "kind": "token", "token": id, "user": owner }` or `{ "kind": "system" }`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Actor {
@@ -79,13 +76,13 @@ impl Actor {
     }
 }
 
-/// Who an operation runs as: an actor plus a source (actions.md 2.1).
+/// Who an operation runs as: an actor plus a source.
 ///
-/// The fields are private and the constructors are the only way to build one, so only the
-/// combinations of actions.md 2.1 exist: `admin` with a user, `mcp` with a token, `cli` with a
-/// user or a token, and, inside the crate, `cli` with the system actor and `scheduler` with the
-/// actor of the write that caused the job. A principal holds identifiers only and carries no
-/// permissions: `oxleaf::auth::Access` evaluates them at each authorization.
+/// The fields are private and the constructors are the only way to build one, so only the valid
+/// combinations exist: `admin` with a user, `mcp` with a token, `cli` with a user or a token, and,
+/// inside the crate, `cli` with the system actor and `scheduler` with the actor of the write that
+/// caused the job. A principal holds identifiers only and carries no permissions:
+/// `oxleaf::auth::Access` evaluates them at each authorization.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Principal {
     actor: Actor,
@@ -143,13 +140,10 @@ impl Principal {
 
     /// The system actor through the CLI: (System, Cli). Only Oxleaf's own code where no user can
     /// exist (`oxleaf:user` creating a user, content migrations) builds it; no flag or variable
-    /// selects it (actions.md 2.1, 2.3 rule 3). The test kit's `as_system` builds it too.
+    /// selects it. The test kit's `as_system` builds it too.
     #[cfg_attr(
         not(feature = "testing"),
-        allow(
-            dead_code,
-            reason = "`oxleaf:user` and content migrations of later slices build it"
-        )
+        allow(dead_code, reason = "`oxleaf:user` and content migrations build it")
     )]
     pub(crate) const fn system_cli() -> Principal {
         Principal {
@@ -161,7 +155,7 @@ impl Principal {
     /// The scheduler running a job for the actor of the write that caused it: (actor, Scheduler).
     #[cfg_attr(
         not(feature = "testing"),
-        allow(dead_code, reason = "the scheduler runner of a later slice builds it")
+        allow(dead_code, reason = "the scheduler runner builds it")
     )]
     pub(crate) const fn scheduler(actor: Actor) -> Principal {
         Principal {

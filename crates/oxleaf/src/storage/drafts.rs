@@ -1,12 +1,12 @@
-//! Writing documents (docs/spec/storage.md 7.1 to 7.3): the working draft with its atomic
-//! version check, the live version and the scheduled snapshot.
+//! Writing documents: the working draft with its atomic version check, the live version and the
+//! scheduled snapshot.
 //!
-//! Statement budgets (13.2): a write of one working draft is one conditional update of the
-//! localization row, one update of the `draft` copy and one update of the search documents' time,
-//! plus the title, digest and derived rows when they changed and the placeholders when the
-//! display title changed; a publish is one read, one upsert of the `live` copy, one update of the
-//! localization row (and one delete of the scheduled snapshot it was made from), plus the derived
-//! rows when they changed.
+//! Statement budgets: a write of one working draft is one conditional update of the localization
+//! row, one update of the `draft` copy and one update of the search documents' time, plus the
+//! title, digest and derived rows when they changed and the placeholders when the display title
+//! changed; a publish is one read, one upsert of the `live` copy, one update of the localization
+//! row (and one delete of the scheduled snapshot it was made from), plus the derived rows when they
+//! changed.
 
 use std::collections::HashMap;
 
@@ -18,8 +18,6 @@ use super::rows::{self, DocJoin, StampColumns, read_rows, status_case};
 use super::tree::refresh_placeholders;
 use super::{DraftWrite, PublishFrom, Stamp, StorageError, Version};
 use crate::id::LeafId;
-
-// --- The working draft (7.1) ---------------------------------------------------------------------
 
 /// One checked draft write, ready to go.
 struct Planned {
@@ -34,15 +32,15 @@ struct Planned {
 
 /// `write_draft` (one site) and `write_drafts` (several sites of one leaf).
 ///
-/// One site: the conditional update of the localization row is the first statement; it returns
-/// what the rest of the write needs (the content type, the stored title and digest), and only
-/// when it updates nothing are the leaf's rows read to say why (7.1 step 3). So a save whose
-/// title, index values, references and search text are unchanged costs three statements: the
-/// update, the `draft` copy and the search documents' time (13.2).
+/// One site: the conditional update of the localization row is the first statement; it returns what
+/// the rest of the write needs (the content type, the stored title and digest), and only when it
+/// updates nothing are the leaf's rows read to say why. So a save whose title, index values,
+/// references and search text are unchanged costs three statements: the update, the `draft` copy
+/// and the search documents' time.
 ///
 /// Several sites: every site is checked, in ascending site handle order, against the leaf's rows
-/// locked in that order (5.5 rule 7) before any is written, so the first failing site's error is
-/// returned and no site is written.
+/// locked in that order before any is written, so the first failing site's error is returned and no
+/// site is written.
 pub(crate) async fn write(
     exec: &mut Exec<'_>,
     leaf: LeafId,
@@ -93,7 +91,7 @@ pub(crate) async fn write(
     } else {
         for (site, write) in writes {
             let prepared = write.document.prepare()?;
-            // A site the registry does not know belongs to no leaf's group (7.1 step 3).
+            // A site the registry does not know belongs to no leaf's group.
             if shared.sites.group_of(&site).is_none() {
                 return Err(StorageError::NotFound {
                     leaf: Some(leaf),
@@ -133,7 +131,7 @@ pub(crate) async fn write(
         result.push((site, version));
     }
 
-    // A new title on the fallback site is the display title of the placeholders (4.5).
+    // A new title on the fallback site is the display title of the placeholders.
     if titles_changed {
         let rows = match rows {
             Some(rows) => rows,
@@ -219,7 +217,6 @@ async fn write_one(
         draft_derived: stored_digest,
     }) = updated
     else {
-        // Nothing was updated: say why, as 7.1 step 3.
         let fresh = read_rows(exec, leaf, None, false).await?;
         let row = rows::pick(shared, leaf, &plan.site, &fresh)?;
         return Err(rows::stale(row));
@@ -275,7 +272,7 @@ async fn write_one(
 }
 
 /// `check_version`: `Ok` when `expected` is the current version of the working draft, else the
-/// errors of 7.1 step 3. Writes nothing.
+/// error that says why not. Writes nothing.
 pub(crate) async fn check_version(
     exec: &mut Exec<'_>,
     leaf: LeafId,
@@ -291,8 +288,6 @@ pub(crate) async fn check_version(
         Err(rows::stale(row))
     }
 }
-
-// --- The live version (7.2) ----------------------------------------------------------------------
 
 /// Copies the working draft or the scheduled snapshot to the live version, with its revision
 /// pointer; `Scheduled` also deletes the snapshot.
@@ -415,8 +410,6 @@ pub(crate) async fn unpublish(
     .await?;
     derived::live_removed(exec, leaf, site, Previous::stored(live_derived.as_deref())).await
 }
-
-// --- The scheduled snapshot (7.3) ----------------------------------------------------------------
 
 /// Copies the working draft, with its revision pointer, to the scheduled snapshot.
 pub(crate) async fn snapshot_scheduled(

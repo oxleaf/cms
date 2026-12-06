@@ -1,10 +1,9 @@
-//! The rows of the audit log (docs/spec/editorial-access.md 14.2, D-FIT-05): appended with the
-//! framework's query builder inside the scope of the caller's `Tx`, read as one count and one page
-//! on the write connection, decoded through `FromRow`. JSON goes in as a framework JSON value;
-//! `details` comes back with sorted keys.
+//! The rows of the audit log: appended with the framework's query builder inside the scope of the
+//! caller's `Tx`, read as one count and one page on the write connection, decoded through
+//! `FromRow`. JSON goes in as a framework JSON value; `details` comes back with sorted keys.
 //!
-//! This is the only code that names the table besides its migration (AC-AUDLOG-17). The table has
-//! no model: a public model would be a read path around `audit.view` (14.3).
+//! This is the only code that names the table besides its migration. The table has no model: a
+//! public model would be a read path around `audit.view`.
 
 use laravel::db::{Builder, FromRow, col, values};
 use laravel::time::Timestamp;
@@ -28,8 +27,7 @@ pub(super) struct StoredEntry {
 }
 
 /// Appends one entry inside the scope of `tx` and returns the sequence number the database
-/// assigned. Its time is kept to whole milliseconds, as every stored time is (docs/spec/storage.md
-/// 2.2 rule 2).
+/// assigned. Its time is kept to whole milliseconds, as every stored time is.
 pub(super) async fn insert(tx: &mut Tx, entry: &NewAuditEntry) -> Result<u64, Error> {
     if !entry.details.is_object() {
         return Err(internal(
@@ -226,18 +224,17 @@ fn sorted(value: Value) -> Value {
     }
 }
 
-/// The error of a failed statement: `Unavailable` for a busy database, else `Internal`
-/// (docs/spec/storage.md 5.5 rule 9).
+/// The error of a failed statement: `Unavailable` for a busy database, else `Internal`.
 fn query_error(error: laravel::Error) -> Error {
     Error::from(database_error(error))
 }
 
-/// An `internal` error; its cause stays in the message for the log (docs/spec/actions.md 4.2).
+/// An `internal` error; its cause stays in the message for the log.
 fn internal(message: &str) -> Error {
     Error::new(ErrorKind::Internal, message, ErrorData::None)
 }
 
-/// `InvalidInput` with one issue at `pointer` (docs/spec/actions.md 4.2).
+/// `InvalidInput` with one issue at `pointer`.
 pub(super) fn invalid(pointer: &str, code: &str, message: &str) -> Error {
     Error::new(
         ErrorKind::InvalidInput,
@@ -252,8 +249,7 @@ pub(super) fn invalid(pointer: &str, code: &str, message: &str) -> Error {
     )
 }
 
-/// `NotFound` for an audit entry. actions.md 4.2 lists no resource name for it; the entry's own
-/// name is used: `audit_entry`, with the sequence number as its id.
+/// `NotFound` for an audit entry: the resource `audit_entry`, with the sequence number as its id.
 pub(super) fn not_found(seq: u64) -> Error {
     Error::new(
         ErrorKind::NotFound,

@@ -1,5 +1,4 @@
-//! RELIDX: the relation index, its maintenance and its reads `usages` and `targets`
-//! (docs/spec/storage.md 9).
+//! RELIDX: the relation index, its maintenance and its reads `usages` and `targets`.
 //!
 //! The tests whose names start with `ac_` are the checks of their ACs. The others test what the
 //! ACs stand on; they carry no AC ID. Every test runs on both databases.
@@ -96,8 +95,6 @@ async fn usages(app: &TestApp, target: UsageTarget, limit: Option<u32>) -> Usage
         .await
         .expect("usages")
 }
-
-// --- ACs ---------------------------------------------------------------------------------------
 
 #[laravel::test]
 async fn ac_relidx_01_every_reference_of_a_document_is_a_row_in_document_order() {
@@ -381,8 +378,6 @@ async fn ac_relidx_14_targets_are_read_in_one_statement() {
     assert_eq!(statements, 1);
 }
 
-// --- ACs of the structural writes (9.2) ----------------------------------------------------------
-
 /// A stamp of `paula` in the admin of the UX fixture.
 fn paula() -> Stamp {
     Stamp {
@@ -529,8 +524,6 @@ async fn ac_relidx_16_a_move_leaves_the_relation_index_alone() {
         Some("/services/contact".to_owned())
     );
 }
-
-// --- What the ACs stand on -------------------------------------------------------------------
 
 #[laravel::test]
 async fn targets_follow_the_sources_order_then_the_lowest_ord_and_leave_the_trash_out() {

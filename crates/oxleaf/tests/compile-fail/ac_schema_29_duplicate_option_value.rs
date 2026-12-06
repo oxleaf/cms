@@ -1,6 +1,6 @@
 // expect: duplicate option value
 //
-// AC-SCHEMA-29 (CE-20): the options of an `Options` enum have distinct values.
+// AC-SCHEMA-29: the options of an `Options` enum have distinct values.
 
 use oxleaf::prelude::*;
 

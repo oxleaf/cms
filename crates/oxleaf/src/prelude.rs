@@ -1,4 +1,4 @@
-//! What a site's `src/oxleaf.rs` needs (docs/spec/architecture.md section 2):
+//! What a site's `src/oxleaf.rs` needs:
 //!
 //! ```ignore
 //! use oxleaf::prelude::*;
@@ -8,9 +8,9 @@
 //! two live in different namespaces. Each module adds its registration types (`Role`,
 //! `Transform`, …) here when it arrives.
 //!
-//! The leaf actions are exported by their bare names too, so a role reads as in
-//! architecture.md 2: `Role::new("editor").allow([View, Edit])`. No name of
-//! `laravel::prelude` is among them, so a file may import both preludes.
+//! The leaf actions are exported by their bare names too, so a role reads as
+//! `Role::new("editor").allow([View, Edit])`. No name of `laravel::prelude` is among them, so a
+//! file may import both preludes.
 
 pub use crate::Oxleaf;
 pub use crate::Panel;

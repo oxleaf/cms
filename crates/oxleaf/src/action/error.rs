@@ -1,6 +1,5 @@
-//! The error model (docs/spec/actions.md 4): the one typed error of every failed action or read,
-//! its payload per kind and its JSON form. The HTTP status and the CLI exit code of each kind are
-//! the table of docs/spec/architecture.md 5.10.
+//! The error model: the one typed error of every failed action or read, its payload per kind and
+//! its JSON form, and the HTTP status and the CLI exit code of each kind.
 
 use std::fmt;
 
@@ -11,7 +10,7 @@ use crate::audit::ActorRef;
 use crate::schema::Problem;
 use crate::storage::Version;
 
-/// The one typed error of every failed action or read (docs/spec/actions.md 4.1).
+/// The one typed error of every failed action or read.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Error {
     pub kind: ErrorKind,
@@ -20,7 +19,7 @@ pub struct Error {
     pub data: ErrorData,
 }
 
-/// The error kinds of docs/spec/architecture.md 5.10.
+/// The error kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ErrorKind {
     InvalidInput,
@@ -57,7 +56,7 @@ impl ErrorKind {
         self.row().2
     }
 
-    /// The row of the table in docs/spec/architecture.md 5.10.
+    /// The HTTP status and the CLI exit code of the kind.
     const fn row(self) -> (&'static str, u16, u8) {
         match self {
             ErrorKind::InvalidInput => ("invalid_input", 400, 2),
@@ -77,7 +76,7 @@ impl ErrorKind {
     }
 }
 
-/// The payload of an error (docs/spec/actions.md 4.2).
+/// The payload of an error.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ErrorData {
     None,
@@ -132,7 +131,7 @@ pub struct InputIssue {
     pub message: String,
 }
 
-/// The message of every `internal` error on the wire (docs/spec/actions.md 4.2).
+/// The message of every `internal` error on the wire.
 pub(crate) const INTERNAL_MESSAGE: &str = "Internal error.";
 
 impl Error {
@@ -179,9 +178,9 @@ impl Error {
         Error::new(ErrorKind::Internal, INTERNAL_MESSAGE, ErrorData::None)
     }
 
-    /// The JSON form (docs/spec/actions.md 4.3): one object with the single key `error`, whose
-    /// members are `kind`, `message` and the payload members. Times are RFC 3339 UTC strings.
-    /// An `internal` error carries the message `Internal error.` and nothing else.
+    /// The JSON form: one object with the single key `error`, whose members are `kind`, `message`
+    /// and the payload members. Times are RFC 3339 UTC strings. An `internal` error carries the
+    /// message `Internal error.` and nothing else.
     #[must_use]
     pub fn to_json(&self) -> Value {
         let mut error = Map::new();
@@ -198,12 +197,11 @@ impl Error {
         json!({ "error": error })
     }
 
-    /// The error as the framework's error handler takes it (docs/spec/actions.md 4.5): this value
-    /// with its kind's HTTP status, and for `rate_limited` the header `Retry-After`. The framework
-    /// gives an error type one status, so a handler returns `Err(error.into_http())` rather than a
-    /// bare `?`, which leaves the error a 500 for every request that does not expect JSON. The
-    /// renderer the provider registers answers a request that expects JSON with
-    /// [`to_json`](Self::to_json).
+    /// The error as the framework's error handler takes it: this value with its kind's HTTP status,
+    /// and for `rate_limited` the header `Retry-After`. The framework gives an error type one
+    /// status, so a handler returns `Err(error.into_http())` rather than a bare `?`, which leaves
+    /// the error a 500 for every request that does not expect JSON. The renderer the provider
+    /// registers answers a request that expects JSON with [`to_json`](Self::to_json).
     ///
     /// An `internal` error that still holds its cause writes the cause to the framework's log here
     /// and goes on as `Internal error.`; the framework does not report Oxleaf errors itself.
@@ -222,10 +220,10 @@ impl Error {
         }
     }
 
-    /// The error as a client may see it (docs/spec/actions.md 4.2, 4.5): an `internal` error
-    /// becomes [`Error::internal`], and the cause it still held goes to the framework's log; any
-    /// other error stays as it is. An error that is already concealed writes nothing, so a cause
-    /// is logged once however many boundaries the error passes.
+    /// The error as a client may see it: an `internal` error becomes [`Error::internal`], and the
+    /// cause it still held goes to the framework's log; any other error stays as it is. An error
+    /// that is already concealed writes nothing, so a cause is logged once however many boundaries
+    /// the error passes.
     pub(crate) fn concealed(self) -> Error {
         if self.kind != ErrorKind::Internal {
             return self;
@@ -235,8 +233,7 @@ impl Error {
     }
 
     /// Writes the cause of an `internal` error that still holds it to the framework's log, as
-    /// Oxleaf's own report: the framework never reports an `oxleaf::Error`
-    /// (docs/spec/actions.md 4.5).
+    /// Oxleaf's own report: the framework never reports an `oxleaf::Error`.
     pub(crate) fn report_cause(&self) {
         if self.kind == ErrorKind::Internal && self.message != INTERNAL_MESSAGE {
             laravel::report(laravel::Error::msg(format!(
@@ -330,7 +327,7 @@ fn actor_json(actor: &ActorRef) -> Value {
     serde_json::to_value(actor).unwrap_or(Value::Null)
 }
 
-/// The JSON form of a time (docs/spec/architecture.md 4.1).
+/// The JSON form of a time.
 pub(crate) use crate::time::wire as time_text;
 
 impl fmt::Display for Error {

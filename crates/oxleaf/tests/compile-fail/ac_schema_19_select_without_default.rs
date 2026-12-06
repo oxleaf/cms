@@ -1,6 +1,6 @@
 // expect: needs `#[field(default = ...)]` or an `Option`
 //
-// AC-SCHEMA-19 (CE-12): a select field without `Option` always has a value and needs a default.
+// AC-SCHEMA-19: a select field without `Option` always has a value and needs a default.
 
 use oxleaf::prelude::*;
 

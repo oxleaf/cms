@@ -1,6 +1,6 @@
 // expect: labels take language = "text" pairs
 //
-// AC-SCHEMA-60 (CE-23): label keys are two-letter language codes.
+// AC-SCHEMA-60: label keys are two-letter language codes.
 
 use oxleaf::prelude::*;
 

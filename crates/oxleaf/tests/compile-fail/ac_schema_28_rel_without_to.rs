@@ -1,6 +1,6 @@
 // expect: needs `to(...)`
 //
-// AC-SCHEMA-28 (CE-21): `Rel` without a type parameter names its targets with `to(...)`.
+// AC-SCHEMA-28: `Rel` without a type parameter names its targets with `to(...)`.
 
 use oxleaf::prelude::*;
 

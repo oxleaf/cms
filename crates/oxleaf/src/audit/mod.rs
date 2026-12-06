@@ -1,23 +1,20 @@
-//! The audit log (docs/spec/editorial-access.md 14): one entry per committed change, written in
-//! the change's own transaction, append-only, read newest first.
+//! The audit log: one entry per committed change, written in the change's own transaction,
+//! append-only, read newest first.
 //!
-//! - [`ActorRef`] is how every record names its actor (editorial-access.md 2.4).
+//! - [`ActorRef`] is how every record names its actor.
 //! - [`AuditLog`] is the log: [`append`](AuditLog::append) inside the caller's `Tx`,
-//!   [`list`](AuditLog::list) with the filters of 14.3 and [`get`](AuditLog::get) by sequence
-//!   number. `OxleafServiceProvider` registers one as a singleton of the app's container.
-//! - The dispatcher of `oxleaf::action` appends the entry of every changed action
-//!   (docs/spec/actions.md 3.4 step 8); the seed writer of the test kit appends the entries a seed
-//!   lists.
+//!   [`list`](AuditLog::list) with filters and [`get`](AuditLog::get) by sequence number.
+//!   `OxleafServiceProvider` registers one as a singleton of the app's container.
+//! - The dispatcher of `oxleaf::action` appends the entry of every changed action; the seed writer
+//!   of the test kit appends the entries a seed lists.
 //! - The reads `audit_list` ([`AuditList`]) and `audit_get` ([`AuditGet`]) of the read registry
-//!   read it for a principal that holds `audit.view` (14.3).
+//!   read it for a principal that holds `audit.view`.
 //!
-//! The table's name occurs only in this module and in its migration (AC-AUDLOG-17).
+//! The table's name occurs only in this module and in its migration.
 
-// Every operation of this module returns `oxleaf::Error`, the one error type of
-// docs/spec/actions.md 4.1, whose members the spec fixes.
 #![allow(
     clippy::result_large_err,
-    reason = "the operations return oxleaf::Error, whose shape docs/spec/actions.md 4.1 fixes"
+    reason = "the operations return oxleaf::Error, whose fields are part of the public API"
 )]
 
 mod entry;
@@ -40,15 +37,13 @@ use crate::id::{TokenId, UserId};
 use crate::site::SiteRegistry;
 use crate::storage::{Reader, Tx};
 
-/// The number of entries on one page of [`AuditLog::list`] (editorial-access.md 14.3).
+/// The number of entries on one page of [`AuditLog::list`].
 pub const PER_PAGE: u32 = 50;
 
-/// The audit log of an app (editorial-access.md 14.2). Resolve it from the app's container:
-/// `container.resolve::<AuditLog>()`.
+/// The audit log of an app. Resolve it from the app's container: `container.resolve::<AuditLog>()`.
 ///
 /// Its reads run on the app's default connection, like permission evaluation: they see committed
-/// state, or the state of the framework transaction their task runs in (docs/spec/storage.md 5.5
-/// rule 3).
+/// state, or the state of the framework transaction their task runs in.
 pub struct AuditLog {
     reader: Reader,
 }
@@ -64,8 +59,8 @@ pub(crate) fn open(reader: Reader) -> AuditLog {
     AuditLog { reader }
 }
 
-/// The app's one `AuditLog` (14.2), which appends inside the caller's transaction and reads on the
-/// default connection.
+/// The app's one `AuditLog`, which appends inside the caller's transaction and reads on the default
+/// connection.
 #[laravel::container::singleton]
 async fn audit_log(container: laravel::container::Container) -> laravel::Result<AuditLog> {
     Ok(open(crate::install::storage_reader(&container).await?))
@@ -133,8 +128,7 @@ impl AuditLog {
     }
 }
 
-/// The values of a filter that the types do not check (editorial-access.md 14.3): a known site
-/// handle and a page from 1.
+/// The values of a filter that the types do not check: a known site handle and a page from 1.
 fn check_filter(filter: &AuditList, sites: &Arc<SiteRegistry>) -> Result<(), Error> {
     if let Some(site) = &filter.site
         && sites.site(site).is_none()
@@ -179,7 +173,7 @@ fn with_state(
     }
 }
 
-/// Who acted: the actor kinds of docs/spec/architecture.md 5.6. The wire form is lowercase.
+/// Who acted: the actor kinds. The wire form is lowercase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ActorKind {
@@ -212,10 +206,9 @@ impl ActorKind {
 /// answers and presence. Names are stored with the record, so a record stays readable after a
 /// token is revoked or a user is renamed.
 ///
-/// The JSON form (docs/spec/architecture.md 5.15) leaves out the members that are `None`:
-/// `{ "kind": "user", "user": id, "name": "…" }`,
-/// `{ "kind": "token", "token": id, "user": owner id, "name": "…", "token_name": "…" }` or
-/// `{ "kind": "system" }`.
+/// The JSON form leaves out the members that are `None`: `{ "kind": "user", "user": id, "name": "…"
+/// }`, `{ "kind": "token", "token": id, "user": owner id, "name": "…", "token_name": "…" }` or `{
+/// "kind": "system" }`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ActorRef {
     /// `user`, `token` or `system`.

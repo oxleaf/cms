@@ -1,5 +1,4 @@
-//! `AgentTokenAuth`: the route middleware of `/mcp` that turns a bearer token into a principal
-//! (docs/spec/actions.md 12.4).
+//! `AgentTokenAuth`: the route middleware of `/mcp` that turns a bearer token into a principal.
 
 use laravel::http::{Middleware, Next, Request, Response, header};
 
@@ -11,15 +10,15 @@ use crate::install::error_response;
 #[derive(Clone, Debug)]
 pub(crate) struct McpPrincipal(pub(crate) Principal);
 
-/// The route middleware of `/mcp` that authenticates an agent token (actions.md 12.4).
+/// The route middleware of `/mcp` that authenticates an agent token.
 ///
 /// A request authenticates with `Authorization: Bearer <agent token secret>` and nothing else: a
-/// token in the query string, the body or a cookie is never read, and an admin session cookie
-/// does not authenticate. The secret goes to `oxleaf::auth::authenticate_token`. A missing
-/// header, another scheme, an unknown secret, an expired or revoked token and a token whose owner
-/// is not `active` all get the same answer: 401, `WWW-Authenticate: Bearer`, and the body
-/// `Error::to_json()` with kind `unauthenticated`. The 401 carries no `resource_metadata`: the
-/// beta has no OAuth (TC-ACTIONS-08).
+/// token in the query string, the body or a cookie is never read, and an admin session cookie does
+/// not authenticate. The secret goes to `oxleaf::auth::authenticate_token`. A missing header,
+/// another scheme, an unknown secret, an expired or revoked token and a token whose owner is not
+/// `active` all get the same answer: 401, `WWW-Authenticate: Bearer`, and the body
+/// `Error::to_json()` with kind `unauthenticated`. The 401 carries no `resource_metadata`: the beta
+/// has no OAuth.
 ///
 /// On success it puts `Principal::mcp(token, owner)` into the request and the request continues.
 /// The principal is resolved for every request; nothing about a caller is kept between requests.
@@ -38,12 +37,11 @@ impl Middleware for AgentTokenAuth {
                     .insert(McpPrincipal(Principal::mcp(identity.token, identity.owner)));
                 Ok(next.run(request).await)
             }
-            // Every refusal is the one answer of 12.4, whatever its cause.
+            // Every refusal gets the same answer, whatever its cause, so a caller learns nothing.
             Err(error) if error.kind == ErrorKind::Unauthenticated => {
                 Ok(refusal(&crate::auth::token::unauthenticated()))
             }
-            // The database failed: the error's own status and JSON form, its cause in the log
-            // (actions.md 4.5).
+            // The database failed: the error's own status and JSON form, its cause in the log.
             Err(error) => Ok(error_response(&error.concealed())),
         }
     }

@@ -1,5 +1,5 @@
-//! The stored document (docs/spec/storage.md 4): its envelope, canonical JSON (2.5), its
-//! canonical size and its content hash (4.3), and what storage refuses to store (2.2 rule 7).
+//! The stored document: its envelope, canonical JSON, its canonical size and its content hash, and
+//! what storage refuses to store.
 
 use serde_json::{Map, Number, Value};
 use sha2::{Digest, Sha256};
@@ -18,7 +18,7 @@ pub const ENVELOPE_FORMAT: u32 = 1;
 /// caller passed it, without interpreting, completing or pruning it; member order is not kept.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Document {
-    /// The slug this document asks for (6.3).
+    /// The slug this document asks for.
     pub slug: String,
     pub fields: Fields,
 }
@@ -30,7 +30,7 @@ pub enum Variant {
     Live,
 }
 
-/// What is stored (scan, 8.7).
+/// What is stored, as a scan reports it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DocKind {
     Draft,
@@ -39,10 +39,7 @@ pub enum DocKind {
     Revision,
 }
 
-#[allow(
-    dead_code,
-    reason = "the primitives and reads of the storage slice use them"
-)]
+#[allow(dead_code, reason = "the storage primitives and reads use them")]
 impl Variant {
     /// The stored form of the `variant` column: `draft` or `live`.
     pub(crate) const fn as_str(self) -> &'static str {
@@ -53,10 +50,7 @@ impl Variant {
     }
 }
 
-#[allow(
-    dead_code,
-    reason = "the primitives and reads of the storage slice use them"
-)]
+#[allow(dead_code, reason = "the storage primitives and reads use them")]
 impl DocKind {
     /// The stored form in `oxleaf_documents.variant`: `draft`, `live` or `scheduled`; `None` for
     /// a revision, which lives in `oxleaf_revisions`.
@@ -73,7 +67,7 @@ impl DocKind {
 /// A document ready to be written: its envelope as canonical JSON, the envelope's size in bytes
 /// and the content hash.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(dead_code, reason = "the primitives of the storage slice use it")]
+#[allow(dead_code, reason = "the storage primitives use it")]
 pub(crate) struct Prepared {
     /// The canonical JSON of the envelope: the `body` column.
     pub(crate) envelope: String,
@@ -83,13 +77,10 @@ pub(crate) struct Prepared {
     pub(crate) hash: String,
 }
 
-#[allow(
-    dead_code,
-    reason = "the primitives and reads of the storage slice use them"
-)]
+#[allow(dead_code, reason = "the storage primitives and reads use them")]
 impl Document {
     /// Checks that the document can be stored and prepares it: U+0000 anywhere is
-    /// `InvalidDocument` (2.2 rule 7); an envelope above 1,048,576 bytes is `DocumentTooLarge`.
+    /// `InvalidDocument`; an envelope above 1,048,576 bytes is `DocumentTooLarge`.
     pub(crate) fn prepare(&self) -> Result<Prepared, StorageError> {
         if self.slug.contains('\0') || map_has_nul(&self.fields) {
             return Err(nul_error());
@@ -113,7 +104,7 @@ impl Document {
         })
     }
 
-    /// The content hash (4.3), for a document that may not be storable.
+    /// The content hash, for a document that may not be storable.
     pub(crate) fn hash(&self) -> String {
         let mut fields = String::new();
         write_map(&self.fields, &mut fields);
@@ -130,9 +121,8 @@ impl Document {
         Document::from_value(value)
     }
 
-    /// Reads a stored envelope, as a `json` column decodes. One whose `format` is not 1, or that
-    /// is not an object with a string `slug` and an object `fields`, is `StorageError::Database`
-    /// (4.1 rule 3).
+    /// Reads a stored envelope, as a `json` column decodes. One whose `format` is not 1, or that is
+    /// not an object with a string `slug` and an object `fields`, is `StorageError::Database`.
     pub(crate) fn from_value(value: Value) -> Result<Document, StorageError> {
         let unreadable = |why: &str| StorageError::Database {
             message: format!("a stored document envelope {why}"),
@@ -154,8 +144,8 @@ impl Document {
     }
 }
 
-/// `InvalidDocument` for a text that contains U+0000: a slug or a title (2.2 rule 7).
-#[allow(dead_code, reason = "the primitives of the storage slice use it")]
+/// `InvalidDocument` for a text that contains U+0000: a slug or a title.
+#[allow(dead_code, reason = "the storage primitives use it")]
 pub(crate) fn reject_nul(text: &str) -> Result<(), StorageError> {
     if text.contains('\0') {
         Err(nul_error())
@@ -195,17 +185,11 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     hex
 }
 
-// --- Canonical JSON (2.5) -----------------------------------------------------------------------
-
-/// The canonical JSON of a value (docs/spec/storage.md 2.5): UTF-8 without white space outside
-/// strings; object members sorted by key in code point order at every depth, by an explicit
-/// sort (the workspace builds `serde_json` with `preserve_order`, so a map keeps insertion
-/// order); strings, numbers, booleans and `null` exactly as `serde_json` writes them; arrays in
-/// their order.
-#[allow(
-    dead_code,
-    reason = "fingerprints and the parity dump of the storage slice use it"
-)]
+/// The canonical JSON of a value: UTF-8 without white space outside strings; object members sorted
+/// by key in code point order at every depth, by an explicit sort (the workspace builds
+/// `serde_json` with `preserve_order`, so a map keeps insertion order); strings, numbers, booleans
+/// and `null` exactly as `serde_json` writes them; arrays in their order.
+#[allow(dead_code, reason = "storage fingerprints and the parity dump use it")]
 pub(crate) fn canonical_json(value: &Value) -> String {
     let mut out = String::new();
     write_value(value, &mut out);
@@ -231,12 +215,12 @@ fn write_value(value: &Value, out: &mut String) {
     }
 }
 
-/// A number in the form of 2.5 rule 3, as `serde_json` writes the value it reads: an integer
-/// that fits 64 bits without a fraction, any other number in the shortest form that reads back
-/// to the same `f64`. The form is computed here rather than taken from the `Number`, so it holds
-/// whether or not a dependency builds `serde_json` with `arbitrary_precision`, under which a
-/// `Number` keeps the text it was parsed from (`1e21` reads as `1e+21`, and Postgres hands `jsonb`
-/// back as `1000000000000000000000`). Laravel Rust switched that feature on until 0.2.0.
+/// A number in its canonical form, as `serde_json` writes the value it reads: an integer that fits
+/// 64 bits without a fraction, any other number in the shortest form that reads back to the same
+/// `f64`. The form is computed here rather than taken from the `Number`, so it holds whether or not
+/// a dependency builds `serde_json` with `arbitrary_precision`, under which a `Number` keeps the
+/// text it was parsed from (`1e21` reads as `1e+21`, and Postgres hands `jsonb` back as
+/// `1000000000000000000000`). Laravel Rust switched that feature on until 0.2.0.
 fn number_text(number: &Number) -> String {
     if let Some(whole) = number.as_u64() {
         return whole.to_string();
@@ -252,9 +236,9 @@ fn number_text(number: &Number) -> String {
     }
 }
 
-/// Gives every number of a stored value the form of 2.5 rule 3, so a value reads back the same
-/// from both databases: Postgres keeps `jsonb` numbers as decimals and writes them without an
-/// exponent, SQLite keeps the canonical text.
+/// Gives every number of a stored value its canonical form, so a value reads back the same from
+/// both databases: Postgres keeps `jsonb` numbers as decimals and writes them without an exponent,
+/// SQLite keeps the canonical text.
 pub(crate) fn normalize_numbers(value: &mut Value) {
     match value {
         Value::Number(number) => {

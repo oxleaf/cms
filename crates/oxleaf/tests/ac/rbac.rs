@@ -1,8 +1,7 @@
-//! RBAC: roles in code, role assignments and permission evaluation
-//! (docs/spec/editorial-access.md 12).
+//! RBAC: roles in code, role assignments and permission evaluation.
 //!
-//! The tests whose names start with `ac_` are the checks of their ACs; the others check what the
-//! ACs of later slices stand on.
+//! The tests whose names start with `ac_` are the checks of their ACs; the others check what later
+//! ACs stand on.
 
 use std::sync::Arc;
 
@@ -108,8 +107,6 @@ fn assert_denied_on(result: &Result<(), oxleaf::Error>, site: Option<&str>) {
     assert!(permission.is_some(), "{error}");
     assert_eq!(on.as_deref(), site, "{error}");
 }
-
-// --- ACs ---------------------------------------------------------------------------------------
 
 #[laravel::test]
 async fn ac_rbac_04_a_second_role_named_manager_stops_the_boot() {
@@ -312,8 +309,6 @@ async fn ac_rbac_26_the_view_filter_follows_the_assignments_that_cover_the_site(
     );
 }
 
-// --- What later ACs stand on -------------------------------------------------------------------
-
 #[laravel::test]
 async fn mini_note_boots_with_its_roles_in_registration_order() {
     let app = TestApp::builder()
@@ -416,8 +411,6 @@ async fn the_leaf_actions_of_the_prelude_sit_beside_laravel_prelude() {
         LeafAction::ALL
     );
 }
-
-// --- Permission evaluation: what the ACs of later slices stand on -----------------------------
 
 /// One assignment of a role.
 fn grant(role: &str, scope: Scope, panels: PanelLimit) -> AssignmentInput {
@@ -562,7 +555,7 @@ async fn panel_limited_access_follows_the_panels_that_include_a_stored_leaf() {
         "view",
         Some("demo-en"),
     );
-    // The site must belong to the leaf's site group (step 1), whatever the principal holds.
+    // The site must belong to the leaf's site group, whatever the principal holds.
     let ada = user(&app, "ada");
     let b_home = leaf(&app, "leaf.bHome");
     assert_eq!(access.leaf(&ada, View, b_home, "brand-b-en").await, Ok(()));
@@ -860,7 +853,7 @@ async fn install_wide_capabilities_are_held_through_any_assignment() {
 
 #[laravel::test]
 async fn an_agent_token_that_does_not_exist_holds_nothing_and_a_scheduler_principal_passes() {
-    // What a token that does exist holds (editorial-access.md 13.3) is tested in atok.rs.
+    // What a token that does exist holds is tested in atok.rs.
     let app = TestApp::fixture(Fixture::Ux).await;
     let access = access(&app);
     let about = leaf(&app, "leaf.about");
@@ -1072,8 +1065,8 @@ async fn access_answers_while_an_action_holds_its_transaction() {
     let eddie = user(&app, "eddie");
     let about = leaf(&app, "leaf.about");
 
-    // The dispatcher authorizes after it began the action's transaction (actions.md 3.4); on
-    // SQLite that transaction holds the write lock, which `Access` must not wait for.
+    // The dispatcher authorizes after it began the action's transaction; on SQLite that transaction
+    // holds the write lock, which `Access` must not wait for.
     let tx = app.storage().begin().await.expect("a transaction");
     let answer = tokio::time::timeout(
         std::time::Duration::from_secs(10),
@@ -1107,8 +1100,8 @@ async fn an_assignment_is_assignable_only_within_what_the_actor_holds() {
         assert_denied(result, permission, site);
     };
 
-    // An Administrator of every site assigns everything; no role is special-cased. Its role has
-    // no `translate`, but `edit` allows everything `translate` does (12.5).
+    // An Administrator of every site assigns everything; no role is special-cased. Its role has no
+    // `translate`, but `edit` allows everything `translate` does.
     for role in [
         "administrator",
         "publisher",
@@ -1323,7 +1316,7 @@ async fn the_read_scope_restricts_a_read_to_the_view_filter() {
     assert_eq!(scoped_count(&app, &user(&app, "dirk"), "demo-en").await, 0);
     // The News list: the 25 articles under `leaf.news` (the trashed one is not read).
     assert_eq!(scoped_count(&app, &user(&app, "nora"), "demo-en").await, 25);
-    // The Pages tree: `leaf.home`, its seven children and `leaf.team` (storage.md AC-QUERY-31).
+    // The Pages tree: `leaf.home`, its seven children and `leaf.team`.
     assert_eq!(scoped_count(&app, &pam(&app).await, "demo-en").await, 9);
     // A single panel reads its one leaf; a list panel the children of its content type.
     let data = provisioned(
@@ -1438,8 +1431,6 @@ async fn the_summary_lists_the_sites_panels_and_capabilities_a_user_holds() {
         ["brand-b-en"]
     );
 }
-
-// --- The reads of roles and the access summary (S-08: actions.md 8.3, 12.9, 12.12) -------------
 
 /// A read as a user of the app, in the admin.
 #[allow(
@@ -1782,8 +1773,6 @@ async fn role_labels_and_descriptions_follow_the_readers_admin_language() {
     );
 }
 
-// --- No escalation through the user actions (S-08: 12.8, 11.6) -----------------------------------
-
 /// The identifier of a fixture user.
 fn user_id(app: &TestApp, name: &str) -> UserId {
     UserId::from_uuid(app.id(&format!("user.{name}"))).expect("never nil")
@@ -1834,7 +1823,7 @@ async fn user_count(app: &TestApp) -> u64 {
         .expect("a total")
 }
 
-/// Asserts the `PermissionDenied` error of an assignment the actor does not hold (12.8).
+/// Asserts the `PermissionDenied` error of an assignment the actor does not hold.
 #[track_caller]
 fn assert_escalation(error: &oxleaf::Error) {
     assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");

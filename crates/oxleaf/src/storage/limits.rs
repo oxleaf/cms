@@ -1,13 +1,9 @@
-//! The limits storage enforces (docs/spec/storage.md 2.6, TC-STORAGE-09). A value above a limit
-//! is rejected with the error the table names, and nothing is written; the text and search
-//! limits cut silently.
+//! The limits storage enforces. A value above a limit is rejected with the error the table names,
+//! and nothing is written; the text and search limits cut silently.
 
-#![allow(
-    dead_code,
-    reason = "the primitives and reads of the storage slice use them"
-)]
+#![allow(dead_code, reason = "the storage primitives and reads use them")]
 
-/// The canonical size of one document envelope (4.1), in bytes: `DocumentTooLarge`.
+/// The canonical size of one document envelope, in bytes: `DocumentTooLarge`.
 pub(crate) const MAX_ENVELOPE_BYTES: usize = 1_048_576;
 
 /// The depth of a leaf in the tree (the root leaf and a child of `/_data` have depth 1):

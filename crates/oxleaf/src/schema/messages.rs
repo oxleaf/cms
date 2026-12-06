@@ -1,12 +1,11 @@
-//! The message keys of the document rules (docs/spec/content-model.md 5.8).
+//! The message keys of the document rules.
 //!
 //! Every rule names its key through one of the constants below, so no key is spelled twice. The
-//! English and Dutch texts belong to the admin's bundles (docs/spec/admin-architecture.md).
+//! English and Dutch texts belong to the admin's bundles.
 
-/// Every message key the rules of docs/spec/content-model.md 5 to 7 can produce, in the order of
-/// the table of 5.8, each once: the table without `validation.missingItem` (the missing-item
-/// check of docs/spec/editorial-access.md owns that problem). `blocks.plural` is a text for the
-/// client and never a problem key, but it is in the table, so it is here.
+/// Every message key the document rules can produce, each once, without `validation.missingItem`
+/// (the missing-item check of publishing owns that problem). `blocks.plural` is a text for the
+/// client and never a problem key, but the admin's bundles need it, so it is here.
 pub const MESSAGE_KEYS: &[&str] = &[
     REQUIRED,
     EMAIL,
@@ -47,7 +46,7 @@ pub const MESSAGE_KEYS: &[&str] = &[
 
 /// `required` and empty (publish).
 pub(crate) const REQUIRED: &str = "validation.required";
-/// An email address that fails the rule of 6.6.
+/// An email address that fails the email rule.
 pub(crate) const EMAIL: &str = "validation.email";
 /// Longer than `max`; args `max`.
 pub(crate) const MAX_LENGTH: &str = "validation.maxLength";
@@ -89,9 +88,9 @@ pub(crate) const MIN_CHOICES: &str = "validation.minChoices";
 pub(crate) const MIN_ITEMS: &str = "validation.minItems";
 /// The same item twice.
 pub(crate) const DUPLICATE: &str = "validation.duplicate";
-/// Not a valid URL (6.10).
+/// Not a valid URL.
 pub(crate) const URL: &str = "validation.url";
-/// Not a valid phone number (6.10).
+/// Not a valid phone number.
 pub(crate) const PHONE: &str = "validation.phone";
 /// A link type the field does not allow.
 pub(crate) const LINK_TYPE: &str = "validation.linkType";
@@ -101,7 +100,7 @@ pub(crate) const TARGET_TYPE: &str = "validation.targetType";
 pub(crate) const ASSET_TYPE: &str = "validation.assetType";
 /// A line break in a single-line text.
 pub(crate) const SINGLE_LINE: &str = "validation.singleLine";
-/// A string that breaks the string rule of 5.4.
+/// A string that breaks the string rule.
 pub(crate) const CONTROL_CHARACTER: &str = "validation.controlCharacter";
 /// An input value of the wrong JSON type.
 pub(crate) const TYPE: &str = "validation.type";

@@ -1,12 +1,11 @@
-//! A fixture app's binary, run against a test's app (docs/spec/harness.md 4.3 rule 6):
-//! `app.bin("starter").args(&[…]).run().await`.
+//! A fixture app's binary, run against a test's app: `app.bin("starter").args(&[…]).run().await`.
 //!
 //! The binary is `target/<profile>/<app>`, found next to the test executable's directory. It runs
 //! with the environment the test's app was built with (its database, asset disk, site origins and
 //! keys), `OXLEAF_TEST_MODE=1`, `OXLEAF_TEST_NOW` set to the app clock's now and, for an app built
 //! from a fixture, `OXLEAF_FIXTURE` naming it. Its standard streams are pipes, never a terminal.
 //!
-//! What the kit adds beyond rule 6, so that the binary behaves as an app the kit builds in process
+//! What the kit adds, so that the binary behaves as an app the kit builds in process
 //! (`for_testing`) and its output is only the command's:
 //!
 //! - the process environment is cleared except `PATH`, `HOME` and `TMPDIR`, so no variable of the

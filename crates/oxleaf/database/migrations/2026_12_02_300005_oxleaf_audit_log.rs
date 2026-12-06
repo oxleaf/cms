@@ -1,8 +1,6 @@
-//! `oxleaf_audit_log` (docs/spec/editorial-access.md 14.2), built with the framework's schema
-//! builder in the logical types of docs/spec/storage.md 2.2 (3.10). `id` is the sequence number:
-//! a big integer the database assigns in insertion order (the logical type `seq`). `actor_*` are
-//! the five `ActorRef` columns of editorial-access.md 6.1. `at` has no default: the dispatcher
-//! passes the app clock's time (docs/spec/architecture.md 4.1).
+//! `oxleaf_audit_log`, built with the framework's schema builder. `id` is the sequence number: a
+//! big integer the database assigns in insertion order (the logical type `seq`). `actor_*` are the
+//! five `ActorRef` columns. `at` has no default: the dispatcher passes the app clock's time.
 
 use laravel::db::AnyTransaction;
 

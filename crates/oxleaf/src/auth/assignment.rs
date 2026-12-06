@@ -1,5 +1,4 @@
-//! Role assignments (docs/spec/editorial-access.md 12.2): a role on a scope, limited to panels or
-//! not.
+//! Role assignments: a role on a scope, limited to panels or not.
 
 use serde::de::{self, Deserializer, SeqAccess, Visitor};
 use serde::ser::Serializer;
@@ -37,9 +36,8 @@ pub struct RoleAssignment {
     pub panels: PanelLimit,
 }
 
-/// An assignment as an input names it (editorial-access.md 11.6): a role handle, a scope and a
-/// panel limit. JSON: `{ "role", "scope", "panels" }`; other keys are refused, as in every input
-/// (docs/spec/actions.md 5.1).
+/// An assignment as an input names it: a role handle, a scope and a panel limit. JSON: `{ "role",
+/// "scope", "panels" }`; other keys are refused, as in every input.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AssignmentInput {
@@ -49,8 +47,8 @@ pub struct AssignmentInput {
 }
 
 impl AssignmentInput {
-    /// Whether two assignments are equal in role, scope and panels (11.6: equal ones are stored
-    /// once), whatever the order of the panels and however often one is named.
+    /// Whether two assignments are equal in role, scope and panels (equal ones are stored once),
+    /// whatever the order of the panels and however often one is named.
     pub(crate) fn same_as(&self, other: &AssignmentInput) -> bool {
         fn panels(limit: &PanelLimit) -> Option<std::collections::BTreeSet<&str>> {
             match limit {

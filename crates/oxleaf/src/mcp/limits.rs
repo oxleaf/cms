@@ -1,5 +1,5 @@
-//! The limits of `/mcp` (docs/spec/actions.md 12.8 to 12.10): the stages 2, 3 and 5 of 12.2,
-//! boot check 9 and the time limit of one `tools/list` or `tools/call`.
+//! The limits of `/mcp`: the stages 2, 3 and 5 of the route, boot check 9 and the time limit of one
+//! `tools/list` or `tools/call`.
 //!
 //! - [`BodyLimit`], stage 2: a body over 2 MiB is answered 413 and never reaches `rmcp`. The
 //!   route also carries the framework's `LimitBody` of the same size, which answers a
@@ -35,23 +35,23 @@ use crate::action::{Actor, Error, ErrorData, ErrorKind};
 use crate::id::TokenId;
 use crate::install::{OxleafConfig, error_response};
 
-/// The largest request body: 2 MiB (12.8, TC-ACTIONS-10).
+/// The largest request body: 2 MiB.
 pub(crate) const BODY_LIMIT: usize = 2_097_152;
 
-/// How far the route's framework timeout lies above the time limit (12.8).
+/// How far the route's framework timeout lies above the time limit.
 const BACKSTOP_MARGIN: Duration = Duration::from_secs(5);
 
-/// The time one `tools/list` or `tools/call` may take: `OXLEAF_MCP_TIMEOUT_MS` (12.8).
+/// The time one `tools/list` or `tools/call` may take: `OXLEAF_MCP_TIMEOUT_MS`.
 pub(crate) fn time_limit(config: &OxleafConfig) -> Duration {
     Duration::from_millis(config.mcp_timeout_ms)
 }
 
-/// The route's own framework timeout: five seconds above the time limit, as a backstop (12.8).
+/// The route's own framework timeout: five seconds above the time limit, as a backstop.
 pub(crate) fn backstop(time_limit: Duration) -> Duration {
     time_limit.saturating_add(BACKSTOP_MARGIN)
 }
 
-/// The error of a call that hit the time limit: kind `unavailable` (12.8, actions.md 4.5).
+/// The error of a call that hit the time limit: kind `unavailable`.
 pub(crate) fn timed_out(time_limit: Duration) -> Error {
     Error::new(
         ErrorKind::Unavailable,
@@ -63,11 +63,9 @@ pub(crate) fn timed_out(time_limit: Duration) -> Error {
     )
 }
 
-// --- Stage 2: the body limit ---------------------------------------------------------------------
-
-/// Stage 2 of `/mcp` (12.2, 12.8): the body is read here, up to [`BODY_LIMIT`] bytes, and handed
-/// on whole. A body over the limit is answered 413, as the framework answers one whose
-/// `Content-Length` is over it, and the request goes no further.
+/// Stage 2 of `/mcp`: the body is read here, up to [`BODY_LIMIT`] bytes, and handed on whole. A
+/// body over the limit is answered 413, as the framework answers one whose `Content-Length` is over
+/// it, and the request goes no further.
 #[derive(Clone, Copy, Default, Debug)]
 pub(crate) struct BodyLimit;
 
@@ -108,15 +106,12 @@ fn too_large() -> laravel::Error {
     laravel::abort_with(413, "The POST data is too large.")
 }
 
-// --- Stage 3: the origin check -------------------------------------------------------------------
-
-/// Stage 3 of `/mcp` (12.2, 12.10, TC-ACTIONS-12): the `Origin` header.
+/// Stage 3 of `/mcp`: the `Origin` header.
 ///
 /// A request without one passes (agents and command-line clients send none). A request with one
-/// passes only when it is the admin origin or one of `OXLEAF_MCP_ALLOWED_ORIGINS`, compared in
-/// the canonical form of an origin (multisite.md 2.3). Any other value, `null` included, is
-/// answered 403 with `Error::to_json()` of kind `permission_denied`. No CORS headers are added,
-/// whatever the answer.
+/// passes only when it is the admin origin or one of `OXLEAF_MCP_ALLOWED_ORIGINS`, compared in the
+/// canonical form of an origin. Any other value, `null` included, is answered 403 with
+/// `Error::to_json()` of kind `permission_denied`. No CORS headers are added, whatever the answer.
 #[derive(Clone, Debug)]
 pub(crate) struct OriginCheck {
     /// The admin origin, then the allowed origins, each canonical.
@@ -125,7 +120,7 @@ pub(crate) struct OriginCheck {
 
 impl OriginCheck {
     /// The check of the site registry's admin origin, the one every other admin-origin rule
-    /// enforces (multisite.md 2.3), and the allowed origins of the app's configuration.
+    /// enforces, and the allowed origins of the app's configuration.
     pub(crate) fn new(admin_origin: &str, config: &OxleafConfig) -> OriginCheck {
         let allowed: Vec<String> = std::iter::once(admin_origin.to_owned())
             .chain(config.mcp_allowed_origins.iter().cloned())
@@ -167,7 +162,7 @@ impl Middleware for OriginCheck {
     }
 }
 
-/// The error of a request whose `Origin` may not call `/mcp` (12.10).
+/// The error of a request whose `Origin` may not call `/mcp`.
 fn origin_denied() -> Error {
     Error::new(
         ErrorKind::PermissionDenied,
@@ -180,12 +175,10 @@ fn origin_denied() -> Error {
     )
 }
 
-// --- Stage 5: the rate limit ---------------------------------------------------------------------
-
-/// Stage 5 of `/mcp` (12.2, 12.9, D-FIT-14): every request that `AgentTokenAuth` let through
-/// takes one attempt from its token's bucket, whatever its method. Over the limit it is answered
-/// 429 with `Retry-After` and `Error::to_json()` of kind `rate_limited`; when the cache store
-/// fails, 503 with kind `unavailable`. Either way it is not dispatched.
+/// Stage 5 of `/mcp`: every request that `AgentTokenAuth` let through takes one attempt from its
+/// token's bucket, whatever its method. Over the limit it is answered 429 with `Retry-After` and
+/// `Error::to_json()` of kind `rate_limited`; when the cache store fails, 503 with kind
+/// `unavailable`. Either way it is not dispatched.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RateLimit {
     /// `OXLEAF_MCP_RATE_LIMIT` requests per minute; `None` for 0, which is off.
@@ -228,20 +221,20 @@ impl Middleware for RateLimit {
     }
 }
 
-/// The key of a token's bucket (12.9).
+/// The key of a token's bucket.
 fn bucket_key(token: TokenId) -> String {
     format!("oxleaf:mcp:{token}")
 }
 
-/// The whole seconds of `duration`, rounded up, and at least 1 (12.9).
+/// The whole seconds of `duration`, rounded up, and at least 1.
 fn whole_seconds_up(duration: Duration) -> u32 {
     u32::try_from(duration.as_nanos().div_ceil(1_000_000_000))
         .unwrap_or(u32::MAX)
         .max(1)
 }
 
-/// The answer to a request over the limit (12.9, actions.md 4.5): 429, `Retry-After` and the
-/// same number as `retry_after_seconds`.
+/// The answer to a request over the limit: 429, `Retry-After` and the same number as
+/// `retry_after_seconds`.
 fn rate_limited(seconds: u32) -> Response {
     let error = Error::new(
         ErrorKind::RateLimited,
@@ -253,8 +246,8 @@ fn rate_limited(seconds: u32) -> Response {
     error_response(&error).with_header(header::RETRY_AFTER, seconds.to_string())
 }
 
-/// The error of a request whose attempt the cache store could not count (12.9): the limit never
-/// fails open.
+/// The error of a request whose attempt the cache store could not count: the limit never fails
+/// open.
 fn cache_unavailable() -> Error {
     Error::new(
         ErrorKind::Unavailable,
@@ -263,9 +256,9 @@ fn cache_unavailable() -> Error {
     )
 }
 
-/// Boot check 9 (docs/spec/starter-hosting.md 3.2, actions.md 12.9): with the limit on, the
-/// app's default cache store must keep values, because the `discard` store would let every
-/// request past. It reads the store's configuration, never the store.
+/// Boot check 9: with the limit on, the app's default cache store must keep values, because the
+/// `discard` store would let every request past. It reads the store's configuration, never the
+/// store.
 ///
 /// # Errors
 ///

@@ -1,10 +1,9 @@
-//! Sanitizing a stored rich text value on read (docs/spec/content-model.md 7.6, TC-MODEL-08).
+//! Sanitizing a stored rich text value on read.
 //!
 //! A stored rich text value can hold content that the field's current profile no longer allows,
-//! after a schema change without a content migration. Such content stays in storage until the
-//! field is next written (5.4 step 3.3); `read`, and so every typed read, returns the value
-//! sanitized for the current profile. The rules of 7.6, applied bottom-up (children before their
-//! parent):
+//! after a schema change without a content migration. Such content stays in storage until the field
+//! is next written; `read`, and so every typed read, returns the value sanitized for the current
+//! profile. The rules, applied bottom-up (children before their parent):
 //!
 //! 1. A value that is not an object with `"type": "doc"` becomes the empty document.
 //! 2. A `text` node without a string `text` is dropped.
@@ -22,19 +21,19 @@
 //!    directly inside a `block+` or `listItem` position are wrapped in one `paragraph`; a
 //!    `listItem` whose first child is not a `paragraph` gets an empty one first; a list or
 //!    `blockquote` without children is dropped.
-//! 8. The canonicalization steps 2 to 8 of 7.4 (`canonical.rs`) are applied, and an empty `doc`
-//!    gets one empty paragraph.
+//! 8. The canonicalization steps 2 to 8 (`canonical.rs`) are applied, and an empty `doc` gets one
+//!    empty paragraph.
 //!
-//! The result passes every rule of 7.5 for the current profile except the lookups
-//! (`validation.targetType`, `validation.assetType`). Where 7.6 leaves room, this module decides
-//! the following, each so that the result passes 7.5:
+//! The result passes every input rule of rich text for the current profile except the lookups
+//! (`validation.targetType`, `validation.assetType`). Beyond the rules above, this module decides
+//! the following, each so that the result passes the input rules:
 //!
 //! - A `heading` level that is missing or not a number counts as level 1 (the editor's default
 //!   level) before rule 4 picks the nearest allowed level. A heading is allowed only when the
 //!   profile has heading levels, a list only when it allows `listItem` too.
 //! - A `link` mark has invalid attributes when they are not a link object with a target, when its
-//!   type is outside the profile's link types, or when its target fails its rule of 6.10.
-//! - Characters that the string rule of 5.4 forbids are removed from a text.
+//!   type is outside the profile's link types, or when its target fails its rule.
+//! - Characters that the string rule forbids are removed from a text.
 //! - Text inside a `codeBlock` loses its marks, and a `hardBreak` there becomes the text `"\n"`
 //!   (`codeBlock` holds `text*` without marks).
 //! - A block node in an inline position is replaced by the inline nodes it holds; a run of nodes
@@ -42,10 +41,10 @@
 //!   is replaced like an unknown node.
 //! - A container whose content would sit more than 32 levels below `doc` (`too_deep`) is replaced
 //!   by its children, innermost first: a `blockquote` by its blocks, a list by the blocks of its
-//!   items. A value that passes 7.5 keeps every container.
+//!   items. A value that passes the input rules keeps every container.
 //!
-//! A value that already passes 7.5 (every value `apply` stores) comes back unchanged, so `read`
-//! is idempotent and applying the read form changes nothing.
+//! A value that already passes the input rules (every value `apply` stores) comes back unchanged,
+//! so `read` is idempotent and applying the read form changes nothing.
 
 use serde_json::{Map, Value, json};
 
@@ -60,8 +59,8 @@ use crate::schema::values::RichText;
 /// The heading level a heading without a numeric level counts as: the editor's default level.
 const DEFAULT_HEADING_LEVEL: f64 = 1.0;
 
-/// The rich text value sanitized for `profile` (7.6), in canonical form with its mark sets
-/// sorted by `mark_order` (7.4). Total for any JSON value.
+/// The rich text value sanitized for `profile`, in canonical form with its mark sets sorted by
+/// `mark_order`. Total for any JSON value.
 pub(crate) fn sanitize<S: AsRef<str>>(
     value: &Value,
     profile: &RichTextProfile,
@@ -81,7 +80,7 @@ pub(crate) fn sanitize<S: AsRef<str>>(
     canonical(&json!({ "type": "doc", "content": content }), mark_order)
 }
 
-/// Where a list of nodes goes: the content expression of the node that holds them (7.3).
+/// Where a list of nodes goes: the content expression of the node that holds them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Position {
     /// `block+` of `doc` and `blockquote`, and the content of a `listItem` (`paragraph block*`;
@@ -229,9 +228,9 @@ impl Sanitizer<'_> {
         vec![sanitized]
     }
 
-    /// A text node (rules 2 and 3): dropped without a string `text`; the characters the string
-    /// rule of 5.4 forbids removed (dropped when nothing is left); only the marks that the profile
-    /// allows with valid attributes kept, and of those only `code` when it is there.
+    /// A text node (rules 2 and 3): dropped without a string `text`; the characters the string rule
+    /// forbids removed (dropped when nothing is left); only the marks that the profile allows with
+    /// valid attributes kept, and of those only `code` when it is there.
     fn text(&self, object: &Map<String, Value>) -> Vec<Value> {
         let Some(Value::String(text)) = object.get("text") else {
             return Vec::new();
@@ -263,7 +262,7 @@ impl Sanitizer<'_> {
     }
 
     /// A mark of a type the profile allows; a `link` whose attributes are a link object with a
-    /// target, of a type in the profile's link types, whose target passes its rule of 6.10.
+    /// target, of a type in the profile's link types, whose target passes its rule.
     fn mark_allowed(&self, mark: &Value) -> bool {
         match Mark::of(mark) {
             Some(Mark::Link) if Mark::Link.allowed(self.profile) => {
@@ -431,11 +430,9 @@ fn list_start(start: Option<&Value>) -> i64 {
         .unwrap_or(1)
 }
 
-// --- The depth limit ----------------------------------------------------------------------------
-
-/// The fitted children of `doc` with every container that sits too deep replaced by its
-/// children, innermost first, so that no node is more than 32 levels below `doc` (7.5). Content
-/// within the limit is returned as it is.
+/// The fitted children of `doc` with every container that sits too deep replaced by its children,
+/// innermost first, so that no node is more than 32 levels below `doc`. Content within the limit is
+/// returned as it is.
 fn within_depth(content: Vec<Value>) -> Vec<Value> {
     // The children of `doc` are at level 1, so the deepest node of a child is at level
     // `1 + height`.

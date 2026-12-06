@@ -1,10 +1,10 @@
-//! RTEXT: rich text as stored (docs/spec/content-model.md 7).
+//! RTEXT: rich text as stored.
 //!
 //! The tests whose names start with `ac_` are the checks of their ACs. The others test what the
 //! ACs stand on; they carry no AC ID. Every test runs on both databases.
 //!
-//! `apply(input)` means `apply("rich", None, input, the Rich lookup)` (7.8). `P(...)` is a
-//! paragraph with the given children and `T("x")` a text node without marks.
+//! `apply(input)` means `apply("rich", None, input, the Rich lookup)`. `P(...)` is a paragraph with
+//! the given children and `T("x")` a text node without marks.
 
 use oxleaf::prelude::{AssetId, ContentType as _, LeafId};
 use oxleaf::schema::{
@@ -17,8 +17,6 @@ use crate::schemas::describe;
 use crate::schemas::kitchen::{A_DOC, A_IMAGE, A_IMAGE2, Kitchen, L_KITCHEN, L_PERSON, L_UNKNOWN};
 use crate::schemas::rich::{self, L_RICH, Rich, RichLookup};
 
-// --- Helpers -------------------------------------------------------------------------------------
-
 /// The JSON object of a test, as a document.
 fn doc(value: Value) -> Fields {
     match value {
@@ -27,7 +25,7 @@ fn doc(value: Value) -> Fields {
     }
 }
 
-/// `apply(input)` of 7.8.
+/// `apply(input)` on the field `rich`.
 fn apply(description: &SchemaDescription, input: Value) -> Result<Applied, ApplyError> {
     description.apply("rich", None, &doc(input), &RichLookup)
 }
@@ -69,7 +67,7 @@ fn save(path: &str, key: &str) -> Value {
     json!({ "path": path, "key": key, "args": {}, "tier": "save" })
 }
 
-/// The structural problem `validation.richText` of 7.5, as JSON.
+/// The structural problem `validation.richText`, as JSON.
 fn structure(path: &str, reason: &str, at: &str) -> Value {
     json!({
         "path": path,
@@ -109,7 +107,7 @@ fn linked(attrs: Value) -> Value {
     rich(vec![p(vec![marked("a", json!([link(attrs)]))])])
 }
 
-/// The empty document of 7.4 step 1.
+/// The empty document: a doc with one empty paragraph.
 fn empty() -> Value {
     json!({ "type": "doc", "content": [ { "type": "paragraph" } ] })
 }
@@ -185,7 +183,7 @@ fn unsanitized_basic() -> Value {
     ] })
 }
 
-/// The `basic` of AC-RTEXT-19 sanitized for its profile (7.6).
+/// The `basic` of AC-RTEXT-19 sanitized for its profile.
 fn sanitized_basic() -> Value {
     json!({ "type": "doc", "content": [
         { "type": "heading", "attrs": { "level": 3 }, "content": [t("H")] },
@@ -221,15 +219,13 @@ fn unsorted_marks() -> Value {
     )
 }
 
-// --- ACs -----------------------------------------------------------------------------------------
-
 #[laravel::test]
 async fn ac_rtext_01_the_description_carries_each_profile_and_the_catalogue() {
     let description = describe(rich::configure).await;
 
     let value = description.to_value();
 
-    // Compared as text, so the members are in the order of 4.4 too.
+    // Compared as text, so the order of the members is checked too.
     assert_eq!(
         serde_json::to_string(&options(&value, "basic")).expect("JSON"),
         r#"{"nodes":["heading","bulletList","orderedList","listItem","blockquote","hardBreak"],"marks":["link","bold","italic"],"heading_levels":[2,3],"link_types":["page","url","email","phone"]}"#
@@ -802,8 +798,6 @@ async fn ac_rtext_26_marks_on_a_node_that_is_not_text_are_dropped() {
     assert!(!hard_break.contains_key("marks"), "{hard_break:?}");
 }
 
-// --- What the ACs stand on -------------------------------------------------------------------------
-
 /// A document with the hard break, the image and the list of AC-RTEXT-22.
 fn mixed() -> Value {
     json!({ "type": "doc", "content": [
@@ -839,8 +833,8 @@ fn rich_text_plain_and_plain_text_agree() {
     let mut stored = Fields::new();
     stored.insert("body".to_owned(), mixed());
 
-    // `body` has the default profile: the typed read drops the image and turns the code block
-    // into a paragraph (7.6), which leaves the plain text as it is.
+    // `body` has the default profile: the typed read drops the image and turns the code block into
+    // a paragraph, which leaves the plain text as it is.
     let body = Kitchen::from_fields(&stored).body;
 
     assert_eq!(body.plain_text(), rich_text_plain(&mixed()));
@@ -1471,7 +1465,7 @@ async fn problems_checks_the_rich_text_of_a_stored_document() {
     );
 }
 
-/// A lookup that knows no target, so that no lookup rule of 7.5 can report.
+/// A lookup that knows no target, so that no lookup rule of the validator can report.
 struct KnowsNothing;
 
 impl RefLookup for KnowsNothing {
@@ -1495,7 +1489,7 @@ fn nested_lists(n: usize) -> Value {
     rich(vec![node])
 }
 
-/// Stored rich text values that break the rules of 7.5 in the ways 7.6 repairs.
+/// Stored rich text values that break the validator's rules in the ways sanitizing repairs.
 fn unsanitized_values() -> Vec<Value> {
     vec![
         unsanitized_basic(),
@@ -1569,7 +1563,7 @@ async fn sanitized_values_pass_the_rules_of_7_5_except_the_lookups() {
                 .expect("rich is known");
             let sanitized = read[field].clone();
 
-            // The validator of 7.5 finds nothing, and canonicalization changes nothing.
+            // The validator finds nothing, and canonicalization changes nothing.
             match description.apply(
                 "rich",
                 None,
@@ -1647,7 +1641,7 @@ async fn same_problems_references_and_the_publish_tier_see_the_sanitized_value()
             .same("rich", &s, &doc(json!({ "basic": sanitized_basic() })))
             .expect("rich is known")
     );
-    // The stored value breaks 7.5; its read form does not. The image that `basic` does not
+    // The stored value breaks the validator's rules; its read form does not. The image that `basic` does not
     // allow is no reference.
     let problems = as_json(
         &description

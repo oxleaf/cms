@@ -1,4 +1,4 @@
-//! HARN: the test kit (docs/spec/harness.md 3.6, 4.4 and 13).
+//! HARN: the test kit.
 //!
 //! The tests whose names start with `ac_` are the checks of their ACs. The others test the kit
 //! itself; they carry no AC ID and run on both databases like every other test.
@@ -21,9 +21,8 @@ use crate::schemas::harness_mini;
 /// Set in a process that a test of this file started: it names what that process has to do.
 const CHILD_ROLE: &str = "OXLEAF_KIT_CHILD";
 
-/// The migrations every app's database has run: the six of docs/spec/storage.md 3.10 and the
-/// six of docs/spec/editorial-access.md (block `30`): the four user tables of 11.1, the audit log
-/// of 14.2 and the agent tokens of 13.1.
+/// The migrations every app's database has run: the six of storage and the six of the auth module:
+/// the four user tables, the audit log and the agent tokens.
 const OXLEAF_MIGRATIONS: u64 = 12;
 
 /// The repository root: two directories above this crate.
@@ -63,8 +62,6 @@ fn text(bytes: &[u8]) -> String {
 fn at(text: &str) -> Timestamp {
     text.parse().expect("an RFC 3339 time")
 }
-
-// --- ACs ---------------------------------------------------------------------------------------
 
 #[laravel::test]
 async fn ac_harn_16_an_app_runs_on_the_database_of_the_process_at_a_supported_version() {
@@ -322,7 +319,7 @@ async fn ac_harn_28_an_unparsable_test_now_is_a_boot_failure() {
         .err()
         .expect("the app does not boot");
 
-    // The framework's environment error (starter-hosting.md 8.2).
+    // The framework's environment error.
     assert!(
         failure.message.contains("OXLEAF_TEST_NOW"),
         "{}",
@@ -385,8 +382,6 @@ fn ac_harn_64_outcome_reads_what_the_harness_prints() {
         harness(&["image-formats", "avif"])
     );
 }
-
-// --- The kit itself ----------------------------------------------------------------------------
 
 #[laravel::test]
 async fn a_seed_user_is_provisioned_and_a_test_acts_as_it_by_any_of_its_names() {
@@ -693,7 +688,7 @@ async fn the_ux_fixture_holds_the_users_the_invitation_and_the_last_used_sites()
     assert_eq!(app.database().count("oxleaf_throttles").await, 0);
 }
 
-/// The lowercase hex SHA-256 of a text: how a secret is stored (editorial-access.md 11.1).
+/// The lowercase hex SHA-256 of a text: how a secret is stored.
 fn sha256_hex(text: &str) -> String {
     use sha2::Digest as _;
     sha2::Sha256::digest(text.as_bytes())
@@ -749,10 +744,9 @@ async fn an_app_built_over_a_store_shares_its_asset_directory_until_the_last_hol
     assert!(!assets.exists(), "{} is still there", assets.display());
 }
 
-/// The registration of the kit's own tests: one site group with one site, which the kit gives
-/// its default origin, and the default role `admin`. An app without a site group does not boot
-/// (`site.no_groups`, docs/spec/multisite.md 2.4), nor one in which no role holds `users.manage`
-/// (docs/spec/editorial-access.md 12.1).
+/// The registration of the kit's own tests: one site group with one site, which the kit gives its
+/// default origin, and the default role `admin`. An app without a site group does not boot
+/// (`site.no_groups`), nor one in which no role holds `users.manage`.
 fn one_site_group(ox: &mut oxleaf::Oxleaf) {
     ox.site_group("kit", |group| {
         group.site("kit-en", |site| site.locale("en"));
@@ -832,9 +826,8 @@ async fn an_app_runs_on_the_database_of_the_process_with_the_defaults_of_the_kit
         }
     }
 
-    // Every migration ran on the template the database was copied from: the six storage
-    // migrations of docs/spec/storage.md 3.10, the four user migrations of
-    // docs/spec/editorial-access.md 11.1 and its audit log migration (14.2).
+    // Every migration ran on the template the database was copied from: the six storage migrations,
+    // the four user migrations, the audit log and the agent tokens.
     assert_eq!(app.database().count("migrations").await, OXLEAF_MIGRATIONS);
 }
 
@@ -1014,8 +1007,8 @@ async fn a_console_command_runs_in_the_test_process() {
         .collect();
     // The embedded migrations, in order: the ten of the storage and user tables by name, then the
     // audit log's and the agent tokens'. The audit log's name holds a table name that only the
-    // audit module and the migrations may name (AC-AUDLOG-17), so both are compared with the
-    // files in `database/migrations`.
+    // audit module and the migrations may name, so both are compared with the files in
+    // `database/migrations`.
     assert_eq!(
         ran.len(),
         usize::try_from(OXLEAF_MIGRATIONS).expect("a count"),
@@ -1490,8 +1483,6 @@ fn skip_unless_outcome_returns_from_the_test_unless_the_outcome_is_recorded() {
     );
     assert!(stderr.contains("child: ran=false"), "{stderr}");
 }
-
-// --- The mailbox (S-08: harness.md 4.3, editorial-access.md 11.8) --------------------------------
 
 /// The `InviteUser` of AC-HARN-38: `new@oxleaf.test` with one assignment, Editor on `demo`.
 fn invite_new() -> oxleaf::auth::InviteUser {

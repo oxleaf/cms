@@ -1,6 +1,6 @@
-//! Host handling (docs/spec/multisite.md 3): the host key of a request, resolving a host and a
-//! path to a site, the global middleware [`HostResolver`] that takes the place of the framework's
-//! trusted-hosts check, the route middleware [`AdminOrigin`], and [`current`] and [`host_match`].
+//! Host handling: the host key of a request, resolving a host and a path to a site, the global
+//! middleware [`HostResolver`] that takes the place of the framework's trusted-hosts check, the
+//! route middleware [`AdminOrigin`], and [`current`] and [`host_match`].
 
 use std::net::Ipv6Addr;
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::registry::{Site, SiteGroup, SiteRegistry};
 
-/// What [`SiteRegistry::resolve`] finds for a host and a path (multisite.md 3.3).
+/// What [`SiteRegistry::resolve`] finds for a host and a path.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum HostResolution {
     /// The host key is missing or is not a known host key.
@@ -35,16 +35,16 @@ pub struct HostMatch {
 pub struct SiteContext {
     pub site: Site,
     pub site_group: SiteGroup,
-    /// `site.locale()`: the canonical locale of the site (multisite.md 3.7).
+    /// `site.locale()`: the canonical locale of the site.
     pub locale: String,
     /// The path within the site: starts with `/`, the prefix removed.
     pub path: String,
 }
 
-/// The host key of a request's host (multisite.md 3.2): the host lowercased, one trailing dot
-/// removed from the host name, and a port of 80 or 443 removed; any other port stays part of the
-/// key. `None` for a request without a host. An IPv6 literal keeps its brackets and takes the
-/// compressed form, as an origin's host does (2.3).
+/// The host key of a request's host: the host lowercased, one trailing dot removed from the host
+/// name, and a port of 80 or 443 removed; any other port stays part of the key. `None` for a
+/// request without a host. An IPv6 literal keeps its brackets and takes the compressed form, as an
+/// origin's host does.
 pub(crate) fn host_key(host: &str) -> Option<String> {
     let (name, port) = match host.strip_prefix('[') {
         Some(rest) => match rest.split_once(']') {
@@ -71,7 +71,7 @@ pub(crate) fn host_key(host: &str) -> Option<String> {
         return None;
     }
     let port = port.filter(|port| !port.is_empty()).and_then(|port| {
-        // Leading zeros are allowed, as in an origin (2.3): `:08443` is 8443.
+        // Leading zeros are allowed, as in an origin: `:08443` is 8443.
         let number = port
             .bytes()
             .all(|byte| byte.is_ascii_digit())
@@ -94,13 +94,13 @@ pub(crate) fn host_key(host: &str) -> Option<String> {
 }
 
 impl SiteRegistry {
-    /// Resolves a raw host value and a request path without its query string (multisite.md 3.3).
+    /// Resolves a raw host value and a request path without its query string.
     ///
-    /// The host is `UnknownHost` when its host key (3.2) is missing or is not a known host key:
-    /// the host key of a site, the admin host key or the host key of `APP_URL`. On a known host,
-    /// the site is the one with that host key whose prefix matches the path, the longest prefix
-    /// winning; a prefix `P` matches when it is `""`, equals the path, or is followed by `/` in
-    /// it. The comparison is on the path as received: case-sensitive, percent-encoding untouched.
+    /// The host is `UnknownHost` when its host key is missing or is not a known host key: the host
+    /// key of a site, the admin host key or the host key of `APP_URL`. On a known host, the site is
+    /// the one with that host key whose prefix matches the path, the longest prefix winning; a
+    /// prefix `P` matches when it is `""`, equals the path, or is followed by `/` in it. The
+    /// comparison is on the path as received: case-sensitive, percent-encoding untouched.
     #[must_use]
     pub fn resolve(&self, host: &str, path: &str) -> HostResolution {
         self.resolve_key(host_key(host).as_deref(), path)
@@ -145,18 +145,18 @@ fn prefix_matches(prefix: &str, path: &str) -> bool {
 /// `HostMatch` from it and the registry.
 const CONTEXT_KEY: &str = "oxleaf.site.host_match";
 
-/// The global middleware that takes the place of the framework's trusted-hosts check
-/// (multisite.md 3.1). `OxleafServiceProvider` puts it where the framework's `TrustHosts` was,
-/// before routing and before every middleware that starts a session or sets a cookie, and
-/// removes `TrustHosts`; an app adds nothing.
+/// The global middleware that takes the place of the framework's trusted-hosts check.
+/// `OxleafServiceProvider` puts it where the framework's `TrustHosts` was, before routing and
+/// before every middleware that starts a session or sets a cookie, and removes `TrustHosts`; an app
+/// adds nothing.
 ///
-/// It resolves every request with the [`SiteRegistry`] alone. An unknown host gets the answer of
-/// 3.5 and the request goes no further. On a known host it attaches the [`HostMatch`] to the
-/// request, where [`current`] and [`host_match`] read it, and passes the request on.
+/// It resolves every request with the [`SiteRegistry`] alone. An unknown host gets a plain 404 that
+/// names the host, and the request goes no further. On a known host it attaches the [`HostMatch`]
+/// to the request, where [`current`] and [`host_match`] read it, and passes the request on.
 ///
 /// The framework answers its health route (`/up`, registered with `Routing::health`) before any
 /// middleware, so a load balancer's probe by address never reaches `HostResolver`, which has no
-/// exemption of its own (multisite.md 3.4, D-FIT-30).
+/// exemption of its own.
 #[derive(Clone, Debug)]
 pub struct HostResolver {
     registry: Arc<SiteRegistry>,
@@ -181,10 +181,10 @@ impl Middleware for HostResolver {
     }
 }
 
-/// The request's host as the framework reports it (multisite.md 3.2, FA-3): the authority of
-/// the request's origin, which is the `X-Forwarded-Host` of a trusted proxy, else the `Host`
-/// header, else the URI's authority (the `:authority` of HTTP/2), with its port. `None` when the
-/// request has none of them: the framework's origin then falls back to a host of its own.
+/// The request's host as the framework reports it: the authority of the request's origin, which is
+/// the `X-Forwarded-Host` of a trusted proxy, else the `Host` header, else the URI's authority (the
+/// `:authority` of HTTP/2), with its port. `None` when the request has none of them: the
+/// framework's origin then falls back to a host of its own.
 fn request_host(request: &Request) -> Option<String> {
     let origin = request.origin();
     let reported = origin
@@ -206,9 +206,9 @@ fn request_host(request: &Request) -> Option<String> {
         .then(|| reported.to_owned())
 }
 
-/// The answer for an unknown host (multisite.md 3.5). It passes no session or cookie middleware,
-/// so it carries no `Set-Cookie` (FA-7). A request without a host has the empty key. The key is
-/// quoted as it is: the framework lets only valid host names and ports reach the middleware.
+/// The answer for an unknown host. It passes no session or cookie middleware, so it carries no
+/// `Set-Cookie`. A request without a host has the empty key. The key is quoted as it is: the
+/// framework lets only valid host names and ports reach the middleware.
 fn unknown_host(registry: &SiteRegistry, key: Option<&str>) -> Response {
     let production = matches!(laravel::config().app.env, Environment::Production);
     let body = if production {
@@ -226,7 +226,7 @@ fn unknown_host(registry: &SiteRegistry, key: Option<&str>) -> Response {
         .with_header(header::CACHE_CONTROL, "no-store")
 }
 
-/// Attaches the match to the request's context (multisite.md FA-4).
+/// Attaches the match to the request's context.
 fn attach(host_match: &HostMatch) {
     let site = host_match.site.as_ref();
     laravel::context::add_hidden(
@@ -284,8 +284,8 @@ fn registry() -> Option<Arc<SiteRegistry>> {
     }
 }
 
-/// The route middleware of every route under a system path (multisite.md 3.6): `/admin`,
-/// `/mcp` and the test-mode endpoints are served on the admin origin only.
+/// The route middleware of every route under a system path: `/admin`, `/mcp` and the test-mode
+/// endpoints are served on the admin origin only.
 ///
 /// On the admin origin it passes the request to the route. On any other host it does not run
 /// the route: it hands the request to the site handler and returns that response, so the client
@@ -307,10 +307,9 @@ impl Middleware for AdminOrigin {
     }
 }
 
-/// What an unrouted path of a known host answers. Until `SiteHandler` exists
-/// (docs/spec/delivery.md, slice S-18) that is the framework's own answer for an unrouted path:
-/// 404, rendered by the framework's error handler as for any other unrouted path. Asynchronous,
-/// as `SiteHandler` is, which takes the request.
+/// What an unrouted path of a known host answers. Until `SiteHandler` exists that is the
+/// framework's own answer for an unrouted path: 404, rendered by the framework's error handler as
+/// for any other unrouted path. Asynchronous, as `SiteHandler` is, which takes the request.
 async fn site_fallback(_request: Request) -> laravel::Result<Response> {
     Err(laravel::abort(404))
 }

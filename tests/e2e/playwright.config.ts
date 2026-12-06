@@ -1,4 +1,4 @@
-// The Playwright suite of the admin (docs/spec/harness.md 6.2, docs/spec/admin-ux.md section 7).
+// The Playwright suite of the admin.
 //
 // Chromium is the only browser. The four projects differ in the fixture app they run against:
 //

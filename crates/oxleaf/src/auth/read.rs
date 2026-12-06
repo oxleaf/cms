@@ -1,12 +1,10 @@
-//! The reads of users, roles and the session (docs/spec/actions.md 8.3): `user_list` and
-//! `user_get` (editorial-access.md 11.6, "Reads"), `role_list` and `role_get` (12.12), and
-//! `session_get` (11.10).
+//! The reads of users, roles and the session: `user_list` and `user_get` ("Reads"), `role_list` and
+//! `role_get`, and `session_get`.
 //!
 //! The four user and role reads need the install-wide capability `users.manage` and are for users
-//! only. The capability does not depend on the target, so it is checked before the target is
-//! looked up (actions.md 4.4 item 6). They read the auth tables through `storage::Reader` on the
-//! default connection: committed state, or the state of a framework transaction their task runs
-//! in (storage.md 5.5 rule 3).
+//! only. The capability does not depend on the target, so it is checked before the target is looked
+//! up. They read the auth tables through `storage::Reader` on the default connection: committed
+//! state, or the state of a framework transaction their task runs in.
 //!
 //! `session_get` is the signed-in user's own read: it needs the session context that the
 //! transport sets after `oxleaf::auth::authenticate` resolved the request's session (see
@@ -38,8 +36,6 @@ const PER_PAGE: u32 = 50;
 
 /// The largest page size `user_list` takes.
 const MAX_PER_PAGE: u32 = 100;
-
-// --- Inputs --------------------------------------------------------------------------------------
 
 /// The input of `user_list`: one page of users, ordered by name and then by `email_key`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -86,9 +82,7 @@ pub struct RoleGet {
 #[serde(deny_unknown_fields)]
 pub struct SessionGet {}
 
-// --- Outputs -------------------------------------------------------------------------------------
-
-/// A user as `user_list` lists it (11.6, "Reads").
+/// A user as `user_list` lists it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct UserSummary {
     pub id: UserId,
@@ -108,7 +102,7 @@ pub struct UserSummary {
 }
 
 /// A user as `user_get` returns it: the members of [`UserSummary`], the last versioned change and,
-/// for an invited user, the pending invitation (11.6, "Reads").
+/// for an invited user, the pending invitation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct UserDetail {
     pub id: UserId,
@@ -152,7 +146,7 @@ pub struct RoleItems {
     pub items: Vec<RoleSummary>,
 }
 
-/// One role of `role_list` (12.12).
+/// One role of `role_list`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct RoleSummary {
     pub handle: String,
@@ -165,15 +159,15 @@ pub struct RoleSummary {
     pub user_count: u64,
 }
 
-/// What `role_get` returns (12.12).
+/// What `role_get` returns.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct RoleDetail {
     pub handle: String,
     pub label: String,
     pub description: Option<String>,
-    /// `view` included when the role allows any leaf action, in the order of 12.1.
+    /// `view` included when the role allows any leaf action, in declaration order.
     pub leaf_actions: Vec<LeafAction>,
-    /// In the order of 12.1.
+    /// In declaration order.
     pub capabilities: Vec<Capability>,
     /// One entry per assignment with the role, ordered by user name, then `email_key`, then the
     /// scope (site group handle, then site handle).
@@ -189,12 +183,12 @@ pub struct RoleHolder {
     pub panels: PanelLimit,
 }
 
-/// What `session_get` returns (11.10).
+/// What `session_get` returns.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct SessionView {
     pub user: SessionUser,
     pub ui_state: UiStateView,
-    /// What the user may access (12.9).
+    /// What the user may access.
     pub access: AccessSummary,
 }
 
@@ -218,8 +212,6 @@ pub struct UiStateView {
     /// that site is left out.
     pub recent_leaves: Vec<RecentLeaf>,
 }
-
-// --- The reads -----------------------------------------------------------------------------------
 
 /// `user_list`: a page of users.
 impl Read for UserList {
@@ -538,8 +530,6 @@ impl Read for SessionGet {
     }
 }
 
-// --- Helpers -------------------------------------------------------------------------------------
-
 /// The capability check of the user and role reads, before any target is looked up.
 async fn users_manage(cx: &ReadCx<'_>) -> Result<(), Error> {
     cx.access()
@@ -618,7 +608,7 @@ fn summary(user: UserRecord, held: Vec<store::StoredAssignment>) -> UserSummary 
     }
 }
 
-/// A time in its JSON form (actions.md 8.2 rule 6, architecture.md 4.1).
+/// A time in its JSON form.
 pub(super) fn wire_time<S: Serializer>(at: &Timestamp, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.serialize_str(&crate::time::wire(*at))
 }

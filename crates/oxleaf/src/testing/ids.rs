@@ -1,5 +1,4 @@
-//! The identifiers of seeds (docs/spec/harness.md 7.1 rule 2): every UUID a seed writes is
-//! derived from a symbolic name.
+//! The identifiers of seeds: every UUID a seed writes is derived from a symbolic name.
 
 use sha1::{Digest, Sha1};
 use uuid::Uuid;

@@ -1,10 +1,10 @@
-//! The input rules of the scalar field types (docs/spec/content-model.md 6.2, 6.4 to 6.7): text,
-//! number, boolean, date/time, email, select and multi-select.
+//! The input rules of the scalar field types: text, number, boolean, date/time, email, select and
+//! multi-select.
 //!
-//! Each normalizer returns the canonical stored value, the same shape `read` returns (so a write
-//! of the read form changes nothing), or `None` when the input does not have the field type's
-//! shape at all. It reports the save-tier problems of the value in the order its subsection lists
-//! the rules, and the string rule of 5.4 last, for every string the value carries.
+//! Each normalizer returns the canonical stored value, the same shape `read` returns (so a write of
+//! the read form changes nothing), or `None` when the input does not have the field type's shape at
+//! all. It reports the save-tier problems of the value in the order of the field type's rules, and
+//! the string rule last, for every string the value carries.
 
 use std::borrow::Cow;
 
@@ -22,9 +22,9 @@ use crate::schema::problem::{Problem, Tier};
 use crate::schema::values::Email;
 
 impl Check<'_> {
-    /// Text (6.2): a string, stored as given (not trimmed); in a multiline field `\r\n` and a
-    /// lone `\r` become `\n`; `null` becomes `""`. Rules: a line break in a single-line field,
-    /// more code points than `max`, the string rule.
+    /// Text: a string, stored as given (not trimmed); in a multiline field `\r\n` and a lone `\r`
+    /// become `\n`; `null` becomes `""`. Rules: a line break in a single-line field, more code
+    /// points than `max`, the string rule.
     pub(crate) fn text(
         &mut self,
         multiline: bool,
@@ -58,9 +58,9 @@ impl Check<'_> {
         Some(Value::from(stored.into_owned()))
     }
 
-    /// Number (6.4): a JSON number; an integer field takes a number whose fractional part is zero
-    /// (`5.0` is stored as `5`) inside the integer range; `null` when nullable. Any other input,
-    /// and a value outside `min` to `max`, is exactly one problem, chosen by the declared bounds.
+    /// Number: a JSON number; an integer field takes a number whose fractional part is zero (`5.0`
+    /// is stored as `5`) inside the integer range; `null` when nullable. Any other input, and a
+    /// value outside `min` to `max`, is exactly one problem, chosen by the declared bounds.
     pub(crate) fn number(
         &mut self,
         integer: bool,
@@ -92,7 +92,7 @@ impl Check<'_> {
         value
     }
 
-    /// Boolean (6.5): `true` or `false`; anything else, `null` included, is `validation.type`.
+    /// Boolean: `true` or `false`; anything else, `null` included, is `validation.type`.
     pub(crate) fn boolean(&mut self, input: &Value, path: &FieldPath) -> Option<Value> {
         if input.is_boolean() {
             Some(input.clone())
@@ -102,9 +102,9 @@ impl Check<'_> {
         }
     }
 
-    /// Date/time (6.6, plan D9): precision `date-time` takes an RFC 3339 `date-time` and stores
-    /// it in UTC with whole seconds; precision `date` takes `YYYY-MM-DD` of a date that exists;
-    /// `null` is the empty value. Anything else is `validation.dateTime` or `validation.date`.
+    /// Date/time: precision `date-time` takes an RFC 3339 `date-time` and stores it in UTC with
+    /// whole seconds; precision `date` takes `YYYY-MM-DD` of a date that exists; `null` is the
+    /// empty value. Anything else is `validation.dateTime` or `validation.date`.
     pub(crate) fn date_time(
         &mut self,
         precision: Precision,
@@ -134,9 +134,9 @@ impl Check<'_> {
         stored.map(Value::from)
     }
 
-    /// Email (6.6): a string without its leading and trailing tabs, line breaks and spaces; `""`
-    /// after trimming becomes `null`. Longer than 254 characters or not matching the pattern of
-    /// 6.6: `validation.email`.
+    /// Email: a string without its leading and trailing tabs, line breaks and spaces; `""` after
+    /// trimming becomes `null`. Longer than 254 characters or not matching the email pattern:
+    /// `validation.email`.
     pub(crate) fn email(&mut self, input: &Value, path: &FieldPath) -> Option<Value> {
         let text = match input {
             Value::Null => return Some(Value::Null),
@@ -158,8 +158,8 @@ impl Check<'_> {
         stored
     }
 
-    /// Select (6.7): a string equal to one of the option values; `null` when nullable. Anything
-    /// else, `null` on a field that is not nullable included, is `validation.option`.
+    /// Select: a string equal to one of the option values; `null` when nullable. Anything else,
+    /// `null` on a field that is not nullable included, is `validation.option`.
     pub(crate) fn select(
         &mut self,
         options: &[OptionDef],
@@ -183,9 +183,9 @@ impl Check<'_> {
         stored
     }
 
-    /// Multi-select (6.7): an array of option values, stored without duplicates in the order the
-    /// options are declared; `null` becomes `[]`. Rules: an element that is not an option value,
-    /// more values than `max` (counted after duplicates are removed), the string rule.
+    /// Multi-select: an array of option values, stored without duplicates in the order the options
+    /// are declared; `null` becomes `[]`. Rules: an element that is not an option value, more
+    /// values than `max` (counted after duplicates are removed), the string rule.
     pub(crate) fn multi_select(
         &mut self,
         options: &[OptionDef],
@@ -236,8 +236,8 @@ impl Check<'_> {
         ))
     }
 
-    /// The string rule of 5.4 for one string of a value: `validation.controlCharacter` at the
-    /// field's path.
+    /// The string rule for one string of a value: `validation.controlCharacter` at the field's
+    /// path.
     pub(crate) fn string_rule(&mut self, text: &str, path: &FieldPath) {
         if has_control_character(text) {
             self.invalid(path, CONTROL_CHARACTER);
@@ -254,10 +254,10 @@ fn line_feeds(text: &str) -> Cow<'_, str> {
     }
 }
 
-/// The one problem of a number input that is refused (6.4), chosen by the declared bounds: with
-/// both bounds the range key with `{ min, max }`, with one bound its key, with none the plain key;
+/// The one problem of a number input that is refused, chosen by the declared bounds: with both
+/// bounds the range key with `{ min, max }`, with one bound its key, with none the plain key;
 /// `validation.int…` on an integer field, `validation.number…` on a decimal one. The bounds are
-/// integers on an integer field and floats on a decimal one (plan D6).
+/// integers on an integer field and floats on a decimal one.
 fn number_problem(integer: bool, min: Option<f64>, max: Option<f64>, path: &FieldPath) -> Problem {
     let [range, at_least, at_most, plain] = if integer {
         [INT_RANGE, INT_MIN, INT_MAX, INT]
@@ -325,7 +325,7 @@ mod tests {
             problem(false, None, None),
             expected("validation.number", json!({}))
         );
-        // D6: the JSON values tell an integer from a float.
+        // The JSON values tell an integer from a float.
         assert_ne!(
             problem(false, Some(0.0), Some(1.0)),
             expected("validation.numberRange", json!({ "min": 0, "max": 1 }))

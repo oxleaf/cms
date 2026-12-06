@@ -1,13 +1,12 @@
-//! The arguments of a generated command (docs/spec/actions.md 11.4): the common flags, `--input`
-//! and one flag per top-level input field, whose values are parsed by the field's schema type.
+//! The arguments of a generated command: the common flags, `--input` and one flag per top-level
+//! input field, whose values are parsed by the field's schema type.
 //!
 //! The command builds the input and hands it to the dispatcher unchanged: unknown keys, missing
 //! keys, types and content rules are the dispatcher's validation, so the CLI rejects exactly what
 //! the other channels reject. What the CLI itself refuses is a command line it cannot read: a flag
 //! that is neither a common flag nor a field, a flag given twice, an `--input` that is not a JSON
 //! object, a file that cannot be read, a stray argument. Each is `InvalidInput` with a pointer to
-//! the field or `""` (rule 4). A command never prompts and reads standard input only for
-//! `--input -` (rule 5).
+//! the field or `""`. A command never prompts and reads standard input only for `--input -`.
 
 use std::collections::BTreeSet;
 
@@ -15,7 +14,7 @@ use serde_json::{Map, Number, Value};
 
 use crate::action::Error;
 
-/// How the value of a field flag is read (11.4, the table of value forms).
+/// How the value of a field flag is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     /// A string: identifier, handle, time, text, a value of a string enumeration. The text as given.
@@ -52,8 +51,7 @@ pub(crate) struct Field {
 pub(crate) struct Fields(pub(crate) Vec<Field>);
 
 impl Fields {
-    /// The fields of a generated input schema (actions.md 5.1): its `properties`, `required` and
-    /// local `$defs`.
+    /// The fields of a generated input schema: its `properties`, `required` and local `$defs`.
     pub(crate) fn of(schema: &Value) -> Fields {
         let definitions = schema.get("$defs").and_then(Value::as_object);
         let required: BTreeSet<&str> = schema
@@ -201,7 +199,7 @@ impl Shape {
     }
 }
 
-/// What a command line says (11.4), with the first problem of each part.
+/// What a command line says, with the first problem of each part.
 #[derive(Debug)]
 pub(crate) struct Parsed {
     /// `--help` (or `-h`) anywhere: print the help, nothing else.
@@ -444,7 +442,7 @@ impl<'a, F: FnOnce() -> std::io::Result<String>> Parser<'a, F> {
     }
 }
 
-/// The value of a field flag, by the field's kind (11.4).
+/// The value of a field flag, by the field's kind.
 fn value_of(field: &Field, text: &str) -> Result<Value, Error> {
     if field.nullable && text == "null" {
         return Ok(Value::Null);

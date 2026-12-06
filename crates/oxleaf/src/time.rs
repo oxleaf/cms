@@ -1,6 +1,6 @@
-//! The JSON form of a time (docs/spec/architecture.md 4.1): an RFC 3339 string in UTC with the
-//! `Z` suffix, without a fraction for a whole second and with exactly three fraction digits
-//! otherwise. Any RFC 3339 offset reads, as UTC.
+//! The JSON form of a time: an RFC 3339 string in UTC with the `Z` suffix, without a fraction for a
+//! whole second and with exactly three fraction digits otherwise. Any RFC 3339 offset reads, as
+//! UTC.
 
 use std::borrow::Cow;
 

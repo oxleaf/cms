@@ -1,5 +1,5 @@
-//! Read operations (docs/spec/actions.md 8.1, 8.2): the `Read` trait, its context and the read
-//! registry, which runs a read as a principal.
+//! Read operations: the `Read` trait, its context and the read registry, which runs a read as a
+//! principal.
 
 use std::future::Future;
 use std::sync::Arc;
@@ -18,19 +18,19 @@ use crate::schema::SchemaDescription;
 use crate::site::SiteRegistry;
 use crate::storage::StorageRead;
 
-/// A read operation: one Rust struct that is its input (8.1). A read writes no audit entry, emits
-/// no event, is not recorded in the write log and changes no version (8.2 rule 3).
+/// A read operation: one Rust struct that is its input. A read writes no audit entry, emits no
+/// event, is not recorded in the write log and changes no version.
 ///
 /// `run` is written as `async fn` in an implementation; its future must be `Send`.
 pub trait Read: Sized + Send + Sync + 'static + DeserializeOwned + schemars::JsonSchema {
     type Output: Serialize + schemars::JsonSchema + Send;
     const META: ReadMeta;
 
-    /// Runs the read as `cx.principal()`, filtered by its permissions (8.2 rule 1).
+    /// Runs the read as `cx.principal()`, filtered by its permissions.
     fn run(self, cx: &ReadCx<'_>) -> impl Future<Output = Result<Self::Output, Error>> + Send;
 }
 
-/// What the registry and the transports know of a read (8.1).
+/// What the registry and the transports know of a read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReadMeta {
     /// `"leaf_get"`: the wire name and MCP tool name; CLI command `oxleaf:leaf:get`.
@@ -47,9 +47,8 @@ pub struct ReadMeta {
     pub mcp: bool,
 }
 
-/// What a read sees (8.1): the principal, the app clock's now, the schema description, the
-/// sites, permission evaluation and read access to storage. No transaction, no way to write
-/// content.
+/// What a read sees: the principal, the app clock's now, the schema description, the sites,
+/// permission evaluation and read access to storage. No transaction, no way to write content.
 pub struct ReadCx<'a> {
     principal: &'a Principal,
     now: Timestamp,
@@ -129,7 +128,7 @@ type RunRead = for<'a> fn(
     &'a [String],
 ) -> BoxFuture<'a, Result<Value, Error>>;
 
-/// One read of the registry (8.1).
+/// One read of the registry.
 #[derive(Clone)]
 pub struct ReadEntry {
     pub meta: ReadMeta,
@@ -138,9 +137,9 @@ pub struct ReadEntry {
     /// JSON Schema 2020-12 of `Read::Output`.
     pub output_schema: Value,
     run: RunRead,
-    /// The optional input fields that never take `null` (5.1).
+    /// The optional input fields that never take `null`.
     non_nullable: Vec<String>,
-    /// Registers the entry's generated command (11.2).
+    /// Registers the entry's generated command.
     command: crate::cli::Register,
 }
 
@@ -159,7 +158,7 @@ impl ReadEntry {
     ///
     /// # Errors
     ///
-    /// A sentence when the input struct does not fit section 5.
+    /// A sentence when the input struct does not fit the input rules.
     pub(crate) fn of<R: Read>() -> Result<ReadEntry, String> {
         let input = schema::input_schema::<R>(R::META.struct_name, R::META.description)?;
         Ok(ReadEntry {
@@ -172,7 +171,7 @@ impl ReadEntry {
         })
     }
 
-    /// The hook that registers the entry's generated command (actions.md 11.2).
+    /// The hook that registers the entry's generated command.
     pub(crate) fn command(&self) -> crate::cli::Register {
         self.command
     }
@@ -201,7 +200,7 @@ fn run<'a, R: Read>(
 /// from which [`ReadRegistry`] is built.
 pub(crate) struct ReadEntries(pub(crate) Vec<ReadEntry>);
 
-/// The app's read registry over its entries and runtime (8.1).
+/// The app's read registry over its entries and runtime.
 #[laravel::container::singleton]
 async fn read_registry(
     entries: Arc<ReadEntries>,
@@ -210,7 +209,7 @@ async fn read_registry(
     Ok(ReadRegistry::new(entries.0.clone(), runtime))
 }
 
-/// Every read operation of the app (8.1), sorted by name. A singleton of the app's container.
+/// Every read operation of the app, sorted by name. A singleton of the app's container.
 pub struct ReadRegistry {
     entries: Vec<ReadEntry>,
     runtime: Arc<Runtime>,
@@ -264,9 +263,8 @@ impl ReadRegistry {
     ///
     /// # Errors
     ///
-    /// In the order of 4.4: `Unauthenticated`; `NotFound` with `resource: "read"` for a name that
-    /// is not in the registry; `InvalidInput` when the input does not decode (5.2); then as
-    /// [`run`](Self::run).
+    /// In this order: `Unauthenticated`; `NotFound` with `resource: "read"` for a name that is not
+    /// in the registry; `InvalidInput` when the input does not decode; then as [`run`](Self::run).
     pub async fn run_json(
         &self,
         principal: &Principal,

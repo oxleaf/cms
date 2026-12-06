@@ -1,4 +1,4 @@
-//! The two backends (docs/spec/storage.md 2.1) and the few SQL forms in which they differ.
+//! The two backends and the few SQL forms in which they differ.
 
 use laravel::db::Driver;
 
@@ -46,8 +46,8 @@ impl Backend {
 // and every typed value binds in its database's form (`laravel::db::Value`); everything else a
 // statement needs is the same text on both.
 impl Backend {
-    /// The placeholder of a `json` parameter, which is bound as canonical JSON text (2.5):
-    /// `$n::jsonb` on Postgres, `$n` on SQLite.
+    /// The placeholder of a `json` parameter, which is bound as canonical JSON text: `$n::jsonb` on
+    /// Postgres, `$n` on SQLite.
     pub(crate) fn json_param(self, n: usize) -> String {
         match self {
             Backend::Postgres => format!("${n}::jsonb"),
@@ -55,9 +55,9 @@ impl Backend {
         }
     }
 
-    /// The row lock a read inside a `Tx` takes on the rows of one table of its `FROM` clause:
-    /// ` FOR UPDATE OF <alias>` on Postgres (5.5 rules 5 and 6). SQLite has one writer (rule 8):
-    /// the transaction already holds the database's write lock, so the clause is empty.
+    /// The row lock a read inside a `Tx` takes on the rows of one table of its `FROM` clause: ` FOR
+    /// UPDATE OF <alias>` on Postgres. SQLite has one writer: the transaction already holds the
+    /// database's write lock, so the clause is empty.
     pub(crate) fn for_update_of(self, alias: &str) -> String {
         match self {
             Backend::Postgres => format!(" FOR UPDATE OF {alias}"),

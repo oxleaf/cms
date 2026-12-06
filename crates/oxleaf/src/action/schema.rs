@@ -1,5 +1,5 @@
-//! Input and output schemas (docs/spec/actions.md 5.1): JSON Schema draft 2020-12, generated once
-//! at boot from the Rust types with `schemars` and stored in the registry entries.
+//! Input and output schemas: JSON Schema draft 2020-12, generated once at boot from the Rust types
+//! with `schemars` and stored in the registry entries.
 //!
 //! An input schema's root object has `$schema`, `title` (the struct name), `description`
 //! (`META.description`), `type: "object"`, `properties`, `required`, `additionalProperties:
@@ -7,7 +7,7 @@
 //! order they are built in, so the schema of an entry is byte-identical on every boot of the
 //! same build.
 //!
-//! The rules of the field types (5.1 table):
+//! The rules of the field types:
 //!
 //! - identifiers (`LeafId`, `UserId`, …): `{ "type": "string", "format": "uuid" }`;
 //! - a type handle ([`Handle`]): `{ "type": "string", "pattern": …, "maxLength": 64 }`;
@@ -18,10 +18,10 @@
 //! - an enumeration: `{ "enum": [ … ] }` with the wire forms.
 //!
 //! **Optional and nullable.** A field is in `required` unless it is an `Option` or has a serde
-//! default. An optional field may be left out, but `null` is accepted only where the catalogue
-//! says "or null" (5.1): such a field carries `#[schemars(extend("x-oxleaf-nullable" = true))]`.
-//! Every other optional field loses `null` from its schema, and the decoder answers `null` for
-//! it with `InvalidInput` (`type`), so the schema and the decoder agree.
+//! default. An optional field may be left out, but `null` is accepted only where the catalogue says
+//! "or null": such a field carries `#[schemars(extend("x-oxleaf-nullable" = true))]`. Every other
+//! optional field loses `null` from its schema, and the decoder answers `null` for it with
+//! `InvalidInput` (`type`), so the schema and the decoder agree.
 
 use std::borrow::Cow;
 use std::fmt;
@@ -38,13 +38,13 @@ pub(crate) const NULLABLE: &str = "x-oxleaf-nullable";
 /// The meta-schema of every generated schema.
 const DRAFT_2020_12: &str = "https://json-schema.org/draft/2020-12/schema";
 
-/// The pattern of a type handle (docs/spec/architecture.md 4.1).
+/// The pattern of a type handle.
 const HANDLE_PATTERN: &str = "^[a-z][a-z0-9]*(-[a-z0-9]+)*$";
 
 /// A type handle in an input (a site, site group, content type, panel, role or transform):
-/// lowercase kebab-case, at most 64 characters (docs/spec/architecture.md 4.1). Decoding a string
-/// that is not one is `InvalidInput` with the code `format`; whether the handle exists is checked
-/// against the registries when the action runs.
+/// lowercase kebab-case, at most 64 characters. Decoding a string that is not one is `InvalidInput`
+/// with the code `format`; whether the handle exists is checked against the registries when the
+/// action runs.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Handle(String);
 
@@ -156,7 +156,7 @@ pub(crate) struct InputSchema {
     pub(crate) non_nullable: Vec<String>,
 }
 
-/// The input schema of `T`: the root object of 5.1 with `title` and `description`.
+/// The input schema of `T`: the root object with `title` and `description`.
 ///
 /// # Errors
 ///

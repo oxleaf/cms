@@ -1,6 +1,5 @@
-//! The secrets of sessions, invitations and password resets (docs/spec/editorial-access.md 11.1):
-//! 32 random bytes, handed out as 43 characters of unpadded base64url, and stored only as the
-//! lowercase hex SHA-256 of that string.
+//! The secrets of sessions, invitations and password resets: 32 random bytes, handed out as 43
+//! characters of unpadded base64url, and stored only as the lowercase hex SHA-256 of that string.
 
 use std::fmt;
 

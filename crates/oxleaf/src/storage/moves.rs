@@ -1,11 +1,9 @@
-//! Slugs and paths (docs/spec/storage.md 6.3), the enabled switch (6.4), moving and reordering
-//! (6.6).
+//! Slugs and paths, the enabled switch, moving and reordering.
 //!
-//! Every primitive here is a structural write: it takes the tree's row lock before it reads what
-//! it checks, runs the integrity checks in the order of the spec before it writes anything (a
-//! failing check leaves the `Tx` usable, 5.5 rule 9), and increments `tree_version` last. None of
-//! them touches a document, a version, a hash, a revision, a typed index row, a relation row or a
-//! search document (8.4, 9.2, 11.7).
+//! Every primitive here is a structural write: it takes the tree's row lock before it reads what it
+//! checks, runs the integrity checks in a fixed order before it writes anything (a failing check
+//! leaves the `Tx` usable), and increments `tree_version` last. None of them touches a document, a
+//! version, a hash, a revision, a typed index row, a relation row or a search document.
 
 use std::collections::HashMap;
 
@@ -23,8 +21,6 @@ use super::tree::{
 };
 use super::{LocalizationState, ParentRef, PathChange, Stamp, StorageError};
 use crate::id::LeafId;
-
-// --- The rows of a subtree -----------------------------------------------------------------------
 
 /// One localization row of a leaf of a subtree, with the leaf's place.
 #[derive(Clone, Debug)]
@@ -84,8 +80,8 @@ impl FromRow for Node {
     }
 }
 
-/// The paths of a subtree after its top leaf `top` got the paths `top_paths` (by site), by the
-/// path rule of 6.3 applied top down: (leaf, site) → path, for every row that has a path.
+/// The paths of a subtree after its top leaf `top` got the paths `top_paths` (by site), by the path
+/// rule applied top down: (leaf, site) → path, for every row that has a path.
 fn new_paths(
     nodes: &[Node],
     top: LeafId,
@@ -241,8 +237,6 @@ async fn localization_of(
     }))
 }
 
-// --- Slugs (6.3) ---------------------------------------------------------------------------------
-
 /// Sets the effective slug of a localization and recomputes the paths of its subtree on that
 /// site, rows in the trash included. Returns one `PathChange` per row outside the trash whose
 /// path changed, in ascending `old_path` order; an unchanged slug returns an empty list.
@@ -301,7 +295,6 @@ pub(crate) async fn set_slug(
         });
     }
 
-    // Every check passed: write.
     exec.execute(
         "UPDATE oxleaf_localizations SET slug = $3 WHERE leaf_id = $1 AND site = $2",
         vec![leaf.into(), site.into(), slug.into()],
@@ -313,8 +306,6 @@ pub(crate) async fn set_slug(
     changes.sort_by(|a, b| a.0.path.cmp(&b.0.path));
     Ok(path_changes(&changes))
 }
-
-// --- Enabled and reachable (6.4) -----------------------------------------------------------------
 
 /// Switches the leaf's own state on a site and recomputes `reachable` and `status` of its
 /// subtree on that site. The document, its version and its revisions are untouched.
@@ -360,8 +351,6 @@ pub(crate) async fn set_enabled(
     }
     bump_tree(exec, &group).await
 }
-
-// --- Moving and reordering (6.6) -----------------------------------------------------------------
 
 /// Moves a leaf among its current siblings to `index`, clamped to the last position; positions
 /// stay dense and no path changes.
@@ -423,10 +412,9 @@ async fn place(
     Ok(())
 }
 
-/// Moves a leaf with its subtree under another parent, at `index` (clamped as in 6.2; `None`
-/// appends). Returns one `PathChange` per row outside the trash whose path changed, by site in
-/// the group's site order, then by ascending `old_path`. A move to the current parent is a
-/// reorder.
+/// Moves a leaf with its subtree under another parent, at `index` (clamped to the siblings; `None`
+/// appends). Returns one `PathChange` per row outside the trash whose path changed, by site in the
+/// group's site order, then by ascending `old_path`. A move to the current parent is a reorder.
 pub(crate) async fn move_leaf(
     exec: &mut Exec<'_>,
     leaf: LeafId,
@@ -448,7 +436,6 @@ pub(crate) async fn move_leaf(
     }
     let at = StampColumns::of(&stamp).at;
 
-    // Integrity checks, in the order of 6.6.
     let target = match to {
         ParentRef::Leaf(target) => {
             let target_row = leaf_row(exec, target)
@@ -507,7 +494,6 @@ pub(crate) async fn move_leaf(
         .filter(|node| node.leaf == leaf && node.localized)
         .map(|node| (node.site.as_str(), node))
         .collect();
-    // The new parent's localization on each site where the leaf has one.
     let mut parent_rows: HashMap<&str, (Option<String>, bool)> = HashMap::new();
     for site in sites.iter().filter(|site| own.contains_key(*site)) {
         let found = match to {
@@ -564,8 +550,6 @@ pub(crate) async fn move_leaf(
         }
     }
 
-    // Every check passed: write. 1. Positions: the old siblings after the leaf move down, the
-    // new siblings from `index` on move up.
     let new_parent = parent_leaf(to);
     shift_siblings(
         exec,
@@ -587,7 +571,7 @@ pub(crate) async fn move_leaf(
         vec![leaf.into(), new_parent.into(), position.into(), at.into()],
     )
     .await?;
-    // 2. `lineage` and `depth` of the leaf and its descendants, the trash included.
+    // Descendants in the trash move too.
     let lineage = match &target {
         Some(target) => format!("{}{leaf}/", target.lineage),
         None => format!("{leaf}/"),
@@ -606,7 +590,7 @@ pub(crate) async fn move_leaf(
         ],
     )
     .await?;
-    // 3. Paths on every site (the trash included), then `reachable` and `status`.
+    // Descendants in the trash get their new paths too.
     for (site, site_changes) in &changes {
         write_paths(exec, site, site_changes).await?;
     }

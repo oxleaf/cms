@@ -1,8 +1,7 @@
-//! `target.state`, looked up when an entry is read (docs/spec/editorial-access.md 14.2):
-//! `trashed` for a leaf or asset in the trash, `gone` for one that no longer exists (purged,
-//! revoked, deleted), else `exists`.
+//! `target.state`, looked up when an entry is read: `trashed` for a leaf or asset in the trash,
+//! `gone` for one that no longer exists (purged, revoked, deleted), else `exists`.
 //!
-//! Each kind of target has its lookup. A slice that builds the table behind a kind registers its
+//! Each kind of target has its lookup. The module that builds the table behind a kind registers its
 //! lookup in [`lookup`]; until then the kind's targets read as `exists`, and nothing queries a
 //! table that does not exist yet.
 
@@ -18,14 +17,14 @@ use crate::storage::Exec;
 
 /// How the state of one kind of target is found.
 enum Lookup {
-    /// Leaves: storage's existence and trash mark (docs/spec/storage.md 6.7).
+    /// Leaves: storage's existence and trash mark.
     Leaves,
-    /// Users are never deleted (editorial-access.md 11.6), so a user target always exists.
+    /// Users are never deleted, so a user target always exists.
     AlwaysExists,
-    /// Agent tokens: `exists` while the token's row exists, `gone` once it is revoked (13.4).
+    /// Agent tokens: `exists` while the token's row exists, `gone` once it is revoked.
     Tokens,
-    /// No lookup is registered yet: the kind's table arrives with a later slice (assets and
-    /// folders with the asset library, redirects with delivery).
+    /// No lookup is registered yet: the kind's table does not exist yet (assets and folders arrive
+    /// with the asset library, redirects with delivery).
     Unregistered,
 }
 

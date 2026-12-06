@@ -1,12 +1,10 @@
-//! Panel paths over the stored tree (docs/spec/content-model.md 8.5; multisite.md "Provides",
-//! `panel_paths`): a panel's paths are paths on the first site of its site group, resolved to the
-//! leaves that are not in the trash when the panel is read.
+//! Panel paths over the stored tree: a panel's paths are paths on the first site of its site group,
+//! resolved to the leaves that are not in the trash when the panel is read.
 //!
-//! `PanelPaths::leaf_at` is synchronous, so [`load`] resolves every path the group's panels name
-//! at once, in one statement, from the state its `Exec` sees: a `Tx` sees its own writes, the
+//! `PanelPaths::leaf_at` is synchronous, so [`load`] resolves every path the group's panels name at
+//! once, in one statement, from the state its `Exec` sees: a `Tx` sees its own writes, the
 //! committed-state reader sees what is committed. Permission evaluation (`oxleaf::auth::Access`)
-//! uses it for panel-limited access; the leaf slice can offer it as
-//! `oxleaf::site::tree::panel_paths`.
+//! uses it for panel-limited access.
 
 use crate::id::LeafId;
 use crate::schema::{PanelKind, PanelPaths};

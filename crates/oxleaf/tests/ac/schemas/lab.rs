@@ -1,14 +1,14 @@
-//! The schema `Lab` of docs/spec/storage.md "Test schemas", and its variants `LabV2` and
-//! `LabSites4` for the rebuild ACs.
+//! The schema `Lab` of the storage tests, and its variants `LabV2` and `LabSites4` for the rebuild
+//! ACs.
 //!
 //! Sites: the group `lab` with `lab-en` (`en`, no prefix), `lab-nl` (`nl`, `/nl`) and `lab-de`
 //! (`de`, `/de`); the group `solo` with `solo-en` (`en`). The kit gives the sites its default
-//! origins. Content types: `folder` (`Folder`), `item` (`Item`) and `datum` (`Datum`). No field
-//! has a default other than `flag`. No role is needed, the ACs call storage directly, so `Lab`
-//! has the default role `admin` (content-model.md 13) that every app needs to boot.
+//! origins. Content types: `folder` (`Folder`), `item` (`Item`) and `datum` (`Datum`). No field has
+//! a default other than `flag`. No role is needed, the ACs call storage directly, so `Lab` has the
+//! default role `admin` that every app needs to boot.
 //!
-//! The content `Lab/base` is written by [`write_base`] through the primitives of storage.md
-//! sections 6 and 7; [`base_app`] gives an app that holds it.
+//! The content `Lab/base` is written by [`write_base`] through storage's tree and document
+//! primitives; [`base_app`] gives an app that holds it.
 
 use laravel::time::Timestamp;
 use oxleaf::id::RevisionId;
@@ -185,7 +185,7 @@ pub fn configure_sites4(ox: &mut Oxleaf) {
     sites(ox, true);
 }
 
-/// The tables of docs/spec/storage.md section 3, as AC-STORE-07 lists them.
+/// The content tables, as AC-STORE-07 lists them.
 pub const TABLES: [&str; 13] = [
     "oxleaf_trees",
     "oxleaf_leaves",
@@ -201,8 +201,6 @@ pub const TABLES: [&str; 13] = [
     "oxleaf_search",
     "oxleaf_index_state",
 ];
-
-// --- The content `Lab/base` --------------------------------------------------------------------
 
 /// The leaves of `Lab/base`, in creation order (which is also their `seq` order).
 pub const LEAVES: [&str; 8] = [
@@ -260,8 +258,8 @@ pub fn document(slug: &str, fields: Value) -> Document {
 }
 
 /// The working drafts of `Lab/base` (for `lab.d` on `lab-en` the one it was created with; see
-/// [`lab_d_draft`] for the one it holds), in the stored shapes of content-model.md: a field that
-/// is not listed is not a member of the document.
+/// [`lab_d_draft`] for the one it holds), in the stored shapes: a field that is not listed is not a
+/// member of the document.
 pub fn fields(leaf: &str, site: &str) -> Value {
     let text = |words: &str| {
         json!({ "type": "doc", "content": [
@@ -407,9 +405,9 @@ async fn leaf(
     }
 }
 
-/// Writes the content `Lab/base` (storage.md "Test schemas") into an app with the schema `Lab`
-/// and no content, in one transaction, with the stamp (`System`, `Cli`,
-/// `2026-12-01T12:00:00Z`) and the app clock at that time.
+/// Writes the content `Lab/base` into an app with the schema `Lab` and no content, in one
+/// transaction, with the stamp (`System`, `Cli`, `2026-12-01T12:00:00Z`) and the app clock at that
+/// time.
 pub async fn write_base(app: &TestApp) {
     app.clock().set(base_time());
     let storage = app.storage();
@@ -499,9 +497,9 @@ pub const LOCALIZATIONS: [(&str, &str, &str); 12] = [
     ("solo.root", "solo-en", ""),
 ];
 
-/// The canonical JSON of docs/spec/storage.md 2.5, written here independently of storage's own:
-/// no white space, object members sorted by key in code point order at every depth, scalars as
-/// `serde_json` writes them, arrays in their order.
+/// The canonical JSON, written here independently of storage's own: no white space, object members
+/// sorted by key in code point order at every depth, scalars as `serde_json` writes them, arrays in
+/// their order.
 pub fn canonical(value: &Value) -> String {
     match value {
         Value::Object(map) => {
@@ -528,7 +526,7 @@ pub fn canonical(value: &Value) -> String {
     }
 }
 
-/// The envelope of a document as storage.md 4.1 defines it: `format`, `slug` and `fields`.
+/// The envelope of a stored document: `format`, `slug` and `fields`.
 pub fn envelope(document: &Document) -> Value {
     json!({
         "format": 1,

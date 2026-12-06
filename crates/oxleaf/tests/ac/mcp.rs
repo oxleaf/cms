@@ -1,12 +1,10 @@
-//! MCP: the MCP server (docs/spec/actions.md 12).
+//! MCP: the MCP server.
 //!
-//! The tests whose names start with `ac_` are the checks of their ACs. The others test what the
-//! ACs stand on: a modern round trip through the app ("Framework assumptions to verify" #1), the
-//! tool definitions, calling a tool, a legacy client, and the order of the stages of 12.2; they
-//! carry no AC ID. Every request goes through `TestApp::mcp` or `TestApp::request`, so it passes
-//! the app's whole HTTP layer. The checks of `oxleaf:mcp` (12.11) run the `starter` binary through
-//! `TestApp::bin` on the test's database, which the gate `build` builds. Every test runs on both
-//! databases.
+//! The tests whose names start with `ac_` are the checks of their ACs. The others test what the ACs
+//! stand on: a modern round trip through the app, the tool definitions, calling a tool, a legacy
+//! client, and the order of the stages of `/mcp`; they carry no AC ID. Every request goes through `TestApp::mcp` or `TestApp::request`, so it passes the app's
+//! whole HTTP layer. The checks of `oxleaf:mcp` run the `starter` binary through `TestApp::bin` on
+//! the test's database, which the gate `build` builds. Every test runs on both databases.
 
 use std::time::{Duration, Instant};
 
@@ -24,17 +22,17 @@ use serde_json::{Value, json};
 use crate::schemas::action_lab::{self, LAB_TOKEN, TouchNote};
 use crate::schemas::harness_mini;
 
-/// The instructions of 12.3, verbatim.
+/// The server's instructions, verbatim.
 const INSTRUCTIONS: &str = "Oxleaf CMS. Call schema_describe first: it lists the sites you may work on, what you may do there, and every content type with its fields. Find content with leaf_search and tree_list, and read it with leaf_get. Find files with asset_list and read one with asset_get. Every write goes to a working draft; nothing is live until leaf_publish. A write that takes base_version needs the version from leaf_get or from the result of your previous write. On a stale_version error, read the leaf again and retry. Deleting moves an item to the trash; leaf_restore brings it back.";
 
-/// The two protocol revisions the server supports (12.3), sorted.
+/// The two protocol revisions the server supports, sorted.
 const REVISIONS: [&str; 2] = ["2025-11-25", "2026-07-28"];
 
 /// The `_meta` key under which `rmcp` 3.12.1 puts the `serverInfo` of a modern `server/discover`
 /// (MCP 2026-07-28 has no top-level `serverInfo` in that result).
 const SERVER_INFO_META: &str = "io.modelcontextprotocol/serverInfo";
 
-/// The largest body `/mcp` takes: 2 MiB (12.8).
+/// The largest body `/mcp` takes: 2 MiB.
 const BODY_LIMIT: usize = 2_097_152;
 
 async fn ux() -> TestApp {
@@ -147,14 +145,14 @@ fn structured(response: &McpResponse) -> Value {
     result["structuredContent"].clone()
 }
 
-/// A 401 of `AgentTokenAuth` (12.4): the status, `WWW-Authenticate: Bearer` and the kind.
+/// A 401 of `AgentTokenAuth`: the status, `WWW-Authenticate: Bearer` and the kind.
 fn assert_unauthenticated(response: &McpResponse) {
     assert_eq!(response.http_status, Some(401), "{:#}", response.message);
     assert_eq!(response.header("www-authenticate"), Some("Bearer"));
     assert_eq!(response.message["error"]["kind"], "unauthenticated");
 }
 
-/// `session_id` never appears in a response (12.3).
+/// `session_id` never appears in a response.
 fn assert_no_session(response: &McpResponse) {
     assert_eq!(response.header("mcp-session-id"), None);
 }
@@ -244,7 +242,7 @@ async fn tools_list_from(app: &TestApp, origin: &str) -> McpResponse {
         .await
 }
 
-/// A 403 of the origin check (12.10): the status and the kind.
+/// A 403 of the origin check: the status and the kind.
 fn assert_origin_refused(response: &McpResponse) {
     assert_eq!(response.http_status, Some(403), "{:#}", response.message);
     assert_eq!(
@@ -254,7 +252,7 @@ fn assert_origin_refused(response: &McpResponse) {
     );
 }
 
-/// A 429 of the rate limit (12.9): the status, `Retry-After` from 1 to 60 and the body's kind and
+/// A 429 of the rate limit: the status, `Retry-After` from 1 to 60 and the body's kind and
 /// `retry_after_seconds`, equal to it. Returns the seconds.
 fn assert_rate_limited(response: &McpResponse) -> u64 {
     assert_eq!(response.http_status, Some(429), "{:#}", response.message);
@@ -361,8 +359,6 @@ fn has_unauthenticated_line(stderr: &str) -> bool {
             .is_ok_and(|error| error["error"]["kind"] == "unauthenticated")
     })
 }
-
-// --- Acceptance criteria -------------------------------------------------------------------------
 
 #[laravel::test]
 async fn ac_mcp_06_the_test_action_touch_note_is_the_tool_note_touch() {
@@ -621,8 +617,8 @@ async fn ac_mcp_26_schema_describe_shows_the_agent_demo_with_view_and_edit() {
 
 /// The oversized body is a write the agent may make: the `leaf_update` of AC-MCP-19 on
 /// `leaf.helloOxleaf` (`demo-en`) with the current version, so a dispatch would show in the write
-/// log. `leaf_update` is registered from S-10 on; in this slice no action an agent token may call
-/// exists, and `a_write_over_the_body_limit_is_never_dispatched` shows the same on `ActionLab`.
+/// log. `leaf_update` is not registered yet, so no action an agent token may call exists, and
+/// `a_write_over_the_body_limit_is_never_dispatched` shows the same on `ActionLab`.
 /// It is sent (a) with its `Content-Length`, which the framework's `LimitBody` answers once the
 /// request is routed, and (b) with `Transfer-Encoding: chunked` and no `Content-Length`, which
 /// stage 2 answers while it reads the body.
@@ -819,7 +815,7 @@ async fn ac_mcp_42_with_the_log_channel_on_stdout_oxleaf_mcp_exits_10_and_writes
 
     assert_eq!(output.exit_code, 10, "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
-    // The refusal names its reason on standard error (12.11 rule 4).
+    // The refusal names its reason on standard error.
     assert!(output.stderr.contains("standard output"), "{output:?}");
 }
 
@@ -947,10 +943,8 @@ async fn ac_mcp_49_with_the_rate_limit_on_the_boot_refuses_the_discard_cache_sto
     }
 }
 
-// --- What the ACs stand on -----------------------------------------------------------------------
-
-/// "Framework assumptions to verify" #1, through the real app: a modern `tools/list` with the
-/// fixture token reaches `rmcp` through the bridge handler and comes back as one JSON body.
+/// Through the real app, a modern `tools/list` with the fixture token reaches `rmcp` through the
+/// bridge handler and comes back as one JSON body.
 #[laravel::test]
 async fn a_modern_tools_list_through_the_app_answers_json_with_the_tools_sorted() {
     let app = ux().await;
@@ -975,7 +969,7 @@ async fn a_modern_tools_list_through_the_app_answers_json_with_the_tools_sorted(
     sorted.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
     assert_eq!(listed, sorted);
     assert!(listed.contains(&"schema_describe".to_owned()), "{listed:?}");
-    // No user-only tool for a token (12.5 rule 1).
+    // No user-only tool for a token.
     for withheld in [
         "token_create",
         "token_revoke",
@@ -1032,8 +1026,7 @@ async fn the_tool_definitions_carry_title_description_schema_annotations_and_met
 }
 
 /// A tool call dispatches as the token with the source `mcp`, inside the request's framework
-/// context ("Framework assumptions to verify" #4): the write and its audit entry go through the
-/// database layer.
+/// context: the write and its audit entry go through the database layer.
 #[laravel::test]
 async fn calling_note_touch_dispatches_as_the_token_with_the_source_mcp() {
     let app = action_lab::app().await;
@@ -1171,7 +1164,7 @@ async fn a_legacy_client_lists_tools_without_a_session_and_without_cache_hints()
     assert_eq!(info["protocolVersion"], "2025-11-25");
     assert_eq!(info["serverInfo"]["name"], "oxleaf");
     assert_eq!(info["instructions"], INSTRUCTIONS);
-    // Tools only, with `listChanged` false (12.3).
+    // Tools only, with `listChanged` false.
     assert_eq!(
         info["capabilities"],
         json!({ "tools": { "listChanged": false } })
@@ -1183,8 +1176,8 @@ async fn a_legacy_client_lists_tools_without_a_session_and_without_cache_hints()
     assert!(result(&listed).get("ttlMs").is_none());
 }
 
-/// Stage 1 comes before stage 4 (12.2): on another host the request never reaches
-/// `AgentTokenAuth`, so even without a token there is no 401.
+/// Stage 1 comes before stage 4: on another host the request never reaches `AgentTokenAuth`, so
+/// even without a token there is no 401.
 #[laravel::test]
 async fn on_another_host_mcp_answers_before_the_token_is_checked() {
     let app = ux().await;
@@ -1214,7 +1207,7 @@ async fn a_session_id_the_client_sends_is_ignored() {
     assert_no_session(&response);
 }
 
-/// The body limit of 12.8 at its edge, with and without a `Content-Length`: 2 MiB reaches `rmcp`
+/// The body limit of `/mcp` at its edge, with and without a `Content-Length`: 2 MiB reaches `rmcp`
 /// whole, one byte more is answered 413 before `rmcp`, also when the client declares no length
 /// (the framework checks only a declared length; stage 2 holds the rest to the limit).
 #[laravel::test]
@@ -1240,10 +1233,10 @@ async fn the_body_limit_holds_without_a_content_length_and_lets_exactly_2_mib_th
     );
 }
 
-/// A write over the body limit is never dispatched (12.8), with and without a `Content-Length`:
-/// the padded `note_touch` of `LAB_TOKEN` changes no version, writes no audit entry and records
-/// nothing in the write log. The same call padded to exactly 2 MiB is dispatched and recorded,
-/// which shows that the oversized body would have written had it reached `rmcp`.
+/// A write over the body limit is never dispatched, with and without a `Content-Length`: the padded
+/// `note_touch` of `LAB_TOKEN` changes no version, writes no audit entry and records nothing in the
+/// write log. The same call padded to exactly 2 MiB is dispatched and recorded, which shows that
+/// the oversized body would have written had it reached `rmcp`.
 #[laravel::test]
 async fn a_write_over_the_body_limit_is_never_dispatched() {
     let app = action_lab::app().await;
@@ -1275,7 +1268,7 @@ async fn a_write_over_the_body_limit_is_never_dispatched() {
     assert_eq!(log[0].source, Source::Mcp);
 }
 
-/// The stages of 12.2 run in order: the body limit (2) before the origin check (3), the origin
+/// The stages of `/mcp` run in order: the body limit (2) before the origin check (3), the origin
 /// check before the token (4), and the token before the rate limit (5), so a request that
 /// does not authenticate never counts.
 #[laravel::test]
@@ -1305,10 +1298,9 @@ async fn the_stages_run_in_order_body_origin_token_then_rate() {
     assert_rate_limited(&over_limit);
 }
 
-/// Every authenticated request counts against the rate limit, whatever its method (12.9): two
-/// GET and DELETE requests answered 405 by `rmcp` use up a limit of 3 with one `tools/list`. The
-/// limit is a token bucket, so the next request is allowed once one comes back: after 60/3
-/// seconds.
+/// Every authenticated request counts against the rate limit, whatever its method: two GET and
+/// DELETE requests answered 405 by `rmcp` use up a limit of 3 with one `tools/list`. The limit is a
+/// token bucket, so the next request is allowed once one comes back: after 60/3 seconds.
 #[laravel::test]
 async fn every_authenticated_request_counts_against_the_rate_limit_whatever_its_method() {
     let app = ux_with(&[("OXLEAF_MCP_RATE_LIMIT", "3")]).await;
@@ -1333,8 +1325,8 @@ async fn every_authenticated_request_counts_against_the_rate_limit_whatever_its_
     assert_eq!(over.header("content-type"), Some("application/json"));
 }
 
-/// A request over the rate limit is not dispatched (12.9): the call of `note_touch` changes no
-/// version, writes no audit entry and records nothing in the write log.
+/// A request over the rate limit is not dispatched: the call of `note_touch` changes no version,
+/// writes no audit entry and records nothing in the write log.
 #[laravel::test]
 async fn a_request_over_the_rate_limit_dispatches_nothing() {
     let app = action_lab::app_from(action_lab::builder().env("OXLEAF_MCP_RATE_LIMIT", "1")).await;
@@ -1362,8 +1354,8 @@ async fn a_request_over_the_rate_limit_dispatches_nothing() {
 }
 
 /// When the cache store cannot count an attempt, the request is answered 503 with kind
-/// `unavailable` and not dispatched (12.9): the limit never fails open. The kit's databases have
-/// no cache table, so the `database` store fails on every read.
+/// `unavailable` and not dispatched: the limit never fails open. The kit's databases have no cache
+/// table, so the `database` store fails on every read.
 #[laravel::test]
 async fn a_cache_store_that_fails_answers_unavailable_and_dispatches_nothing() {
     let app = action_lab::app_from(
@@ -1395,8 +1387,8 @@ async fn a_cache_store_that_fails_answers_unavailable_and_dispatches_nothing() {
 }
 
 /// `POST /__oxleaf/test/reset` flushes the default cache store, which empties the rate-limit
-/// buckets (docs/spec/harness.md 5.2 rule 4): the framework clock does not move, so without the
-/// flush the token's bucket would still be empty.
+/// buckets: the framework clock does not move, so without the flush the token's bucket would still
+/// be empty.
 #[laravel::test]
 async fn a_test_mode_reset_empties_the_rate_limit_counters() {
     let app = ux_with(&[("OXLEAF_MCP_RATE_LIMIT", "1")]).await;
@@ -1414,8 +1406,8 @@ async fn a_test_mode_reset_empties_the_rate_limit_counters() {
     assert_eq!(after.http_status, Some(200), "{:#}", after.message);
 }
 
-/// Oxleaf adds no CORS headers to `/mcp` (12.10), neither to an answer for an allowed origin nor
-/// to a refusal.
+/// Oxleaf adds no CORS headers to `/mcp`, neither to an answer for an allowed origin nor to a
+/// refusal.
 #[laravel::test]
 async fn mcp_answers_carry_no_cors_headers() {
     let app = ux_with(&[("OXLEAF_MCP_ALLOWED_ORIGINS", "https://agent.example")]).await;
@@ -1437,7 +1429,7 @@ async fn mcp_answers_carry_no_cors_headers() {
     }
 }
 
-/// The time limit of 12.8 (the shape of AC-MCP-33, which is S-10's): with
+/// The time limit of a tool call (the shape of AC-MCP-33): with
 /// `OXLEAF_MCP_TIMEOUT_MS=100`, `note_touch` in mode `sleep` (a write, then 2000 ms of real time)
 /// answers within 1500 ms with a tool result of kind `unavailable`, and its transaction is rolled
 /// back: once the sleep would have ended, the version and the audit log are unchanged and the
@@ -1483,7 +1475,7 @@ async fn a_call_over_the_time_limit_is_cancelled_rolled_back_and_answers_unavail
     assert_eq!(listed.http_status, Some(200), "{:#}", listed.message);
 }
 
-/// A legacy client over standard input and output (the shape of AC-MCP-43, which is S-10's):
+/// A legacy client over standard input and output (the shape of AC-MCP-43):
 /// `initialize` with `2025-11-25`, the notification `notifications/initialized`, then `tools/list`,
 /// all to one `oxleaf:mcp` process.
 #[laravel::test]
@@ -1522,8 +1514,8 @@ async fn a_legacy_client_initializes_and_lists_tools_over_stdio() {
     assert!(listed.get("ttlMs").is_none(), "{listed:#}");
 }
 
-/// Over standard input and output a tool call reads through the command's framework context
-/// ("Framework assumptions to verify" #9): `schema_describe` answers what it answers over HTTP.
+/// Over standard input and output a tool call reads through the command's framework context:
+/// `schema_describe` answers what it answers over HTTP.
 #[laravel::test]
 async fn a_tool_call_over_stdio_answers_what_it_answers_over_http() {
     let app = ux().await;

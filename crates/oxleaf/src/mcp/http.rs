@@ -1,23 +1,23 @@
-//! The endpoint `/mcp` (docs/spec/actions.md 12.2, 12.3, 12.10).
+//! The endpoint `/mcp`.
 //!
 //! The route is registered without a middleware group, so it has no session and no CSRF check,
 //! for GET, POST and DELETE. A request passes these stages in order, and the first that rejects
 //! it ends it:
 //!
 //! 1. `HostResolver`, the global middleware, and [`AdminOrigin`] on the route: on any host but the
-//!    admin origin `/mcp` is an ordinary site path (multisite.md 3.6);
-//! 2. the body limit of 2 MiB (12.8);
-//! 3. the origin check (12.10);
-//! 4. [`AgentTokenAuth`] (12.4);
-//! 5. the rate limit (12.9);
+//!    admin origin `/mcp` is an ordinary site path;
+//! 2. the body limit of 2 MiB;
+//! 3. the origin check;
+//! 4. [`AgentTokenAuth`];
+//! 5. the rate limit;
 //! 6. the bridge handler, which hands the raw request to `rmcp`'s streamable HTTP service and
 //!    returns the response it produced; `rmcp` answers GET and DELETE with 405;
 //! 7. [`McpServer`](super::server::McpServer): `tools/list`, `tools/call`, `server/discover`,
 //!    `initialize`.
 //!
-//! The stages 2, 3 and 5 are in `limits`. The route also carries the framework's body limit of
-//! 2 MiB, which answers a `Content-Length` over it once the request is routed, and the
-//! framework's timeout, five seconds above the time limit of a call, as a backstop (12.8).
+//! The stages 2, 3 and 5 are in `limits`. The route also carries the framework's body limit of 2
+//! MiB, which answers a `Content-Length` over it once the request is routed, and the framework's
+//! timeout, five seconds above the time limit of a call, as a backstop.
 //!
 //! The service is built once, at boot: no session manager and legacy session mode off, so both
 //! protocol revisions are served statelessly and `Mcp-Session-Id` is never sent; JSON responses
@@ -45,10 +45,10 @@ use crate::action::{ActionRegistry, Dispatcher, ReadRegistry};
 use crate::install::OxleafConfig;
 use crate::site::AdminOrigin;
 
-/// The path of the endpoint (docs/spec/architecture.md 5.9).
+/// The path of the endpoint.
 pub(crate) const PATH: &str = "/mcp";
 
-/// The response header of a session, which this server never sends (12.3).
+/// The response header of a session, which this server never sends.
 const SESSION_HEADER: &str = "mcp-session-id";
 
 /// The one streamable HTTP service of the app, built at boot: a singleton of the app's container.
@@ -91,9 +91,9 @@ async fn mcp_http(
     }))
 }
 
-/// Registers the route `/mcp` (starter-hosting.md 3.1): only with the cargo feature `mcp`, from
-/// the `register` phase of a configured provider. Its stages read the app's configuration and,
-/// like stage 1, the site registry's admin origin.
+/// Registers the route `/mcp`: only with the cargo feature `mcp`, from the `register` phase of a
+/// configured provider. Its stages read the app's configuration and, like stage 1, the site
+/// registry's admin origin.
 pub(crate) fn register(app: &mut Registrar, admin_origin: &str) {
     let config = app.config().section::<OxleafConfig>();
     let time_limit = limits::time_limit(config);
@@ -112,40 +112,39 @@ struct Stages {
     timeout: Timeout,
 }
 
-/// The route: GET, POST and DELETE on `/mcp`, without a middleware group, with the stages of
-/// 12.2 as its middleware, in order. The framework's limits are no pipeline middleware: routing
-/// reads them wherever they stand.
+/// The route: GET, POST and DELETE on `/mcp`, without a middleware group, with the stages as its
+/// middleware, in order. The framework's limits are no pipeline middleware: routing reads them
+/// wherever they stand.
 fn routes(router: &mut Router, stages: Stages) {
     router
         .on(&[Method::GET, Method::POST, Method::DELETE], PATH, bridge)
         .middleware((
-            // The framework's limits of the route (12.8, "Framework assumptions to verify" #3):
-            // a `Content-Length` over 2 MiB is answered 413 once the request is routed; the
-            // bridge gets the time limit of a call plus five seconds.
+            // The framework's limits of the route: a `Content-Length` over 2 MiB is answered 413
+            // once the request is routed; the bridge gets the time limit of a call plus five
+            // seconds.
             (LimitBody::bytes(BODY_LIMIT), stages.timeout),
-            // Stage 1: the admin origin only (multisite.md 3.6).
+            // Stage 1: the admin origin only.
             AdminOrigin,
-            // Stage 2: the body limit, also for a body sent without a length (12.8).
+            // Stage 2: the body limit, also for a body sent without a length.
             BodyLimit,
-            // Stage 3: the origin check (12.10).
+            // Stage 3: the origin check.
             stages.origin,
-            // Stage 4: the agent token (12.4).
+            // Stage 4: the agent token.
             AgentTokenAuth,
-            // Stage 5: the rate limit, on the framework's rate limiter (12.9).
+            // Stage 5: the rate limit, on the framework's rate limiter.
             stages.rate,
         ));
 }
 
-/// The bridge handler (12.2 stage 6): the raw request in, `rmcp`'s response out. The body
-/// reaches `rmcp` as the client sent it, untouched by any input layer ("Framework assumptions
-/// to verify" #1, #2).
+/// The bridge handler (stage 6): the raw request in, `rmcp`'s response out. The body reaches `rmcp`
+/// as the client sent it, untouched by any input layer.
 async fn bridge(http: Inject<McpHttp>, request: axum::extract::Request) -> Response {
     let mut response = http
         .service
         .handle(request)
         .await
         .map(axum::body::Body::new);
-    // Stateless in both eras: never a session identifier (12.3).
+    // Stateless in both eras: never a session identifier.
     response.headers_mut().remove(SESSION_HEADER);
     Response::from_http(response)
 }

@@ -9,7 +9,7 @@ help: the trait `oxleaf::__private::SealedFieldValue` is not implemented for `Mo
   |
 5 | pub struct Money;
   | ^^^^^^^^^^^^^^^^
-  = note: the Rust type of a field selects its field type; docs/spec/content-model.md 2.4 lists the types
+  = note: the Rust type of a field selects its field type; the implementors of `oxleaf::schema::FieldValue` are the types
 note: required by a bound in `FieldValue`
  --> src/schema/field_value.rs
   |

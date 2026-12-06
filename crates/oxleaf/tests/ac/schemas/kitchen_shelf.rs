@@ -1,6 +1,6 @@
-//! A variant of `Kitchen` (AC-SCHEMA-43): without `Person` registered, without the fields
-//! `owner`, `friends` and `any`, and with `children(Kitchen, Shelf)` where `Shelf` is a routable
-//! content type that is not registered.
+//! A variant of `Kitchen`: without `Person` registered, without the fields `owner`, `friends` and
+//! `any`, and with `children(Kitchen, Shelf)` where `Shelf` is a routable content type that is not
+//! registered.
 
 use laravel::time::Timestamp;
 use laravel::time::civil::Date;

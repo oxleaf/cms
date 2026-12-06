@@ -1,4 +1,4 @@
-//! The stamp of a write (docs/spec/storage.md 5.3): who and when.
+//! The stamp of a write: who and when.
 
 use laravel::time::Timestamp;
 use uuid::Uuid;
@@ -47,10 +47,7 @@ pub enum StampSource {
     Scheduler,
 }
 
-#[allow(
-    dead_code,
-    reason = "the primitives and reads of the storage slice use them"
-)]
+#[allow(dead_code, reason = "the storage primitives and reads use them")]
 impl StampActor {
     /// The stored kind: `user`, `token` or `system`.
     pub(crate) const fn kind(self) -> &'static str {
@@ -81,10 +78,7 @@ impl StampActor {
     }
 }
 
-#[allow(
-    dead_code,
-    reason = "the primitives and reads of the storage slice use them"
-)]
+#[allow(dead_code, reason = "the storage primitives and reads use them")]
 impl StampSource {
     /// The stored form: `admin`, `cli`, `mcp` or `scheduler`.
     pub(crate) const fn as_str(self) -> &'static str {
@@ -109,8 +103,8 @@ impl StampSource {
     }
 }
 
-/// The `ActorRef` of a stored actor with its stored names (docs/spec/storage.md 5.3): for a user
-/// the user is the actor itself, for a token its owner from the names.
+/// The `ActorRef` of a stored actor with its stored names: for a user the user is the actor itself,
+/// for a token its owner from the names.
 pub(crate) fn actor_ref(actor: StampActor, names: &StampNames) -> ActorRef {
     match actor {
         StampActor::User(user) => ActorRef {

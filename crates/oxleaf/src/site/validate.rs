@@ -1,5 +1,5 @@
-//! Building [`SiteRegistry`] at boot: the canonical forms of multisite.md 2.2, the origins of 2.3
-//! and the validation of 2.4.
+//! Building [`SiteRegistry`] at boot: the canonical forms of the handles, hosts and prefixes, the
+//! origins and the validation of the site configuration.
 
 use std::collections::{HashMap, HashSet};
 
@@ -11,13 +11,13 @@ use super::registry::{Site, SiteGroup, SiteInner, SiteRegistry};
 use crate::Oxleaf;
 use crate::schema::{SchemaDescription, humanize};
 
-/// The pattern of a site variable (docs/spec/architecture.md 5.8); `<HANDLE>` is the site handle
-/// in upper case with `-` replaced by `_`.
+/// The pattern of a site variable; `<HANDLE>` is the site handle in upper case with `-` replaced by
+/// `_`.
 const SITE_VARIABLE: &str = "OXLEAF_SITE_<HANDLE>_URL";
 const ADMIN_VARIABLE: &str = "OXLEAF_ADMIN_URL";
 const APP_VARIABLE: &str = "APP_URL";
 
-/// The first path segments reserved on every host (multisite.md 4.6, architecture.md 5.9).
+/// The first path segments reserved on every host.
 const RESERVED_ON_EVERY_HOST: [&str; 6] = ["__oxleaf", "_data", "up", "storage", "vendor", "build"];
 /// The first path segments reserved on the admin host key as well.
 const RESERVED_ON_THE_ADMIN_HOST: [&str; 2] = ["admin", "mcp"];
@@ -28,8 +28,7 @@ pub(crate) fn url_variable(site: &str) -> String {
     SITE_VARIABLE.replace("<HANDLE>", &site.to_ascii_uppercase().replace('-', "_"))
 }
 
-/// Whether `handle` is a type handle (architecture.md 4.1): `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, at
-/// most 64 characters.
+/// Whether `handle` is a type handle: `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, at most 64 characters.
 pub(crate) fn is_type_handle(handle: &str) -> bool {
     handle.len() <= 64
         && handle.starts_with(|first: char| first.is_ascii_lowercase())
@@ -47,7 +46,7 @@ fn is_kebab_segment(segment: &str) -> bool {
         })
 }
 
-/// The canonical form of a locale (multisite.md 2.2), or `None` when it does not match
+/// The canonical form of a locale, or `None` when it does not match
 /// `^[A-Za-z]{2,3}(-[A-Za-z]{4})?(-([A-Za-z]{2}|[0-9]{3}))?$`: the language in lower case, the
 /// script in title case, the region in upper case.
 pub(crate) fn canonical_locale(tag: &str) -> Option<String> {
@@ -82,8 +81,8 @@ pub(crate) fn canonical_locale(tag: &str) -> Option<String> {
     }
 }
 
-/// The canonical form of a prefix (multisite.md 2.2), or `None` when it is not `""`, `"/"` or
-/// one or more segments `/seg` without a trailing slash: `""` for `""` and `"/"`, else as written.
+/// The canonical form of a prefix, or `None` when it is not `""`, `"/"` or one or more segments
+/// `/seg` without a trailing slash: `""` for `""` and `"/"`, else as written.
 pub(crate) fn canonical_prefix(prefix: &str) -> Option<String> {
     if prefix.is_empty() || prefix == "/" {
         return Some(String::new());
@@ -95,15 +94,15 @@ pub(crate) fn canonical_prefix(prefix: &str) -> Option<String> {
         .then(|| prefix.to_owned())
 }
 
-/// Whether a URL path's first segment is reserved on a host (multisite.md 4.6): `admin` and `mcp`
-/// only when the host key is the admin host key.
+/// Whether a URL path's first segment is reserved on a host: `admin` and `mcp` only when the host
+/// key is the admin host key.
 pub(crate) fn is_reserved_segment(segment: &str, admin_host: bool) -> bool {
     RESERVED_ON_EVERY_HOST.contains(&segment)
         || (admin_host && RESERVED_ON_THE_ADMIN_HOST.contains(&segment))
 }
 
 /// The site variables, `OXLEAF_ADMIN_URL` and `APP_URL`, read once at boot and validated by boot
-/// check 3 (docs/spec/starter-hosting.md 3.2). An empty value counts as unset.
+/// check 3. An empty value counts as unset.
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub(crate) struct SiteEnvironment {
     /// The value of each site variable that is set, by variable name.
@@ -113,8 +112,8 @@ pub(crate) struct SiteEnvironment {
 }
 
 impl SiteEnvironment {
-    /// Reads the variable of every site whose handle is valid (multisite.md 2.4: the environment
-    /// is read only for those), and the two admin origin variables.
+    /// Reads the variable of every site whose handle is valid (the environment is read only for
+    /// those), and the two admin origin variables.
     pub(crate) fn read(registration: &Oxleaf, env: &Env) -> SiteEnvironment {
         let sites = registration
             .site_groups()
@@ -134,8 +133,8 @@ impl SiteEnvironment {
         }
     }
 
-    /// The admin origin these variables give (2.3): `OXLEAF_ADMIN_URL`, else the origin of
-    /// `APP_URL`. `None` when it is not valid; boot check 3 reports why.
+    /// The admin origin these variables give: `OXLEAF_ADMIN_URL`, else the origin of `APP_URL`.
+    /// `None` when it is not valid; boot check 3 reports why.
     fn admin_origin(&self) -> Option<String> {
         admin_origin(self, &app_origin(self))
             .ok()
@@ -143,9 +142,8 @@ impl SiteEnvironment {
     }
 }
 
-/// The admin origin the environment gives (2.3), canonical: what `OxleafConfig::admin_origin`
-/// holds (docs/spec/starter-hosting.md 8.1). `None` when it is not valid; boot check 3 reports
-/// why.
+/// The admin origin the environment gives, canonical: what `OxleafConfig::admin_origin` holds.
+/// `None` when it is not valid; boot check 3 reports why.
 pub(crate) fn configured_admin_origin(env: &Env) -> Option<String> {
     SiteEnvironment {
         sites: HashMap::new(),
@@ -167,8 +165,8 @@ struct Declared<'a> {
 }
 
 /// Builds the registry from the registration, the environment and the schema description, or
-/// returns every error in the order of multisite.md 2.4. Without a description (the content
-/// model is invalid, boot check 2 stops first) `tree.mixed_routability` is not evaluated.
+/// returns every error in the order of the checks. Without a description (the content model is
+/// invalid, boot check 2 stops first) `tree.mixed_routability` is not evaluated.
 pub(crate) fn build_registry(
     registration: &Oxleaf,
     environment: &SiteEnvironment,
@@ -391,8 +389,8 @@ fn app_origin(environment: &SiteEnvironment) -> Result<Option<Origin>, super::or
     }
 }
 
-/// The admin origin: `OXLEAF_ADMIN_URL`, or the origin of `APP_URL` when that variable is unset
-/// or empty (multisite.md 2.3).
+/// The admin origin: `OXLEAF_ADMIN_URL`, or the origin of `APP_URL` when that variable is unset or
+/// empty.
 fn admin_origin(
     environment: &SiteEnvironment,
     app: &Result<Option<Origin>, super::origin::OriginError>,
@@ -419,8 +417,8 @@ fn admin_origin(
     }
 }
 
-/// `tree.mixed_routability` (multisite.md 4.2 rule 2): one error per content type and allowed
-/// child type of the other routability, in description order.
+/// `tree.mixed_routability`: one error per content type and allowed child type of the other
+/// routability, in description order.
 fn mixed_routability(description: &SchemaDescription) -> Vec<SiteConfigError> {
     let kind = |routable: bool| if routable { "routable" } else { "non-routable" };
     description

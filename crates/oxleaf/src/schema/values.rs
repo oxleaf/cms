@@ -1,11 +1,11 @@
-//! The value types a site uses in its structs (docs/spec/content-model.md 2.4) and the field type
-//! of every Rust type of that table: its declaration side (field kind, options, empty value,
-//! default) and the typed read and the write of the stored shapes of section 6.
+//! The value types a site uses in its structs and the field type of every Rust type of that table:
+//! its declaration side (field kind, options, empty value, default) and the typed read and the
+//! write of the stored shapes.
 //!
-//! The typed read (`__read`) is the typed value of the read form (5.5): it decides what is
-//! readable with the functions of `crate::schema::document::read`, the same ones
-//! `SchemaDescription::read` uses, and an unreadable value leaves the field to its default. So
-//! `T::from_fields(stored)` is the typed value of `read(stored)` and never fails.
+//! The typed read (`__read`) is the typed value of the read form: it decides what is readable with
+//! the functions of `crate::schema::document::read`, the same ones `SchemaDescription::read` uses,
+//! and an unreadable value leaves the field to its default. So `T::from_fields(stored)` is the
+//! typed value of `read(stored)` and never fails.
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -220,7 +220,7 @@ impl<T: RelTarget> fmt::Debug for Rel<T> {
     }
 }
 
-/// An email address that follows the rule of 6.6.
+/// An email address that follows the email rule.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Email(String);
 
@@ -231,7 +231,7 @@ impl Email {
     }
 }
 
-/// The text is not a valid email address (6.6).
+/// The text is not a valid email address.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct InvalidEmail;
 
@@ -266,7 +266,7 @@ impl TryFrom<&str> for Email {
     }
 }
 
-/// The email grammar of 6.6: `local "@" label *( "." label )`.
+/// The email grammar: `local "@" label *( "." label )`.
 fn is_email(text: &str) -> bool {
     let Some((local, domain)) = text.split_once('@') else {
         return false;
@@ -284,8 +284,8 @@ fn is_email(text: &str) -> bool {
     local_ok && domain.split('.').all(label_ok)
 }
 
-/// A rich text value: one document in the Tiptap/ProseMirror format (section 7). A typed read
-/// holds the stored value sanitized for the field's profile (7.6).
+/// A rich text value: one document in the Tiptap/ProseMirror format. A typed read holds the stored
+/// value sanitized for the field's profile.
 #[derive(Clone, PartialEq, Debug)]
 pub struct RichText(Value);
 
@@ -302,14 +302,14 @@ impl RichText {
     }
 
     /// The texts of its text nodes in document order, with `\n` for every hard break and between
-    /// the texts of two text blocks (7.7): [`rich_text_plain`](super::rich_text_plain).
+    /// the texts of two text blocks: [`rich_text_plain`](super::rich_text_plain).
     #[must_use]
     pub fn plain_text(&self) -> String {
         rich_text::rich_text_plain(&self.0)
     }
 
     /// True when it has no text node with a character other than a tab, a line break or a space,
-    /// and no image (7.7).
+    /// and no image.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         !rich_text::has_content(&self.0)
@@ -320,12 +320,12 @@ fn empty_document() -> Value {
     serde_json::json!({ "type": "doc", "content": [ { "type": "paragraph" } ] })
 }
 
-/// The rich text profile of a field declared with `attrs` (7.2).
+/// The rich text profile of a field declared with `attrs`.
 fn profile(attrs: &FieldAttrs<'_>) -> RichTextProfile {
     RichTextProfile::from_features(attrs.allow, attrs.deny, attrs.headings, attrs.link_types)
 }
 
-/// The value of a link field (6.10).
+/// The value of a link field.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Link {
     Page {
@@ -375,8 +375,6 @@ impl Link {
         }
     }
 }
-
-// --- Field types --------------------------------------------------------------------------------
 
 /// A field kind with its empty stored value.
 fn described(kind: FieldKind, empty: Value) -> FieldDescription {
@@ -447,9 +445,8 @@ impl SealedFieldValue for RichText {
         Self::__read_field(value, &FieldAttrs::DEFAULT)
     }
 
-    /// The read form of 5.5 rule 6: the stored value sanitized for the field's profile (7.6),
-    /// with the mark order of the catalogue every description built from Rust types carries.
-    /// Every value is readable (7.6 rule 1).
+    /// The read form: the stored value sanitized for the field's profile, with the mark order of
+    /// the catalogue every description built from Rust types carries. Every value is readable.
     fn __read_field(value: &Value, attrs: &FieldAttrs<'_>) -> Option<Self> {
         Some(RichText(read::rich_text(
             value,
@@ -801,7 +798,7 @@ impl<E: Options> SealedFieldValue for Vec<E> {
         option_values(value)
     }
 
-    /// Without duplicates, in declaration order (the read form of 6.7).
+    /// Without duplicates, in declaration order.
     fn __read(value: &Value) -> Option<Self> {
         let options = E::options();
         read::chosen(value, &options).map(|chosen| {
@@ -1044,7 +1041,6 @@ impl<E: BlockSet> SealedFieldValue for Blocks<E> {
             elements
                 .iter()
                 .filter_map(|element| {
-                    // 5.5 rule 5: an object with a valid `_uid` and a `_type` of the set.
                     let object = element.as_object()?;
                     let uid = Uid(read::item_uid(object)?);
                     let value = E::from_block(read::block_type(object)?, object)?;
@@ -1103,7 +1099,6 @@ impl<G: FieldGroup + FieldValue> SealedFieldValue for List<G> {
             elements
                 .iter()
                 .filter_map(|element| {
-                    // 5.5 rule 5: an object with a valid `_uid`.
                     let object = element.as_object()?;
                     Some(Item {
                         uid: Uid(read::item_uid(object)?),

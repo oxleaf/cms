@@ -1,11 +1,10 @@
-//! The generated commands (docs/spec/actions.md 11.2 to 11.6): one per registry entry with
-//! `meta.cli`, named `oxleaf:<resource>:<verb>`.
+//! The generated commands: one per registry entry with `meta.cli`, named
+//! `oxleaf:<resource>:<verb>`.
 //!
 //! A command's clap definition takes every argument raw. Running it reads the entry from the
-//! [`Catalog`], parses the arguments (`args.rs`), resolves the actor (11.3) and calls
+//! [`Catalog`], parses the arguments (`args.rs`), resolves the actor and calls
 //! `Dispatcher::dispatch_json` or `ReadRegistry::run_json`; nothing else. It boots the app in
-//! console context, runs one operation in that process and exits with the code of the error kind
-//! (11.5, 11.6).
+//! console context, runs one operation in that process and exits with the code of the error kind.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -30,11 +29,11 @@ use crate::storage::Storage;
 /// The id of the one argument of a generated command: everything after the command name.
 const ARGUMENTS: &str = "arguments";
 
-/// The message of a command without an actor (11.3 step 3).
+/// The message of a command without an actor.
 pub(crate) const NO_ACTOR: &str = "No actor. Pass --as <email> or set OXLEAF_TOKEN.";
 
-/// The message of every other `unauthenticated` answer: an unknown email, a user who is not
-/// active, a token that is not valid. It never says which (4.2).
+/// The message of every other `unauthenticated` answer: an unknown email, a user who is not active,
+/// a token that is not valid. It never says which.
 const NOT_AUTHENTICATED: &str = "The principal is not authenticated.";
 
 /// What a generated command runs: an action by its wire name, or a read by its name.
@@ -54,8 +53,7 @@ impl Operation {
 }
 
 /// What a generated command knows of its entry: its title, description and input schema, for the
-/// flags (11.4) and `--help` (11.5). Built once in the `register` phase, so `--help` needs no
-/// database.
+/// flags and `--help`. Built once in the `register` phase, so `--help` needs no database.
 #[derive(Debug)]
 pub(crate) struct Catalog {
     entries: Vec<CatalogEntry>,
@@ -103,13 +101,13 @@ impl Catalog {
     }
 }
 
-/// The generated command of an action (11.2).
+/// The generated command of an action.
 pub(crate) struct ActionCommand<A> {
     arguments: Vec<String>,
     action: PhantomData<fn() -> A>,
 }
 
-/// The generated command of a read (11.1, TC-ACTIONS-05).
+/// The generated command of a read.
 pub(crate) struct ReadCommand<R> {
     arguments: Vec<String>,
     read: PhantomData<fn() -> R>,
@@ -225,7 +223,7 @@ fn intern(name: String) -> &'static str {
     leaked
 }
 
-/// Runs a generated command and returns its exit code (11.3 to 11.5).
+/// Runs a generated command and returns its exit code.
 async fn run(operation: Operation, raw: &[String], console: &mut Console) -> laravel::Result<u8> {
     let catalog: Arc<Catalog> = laravel::resolve::<Catalog>().await?.into();
     let Some(entry) = catalog.get(operation) else {
@@ -243,7 +241,7 @@ async fn run(operation: Operation, raw: &[String], console: &mut Console) -> lar
         console.line(output::help(entry, &command, &fields));
         return Ok(0);
     }
-    // The actor first (4.4 rule 1), then the rest of the arguments (rule 3).
+    // The actor first, then the rest of the arguments...
     let principal = match parsed.actor {
         Ok(email) => principal(email.as_deref()).await,
         Err(error) => Err(error),
@@ -275,17 +273,17 @@ async fn run(operation: Operation, raw: &[String], console: &mut Console) -> lar
     })
 }
 
-/// Standard input, read to its end: `--input -` (11.4).
+/// Standard input, read to its end: `--input -`.
 fn read_standard_input() -> std::io::Result<String> {
     let mut text = String::new();
     super::stdin::read_to_string(&mut text)?;
     Ok(text)
 }
 
-/// The principal of a command (11.3): `--as <email>`, the active user with that email compared
-/// without case, as `(User, Cli)`; `--as` wins over `OXLEAF_TOKEN`. Without `--as`, an
-/// `OXLEAF_TOKEN` that is set and not empty is checked as on `/mcp` (`authenticate_token`), and
-/// its token acts as `(Token, Cli)`. Without either, `Unauthenticated` with the message of step 3.
+/// The principal of a command: `--as <email>`, the active user with that email compared without
+/// case, as `(User, Cli)`; `--as` wins over `OXLEAF_TOKEN`. Without `--as`, an `OXLEAF_TOKEN` that
+/// is set and not empty is checked as on `/mcp` (`authenticate_token`), and its token acts as
+/// `(Token, Cli)`. Without either, `Unauthenticated`.
 async fn principal(email: Option<&str>) -> Result<Principal, Error> {
     let Some(email) = email else {
         let environment: Arc<CliEnvironment> = laravel::resolve::<CliEnvironment>()
@@ -298,12 +296,12 @@ async fn principal(email: Option<&str>) -> Result<Principal, Error> {
         return match crate::auth::authenticate_token(secret).await {
             Ok(identity) => Ok(Principal::cli_token(identity.token, identity.owner)),
             // An unknown, expired or revoked token, or one whose owner is not active: the one
-            // message of every other failure (4.2).
+            // message of every other failure.
             Err(error) if error.kind == ErrorKind::Unauthenticated => {
                 Err(unauthenticated(NOT_AUTHENTICATED))
             }
-            // A failed database keeps its cause, which `Output::error` writes to the log and
-            // never to the output (4.2, 4.5).
+            // A failed database keeps its cause, which `Output::error` writes to the log and never
+            // to the output.
             Err(error) => Err(error),
         };
     };

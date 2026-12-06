@@ -1,6 +1,6 @@
 // expect: `multiline` is not allowed on this field type
 //
-// AC-SCHEMA-17 (CE-10): `multiline` applies to text fields only.
+// AC-SCHEMA-17: `multiline` applies to text fields only.
 
 use oxleaf::prelude::*;
 

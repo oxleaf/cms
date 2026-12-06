@@ -1,18 +1,16 @@
-//! The token actions (docs/spec/editorial-access.md 13.4, docs/spec/actions.md 6.9):
-//! `CreateToken` and `RevokeToken`.
+//! The token actions: `CreateToken` and `RevokeToken`.
 //!
-//! Both are for users only: an agent token is refused before anything else (actions.md 2.3 rule
-//! 2), so an agent can never mint or revoke credentials (TC-EDITORIAL-12), and the `system`
-//! actor, which owns no tokens, gets `PermissionDenied` too.
+//! Both are for users only: an agent token is refused before anything else, so an agent can never
+//! mint or revoke credentials, and the `system` actor, which owns no tokens, gets
+//! `PermissionDenied` too.
 //!
-//! `CreateToken` follows the order of errors of actions.md 4.4 (the slice plan's decision 2):
-//! `InvalidInput` when the input decodes (an `expires_in_days` other than 7, 30, 90 or 365), the
-//! user-only check, the `system` actor, `InvalidInput` for a site handle that is not registered or
-//! an action other than `view`, `edit`, `publish` and `delete` (13.4 step 2), `PermissionDenied`
-//! with the permission and the site for scopes the owner does not hold under any assignment
-//! (step 5, a panel-limited one counts), then `ValidationFailed` for the form rules (step 3). It
-//! stores the token with `view` added to every site that has another action (step 4); its output
-//! is the only place the secret ever appears.
+//! `CreateToken` reports its errors in this order: `InvalidInput` when the input decodes (an
+//! `expires_in_days` other than 7, 30, 90 or 365), the user-only check, the `system` actor,
+//! `InvalidInput` for a site handle that is not registered or an action other than `view`, `edit`,
+//! `publish` and `delete`, `PermissionDenied` with the permission and the site for scopes the owner
+//! does not hold under any assignment (a panel-limited one counts), then `ValidationFailed` for the
+//! form rules. It stores the token with `view` added to every site that has another action; its
+//! output is the only place the secret ever appears.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -35,30 +33,28 @@ use crate::action::{
 use crate::audit::TargetKind;
 use crate::id::TokenId;
 
-/// The lifetimes a token may get, in days (13.4 step 2, actions.md 6.9).
+/// The lifetimes a token may get, in days.
 const EXPIRY_DAYS: [u16; 4] = [7, 30, 90, 365];
 
-/// Their text forms, for the decoder's `unknown variant` message (code `enum`, actions.md 5.2).
+/// Their text forms, for the decoder's `unknown variant` message (code `enum`).
 const EXPIRY_DAYS_TEXT: &[&str] = &["7", "30", "90", "365"];
 
 /// The lifetime of a token when `expires_in_days` is left out.
 const DEFAULT_EXPIRY_DAYS: u16 = 30;
 
-/// The seconds of a day: `expires_at` is now plus `expires_in_days` times this (13.4 step 6).
+/// The seconds of a day: `expires_at` is now plus `expires_in_days` times this.
 const DAY_SECONDS: i64 = 86_400;
 
-/// What `CreateToken` needs to be listed (actions.md 6.11): every user actor has it.
+/// What `CreateToken` needs to be listed: every user actor has it.
 const SELF_SERVICE: &[Permission] = &[Permission::SelfService];
 
-/// What `RevokeToken` needs to be listed (actions.md 6.11).
+/// What `RevokeToken` needs to be listed.
 const REVOKE_NEEDS: &[Permission] = &[
     Permission::SelfService,
     Permission::Capability(Capability::TokensManageAll),
 ];
 
-// --- Inputs --------------------------------------------------------------------------------------
-
-/// Creates an agent token for the acting user (editorial-access.md 13.4).
+/// Creates an agent token for the acting user.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateToken {
@@ -78,7 +74,7 @@ pub struct CreateToken {
     pub scopes: BTreeMap<String, Vec<LeafAction>>,
 }
 
-/// Deletes an agent token (editorial-access.md 13.4).
+/// Deletes an agent token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RevokeToken {
@@ -86,8 +82,7 @@ pub struct RevokeToken {
     pub token: TokenId,
 }
 
-/// `expires_in_days` when it is left out: 30 (actions.md 6.9), which the schema shows as its
-/// `default`.
+/// `expires_in_days` when it is left out: 30, which the schema shows as its `default`.
 #[allow(
     clippy::unnecessary_wraps,
     reason = "serde's `default` of an `Option` field returns the `Option`"
@@ -112,8 +107,7 @@ fn expires_in_days<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<
     }
 }
 
-/// The schema of `expires_in_days`: an enumeration (actions.md 6.9); its `default` comes from
-/// the serde default.
+/// The schema of `expires_in_days`: an enumeration; its `default` comes from the serde default.
 fn expires_in_days_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({
         "type": "integer",
@@ -121,8 +115,8 @@ fn expires_in_days_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema
     })
 }
 
-/// The schema of `scopes`: an object of site handle to a list of the four leaf actions a token
-/// may hold (actions.md 6.1 `TokenScopes`).
+/// The schema of `scopes`: an object of site handle to a list of the four leaf actions a token may
+/// hold.
 fn scopes_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     schemars::json_schema!({
         "type": "object",
@@ -133,12 +127,10 @@ fn scopes_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     })
 }
 
-// --- Outputs -------------------------------------------------------------------------------------
-
-/// The output of `CreateToken` (13.4): the new token and its secret, `oxl_` followed by 43
-/// characters of base64url. This output is the only place the secret ever appears, so its
-/// `Debug` form leaves the secret out. A type of its own, apart from the event
-/// `oxleaf::action::events::TokenCreated` of the same name.
+/// The output of `CreateToken`: the new token and its secret, `oxl_` followed by 43 characters of
+/// base64url. This output is the only place the secret ever appears, so its `Debug` form leaves the
+/// secret out. A type of its own, apart from the event `oxleaf::action::events::TokenCreated` of
+/// the same name.
 #[derive(Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct TokenCreated {
     pub token: TokenId,
@@ -172,8 +164,6 @@ pub struct TokenResult {
     pub token: TokenId,
 }
 
-// --- CreateToken ---------------------------------------------------------------------------------
-
 impl Action for CreateToken {
     type Output = TokenCreated;
     const META: ActionMeta = ActionMeta {
@@ -197,7 +187,7 @@ impl Action for CreateToken {
         lifetime(self.expires_in_days)?;
         acting_user::<Self>(cx)?;
         check_scopes(&self.scopes, cx.sites())?;
-        // What the owner holds under any assignment, a panel-limited one included (13.4 step 5).
+        // What the owner holds under any assignment, a panel-limited one included.
         let held = cx.access().summary(cx.principal()).await;
         match first_not_held(&with_view(&self.scopes), &held) {
             None => Ok(()),
@@ -280,8 +270,8 @@ fn lifetime(days: Option<u16>) -> Result<u16, Error> {
     }
 }
 
-/// The first site and leaf action of the scopes, in site order and then in the order of 12.1,
-/// that the owner, whose access `held` is, does not hold on that site.
+/// The first site and leaf action of the scopes, in site order and then in declaration order, that
+/// the owner, whose access `held` is, does not hold on that site.
 fn first_not_held<'s>(
     scopes: &'s BTreeMap<String, Vec<LeafAction>>,
     held: &AccessSummary,
@@ -294,8 +284,6 @@ fn first_not_held<'s>(
             .map(|action| (site.as_str(), *action))
     })
 }
-
-// --- RevokeToken ---------------------------------------------------------------------------------
 
 impl Action for RevokeToken {
     type Output = TokenResult;
@@ -317,8 +305,7 @@ impl Action for RevokeToken {
 
     async fn authorize(&self, cx: &mut ActionCx<'_>) -> Result<(), Error> {
         let actor = acting_user::<Self>(cx)?;
-        // Whether the actor may revoke depends on the token's owner, so the token comes first
-        // (actions.md 4.4 items 5 and 6).
+        // Whether the actor may revoke depends on the token's owner, so the token comes first.
         let token = stored(cx, self.token).await?;
         if token.owner != actor {
             cx.access()

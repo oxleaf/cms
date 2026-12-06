@@ -1,7 +1,6 @@
-//! Rebuilding the derived rows (docs/spec/storage.md 8.6): after a change of the index plan (an
-//! `#[indexed]` attribute, a title source, `INDEX_PLAN_VERSION`) or of the site layout, the rows
-//! that storage derives from the stored documents are recomputed, so the scopes become current
-//! again.
+//! Rebuilding the derived rows: after a change of the index plan (an `#[indexed]` attribute, a
+//! title source, `INDEX_PLAN_VERSION`) or of the site layout, the rows that storage derives from
+//! the stored documents are recomputed, so the scopes become current again.
 //!
 //! A content type's rebuild walks all its leaves, the trash included, in `seq` order, in batches
 //! of 500 leaves with one `Tx` per batch, and recomputes from the stored documents what the write
@@ -32,7 +31,7 @@ use super::{Document, IndexStatus, LocalizationState, Storage, StorageError};
 use crate::editorial::Status;
 use crate::id::LeafId;
 
-/// What a rebuild does (8.6).
+/// What a rebuild does.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RebuildOptions {
     /// `None`: every content type of the schema.
@@ -62,7 +61,7 @@ pub struct RebuiltType {
     pub documents: u64,
 }
 
-/// Leaves per batch, each batch in one `Tx` (8.6).
+/// Leaves per batch, each batch in one `Tx`.
 const BATCH: usize = 500;
 
 /// Rebuilds the derived rows of the selected content types that are stale (every selected one
@@ -142,8 +141,6 @@ async fn mark_current(
     .await?;
     Ok(())
 }
-
-// --- Batches of leaves -----------------------------------------------------------------------------
 
 /// A leaf of a batch.
 struct LeafRec {
@@ -254,8 +251,6 @@ async fn walk(storage: &dyn Storage, scope: Scope<'_>) -> Result<(u64, u64), Sto
     }
 }
 
-// --- A content type ------------------------------------------------------------------------------
-
 async fn rebuild_type(
     storage: &dyn Storage,
     content_type: &str,
@@ -347,7 +342,7 @@ struct DocRec {
     bytes: i64,
 }
 
-/// The stored status of 6.5, as `rows::status_case` computes it in SQL.
+/// The stored status, as `rows::status_case` computes it in SQL.
 fn status_of(
     state: LocalizationState,
     reachable: bool,
@@ -382,9 +377,9 @@ fn checked(doc: &DocRec) -> Result<(String, i64, bool), StorageError> {
     Ok((prepared.hash, bytes, changed))
 }
 
-/// The display title of a leaf's placeholders (4.5): the working draft's title on the first
-/// declared site, in group order, on which the leaf has a localization, with that site and the
-/// time its working draft was written.
+/// The display title of a leaf's placeholders: the working draft's title on the first declared
+/// site, in group order, on which the leaf has a localization, with that site and the time its
+/// working draft was written.
 fn fallback<'a>(
     order: &[&str],
     localized: &'a HashMap<String, (String, Option<Timestamp>)>,
@@ -560,7 +555,7 @@ async fn recompute(exec: &mut Exec<'_>, mut leaves: Vec<LeafRec>) -> Result<u64,
             localized.insert(site, (title, loc.draft_updated_at));
         }
 
-        // Placeholders of the declared sites carry the display title (4.5).
+        // Placeholders of the declared sites carry the display title.
         let Some(group) = shared.sites.group(&leaf.site_group) else {
             continue;
         };
@@ -647,8 +642,6 @@ async fn recompute(exec: &mut Exec<'_>, mut leaves: Vec<LeafRec>) -> Result<u64,
     derived::put_leaf_documents(exec, search).await?;
     Ok(documents)
 }
-
-// --- The site layout -----------------------------------------------------------------------------
 
 async fn rebuild_layout(storage: &dyn Storage) -> Result<u64, StorageError> {
     let (_, added) = walk(storage, Scope::Layout).await?;

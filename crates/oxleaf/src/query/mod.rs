@@ -1,17 +1,16 @@
-//! Reading content (docs/spec/storage.md 10).
+//! Reading content.
 //!
-//! The storage slice brings the data form of a query (10.9), which
-//! [`StorageRead::find`](crate::storage::StorageRead::find) and
-//! [`StorageRead::count`](crate::storage::StorageRead::count) take, with the read scope (10.7),
-//! the system order keys (10.6) and the errors of a query (10.8). The typed public API
-//! (`Leaf<T>`, `LeafQuery` and its builder, `leaves()`, `by_path`, `ancestors`) is a layer over
-//! it that adds no SQL of its own.
+//! So far: the data form of a query, which [`StorageRead::find`](crate::storage::StorageRead::find)
+//! and [`StorageRead::count`](crate::storage::StorageRead::count) take, with the read scope, the
+//! system order keys and the errors of a query. The typed public API (`Leaf<T>`, `LeafQuery` and
+//! its builder, `leaves()`, `by_path`, `ancestors`) will be a layer over it that adds no SQL of its
+//! own.
 
 use crate::editorial::Status;
 use crate::id::{AssetId, LeafId};
 use crate::storage::{IndexValue, LeafSummary, ParentRef, StoredLeaf, Variant};
 
-/// A system order key (docs/spec/storage.md 10.6).
+/// A system order key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SystemKey {
     /// `title`: the title key of the variant read (the display title for a placeholder).
@@ -46,8 +45,8 @@ impl SystemKey {
     }
 }
 
-/// Which leaves a principal may see (docs/spec/storage.md 10.7), applied inside the statement
-/// that filters, orders and cuts a read.
+/// Which leaves a principal may see, applied inside the statement that filters, orders and cuts a
+/// read.
 #[derive(Clone, Debug)]
 pub struct ReadScope {
     rules: Rules,
@@ -118,8 +117,7 @@ pub enum TreeSet {
     SubtreeOf(LeafId),
 }
 
-/// Why a query was refused (docs/spec/storage.md 10.8). Everything but `Decode` is reported
-/// before any statement runs.
+/// Why a query was refused. Everything but `Decode` is reported before any statement runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum QueryError {
     SiteRequired,
@@ -188,7 +186,7 @@ impl std::fmt::Display for QueryError {
 
 impl std::error::Error for QueryError {}
 
-/// A query as data (docs/spec/storage.md 10.9): what `StorageRead::find` and `count` take.
+/// A query as data: what `StorageRead::find` and `count` take.
 #[derive(Clone, Debug)]
 pub struct QuerySpec {
     pub site: Option<String>,
@@ -216,7 +214,7 @@ pub enum Load {
     Documents,
 }
 
-/// A filter of a query (docs/spec/storage.md 10.3). Several filters are combined with AND.
+/// A filter of a query. Several filters are combined with AND.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Filter {
     Eq(String, IndexValue),
@@ -247,7 +245,7 @@ pub struct OrderKey {
     pub descending: bool,
 }
 
-/// What an order key names: a key that 10.6 resolves, or a system key explicitly.
+/// What an order key names: a key resolved against the content type, or a system key explicitly.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OrderBy {
     Key(String),

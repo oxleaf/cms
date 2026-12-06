@@ -1,6 +1,6 @@
-//! The misuse rules the derives decide from the tokens (docs/spec/content-model.md 2.6), for the
-//! inputs the compile-fail cases of `crates/oxleaf` do not cover. Each test expands a derive on
-//! a struct or enum and asserts the error's message, or that it expands.
+//! The misuse rules the derives decide from the tokens, for the inputs the compile-fail cases of
+//! `crates/oxleaf` do not cover. Each test expands a derive on a struct or enum and asserts the
+//! error's message, or that it expands.
 
 use syn::{DeriveInput, parse_quote};
 

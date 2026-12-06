@@ -1,5 +1,5 @@
-//! `OxleafServiceProvider`: the one thing an app adds to switch Oxleaf on
-//! (docs/spec/starter-hosting.md 3), and the environment it reads ([`environment`], 8.1, 8.2).
+//! `OxleafServiceProvider`: the one thing an app adds to switch Oxleaf on, and the environment it
+//! reads ([`ENVIRONMENT`]).
 
 mod environment;
 
@@ -25,10 +25,10 @@ use crate::site::{HostResolver, SiteConfigErrors, SiteEnvironment, SiteRegistry}
 pub(crate) use self::environment::TestModeConfig;
 pub use self::environment::{ENVIRONMENT, EnvScope, EnvVar, OxleafConfig, unknown_variables};
 
-/// The storage disk of the assets (docs/spec/assets.md, starter-hosting.md 8.3).
+/// The storage disk of the assets.
 pub(crate) const ASSET_DISK: &str = "oxleaf-assets";
 
-/// Where the app serves the files of the default local asset disk (architecture.md 5.9).
+/// Where the app serves the files of the default local asset disk.
 const ASSET_MOUNT: &str = "/storage/oxleaf-assets";
 
 /// The registration function of a site: `configure` in its `src/oxleaf.rs`.
@@ -41,6 +41,23 @@ type Configure = Box<dyn Fn(&mut Oxleaf) + Send + Sync>;
 /// Application::configure()
 ///     .with_providers(|providers| providers.add(oxleaf::OxleafServiceProvider::new(crate::oxleaf::configure)))
 /// ```
+///
+/// # Boot checks
+///
+/// The start stops at the first check that fails. Each of Oxleaf's own messages starts with
+/// `oxleaf: ` and holds every error of its check, one per line. The numbers are stable:
+///
+/// - Check 1: the `OXLEAF_` variables parse. The framework runs it with every configuration section
+///   when the application is built, and stops with its own environment error.
+/// - Check 2: the content model is valid.
+/// - Check 3: the sites, their hosts, prefixes and variables are valid.
+/// - Check 4: the roles are valid.
+/// - Check 6: the default database connection is Postgres or SQLite and keeps at least
+///   milliseconds.
+/// - Check 9: with the cargo feature `mcp` and `OXLEAF_MCP_RATE_LIMIT` above 0, the default cache
+///   store keeps values.
+///
+/// The action registry and the generated commands are checked between checks 4 and 6.
 pub struct OxleafServiceProvider {
     /// `None` when the provider was handed a finished registration (the test kit).
     configure: Option<Configure>,
@@ -48,11 +65,11 @@ pub struct OxleafServiceProvider {
     registration: OnceLock<Oxleaf>,
     /// The site variables, `OXLEAF_ADMIN_URL` and `APP_URL`, read in the `config` phase.
     site_environment: OnceLock<SiteEnvironment>,
-    /// The `OXLEAF_` variables that are neither in the catalogue nor a registered site's, which
-    /// the boot reports with one warning line each (8.2 rule 5).
+    /// The `OXLEAF_` variables that are neither in the catalogue nor a registered site's, which the
+    /// boot reports with one warning line each.
     unknown_variables: OnceLock<Vec<String>>,
-    /// What the generated commands read from the environment (docs/spec/actions.md 11.3): the
-    /// agent token of `OXLEAF_TOKEN`. Read once, in the `config` phase.
+    /// What the generated commands read from the environment: the agent token of `OXLEAF_TOKEN`.
+    /// Read once, in the `config` phase.
     cli_environment: OnceLock<crate::cli::CliEnvironment>,
     /// The schema description built from the registration, or why it does not build (boot
     /// check 2). Built once, in the `register` phase.
@@ -64,12 +81,11 @@ pub struct OxleafServiceProvider {
     /// once, in the `register` phase.
     roles: OnceLock<Result<Arc<Roles>, RoleErrors>>,
     /// The action registry built from Oxleaf's actions and the registration's, or why it does not
-    /// build (docs/spec/actions.md 3.2). Built once, in the `register` phase.
+    /// build. Built once, in the `register` phase.
     actions: OnceLock<Result<Arc<ActionRegistry>, String>>,
-    /// The entries of the read registry (actions.md 8.1), or why one does not build.
+    /// The entries of the read registry, or why one does not build.
     reads: OnceLock<Result<Vec<ReadEntry>, String>>,
-    /// What the test kit hands over, and the registration `OXLEAF_FIXTURE` switches to
-    /// (docs/spec/harness.md 4.2, 7.3).
+    /// What the test kit hands over, and the registration `OXLEAF_FIXTURE` switches to.
     #[cfg(feature = "testing")]
     kit: crate::testing::mode::Kit,
 }
@@ -106,23 +122,22 @@ impl OxleafServiceProvider {
     }
 
     /// Adds an observer that sees every event the app's dispatcher emits, whatever its type: the
-    /// test kit's capture and listeners (docs/spec/harness.md 4.2, 4.3).
+    /// test kit's capture and listeners.
     #[cfg(feature = "testing")]
     pub(crate) fn observe(mut self, observer: crate::action::Observer) -> Self {
         self.kit.observers.push(observer);
         self
     }
 
-    /// Records the seed the test kit loaded into the app's database: the seed test mode serves
-    /// (docs/spec/harness.md 5.2, 5.9).
+    /// Records the seed the test kit loaded into the app's database: the seed test mode serves.
     #[cfg(feature = "testing")]
     pub(crate) fn seeded(mut self, seed: Option<crate::testing::Fixture>) -> Self {
         self.kit.seed = seed;
         self
     }
 
-    /// Adds something a test-mode reset empties outside the container (docs/spec/harness.md 5.2
-    /// rule 4): the test kit's captured events.
+    /// Adds something a test-mode reset empties outside the container: the test kit's captured
+    /// events.
     #[cfg(feature = "testing")]
     pub(crate) fn on_reset(mut self, hook: crate::testing::mode::ResetHook) -> Self {
         self.kit.reset_hooks.push(hook);
@@ -153,14 +168,14 @@ impl OxleafServiceProvider {
 
 impl ServiceProvider for OxleafServiceProvider {
     fn config(&self, config: &mut Config, env: &Env) {
-        // `OxleafConfig`, the section of Oxleaf's variables (8.1), and with the cargo feature
-        // `testing` test mode's own section: the framework validates them with every other
-        // section when the application is built (boot check 1).
+        // `OxleafConfig`, the section of Oxleaf's variables, and with the cargo feature `testing`
+        // test mode's own section: the framework validates them with every other section when the
+        // application is built (boot check 1).
         config.discover(env!("CARGO_CRATE_NAME"), env);
         // Test mode's `config` hook: the mailbox becomes the default mailer, and
         // `OXLEAF_FIXTURE=ux` replaces the registration with the UX fixture's. Of the app's own
-        // `configure` only the delivery registration is kept (docs/spec/harness.md 7.3); Oxleaf
-        // has none yet, so `configure` runs, once, and nothing of it is kept.
+        // `configure` only the delivery registration is kept; Oxleaf has none yet, so `configure`
+        // runs, once, and nothing of it is kept.
         #[cfg(feature = "testing")]
         if let Some(fixture) = crate::testing::mode::configure(config) {
             let _own = self.own_registration();
@@ -170,9 +185,9 @@ impl ServiceProvider for OxleafServiceProvider {
                 registration
             });
         }
-        // The names of the site variables come from the registration, so `configure` runs here,
-        // in the first phase: exactly once, and everything it registers is fixed afterwards.
-        // The variables are read once, at boot (docs/spec/starter-hosting.md 8.2 rule 1).
+        // The names of the site variables come from the registration, so `configure` runs here, in
+        // the first phase: exactly once, and everything it registers is fixed afterwards. The
+        // variables are read once, at boot.
         let registration = self.registration();
         self.site_environment
             .get_or_init(|| SiteEnvironment::read(registration, env));
@@ -188,9 +203,9 @@ impl ServiceProvider for OxleafServiceProvider {
     fn register(&self, app: &mut Registrar) {
         let registration = self.registration();
 
-        // The services that are `#[singleton]` functions in their modules: permission
-        // evaluation, the audit log, the write log, the runtime, the dispatcher, the read
-        // registry, the scheduler runner and the MCP service (architecture.md 1.4).
+        // The services that are `#[singleton]` functions in their modules: permission evaluation,
+        // the audit log, the write log, the runtime, the dispatcher, the read registry, the
+        // scheduler runner and the MCP service.
         app.discover(env!("CARGO_CRATE_NAME"));
 
         // The description, as a finished instance: built once, immutable afterwards, and
@@ -222,13 +237,13 @@ impl ServiceProvider for OxleafServiceProvider {
             app.instance_as::<Roles>(Arc::clone(roles));
         }
 
-        // `oxleaf::Error` in the framework's error handler (docs/spec/actions.md 4.5): a request
-        // that expects JSON gets `to_json()` with the kind's status, any other request the
-        // framework's error page, which carries no payload member. Oxleaf logs the cause of an
-        // `internal` error itself when it conceals the error, so the framework reports none; an
-        // error that a bare `?` brings here unconcealed is concealed now, and one that the page
-        // answers with a 5xx its kind does not have gets a line of its own, so no 500 is silent.
-        // These touch `oxleaf::Error` only; an app's own renderer for it runs first.
+        // `oxleaf::Error` in the framework's error handler: a request that expects JSON gets
+        // `to_json()` with the kind's status, any other request the framework's error page, which
+        // carries no payload member. Oxleaf logs the cause of an `internal` error itself when it
+        // conceals the error, so the framework reports none; an error that a bare `?` brings here
+        // unconcealed is concealed now, and one that the page answers with a 5xx its kind does not
+        // have gets a line of its own, so no 500 is silent. These touch `oxleaf::Error` only; an
+        // app's own renderer for it runs first.
         let errors = app.errors();
         errors.dont_report::<crate::Error>();
         errors.render(|error: &crate::Error, request, status| {
@@ -246,17 +261,16 @@ impl ServiceProvider for OxleafServiceProvider {
             None
         });
 
-        // The admin's request guard (docs/spec/editorial-access.md 11.2 rule 1), a container
-        // service that `Authenticate::via::<AdminSessions>()` resolves. The app's own auth
-        // configuration and its session guard stay as they are.
+        // The admin's request guard, a container service that
+        // `Authenticate::via::<AdminSessions>()` resolves. The app's own auth configuration and its
+        // session guard stay as they are.
         app.instance(crate::auth::AdminSessions::new());
 
-        // `HostResolver` takes the place of the framework's trusted-hosts check
-        // (docs/spec/multisite.md 3.1, FA-1): `replace` matches by type and keeps the position,
-        // so it runs where `TrustHosts` ran, before routing and every session or cookie
-        // middleware; then `TrustHosts` goes. The app adds nothing, and its own `trust_hosts`
-        // changes nothing afterwards. When the sites are invalid the boot stops (check 3) and no
-        // request runs.
+        // `HostResolver` takes the place of the framework's trusted-hosts check: `replace` matches
+        // by type and keeps the position, so it runs where `TrustHosts` ran, before routing and
+        // every session or cookie middleware; then `TrustHosts` goes. The app adds nothing, and its
+        // own `trust_hosts` changes nothing afterwards. When the sites are invalid the boot stops
+        // (check 3) and no request runs.
         let middleware = app.middleware();
         if let Ok(registry) = sites {
             middleware.replace((TrustHosts::new(), HostResolver::new(Arc::clone(registry))));
@@ -268,9 +282,9 @@ impl ServiceProvider for OxleafServiceProvider {
         // it with its `TestClock` below.
         app.instance_as::<dyn Clock>(Arc::new(SystemClock));
 
-        // The action registry (docs/spec/actions.md 3.2): Oxleaf's actions, then the ones the
-        // registration added, checked and sorted once; `boot` reports why it does not build. The
-        // entries of the read registry (8.1) are built once too.
+        // The action registry: Oxleaf's actions, then the ones the registration added, checked and
+        // sorted once; `boot` reports why it does not build. The entries of the read registry are
+        // built once too.
         let actions = self.actions.get_or_init(|| {
             #[cfg_attr(
                 not(feature = "testing"),
@@ -293,37 +307,32 @@ impl ServiceProvider for OxleafServiceProvider {
         if let Ok(reads) = reads {
             app.instance(crate::action::ReadEntries(reads.clone()));
         }
-        // The commands (docs/spec/actions.md 11): one generated command per registry entry with
-        // `meta.cli`, and the `oxleaf:` commands of the other owners.
         crate::cli::register(
             app,
             actions.as_deref().ok(),
             reads.as_deref().ok(),
             self.cli_environment.get().cloned().unwrap_or_default(),
         );
-        // The emitter carries the test kit's observers.
         #[cfg(feature = "testing")]
         let observers = self.kit.observers.clone();
         #[cfg(not(feature = "testing"))]
         let observers = Vec::new();
         app.instance_as::<crate::action::Emitter>(Arc::new(crate::action::Emitter::new(observers)));
 
-        // The content tables (docs/spec/storage.md 3.10): `migrate` runs them with the app's
-        // own migrations, in file name order.
+        // The content tables: `migrate` runs them with the app's own migrations, in file name
+        // order.
         app.migrations().add(migrations());
 
-        // Exactly one `Arc<dyn Storage>` (docs/spec/storage.md 5.1, FA-8), built on first
-        // resolution from the default connection over the instances above. `boot` builds it,
-        // so handlers, commands and jobs get the finished instance; without a valid
-        // description, valid sites or valid roles the boot stops first (checks 2 to 4).
+        // Exactly one `Arc<dyn Storage>`, built on first resolution from the default connection
+        // over the instances above. `boot` builds it, so handlers, commands and jobs get the
+        // finished instance; without a valid description, valid sites or valid roles the boot stops
+        // first (checks 2 to 4).
         app.singleton_as::<dyn crate::storage::Storage, _, _>(|container| async move {
             open_storage(&container).await
         });
 
         schedule_jobs(app);
 
-        // The route `/mcp` and the command `oxleaf:mcp` (docs/spec/actions.md 12), only with
-        // the cargo feature `mcp` (rule 3) and registries that built.
         #[cfg(feature = "mcp")]
         if actions.is_ok() && reads.is_ok() {
             let admin_origin = sites
@@ -332,8 +341,6 @@ impl ServiceProvider for OxleafServiceProvider {
             crate::mcp::register(app, admin_origin);
         }
 
-        // Test mode's registrations, through its one entry point (docs/spec/harness.md 5.1
-        // rule 8).
         #[cfg(feature = "testing")]
         crate::testing::mode::register(app, &self.kit);
     }
@@ -343,10 +350,9 @@ impl ServiceProvider for OxleafServiceProvider {
         // built.
         let config = app.config().section::<OxleafConfig>();
 
-        // One warning line per unknown `OXLEAF_` variable (8.2 rule 5), and the one of test mode
-        // (docs/spec/harness.md 5.1 rule 5). None in a process that runs `oxleaf:mcp` with a log
-        // channel on standard output: the command refuses to start, and standard output stays
-        // empty (docs/spec/actions.md 12.11 rule 4).
+        // One warning line per unknown `OXLEAF_` variable, and the one of test mode. None in a
+        // process that runs `oxleaf:mcp` with a log channel on standard output: the command refuses
+        // to start, and standard output stays empty.
         #[cfg(feature = "mcp")]
         let quiet = crate::mcp::refuses_to_start(app.config());
         #[cfg(not(feature = "mcp"))]
@@ -374,35 +380,33 @@ impl ServiceProvider for OxleafServiceProvider {
             return Err(laravel::Error::from(errors.clone()));
         }
 
-        // Check 4: the roles (docs/spec/editorial-access.md 12.1). The error carries the typed
-        // `RoleErrors`; its message starts with `oxleaf: ` and holds one error per line.
+        // Check 4: the roles. The error carries the typed `RoleErrors`; its message starts with
+        // `oxleaf: ` and holds one error per line.
         if let Some(Err(errors)) = self.roles.get() {
             return Err(laravel::Error::from(errors.clone()));
         }
 
-        // The registries (docs/spec/actions.md 3.2, 8.1): two actions share a struct name or a
-        // wire name (`duplicate action wire name: <wire_name>`), or an entry does not fit the
-        // naming rule, the audit codes or the input rules of section 5.
+        // The registries: two actions share a struct name or a wire name (`duplicate action wire
+        // name: <wire_name>`), or an entry does not fit the naming rule, the audit codes or the
+        // input rules.
         if let Some(Err(problem)) = self.actions.get() {
             return Err(laravel::Error::msg(format!("oxleaf: {problem}")));
         }
         if let Some(Err(problem)) = self.reads.get() {
             return Err(laravel::Error::msg(format!("oxleaf: {problem}")));
         }
-        // An input field named like a common flag of the generated commands
-        // (docs/spec/actions.md 11.2 rule 3).
+        // An input field named like a common flag of the generated commands.
         if let (Some(Ok(actions)), Some(Ok(reads))) = (self.actions.get(), self.reads.get())
             && let Some(problem) = crate::cli::flag_collision(actions, reads)
         {
             return Err(laravel::Error::msg(format!("oxleaf: {problem}")));
         }
 
-        // Check 6: the storage opens on the default connection: any driver other than Postgres
-        // and SQLite, and a `time_precision` below 3, stops the boot with `UnsupportedDatabase`
-        // (docs/spec/storage.md 5.1, 2.2 rule 2). No
-        // connection is opened here (the database's version is checked on first use), so
-        // `migrate` can run before the database exists. An app that defines no database
-        // connection at all has no storage.
+        // Check 6: the storage opens on the default connection: any driver other than Postgres and
+        // SQLite, and a `time_precision` below 3, stops the boot with `UnsupportedDatabase`. No
+        // connection is opened here (the database's version is checked on first use), so `migrate`
+        // can run before the database exists. An app that defines no database connection at all has
+        // no storage.
         let manager = app.resolve::<laravel::db::DatabaseManager>().await?;
         let name = manager.default_connection_name();
         if manager.connection_names().contains(&name) {
@@ -413,13 +417,12 @@ impl ServiceProvider for OxleafServiceProvider {
             app.resolve::<crate::action::Dispatcher>().await?;
             app.resolve::<crate::action::ReadRegistry>().await?;
             app.resolve::<crate::editorial::SchedulerRunner>().await?;
-            // The one streamable HTTP service of `/mcp`, built at boot.
             #[cfg(feature = "mcp")]
             app.resolve::<crate::mcp::McpHttp>().await?;
         }
 
         // Check 9: the `/mcp` rate limit counts in the default cache store, so with the limit on
-        // that store must keep values (docs/spec/actions.md 12.9). Only its configuration is read.
+        // that store must keep values. Only its configuration is read.
         #[cfg(feature = "mcp")]
         crate::mcp::check_cache_store(&app.config().cache, config.mcp_rate_limit)?;
         #[cfg(not(feature = "mcp"))]
@@ -431,22 +434,21 @@ impl ServiceProvider for OxleafServiceProvider {
 
 /// The output of a future that completes on its first poll, without waiting for it: how a
 /// synchronous accessor reads an instance the provider registered from the app's container
-/// (`oxleaf::clock::now()`, the site of the current request, the test kit, the fault registry).
-/// The framework's public API has no synchronous accessor for an instance (architecture.md 10).
+/// (`oxleaf::clock::now()`, the site of the current request, the test kit, the fault registry). The
+/// framework's public API has no synchronous accessor for an instance.
 pub(crate) fn poll_once<F: Future>(future: F) -> Poll<F::Output> {
     std::pin::pin!(future).poll(&mut Context::from_waker(Waker::noop()))
 }
 
 /// An `oxleaf::Error` as JSON: the kind's HTTP status and the body `Error::to_json()` as
-/// `application/json` (docs/spec/actions.md 4.5). The renderer and the stages of `/mcp` that
-/// answer before `rmcp` runs build their error responses with it.
+/// `application/json`. The renderer and the stages of `/mcp` that answer before `rmcp` runs build
+/// their error responses with it.
 pub(crate) fn error_response(error: &crate::Error) -> Response {
     Json(error.to_json()).with_status(error.kind.http_status())
 }
 
 /// The `OXLEAF_` variables of `env` that are neither in the catalogue nor the variable of a site
-/// the registration declares (docs/spec/starter-hosting.md 8.2 rule 5). The test kit's own
-/// variables, which its process holds, are no app's.
+/// the registration declares. The test kit's own variables, which its process holds, are no app's.
 fn unknown_in(env: &Env, registration: &Oxleaf) -> Vec<String> {
     let handles: Vec<&str> = registration
         .site_groups()
@@ -461,12 +463,11 @@ fn unknown_in(env: &Env, registration: &Oxleaf) -> Vec<String> {
 }
 
 /// The local public disk `oxleaf-assets` at `OXLEAF_ASSETS_LOCAL_ROOT`, added only when the
-/// configuration has no disk of that name (docs/spec/starter-hosting.md 8.3, D-FIT-24): a bucket
-/// Laravel Cloud attached under that name is already there, and the app's own storage
-/// configuration runs after the provider and replaces this one. The framework resolves a
-/// relative root against the app's base path. The root is the one read from the environment:
-/// the framework has no provider phase after the app's configuration in which the
-/// configuration can still change, so the section's root is read-only (8.1 item 2).
+/// configuration has no disk of that name: a bucket Laravel Cloud attached under that name is
+/// already there, and the app's own storage configuration runs after the provider and replaces this
+/// one. The framework resolves a relative root against the app's base path. The root is the one
+/// read from the environment: the framework has no provider phase after the app's configuration in
+/// which the configuration can still change, so the section's root is read-only.
 fn add_default_asset_disk(config: &mut Config) {
     if config.filesystems.disks.contains_key(ASSET_DISK) {
         return;
@@ -480,10 +481,9 @@ fn add_default_asset_disk(config: &mut Config) {
         .add_disk(ASSET_DISK, LocalDisk::new(root).mount(ASSET_MOUNT).public());
 }
 
-/// One framework task per job of the scheduler runner, named `oxleaf:<job>`, every minute, on
-/// one runner when the instances share a cache store with locks (docs/spec/editorial-access.md
-/// 6.5, D-FIT-17). The framework runs due tasks concurrently, so a slow job does not delay
-/// another.
+/// One framework task per job of the scheduler runner, named `oxleaf:<job>`, every minute, on one
+/// runner when the instances share a cache store with locks. The framework runs due tasks
+/// concurrently, so a slow job does not delay another.
 fn schedule_jobs(app: &mut Registrar) {
     use laravel::container::Inject;
     use laravel::time::ToSpan as _;
@@ -506,13 +506,10 @@ fn schedule_jobs(app: &mut Registrar) {
     }
 }
 
-// The content tables of `database/migrations` (docs/spec/storage.md 3.10), embedded when the crate
-// compiles.
 laravel::db::migrations!(fn migrations = "database/migrations");
 
 /// Builds the app's storage from its default database connection and the instances of its
-/// container (docs/spec/storage.md 5.1). The transactions carry the roles for the auth module's
-/// writes.
+/// container. The transactions carry the roles for the auth module's writes.
 async fn open_storage(container: &Container) -> laravel::Result<Arc<dyn crate::storage::Storage>> {
     use crate::storage::StorageError;
 
@@ -542,9 +539,9 @@ async fn open_storage(container: &Container) -> laravel::Result<Arc<dyn crate::s
     .map_err(storage_error)
 }
 
-/// A reader of the app's default connection, opened after its storage (docs/spec/storage.md 5):
-/// what permission evaluation, the audit log and the runtime of actions read with. Its reads join
-/// a framework transaction that their task has open (5.5 rule 3).
+/// A reader of the app's default connection, opened after its storage: what permission evaluation,
+/// the audit log and the runtime of actions read with. Its reads join a framework transaction that
+/// their task has open.
 pub(crate) async fn storage_reader(
     container: &Container,
 ) -> laravel::Result<crate::storage::Reader> {

@@ -1,4 +1,4 @@
-//! The schema `Hosts` (docs/spec/multisite.md, "Test schemas") and its environment `E-HOSTS`.
+//! The schema `Hosts` ("Test schemas") and its environment `E-HOSTS`.
 //!
 //! An AC that says "changed so that" or "except" builds the app with that one difference:
 //! `Hosts::new().changed(|schema| schema.site("alpha-be").prefix = Some("/nl".into()))`,
@@ -68,7 +68,7 @@ fn site(handle: &str, name: &str, locale: &str, prefix: &str) -> SiteDef {
 }
 
 impl Default for HostsSchema {
-    /// The table of the spec: `alpha` with `alpha-en`, `alpha-nl` at `/nl` and `alpha-be` at
+    /// `alpha` with `alpha-en`, `alpha-nl` at `/nl` and `alpha-be` at
     /// `/nl/be`; `beta` with `beta-en` at `/shop`.
     fn default() -> Self {
         HostsSchema {
@@ -147,9 +147,9 @@ impl HostsSchema {
 }
 
 /// What the app route `GET /probe` answers: `{ "site", "site_group", "locale", "path",
-/// "admin_origin" }`, taken from `oxleaf::site::current()` and `oxleaf::site::host_match()`
-/// inside the request; the first four are null when there is no `SiteContext`. It takes no
-/// request: an app route reads the site through those two functions (multisite.md 3.4).
+/// "admin_origin" }`, taken from `oxleaf::site::current()` and `oxleaf::site::host_match()` inside
+/// the request; the first four are null when there is no `SiteContext`. It takes no request: an app
+/// route reads the site through those two functions.
 pub fn probe() -> Value {
     let site = oxleaf::site::current();
     let host_match = oxleaf::site::host_match();
@@ -206,8 +206,8 @@ impl Hosts {
         self
     }
 
-    /// `E-HOSTS` except that `name` is unset: the empty value, which counts as unset
-    /// (multisite.md 2.3 step 1) and keeps the kit from giving the variable a default.
+    /// `E-HOSTS` except that `name` is unset: the empty value, which counts as unset and keeps the
+    /// kit from giving the variable a default.
     pub fn unset(self, name: &str) -> Hosts {
         self.except(name, "")
     }

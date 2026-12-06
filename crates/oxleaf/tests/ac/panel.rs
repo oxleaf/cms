@@ -1,11 +1,10 @@
-//! PANEL: panels, their options and boot validation, and panel inclusion
-//! (docs/spec/content-model.md 8).
+//! PANEL: panels, their options and boot validation, and panel inclusion.
 //!
 //! The tests whose names start with `ac_` are the checks of their ACs. The others test what the
 //! ACs stand on; they carry no AC ID. Every test runs on both databases.
 //!
-//! The ACs that read the UX fixture use "the UX anchors" of content-model.md 8.6: a `PanelPaths`
-//! for the group `demo` built from the fixture's ids (`app.id(…)`).
+//! The ACs that read the UX fixture use "the UX anchors": a `PanelPaths` for the group `demo` built
+//! from the fixture's ids (`app.id(…)`).
 
 use std::sync::Arc;
 
@@ -151,7 +150,7 @@ impl Ux {
         ])
     }
 
-    /// The ancestors of a fixture leaf, the parent first (admin-ux.md 4.4).
+    /// The ancestors of a fixture leaf, the parent first.
     fn ancestors(&self, names: &[&str]) -> Vec<LeafId> {
         names.iter().map(|name| self.leaf(name)).collect()
     }
@@ -181,8 +180,6 @@ fn data_place(id: LeafId, content_type: &str) -> LeafPlace<'_> {
         under_data: true,
     }
 }
-
-// --- ACs ---------------------------------------------------------------------------------------
 
 #[laravel::test]
 async fn ac_panel_01_the_ux_fixture_declares_its_sections_and_panels() {
@@ -702,11 +699,8 @@ async fn ac_panel_18_a_list_under_data_includes_the_leaves_directly_under_it() {
     }
 }
 
-// --- What the ACs stand on --------------------------------------------------------------------
-
-/// docs/spec/harness.md 16 #8: the derive macros work inside `crates/oxleaf`. The UX fixture's
-/// registration is declared with them in `oxleaf::testing::ux`; this test compiles it and boots
-/// an app from it.
+/// The derive macros work inside `crates/oxleaf`. The UX fixture's registration is declared with
+/// them in `oxleaf::testing::ux`; this test compiles it and boots an app from it.
 #[laravel::test]
 async fn the_ux_registration_boots() {
     let app = TestApp::builder()
@@ -907,7 +901,7 @@ async fn a_list_panel_needs_a_registered_content_type() {
 async fn sort_keys_and_columns_follow_the_field_types_of_section_8_2() {
     let dishes = || Panel::list("Dishes").from("/").content_type::<Kitchen>();
 
-    // Every column type of 8.2, `status`, and the ascending and descending title.
+    // Every column type, `status`, and the ascending and descending title.
     let description = describe(kitchen_with([
         dishes()
             .handle("all-columns")
@@ -1011,8 +1005,8 @@ async fn the_errors_of_one_panel_and_of_several_panels_keep_their_order() {
 
 #[laravel::test]
 async fn panel_errors_come_after_the_content_model_errors_and_are_one_line_each() {
-    // Kitchen without `Person`: its relation fields name an unregistered type (4.3), and so does
-    // the panel.
+    // Kitchen without `Person`: its relation fields name an unregistered type, and so does the
+    // panel.
     let configure = |ox: &mut Oxleaf| {
         ox.content_type::<Kitchen>();
         schemas::main_group_with(ox, |group| {

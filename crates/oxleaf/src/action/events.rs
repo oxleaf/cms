@@ -1,6 +1,6 @@
-//! The events of the actions and system operations (docs/spec/actions.md 9.3).
+//! The events of the actions and system operations.
 //!
-//! Each event is a public struct named as in the table of 9.3, with a public `meta`
+//! Each event is a public struct named after what happened, with a public `meta`
 //! ([`EventMeta`](super::EventMeta)) and one public field per payload member. It implements
 //! [`ContentEvent`](super::ContentEvent) and derives the framework's `Event` and `Queueable`, so an
 //! app listens to one on the framework's event bus by its type, inline or on a queue worker:
@@ -13,19 +13,18 @@
 //! ```
 //!
 //! A queued listener's job stores the event's `serde` form: `meta` and the payload fields under
-//! their names. That form is a compatibility contract (9.1): a payload field added later carries
+//! their names. That form is a compatibility contract: a payload field added later carries
 //! `#[serde(default)]`, and a renamed one keeps its old name with `#[serde(alias = "…")]`.
 //!
-//! The events arrive with the slices that build their actions. So far: the events of the user and
-//! account actions (editorial-access.md 11.6, 11.7), each with the user it is about, and of the
-//! token actions (editorial-access.md 13.4), each with the token and its owner.
+//! An event arrives with its action. So far: the events of the user and account actions, each with
+//! the user it is about, and of the token actions, each with the token and its owner.
 
 use crate::id::{TokenId, UserId};
 
 /// Declares an event: a public struct with `meta` and the payload fields that derives the
 /// framework's `Event` and `Queueable` and `serde`'s traits, and its [`ContentEvent`]
-/// implementation whose JSON form is the flat object of 9.2 (`event`, the meta members, then the
-/// payload fields in declaration order, each in its `serde` form).
+/// implementation whose JSON form is a flat object (`event`, the meta members, then the payload
+/// fields in declaration order, each in its `serde` form).
 ///
 /// [`ContentEvent`]: super::ContentEvent
 macro_rules! event {
@@ -79,7 +78,7 @@ macro_rules! event {
 pub(crate) use event;
 
 event! {
-    /// `InviteUser` invited a user (editorial-access.md 11.6).
+    /// `InviteUser` invited a user.
     UserInvited {
         /// The invited user.
         user: UserId,
@@ -87,7 +86,7 @@ event! {
 }
 
 event! {
-    /// `ResendInvitation` mailed a new invitation (editorial-access.md 11.6).
+    /// `ResendInvitation` mailed a new invitation.
     InvitationResent {
         /// The invited user.
         user: UserId,
@@ -95,8 +94,7 @@ event! {
 }
 
 event! {
-    /// `UpdateUser` changed a user's name, admin language or role assignments
-    /// (editorial-access.md 11.6).
+    /// `UpdateUser` changed a user's name, admin language or role assignments.
     UserUpdated {
         /// The changed user.
         user: UserId,
@@ -104,7 +102,7 @@ event! {
 }
 
 event! {
-    /// `DeactivateUser` deactivated a user (editorial-access.md 11.6).
+    /// `DeactivateUser` deactivated a user.
     UserDeactivated {
         /// The deactivated user.
         user: UserId,
@@ -112,7 +110,7 @@ event! {
 }
 
 event! {
-    /// `ReactivateUser` reactivated a user (editorial-access.md 11.6).
+    /// `ReactivateUser` reactivated a user.
     UserReactivated {
         /// The reactivated user.
         user: UserId,
@@ -120,8 +118,7 @@ event! {
 }
 
 event! {
-    /// `UpdateAccount` changed the acting user's name, admin language or theme
-    /// (editorial-access.md 11.7).
+    /// `UpdateAccount` changed the acting user's name, admin language or theme.
     AccountUpdated {
         /// The acting user.
         user: UserId,
@@ -129,8 +126,7 @@ event! {
 }
 
 event! {
-    /// `ChangePassword` replaced the acting user's password (editorial-access.md 11.7). The event
-    /// carries no password.
+    /// `ChangePassword` replaced the acting user's password. The event carries no password.
     PasswordChanged {
         /// The acting user.
         user: UserId,
@@ -138,8 +134,7 @@ event! {
 }
 
 event! {
-    /// `CreateToken` created an agent token (editorial-access.md 13.4). The event carries no
-    /// secret.
+    /// `CreateToken` created an agent token. The event carries no secret.
     TokenCreated {
         /// The new token.
         token: TokenId,
@@ -149,7 +144,7 @@ event! {
 }
 
 event! {
-    /// `RevokeToken` deleted an agent token (editorial-access.md 13.4).
+    /// `RevokeToken` deleted an agent token.
     TokenRevoked {
         /// The revoked token.
         token: TokenId,

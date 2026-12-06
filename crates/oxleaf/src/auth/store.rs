@@ -1,12 +1,12 @@
-//! The rows of the auth tables (docs/spec/editorial-access.md 11.1, D-FIT-05), read into the
-//! crate-private models of `super::models` and written with the framework's query builder. A
-//! write runs inside the scope of the operation's `Tx` (`Tx::scope`), where the builder's
-//! statements join its transaction; a read runs on any `Exec` inside that scope, or on the
-//! `storage::Reader` for committed state, each asking for the write connection.
+//! The rows of the auth tables, read into the crate-private models of `super::models` and written
+//! with the framework's query builder. A write runs inside the scope of the operation's `Tx`
+//! (`Tx::scope`), where the builder's statements join its transaction; a read runs on any `Exec`
+//! inside that scope, or on the `storage::Reader` for committed state, each asking for the write
+//! connection.
 //!
-//! Two statements stay raw SQL with typed binds, because the builder has no form for them
-//! (docs/spec/architecture.md section 10): the throttle's counting upsert that returns its row
-//! (11.4) and the locked read of an invitation or reset with its user (`FOR UPDATE OF`).
+//! Two statements stay raw SQL with typed binds, because the builder has no form for them: the
+//! throttle's counting upsert that returns its row and the locked read of an invitation or reset
+//! with its user (`FOR UPDATE OF`).
 //!
 //! These functions check nothing: the operations that call them (`provision`, sign-in, the
 //! invitation and reset flows, the actions) own the rules.
@@ -44,7 +44,7 @@ pub(crate) struct UserRecord {
     pub(crate) updated_at: Timestamp,
 }
 
-/// The trimmed, lowercased form of an email that identifies a user (`email_key`, 11.1).
+/// The trimmed, lowercased form of an email that identifies a user (`email_key`).
 pub(crate) fn email_key(email: &str) -> String {
     email.trim().to_lowercase()
 }
@@ -54,8 +54,7 @@ fn table<M: Model>(exec: &Exec<'_>) -> Result<Builder, Error> {
     Ok(exec.table(M::META.table)?)
 }
 
-/// The error of a failed statement: `Unavailable` for a busy database, else `Internal`
-/// (docs/spec/storage.md 5.5 rule 9).
+/// The error of a failed statement: `Unavailable` for a busy database, else `Internal`.
 fn query_error(error: laravel::Error) -> Error {
     Error::from(database_error(error))
 }
@@ -74,7 +73,7 @@ fn parsed<T: std::str::FromStr>(column: &str, value: &str) -> Result<T, Error> {
     })
 }
 
-/// A time as every stored time is kept: to whole milliseconds (docs/spec/storage.md 2.2 rule 2).
+/// A time as every stored time is kept: to whole milliseconds.
 fn ms(at: Timestamp) -> Timestamp {
     truncate_to_millis(at)
 }
@@ -102,7 +101,7 @@ impl TryFrom<models::User> for UserRecord {
 
 /// Inserts a user with `user.version`; `by` is the actor of that first version (`system` for
 /// provisioning, the inviting actor for `InviteUser`). The password hash goes in as the Argon2id
-/// string it holds (11.5).
+/// string it holds.
 pub(crate) async fn insert_user(
     tx: &mut Tx,
     user: &UserRecord,
@@ -173,10 +172,10 @@ pub(crate) async fn insert_assignment(
 }
 
 /// Writes the name, admin language, theme and status of `user` to its row, when the stored version
-/// is still `expected_version`. With `versioned`, the change is a versioned one (11.6): the
-/// version grows by 1, `updated_at` becomes the given time and `updated_by_*` name the given
-/// actor. Returns false, changing nothing, when the stored version is another one (a concurrent
-/// writer committed first); on Postgres the statement waits for such a writer's row lock.
+/// is still `expected_version`. With `versioned`, the change is a versioned one: the version grows
+/// by 1, `updated_at` becomes the given time and `updated_by_*` name the given actor. Returns
+/// false, changing nothing, when the stored version is another one (a concurrent writer committed
+/// first); on Postgres the statement waits for such a writer's row lock.
 pub(crate) async fn update_user(
     tx: &mut Tx,
     user: &UserRecord,
@@ -313,7 +312,7 @@ pub(crate) async fn assignments_in(
 }
 
 /// The status of a user, if the user exists, on any `Exec`: what the dispatcher checks before it
-/// runs anything for the user (docs/spec/architecture.md 5.10).
+/// runs anything for the user.
 pub(crate) async fn user_status_in(
     exec: &mut Exec<'_>,
     id: UserId,
@@ -338,7 +337,7 @@ pub(crate) async fn user_name(tx: &mut Tx, id: UserId) -> Result<Option<String>,
     .await
 }
 
-/// Stores the pending invitation of a user, replacing an earlier one (one per user, 11.1).
+/// Stores the pending invitation of a user, replacing an earlier one (one per user).
 pub(crate) async fn replace_invitation(
     tx: &mut Tx,
     id: uuid::Uuid,
@@ -370,7 +369,7 @@ pub(crate) async fn replace_invitation(
     .await
 }
 
-/// The UI state of a user as `oxleaf_ui_state` stores it (11.1, 11.10).
+/// The UI state of a user as `oxleaf_ui_state` stores it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UiStateRecord {
     pub(crate) last_site: Option<String>,
@@ -389,8 +388,8 @@ impl From<models::UiState> for UiStateRecord {
     }
 }
 
-/// Sets the stored last used site of a user (11.10), creating the user's UI state with the
-/// sidebar open and no recent leaf when it has none.
+/// Sets the stored last used site of a user, creating the user's UI state with the sidebar open and
+/// no recent leaf when it has none.
 #[cfg(feature = "testing")]
 pub(crate) async fn put_last_site(tx: &mut Tx, user: UserId, site: &str) -> Result<(), Error> {
     let row = values! {
@@ -470,7 +469,7 @@ pub(crate) async fn put_ui_state(
 }
 
 /// Sets the time of a user's last sign-in. The user's version, `updated_at` and `updated_by_*`
-/// stay: a sign-in is not a versioned change (11.6).
+/// stay: a sign-in is not a versioned change.
 pub(crate) async fn set_last_sign_in(
     tx: &mut Tx,
     user: UserId,
@@ -487,8 +486,8 @@ pub(crate) async fn set_last_sign_in(
     .await
 }
 
-/// Replaces a user's password hash with the Argon2id string it holds (11.5). The user's version,
-/// `updated_at` and `updated_by_*` stay: a password change is not a versioned change (11.6).
+/// Replaces a user's password hash with the Argon2id string it holds. The user's version,
+/// `updated_at` and `updated_by_*` stay: a password change is not a versioned change.
 pub(crate) async fn set_password_hash(
     tx: &mut Tx,
     user: UserId,
@@ -507,9 +506,8 @@ pub(crate) async fn set_password_hash(
 }
 
 /// Makes an invited user `active` with a password, as a change of the user themselves: the
-/// version grows by 1, `updated_at` becomes `at`, and `updated_by_*` name the user (11.6,
-/// `invitation_accept`). Returns false when the user is no longer `invited`, and then changes
-/// nothing.
+/// version grows by 1, `updated_at` becomes `at`, and `updated_by_*` name the user. Returns false
+/// when the user is no longer `invited`, and then changes nothing.
 pub(crate) async fn activate_invited_user(
     tx: &mut Tx,
     user: UserId,
@@ -541,8 +539,6 @@ pub(crate) async fn activate_invited_user(
         .await?;
     Ok(changed == 1)
 }
-
-// --- What the reads of users, roles and the session return (actions.md 8.3, 11.6, 11.10, 12.12) ---
 
 /// Every user, in no particular order, on any `Exec`; the reads order them.
 pub(crate) async fn users_in(exec: &mut Exec<'_>) -> Result<Vec<UserRecord>, Error> {
@@ -580,8 +576,8 @@ pub(crate) async fn all_assignments_in(
         .collect())
 }
 
-/// The actor of the last versioned change of a user (`updated_by_*`, 11.1), with the names it had
-/// then, read inside the scope of `tx`; `None` for an unknown user.
+/// The actor of the last versioned change of a user (`updated_by_*`), with the names it had then,
+/// read inside the scope of `tx`; `None` for an unknown user.
 pub(crate) async fn updated_by(tx: &mut Tx, user: UserId) -> Result<Option<ActorRef>, Error> {
     tx.scope(async |tx| updated_by_in(&mut tx.framework(), user).await)
         .await
@@ -639,8 +635,6 @@ pub(crate) async fn ui_state_in(
         .map_err(query_error)?;
     Ok(row.map(UiStateRecord::from))
 }
-
-// --- Invitations and password resets (11.5, 11.6) -------------------------------------------------
 
 /// A pending invitation or password reset with what its flow needs of its user.
 #[derive(Clone, PartialEq, Eq)]
@@ -704,11 +698,11 @@ impl TokenTable {
     }
 }
 
-/// The invitation or reset whose token has this hash, with its user, if any. With `lock`, the
-/// row stays locked until the transaction ends on Postgres, so two attempts with one token run
-/// one after the other and the second finds the row gone; on SQLite the transaction holds the
+/// The invitation or reset whose token has this hash, with its user, if any. With `lock`, the row
+/// stays locked until the transaction ends on Postgres, so two attempts with one token run one
+/// after the other and the second finds the row gone; on SQLite the transaction holds the
 /// database's write lock already. The locked read is raw SQL: the builder locks every table of a
-/// join and has no `FOR UPDATE OF` (docs/spec/architecture.md section 10).
+/// join and has no `FOR UPDATE OF`.
 pub(crate) async fn find_token(
     tx: &mut Tx,
     table: TokenTable,
@@ -792,8 +786,6 @@ pub(crate) async fn delete_tokens_of(
     })
     .await
 }
-
-// --- Sessions (11.3) -----------------------------------------------------------------------------
 
 /// A row of `oxleaf_sessions` with the status of its user.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -914,8 +906,6 @@ pub(crate) async fn delete_sessions_of(
     .await
 }
 
-// --- Throttles (11.4) ----------------------------------------------------------------------------
-
 /// A row of `oxleaf_throttles`: when its window started and how many hits it counted since.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct ThrottleRecord {
@@ -928,7 +918,7 @@ pub(crate) struct ThrottleRecord {
 /// before `ended_by` (`now` minus the limit's window) has ended and starts again at `now` with one
 /// attempt; any other window counts one attempt more. The statement reads and writes the row
 /// atomically on both databases, so concurrent attempts each get a count of their own. It is raw
-/// SQL: the builder's upsert returns no row (docs/spec/architecture.md section 10).
+/// SQL: the builder's upsert returns no row.
 pub(crate) async fn count_attempt(
     exec: &mut Exec<'_>,
     key: &str,

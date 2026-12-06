@@ -1,10 +1,9 @@
-//! `auth.prune` (docs/spec/editorial-access.md 11.9): the housekeeping job of the auth tables.
+//! `auth.prune`: the housekeeping job of the auth tables.
 //!
-//! It deletes the sessions that are no longer valid (11.3), the invitations whose `expires_at`
-//! is more than 30 days ago, the password resets whose `expires_at` is more than 24 hours ago,
-//! and the throttle rows whose window has ended (11.4). It writes no audit entry and reports no
-//! executed job. The presence rows of 9.3 arrive with the slice that creates `oxleaf_presence`,
-//! which adds them here.
+//! It deletes the sessions that are no longer valid, the invitations whose `expires_at` is more
+//! than 30 days ago, the password resets whose `expires_at` is more than 24 hours ago, and the
+//! throttle rows whose window has ended. It writes no audit entry and reports no executed job. The
+//! presence rows arrive with `oxleaf_presence`, which adds them here.
 
 use std::sync::Arc;
 
@@ -35,8 +34,7 @@ impl AuthPrune {
     }
 
     /// Deletes what is due at `now`, in one transaction; returns how many rows went. The deletes
-    /// use the query builder on the crate-private models (11.1, D-FIT-05) inside the scope of
-    /// that transaction.
+    /// use the query builder on the crate-private models inside the scope of that transaction.
     pub(crate) async fn prune(&self, now: Timestamp) -> Result<u64, StorageError> {
         let now = crate::clock::truncate_to_millis(now);
         let mut tx = self.storage.begin().await?;
@@ -46,7 +44,7 @@ impl AuthPrune {
                 let mut deleted = 0;
 
                 // A session is valid while `now - last_active_at < 8 h`, `now - created_at < 7 d`
-                // and its user is active (11.3).
+                // and its user is active.
                 let inactive = exec
                     .table(models::User::META.table)?
                     .select(["id"])
@@ -77,7 +75,7 @@ impl AuthPrune {
                 // names (`sign_in:` or `forgot:`). A prefix is the half-open range of keys up to
                 // the same text ending in `;`, the character after `:`: a plain comparison that
                 // matches the same keys on both databases, where the builder's `starts_with` is a
-                // case-insensitive `like` (D-FIT-05).
+                // case-insensitive `like`.
                 let key = models::Throttle::throttle_key;
                 deleted += exec
                     .table(models::Throttle::META.table)?

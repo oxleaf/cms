@@ -1,6 +1,6 @@
-//! Times in storage (docs/spec/storage.md 2.2 rule 2): whole milliseconds, UTC. A time binds as
-//! `laravel::db::Value::Timestamp`, a native `timestamptz` on Postgres and the framework's
-//! timestamp text on SQLite, and decodes as a `Timestamp` on both.
+//! Times in storage: whole milliseconds, UTC. A time binds as `laravel::db::Value::Timestamp`, a
+//! native `timestamptz` on Postgres and the framework's timestamp text on SQLite, and decodes as a
+//! `Timestamp` on both.
 
 use laravel::time::Timestamp;
 

@@ -1,6 +1,6 @@
 // expect: unknown option `maximum`
 //
-// AC-SCHEMA-27 (CE-11): `#[field(...)]` takes only the keys of content-model.md 2.5.
+// AC-SCHEMA-27: `#[field(...)]` takes only its known keys.
 
 use oxleaf::prelude::*;
 

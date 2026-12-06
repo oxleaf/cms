@@ -1,13 +1,12 @@
-//! The test-mode endpoints (docs/spec/harness.md 5, admin-ux.md 7.3).
+//! The test-mode endpoints.
 //!
-//! The provider registers them only with the cargo feature `testing` and `OXLEAF_TEST_MODE`
-//! exactly `1` at boot (5.1 rule 1); without them every path under `/__oxleaf/test/` is an
-//! ordinary site path. They run on the admin origin only, behind `oxleaf::site::AdminOrigin`
-//! (docs/spec/multisite.md 3.6), need no session and no `Origin` header, and are not actions.
-//! Bodies are JSON; a body that is not valid JSON, misses a required member or has a member of
-//! the wrong type is answered 400 with `{ "error": { "kind": "invalid_input", "message" } }`
-//! and changes nothing (5.1 rule 4). Each endpoint does what the matching test kit method does,
-//! through the same code (rule 6).
+//! The provider registers them only with the cargo feature `testing` and `OXLEAF_TEST_MODE` exactly
+//! `1` at boot; without them every path under `/__oxleaf/test/` is an ordinary site path. They run
+//! on the admin origin only, behind `oxleaf::site::AdminOrigin`, need no session and no `Origin`
+//! header, and are not actions. Bodies are JSON; a body that is not valid JSON, misses a required
+//! member or has a member of the wrong type is answered 400 with `{ "error": { "kind":
+//! "invalid_input", "message" } }` and changes nothing. Each endpoint does what the matching test
+//! kit method does, through the same code.
 
 use laravel::axum::body::Bytes;
 use laravel::http::{Response, header};
@@ -25,7 +24,7 @@ use crate::site::AdminOrigin;
 /// The path prefix of every test-mode endpoint.
 const PREFIX: &str = "/__oxleaf/test";
 
-/// The warning line the boot writes when test mode is on (5.1 rule 5).
+/// The warning line the boot writes when test mode is on.
 pub(crate) const WARNING: &str = "oxleaf: test mode is on; /__oxleaf/test endpoints are exposed";
 
 /// Writes the warning line of test mode.
@@ -51,8 +50,6 @@ pub(crate) fn routes(router: &mut Router) {
         });
 }
 
-// --- Responses ---------------------------------------------------------------------------------
-
 fn json_response(status: u16, value: &Value) -> Response {
     json_text(status, value.to_string())
 }
@@ -68,7 +65,7 @@ fn no_content() -> Response {
     Response::new("").with_status(204)
 }
 
-/// 400 `invalid_input` (5.1 rule 4).
+/// 400 `invalid_input`.
 fn invalid_input(message: impl Into<String>) -> Response {
     json_response(
         400,
@@ -95,12 +92,10 @@ async fn service<T: ?Sized + Send + Sync + 'static>()
         .map_err(|error| internal(&error))
 }
 
-// --- Bodies ------------------------------------------------------------------------------------
-
-/// The request's body as a JSON object. An empty body is an empty object; anything else that is
-/// not a JSON object is the 400 of rule 4. The handlers take the raw bytes rather than the
-/// framework's `Request`, whose extraction answers a body that is not valid JSON with its own
-/// 400 page before the handler runs.
+/// The request's body as a JSON object. An empty body is an empty object; anything else that is not
+/// a JSON object is the 400 above. The handlers take the raw bytes rather than the framework's
+/// `Request`, whose extraction answers a body that is not valid JSON with its own 400 page before
+/// the handler runs.
 fn body_object(bytes: &[u8]) -> Result<Map<String, Value>, Response> {
     if bytes.iter().all(u8::is_ascii_whitespace) {
         return Ok(Map::new());
@@ -138,9 +133,7 @@ fn optional_count(body: &Map<String, Value>, name: &str) -> Result<Option<u64>, 
     }
 }
 
-// --- Endpoints ---------------------------------------------------------------------------------
-
-/// `POST /__oxleaf/test/reset` (5.2).
+/// `POST /__oxleaf/test/reset`.
 async fn reset(body: Bytes) -> Response {
     if let Err(response) = body_object(&body) {
         return response;
@@ -155,7 +148,7 @@ async fn reset(body: Bytes) -> Response {
     }
 }
 
-/// `POST /__oxleaf/test/login` (5.3).
+/// `POST /__oxleaf/test/login`.
 async fn login(body: Bytes) -> Response {
     let body = match body_object(&body) {
         Ok(body) => body,
@@ -175,7 +168,7 @@ async fn login(body: Bytes) -> Response {
     }
 }
 
-/// `GET /__oxleaf/test/actions` (5.4): the write log, oldest first.
+/// `GET /__oxleaf/test/actions`: the write log, oldest first.
 async fn actions() -> Response {
     let log = match service::<WriteLog>().await {
         Ok(log) => log,
@@ -187,7 +180,7 @@ async fn actions() -> Response {
     }
 }
 
-/// `POST /__oxleaf/test/clock` (5.5).
+/// `POST /__oxleaf/test/clock`.
 async fn clock(body: Bytes) -> Response {
     let body = match body_object(&body) {
         Ok(body) => body,
@@ -209,7 +202,7 @@ async fn clock(body: Bytes) -> Response {
     }
 }
 
-/// `POST /__oxleaf/test/scheduler/run` (5.6): one run at the app clock's now.
+/// `POST /__oxleaf/test/scheduler/run`: one run at the app clock's now.
 async fn scheduler_run(body: Bytes) -> Response {
     if let Err(response) = body_object(&body) {
         return response;
@@ -224,7 +217,7 @@ async fn scheduler_run(body: Bytes) -> Response {
     }
 }
 
-/// `GET /__oxleaf/test/mail` (5.7): the captured mails, newest last.
+/// `GET /__oxleaf/test/mail`: the captured mails, newest last.
 async fn mail() -> Response {
     let mailbox = match service::<Mailbox>().await {
         Ok(mailbox) => mailbox,
@@ -236,7 +229,7 @@ async fn mail() -> Response {
     }
 }
 
-/// `POST /__oxleaf/test/faults` (5.8).
+/// `POST /__oxleaf/test/faults`.
 async fn set_fault(body: Bytes) -> Response {
     let body = match body_object(&body) {
         Ok(body) => body,
@@ -300,7 +293,7 @@ fn fault_of(body: &Map<String, Value>) -> Result<(&str, Fault, u32), Response> {
     ))
 }
 
-/// `DELETE /__oxleaf/test/faults` (5.8 rule 2).
+/// `DELETE /__oxleaf/test/faults`.
 async fn clear_faults() -> Response {
     match service::<FaultRegistry>().await {
         Ok(registry) => {
@@ -311,7 +304,7 @@ async fn clear_faults() -> Response {
     }
 }
 
-/// `GET /__oxleaf/test/fixture-ids` (5.9): the id map of the loaded seed, or `{}`.
+/// `GET /__oxleaf/test/fixture-ids`: the id map of the loaded seed, or `{}`.
 async fn fixture_ids() -> Response {
     let mode = match service::<TestMode>().await {
         Ok(mode) => mode,

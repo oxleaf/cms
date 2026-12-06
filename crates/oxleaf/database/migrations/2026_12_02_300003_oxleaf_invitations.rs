@@ -1,7 +1,5 @@
-//! `oxleaf_invitations` and `oxleaf_password_resets` (docs/spec/editorial-access.md 11.1, 11.5,
-//! 11.6), built with the framework's schema builder in the logical types of
-//! docs/spec/storage.md 2.2 (3.10). A token is stored only as its hash; a user has at most one
-//! pending invitation.
+//! `oxleaf_invitations` and `oxleaf_password_resets`, built with the framework's schema builder. A
+//! token is stored only as its hash; a user has at most one pending invitation.
 
 use laravel::db::AnyTransaction;
 

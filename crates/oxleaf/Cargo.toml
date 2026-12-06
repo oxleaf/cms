@@ -12,24 +12,23 @@ keywords = ["cms", "laravel", "content", "inertia", "mcp"]
 [lib]
 bench = false
 
-# docs/spec/architecture.md 1.3. `oxleaf` depends on `laravel-rust` without its default features
-# and switches framework features on through its own.
+# `oxleaf` depends on `laravel-rust` without its default features and switches framework features on
+# through its own.
 [features]
 default = ["postgres", "sqlite", "mcp"]
 # The Postgres storage implementation.
 postgres = ["laravel-rust/database-postgres"]
 # The SQLite storage implementation.
 sqlite = ["laravel-rust/database-sqlite"]
-# `oxleaf::mcp`: `/mcp` and `oxleaf:mcp` (docs/spec/actions.md 12.1). Without it `rmcp` is not
-# compiled.
+# `oxleaf::mcp`: `/mcp` and `oxleaf:mcp`. Without it `rmcp` is not compiled.
 mcp = ["dep:rmcp", "dep:http-body-util"]
 # `oxleaf::render::inertia`.
 inertia = ["laravel-rust/inertia"]
 # `oxleaf::render::minijinja`.
 minijinja = ["laravel-rust/minijinja"]
 # `oxleaf::testing`: the test kit and the test-mode endpoints. The framework's own test support
-# needs no feature. The kit builds apps on both databases (docs/spec/harness.md 3.2), so it
-# switches both storage implementations on.
+# needs no feature. The kit builds apps on both databases, so it switches both storage
+# implementations on.
 testing = [
   "postgres",
   "sqlite",
@@ -38,33 +37,32 @@ testing = [
 ]
 
 [dependencies]
-# Admin passwords as Argon2id hashes (docs/spec/editorial-access.md 11.5).
+# Admin passwords as Argon2id hashes.
 argon2 = { workspace = true }
 async-trait = { workspace = true }
-# The unpadded base64url form of the auth secrets (docs/spec/editorial-access.md 11.1).
+# The unpadded base64url form of the auth secrets.
 base64ct = { workspace = true }
 # The random bytes of the auth secrets and the password salts.
 getrandom = { workspace = true }
 laravel-rust = { workspace = true }
 # The exact requirement keeps the two crates in step; the path is for the monorepo.
 oxleaf-macros = { version = "=0.1.0", path = "../oxleaf-macros" }
-# The JSON Schemas of the action and read inputs and outputs (docs/spec/actions.md 5.1).
+# The JSON Schemas of the action and read inputs and outputs.
 schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-# The 413 of `/mcp` for a body the route's `LimitBody` stopped (docs/spec/actions.md 12.8),
-# behind the feature `mcp`.
+# The 413 of `/mcp` for a body the route's `LimitBody` stopped, behind the feature `mcp`.
 http-body-util = { workspace = true, optional = true }
-# The MCP server (docs/spec/actions.md 12.1), behind the feature `mcp`. Declared here, in place,
-# exactly as 12.1 gives it: the static check AC-MCP-01 reads this manifest.
+# The MCP server, behind the feature `mcp`. Declared here rather than in the workspace, with its
+# exact requirement and features, because a static check of the harness reads this line.
 rmcp = { version = "=3.12.1", default-features = false, optional = true, features = ["server", "transport-io", "transport-streamable-http-server"] }
-# The pointer of the first decoding problem of an action or read input (actions.md 5.2).
+# The pointer of the first decoding problem of an action or read input.
 serde_path_to_error = { workspace = true }
-# Content hashes, digests and fingerprints (docs/spec/storage.md 4.3, 8.4, 8.6).
+# Content hashes, digests and fingerprints.
 sha2 = { workspace = true }
-# `sync`: the state of a transaction and the SQLite write lock (docs/spec/storage.md 5.5).
+# `sync`: the state of a transaction and the SQLite write lock.
 tokio = { workspace = true, features = ["sync"] }
-# The boot's warning lines (docs/spec/starter-hosting.md 8.2, harness.md 5.1).
+# The boot's warning lines.
 tracing = { workspace = true }
 unicode-normalization = { workspace = true }
 unicode-properties = { workspace = true }
@@ -75,18 +73,17 @@ sha1 = { workspace = true, optional = true }
 tower-service = { workspace = true, optional = true }
 
 [dev-dependencies]
-# Compiles the generated input schemas as JSON Schema 2020-12 (AC-ACTION-27).
+# Compiles the generated input schemas as JSON Schema 2020-12.
 boon = { workspace = true }
 trybuild = { workspace = true }
 
-# The one integration-test binary of the crate (docs/spec/harness.md 3.1). Its tests build apps
-# with the test kit.
+# The one integration-test binary of the crate. Its tests build apps with the test kit.
 [[test]]
 name = "ac"
 required-features = ["testing"]
 
-# The benchmark gates (docs/spec/harness.md 8.1). The target registers its benchmarks with the
-# runner of the test kit, so it needs no libtest harness.
+# The benchmark gates. The target registers its benchmarks with the runner of the test kit, so it
+# needs no libtest harness.
 [[bench]]
 name = "gates"
 harness = false

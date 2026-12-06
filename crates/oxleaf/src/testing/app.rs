@@ -1,4 +1,4 @@
-//! Building an app in a test (docs/spec/harness.md 4.2) and the handle to it (4.3).
+//! Building an app in a test and the handle to it.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -110,9 +110,9 @@ struct Inner {
     environment: Vec<(String, String)>,
 }
 
-/// The clock handle of a test-mode app (docs/spec/harness.md 4.1 item 4, 4.3): it moves the app's
-/// `TestClock` and the framework clock of its `Application` together, so Oxleaf's time and the
-/// time that framework features read (rate limits, sessions, signed URLs) agree in a kit test.
+/// The clock handle of a test-mode app: it moves the app's `TestClock` and the framework clock of
+/// its `Application` together, so Oxleaf's time and the time that framework features read (rate
+/// limits, sessions, signed URLs) agree in a kit test.
 ///
 /// The handle lives here, not inside `TestClock`: the container holds the clock, and a clock that
 /// held the `Application` would keep the app and its database pool alive.
@@ -162,24 +162,21 @@ impl Clock for TestAppClock {
 
 /// The database and the asset directory of an app, kept alive for an app built over them with
 /// [`TestAppBuilder::reuse`]: another registration (schema, sites, roles) on the same stored
-/// content (docs/spec/harness.md 4.3 rule 11). Both are removed when the last app and the last
-/// store that hold them are dropped.
+/// content. Both are removed when the last app and the last store that hold them are dropped.
 #[derive(Clone)]
 pub struct TestStore {
     database: Arc<TestDb>,
     assets: Arc<AssetDirectory>,
-    /// The seed the database was loaded with, which test mode serves (docs/spec/harness.md 5.9).
+    /// The seed the database was loaded with, which test mode serves.
     seed: Option<Fixture>,
     /// The symbolic names and users the earlier app knew, so `id` and `as_user` answer the same
     /// in the new one.
     names: Known,
 }
 
-/// The asset directory of one app (docs/spec/harness.md 3.4 rule 5):
-/// `target/harness/assets/t_<the hex of its database>/`, handed to the app as
-/// `OXLEAF_ASSETS_LOCAL_ROOT`. It is empty: the seeds have no asset disk content before the asset
-/// slice. Dropping the value removes the directory and its fixture snapshot `<dir>.snapshot/`
-/// (section 7.3).
+/// The asset directory of one app: `target/harness/assets/t_<the hex of its database>/`, handed to
+/// the app as `OXLEAF_ASSETS_LOCAL_ROOT`. It is empty: the seeds have no asset disk content yet.
+/// Dropping the value removes the directory and its fixture snapshot `<dir>.snapshot/`.
 struct AssetDirectory(PathBuf);
 
 impl AssetDirectory {
@@ -263,16 +260,13 @@ enum Answer {
 /// Why an app did not boot.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct BootFailure {
-    /// The framework's environment error when a variable is refused (boot check 1), the text of
-    /// any other error of the app's creation, or the cause of a boot error: Oxleaf's own message
-    /// (docs/spec/starter-hosting.md 3.2).
+    /// The framework's environment error when a variable is refused (boot check 1), the text of any
+    /// other error of the app's creation, or the cause of a boot error: Oxleaf's own message.
     pub message: String,
-    /// The errors of boot check 3 when the sites are invalid (docs/spec/multisite.md 2.4), in
-    /// the order of that section; empty for other failures.
+    /// The errors of boot check 3 when the sites are invalid, in the order of the checks; empty for
+    /// other failures.
     pub site_errors: Vec<crate::site::SiteConfigError>,
-    /// The errors of boot check 2 when the content model is invalid
-    /// (docs/spec/content-model.md 4.3); empty for other failures. An addition to the kit of
-    /// docs/spec/harness.md 4.2, so that a test asserts on typed values.
+    /// The errors of boot check 2 when the content model is invalid; empty for other failures.
     pub schema_errors: Vec<crate::schema::SchemaError>,
 }
 
@@ -331,7 +325,7 @@ impl TestApp {
     }
 
     /// The UUID of a symbolic name of the app's seed, or of a name a test seeded through
-    /// [`seed`](Self::seed): `app.id("leaf.about")` (docs/spec/harness.md 7.1 rule 2).
+    /// [`seed`](Self::seed): `app.id("leaf.about")`.
     ///
     /// # Panics
     ///
@@ -348,9 +342,8 @@ impl TestApp {
             .unwrap_or_else(|| panic!("unknown fixture name: {name}"))
     }
 
-    /// A writer that seeds content into this app below the dispatcher (docs/spec/harness.md
-    /// 7.2). Each of its calls is one committed transaction; the names it uses become known to
-    /// [`id`](Self::id).
+    /// A writer that seeds content into this app below the dispatcher. Each of its calls is one
+    /// committed transaction; the names it uses become known to [`id`](Self::id).
     ///
     /// # Panics
     ///
@@ -377,7 +370,7 @@ impl TestApp {
     }
 
     /// The app's clock handle. It stands at `FIXTURE_NOW` until the test moves it; its `set` and
-    /// `advance` move the framework clock too (docs/spec/harness.md 4.1 item 4).
+    /// `advance` move the framework clock too.
     ///
     /// # Panics
     ///
@@ -392,17 +385,17 @@ impl TestApp {
     }
 
     /// The framework application of this app: its request builder
-    /// (`laravel::testing::MakesHttpRequests`), its database assertions, `travel` and `swap`
-    /// (docs/spec/harness.md 4.3). A swap after the build does not reach the services the app
-    /// already built, such as Oxleaf's dispatcher and stores. Host, origin, CSRF and wire-level
-    /// tests use [`request`](Self::request) instead (4.3 rule 12).
+    /// (`laravel::testing::MakesHttpRequests`), its database assertions, `travel` and `swap`. A
+    /// swap after the build does not reach the services the app already built, such as Oxleaf's
+    /// dispatcher and stores. Host, origin, CSRF and wire-level tests use
+    /// [`request`](Self::request) instead.
     #[must_use]
     pub fn app(&self) -> &Application {
         &self.inner.app
     }
 
-    /// The mails the app handed to its mailer, oldest first (docs/spec/harness.md 5.7): in test
-    /// mode the app's default mailer captures every mail, and none is sent.
+    /// The mails the app handed to its mailer, oldest first: in test mode the app's default mailer
+    /// captures every mail, and none is sent.
     ///
     /// # Panics
     ///
@@ -429,8 +422,8 @@ impl TestApp {
         })
     }
 
-    /// The app's fault registry (docs/spec/harness.md 5.8): what `POST /__oxleaf/test/faults`
-    /// fills, and what the modules that apply faults take from.
+    /// The app's fault registry: what `POST /__oxleaf/test/faults` fills, and what the modules that
+    /// apply faults take from.
     ///
     /// # Panics
     ///
@@ -442,24 +435,22 @@ impl TestApp {
         })
     }
 
-    /// The app's configuration section `OxleafConfig` (docs/spec/starter-hosting.md 8.1), read
-    /// from its configuration.
+    /// The app's configuration section `OxleafConfig`, read from its configuration.
     #[must_use]
     pub fn config(&self) -> OxleafConfig {
         self.inner.app.config().section::<OxleafConfig>().clone()
     }
 
-    /// Runs every scheduled job once at the app clock's now: `SchedulerRunner::run`
-    /// (docs/spec/editorial-access.md 6.5), as `POST /__oxleaf/test/scheduler/run` does. Returns
-    /// one entry per system operation it ran. Queued jobs the run produced stay held.
+    /// Runs every scheduled job once at the app clock's now: `SchedulerRunner::run`, as `POST
+    /// /__oxleaf/test/scheduler/run` does. Returns one entry per system operation it ran. Queued
+    /// jobs the run produced stay held.
     pub async fn run_scheduler(&self) -> Vec<ExecutedJob> {
         let runner = self.resolve::<SchedulerRunner>();
         self.scope(async move || runner.run().await).await
     }
 
     /// Runs the held queue jobs, in dispatch order, until none is left, also those the jobs
-    /// dispatch themselves; returns how many ran (docs/spec/harness.md 4.2: in test mode jobs
-    /// are held until this runs).
+    /// dispatch themselves; returns how many ran. In test mode jobs are held until this runs.
     ///
     /// # Panics
     ///
@@ -481,8 +472,8 @@ impl TestApp {
     /// A singleton of the app's container: the schema description and the other services
     /// Oxleaf registers at boot. `app.resolve::<SchemaDescription>()`.
     ///
-    /// Synchronous, as docs/spec/harness.md 4.3 has it: the app has booted, and Oxleaf registers
-    /// its boot-time singletons as finished instances, so resolving one completes at once.
+    /// Synchronous: the app has booted, and Oxleaf registers its boot-time singletons as finished
+    /// instances, so resolving one completes at once.
     ///
     /// # Panics
     ///
@@ -499,8 +490,8 @@ impl TestApp {
         }
     }
 
-    /// The app's storage: the one `Arc<dyn Storage>` of its container (docs/spec/storage.md 5).
-    /// `app.storage().begin()` gives the transaction of one action.
+    /// The app's storage: the one `Arc<dyn Storage>` of its container. `app.storage().begin()`
+    /// gives the transaction of one action.
     #[must_use]
     pub fn storage(&self) -> Arc<dyn Storage> {
         Arc::clone(&self.inner.storage)
@@ -536,8 +527,7 @@ impl TestApp {
 
     /// The asset directory the kit made for this app, `target/harness/assets/t_<hex>/`, which the
     /// app gets as `OXLEAF_ASSETS_LOCAL_ROOT` unless the test sets that variable itself. It is
-    /// removed when the last handle of the app (and of a [`TestStore`] of it) is dropped. An
-    /// addition to the kit of docs/spec/harness.md 4.3.
+    /// removed when the last handle of the app (and of a [`TestStore`] of it) is dropped.
     #[must_use]
     pub fn asset_root(&self) -> &Path {
         &self.inner.assets.0
@@ -565,9 +555,8 @@ impl TestApp {
     }
 
     /// Acts as an agent token the app's seed wrote, by its symbolic name, with the source `mcp`:
-    /// `app.as_token("token.contentAgent")` (docs/spec/harness.md 4.3). The owner comes from what
-    /// the seed writer remembered, so no read is needed. `.source(Source::Cli)` acts through the
-    /// CLI instead.
+    /// `app.as_token("token.contentAgent")`. The owner comes from what the seed writer remembered,
+    /// so no read is needed. `.source(Source::Cli)` acts through the CLI instead.
     ///
     /// # Panics
     ///
@@ -598,19 +587,18 @@ impl TestApp {
         Acting::new(self, principal)
     }
 
-    /// Acts as the `system` actor through the CLI: (System, Cli) (docs/spec/actions.md 2.1).
+    /// Acts as the `system` actor through the CLI: (System, Cli).
     #[must_use]
     pub fn as_system(&self) -> Acting<'_> {
         Acting::new(self, Principal::system_cli())
     }
 
-    /// Acts through the admin in a signed-in session (docs/spec/editorial-access.md 11.2, 11.3):
-    /// `app.with_session(&started)`, with what `oxleaf::auth::sign_in` returned. Each call is a
-    /// request with the session's cookie, as Oxleaf's admin transport handles one:
-    /// `oxleaf::auth::authenticate` first (`Unauthenticated` for a session that ended, and the
-    /// session's activity refreshed), then the call as the session's user, with the source
-    /// `admin`, inside the session context that `session_get` reads. An addition to the kit of
-    /// docs/spec/harness.md 4.3.
+    /// Acts through the admin in a signed-in session: `app.with_session(&started)`, with what
+    /// `oxleaf::auth::sign_in` returned. Each call is a request with the session's cookie, as
+    /// Oxleaf's admin transport handles one: `oxleaf::auth::authenticate` first (`Unauthenticated`
+    /// for a session that ended, and the session's activity refreshed), then the call as the
+    /// session's user, with the source `admin`, inside the session context that `session_get`
+    /// reads.
     #[must_use]
     pub fn with_session(&self, session: &SessionStarted) -> Acting<'_> {
         let pair = session.cookie.split(';').next().unwrap_or_default();
@@ -623,16 +611,15 @@ impl TestApp {
 
     /// Acts through the admin with a request whose `Cookie` header is `cookie`, or that has no
     /// `Cookie` header: as [`with_session`](Self::with_session), for a cookie that may hold no
-    /// valid session (`Some("oxleaf_session=<random>")`, `None`). An addition to the kit of
-    /// docs/spec/harness.md 4.3.
+    /// valid session (`Some("oxleaf_session=<random>")`, `None`).
     #[must_use]
     pub fn with_session_cookie(&self, cookie: Option<&str>) -> Acting<'_> {
         Acting::through_session(self, None, cookie.map(str::to_owned))
     }
 
-    /// The events the app's dispatcher emitted since the app was built, oldest first
-    /// (docs/spec/actions.md 9): each as it was at emission, with its name, meta and JSON form.
-    /// [`CapturedEvent`] implements `oxleaf::action::ContentEvent`.
+    /// The events the app's dispatcher emitted since the app was built, oldest first: each as it
+    /// was at emission, with its name, meta and JSON form. [`CapturedEvent`] implements
+    /// `oxleaf::action::ContentEvent`.
     #[must_use]
     pub fn events(&self) -> Vec<CapturedEvent> {
         self.inner
@@ -642,16 +629,15 @@ impl TestApp {
             .clone()
     }
 
-    /// The app's write log (docs/spec/actions.md 10), oldest first. Empty when the app was built
-    /// with test mode off.
+    /// The app's write log, oldest first. Empty when the app was built with test mode off.
     #[must_use]
     pub fn write_log(&self) -> Vec<WriteLogEntry> {
         self.resolve::<WriteLog>().entries()
     }
 
-    /// Runs `f` inside the app, as a request handler or a console command runs: code that gets
-    /// the app's services from the app context (`oxleaf::clock::now()`, the free functions of
-    /// `oxleaf::auth`) works inside it. An addition to the kit of docs/spec/harness.md 4.3.
+    /// Runs `f` inside the app, as a request handler or a console command runs: code that gets the
+    /// app's services from the app context (`oxleaf::clock::now()`, the free functions of
+    /// `oxleaf::auth`) works inside it.
     pub async fn scope<T>(&self, f: impl AsyncFnOnce() -> T) -> T {
         self.inner.app.scope(f).await
     }
@@ -662,9 +648,9 @@ impl TestApp {
         TestRequest::new(self, method, path)
     }
 
-    /// Runs a console command of this app, in the test's process: `app.command(&["migrate:status"])`.
-    /// Its console captures the output, so a generated command prints the compact forms of
-    /// docs/spec/actions.md 11.5 whatever the test process's own streams are.
+    /// Runs a console command of this app, in the test's process:
+    /// `app.command(&["migrate:status"])`. Its console captures the output, so a generated command
+    /// prints its compact forms whatever the test process's own streams are.
     pub async fn command(&self, argv: &[&str]) -> CommandOutput {
         let result =
             crate::cli::captured_output(self.inner.app.command_args(argv.iter().copied())).await;
@@ -675,18 +661,16 @@ impl TestApp {
         }
     }
 
-    /// Runs a console command of this app in the test's process, as [`TestApp::command`] does,
-    /// with `stdin` as its standard input, which is not a terminal:
-    /// `app.command_with_stdin(&["oxleaf:user", …, "--password-stdin"], "correct-horse-42\n")`.
-    /// The command's writes to the state that lives in memory, per app (the write log, the
-    /// mailbox), land in this app, where a binary run through [`TestApp::bin`] keeps them in its
-    /// own process. An addition to the kit of docs/spec/harness.md 4.3.
+    /// Runs a console command of this app in the test's process, as [`TestApp::command`] does, with
+    /// `stdin` as its standard input, which is not a terminal:
+    /// `app.command_with_stdin(&["oxleaf:user", …, "--password-stdin"], "correct-horse-42\n")`. The
+    /// command's writes to the state that lives in memory, per app (the write log, the mailbox),
+    /// land in this app, where a binary run through [`TestApp::bin`] keeps them in its own process.
     pub async fn command_with_stdin(&self, argv: &[&str], stdin: &str) -> CommandOutput {
         crate::cli::scripted_stdin(stdin, self.command(argv)).await
     }
 
-    /// Every console command of the app, sorted (docs/spec/harness.md 4.3): the framework's,
-    /// Oxleaf's and the generated ones.
+    /// Every console command of the app, sorted: the framework's, Oxleaf's and the generated ones.
     ///
     /// # Panics
     ///
@@ -707,15 +691,14 @@ impl TestApp {
         names
     }
 
-    /// The MCP client of this app (docs/spec/harness.md 4.3 rule 7): it posts to `/mcp` on the
-    /// admin origin through [`request`](Self::request).
+    /// The MCP client of this app: it posts to `/mcp` on the admin origin through
+    /// [`request`](Self::request).
     pub fn mcp(&self) -> McpClient<'_> {
         McpClient::new(self)
     }
 
-    /// A fixture app's binary, run against this app's database and asset disk
-    /// (docs/spec/harness.md 4.3 rule 6): `app.bin("starter").args(&["oxleaf:user:list", "--as",
-    /// "ada@oxleaf.test"]).run().await`.
+    /// A fixture app's binary, run against this app's database and asset disk:
+    /// `app.bin("starter").args(&["oxleaf:user:list", "--as", "ada@oxleaf.test"]).run().await`.
     pub fn bin(&self, app: &str) -> BinCommand<'_> {
         BinCommand::new(self, app)
     }
@@ -737,9 +720,8 @@ impl TestApp {
 }
 
 impl TestAppBuilder {
-    /// The schema, sites and panels of a seed that lives in the crate, and its content
-    /// (docs/spec/harness.md 4.2). The roles, transforms and later parts of the seed arrive with
-    /// the slices that build their modules.
+    /// The schema, sites, panels and roles of a seed that lives in the crate, and its content. The
+    /// transforms and later parts of the seed arrive with their modules.
     pub fn fixture(mut self, f: Fixture) -> Self {
         self.configure = Some(Arc::new(move |ox: &mut Oxleaf| f.configure(ox)));
         self.registration_of = Some(f);
@@ -755,9 +737,8 @@ impl TestAppBuilder {
         self
     }
 
-    /// Load a seed's content into an app whose registration came from `configure`. The content
-    /// is written by handle (docs/spec/harness.md 7.1 rule 6), so the registration needs the
-    /// seed's content type and site handles.
+    /// Load a seed's content into an app whose registration came from `configure`. The content is
+    /// written by handle, so the registration needs the seed's content type and site handles.
     pub fn seed(mut self, f: Fixture) -> Self {
         self.seed = Some(f);
         self
@@ -769,11 +750,10 @@ impl TestAppBuilder {
         self
     }
 
-    /// Build over the database of an earlier app ([`TestApp::store`]): another registration on
-    /// the same content (docs/spec/harness.md 4.3 rule 11). No template is copied, no seed is
-    /// loaded (a `seed` or `fixture` content is ignored) and no stored row changes; the app's
-    /// migrations have already run on that database. The earlier app may stay alive beside the
-    /// new one.
+    /// Build over the database of an earlier app ([`TestApp::store`]): another registration on the
+    /// same content. No template is copied, no seed is loaded (a `seed` or `fixture` content is
+    /// ignored) and no stored row changes; the app's migrations have already run on that database.
+    /// The earlier app may stay alive beside the new one.
     pub fn reuse(mut self, store: &TestStore) -> Self {
         self.reuse = Some(store.clone());
         self
@@ -800,11 +780,10 @@ impl TestAppBuilder {
         self.add_route(method, path, Answer::Fixed { status, body }, false)
     }
 
-    /// A route of the app itself that answers 200 with the JSON `compute` returns, computed
-    /// inside the request, with the two headers of [`route`](Self::route). `compute` takes no
-    /// request: it reads what code inside a request can read, such as `oxleaf::site::current()`.
-    /// An addition to the kit of docs/spec/harness.md 4.2 for routes whose answer a static body
-    /// cannot express (the `Hosts` routes of docs/spec/multisite.md).
+    /// A route of the app itself that answers 200 with the JSON `compute` returns, computed inside
+    /// the request, with the two headers of [`route`](Self::route). `compute` takes no request: it
+    /// reads what code inside a request can read, such as `oxleaf::site::current()`. For routes
+    /// whose answer a static body cannot express (the `Hosts` routes).
     ///
     /// # Panics
     ///
@@ -819,9 +798,9 @@ impl TestAppBuilder {
     }
 
     /// A route like [`route`](Self::route), registered with `oxleaf::site::AdminOrigin` as every
-    /// route under a system path is (docs/spec/multisite.md 3.6): it runs on the admin origin
-    /// only, and every other host gets what an unrouted path of that host gets. An addition to
-    /// the kit of docs/spec/harness.md 4.2, until Oxleaf's own system routes exist.
+    /// route under a system path is: it runs on the admin origin only, and every other host gets
+    /// what an unrouted path of that host gets. It stands in until Oxleaf's own system routes
+    /// exist.
     ///
     /// # Panics
     ///
@@ -830,17 +809,17 @@ impl TestAppBuilder {
         self.add_route(method, path, Answer::Fixed { status, body }, true)
     }
 
-    /// Routes of the app itself with their own handlers, groups and middleware, registered as
-    /// the app's `with_routing` registers them, after the routes of [`route`](Self::route): for
-    /// example a route behind `Authenticate::via::<AdminSessions>()` (docs/spec/harness.md 4.2).
+    /// Routes of the app itself with their own handlers, groups and middleware, registered as the
+    /// app's `with_routing` registers them, after the routes of [`route`](Self::route): for example
+    /// a route behind `Authenticate::via::<AdminSessions>()`.
     pub fn routing(mut self, f: impl Fn(&mut Routing) + Send + Sync + 'static) -> Self {
         self.routing.push(Arc::new(f));
         self
     }
 
     /// An observer registered at boot: it sees every content event the app's dispatcher emits,
-    /// after the commit, in emission order, before the framework's bus (docs/spec/actions.md 9).
-    /// An observer that panics is logged and changes nothing.
+    /// after the commit, in emission order, before the framework's bus. An observer that panics is
+    /// logged and changes nothing.
     pub fn listener(mut self, f: impl Fn(&dyn ContentEvent) + Send + Sync + 'static) -> Self {
         self.listeners.push(Arc::new(f));
         self
@@ -848,8 +827,8 @@ impl TestAppBuilder {
 
     /// Listeners of the app itself on the framework's event bus, registered as the app's
     /// `with_events` registers them: `events.listen(..)`, or
-    /// `events.discover(env!("CARGO_CRATE_NAME"))` for the `#[listener]` and
-    /// `#[listener(queued)]` functions of a test crate (docs/spec/harness.md 4.2).
+    /// `events.discover(env!("CARGO_CRATE_NAME"))` for the `#[listener]` and `#[listener(queued)]`
+    /// functions of a test crate.
     pub fn events(
         mut self,
         f: impl Fn(&mut laravel::event::Dispatcher) + Send + Sync + 'static,
@@ -860,7 +839,7 @@ impl TestAppBuilder {
 
     /// The app's own configuration of the framework's error handler, registered as the app's
     /// `with_errors` registers it, after Oxleaf's provider: for example a reporter that records
-    /// what the app reports (docs/spec/harness.md 4.2, actions.md AC-ACTION-77).
+    /// what the app reports.
     pub fn errors(
         mut self,
         f: impl Fn(&mut laravel::errors::Errors) + Send + Sync + 'static,
@@ -954,7 +933,7 @@ impl TestAppBuilder {
         }
 
         // With `OXLEAF_FIXTURE` the provider registers the fixture's sites instead of the
-        // registration's (harness.md 7.3), and they get the fixture's default origins.
+        // registration's, and they get the fixture's default origins.
         let mut chosen = default_environment();
         chosen.extend(self.env.iter().cloned());
         let test_mode = last_value(&chosen, "OXLEAF_TEST_MODE") == Some("1");
@@ -981,8 +960,8 @@ impl TestAppBuilder {
         environment.extend(database_environment(database.db(), &database.url()));
         let built_with = environment.clone();
 
-        // The kit captures every event first, then hands it to the test's listeners. A
-        // test-mode reset empties the capture (docs/spec/harness.md 5.2 rule 4).
+        // The kit captures every event first, then hands it to the test's listeners. A test-mode
+        // reset empties the capture.
         let events = Arc::new(Mutex::new(Vec::new()));
         let capture = Arc::clone(&events);
         let emptied = Arc::clone(&events);
@@ -1023,7 +1002,7 @@ impl TestAppBuilder {
                 clock: app.resolve::<TestClock>().await,
                 app: app.clone(),
             };
-            // Both clocks start at the same instant (docs/spec/harness.md 4.1 item 4).
+            // Both clocks start at the same instant.
             clock.travel();
             (
                 Some(clock),
@@ -1077,9 +1056,8 @@ impl TestAppBuilder {
 }
 
 /// The message of a boot error: its cause. The framework wraps the error a provider's `boot`
-/// returns under its context line, `` booting `<provider>` failed ``, so the cause is Oxleaf's
-/// own message, which starts with `oxleaf: ` (docs/spec/starter-hosting.md 3.2), with its own
-/// causes after it.
+/// returns under its context line, `` booting `<provider>` failed ``, so the cause is Oxleaf's own
+/// message, which starts with `oxleaf: `, with its own causes after it.
 fn boot_message(error: &laravel::Error) -> String {
     let causes: Vec<String> = error.chain().skip(1).map(ToString::to_string).collect();
     if causes.is_empty() {
@@ -1089,8 +1067,8 @@ fn boot_message(error: &laravel::Error) -> String {
     }
 }
 
-/// The defaults of every app the kit builds (docs/spec/harness.md 4.2), unless the test
-/// overrides them. A default arrives with the module it belongs to.
+/// The defaults of every app the kit builds, unless the test overrides them. A default arrives with
+/// the module it belongs to.
 fn default_environment() -> Vec<(String, String)> {
     [
         ("OXLEAF_TEST_MODE", "1"),
@@ -1105,12 +1083,12 @@ fn default_environment() -> Vec<(String, String)> {
     .collect()
 }
 
-/// The default origin of every site whose variable the test does not set (harness.md 4.2): the
-/// sites of the first site group get `http://localhost:8000`, those of the n-th further group
+/// The default origin of every site whose variable the test does not set: the sites of the first
+/// site group get `http://localhost:8000`, those of the n-th further group
 /// `http://group<n>.localhost:8000` (the second group's sites `http://group1.localhost:8000`),
 /// unless the registration is a fixture's that gives the site its own (`brand-b-en` of the UX
-/// fixture: `http://brand-b.localhost:8000`). A site whose handle is not a type handle gets
-/// none: the provider does not read its variable.
+/// fixture: `http://brand-b.localhost:8000`). A site whose handle is not a type handle gets none:
+/// the provider does not read its variable.
 fn site_defaults(
     registration: &Oxleaf,
     set: &[(String, String)],
@@ -1137,11 +1115,10 @@ fn site_defaults(
     defaults
 }
 
-/// The registration of the app that builds a template: one site group with one site, because
-/// an app without a site group does not boot (`site.no_groups`, docs/spec/multisite.md 2.4), and
-/// the default role `admin` of the test schemas, because an app in which no role holds
-/// `users.manage` does not boot (docs/spec/editorial-access.md 12.1).
-/// The migrations do not depend on the registration (harness.md 3.4 rule 6).
+/// The registration of the app that builds a template: one site group with one site, because an app
+/// without a site group does not boot (`site.no_groups`), and the default role `admin` of the test
+/// schemas, because an app in which no role holds `users.manage` does not boot. The migrations do
+/// not depend on the registration.
 fn template_registration() -> Oxleaf {
     let mut registration = Oxleaf::new();
     registration.site_group("template", |group| {
@@ -1169,8 +1146,8 @@ fn last_value<'a>(environment: &'a [(String, String)], key: &str) -> Option<&'a 
 }
 
 /// Assembles the framework application, with no `with_auth` call: Oxleaf needs no auth wiring in
-/// the app (docs/spec/starter-hosting.md 3.3). Not async: the framework's builder holds callbacks
-/// that cannot move between threads, and it must not live across an await of the kit's futures.
+/// the app. Not async: the framework's builder holds callbacks that cannot move between threads,
+/// and it must not live across an await of the kit's futures.
 fn create(
     directory: &Directory,
     environment: Vec<(String, String)>,
@@ -1235,9 +1212,8 @@ fn respond(answer: &Answer, request: &Request) -> Response {
         .with_header(URL_HEADER, request.full_url())
 }
 
-/// Runs every migration on the database at `url`: how a template is built (section 3.4 rule 1).
-/// The app has the minimal registration of [`template_registration`]; the migrations are the
-/// ones the provider registers.
+/// Runs every migration on the database at `url`: how a template is built. The app has the minimal
+/// registration of [`template_registration`]; the migrations are the ones the provider registers.
 ///
 /// # Panics
 ///
@@ -1274,9 +1250,9 @@ pub(crate) async fn migrate(db: Db, url: &str) {
         .await;
 }
 
-/// Loads a seed into the database at `url`, whose migrations have run: the second step of
-/// building a seed's template (section 3.4 rule 1). The app has the seed's registration and
-/// its default origins, in test mode; the seed writes through its storage.
+/// Loads a seed into the database at `url`, whose migrations have run: the second step of building
+/// a seed's template. The app has the seed's registration and its default origins, in test mode;
+/// the seed writes through its storage.
 ///
 /// # Panics
 ///
@@ -1317,10 +1293,9 @@ pub(crate) async fn load_seed(db: Db, url: &str, seed: Fixture) {
     );
     seed.load(&mut writer).await;
     drop(writer);
-    // The fixture snapshot (section 7.3), so a test-mode reset of an app copied from this
-    // template restores the seed: on Postgres the schema `oxleaf_snapshot`, which every copy of
-    // the template holds. On SQLite each copy gets the template file itself as its snapshot
-    // (`database.rs`).
+    // The fixture snapshot, so a test-mode reset of an app copied from this template restores the
+    // seed: on Postgres the schema `oxleaf_snapshot`, which every copy of the template holds. On
+    // SQLite each copy gets the template file itself as its snapshot (`database.rs`).
     if db == Db::Postgres {
         let manager = app.resolve::<laravel::db::DatabaseManager>().await;
         let connection = manager
@@ -1350,7 +1325,7 @@ mod tests {
 
     #[test]
     fn the_futures_of_the_kit_can_move_between_threads() {
-        // Never polled: the futures only have to be `Send` (harness.md 4.3 rule 9).
+        // Never polled: the futures only have to be `Send`.
         assert_send(&TestApp::builder().build());
         assert_send(&TestApp::builder().try_build());
         assert_send(&migrate(Db::Sqlite, "sqlite::memory:"));

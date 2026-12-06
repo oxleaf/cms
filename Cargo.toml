@@ -1,6 +1,6 @@
-# The Cargo workspace (docs/spec/harness.md 2.2).
+# The Cargo workspace.
 #
-# Members are listed one by one: a new workspace crate is a change to the spec. Every dependency
+# Members are listed one by one: a new workspace crate is a deliberate change. Every dependency
 # requirement in the repository is exact (`=x.y.z`); no run changes a pin.
 
 [workspace]
@@ -25,72 +25,68 @@ repository = "https://github.com/oxleaf/cms"
 [workspace.dependencies]
 laravel-rust = { version = "=0.2.0", default-features = false }
 inertia-laravel-rust = "=0.1.1"
-# JSON: documents, the schema description and its canonical form (docs/spec/content-model.md 4.4,
-# 5.1), and the values in the test kit's signatures. The framework switches `preserve_order` on for
-# every build; naming it here states that Oxleaf relies on it: a JSON object keeps the key order it
-# was built or read with, which the canonical member order of the description needs.
+# JSON: documents, the schema description and its canonical form, and the values in the test kit's
+# signatures. The framework switches `preserve_order` on for every build; naming it here states that
+# Oxleaf relies on it: a JSON object keeps the key order it was built or read with, which the
+# canonical member order of the description needs.
 serde_json = { version = "=1.0.154", features = ["preserve_order"] }
-# The wire forms of the document types: `FieldPath` as its string, `Tier`, `Problem`
-# (docs/spec/content-model.md 5.2, 5.3), which `ValidationFailed` carries on every transport.
+# The wire forms of the document types: `FieldPath` as its string, `Tier`, `Problem`, which
+# `ValidationFailed` carries on every transport.
 serde = { version = "=1.0.229", features = ["derive"] }
-# The WHATWG URL parser behind the URL rule of a link (docs/spec/content-model.md 6.10).
+# The WHATWG URL parser behind the URL rule of a link.
 url = "=2.5.9"
-# Identifiers: leaves, assets and the `_uid` of blocks and list items (docs/spec/architecture.md 4.1).
-# `v4`: the random `_uid` that `apply` gives a new block or list item (docs/spec/content-model.md 5.4).
+# Identifiers: leaves, assets and the `_uid` of blocks and list items. `v4`: the random `_uid` that
+# `apply` gives a new block or list item.
 uuid = { version = "=1.29.3", default-features = false, features = ["std", "v4"] }
-# The derives of `oxleaf-macros` (docs/spec/content-model.md 2).
+# The derives of `oxleaf-macros`.
 proc-macro2 = "=1.0.107"
 quote = "=1.0.47"
 syn = { version = "=2.0.119", features = ["full"] }
-# SHA-256: content hashes, digests and fingerprints of storage (docs/spec/storage.md 4.3, 8.4,
-# 8.6) and the test kit's template key. Tokio: storage's transaction state and SQLite write lock
-# (`sync`, docs/spec/storage.md 5.5), and the test kit's own runtime for cleanup and benchmarks.
-# Tower: the `Service` trait through which a request of the test kit reaches the app's router
-# without a socket (docs/spec/harness.md 4).
+# SHA-256: content hashes, digests and fingerprints of storage and the test kit's template key.
+# Tokio: storage's transaction state and SQLite write lock (`sync`), and the test kit's own runtime
+# for cleanup and benchmarks. Tower: the `Service` trait through which a request of the test kit
+# reaches the app's router without a socket.
 sha2 = "=0.11.3"
 tokio = { version = "=1.54.1", default-features = false, features = ["rt", "net", "time"] }
 tower-service = "=0.3.3"
-# The compile-fail runner (docs/spec/harness.md 3.5); the version of tests/harness/versions.json.
+# The compile-fail runner; the version of tests/harness/versions.json.
 trybuild = "=1.0.126"
-# The storage contract (docs/spec/storage.md 5.1): `Storage` and `StorageRead` are object safe
-# (`Arc<dyn Storage>`) with async methods.
+# The storage contract: `Storage` and `StorageRead` are object safe (`Arc<dyn Storage>`) with async
+# methods.
 async-trait = "=0.1.92"
-# Search tokens (docs/spec/storage.md 11.2): NFKD (step 3) and the general category Mark (step 4).
+# Search tokens: NFKD and the general category Mark.
 unicode-normalization = "=0.1.26"
 unicode-properties = "=0.1.5"
-# SHA-1 for the version 5 UUIDs of `oxleaf::testing::fixture_id` (docs/spec/harness.md 7.1 rule 2),
-# fed to `uuid::Builder::from_sha1_bytes`; already in the lockfile, so uuid's `v5` feature (which
-# would add `sha1_smol`) stays off.
+# SHA-1 for the version 5 UUIDs of `oxleaf::testing::fixture_id`, fed to
+# `uuid::Builder::from_sha1_bytes`; already in the lockfile, so uuid's `v5` feature (which would add
+# `sha1_smol`) stays off.
 sha1 = "=0.11.0"
-# Admin passwords as Argon2id hashes (docs/spec/editorial-access.md 11.5; "Framework assumptions to
-# verify" #5, fallback: the framework's hasher is bcrypt with a 72-byte cap). Pure Rust. Without
-# the default features: the salt comes from `getrandom` below, so `password-hash` needs no RNG of
-# its own; `alloc` and `password-hash` give the PHC string.
+# Admin passwords as Argon2id hashes: the framework's hasher is bcrypt with a 72-byte cap. Pure
+# Rust. Without the default features: the salt comes from `getrandom` below, so `password-hash`
+# needs no RNG of its own; `alloc` and `password-hash` give the PHC string.
 argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "password-hash"] }
-# The random bytes of the auth secrets and of the password salts (editorial-access.md 11.1, 11.5);
-# the version uuid already locks.
+# The random bytes of the auth secrets and of the password salts; the version uuid already locks.
 getrandom = "=0.4.3"
-# Unpadded base64url of the auth secrets (editorial-access.md 11.1); argon2 already depends on it.
+# Unpadded base64url of the auth secrets; argon2 already depends on it.
 base64ct = { version = "=1.7.3", features = ["alloc"] }
-# The input and output schemas of every action and read (docs/spec/actions.md 5.1): JSON Schema
-# draft 2020-12, generated at boot. The 1.x version `rmcp` 3.12.1 resolves to (its requirement is
-# `1.0`), so the schemas do not depend on the cargo feature `mcp`. `uuid1` gives identifiers
-# `format: uuid`; times (`laravel::time::Timestamp`, jiff 1.x, which schemars does not know) get
-# `format: date-time` through Oxleaf's own schema (`crates/oxleaf/src/time.rs`).
+# The input and output schemas of every action and read: JSON Schema draft 2020-12, generated at
+# boot. The 1.x version `rmcp` 3.12.1 resolves to (its requirement is `1.0`), so the schemas do not
+# depend on the cargo feature `mcp`. `uuid1` gives identifiers `format: uuid`; times
+# (`laravel::time::Timestamp`, jiff 1.x, which schemars does not know) get `format: date-time`
+# through Oxleaf's own schema (`crates/oxleaf/src/time.rs`).
 schemars = { version = "=1.2.3", default-features = false, features = ["derive", "std", "uuid1"] }
-# The JSON Pointer of the first problem when an input does not decode (docs/spec/actions.md 5.2);
-# the version the lockfile already holds.
+# The JSON Pointer of the first problem when an input does not decode; the version the lockfile
+# already holds.
 serde_path_to_error = "=0.1.20"
-# The warning lines of the boot: unknown `OXLEAF_` variables and test mode
-# (docs/spec/starter-hosting.md 8.2 rule 5, harness.md 5.1 rule 5), on the framework's logging; the
-# version the lockfile already holds.
+# The warning lines of the boot: unknown `OXLEAF_` variables and test mode, on the framework's
+# logging; the version the lockfile already holds.
 tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
 # `LengthLimitError`, the error of the `Limited` body that the framework's `LimitBody` wraps a
-# request body in: `/mcp` answers it 413, as the framework does (docs/spec/actions.md 12.8). The
-# version the lockfile already holds.
+# request body in: `/mcp` answers it 413, as the framework does. The version the lockfile already
+# holds.
 http-body-util = { version = "=0.1.5", default-features = false }
-# A JSON Schema 2020-12 validator for the tests that compile the generated schemas
-# (AC-ACTION-27). It has no features and no HTTP client.
+# A JSON Schema 2020-12 validator for the tests that compile the generated schemas. It has no
+# features and no HTTP client.
 boon = "=0.6.1"
 
 # These profile settings are part of what the benchmark gates measure. A change to

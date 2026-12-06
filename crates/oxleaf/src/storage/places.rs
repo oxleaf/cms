@@ -1,11 +1,10 @@
-//! Where stored leaves sit, for permission evaluation (docs/spec/editorial-access.md 12.4, 12.6)
-//! and panel inclusion (docs/spec/content-model.md 8.5).
+//! Where stored leaves sit, for permission evaluation and panel inclusion.
 //!
 //! Crate-private reads of the tree that the auth module runs through the `Exec` of a `Tx`
 //! (`Tx::framework`) or of the committed-state [`Reader`](super::Reader). Unlike the set reads of
 //! the contract they also answer for leaves in the trash: a leaf in the trash is evaluated at its
-//! kept parent and position (editorial-access.md 12.4), so its ancestors come from the stored
-//! lineage, trashed ancestors included.
+//! kept parent and position, so its ancestors come from the stored lineage, trashed ancestors
+//! included.
 
 use laravel::db::{FromRow, Value};
 
@@ -33,7 +32,7 @@ pub(crate) struct StoredPlace {
 }
 
 impl StoredPlace {
-    /// The place as panel inclusion takes it (content-model.md 8.5).
+    /// The place as panel inclusion takes it.
     pub(crate) fn place(&self) -> LeafPlace<'_> {
         LeafPlace {
             id: self.id,
@@ -92,10 +91,10 @@ pub(crate) async fn place(
     Ok(collect(exec, rows)?.into_iter().next())
 }
 
-/// The leaf and every leaf below it that shares its trash mark, the leaf first, then by depth:
-/// for a leaf in the tree its descendants that are not in the trash (those trashed with another
-/// item are skipped, editorial-access.md 12.6); for a trash item its leaves that carry the item's
-/// mark. Empty for an unknown leaf. One statement.
+/// The leaf and every leaf below it that shares its trash mark, the leaf first, then by depth: for
+/// a leaf in the tree its descendants that are not in the trash (those trashed with another item
+/// are skipped); for a trash item its leaves that carry the item's mark. Empty for an unknown leaf.
+/// One statement.
 pub(crate) async fn subtree(
     exec: &mut Exec<'_>,
     leaf: LeafId,
@@ -112,10 +111,9 @@ pub(crate) async fn subtree(
     collect(exec, rows)
 }
 
-/// The trash marks of stored leaves, for the target states of the audit log
-/// (docs/spec/editorial-access.md 14.2): each of `leaves` that is stored, in the tree or in the
-/// trash, with the trash item it was trashed with (`None` in the tree). A purged or unknown leaf
-/// is left out. One statement; none for an empty list.
+/// The trash marks of stored leaves, for the target states of the audit log: each of `leaves` that
+/// is stored, in the tree or in the trash, with the trash item it was trashed with (`None` in the
+/// tree). A purged or unknown leaf is left out. One statement; none for an empty list.
 pub(crate) async fn trash_marks(
     exec: &mut Exec<'_>,
     leaves: &[LeafId],

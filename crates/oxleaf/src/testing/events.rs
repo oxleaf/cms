@@ -1,12 +1,12 @@
-//! The events the test kit captures (docs/spec/harness.md 4.3, `TestApp::events`).
+//! The events the test kit captures (`TestApp::events`).
 
 use serde_json::Value;
 
 use crate::action::{ContentEvent, EventMeta};
 
-/// One emitted event as the kit captured it at emission: its name, its meta and its JSON form
-/// (docs/spec/actions.md 9.2). It implements [`ContentEvent`], so a test reads it as it would read
-/// the event itself: `app.events()[0].to_json()`.
+/// One emitted event as the kit captured it at emission: its name, its meta and its JSON form. It
+/// implements [`ContentEvent`], so a test reads it as it would read the event itself:
+/// `app.events()[0].to_json()`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CapturedEvent {
     name: &'static str,

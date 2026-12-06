@@ -1,4 +1,4 @@
-//! BENCH: the benchmark runner (docs/spec/harness.md 8.6).
+//! BENCH: the benchmark runner.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

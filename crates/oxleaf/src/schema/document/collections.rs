@@ -1,21 +1,21 @@
-//! The input rules of the collections of items (docs/spec/content-model.md 6.11, 6.12): blocks and
-//! lists of structs, with what 5.4 adds for them: the identifiers of items (steps 5 and 6), the
-//! unknown keys a stored item carries over (step 4) and the nesting limit (TC-MODEL-05).
+//! The input rules of the collections of items: blocks and lists of structs, with what a document
+//! adds for them: the identifiers of items, the unknown keys a stored item carries over and the
+//! nesting limit.
 //!
-//! A collection is a container: like an embedded struct it reports its own problems before those
-//! of its items (5.3). Its own save-tier rules come in the order of the table of 6.11, each at most
-//! once per value: an element that is not an object (`validation.type`), a `_uid` that is not a
-//! UUID string (`validation.uid`), more items than `max` (`blocks.max`), nesting beyond level 8
-//! (`validation.nesting`); then its own publish-tier rules (`blocks.min` or
-//! `validation.minItems`, `validation.required`). Then, item by item in array order: the item's
-//! identifier used twice (`validation.uid` at the item), a block type the field does not allow
-//! (`blocks.notAllowed`, and nothing else of that block is checked: plan D8), the item's unknown
-//! keys (`validation.unknownField`), and its fields by their own rules.
+//! A collection is a container: like an embedded struct it reports its own problems before those of
+//! its items. Its own save-tier rules come in this order, each at most once per value: an element
+//! that is not an object (`validation.type`), a `_uid` that is not a UUID string
+//! (`validation.uid`), more items than `max` (`blocks.max`), nesting beyond level 8
+//! (`validation.nesting`); then its own publish-tier rules (`blocks.min` or `validation.minItems`,
+//! `validation.required`). Then, item by item in array order: the item's identifier used twice
+//! (`validation.uid` at the item), a block type the field does not allow (`blocks.notAllowed`, and
+//! nothing else of that block is checked), the item's unknown keys (`validation.unknownField`), and
+//! its fields by their own rules.
 //!
-//! A `_uid` is valid when it is a UUID string of 36 characters with hyphens, in any letter case
-//! and of any version (plan D5); it is stored in lowercase and never otherwise changed. An item
-//! without `_uid` gets a random version-4 identifier. An item whose `_uid` is not valid has no path
-//! of its own, so nothing inside it is checked; the write is refused at the field.
+//! A `_uid` is valid when it is a UUID string of 36 characters with hyphens, in any letter case and
+//! of any version; it is stored in lowercase and never otherwise changed. An item without `_uid`
+//! gets a random version-4 identifier. An item whose `_uid` is not valid has no path of its own, so
+//! nothing inside it is checked; the write is refused at the field.
 
 use std::collections::HashMap;
 
@@ -32,8 +32,8 @@ use crate::schema::messages::{
 use crate::schema::path::FieldPath;
 use crate::schema::problem::{Problem, Tier};
 
-/// The deepest level of blocks and list fields (TC-MODEL-05): a field's level is the number of
-/// blocks and list fields on the path from the document root to it, itself included.
+/// The deepest level of blocks and list fields: a field's level is the number of blocks and list
+/// fields on the path from the document root to it, itself included.
 pub(crate) const MAX_NESTING: usize = 8;
 
 /// The keys of a block that are not field handles.
@@ -62,9 +62,9 @@ impl Items<'_> {
 }
 
 impl Check<'_> {
-    /// A blocks field (6.11) or a list of structs (6.12): an array of item objects in editor
-    /// order, `null` meaning `[]`. Returns the value to store: the canonical array, or the input
-    /// itself when an item does not have the shape of an item (the write is refused then).
+    /// A blocks field or a list of structs: an array of item objects in editor order, `null`
+    /// meaning `[]`. Returns the value to store: the canonical array, or the input itself when an
+    /// item does not have the shape of an item (the write is refused then).
     pub(crate) fn collection(
         &mut self,
         field: &FieldDef,
@@ -87,7 +87,6 @@ impl Check<'_> {
         let level = self.depth + 1;
         let too_deep = level > MAX_NESTING && !elements.is_empty();
 
-        // The field's own rules.
         if objects.len() < elements.len() {
             self.invalid(path, TYPE);
         }
@@ -113,7 +112,6 @@ impl Check<'_> {
             return input.clone();
         }
 
-        // Its items, one level deeper.
         self.depth = level;
         let mut whole = objects.len() == elements.len();
         let mut stored = Vec::with_capacity(objects.len());
@@ -175,7 +173,6 @@ impl Check<'_> {
         field_path: &FieldPath,
     ) -> Option<Value> {
         let uid = match object.get("_uid") {
-            // 5.4 step 5: a new item gets a new random identifier.
             None => Uuid::new_v4(),
             // Reported at the field.
             Some(uid) => read::identifier(uid)?,
@@ -203,8 +200,8 @@ impl Check<'_> {
         };
 
         let mut stored = self.merge(fields, base, object, &path, items.reserved());
-        // 5.4 step 4: the unknown keys of the stored item with the same identifier under the same
-        // top-level field stay. They never replace a key the item now has.
+        // The unknown keys of the stored item with the same identifier under the same top-level
+        // field stay. They never replace a key the item now has.
         if let Some(unknown) = self.carry.get(&uid) {
             for (key, value) in unknown {
                 if !stored.contains_key(key) {
@@ -215,10 +212,9 @@ impl Check<'_> {
         Some(Value::Object(stored))
     }
 
-    /// An item of the resulting document with the identifier `uid` at `path`, in document order
-    /// (5.4 step 6). `input_set` tells whether it is in a field the input set. When an earlier
-    /// item has the same identifier and one of the two is in such a field, the later one is
-    /// `validation.uid`.
+    /// An item of the resulting document with the identifier `uid` at `path`, in document order.
+    /// `input_set` tells whether it is in a field the input set. When an earlier item has the same
+    /// identifier and one of the two is in such a field, the later one is `validation.uid`.
     pub(crate) fn identified(&mut self, uid: Uuid, path: &FieldPath, input_set: bool) {
         let earlier = self.uids.insert(uid, input_set);
         if let Some(earlier_input_set) = earlier {
@@ -230,7 +226,7 @@ impl Check<'_> {
     }
 
     /// The items of a top-level field that the input does not set: the field keeps its stored
-    /// value, and its identifiers take part in step 6 of 5.4.
+    /// value, and its identifiers take part in the duplicate check.
     pub(crate) fn kept(&mut self, field: &FieldDef, stored: &Value, path: &FieldPath) {
         let description = self.description;
         description.stored_items(&field.kind, stored, path, &mut |uid, path, _, _| {
@@ -238,8 +234,8 @@ impl Check<'_> {
         });
     }
 
-    /// The unknown keys of the stored items of a top-level field, by identifier, for step 4 of
-    /// 5.4. The first item with an identifier wins.
+    /// The unknown keys of the stored items of a top-level field, by identifier, which the items of
+    /// the input carry over. The first item with an identifier wins.
     pub(crate) fn carried(
         &self,
         field: &FieldDef,

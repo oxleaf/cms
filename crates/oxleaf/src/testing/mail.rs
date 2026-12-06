@@ -1,5 +1,4 @@
-//! The mailbox of test mode (docs/spec/harness.md 4.2, 4.3, 5.7): every mail an app hands to its
-//! mailer is captured, never sent.
+//! The mailbox of test mode: every mail an app hands to its mailer is captured, never sent.
 //!
 //! In test mode `OxleafServiceProvider` adds the mailer `oxleaf-mailbox` and makes it the app's
 //! default, and registers its transport, which keeps each mail in the app's [`Mailbox`]. One
@@ -19,8 +18,8 @@ use serde::Serialize;
 /// The name of the mailer, and of its driver, that captures the mails of test mode.
 pub(crate) const MAILER: &str = "oxleaf-mailbox";
 
-/// One captured mail (docs/spec/harness.md 4.3): the recipients, the subject, the plain text and
-/// the URLs found in the text, in order.
+/// One captured mail: the recipients, the subject, the plain text and the URLs found in the text,
+/// in order.
 #[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 pub struct CapturedMail {
     /// The recipients' addresses, separated by `, ` when there are several.
@@ -114,10 +113,10 @@ pub(crate) fn register(app: &mut Registrar) {
     });
 }
 
-/// The URLs in a text, in order (docs/spec/harness.md 4.3 rule 8): each run of characters that
-/// starts with `http://` or `https://` and ends before white space, without the punctuation that
-/// ends a sentence or closes a bracket after it (`…/reset-password/#abc.` gives `…/#abc`). A
-/// fragment stays: the reset and invitation links carry their token in it.
+/// The URLs in a text, in order: each run of characters that starts with `http://` or `https://`
+/// and ends before white space, without the punctuation that ends a sentence or closes a bracket
+/// after it (`…/reset-password/#abc.` gives `…/#abc`). A fragment stays: the reset and invitation
+/// links carry their token in it.
 pub(crate) fn links(text: &str) -> Vec<String> {
     const TRAILING: &[char] = &['.', ',', ';', ':', '!', '?', ')', ']', '}', '>', '"', '\''];
     let mut found = Vec::new();

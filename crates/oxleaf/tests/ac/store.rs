@@ -1,5 +1,4 @@
-//! STORE: the storage contract, its tables and its documents (docs/spec/storage.md 2 to 7,
-//! 12, 13).
+//! STORE: the storage contract, its tables and its documents.
 //!
 //! The tests whose names start with `ac_` are the checks of their ACs. The others test what the
 //! ACs stand on; they carry no AC ID. Every test runs on both databases, except the ACs tagged
@@ -58,8 +57,6 @@ fn ux_leaf(app: &TestApp, name: &str) -> LeafId {
 fn ux_user(name: &str) -> StampActor {
     StampActor::User(UserId::from_uuid(fixture_id(name)).expect("never nil"))
 }
-
-// --- ACs ---------------------------------------------------------------------------------------
 
 #[laravel::test]
 async fn ac_store_39_the_stored_status_follows_the_precedence() {
@@ -309,7 +306,7 @@ async fn ac_store_09_text_compares_by_code_point_and_search_is_tsvector_with_gin
 }
 
 /// The schema builder writes a time column as `timestamp without time zone`; each migration's
-/// statement changes it to `timestamptz` (storage.md 2.2, 3.10).
+/// statement changes it to `timestamptz`.
 #[laravel::test]
 async fn every_time_column_of_the_oxleaf_tables_is_timestamptz() {
     skip_unless_db!(Db::Postgres);
@@ -335,7 +332,7 @@ async fn every_time_column_of_the_oxleaf_tables_is_timestamptz() {
     assert!(columns.len() >= 25, "only {} time columns", columns.len());
 }
 
-/// The kind of 5.4 for an error, and the reason code for `Conflict` and `NotAllowedHere`. The
+/// The error kind of a storage error, and the reason code for `Conflict` and `NotAllowedHere`. The
 /// match has no wildcard, so a new variant cannot be left out.
 fn expected(error: &StorageError) -> (ErrorKind, Option<&'static str>) {
     match error {
@@ -506,8 +503,6 @@ fn ac_store_24_every_storage_error_has_its_kind_and_reason() {
         assert_eq!(reason(&converted), code, "{error:?}");
     }
 }
-
-// --- ACs on `Lab/base`: documents, titles and the tree ----------------------------------------
 
 fn at(text: &str) -> Timestamp {
     text.parse().expect("a time")
@@ -826,7 +821,7 @@ async fn ac_store_15_u0000_is_rejected_and_nothing_changes() {
         matches!(result, Err(StorageError::InvalidDocument { .. })),
         "{result:?}"
     );
-    // The transaction stays usable and committing it changes nothing (5.5 rule 9).
+    // The transaction stays usable and committing it changes nothing.
     assert_eq!(head(&tx, id("lab.c"), "lab-en").await.version, version);
     tx.commit().await.expect("committed");
     assert_eq!(
@@ -1299,8 +1294,6 @@ async fn ac_store_60_a_leaf_deeper_than_32_is_refused() {
     assert_eq!(result, Err(StorageError::TooDeep { depth: 33 }));
 }
 
-// --- What the ACs stand on ---------------------------------------------------------------------
-
 #[laravel::test]
 async fn the_app_has_one_storage_on_its_own_database() {
     let app = lab_app().await;
@@ -1456,8 +1449,6 @@ async fn the_lab_schemas_declare_what_storage_md_lists() {
         .collect();
     assert_eq!(lab_sites, ["lab-en", "lab-nl", "lab-de", "lab-fr"]);
 }
-
-// --- `Lab/base` and the primitives of sections 6 and 7 -------------------------------------------
 
 #[test]
 fn a_parent_has_storages_own_json_form() {
@@ -2370,9 +2361,7 @@ async fn a_draft_write_and_its_revision_keep_to_the_statement_budgets() {
     assert_eq!(reads, 3, "one statement per point read");
 }
 
-// --- ACs on the UX fixture: transactions, working drafts, live versions and revisions -----------
-
-/// The `StampNames` of a user of the UX fixture (admin-ux.md 4.8).
+/// The `StampNames` of a user of the UX fixture.
 fn ux_names(user: &str, name: &str) -> StampNames {
     StampNames {
         user: Some(UserId::from_uuid(fixture_id(user)).expect("never nil")),
@@ -2458,7 +2447,7 @@ fn stored_title(stored: Option<oxleaf::storage::StoredLeaf>) -> Value {
 /// Opens `n` connections of the app's pool before tasks race, so that tasks started at the same
 /// time also run at the same time: a task that must first open a fresh connection starts late and
 /// does not race at all. Only Postgres runs transactions side by side; on SQLite `begin` waits for
-/// the one writer (5.5 rule 8), so there is nothing to warm.
+/// the one writer, so there is nothing to warm.
 pub(crate) async fn warm_pool(app: &TestApp, n: usize) {
     if app.db() != Db::Postgres {
         return;
@@ -3507,8 +3496,6 @@ fn uuid_of(text: &str) -> uuid::Uuid {
     text.parse().expect("a UUID")
 }
 
-// --- Transactions and concurrency (5.5) ----------------------------------------------------------
-
 #[laravel::test]
 async fn begin_waits_for_the_one_writer_on_sqlite_only() {
     let app = TestApp::fixture(Fixture::Ux).await;
@@ -3543,7 +3530,7 @@ async fn begin_waits_for_the_one_writer_on_sqlite_only() {
 
     assert_eq!(read.title, "About us");
     match app.db() {
-        // 5.5 rule 8: one writer; `begin` waits for the process-wide write lock.
+        // One writer: `begin` waits for the process-wide write lock.
         Db::Sqlite => assert!(
             waiting,
             "the second begin did not wait for the first writer"
@@ -3645,7 +3632,7 @@ async fn busy_is_reported_when_another_connection_holds_the_sqlite_write_lock() 
         .expect("the other writer lets go");
     drop(other);
 
-    // 5.5 rules 8 and 9: the database lock is waited for up to 5 seconds, then reported as Busy.
+    // The database lock is waited for up to 5 seconds, then reported as Busy.
     assert_eq!(refused, Err(StorageError::Busy));
     assert!(
         waited >= std::time::Duration::from_millis(4500),
@@ -3709,7 +3696,7 @@ async fn busy_is_reported_for_a_deadlock() {
         results.push(task.await.expect("the task ran"));
     }
 
-    // 5.5 rule 9: a deadlock is reported as Busy; storage does not retry.
+    // A deadlock is reported as Busy; storage does not retry.
     let busy = results
         .iter()
         .filter(|result| **result == Err(StorageError::Busy))
@@ -3717,8 +3704,6 @@ async fn busy_is_reported_for_a_deadlock() {
     let done = results.iter().filter(|result| result.is_ok()).count();
     assert_eq!((busy, done), (1, 1), "{results:?}");
 }
-
-// --- Statement budgets of a save and a publish (13.2) ---------------------------------------------
 
 /// A revision of a save, from the working draft, with the stamp of `Lab/base`.
 fn saved_revision() -> NewRevision {
@@ -3837,8 +3822,6 @@ async fn ac_store_87_a_save_that_changes_everything_derived_and_its_publish_keep
         .collect();
     assert_eq!(keys, ["alpha prime", "alpha prime", "alfa"]);
 }
-
-// --- ACs of the tree: slugs, the enabled switch, moves, reorders, restore and purge (6.3 to 6.7) --
 
 /// A `PathChange` of a leaf on a site.
 fn path_change(leaf: LeafId, site: &str, old: &str, new: &str, had_live: bool) -> PathChange {
@@ -4817,8 +4800,6 @@ async fn ac_store_69_a_requested_slug_takes_effect_only_through_set_slug() {
     assert_eq!(after.version, published.version);
 }
 
-// --- The structural primitives (6.3 to 6.7): what the ACs stand on --------------------------------
-
 /// A new folder under `parent` in `Lab/base`, localized on the given sites with one slug.
 async fn new_folder(tx: &mut Tx, parent: LeafId, slug: &str, sites: &[&str]) -> LeafId {
     let folder = LeafId::new();
@@ -5330,10 +5311,8 @@ async fn a_restored_item_goes_back_to_its_saved_position_or_the_last() {
     assert_eq!(positions, [0, 1, 2]);
 }
 
-// --- Maintenance: scan, rewrite, rename and statistics (8.7, 13.3) -------------------------------
-
-/// The working-draft query on `Item` for `lab-en` with one filter (the data form S-12's
-/// `Leaf::<Item>::query().site("lab-en").working_draft().where_eq(..)` produces).
+/// The working-draft query on `Item` for `lab-en` with one filter (the data form the typed builder's
+/// `Leaf::<Item>::query().site("lab-en").working_draft().where_eq(..)` will produce).
 fn draft_items_where(filter: oxleaf::query::Filter) -> QuerySpec {
     QuerySpec {
         site: Some("lab-en".to_owned()),
@@ -5441,7 +5420,7 @@ async fn ac_store_80_a_scan_returns_every_stored_copy_once_page_by_page() {
     assert_eq!(count(DocKind::Scheduled), 0);
     assert_eq!(count(DocKind::Revision), 9);
 
-    // The order of 8.7: leaf `seq`, site handle, kind, revision number.
+    // The order: leaf `seq`, site handle, kind, revision number.
     let order: Vec<(&str, &str, DocKind, Option<u32>)> = items
         .iter()
         .map(|item| {
@@ -5917,8 +5896,6 @@ async fn ac_store_84_oxleaf_storage_stats_prints_the_statistics_as_one_json_obje
         "{stats}"
     );
 }
-
-// --- AC-STORE-94: a dispatch inside a caller's framework transaction ---------------------------
 
 #[laravel::test]
 async fn ac_store_94_a_callers_rollback_undoes_a_dispatch_its_audit_entry_and_its_event() {

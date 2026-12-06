@@ -1,5 +1,4 @@
-//! The test kit (docs/spec/harness.md sections 3 and 4). It exists only with the cargo feature
-//! `testing`.
+//! The test kit. It exists only with the cargo feature `testing`.
 //!
 //! This is test support code: public, so that fixture apps and site developers can use it, but
 //! outside any stability promise.
@@ -24,16 +23,13 @@
 //! }
 //! ```
 //!
-//! Every app the kit builds has its own database, copied from a template with every migration
-//! run, and its own clock. The database is removed when the last handle of the app is dropped.
-//! A site whose `OXLEAF_SITE_<HANDLE>_URL` the test does not set gets a default origin
-//! (docs/spec/harness.md 4.2). No app makes a `with_auth` call: Oxleaf needs no auth wiring in
-//! the app.
-//! The kit needs a Tokio runtime with the I/O and time drivers, such as the one of
-//! `#[laravel::test]`.
+//! Every app the kit builds has its own database, copied from a template with every migration run,
+//! and its own clock. The database is removed when the last handle of the app is dropped. A site
+//! whose `OXLEAF_SITE_<HANDLE>_URL` the test does not set gets a default origin. No app makes a
+//! `with_auth` call: Oxleaf needs no auth wiring in the app. The kit needs a Tokio runtime with the
+//! I/O and time drivers, such as the one of `#[laravel::test]`.
 //!
-//! Each build slice adds the methods that its module makes possible; a method whose module does
-//! not exist yet is absent.
+//! A method arrives with the module it needs; a method whose module does not exist yet is absent.
 
 mod app;
 pub mod bench;
@@ -71,25 +67,24 @@ pub use self::query::TestDatabase;
 pub use self::request::{TestRequest, TestResponse};
 pub use self::storage::framework_execute;
 pub use self::users::{Acting, SeedUser};
-/// The password of every user the kit provisions as active (docs/spec/harness.md 7.4).
+/// The password of every user the kit provisions as active.
 pub use self::ux::FIXTURE_PASSWORD;
 /// The now of the fixtures: where the clock of every app the kit builds starts.
 pub use crate::clock::FIXTURE_NOW;
 
-/// The default role `admin` of the test schemas (docs/spec/content-model.md 13): every leaf
-/// action and every capability. A registration needs a role that holds `users.manage` to boot
-/// (docs/spec/editorial-access.md 12.1). An addition to the kit of docs/spec/harness.md 4.2.
+/// The default role `admin` of the test schemas: every leaf action and every capability. A
+/// registration needs a role that holds `users.manage` to boot.
 #[must_use]
 pub fn admin_role() -> crate::auth::Role {
     crate::auth::Role::test_admin()
 }
 
-/// The seeds that live in the crate (docs/spec/harness.md 7): `TestApp::fixture(Fixture::Ux)`.
+/// The seeds that live in the crate: `TestApp::fixture(Fixture::Ux)`.
 ///
-/// `Bench10k` arrives with the query slice, which builds its seed.
+/// `Bench10k` arrives with the typed query API, which builds its seed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Fixture {
-    /// The UX fixture of docs/spec/admin-ux.md section 4 (harness.md 7.4).
+    /// The UX fixture: the content, sites, users and history the admin's tests run on.
     Ux,
 }
 
@@ -109,8 +104,7 @@ impl Fixture {
         }
     }
 
-    /// The seed's now: where its writes end and where a test-mode reset puts the clock
-    /// (docs/spec/harness.md 5.2 rule 5, 7.1 rule 5).
+    /// The seed's now: where its writes end and where a test-mode reset puts the clock.
     pub(crate) fn now(self) -> laravel::time::Timestamp {
         match self {
             Fixture::Ux => crate::clock::fixture_now(),
@@ -124,8 +118,8 @@ impl Fixture {
         }
     }
 
-    /// The default origin the kit gives a site of the seed's registration, where it is not the
-    /// one of a test schema (harness.md 4.2).
+    /// The default origin the kit gives a site of the seed's registration, where it is not the one
+    /// of a test schema.
     pub(crate) fn origin(self, site: &str) -> Option<&'static str> {
         match (self, site) {
             (Fixture::Ux, "brand-b-en") => Some("http://brand-b.localhost:8000"),
@@ -159,8 +153,8 @@ impl Fixture {
 /// The environment variable that selects the database of every app the kit builds in a process.
 const TEST_DB_VARIABLE: &str = "OXLEAF_TEST_DB";
 
-/// The variables the test kit reads in its own process, never an app (docs/spec/starter-hosting.md
-/// 8.1): not in the catalogue, and not reported as unknown by an app the kit builds.
+/// The variables the test kit reads in its own process, never an app: not in the catalogue, and not
+/// reported as unknown by an app the kit builds.
 pub(crate) const KIT_VARIABLES: [&str; 2] = [TEST_DB_VARIABLE, database::PG_URL_VARIABLE];
 
 /// The two databases every `rust`, `cli`, `mcp` and `bench` check runs on.

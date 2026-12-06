@@ -1,15 +1,14 @@
-//! How storage runs SQL (docs/spec/storage.md 2.1, D-FIT-05): runtime-built statements with
-//! typed binds (`laravel::db::Value`) on the app's default connection of Laravel Rust, on the
-//! storage handle or on the transaction of a `Tx`, read back with `laravel::db::FromRow`.
+//! How storage runs SQL: runtime-built statements with typed binds (`laravel::db::Value`) on the
+//! app's default connection of Laravel Rust, on the storage handle or on the transaction of a `Tx`,
+//! read back with `laravel::db::FromRow`.
 //!
-//! Every statement goes through [`Exec`], the one wrapper of 2.1. Inside `Tx::scope` a `Tx` runs
-//! its statements on the default connection, which then joins the transaction (5.1). It counts the
-//! statement for `Storage::statements_executed` (13.2), truncates a bound time to whole
-//! milliseconds (2.2 rule 2), sends a read on the connection to the write connection (5.5 rule 3,
-//! D-FIT-08), runs a write that returns rows through the framework's returning methods, and maps
-//! database errors to `StorageError` (`Busy` for a lock timeout, a deadlock or a serialization
-//! failure; `Database` for the rest, 5.5 rule 9). Placeholders are `$1`, `$2`, … on both databases; the forms that
-//! differ per database are those of [`Backend`].
+//! Every statement goes through [`Exec`], the one wrapper. Inside `Tx::scope` a `Tx` runs its
+//! statements on the default connection, which then joins the transaction. It counts the statement
+//! for `Storage::statements_executed`, truncates a bound time to whole milliseconds, sends a read
+//! on the connection to the write connection, runs a write that returns rows through the
+//! framework's returning methods, and maps database errors to `StorageError` (`Busy` for a lock
+//! timeout, a deadlock or a serialization failure; `Database` for the rest). Placeholders are `$1`,
+//! `$2`, … on both databases; the forms that differ per database are those of [`Backend`].
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,7 +28,7 @@ use crate::site::SiteRegistry;
 
 /// The app's default connection, as storage holds it.
 pub(crate) type Connection = AnyConnection;
-/// The framework's transaction handle of a `Tx` (FA-1).
+/// The framework's transaction handle of a `Tx`.
 pub(crate) type Transaction = AnyTransaction<'static>;
 
 /// What a storage handle and its transactions share.
@@ -38,16 +37,15 @@ pub(crate) struct Shared {
     pub(crate) schema: Arc<SchemaDescription>,
     pub(crate) sites: Arc<SiteRegistry>,
     pub(crate) clock: Arc<dyn Clock>,
-    /// The roles the app registered (docs/spec/editorial-access.md 12.1). Not storage's own: the
-    /// auth module checks role handles against them when it writes users inside a `Tx`
-    /// (`oxleaf::auth::provision`), which needs no app context. Empty for a handle that
-    /// `oxleaf::storage::open` built.
+    /// The roles the app registered. Not storage's own: the auth module checks role handles against
+    /// them when it writes users inside a `Tx` (`oxleaf::auth::provision`), which needs no app
+    /// context. Empty for a handle that `oxleaf::storage::open` built.
     pub(crate) roles: Arc<Roles>,
-    /// The index plan of the schema description, built once at boot (8.4).
+    /// The index plan of the schema description, built once at boot.
     pub(crate) plan: IndexPlan,
-    /// The site layout fingerprint of the registry (8.6).
+    /// The site layout fingerprint of the registry.
     pub(crate) layout: String,
-    /// The content types this process found current (8.6).
+    /// The content types this process found current.
     pub(crate) current_scopes: CurrentScopes,
     /// The statements the handle and its transactions have executed since boot.
     statements: AtomicU64,
@@ -90,7 +88,7 @@ impl Shared {
 pub(crate) struct Exec<'a> {
     target: Target<'a>,
     shared: &'a Shared,
-    /// Whether its statements count for `Storage::statements_executed` (13.2).
+    /// Whether its statements count for `Storage::statements_executed`.
     counted: bool,
 }
 
@@ -104,7 +102,7 @@ enum Target<'a> {
 }
 
 impl<'a> Exec<'a> {
-    /// Statements on the handle's connection, each a single, self-contained statement (5.6).
+    /// Statements on the handle's connection, each a single, self-contained statement.
     pub(crate) fn connection(connection: &'a AnyConnection, shared: &'a Shared) -> Exec<'a> {
         Exec {
             target: Target::Connection(connection),
@@ -160,11 +158,10 @@ impl<'a> Exec<'a> {
         }
     }
 
-    /// The same connection or transaction for storage's own bookkeeping, whose statements are
-    /// not counted: the reads of `oxleaf_index_state` that decide whether a query may use an
-    /// index key (8.6), and the once-per-process version check. A refused query then reports
-    /// `IndexStale` without a counted statement (10.8), and the first indexed query after boot
-    /// keeps its budget (13.2).
+    /// The same connection or transaction for storage's own bookkeeping, whose statements are not
+    /// counted: the reads of `oxleaf_index_state` that decide whether a query may use an index key,
+    /// and the once-per-process version check. A refused query then reports `IndexStale` without a
+    /// counted statement, and the first indexed query after boot keeps its budget.
     pub(crate) fn uncounted(&mut self) -> Exec<'_> {
         let target = match &mut self.target {
             Target::Connection(connection) => Target::Connection(connection),
@@ -189,10 +186,10 @@ impl<'a> Exec<'a> {
     }
 
     /// Runs `work` once what these statements wrote and read is committed: right away on storage's
-    /// connection when its task has no transaction open, else as after-commit work of the
-    /// outermost transaction, which a rollback discards (5.5 rule 10). On the connection the
-    /// framework finds the transaction its task runs in (`db::after_commit`), the scope of a `Tx`
-    /// included; a `Tx` outside its scope registers on its own transaction.
+    /// connection when its task has no transaction open, else as after-commit work of the outermost
+    /// transaction, which a rollback discards. On the connection the framework finds the
+    /// transaction its task runs in (`db::after_commit`), the scope of a `Tx` included; a `Tx`
+    /// outside its scope registers on its own transaction.
     ///
     /// # Errors
     ///
@@ -211,8 +208,8 @@ impl<'a> Exec<'a> {
     }
 
     /// The statement with its binds, counted. A read on the connection asks for the write
-    /// connection, so it never reads from a replica that lags behind (5.5 rule 3); a statement
-    /// in a transaction runs on the writer anyway.
+    /// connection, so it never reads from a replica that lags behind; a statement in a transaction
+    /// runs on the writer anyway.
     fn query(&mut self, sql: &str, binds: Vec<Value<'_>>) -> Result<AnyQuery<'_>, StorageError> {
         let mut query = match &mut self.target {
             Target::Connection(connection) => connection
@@ -291,12 +288,12 @@ impl<'a> Exec<'a> {
             .map_err(database_error)
     }
 
-    /// A query-builder chain on `table` for the audit log and the auth tables (D-FIT-05), on the
-    /// default connection with the write connection for reads (5.5 rule 3). Inside `Tx::scope`
-    /// the connection joins the `Tx`'s transaction; through the `Reader` it reads committed
-    /// state. The builder takes the connection handle, not `db::table`, because a `Tx` also runs
-    /// outside an app context (provisioning, the test kit), where `db::table` cannot resolve the
-    /// default connection. Not counted (13.2): these statements are not storage's own.
+    /// A query-builder chain on `table` for the audit log and the auth tables, on the default
+    /// connection with the write connection for reads. Inside `Tx::scope` the connection joins the
+    /// `Tx`'s transaction; through the `Reader` it reads committed state. The builder takes the
+    /// connection handle, not `db::table`, because a `Tx` also runs outside an app context
+    /// (provisioning, the test kit), where `db::table` cannot resolve the default connection. Not
+    /// counted: these statements are not storage's own.
     ///
     /// # Errors
     ///
@@ -315,7 +312,7 @@ impl<'a> Exec<'a> {
     }
 }
 
-/// A bound value as storage binds it: a time truncated to whole milliseconds (2.2 rule 2).
+/// A bound value as storage binds it: a time truncated to whole milliseconds.
 fn milliseconds(value: Value<'_>) -> Value<'_> {
     match value {
         Value::Timestamp(Some(at)) => Value::Timestamp(Some(time::truncate(at))),
@@ -323,9 +320,9 @@ fn milliseconds(value: Value<'_>) -> Value<'_> {
     }
 }
 
-/// A `json` column, decoded by the framework and given the number forms of 2.5, so it reads back
-/// the same from both databases (D-STORE-13): Postgres keeps `jsonb` numbers as decimals and
-/// writes them without an exponent, SQLite keeps the canonical text.
+/// A `json` column, decoded by the framework and given the canonical number forms, so it reads back
+/// the same from both databases: Postgres keeps `jsonb` numbers as decimals and writes them without
+/// an exponent, SQLite keeps the canonical text.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct StoredJson(pub(crate) serde_json::Value);
 
@@ -340,7 +337,7 @@ impl Decode for StoredJson {
 /// Commits the framework transaction, or releases its savepoint. After-commit work that fails does
 /// not undo a root commit: the framework then returns an `AfterCommitError` although the data is
 /// committed (`laravel-rust-core-0.2.0/src/db/callbacks.rs:306-327`), so the error is reported and
-/// the commit succeeds (5.5 rule 10; actions.md 3.4 step 10).
+/// the commit succeeds.
 pub(crate) async fn commit(transaction: Transaction) -> Result<(), StorageError> {
     match transaction.commit().await {
         Ok(()) => Ok(()),
@@ -364,8 +361,8 @@ pub(crate) async fn rollback(transaction: Transaction) -> Result<(), StorageErro
     transaction.rollback().await.map_err(database_error)
 }
 
-/// `Busy` for a lock timeout, a deadlock or a serialization failure; `Database` otherwise
-/// (5.5 rule 9). Storage never retries.
+/// `Busy` for a lock timeout, a deadlock or a serialization failure; `Database` otherwise. Storage
+/// never retries.
 pub(crate) fn database_error(error: laravel::Error) -> StorageError {
     let busy = error
         .downcast_ref::<sqlx::Error>()
@@ -382,7 +379,7 @@ pub(crate) fn database_error(error: laravel::Error) -> StorageError {
 /// Whether the database reported a lock that was not obtained in time, a deadlock or a
 /// serialization failure: the Postgres SQLSTATEs `40001`, `40P01` and `55P03`, and every SQLite
 /// result code whose primary code is `SQLITE_BUSY` (5) or `SQLITE_LOCKED` (6), read as the
-/// framework's own check reads them, which is not public (docs/spec/architecture.md section 10).
+/// framework's own check reads them, which is not public.
 fn is_busy(error: &dyn sqlx::error::DatabaseError) -> bool {
     #[cfg(feature = "postgres")]
     if let Some(error) = error.try_downcast_ref::<sqlx::postgres::PgDatabaseError>() {
@@ -422,10 +419,9 @@ mod tests {
         bytes: i64,
     }
 
-    /// The statements of the storage slice stand on this (FA-2, verified): runtime SQL with
-    /// typed binds, affected-row counts, `RETURNING` rows through the framework's returning
-    /// methods, and every logical type read back the same on both databases, counted once per
-    /// statement (13.2).
+    /// Storage's statements stand on this: runtime SQL with typed binds, affected-row counts,
+    /// `RETURNING` rows through the framework's returning methods, and every logical type read back
+    /// the same on both databases, counted once per statement.
     #[laravel::test]
     async fn statements_bind_count_and_read_back_every_logical_type() {
         let app = TestApp::builder()
@@ -513,7 +509,7 @@ mod tests {
             .expect("one row");
         assert_eq!(read.id, leaf);
         assert_eq!(read.parent_id, None);
-        // Truncated to whole milliseconds before it was bound (2.2 rule 2).
+        // Truncated to whole milliseconds before it was bound.
         assert_eq!(read.created_at, at("2026-12-01T12:00:00.123Z"));
         assert_eq!(
             read.body,
@@ -565,7 +561,7 @@ mod tests {
         assert!(matches!(backend, Backend::Postgres | Backend::Sqlite));
     }
 
-    /// The nil UUID never enters Oxleaf from a row (2.3).
+    /// The nil UUID never enters Oxleaf from a row.
     #[laravel::test]
     async fn a_nil_identifier_in_a_row_is_a_database_error() {
         let app = TestApp::builder()

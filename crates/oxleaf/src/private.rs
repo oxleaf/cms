@@ -3,8 +3,8 @@
 //!
 //! No function here bounds a type parameter by `FieldValue`: the generated code reaches a field
 //! type's items through `<T as SealedFieldValue>::…` paths and hands plain values and function
-//! pointers to these helpers, so a field type outside the table of docs/spec/content-model.md 2.4
-//! gives one error at the site's own tokens (see `crate::schema::field_value`).
+//! pointers to these helpers, so a Rust type that is not a field type gives one error at the site's
+//! own tokens (see `crate::schema::field_value`).
 
 use serde_json::Value;
 pub use serde_json::{Map, Value as JsonValue};
@@ -143,7 +143,7 @@ pub fn field(builder: &mut SchemaBuilder, spec: FieldSpec<'_>, describe: Describ
     }
 }
 
-/// The implicit title field of a content type without a declared one (3.3).
+/// The implicit title field of a content type without a declared one.
 #[must_use]
 pub fn implicit_title(tab: Option<&str>) -> FieldDef {
     FieldDef {
@@ -187,13 +187,11 @@ pub fn write(fields: &mut Fields, handle: &str, value: Value) {
     fields.insert(handle.to_owned(), value);
 }
 
-// --- Compile-time checks (docs/spec/content-model.md 2.5, 2.6) -----------------------------------
-//
 // The derives emit, per field, a constant that reads `<T as SealedFieldValue>::INFO` and panics
-// with the normative message where a rule does not hold. The panic sits in the generated code,
+// with its compile-time message where a rule does not hold. The panic sits in the generated code,
 // spanned at the site's offending tokens; these functions only answer questions and never panic.
 
-/// A `#[field(...)]` option whose field types the table of 2.5 lists.
+/// A `#[field(...)]` option that applies to some field types only.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FieldOption {
     Required,
@@ -208,7 +206,7 @@ pub enum FieldOption {
     Headings,
 }
 
-/// Whether `option` applies to the field type (the table of 2.5; CE-10).
+/// Whether `option` applies to the field type.
 #[must_use]
 pub const fn allows(field: FieldInfo, option: FieldOption) -> bool {
     let collection = matches!(
@@ -237,7 +235,7 @@ pub const fn allows(field: FieldInfo, option: FieldOption) -> bool {
     }
 }
 
-/// Whether the field type can be `#[shared]` (2.5; CE-08).
+/// Whether the field type can be `#[shared]`.
 #[must_use]
 pub const fn shareable(field: FieldInfo) -> bool {
     !matches!(
@@ -246,7 +244,7 @@ pub const fn shareable(field: FieldInfo) -> bool {
     )
 }
 
-/// Whether the field type can be `#[indexed]` (2.5; CE-09).
+/// Whether the field type can be `#[indexed]`.
 #[must_use]
 pub const fn indexable(field: FieldInfo) -> bool {
     !matches!(
@@ -255,13 +253,13 @@ pub const fn indexable(field: FieldInfo) -> bool {
     )
 }
 
-/// A `number` or `select` field declared without `Option`: it always has a value (CE-12).
+/// A `number` or `select` field declared without `Option`: it always has a value.
 #[must_use]
 pub const fn needs_default(field: FieldInfo) -> bool {
     matches!(field.ty, FieldType::Number | FieldType::Select) && !field.nullable
 }
 
-/// A `text` field, the only type a title field may have (CE-13, CE-14).
+/// A `text` field, the only type a title field may have.
 #[must_use]
 pub const fn is_text(field: FieldInfo) -> bool {
     matches!(field.ty, FieldType::Text)
@@ -273,14 +271,13 @@ pub const fn is_relation(field: FieldInfo) -> bool {
     matches!(field.ty, FieldType::Relation)
 }
 
-/// A `relation` field declared with `Rel` without a type parameter, which needs `to(...)`
-/// (CE-21).
+/// A `relation` field declared with `Rel` without a type parameter, which needs `to(...)`.
 #[must_use]
 pub const fn untyped_relation(field: FieldInfo) -> bool {
     is_relation(field) && !field.typed_relation
 }
 
-/// A `relation` field declared with `Rel<T>`, on which `to(...)` is not allowed (CE-21).
+/// A `relation` field declared with `Rel<T>`, on which `to(...)` is not allowed.
 #[must_use]
 pub const fn typed_relation(field: FieldInfo) -> bool {
     is_relation(field) && field.typed_relation
@@ -298,15 +295,14 @@ pub const fn is_decimal(field: FieldInfo) -> bool {
     is_number(field) && field.decimal
 }
 
-/// A field group with a `#[shared]` or `#[indexed]` field, or a list of such groups: not
-/// allowed inside a block (CE-26).
+/// A field group with a `#[shared]` or `#[indexed]` field, or a list of such groups: not allowed
+/// inside a block.
 #[must_use]
 pub const fn keyed_in_block(field: FieldInfo) -> bool {
     field.keyed || field.item_keyed
 }
 
-/// A list of field groups with a `#[shared]` or `#[indexed]` field: not allowed anywhere
-/// (CE-26).
+/// A list of field groups with a `#[shared]` or `#[indexed]` field: not allowed anywhere.
 #[must_use]
 pub const fn keyed_list(field: FieldInfo) -> bool {
     field.item_keyed
@@ -330,7 +326,7 @@ pub fn group_field<G: FieldGroup>(builder: &mut SchemaBuilder) -> FieldDescripti
 }
 
 /// The value of an embedded struct of a stored object: readable when it is an object (the read
-/// form of docs/spec/content-model.md 6.12), whose fields are read one by one.
+/// form), whose fields are read one by one.
 pub fn read_group<G: FieldGroup>(value: &Value) -> Option<G> {
     value.as_object().map(G::from_fields)
 }
@@ -356,8 +352,8 @@ pub fn option_value<E: Options>(option: &E) -> Value {
     Value::from(option.value())
 }
 
-/// The option of a stored value: a string equal to one of the option values (the read form of
-/// a select, docs/spec/content-model.md 6.7).
+/// The option of a stored value: a string equal to one of the option values (the read form of a
+/// select).
 pub fn read_option<E: Options>(value: &Value) -> Option<E> {
     crate::schema::document::read::option(value, E::from_value)
 }
@@ -410,7 +406,7 @@ mod tests {
         T::INFO
     }
 
-    /// The field types of the table of 2.4, by name.
+    /// Every field type, by name.
     fn every_type() -> Vec<(&'static str, FieldInfo)> {
         vec![
             ("text", info::<String>()),

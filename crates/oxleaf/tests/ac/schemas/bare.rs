@@ -1,6 +1,6 @@
-//! A content type that derives `ContentType` and nothing else (AC-SCHEMA-65): no `Serialize`,
-//! `Deserialize`, `Default` or `Clone`. Registered in an app with one site group and one site,
-//! and the default role `admin`.
+//! A content type that derives `ContentType` and nothing else: no `Serialize`, `Deserialize`,
+//! `Default` or `Clone`. Registered in an app with one site group and one site, and the default
+//! role `admin`.
 
 use oxleaf::prelude::*;
 

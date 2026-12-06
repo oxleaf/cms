@@ -1,4 +1,4 @@
-//! `oxleaf:mcp`: the MCP server over standard input and output (docs/spec/actions.md 12.11).
+//! `oxleaf:mcp`: the MCP server over standard input and output.
 //!
 //! `./app oxleaf:mcp` serves the same [`McpServer`] as `/mcp` for a local agent, one JSON-RPC
 //! message per line, until standard input closes (exit 0).
@@ -16,15 +16,15 @@
 //! 4. Standard output carries only MCP messages: nothing here writes to the console's standard
 //!    output, and the framework logs to the log channel. When the log channel writes to standard
 //!    output, the command refuses to start: a message on standard error, exit 10, nothing on
-//!    standard output. The boot recognises the command from the process's arguments and then
-//!    writes none of Oxleaf's boot log lines (the test-mode warning of docs/spec/harness.md 5.1
-//!    rule 5 among them), so the refusal comes before any of them ([`refuses_to_start`]).
-//! 5. The time limit of 12.8 applies (`McpServer` runs every `tools/list` and `tools/call` under
-//!    it). The body limit and the rate limit are stages of the route `/mcp` and do not apply.
+//!    standard output. The boot recognises the command from the process's arguments and then writes
+//!    none of Oxleaf's boot log lines (the test-mode warning among them), so the refusal comes
+//!    before any of them ([`refuses_to_start`]).
+//! 5. The time limit of `OXLEAF_MCP_TIMEOUT_MS` applies (`McpServer` runs every `tools/list` and
+//!    `tools/call` under it). The body limit and the rate limit are stages of the route `/mcp` and
+//!    do not apply.
 //!
-//! The framework's request context does not follow `rmcp` into the tasks it spawns, so the
-//! handler holds the command's context and re-enters it (12.7, "Framework assumptions to verify"
-//! #9 holds).
+//! The framework's request context does not follow `rmcp` into the tasks it spawns, so the handler
+//! holds the command's context and re-enters it.
 
 use std::borrow::Cow;
 use std::ffi::OsString;
@@ -55,16 +55,16 @@ use crate::action::{Error, ErrorData, ErrorKind, Principal};
 use crate::cli::CliEnvironment;
 use crate::install::OxleafConfig;
 
-/// The name of the command (docs/spec/actions.md 11.1).
+/// The name of the command.
 pub(crate) const COMMAND: &str = "oxleaf:mcp";
 
-/// The JSON-RPC error of a request whose token is no longer valid (12.11 rule 3).
+/// The JSON-RPC error of a request whose token is no longer valid.
 const TOKEN_INVALID: ErrorCode = ErrorCode(-32001);
 
-/// Its message, exactly (12.11 rule 3).
+/// Its message, exactly.
 const TOKEN_INVALID_MESSAGE: &str = "unauthenticated";
 
-/// The exit code of a refusal because the log channel writes to standard output (11.5).
+/// The exit code of a refusal because the log channel writes to standard output.
 const LOGS_ON_STDOUT: u8 = 10;
 
 /// The message of that refusal, on standard error.
@@ -115,9 +115,9 @@ impl Command for McpCommand {
 }
 
 /// Whether the boot is that of a process that runs `oxleaf:mcp` with a log channel on standard
-/// output: such a boot writes none of Oxleaf's log lines, so standard output stays empty until
-/// the command refuses to start (12.11 rule 4, docs/spec/harness.md 5.1 rule 5). The framework
-/// names the command only after the boot, so the process's arguments tell.
+/// output: such a boot writes none of Oxleaf's log lines, so standard output stays empty until the
+/// command refuses to start. The framework names the command only after the boot, so the process's
+/// arguments tell.
 pub(crate) fn refuses_to_start(config: &Config) -> bool {
     logs_to_stdout(&config.logging) && runs_this_command(std::env::args_os().skip(1))
 }
@@ -162,13 +162,13 @@ fn is_global_option(argument: &OsString) -> bool {
 }
 
 /// Writes a refusal to start on standard error as one line of `Error::to_json()` and returns its
-/// exit code; standard output stays empty (12.11 rule 1).
+/// exit code; standard output stays empty.
 fn refuse(console: &mut Console, error: &Error) -> u8 {
     console.error(error.to_json().to_string());
     error.kind.exit_code()
 }
 
-/// An `internal` error whose cause goes to the log, never to the output (actions.md 4.2).
+/// An `internal` error whose cause goes to the log, never to the output.
 fn internal(cause: &Error) -> Error {
     laravel::report(laravel::Error::msg(format!("oxleaf: {}", cause.message)));
     Error::new(ErrorKind::Internal, "Internal error.", ErrorData::None)
@@ -221,10 +221,10 @@ async fn serve(server: StdioServer) -> laravel::Result<u8> {
 }
 
 /// The handler of `oxleaf:mcp`: the command's [`McpServer`], with the token checked again before
-/// every request (12.11 rule 3).
+/// every request.
 struct StdioServer {
     server: McpServer,
-    /// The secret of `OXLEAF_TOKEN`; never logged (docs/spec/starter-hosting.md 8.2 rule 6).
+    /// The secret of `OXLEAF_TOKEN`; never logged.
     secret: String,
 }
 

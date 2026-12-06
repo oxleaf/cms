@@ -1,12 +1,11 @@
-//! Provisioning (docs/spec/editorial-access.md 11.11): creating users, invitations and agent
-//! tokens without an acting user, for `oxleaf:user` (docs/spec/starter-hosting.md) and for seeds
-//! (docs/spec/harness.md 7.1).
+//! Provisioning: creating users, invitations and agent tokens without an acting user, for
+//! `oxleaf:user` and for seeds.
 //!
-//! The functions run inside the caller's `Tx`: they check the form rules of 11.6 (and the
-//! password rule of 11.5) or of 13.4, but no permission, write no audit entry and send no mail.
-//! The actor of the user's first version is the `system` actor (12.10), and every time comes from
-//! the app clock. They need no app context: the clock, the sites, the panels and the roles come
-//! with the `Tx`.
+//! The functions run inside the caller's `Tx`: they check the form rules of a user (and the
+//! password rule) or of a token, but no permission, write no audit entry and send no mail. The
+//! actor of the user's first version is the `system` actor, and every time comes from the app
+//! clock. They need no app context: the clock, the sites, the panels and the roles come with the
+//! `Tx`.
 //!
 //! ```ignore
 //! let mut tx = app.storage().begin().await?;
@@ -23,8 +22,8 @@
 //! tx.commit().await?;
 //! ```
 //!
-//! [`token`] (section 13) stores an agent token for its owner, with a fixed secret when one is
-//! given (a seed's), else a new random one that nobody learns.
+//! [`token`] stores an agent token for its owner, with a fixed secret when one is given (a seed's),
+//! else a new random one that nobody learns.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -44,15 +43,15 @@ use crate::id::{AssignmentId, TokenId, UserId};
 use crate::schema::{Email, FieldPath, Problem, Tier};
 use crate::storage::{Shared, Tx};
 
-/// The most characters a user's name has, after trimming (11.6).
+/// The most characters a user's name has, after trimming.
 const NAME_MAX: u32 = 120;
 
-/// The message keys of the user form rules of 11.6 that are this spec's own.
+/// The message keys of the user form rules that are Oxleaf's own.
 const EMAIL_TAKEN: &str = "users.emailTaken";
 const ROLES_REQUIRED: &str = "users.rolesRequired";
 const CHOOSE_PANEL: &str = "users.choosePanel";
 
-/// A user to create without an acting user (11.11).
+/// A user to create without an acting user.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ProvisionUser {
     /// A fixed identifier (a seed's `fixture_id("user.<name>")`); a new random one when `None`.
@@ -67,7 +66,7 @@ pub struct ProvisionUser {
     pub last_sign_in_at: Option<Timestamp>,
 }
 
-/// The `Debug` form leaves the password out (11.5).
+/// The `Debug` form leaves the password out.
 impl fmt::Debug for ProvisionUser {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ProvisionUser")
@@ -85,17 +84,16 @@ impl fmt::Debug for ProvisionUser {
 
 /// Creates a user with its role assignments inside `tx`, and returns its identifier.
 ///
-/// The user gets version 1, the theme `system`, `created_at` and `updated_at` from the app
-/// clock, and the `system` actor as the actor of that version. The password is stored as its
-/// Argon2id hash. Assignments that are equal in role, scope and panels are stored once; a panel
-/// named twice in one limit counts once. An assignment's identifier is derived from the user's
-/// identifier and its place in the stored list, so a seed that provisions the same user stores
-/// the same rows (docs/spec/harness.md 7.1 rule 1).
+/// The user gets version 1, the theme `system`, `created_at` and `updated_at` from the app clock,
+/// and the `system` actor as the actor of that version. The password is stored as its Argon2id
+/// hash. Assignments that are equal in role, scope and panels are stored once; a panel named twice
+/// in one limit counts once. An assignment's identifier is derived from the user's identifier and
+/// its place in the stored list, so a seed that provisions the same user stores the same rows.
 ///
 /// # Errors
 ///
-/// - `InvalidInput` for a role, site group, site or panel handle that is not registered, or a
-///   panel that is not one of the scope's site group (11.6).
+/// - `InvalidInput` for a role, site group, site or panel handle that is not registered, or a panel
+///   that is not one of the scope's site group.
 /// - `ValidationFailed` with the problems of the form rules, in this order: `name` (1 to 120
 ///   characters after trimming: `validation.required`, `validation.maxLength`), `email`
 ///   (`validation.email`, then `users.emailTaken`), `password` (`auth.passwordTooShort`,
@@ -197,8 +195,7 @@ pub(super) async fn create(
     })
 }
 
-/// The `system` actor as a record names it (12.10): the actor of a provisioned user's first
-/// version.
+/// The `system` actor as a record names it: the actor of a provisioned user's first version.
 fn system() -> ActorRef {
     ActorRef {
         kind: ActorKind::System,
@@ -209,8 +206,8 @@ fn system() -> ActorRef {
     }
 }
 
-/// The problem of the name rule of 11.6 for a trimmed name: 1 to 120 characters
-/// (`validation.required`, `validation.maxLength` with `max`), on the path `name`.
+/// The problem of the name rule for a trimmed name: 1 to 120 characters (`validation.required`,
+/// `validation.maxLength` with `max`), on the path `name`.
 pub(super) fn name_problem(trimmed: &str) -> Option<Problem> {
     let length = trimmed.chars().count();
     if length == 0 {
@@ -229,9 +226,8 @@ pub(super) fn name_problem(trimmed: &str) -> Option<Problem> {
     }
 }
 
-/// The email rules of 11.6 on the path `email`: a valid address (content-model.md 6.6,
-/// `validation.email`) that no user has as `email_key` yet (`users.emailTaken`). The address
-/// without surrounding blanks when both hold.
+/// The email rules on the path `email`: a valid address (`validation.email`) that no user has as
+/// `email_key` yet (`users.emailTaken`). The address without surrounding blanks when both hold.
 pub(super) async fn email_check(tx: &mut Tx, email: &str) -> Result<Result<Email, Problem>, Error> {
     let Ok(email) = Email::try_from(email) else {
         return Ok(Err(Problem::new(
@@ -250,9 +246,8 @@ pub(super) async fn email_check(tx: &mut Tx, email: &str) -> Result<Result<Email
     Ok(Ok(email))
 }
 
-/// The assignment rules of 11.6: at least one assignment (`users.rolesRequired` on
-/// `assignments`), and a panel limit names at least one panel (`users.choosePanel` on
-/// `assignments.{index}.panels`).
+/// The assignment rules: at least one assignment (`users.rolesRequired` on `assignments`), and a
+/// panel limit names at least one panel (`users.choosePanel` on `assignments.{index}.panels`).
 pub(super) fn assignment_problems(assignments: &[AssignmentInput]) -> Vec<Problem> {
     let mut problems = Vec::new();
     if assignments.is_empty() {
@@ -362,7 +357,7 @@ pub(super) async fn replace_invitation(
     Ok(secret.token)
 }
 
-/// An agent token to create for its owner without an acting user (11.11, 13.1).
+/// An agent token to create for its owner without an acting user.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ProvisionToken {
     /// A fixed identifier (a seed's `fixture_id("token.<name>")`); a new random one when `None`.
@@ -381,7 +376,7 @@ pub struct ProvisionToken {
     pub last_used_at: Option<Timestamp>,
 }
 
-/// The `Debug` form leaves the secret out (13.1).
+/// The `Debug` form leaves the secret out.
 impl fmt::Debug for ProvisionToken {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ProvisionToken")
@@ -396,11 +391,11 @@ impl fmt::Debug for ProvisionToken {
     }
 }
 
-/// Creates an agent token for its owner inside `tx`, and returns its identifier (11.11).
+/// Creates an agent token for its owner inside `tx`, and returns its identifier.
 ///
 /// The token is stored with the trimmed name, the scopes with `view` added to every site that has
-/// another action (13.4 step 4), `created_at` from the app clock, and the secret only as its hash.
-/// The owner's status and permissions are not checked: provisioning checks no permission.
+/// another action, `created_at` from the app clock, and the secret only as its hash. The owner's
+/// status and permissions are not checked: provisioning checks no permission.
 ///
 /// # Errors
 ///
@@ -408,8 +403,8 @@ impl fmt::Debug for ProvisionToken {
 ///   base64url (pointer `/secret`), for a site handle that is not registered and for an action
 ///   other than `view`, `edit`, `publish` and `delete` (pointers into `/scopes`).
 /// - `NotFound` (resource `user`) for an unknown owner.
-/// - `ValidationFailed` with the problems of the form rules of 13.4 step 3, in this order:
-///   `name` (`validation.required`, `validation.maxLength`, `tokens.nameTaken`), `scopes`
+/// - `ValidationFailed` with the problems of the token form rules, in this order: `name`
+///   (`validation.required`, `validation.maxLength`, `tokens.nameTaken`), `scopes`
 ///   (`tokens.scopeRequired`).
 /// - `Internal` when the database fails or the system has no random bytes.
 pub async fn token(tx: &mut Tx, input: ProvisionToken) -> Result<TokenId, Error> {

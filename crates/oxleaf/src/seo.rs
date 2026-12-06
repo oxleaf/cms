@@ -1,4 +1,4 @@
-//! The built-in `Seo` field group (docs/spec/delivery.md 15.1).
+//! The built-in `Seo` field group.
 
 use crate::id::AssetId;
 

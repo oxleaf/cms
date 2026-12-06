@@ -1,12 +1,11 @@
-//! AUDLOG: the audit log (docs/spec/editorial-access.md 14).
+//! AUDLOG: the audit log.
 //!
 //! AC-AUDLOG-17 is a static check (`tests/harness/checks/editorial.checks.ts`). The ACs of the
-//! reads `audit_list` and `audit_get` run through the read registry as a principal (the end of
-//! this file). The tests without an AC ID test what the audit ACs stand on, through `AuditLog`
-//! itself: the store (`append`, `list`, `get`), the ten entries of the UX seed (admin-ux.md 4.10),
-//! the target states, and "Framework assumptions to verify" #4 (one transaction covers storage
-//! and the audit log) and #7 (the sequence number grows in insertion order) with the real table.
-//! Every test runs on both databases.
+//! reads `audit_list` and `audit_get` run through the read registry as a principal (the end of this
+//! file). The tests without an AC ID test what the audit ACs stand on, through `AuditLog` itself:
+//! the store (`append`, `list`, `get`), the ten entries of the UX seed, the target states, and with
+//! the real table that one transaction covers storage and the audit log and that the sequence
+//! number grows in insertion order. Every test runs on both databases.
 
 use std::sync::Arc;
 
@@ -100,8 +99,6 @@ fn issue_pointer(error: &Error) -> Option<String> {
         _ => None,
     }
 }
-
-// --- The seed's entries ------------------------------------------------------------------------
 
 /// What a test compares of one entry: seq, time, target label, site, source, code, action.
 type Row<'a> = (
@@ -352,8 +349,6 @@ async fn an_entry_reads_back_in_the_json_form_of_editorial_access_14_2() {
         Some(Some(fixture_id("asset.heroMountains")))
     );
 }
-
-// --- list and get ------------------------------------------------------------------------------
 
 #[laravel::test]
 async fn the_filters_combine_and_match_as_editorial_access_14_3_says() {
@@ -673,8 +668,6 @@ async fn details_that_are_not_an_object_are_refused() {
     assert_eq!(error.kind, ErrorKind::Internal);
 }
 
-// --- Target states ------------------------------------------------------------------------------
-
 #[laravel::test]
 async fn a_leaf_target_reads_trashed_in_the_trash_and_gone_once_purged() {
     let app = TestApp::fixture(Fixture::Ux).await;
@@ -743,7 +736,7 @@ async fn a_token_target_reads_exists_while_the_token_is_stored_and_gone_after() 
     let agent = fixture_id("token.contentAgent");
 
     let stored = log(&app).get(6).await.expect("entry 6");
-    // The token's row goes, as `RevokeToken` removes it (editorial-access.md 13.4).
+    // The token's row goes, as `RevokeToken` removes it.
     app.database()
         .query(
             "DELETE FROM oxleaf_tokens WHERE id = $1",
@@ -776,10 +769,8 @@ async fn a_token_target_reads_exists_while_the_token_is_stored_and_gone_after() 
     );
 }
 
-// --- Framework assumptions #4 and #7 with the real table ---------------------------------------
-
-/// "Framework assumptions to verify" #4: a storage write, a revision and an audit entry in one
-/// `Tx` that is dropped without a commit leave nothing.
+/// A storage write, a revision and an audit entry in one `Tx` that is dropped without a commit
+/// leave nothing.
 #[laravel::test]
 async fn a_storage_write_a_revision_and_an_audit_entry_in_one_dropped_transaction_leave_nothing() {
     let app = TestApp::fixture(Fixture::Ux).await;
@@ -864,8 +855,8 @@ async fn a_storage_write_a_revision_and_an_audit_entry_in_one_dropped_transactio
     );
 }
 
-/// "Framework assumptions to verify" #7: 60 entries with the same time keep their insertion
-/// order, written one per transaction, five per transaction and twenty in one transaction.
+/// 60 entries with the same time keep their insertion order, written one per transaction, five per
+/// transaction and twenty in one transaction.
 #[laravel::test]
 async fn sixty_entries_with_the_same_time_keep_their_insertion_order() {
     let app = TestApp::fixture(Fixture::Ux).await;
@@ -929,8 +920,6 @@ async fn sixty_entries_with_the_same_time_keep_their_insertion_order() {
         Some(at("2026-11-20T09:00:00Z"))
     );
 }
-
-// --- The reads `audit_list` and `audit_get` (editorial-access.md 14.3, actions.md 8.3) ----------
 
 /// `audit_list` as `name` with a JSON input, through the read registry.
 async fn read_list(app: &TestApp, name: &str, input: Value) -> Value {

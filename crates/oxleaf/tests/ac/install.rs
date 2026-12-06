@@ -1,8 +1,8 @@
-//! INSTALL: the service provider and its boot checks (docs/spec/starter-hosting.md 3).
+//! INSTALL: the service provider and its boot checks.
 //!
 //! The tests whose names start with `ac_` are the checks of their ACs. AC-INSTALL-06 is a static
-//! check (`tests/harness/checks/starter.checks.ts`). The checks of `oxleaf:user` (section 7) run
-//! the `starter` binary, which the gate `build` builds.
+//! check (`tests/harness/checks/starter.checks.ts`). The checks of `oxleaf:user` run the `starter`
+//! binary, which the gate `build` builds.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -17,8 +17,6 @@ use oxleaf::testing::{Fixture, TestApp};
 use serde_json::{Value, json};
 
 use crate::schemas::harness_mini;
-
-// --- ACs ---------------------------------------------------------------------------------------
 
 #[laravel::test]
 async fn ac_install_03_configure_runs_once_however_many_requests_and_commands_follow() {
@@ -92,7 +90,7 @@ async fn ac_install_04_check_3_stops_the_boot_before_check_4() {
 
     let failure = harness_mini::builder()
         .configure(twice_all)
-        // An empty value leaves the variable unset (harness.md 4.2).
+        // An empty value leaves the variable unset.
         .env("OXLEAF_SITE_LAB_EN_URL", "")
         .try_build()
         .await
@@ -113,8 +111,6 @@ async fn ac_install_04_check_3_stops_the_boot_before_check_4() {
         failure.message
     );
 }
-
-// --- oxleaf:user (starter-hosting.md 7), through the `starter` binary ---------------------------
 
 /// A valid password of 12 to 128 characters.
 const VALID_PASSWORD: &str = "correct horse battery 42";
@@ -223,9 +219,9 @@ async fn ac_install_20_oxleaf_user_creates_an_administrator_on_every_site_group(
         .expect("a page");
     assert_eq!(audit.total, 10);
 
-    // The write log lives in memory, per app (docs/spec/harness.md 4.3): the binary's ends with
-    // its process. The same command with the same standard input, run in the test's process on an
-    // app with the same fixture, writes to that app's log.
+    // The write log lives in memory, per app: the binary's ends with its process. The same command
+    // with the same standard input, run in the test's process on an app with the same fixture,
+    // writes to that app's log.
     let here = TestApp::fixture(Fixture::Ux).await;
     let in_process = here.command_with_stdin(&ARGS, STDIN).await;
     assert_eq!(in_process.exit_code, 0, "{in_process:?}");
@@ -397,10 +393,10 @@ async fn ac_install_25_invite_creates_an_invited_user_and_prints_a_working_link(
     assert_eq!(invited["status"], "invited");
     assert_eq!(invited["invitation"]["expires_at"], "2026-12-08T12:00:00Z");
 
-    // The mailbox lives in memory, per app (docs/spec/harness.md 4.3): a mail the binary handed
-    // to its mailer would stay in its own process. The same command, run in the test's process on
-    // an app with the same fixture and, as the binary has, an empty pipe for standard input,
-    // hands every mail to that app's mailbox.
+    // The mailbox lives in memory, per app: a mail the binary handed to its mailer would stay in
+    // its own process. The same command, run in the test's process on an app with the same fixture
+    // and, as the binary has, an empty pipe for standard input, hands every mail to that app's
+    // mailbox.
     let here = TestApp::fixture(Fixture::Ux).await;
     let in_process = here.command_with_stdin(&ARGS, "").await;
     assert_eq!(in_process.exit_code, 0, "{in_process:?}");
@@ -413,7 +409,7 @@ async fn ac_install_25_invite_creates_an_invited_user_and_prints_a_working_link(
     );
     assert!(here.mailbox().is_empty(), "{:?}", here.mailbox());
 
-    // The token is the link's fragment (editorial-access.md 11.8).
+    // The token is the link's fragment.
     let token = url
         .strip_prefix(&prefix)
         .and_then(|rest| rest.strip_prefix('#'))
@@ -495,7 +491,7 @@ async fn oxleaf_user_without_an_administrator_role_needs_role_and_json_shows_sit
             { "role": "viewer", "site_group": "brand-b", "site": null },
         ])
     );
-    // Provisioning writes no audit entry and sends no mail (rule 4).
+    // Provisioning writes no audit entry and sends no mail.
     assert_eq!(
         ux.resolve::<AuditLog>()
             .list(AuditList::default())

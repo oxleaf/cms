@@ -1,4 +1,4 @@
-//! The app clock (docs/spec/harness.md 4.1).
+//! The app clock.
 //!
 //! [`OxleafServiceProvider`](crate::OxleafServiceProvider) registers exactly one `Arc<dyn Clock>`
 //! in the app's container, and every Oxleaf module gets the time from it. Outside test mode it
@@ -82,7 +82,7 @@ pub(crate) fn floor(at: Timestamp, unit: Unit) -> Timestamp {
 pub const FIXTURE_NOW: &str = "2026-12-01T12:00:00Z";
 
 /// Why `OXLEAF_TEST_NOW` is refused when it cannot be parsed: the reason of the framework's
-/// environment error (docs/spec/harness.md 4.1 rule 4).
+/// environment error.
 #[cfg(feature = "testing")]
 const INVALID_TEST_NOW: &str = "it isn't an RFC 3339 UTC time";
 

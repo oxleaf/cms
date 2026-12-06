@@ -1,6 +1,5 @@
-//! The trash primitives (docs/spec/storage.md 6.7): `trash`, `restore` and `purge`. The trash
-//! rules, `oxleaf_trash_items` and the 30 days are editorial-access.md's; storage keeps the tree
-//! consistent.
+//! The trash primitives: `trash`, `restore` and `purge`. The trash rules, `oxleaf_trash_items` and
+//! the 30 days belong to the editorial layer; storage keeps the tree consistent.
 //!
 //! A trash item is a leaf whose `trashed_in` is its own id, with every leaf trashed together with
 //! it; a descendant that was trashed earlier keeps its own item. Slugs and paths of trashed rows
@@ -130,11 +129,11 @@ pub(crate) async fn trash(
     Ok(entered)
 }
 
-/// Brings a trash item back (6.7): checks that its parent is not in the trash and that no leaf
-/// outside the trash has one of its paths, then takes every leaf of the item out of the trash,
-/// puts the item's root back among its siblings at `min(saved position, number of siblings)` and
-/// recomputes `reachable` and `status`. States, slugs, documents, versions and revisions stay as
-/// they are. Returns the restored leaves in the order of `trash`.
+/// Brings a trash item back: checks that its parent is not in the trash and that no leaf outside
+/// the trash has one of its paths, then takes every leaf of the item out of the trash, puts the
+/// item's root back among its siblings at `min(saved position, number of siblings)` and recomputes
+/// `reachable` and `status`. States, slugs, documents, versions and revisions stay as they are.
+/// Returns the restored leaves in the order of `trash`.
 pub(crate) async fn restore(
     exec: &mut Exec<'_>,
     item: LeafId,
@@ -153,7 +152,6 @@ pub(crate) async fn restore(
         return Err(not_found());
     }
 
-    // 1. Checks.
     let parent_rows = match row.parent {
         Some(parent) => {
             let parent_row = leaf_row(exec, parent)
@@ -212,7 +210,6 @@ pub(crate) async fn restore(
         });
     }
 
-    // 2. Every check passed: write.
     let restored: Vec<LeafId> = exec
         .fetch_all(
             "SELECT id FROM oxleaf_leaves WHERE trashed_in = $1 ORDER BY depth, position, seq",
@@ -239,8 +236,6 @@ pub(crate) async fn restore(
     )
     .await?;
 
-    // 3. `reachable` and `status` of the restored subtree, on every site where it has a
-    // localization.
     let item_rows = read_rows(exec, item, None, false).await?;
     for item_row in item_rows
         .iter()

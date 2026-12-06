@@ -1,6 +1,5 @@
-//! Staleness of the derived rows (docs/spec/storage.md 8.6): `oxleaf_index_state` holds, per
-//! scope (a content type, or `*` for the site layout), the fingerprint the derived rows of that
-//! scope were built with.
+//! Staleness of the derived rows: `oxleaf_index_state` holds, per scope (a content type, or `*` for
+//! the site layout), the fingerprint the derived rows of that scope were built with.
 //!
 //! Storage reads the table on the first read or write that needs it, never during boot, so that
 //! `migrate` can run on a database without Oxleaf tables. A scope whose stored fingerprint equals
@@ -9,8 +8,8 @@
 //! stale.
 //!
 //! Every `create_leaf` first records the scopes that have no row and no leaf, so the first write
-//! into an empty database marks every scope current before a leaf exists: a seed loaded through
-//! the primitives leaves nothing stale (docs/spec/harness.md 7.1 rule 4).
+//! into an empty database marks every scope current before a leaf exists: a seed loaded through the
+//! primitives leaves nothing stale.
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -106,10 +105,10 @@ pub(crate) async fn record_empty_scopes(
     exec.insert_returning(&sql, binds).await
 }
 
-/// Which scopes are stale (8.6): reads `oxleaf_index_state` and writes the rows of scopes that
-/// have none and no leaf, at the app clock's time. One statement, two when a row was missing. The
-/// scopes it found current are remembered once what it read is committed: at once outside a
-/// transaction, else after the outermost commit.
+/// Which scopes are stale: reads `oxleaf_index_state` and writes the rows of scopes that have none
+/// and no leaf, at the app clock's time. One statement, two when a row was missing. The scopes it
+/// found current are remembered once what it read is committed: at once outside a transaction, else
+/// after the outermost commit.
 pub(crate) async fn status(exec: &mut Exec<'_>) -> Result<IndexStatus, StorageError> {
     let shared = exec.shared();
     let stored: BTreeMap<String, String> = exec
@@ -159,9 +158,9 @@ pub(crate) async fn status(exec: &mut Exec<'_>) -> Result<IndexStatus, StorageEr
 }
 
 /// `Ok` when the derived rows of `content_type` are current; else, after reading
-/// `oxleaf_index_state` again, `QueryError::IndexStale` (TC-STORAGE-04). For the reads that
-/// filter or order on an index key of the content type. No statement when this process already
-/// found it current; otherwise the read of `status`, which is not counted.
+/// `oxleaf_index_state` again, `QueryError::IndexStale`. For the reads that filter or order on an
+/// index key of the content type. No statement when this process already found it current;
+/// otherwise the read of `status`, which is not counted.
 pub(crate) async fn require_current(
     exec: &mut Exec<'_>,
     content_type: &str,

@@ -1,11 +1,10 @@
 //! A command's standard input: the process's, or, while the test kit runs a command in the test's
 //! process with `TestApp::command_with_stdin`, the text the test gave.
 //!
-//! Every `oxleaf:` command reads standard input through this module (`oxleaf:user
-//! --password-stdin` and `--input -` of the generated commands), so a command run in a test's
-//! process reads what its binary would read from a pipe. A test's app then shows what the command
-//! did to the state that lives in memory, per app: the write log and the mailbox
-//! (docs/spec/harness.md 4.3).
+//! Every `oxleaf:` command reads standard input through this module (`oxleaf:user --password-stdin`
+//! and `--input -` of the generated commands), so a command run in a test's process reads what its
+//! binary would read from a pipe. A test's app then shows what the command did to the state that
+//! lives in memory, per app: the write log and the mailbox.
 
 use std::io::{BufRead as _, IsTerminal as _, Read as _};
 

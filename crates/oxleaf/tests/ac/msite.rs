@@ -1,5 +1,4 @@
-//! MSITE: sites and site groups in code, their origins and their boot validation
-//! (docs/spec/multisite.md 2).
+//! MSITE: sites and site groups in code, their origins and their boot validation.
 //!
 //! The tests whose names start with `ac_` are the checks of their ACs. The others test what the
 //! ACs stand on; they carry no AC ID. Every test runs on both databases.
@@ -28,8 +27,6 @@ fn has_site_error(errors: &[SiteConfigError], code: &str, site: &str) -> bool {
 
 /// A site as AC-MSITE-01 names it: handle, name, locale, prefix.
 type SiteFacts<'a> = (&'a str, &'a str, &'a str, &'a str);
-
-// --- ACs ---------------------------------------------------------------------------------------
 
 #[laravel::test]
 async fn ac_msite_01_the_ux_fixture_has_two_groups_and_three_sites_in_order() {
@@ -447,8 +444,6 @@ async fn ac_msite_25_a_name_defaults_to_the_humanized_handle() {
     assert_eq!(registry.site("beta-en").map(Site::name), Some("Beta en"));
 }
 
-// --- What the ACs stand on ---------------------------------------------------------------------
-
 #[laravel::test]
 async fn the_registry_holds_the_groups_and_sites_in_declaration_order() {
     let registry = Hosts::new().registry().await;
@@ -738,8 +733,8 @@ async fn a_site_variable_the_test_sets_is_used_and_an_empty_one_is_unset() {
 
 #[laravel::test]
 async fn a_loaded_description_with_mixed_routability_stops_the_boot() {
-    // Rust types cannot mix routability (CE-17); a loaded description can. `product` (routable)
-    // is changed to allow `brand` (non-routable).
+    // Rust types cannot mix routability; a loaded description can. `product` (routable) is changed
+    // to allow `brand` (non-routable).
     let mut builder = TestApp::builder().configure(shape::configure);
     for (variable, origin) in shape::SITE_ORIGINS {
         builder = builder.env(variable, origin);
@@ -789,8 +784,6 @@ async fn a_loaded_description_with_mixed_routability_stops_the_boot() {
         (None, None, None)
     );
 }
-
-// --- The registry in `schema_describe` (S-08) --------------------------------------------------
 
 #[laravel::test]
 async fn ac_msite_26_schema_describe_carries_the_registry_in_its_json_form() {

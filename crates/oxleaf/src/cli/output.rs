@@ -1,4 +1,4 @@
-//! What a generated command prints (docs/spec/actions.md 11.5): JSON only.
+//! What a generated command prints: JSON only.
 //!
 //! - Success: the output object on standard output and a newline; standard error stays empty.
 //!   One compact line when `--json` is given, when the test kit runs the command in its own
@@ -11,11 +11,10 @@
 //!   field.
 //!
 //! A command cannot ask its `Console` whether it captures the output: the framework keeps
-//! `is_captured` on a trait the `laravel` crate does not export (docs/spec/architecture.md 10).
-//! The test kit's command runner marks its in-process runs with [`captured`] instead, as it marks
-//! scripted standard input, so a run in the test process never reads the test process's own
-//! streams. Any other captured console, such as the scheduler's, is not detected: the process's
-//! streams decide there.
+//! `is_captured` on a trait the `laravel` crate does not export. The test kit's command runner
+//! marks its in-process runs with [`captured`] instead, as it marks scripted standard input, so a
+//! run in the test process never reads the test process's own streams. Any other captured console,
+//! such as the scheduler's, is not detected: the process's streams decide there.
 
 use std::io::IsTerminal as _;
 
@@ -48,10 +47,9 @@ impl Output {
         console.line(text);
     }
 
-    /// Prints an error on standard error and returns its exit code. The CLI conceals: an
-    /// `internal` error that still holds its cause, such as a failed query while the actor of
-    /// `--as` is looked up, writes the cause to the log first, and what is printed says only
-    /// `Internal error.` (docs/spec/actions.md 4.5 item 3).
+    /// Prints an error on standard error and returns its exit code. The CLI conceals: an `internal`
+    /// error that still holds its cause, such as a failed query while the actor of `--as` is looked
+    /// up, writes the cause to the log first, and what is printed says only `Internal error.`.
     pub(crate) fn error(self, console: &mut Console, error: &Error) -> u8 {
         error.report_cause();
         let text = if self.json || is_captured() || !std::io::stderr().is_terminal() {
@@ -132,7 +130,7 @@ fn readable(error: &Error) -> String {
     lines.join("\n")
 }
 
-/// The `--help` text of a generated command (11.5).
+/// The `--help` text of a generated command.
 pub(crate) fn help(entry: &CatalogEntry, command: &str, fields: &Fields) -> String {
     let common: [(String, &str); 4] = [
         (

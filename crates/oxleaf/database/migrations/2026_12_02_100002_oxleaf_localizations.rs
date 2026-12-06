@@ -1,6 +1,5 @@
-//! `oxleaf_localizations` (docs/spec/storage.md 3.3), built with the framework's schema builder in
-//! the logical types of 2.2 (3.10). A row with `state = 'absent'` is a placeholder. The path rule
-//! is a partial unique index, which the builder has no form for.
+//! `oxleaf_localizations`, built with the framework's schema builder. A row with `state = 'absent'`
+//! is a placeholder. The path rule is a partial unique index, which the builder has no form for.
 
 use laravel::db::AnyTransaction;
 

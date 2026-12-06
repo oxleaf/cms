@@ -1,5 +1,5 @@
-//! The fixture snapshot of test mode (docs/spec/harness.md 5.2, 7.3): a copy of every table of
-//! the database and of the asset disk, and the reset that restores it.
+//! The fixture snapshot of test mode: a copy of every table of the database and of the asset disk,
+//! and the reset that restores it.
 //!
 //! | | Snapshot |
 //! |---|---|
@@ -49,8 +49,6 @@ pub(crate) fn beside(path: &Path) -> PathBuf {
     name.push(SUFFIX);
     PathBuf::from(name)
 }
-
-// --- The database ------------------------------------------------------------------------------
 
 /// Writes the snapshot of the database behind `connection`, replacing an older one.
 pub(crate) async fn write_database(
@@ -376,9 +374,9 @@ async fn copy_postgres_tables(native: &mut PoolConnection<Postgres>) -> Result<(
         .execute(&mut **native)
         .await?;
     for table in referenced_first(native, &tables).await? {
-        // The columns both have, without generated ones. A key column takes the stored value:
-        // a serial column, like every `seq` column of Oxleaf (storage.md 2.2), as is; an identity
-        // column of an app's own table through `OVERRIDING SYSTEM VALUE`.
+        // The columns both have, without generated ones. A key column takes the stored value: a
+        // serial column, like every `seq` column of Oxleaf, as is; an identity column of an app's
+        // own table through `OVERRIDING SYSTEM VALUE`.
         let columns: Vec<String> = sqlx::query_scalar(
             "SELECT a.attname::text FROM pg_attribute a \
              WHERE a.attrelid = to_regclass(quote_ident(current_schema()) || '.' || quote_ident($1)) \
@@ -473,8 +471,6 @@ async fn referenced_first(
     }
     Ok(ordered)
 }
-
-// --- The asset disk ----------------------------------------------------------------------------
 
 /// Writes the snapshot of the asset disk at `root`: the directory `<root>.snapshot/` gets exactly
 /// its files.

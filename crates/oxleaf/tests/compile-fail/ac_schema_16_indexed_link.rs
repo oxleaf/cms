@@ -1,6 +1,6 @@
 // expect: cannot be `#[indexed]`
 //
-// AC-SCHEMA-16 (CE-09): a link field cannot be indexed.
+// AC-SCHEMA-16: a link field cannot be indexed.
 
 use oxleaf::prelude::*;
 

@@ -1,4 +1,4 @@
-//! Identifier newtypes over a UUID (docs/spec/storage.md 2.3, architecture.md 4.1, 5.14).
+//! Identifier newtypes over a UUID.
 //!
 //! An identifier is written as 36 lowercase characters with hyphens in JSON, URLs, CLI input and
 //! logs. The seven types share one API. They deliberately implement neither `Ord` nor
@@ -9,8 +9,8 @@ use std::str::FromStr;
 
 use uuid::Uuid;
 
-/// Parses the hyphenated form of a UUID (36 characters, any letter case), nil included. The
-/// `_uid` of a block or list item uses the same test (docs/spec/content-model.md 5.4).
+/// Parses the hyphenated form of a UUID (36 characters, any letter case), nil included. The `_uid`
+/// of a block or list item uses the same test.
 pub(crate) fn parse_uuid(text: &str) -> Option<Uuid> {
     if text.len() != 36 {
         return None;
@@ -131,8 +131,7 @@ macro_rules! identifier {
             }
         }
 
-        /// Binds as a UUID: native on Postgres, the `Display` form on SQLite (docs/spec/storage.md
-        /// 2.3).
+        /// Binds as a UUID: native on Postgres, the `Display` form on SQLite.
         impl From<$name> for ::laravel::db::Value<'_> {
             fn from(id: $name) -> Self {
                 ::laravel::db::Value::Uuid(Some(id.0))
@@ -153,7 +152,7 @@ macro_rules! identifier {
         }
 
         /// Decodes a `uuid` column; the nil UUID is a decode error, so no nil identifier enters
-        /// Oxleaf from a row (docs/spec/storage.md 2.3).
+        /// Oxleaf from a row.
         impl ::laravel::db::Decode for $name {
             fn decode(row: &::laravel::db::AnyRow, index: usize) -> ::laravel::Result<Self> {
                 let uuid = <Uuid as ::laravel::db::Decode>::decode(row, index)?;
@@ -161,9 +160,8 @@ macro_rules! identifier {
             }
         }
 
-        /// The key of a crate-private model (docs/spec/editorial-access.md 11.1): a create sets
-        /// it, because Oxleaf assigns its identifiers itself. Like a `Uuid` key, it has no
-        /// `max` or `min` on Postgres.
+        /// The key of a crate-private model: a create sets it, because Oxleaf assigns its
+        /// identifiers itself. Like a `Uuid` key, it has no `max` or `min` on Postgres.
         impl ::laravel::model::ModelKey for $name {
             const AGGREGATES: bool = false;
 
@@ -179,7 +177,7 @@ macro_rules! identifier {
             }
         }
 
-        /// `{ "type": "string", "format": "uuid" }` (docs/spec/actions.md 5.1), inline.
+        /// `{ "type": "string", "format": "uuid" }`, inline.
         impl ::schemars::JsonSchema for $name {
             fn inline_schema() -> bool {
                 true

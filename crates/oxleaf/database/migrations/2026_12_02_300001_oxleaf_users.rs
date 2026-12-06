@@ -1,7 +1,5 @@
-//! `oxleaf_users` and `oxleaf_role_assignments` (docs/spec/editorial-access.md 11.1), built with
-//! the framework's schema builder in the logical types of docs/spec/storage.md 2.2 (3.10).
-//! `updated_by_*` are the five `ActorRef` columns of editorial-access.md 6.1: the actor of the
-//! user's last versioned change.
+//! `oxleaf_users` and `oxleaf_role_assignments`, built with the framework's schema builder.
+//! `updated_by_*` are the five `ActorRef` columns: the actor of the user's last versioned change.
 
 use laravel::db::AnyTransaction;
 

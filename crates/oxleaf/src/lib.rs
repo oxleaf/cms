@@ -19,15 +19,13 @@
 //! }
 //! ```
 //!
-//! The module map is docs/spec/architecture.md 1.2. Each module arrives with the build slice
-//! that owns it.
+//! The modules arrive as the beta grows; each one documents what it offers.
 
 // The derives of `oxleaf-macros` name `::oxleaf::…`; this makes those paths work inside the crate
-// too, where `oxleaf::Seo` is declared with them (docs/spec/harness.md 16 #8).
+// too, where `oxleaf::Seo` is declared with them.
 extern crate self as oxleaf;
 
-// Storage runs on the framework's `laravel::db`, which exists only with a database feature
-// (docs/spec/architecture.md 1.3, D-FIT-05).
+// Storage runs on the framework's `laravel::db`, which exists only with a database feature.
 #[cfg(not(any(feature = "postgres", feature = "sqlite")))]
 compile_error!("oxleaf needs the feature postgres or sqlite");
 
@@ -71,22 +69,21 @@ use crate::site::SiteGroupBuilder;
 
 /// What a site registers: the value `configure` in `src/oxleaf.rs` receives.
 ///
-/// Everything registered on it is fixed at boot; nothing in the admin, the CLI or MCP changes it
-/// at runtime. The registration methods of the other modules (`transform`, `renderer`, …) arrive
-/// with the slices that build them.
+/// Everything registered on it is fixed at boot; nothing in the admin, the CLI or MCP changes it at
+/// runtime. The registration methods of the other modules (`transform`, `renderer`, …) arrive with
+/// those modules.
 #[derive(Debug)]
 pub struct Oxleaf {
     /// The registered content types, in registration order, each once.
     pub(crate) content_types: Vec<RegisteredType>,
     /// The site groups in declaration order.
     pub(crate) site_groups: Vec<SiteGroupBuilder>,
-    /// The roles in registration order (docs/spec/editorial-access.md 12.1). They are not part
-    /// of the schema description.
+    /// The roles in registration order. They are not part of the schema description.
     pub(crate) roles: Vec<Role>,
     /// The canonical JSON of `load_description`, which replaces the registered types.
     #[cfg(feature = "testing")]
     pub(crate) description: Option<String>,
-    /// The further actions `action` registered (docs/spec/actions.md 3.2), in registration order.
+    /// The further actions `action` registered, in registration order.
     #[cfg(feature = "testing")]
     pub(crate) actions: Vec<fn() -> Result<crate::action::ActionEntry, String>>,
 }
@@ -141,8 +138,8 @@ impl Oxleaf {
         self
     }
 
-    /// Registers a role (docs/spec/editorial-access.md 12.1), once per role. Roles keep their
-    /// registration order; boot check 4 validates them.
+    /// Registers a role, once per role. Roles keep their registration order; boot check 4 validates
+    /// them.
     pub fn role(&mut self, role: Role) -> &mut Self {
         self.roles.push(role);
         self
@@ -155,19 +152,18 @@ impl Oxleaf {
     }
 
     /// Replaces the registered content types, blocks and field groups with those of the given
-    /// canonical JSON (docs/spec/content-model.md 4.5). Panels, sites, roles and transforms stay
-    /// as registered. JSON that does not read as a description stops the boot with
-    /// `SchemaError::InvalidJson`.
+    /// canonical JSON. Panels, sites, roles and transforms stay as registered. JSON that does not
+    /// read as a description stops the boot with `SchemaError::InvalidJson`.
     #[cfg(feature = "testing")]
     pub fn load_description(&mut self, json: &str) -> &mut Self {
         self.description = Some(json.to_owned());
         self
     }
 
-    /// Registers a further action beside Oxleaf's own (docs/spec/actions.md 3.2): the test actions
-    /// of the specs' test schemas. The beta has no public way for an app to add actions, so the
-    /// method exists only with the cargo feature `testing`. The boot fails when its struct name or
-    /// wire name is taken (`duplicate action wire name: <wire_name>`).
+    /// Registers a further action beside Oxleaf's own: the test actions of the test schemas. The
+    /// beta has no public way for an app to add actions, so the method exists only with the cargo
+    /// feature `testing`. The boot fails when its struct name or wire name is taken (`duplicate
+    /// action wire name: <wire_name>`).
     #[cfg(feature = "testing")]
     pub fn action<A: crate::action::Action>(&mut self) -> &mut Self {
         self.actions.push(crate::action::ActionEntry::of::<A>);

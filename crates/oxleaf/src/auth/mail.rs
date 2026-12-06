@@ -1,18 +1,16 @@
-//! The two mails of Oxleaf's admin users (docs/spec/editorial-access.md 11.8): the invitation
-//! ([`InvitationMail`]) and the password reset ([`PasswordResetMail`]), each a
-//! `laravel::mail::Mailable`.
+//! The two mails of Oxleaf's admin users: the invitation ([`InvitationMail`]) and the password
+//! reset ([`PasswordResetMail`]), each a `laravel::mail::Mailable`.
 //!
-//! Each is plain text, written in the recipient's admin language, and holds exactly one link,
-//! built from the admin origin (`OXLEAF_ADMIN_URL`): `{origin}/admin/invitation/#{token}` and
-//! `{origin}/admin/reset-password/#{token}`. The token travels in the fragment, never in the path
-//! (D-FIT-13): the framework's request span and every log line carry the raw path, and a browser
-//! never sends the fragment. The mail is sent with `laravel::mail::to(..).send(..)` inside the
-//! operation's transaction ("Framework assumptions to verify" #6): the send calls the mailer's
-//! transport at once and reports a failed hand-off, so the operation rolls its transaction back
-//! and answers `Unavailable`, with nothing of that transaction stored; `queue` and
-//! `send_background` would report it only after the commit. The attempt `password_forgot` counted
-//! before, in a unit of its own (11.4), stays counted. In test mode the app's default mailer is
-//! the test kit's mailbox (docs/spec/harness.md 5.7).
+//! Each is plain text, written in the recipient's admin language, and holds exactly one link, built
+//! from the admin origin (`OXLEAF_ADMIN_URL`): `{origin}/admin/invitation/#{token}` and
+//! `{origin}/admin/reset-password/#{token}`. The token travels in the fragment, never in the path:
+//! the framework's request span and every log line carry the raw path, and a browser never sends
+//! the fragment. The mail is sent with `laravel::mail::to(..).send(..)` inside the operation's
+//! transaction: the send calls the mailer's transport at once and reports a failed hand-off, so the
+//! operation rolls its transaction back and answers `Unavailable`, with nothing of that transaction
+//! stored; `queue` and `send_background` would report it only after the commit. The attempt
+//! `password_forgot` counted before, in a unit of its own, stays counted. In test mode the app's
+//! default mailer is the test kit's mailbox.
 
 use std::fmt;
 
@@ -38,7 +36,7 @@ impl Kind {
         }
     }
 
-    /// The subject in a language (the table of 11.8).
+    /// The subject in a language.
     const fn subject(self, language: AdminLanguage) -> &'static str {
         match (self, language) {
             (Kind::Invitation, AdminLanguage::En) => "You're invited to Oxleaf",
@@ -48,7 +46,7 @@ impl Kind {
         }
     }
 
-    /// The body in a language: the English text of 11.8, and a Dutch text that says the same.
+    /// The body in a language: the English text, and a Dutch text that says the same.
     fn text(self, language: AdminLanguage, name: &str, link: &str) -> String {
         match (self, language) {
             (Kind::Invitation, AdminLanguage::En) => format!(
@@ -80,8 +78,8 @@ impl Kind {
     }
 }
 
-/// The link of an invitation (11.6, 11.8): `{admin origin}/admin/invitation/#{token}`.
-/// `InviteUser`, `ResendInvitation` and `oxleaf:user --invite` hand it out.
+/// The link of an invitation: `{admin origin}/admin/invitation/#{token}`. `InviteUser`,
+/// `ResendInvitation` and `oxleaf:user --invite` hand it out.
 pub(crate) fn invitation_link(admin_origin: &str, token: &str) -> String {
     Kind::Invitation.link(admin_origin, token)
 }
@@ -128,7 +126,7 @@ impl Letter {
             .text(kind.text(self.language, &self.name, &self.link))
     }
 
-    /// The `Debug` form: the link's token is left out (11.5).
+    /// The `Debug` form: the link's token is left out.
     fn debug(&self, f: &mut fmt::Formatter<'_>, type_name: &str) -> fmt::Result {
         let screen = self.link.split_once('#').map_or("", |(screen, _)| screen);
         f.debug_struct(type_name)
@@ -139,8 +137,8 @@ impl Letter {
     }
 }
 
-/// The invitation mail (11.6, 11.8): its subject and text in the invited user's language, with
-/// the one link to the invitation screen. Its `Debug` form leaves the token out.
+/// The invitation mail: its subject and text in the invited user's language, with the one link to
+/// the invitation screen. Its `Debug` form leaves the token out.
 #[derive(Clone)]
 pub struct InvitationMail(Letter);
 
@@ -170,8 +168,8 @@ impl fmt::Debug for InvitationMail {
     }
 }
 
-/// The password reset mail (11.5, 11.8): its subject and text in the user's language, with the
-/// one link to the reset screen. Its `Debug` form leaves the token out.
+/// The password reset mail: its subject and text in the user's language, with the one link to the
+/// reset screen. Its `Debug` form leaves the token out.
 #[derive(Clone)]
 pub struct PasswordResetMail(Letter);
 
@@ -201,7 +199,7 @@ impl fmt::Debug for PasswordResetMail {
     }
 }
 
-/// Sends the invitation mail (11.6, 11.8) inside the operation's transaction: `InviteUser` and
+/// Sends the invitation mail inside the operation's transaction: `InviteUser` and
 /// `ResendInvitation` send it once the invitation is stored.
 ///
 /// # Errors
@@ -221,7 +219,7 @@ pub(crate) async fn send_invitation(
     send(to.email, mail, token).await
 }
 
-/// Sends the password reset mail (11.5, 11.8) inside the operation's transaction.
+/// Sends the password reset mail inside the operation's transaction.
 ///
 /// # Errors
 ///
@@ -245,7 +243,7 @@ async fn send(to: &str, mail: impl Mailable, token: &str) -> Result<(), Error> {
         Ok(_) => Ok(()),
         Err(error) => {
             // The framework's error names the mailer and the transport's reason; the token never
-            // leaves (11.5), even if a transport repeats the mail.
+            // leaves, even if a transport repeats the mail.
             let reason = format!("{error:#}").replace(token, "[redacted]");
             Err(Error::new(
                 ErrorKind::Unavailable,
@@ -408,8 +406,8 @@ mod kit_tests {
     use super::*;
     use crate::testing::{Fixture, TestApp};
 
-    /// The invitation mail S-08's `InviteUser` sends: to the user, in the user's language, with
-    /// the one link to the invitation screen (D-12 of the slice plan).
+    /// The invitation mail `InviteUser` sends: to the user, in the user's language, with the one
+    /// link to the invitation screen.
     #[laravel::test]
     async fn the_invitation_mail_reaches_the_mailbox_in_the_users_language() {
         let app = TestApp::fixture(Fixture::Ux).await;

@@ -1,19 +1,17 @@
-//! The actions on the acting user's own account (docs/spec/editorial-access.md 11.7,
-//! docs/spec/actions.md 6.8): `UpdateAccount` and `ChangePassword`.
+//! The actions on the acting user's own account: `UpdateAccount` and `ChangePassword`.
 //!
 //! Both act on the user of the principal and take no `user`. They are for users only: an agent
-//! token is refused before anything else (actions.md 2.3 rule 2), and the `system` actor, which
-//! has no account, gets `PermissionDenied` too.
+//! token is refused before anything else, and the `system` actor, which has no account, gets
+//! `PermissionDenied` too.
 //!
 //! `ChangePassword` has no CLI command and no MCP tool: a password must not travel through a
 //! process argument list or an agent. Every dispatch counts as an attempt on the acting user's
-//! throttle `sign_in:{email}` of 11.4 ([`count_change_attempt`]), which the dispatcher calls
-//! after the user-only check and before it opens the action's transaction: on SQLite that
-//! transaction holds the write lock, and the count must commit whatever the action answers. Over
-//! the limit the dispatch is `RateLimited` and the current password is not checked; a right
-//! current password clears the throttle inside the action's transaction. Neither password ever
-//! appears in an output, an error, an audit entry, an event, the write log or a log line (11.5,
-//! actions.md 6.1 rule 4).
+//! sign-in throttle `sign_in:{email}` ([`count_change_attempt`]), which the dispatcher calls after
+//! the user-only check and before it opens the action's transaction: on SQLite that transaction
+//! holds the write lock, and the count must commit whatever the action answers. Over the limit the
+//! dispatch is `RateLimited` and the current password is not checked; a right current password
+//! clears the throttle inside the action's transaction. Neither password ever appears in an output,
+//! an error, an audit entry, an event, the write log or a log line.
 
 use laravel::hash::Password;
 use laravel::time::Timestamp;
@@ -33,15 +31,13 @@ use crate::id::UserId;
 use crate::schema::{FieldPath, Problem, Tier};
 use crate::storage::{Exec, Reader, Version};
 
-/// What the account actions need to be listed (actions.md 6.11): every user actor has it.
+/// What the account actions need to be listed: every user actor has it.
 const SELF_SERVICE: &[Permission] = &[Permission::SelfService];
 
-/// The message key of a wrong current password (11.7).
+/// The message key of a wrong current password.
 const CURRENT_PASSWORD_WRONG: &str = "account.currentPasswordWrong";
 
-// --- Inputs --------------------------------------------------------------------------------------
-
-/// Changes the acting user's name, admin language or theme (11.7).
+/// Changes the acting user's name, admin language or theme.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateAccount {
@@ -56,8 +52,8 @@ pub struct UpdateAccount {
     pub theme: Option<Theme>,
 }
 
-/// Replaces the acting user's password (11.7). The passwords' `Debug` forms are redacted; on the
-/// wire each is a string.
+/// Replaces the acting user's password. The passwords' `Debug` forms are redacted; on the wire each
+/// is a string.
 #[derive(Clone, PartialEq, Eq, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChangePassword {
@@ -68,8 +64,6 @@ pub struct ChangePassword {
     #[schemars(with = "String")]
     pub new_password: Password,
 }
-
-// --- UpdateAccount -------------------------------------------------------------------------------
 
 impl Action for UpdateAccount {
     type Output = UserResult;
@@ -125,10 +119,9 @@ impl Action for UpdateAccount {
             changed.push("theme");
         }
         if changed.is_empty() {
-            // Nothing given differs (actions.md 6.8).
             return Ok(Outcome::unchanged(UserResult { user: id }));
         }
-        // A changed name grows the version; the admin language and the theme do not (11.6).
+        // A changed name grows the version; the admin language and the theme do not.
         let now = cx.now();
         let by = changer(cx, &user).await?;
         write(cx.tx(), &user, base, renamed.then_some((&by, now))).await?;
@@ -143,8 +136,6 @@ impl Action for UpdateAccount {
         ))
     }
 }
-
-// --- ChangePassword ------------------------------------------------------------------------------
 
 impl Action for ChangePassword {
     type Output = UserResult;
@@ -172,7 +163,7 @@ impl Action for ChangePassword {
         let id = acting_user::<Self>(cx)?;
         let user = target(cx.tx(), id).await?;
         let mut problems = Vec::new();
-        // The dispatcher counted this attempt before the transaction opened (11.4, 11.7).
+        // The dispatcher counted this attempt before the transaction opened.
         if !current_password_matches(&user, &self.current_password).await {
             problems.push(Problem::new(
                 FieldPath::from("current_password"),
@@ -201,8 +192,8 @@ impl Action for ChangePassword {
         let hash = password::hash(&self.new_password).await?;
         store::set_password_hash(cx.tx(), id, &hash).await?;
         throttle::clear(cx.tx(), &throttle::sign_in_key(&user.email_key)).await?;
-        // Every other session ends; the acting session stays (11.3, 11.7). Without a session
-        // context (a dispatch that no admin request carried) every session is another one.
+        // Every other session ends; the acting session stays. Without a session context (a dispatch
+        // that no admin request carried) every session is another one.
         match cx.session().filter(|current| current.user == id) {
             Some(current) => session::end_other_sessions(cx.tx(), id, current.session).await?,
             None => session::end_sessions(cx.tx(), id).await?,
@@ -219,14 +210,13 @@ impl Action for ChangePassword {
     }
 }
 
-/// Counts a `ChangePassword` dispatch as an attempt on the acting user's sign-in throttle (11.4,
-/// 11.7). It reads the user and counts on the throttle's own connection, where the count commits
-/// at once (storage.md 5.5 rule 11). The dispatcher calls it before it authenticates the principal,
-/// with the dispatch's now, and returns its result after the user-only check; before any read of
-/// the dispatch, because on SQLite a count cannot commit beside a caller's transaction that has
-/// read or written (actions.md 3.4 "Atomicity"). This is the one write outside an action's
-/// transaction. A principal that is not a user, or whose user is not found, counts nothing: the
-/// dispatch refuses it later.
+/// Counts a `ChangePassword` dispatch as an attempt on the acting user's sign-in throttle. It reads
+/// the user and counts on the throttle's own connection, where the count commits at once. The
+/// dispatcher calls it before it authenticates the principal, with the dispatch's now, and returns
+/// its result after the user-only check; before any read of the dispatch, because on SQLite a count
+/// cannot commit beside a caller's transaction that has read or written. This is the one write
+/// outside an action's transaction. A principal that is not a user, or whose user is not found,
+/// counts nothing: the dispatch refuses it later.
 ///
 /// # Errors
 ///
@@ -240,9 +230,9 @@ pub(crate) async fn count_change_attempt(
     let Actor::User { user } = *principal.actor() else {
         return Ok(());
     };
-    // The user is read on the throttle's connection too, and a failed read refuses the attempt as
-    // a failed count does: in an app's SQLite `refresh_database` test that connection is the
-    // test's one pooled connection, which a caller's transaction holds (storage.md 5.5 rule 11).
+    // The user is read on the throttle's connection too, and a failed read refuses the attempt as a
+    // failed count does: in an app's SQLite `refresh_database` test that connection is the test's
+    // one pooled connection, which a caller's transaction holds.
     let connection = throttle::connection(reader);
     let user = store::find_user_in(
         &mut Exec::uncounted_connection(&connection, reader.shared()),

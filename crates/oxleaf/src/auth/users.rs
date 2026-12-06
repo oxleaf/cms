@@ -1,21 +1,20 @@
-//! The user actions (docs/spec/editorial-access.md 11.6, docs/spec/actions.md 6.8): `InviteUser`,
-//! `ResendInvitation`, `UpdateUser`, `DeactivateUser` and `ReactivateUser`.
+//! The user actions: `InviteUser`, `ResendInvitation`, `UpdateUser`, `DeactivateUser` and
+//! `ReactivateUser`.
 //!
-//! All five are for users only (an agent token is refused before anything else, actions.md 2.3
-//! rule 2) and need the install-wide capability `users.manage`, which does not depend on the
-//! target and is therefore checked before the target is looked up (actions.md 4.4 item 6). The
-//! no-escalation rule of 12.8 applies as each action states it: `InviteUser` checks every
-//! assignment of its input, `UpdateUser` every assignment it adds or removes, `DeactivateUser`
-//! and `ReactivateUser` every assignment the target holds.
+//! All five are for users only (an agent token is refused before anything else) and need the
+//! install-wide capability `users.manage`, which does not depend on the target and is therefore
+//! checked before the target is looked up. The no-escalation rule applies as each action states it:
+//! `InviteUser` checks every assignment of its input, `UpdateUser` every assignment it adds or
+//! removes, `DeactivateUser` and `ReactivateUser` every assignment the target holds.
 //!
-//! The steps follow the order of actions.md 4.4: `PermissionDenied` and `NotFound` in
-//! `authorize`; then in `validate` `StaleVersion`, `InvalidInput` for handles that are not
-//! registered, `ValidationFailed` for the form rules, and the `Conflict`s of the business rules.
-//! Mails are handed to the mailer inside the action's transaction, in the recipient's language
-//! (11.8); a failed hand-off is `Unavailable` and the dispatcher rolls everything back.
+//! The errors come in this order: `PermissionDenied` and `NotFound` in `authorize`; then in
+//! `validate` `StaleVersion`, `InvalidInput` for handles that are not registered,
+//! `ValidationFailed` for the form rules, and the `Conflict`s of the business rules. Mails are
+//! handed to the mailer inside the action's transaction, in the recipient's language; a failed
+//! hand-off is `Unavailable` and the dispatcher rolls everything back.
 //!
-//! The user's version covers the name, the status and the role assignments (11.6): only a change
-//! of one of them grows it and records its actor in `updated_by_*`.
+//! The user's version covers the name, the status and the role assignments: only a change of one of
+//! them grows it and records its actor in `updated_by_*`.
 
 use std::collections::HashSet;
 
@@ -41,15 +40,13 @@ use crate::id::{AssignmentId, UserId};
 use crate::site::SiteRegistry;
 use crate::storage::{Tx, Version};
 
-/// What the user actions need to be listed (actions.md 6.11).
+/// What the user actions need to be listed.
 const USERS_MANAGE: &[Permission] = &[Permission::Capability(Capability::UsersManage)];
 
-/// An invitation works for 7 days after it was sent (11.6).
+/// An invitation works for 7 days after it was sent.
 pub(crate) const INVITATION_LIFETIME: SignedDuration = SignedDuration::from_hours(7 * 24);
 
-// --- Inputs --------------------------------------------------------------------------------------
-
-/// Invites a new admin user (editorial-access.md 11.6).
+/// Invites a new admin user.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InviteUser {
@@ -64,7 +61,7 @@ pub struct InviteUser {
     pub assignments: Vec<AssignmentInput>,
 }
 
-/// Mails a new invitation to an invited user; the previous one stops working (11.6).
+/// Mails a new invitation to an invited user; the previous one stops working.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ResendInvitation {
@@ -72,7 +69,7 @@ pub struct ResendInvitation {
     pub user: UserId,
 }
 
-/// Changes a user's name, admin language or role assignments (11.6).
+/// Changes a user's name, admin language or role assignments.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateUser {
@@ -91,7 +88,7 @@ pub struct UpdateUser {
     pub assignments: Option<Vec<AssignmentInput>>,
 }
 
-/// Deactivates a user: every session ends and the user's agent tokens stop working (11.6).
+/// Deactivates a user: every session ends and the user's agent tokens stop working.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DeactivateUser {
@@ -99,15 +96,13 @@ pub struct DeactivateUser {
     pub user: UserId,
 }
 
-/// Reactivates a deactivated user (11.6).
+/// Reactivates a deactivated user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReactivateUser {
     /// The user to reactivate.
     pub user: UserId,
 }
-
-// --- Outputs -------------------------------------------------------------------------------------
 
 /// The output of `InviteUser`, `UpdateAccount` and `ChangePassword`: the user the action changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
@@ -137,8 +132,6 @@ pub struct UserStatusResult {
     pub user: UserId,
     pub status: UserStatus,
 }
-
-// --- InviteUser ----------------------------------------------------------------------------------
 
 impl Action for InviteUser {
     type Output = UserResult;
@@ -237,8 +230,6 @@ impl Action for InviteUser {
     }
 }
 
-// --- ResendInvitation ----------------------------------------------------------------------------
-
 impl Action for ResendInvitation {
     type Output = InvitationResult;
     const META: ActionMeta = ActionMeta {
@@ -292,8 +283,6 @@ impl Action for ResendInvitation {
     }
 }
 
-// --- UpdateUser ----------------------------------------------------------------------------------
-
 impl Action for UpdateUser {
     type Output = UserVersionResult;
     const META: ActionMeta = ActionMeta {
@@ -317,7 +306,7 @@ impl Action for UpdateUser {
         let user = target(cx.tx(), self.user).await?;
         if let Some(wanted) = &self.assignments {
             let stored = held(cx.tx(), user.id).await?;
-            // Every assignment that is added or removed must be assignable (12.8).
+            // Every assignment that is added or removed must be assignable.
             let added = wanted.iter().filter(|a| !stored.iter().any(|s| same(a, s)));
             let removed = stored.iter().filter(|s| !wanted.iter().any(|a| same(a, s)));
             for assignment in added.chain(removed) {
@@ -391,14 +380,13 @@ impl Action for UpdateUser {
         }
         let version = Version::new(user.version).unwrap_or(Version::FIRST);
         if changed.is_empty() {
-            // No given value differs from the stored one (actions.md 6.8).
             return Ok(Outcome::unchanged(UserVersionResult {
                 user: user.id,
                 version,
             }));
         }
 
-        // The version covers the name and the assignments, not the admin language (11.6).
+        // The version covers the name and the assignments, not the admin language.
         let versioned = new_name.is_some() || assignments_change.is_some();
         let now = cx.now();
         let by = changer(cx, &user).await?;
@@ -457,8 +445,6 @@ impl Action for UpdateUser {
         ))
     }
 }
-
-// --- DeactivateUser and ReactivateUser -----------------------------------------------------------
 
 impl Action for DeactivateUser {
     type Output = UserStatusResult;
@@ -562,8 +548,8 @@ impl Action for ReactivateUser {
     }
 }
 
-/// The authorization of `DeactivateUser` and `ReactivateUser`: `users.manage`, the user exists,
-/// and the actor can assign every assignment the user holds (12.8).
+/// The authorization of `DeactivateUser` and `ReactivateUser`: `users.manage`, the user exists, and
+/// the actor can assign every assignment the user holds.
 async fn status_change_allowed(cx: &mut ActionCx<'_>, user: UserId) -> Result<(), Error> {
     users_manage(cx).await?;
     let user = target(cx.tx(), user).await?;
@@ -588,8 +574,6 @@ fn status_outcome<A: Action>(
         vec![event(meta::<A>(cx), user.id)],
     ))
 }
-
-// --- Shared steps --------------------------------------------------------------------------------
 
 /// The capability check of the user actions, before any target is looked up.
 async fn users_manage(cx: &ActionCx<'_>) -> Result<(), Error> {
@@ -623,7 +607,7 @@ fn input_of(assignment: &RoleAssignment) -> AssignmentInput {
     }
 }
 
-/// Whether two assignments are equal in role, scope and panels (11.6).
+/// Whether two assignments are equal in role, scope and panels.
 fn same(a: &AssignmentInput, b: &AssignmentInput) -> bool {
     a.same_as(b)
 }
@@ -647,9 +631,9 @@ fn ordered(mut assignments: Vec<AssignmentInput>, sites: &SiteRegistry) -> Vec<A
     assignments
 }
 
-/// Rule 4 of `UpdateUser` (11.6), which `DeactivateUser` applies too: after the change, with
-/// `user`'s status and assignments as given, at least one `active` user holds `users.manage`,
-/// through an assignment of a registered role.
+/// The last-administrator rule of `UpdateUser`, which `DeactivateUser` applies too: after the
+/// change, with `user`'s status and assignments as given, at least one `active` user holds
+/// `users.manage`, through an assignment of a registered role.
 ///
 /// The rule protects the last holder (its reason is `last_administrator`): a change is refused
 /// when it takes `users.manage` from the last active user who holds it. A change in an app where
@@ -727,8 +711,8 @@ pub(super) async fn write(
     }
 }
 
-/// `StaleVersion` for a user whose version is not `base` (9.2): the user's version as
-/// `current_version`, the last writer as `actor`, the time of that write as `at`.
+/// `StaleVersion` for a user whose version is not `base`: the user's version as `current_version`,
+/// the last writer as `actor`, the time of that write as `at`.
 async fn stale(tx: &mut Tx, user: &UserRecord, base: Version) -> Error {
     let actor = match store::updated_by(tx, user.id).await {
         Ok(Some(actor)) => actor,
@@ -765,7 +749,7 @@ pub(super) fn meta<A: Action>(cx: &ActionCx<'_>) -> EventMeta {
     EventMeta::new(A::META.name, cx.principal(), cx.now())
 }
 
-/// A `Conflict` with a reason of 11.6 and no details.
+/// A `Conflict` with a reason and no details.
 pub(super) fn conflict(reason: &str, message: &str) -> Error {
     Error::new(
         ErrorKind::Conflict,
@@ -777,7 +761,7 @@ pub(super) fn conflict(reason: &str, message: &str) -> Error {
     )
 }
 
-/// A time as an RFC 3339 UTC string (actions.md 8.2 rule 6).
+/// A time as an RFC 3339 UTC string.
 fn wire_time<S: serde::Serializer>(at: &Timestamp, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.serialize_str(&time_text(*at))
 }

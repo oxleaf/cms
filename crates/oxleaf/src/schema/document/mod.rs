@@ -1,6 +1,5 @@
-//! Documents (docs/spec/content-model.md 5): the types of a write, the write itself (`apply`) and
-//! the checks of a stored document, the read form, the references and schema paths, and the keys
-//! of indexed and shared fields.
+//! Documents: the types of a write, the write itself (`apply`) and the checks of a stored document,
+//! the read form, the references and schema paths, and the keys of indexed and shared fields.
 //!
 //! A document is a JSON object whose keys are the field handles of the leaf's content type. Three
 //! forms exist: the stored document (what `apply` produced, plus whatever storage kept), the read

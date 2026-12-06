@@ -1,5 +1,5 @@
-//! The schema `Twin` (docs/spec/content-model.md 13.2): one struct `Teaser` that derives both
-//! `ContentType` and `Block`. Registers `TwinPage` and `Teaser`.
+//! The schema `Twin`: one struct `Teaser` that derives both `ContentType` and `Block`. Registers
+//! `TwinPage` and `Teaser`.
 
 use oxleaf::prelude::*;
 

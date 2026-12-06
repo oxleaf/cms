@@ -1,7 +1,7 @@
-//! What the primitives and the point reads share (docs/spec/storage.md 4.4, 5.3, 6.1, 6.5, 7.1):
-//! the select list of a `LeafSummary` and its decoding, the read of a leaf's localization rows
-//! that every write primitive starts with, the reasons a write cannot happen, the stored status
-//! as a SQL expression, stored titles and their sort keys, and the stamp's columns.
+//! What the primitives and the point reads share: the select list of a `LeafSummary` and its
+//! decoding, the read of a leaf's localization rows that every write primitive starts with, the
+//! reasons a write cannot happen, the stored status as a SQL expression, stored titles and their
+//! sort keys, and the stamp's columns.
 
 use laravel::db::{AnyRow, FromRow};
 use laravel::time::Timestamp;
@@ -15,8 +15,6 @@ use super::{
 };
 use crate::editorial::Status;
 use crate::id::{LeafId, UserId};
-
-// --- Decoding ------------------------------------------------------------------------------------
 
 /// A decode error for a row whose columns hold no valid value of their kind.
 pub(crate) fn corrupt(what: &str) -> laravel::Error {
@@ -49,8 +47,6 @@ fn state(row: &AnyRow) -> laravel::Result<LocalizationState> {
     LocalizationState::from_stored(&row.try_get::<String>("state")?)
         .ok_or_else(|| corrupt("an unknown state"))
 }
-
-// --- The summary of a localization (6.1) ---------------------------------------------------------
 
 /// The joins of the three stored copies of a summary (see [`SUMMARY_FROM`]).
 macro_rules! summary_copies {
@@ -131,8 +127,6 @@ impl FromRow for SummaryRow {
     }
 }
 
-// --- The localization rows a write starts from ---------------------------------------------------
-
 /// One localization row of a leaf (a placeholder too) with what the write primitives need of
 /// the leaf.
 #[derive(Clone, Debug)]
@@ -206,8 +200,8 @@ pub(crate) struct DocJoin<'a> {
 }
 
 /// Every localization row of a leaf (placeholders too), in ascending site handle order, in one
-/// statement. With `lock` the rows are locked in that order on Postgres, so two transactions
-/// that write several sites of one leaf cannot deadlock (5.5 rule 7). Empty for an unknown leaf.
+/// statement. With `lock` the rows are locked in that order on Postgres, so two transactions that
+/// write several sites of one leaf cannot deadlock. Empty for an unknown leaf.
 pub(crate) async fn read_rows(
     exec: &mut Exec<'_>,
     leaf: LeafId,
@@ -250,9 +244,9 @@ pub(crate) async fn read_rows(
     exec.fetch_all(&sql, binds).await
 }
 
-/// The localization row a write on (`leaf`, `site`) needs, or why there is none: `NotFound`
-/// (no such leaf, or the site is not of its group), `Trashed`, `NotLocalized` (a placeholder),
-/// in that order (7.1 step 3).
+/// The localization row a write on (`leaf`, `site`) needs, or why there is none: `NotFound` (no
+/// such leaf, or the site is not of its group), `Trashed`, `NotLocalized` (a placeholder), in that
+/// order.
 pub(crate) fn pick<'r>(
     shared: &Shared,
     leaf: LeafId,
@@ -279,8 +273,7 @@ pub(crate) fn pick<'r>(
     }
 }
 
-/// `Stale` with the stored version of a working draft and the stamp of the write that produced
-/// it (7.1 step 3).
+/// `Stale` with the stored version of a working draft and the stamp of the write that produced it.
 pub(crate) fn stale(row: &LocRow) -> StorageError {
     let current = u64::try_from(row.version).ok().and_then(Version::new);
     match (current, row.draft_actor, row.draft_updated_at) {
@@ -304,12 +297,9 @@ pub(crate) fn in_group(shared: &Shared, group: &str, site: &str) -> bool {
         .is_some_and(|group| group.sites().iter().any(|known| known.handle() == site))
 }
 
-// --- The stored status (6.5) ---------------------------------------------------------------------
-
-/// The stored status of 6.5 as a SQL expression over a localization row, the first match top
-/// down. Each argument is the expression of an input after the write: `reachable`, the working
-/// draft's hash, the live version's hash and the scheduled snapshot's hash (`NULL` when there is
-/// none).
+/// The stored status as a SQL expression over a localization row, the first match top down. Each
+/// argument is the expression of an input after the write: `reachable`, the working draft's hash,
+/// the live version's hash and the scheduled snapshot's hash (`NULL` when there is none).
 pub(crate) fn status_case(reachable: &str, draft: &str, live: &str, scheduled: &str) -> String {
     format!(
         "CASE WHEN state <> 'enabled' OR NOT {reachable} THEN 'disabled' \
@@ -320,10 +310,7 @@ pub(crate) fn status_case(reachable: &str, draft: &str, live: &str, scheduled: &
     )
 }
 
-// --- Titles (4.4, 8.3) ---------------------------------------------------------------------------
-
-/// The sort key of a text (8.3): its search tokens joined by single spaces, cut to 255 scalar
-/// values.
+/// The sort key of a text: its search tokens joined by single spaces, cut to 255 scalar values.
 pub(crate) fn sort_key(text: &str) -> String {
     crate::search::key(text)
         .chars()
@@ -331,8 +318,8 @@ pub(crate) fn sort_key(text: &str) -> String {
         .collect()
 }
 
-/// The stored title of a document and its sort key (4.4): `SchemaDescription::title_of`, stored
-/// as returned, possibly empty.
+/// The stored title of a document and its sort key: `SchemaDescription::title_of`, stored as
+/// returned, possibly empty.
 pub(crate) fn title_of(shared: &Shared, content_type: &str, fields: &Fields) -> (String, String) {
     let title = shared.schema.title_of(content_type, fields);
     let key = sort_key(&title);
@@ -349,8 +336,6 @@ pub(crate) fn title_of_envelope(
     let (title, key) = title_of(shared, content_type, &document.fields);
     Ok((document, title, key))
 }
-
-// --- The stamp of a write (5.3) ------------------------------------------------------------------
 
 /// The columns a stamp is stored in: the actor's kind and id, the user behind it (the user, or a
 /// token's owner; none for the system actor), the names as the stamp gave them, and the time.

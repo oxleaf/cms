@@ -1,8 +1,8 @@
-//! Recorded experiment outcomes (docs/spec/harness.md 13).
+//! Recorded experiment outcomes.
 //!
-//! Each experiment's slice writes `docs/experiments/<experiment>.json` once. This reader returns
-//! what `pnpm harness outcome <experiment> [<key>]` prints, and `None` where that command prints
-//! `not recorded`.
+//! Each experiment writes `docs/experiments/<experiment>.json` once. This reader returns what `pnpm
+//! harness outcome <experiment> [<key>]` prints, and `None` where that command prints `not
+//! recorded`.
 
 use std::path::Path;
 

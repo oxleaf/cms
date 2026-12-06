@@ -1,12 +1,12 @@
-//! One database per test (docs/spec/harness.md 3.4).
+//! One database per test.
 //!
 //! The first test of a test binary that asks for a seed builds a template: a database with every
 //! migration run and the seed loaded. Later tests copy it. A template is identified by
 //! `<seed>_<key>`; the key changes whenever the test binary is rebuilt. An app without a seed
 //! copies the template `empty_<key>`, an app built from `Fixture::Ux` the template `ux_<key>`.
 //!
-//! The seeds of the storage slice have no asset disk content yet, so a template has no
-//! `<seed>_<key>.assets/` directory (rule 5); the asset slice adds it.
+//! The seeds have no asset disk content yet, so a template has no `<seed>_<key>.assets/` directory;
+//! the asset library adds it.
 //!
 //! | | Template | One test's database |
 //! |---|---|---|
@@ -150,8 +150,6 @@ impl Drop for TestDb {
     }
 }
 
-// --- The database version for the Rust gates -------------------------------------------------
-
 /// Writes the version of the database this process uses to
 /// `target/harness/reports/database-version-<db>.txt`, once per process. The Rust gates copy it
 /// into their report (`summary.database_version`).
@@ -192,8 +190,6 @@ async fn postgres_version(connection: &mut PgConnection) -> String {
         .await
         .unwrap_or_else(|error| panic!("cannot read the Postgres version: {error}"))
 }
-
-// --- Template locks and stale templates -------------------------------------------------------
 
 /// The exclusive file lock that guards building a template:
 /// `target/harness/templates/<seed>_<key>.lock`. nextest runs every test in its own process, so
@@ -237,7 +233,7 @@ fn open_lock_file(path: &Path) -> std::io::Result<File> {
     open()
 }
 
-/// Decides whether the templates of another key may be removed (rule 8 of section 3.4).
+/// Decides whether the templates of another key may be removed.
 ///
 /// `None`: they are in use. A test binary is building them right now, or the test executable
 /// the key belongs to still exists unchanged, so its tests will copy them again. `Some`: they
@@ -334,15 +330,13 @@ async fn remove_stale_databases(
     }
 }
 
-/// Fills a new template database: every migration, then the seed's content (rule 1).
+/// Fills a new template database: every migration, then the seed's content.
 async fn build_template(db: Db, url: &str, seed: Option<Fixture>) {
     super::app::migrate(db, url).await;
     if let Some(seed) = seed {
         super::app::load_seed(db, url, seed).await;
     }
 }
-
-// --- SQLite -----------------------------------------------------------------------------------
 
 /// `sqlite://<absolute path>?mode=rwc`, the form the framework's `DATABASE_URL` takes.
 fn sqlite_url(path: &Path) -> String {
@@ -431,10 +425,9 @@ async fn copy_sqlite_template(
     }
 }
 
-/// Gives the copy of a seed's template its fixture snapshot (section 7.3): the template holds
-/// exactly the state right after the seed was loaded, so it is the snapshot. A hard link costs no
-/// space; the snapshot is only read, and a newer snapshot replaces the file instead of writing
-/// into it.
+/// Gives the copy of a seed's template its fixture snapshot: the template holds exactly the state
+/// right after the seed was loaded, so it is the snapshot. A hard link costs no space; the snapshot
+/// is only read, and a newer snapshot replaces the file instead of writing into it.
 fn snapshot_of_seed(template: &Path, copy: &Path) {
     let snapshot = super::snapshot::beside(copy);
     if std::fs::hard_link(template, &snapshot).is_err() {
@@ -446,8 +439,6 @@ fn snapshot_of_seed(template: &Path, copy: &Path) {
         });
     }
 }
-
-// --- Postgres ---------------------------------------------------------------------------------
 
 async fn connect(maintenance: &str) -> PgConnection {
     PgConnection::connect(maintenance).await.unwrap_or_else(|error| {
@@ -797,9 +788,8 @@ mod tests {
         ));
     }
 
-    /// The migrations `OxleafServiceProvider` registers: the six storage files of
-    /// docs/spec/storage.md 3.10 and the six of editorial-access.md (block `30`). A template has
-    /// run every one of them.
+    /// The migrations `OxleafServiceProvider` registers: the six storage files and the six of the
+    /// users, tokens and audit log. A template has run every one of them.
     const OXLEAF_MIGRATIONS: i64 = 12;
 
     /// The number of rows of the `migrations` table of a SQLite file.

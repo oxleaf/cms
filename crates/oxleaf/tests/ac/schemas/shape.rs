@@ -1,6 +1,6 @@
-//! The schema `Shape` (docs/spec/content-model.md 13.6): site C's shape in small. Two site groups,
-//! `brand-a` (sites `a-main`, `a-shop`) and `brand-b` (sites `b-main`, `b-shop`), all with locale
-//! `nl`. Registers `Product` and `Brand`.
+//! The schema `Shape`: site C's shape in small. Two site groups, `brand-a` (sites `a-main`,
+//! `a-shop`) and `brand-b` (sites `b-main`, `b-shop`), all with locale `nl`. Registers `Product`
+//! and `Brand`.
 
 use oxleaf::prelude::*;
 

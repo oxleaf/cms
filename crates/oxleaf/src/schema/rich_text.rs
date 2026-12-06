@@ -1,5 +1,4 @@
-//! The rich text profile of a field and the catalogue the description carries once
-//! (docs/spec/content-model.md 7.2, 7.3).
+//! The rich text profile of a field and the catalogue the description carries once.
 
 use serde_json::Value;
 
@@ -18,14 +17,13 @@ pub(crate) const NODE_ORDER: [&str; 9] = [
     "hardBreak",
 ];
 
-/// The mark order (TC-MODEL-10): the order of `marks` in a profile and of every mark set.
+/// The mark order: the order of `marks` in a profile and of every mark set.
 pub(crate) const MARK_ORDER: [&str; 6] = ["link", "bold", "italic", "underline", "strike", "code"];
 
 /// The URL schemes a `url` link may have.
 pub(crate) const URL_SCHEMES: [&str; 2] = ["http", "https"];
 
-/// The features `allow(...)` and `deny(...)` name, each with whether the default profile has it
-/// (TC-MODEL-06).
+/// The features `allow(...)` and `deny(...)` name, each with whether the default profile has it.
 pub(crate) const FEATURES: [(&str, bool); 14] = [
     ("bold", true),
     ("italic", true),
@@ -125,7 +123,7 @@ impl RichTextProfile {
         }
     }
 
-    /// The `options` object of a rich text field (4.4).
+    /// The `options` object of a rich text field.
     pub(crate) fn to_value(&self) -> Value {
         super::description::object([
             ("nodes", strings(&self.nodes)),
@@ -198,10 +196,8 @@ fn strings(values: &[String]) -> Value {
     )
 }
 
-// --- Empty value and plain text (7.7) ------------------------------------------------------------
-
-/// The plain text of a rich text value (7.7), for the search index: the texts of its `text` nodes
-/// in document order, with one `\n` for every `hardBreak` and one `\n` between the texts of two
+/// The plain text of a rich text value, for the search index: the texts of its `text` nodes in
+/// document order, with one `\n` for every `hardBreak` and one `\n` between the texts of two
 /// different text blocks (`paragraph`, `heading`, `codeBlock`). Text blocks without text add
 /// nothing. The same text as `RichText::plain_text`.
 #[must_use]
@@ -212,7 +208,7 @@ pub fn rich_text_plain(value: &Value) -> String {
 }
 
 /// True when the value has a `text` node with a character other than U+0009, U+000A, U+000D and
-/// U+0020, or an `image` node: the opposite of empty (7.7).
+/// U+0020, or an `image` node: the opposite of empty.
 pub(crate) fn has_content(node: &Value) -> bool {
     match node_type(node) {
         Some("image") => true,

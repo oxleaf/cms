@@ -1,6 +1,6 @@
-//! The commands of storage (docs/spec/storage.md 8.6, 13.3): `oxleaf:index:rebuild` and
-//! `oxleaf:storage:stats`. Neither is an action: they need no principal and write no audit
-//! entry; the rebuild changes derived rows only, the statistics change nothing.
+//! The commands of storage: `oxleaf:index:rebuild` and `oxleaf:storage:stats`. Neither is an
+//! action: they need no principal and write no audit entry; the rebuild changes derived rows only,
+//! the statistics change nothing.
 
 use std::sync::Arc;
 
@@ -11,7 +11,7 @@ use crate::storage::{
     DocStats, IndexStatus, RebuildOptions, RebuildReport, Storage, StorageError, rebuild,
 };
 
-/// The exit code of `--check` when something is stale (8.6).
+/// The exit code of `--check` when something is stale.
 const STALE: u8 = 10;
 
 /// Rebuild the index tables, the relation index and the search index.
@@ -53,7 +53,7 @@ impl Command for IndexRebuild {
 }
 
 impl IndexRebuild {
-    /// Prints the outcome as the table of 8.6 has it and returns the exit code.
+    /// Prints the outcome and returns the exit code.
     fn print(&self, console: &mut Console, report: &RebuildReport) -> u8 {
         let mut lines = Vec::new();
         let mut code = 0;
@@ -103,7 +103,7 @@ impl IndexRebuild {
     }
 }
 
-/// The `RebuildReport` as one JSON object with snake-case keys (8.6).
+/// The `RebuildReport` as one JSON object with snake-case keys.
 fn report_json(report: &RebuildReport) -> Value {
     json!({
         "stale_before": status_json(&report.stale_before),

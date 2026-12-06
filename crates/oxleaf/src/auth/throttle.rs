@@ -1,21 +1,20 @@
-//! Rate limits per key in `oxleaf_throttles` (docs/spec/editorial-access.md 11.4).
+//! Rate limits per key in `oxleaf_throttles`.
 //!
 //! A limit allows `max` attempts within a window that starts at the first attempt and lasts
-//! `window`, on the app clock. Every attempt is counted before it is checked: [`attempt`] counts
-//! it with one atomic statement that commits at once on a connection of its own, the default
+//! `window`, on the app clock. Every attempt is counted before it is checked: [`attempt`] counts it
+//! with one atomic statement that commits at once on a connection of its own, the default
 //! connection's `outside_transaction()` handle, also when its caller runs inside a framework
-//! transaction, so that a caller's rollback never erases a counted attempt (storage.md 5.5 rule
-//! 11, D-FIT-07). It is the only Oxleaf code that opts out of an enclosing transaction. A wait
-//! for a lock that a caller's transaction holds ends after 5 seconds on both databases. It tells
-//! whether the attempt is within the limit. An attempt over the limit is refused without a check,
-//! and still counts, but never extends the window; the first attempt after the window ended
-//! starts a new one. A success clears the key with [`clear`], inside the transaction that records
-//! the success. Times come from the caller (the app clock read once per operation), so one
-//! operation sees one now.
+//! transaction, so that a caller's rollback never erases a counted attempt. It is the only Oxleaf
+//! code that opts out of an enclosing transaction. A wait for a lock that a caller's transaction
+//! holds ends after 5 seconds on both databases. It tells whether the attempt is within the limit.
+//! An attempt over the limit is refused without a check, and still counts, but never extends the
+//! window; the first attempt after the window ended starts a new one. A success clears the key with
+//! [`clear`], inside the transaction that records the success. Times come from the caller (the app
+//! clock read once per operation), so one operation sees one now.
 //!
 //! The framework's rate limiter is a token bucket in the default cache store (memory unless
-//! configured), which would let more attempts through and forget them on a deploy
-//! (docs/spec/architecture.md 10), so the lockout keeps its own durable, shared fixed window.
+//! configured), which would let more attempts through and forget them on a deploy, so the lockout
+//! keeps its own durable, shared fixed window.
 
 use laravel::time::{SignedDuration, Timestamp};
 
@@ -32,14 +31,13 @@ pub(crate) struct Limit {
 }
 
 /// Sign-in attempts (`sign_in`, `session_reauth` and the current-password check of
-/// `ChangePassword`): 5 within 60 seconds, per email, cleared by a success (11.4).
+/// `ChangePassword`): 5 within 60 seconds, per email, cleared by a success.
 pub(crate) const SIGN_IN: Limit = Limit {
     max: 5,
     window: SignedDuration::from_secs(60),
 };
 
-/// Password reset requests, whether or not they send a mail: 3 within 60 minutes, per email
-/// (11.4).
+/// Password reset requests, whether or not they send a mail: 3 within 60 minutes, per email.
 pub(crate) const FORGOT: Limit = Limit {
     max: 3,
     window: SignedDuration::from_mins(60),
@@ -74,10 +72,9 @@ pub(crate) fn connection(reader: &Reader) -> laravel::db::AnyConnection {
 /// Counts one attempt for `key` at `now` on the throttle's [`connection`], where it commits at
 /// once, and tells whether the attempt is within `limit`. Concurrent attempts each get a count of
 /// their own, so no more than `limit.max` of them are allowed within a window. On SQLite it takes
-/// its turn with storage's transactions (5.5 rule 8). A wait for a lock that a caller's
-/// transaction holds ends after 5 seconds on both databases, and the attempt fails: on SQLite
-/// once that transaction has read or written, on Postgres once it cleared the same key
-/// (`Reader::commit_apart`).
+/// its turn with storage's transactions. A wait for a lock that a caller's transaction holds ends
+/// after 5 seconds on both databases, and the attempt fails: on SQLite once that transaction has
+/// read or written, on Postgres once it cleared the same key (`Reader::commit_apart`).
 ///
 /// # Errors
 ///
@@ -103,7 +100,7 @@ pub(crate) async fn attempt(
 }
 
 /// The error of an attempt that could not be counted, whatever the cause: `Unavailable`, which
-/// refuses the attempt (11.4). The cause is reported, not returned.
+/// refuses the attempt. The cause is reported, not returned.
 pub(crate) fn not_counted(cause: &Error) -> Error {
     laravel::report(laravel::Error::msg(format!(
         "oxleaf: an attempt could not be counted: {}",
@@ -151,7 +148,6 @@ mod tests {
 
     #[test]
     fn an_attempt_over_the_limit_tells_the_seconds_left_rounded_up() {
-        // The sixth attempt of the window.
         let full = row("2026-12-01T12:00:00Z", 6);
 
         assert_eq!(

@@ -1,5 +1,5 @@
-//! Events (docs/spec/actions.md 9): what the dispatcher emits after an action committed, so an app
-//! can react to content changes without hooks in the database layer.
+//! Events: what the dispatcher emits after an action committed, so an app can react to content
+//! changes without hooks in the database layer.
 //!
 //! Every event struct derives the framework's `Event` and `Queueable` and is dispatched on the
 //! framework's event bus: an app receives one with a listener on its type,
@@ -21,21 +21,21 @@ use serde_json::{Map, Value};
 use super::error::time_text;
 use super::{Actor, Principal, Source};
 
-/// A content event (actions.md 9.1). Each one is a public struct in
-/// [`oxleaf::action::events`](super::events) with a public `meta` and one public field per payload
-/// member, and derives the framework's `Event` and `Queueable` besides. The name keeps it apart
-/// from that derive and from the listener argument `laravel::event::Event<T>`.
+/// A content event. Each one is a public struct in [`oxleaf::action::events`](super::events) with a
+/// public `meta` and one public field per payload member, and derives the framework's `Event` and
+/// `Queueable` besides. The name keeps it apart from that derive and from the listener argument
+/// `laravel::event::Event<T>`.
 pub trait ContentEvent: BusEvent + Send + Sync + 'static {
     /// The event's name: `"LeafPublished"`.
     fn name(&self) -> &'static str;
     /// Who, through which source and when.
     fn meta(&self) -> &EventMeta;
-    /// The flat JSON form of 9.2: `event`, the members of [`EventMeta`], then the payload.
+    /// The flat JSON form: `event`, the members of [`EventMeta`], then the payload.
     fn to_json(&self) -> Value;
 }
 
-/// What every event carries (actions.md 9.1). Its `serde` form is part of the form a queued
-/// listener's job stores, so it owns its values.
+/// What every event carries. Its `serde` form is part of the form a queued listener's job stores,
+/// so it owns its values.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventMeta {
     /// The struct name of the action or system operation.
@@ -59,8 +59,8 @@ impl EventMeta {
         }
     }
 
-    /// The JSON form of an event named `event` (9.2): `event`, `action`, `actor` (the bare form of
-    /// 2.2), `source` and `at`, then the members of `payload`, a JSON object.
+    /// The JSON form of an event named `event`: `event`, `action`, `actor` (the bare form of
+    /// [`Actor`](super::Actor)), `source` and `at`, then the members of `payload`, a JSON object.
     #[must_use]
     pub fn json(&self, event: &str, payload: Value) -> Value {
         let mut out = Map::new();
@@ -99,10 +99,10 @@ impl<T: Send + Sync + 'static> BusEvent for T {
 /// A function that sees every emitted event: the test kit's capture and its observers.
 pub(crate) type Observer = Arc<dyn Fn(&dyn ContentEvent) + Send + Sync>;
 
-/// Emits the events of a committed dispatch (9.1): in the outcome's order, each to every observer
-/// and then on the framework's bus (inside the app's context). A listener or observer that fails
-/// or panics is logged at `error` level and changes nothing: not the dispatch's result, not the
-/// next event.
+/// Emits the events of a committed dispatch: in the outcome's order, each to every observer and
+/// then on the framework's bus (inside the app's context). A listener or observer that fails or
+/// panics is logged at `error` level and changes nothing: not the dispatch's result, not the next
+/// event.
 #[derive(Default)]
 pub(crate) struct Emitter {
     observers: Vec<Observer>,

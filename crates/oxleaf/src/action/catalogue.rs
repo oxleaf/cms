@@ -1,9 +1,8 @@
-//! Oxleaf's own entries of the two registries (docs/spec/actions.md 6 and 8.3). Each slice that
-//! builds an action or a read adds its line here.
+//! Oxleaf's own entries of the two registries. A new action or read adds its line here.
 
 use super::{ActionEntry, ReadEntry};
 
-/// The write actions of section 6 that exist so far, in catalogue order.
+/// The write actions that exist so far, in catalogue order.
 pub(crate) fn actions() -> Vec<Result<ActionEntry, String>> {
     vec![
         ActionEntry::of::<crate::auth::InviteUser>(),
@@ -18,7 +17,7 @@ pub(crate) fn actions() -> Vec<Result<ActionEntry, String>> {
     ]
 }
 
-/// The read operations of 8.3 that exist so far, in catalogue order.
+/// The read operations that exist so far, in catalogue order.
 pub(crate) fn reads() -> Vec<Result<ReadEntry, String>> {
     vec![
         ReadEntry::of::<super::SchemaDescribe>(),

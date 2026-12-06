@@ -1,6 +1,6 @@
 // expect: field handles must match ^[a-z][a-z0-9_]*$
 //
-// AC-SCHEMA-25 (CE-06): a field handle never starts with `_`.
+// AC-SCHEMA-25: a field handle never starts with `_`.
 
 use oxleaf::prelude::*;
 

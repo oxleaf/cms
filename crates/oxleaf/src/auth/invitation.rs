@@ -1,11 +1,10 @@
-//! Accepting an invitation (docs/spec/editorial-access.md 11.6): `invitation_check` tells the
-//! public invitation screen whether its token is pending, and `invitation_accept` sets the
-//! invited user's password, makes the user `active` and signs them in.
+//! Accepting an invitation: `invitation_check` tells the public invitation screen whether its token
+//! is pending, and `invitation_accept` sets the invited user's password, makes the user `active`
+//! and signs them in.
 //!
-//! Neither is an action (docs/spec/architecture.md 5.4): no write-log entry; `invitation_accept`
-//! writes its own audit entry (14.1). Like `sign_in`,
-//! they get the app's storage from the app context: call them inside a request handler, a
-//! console command, a job or `Application::scope`.
+//! Neither is an action: no write-log entry; `invitation_accept` writes its own audit entry. Like
+//! `sign_in`, they get the app's storage from the app context: call them inside a request handler,
+//! a console command, a job or `Application::scope`.
 
 use laravel::hash::Password;
 
@@ -16,7 +15,7 @@ use super::{UserStatus, password, secret};
 use crate::action::Error;
 use crate::storage::Tx;
 
-/// What an invitation token stands for now (11.6).
+/// What an invitation token stands for now.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum InvitationState {
     /// The invitation waits for its user: the email and name the invitation screen shows.
@@ -28,7 +27,7 @@ pub enum InvitationState {
     Invalid,
 }
 
-/// Tells what an invitation token stands for now (11.6). It changes nothing.
+/// Tells what an invitation token stands for now. It changes nothing.
 ///
 /// # Errors
 ///
@@ -61,7 +60,7 @@ pub async fn invitation_check(token: &str) -> Result<InvitationState, Error> {
     })
 }
 
-/// Accepts an invitation with a password, and starts a session (11.6).
+/// Accepts an invitation with a password, and starts a session.
 ///
 /// The password rules come first (path `password`). On success the password is set, the user
 /// becomes `active` with the version grown by 1, the invitation is deleted, a session starts as

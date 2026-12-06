@@ -1,4 +1,4 @@
-//! The fault registry of test mode (docs/spec/harness.md 5.8).
+//! The fault registry of test mode.
 //!
 //! A test (or the endpoint `POST /__oxleaf/test/faults`) registers a fault for one of
 //! [`TARGETS`]; the module that runs an operation on that target calls [`take`] once per
@@ -12,8 +12,7 @@ use std::sync::{Mutex, PoisonError};
 
 use serde_json::{Map, Value};
 
-/// Every target a fault can be registered for (docs/spec/architecture.md 9 lists who applies
-/// which).
+/// Every target a fault can be registered for.
 pub const TARGETS: [&str; 16] = [
     "panel.load",
     "tree.children",
@@ -55,7 +54,7 @@ pub struct FaultValidationError {
     pub args: Map<String, Value>,
 }
 
-/// Why a fault was not registered (the rules of the table of 5.8).
+/// Why a fault was not registered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FaultError {
     /// The target is not one of [`TARGETS`].
@@ -120,7 +119,7 @@ impl FaultRegistry {
     ///
     /// # Errors
     ///
-    /// Returns why the fault breaks a rule of 5.8; nothing is registered then.
+    /// Returns why the fault cannot be registered; nothing is registered then.
     pub fn set(&self, target: &str, fault: Fault, count: u32) -> Result<(), FaultError> {
         let target = TARGETS
             .iter()

@@ -1,11 +1,9 @@
-//! The symbolic names of the UX seed (docs/spec/harness.md 7.4): the one list of every name the
-//! seed has, with its UUID (7.1 rule 2).
+//! The symbolic names of the UX seed: the one list of every name the seed has, with its UUID.
 //!
-//! The list holds the parts whose stage loads later too (docs/spec/slices.md 3.2): the six
-//! assets, the token and the two redirects have their names before their modules exist. It is
-//! what `TestApp::id` knows for an app built from `Fixture::Ux`, what `oxleaf:fixture:ids`
-//! prints, what `GET /__oxleaf/test/fixture-ids` answers, and the content of
-//! `tests/e2e/fixture-ids.json`.
+//! The list holds the parts whose stage loads later too: the six assets, the token and the two
+//! redirects have their names before their modules exist. It is what `TestApp::id` knows for an app
+//! built from `Fixture::Ux`, what `oxleaf:fixture:ids` prints, what `GET
+//! /__oxleaf/test/fixture-ids` answers, and the content of `tests/e2e/fixture-ids.json`.
 
 use std::collections::BTreeMap;
 
@@ -14,7 +12,7 @@ use uuid::Uuid;
 use super::{people, seed};
 use crate::testing::fixture_id;
 
-/// The six assets of admin-ux.md 4.6 and 4.12.
+/// The six assets of the UX fixture.
 const ASSETS: [&str; 6] = [
     "asset.heroMountains",
     "asset.teamAda",
@@ -24,12 +22,12 @@ const ASSETS: [&str; 6] = [
     "asset.oldBanner",
 ];
 
-/// The two redirects of admin-ux.md 4.4.
+/// The two redirects of the UX fixture.
 const REDIRECTS: [&str; 2] = ["redirect.aboutUs", "redirect.oldContact"];
 
-/// The blocks and list items outside `leaf.longPage` (harness.md 7.4): the five top-level blocks
-/// of `leaf.about` and what its Columns block holds, the two blocks of `leaf.services`, the four
-/// menu items and the social link.
+/// The blocks and list items outside `leaf.longPage`: the five top-level blocks of `leaf.about` and
+/// what its Columns block holds, the two blocks of `leaf.services`, the four menu items and the
+/// social link.
 const UIDS: [&str; 17] = [
     "uid.aboutHero",
     "uid.aboutText",
@@ -50,8 +48,8 @@ const UIDS: [&str; 17] = [
     "uid.socialGithub",
 ];
 
-/// The localizations whose revisions admin-ux.md 4.5 lists, with the number of revisions each
-/// has in the end; every other localization has the revisions of its first day.
+/// The localizations with a history of revisions, with the number of revisions each has in the end;
+/// every other localization has the revisions of its first day.
 const HISTORY: [(&str, &str, u32); 4] = [
     ("leaf.about", "demo-nl", 3),
     ("leaf.services", "demo-en", 3),
@@ -59,9 +57,8 @@ const HISTORY: [(&str, &str, u32); 4] = [
     ("leaf.spring", "demo-en", 2),
 ];
 
-/// The blocks of `leaf.longPage` (harness.md 7.4 completion 5): `uid.longPage01` to
-/// `uid.longPage60`, and for each Columns block (the fifth of every group of six) its two columns
-/// and their Text blocks.
+/// The blocks of `leaf.longPage`: `uid.longPage01` to `uid.longPage60`, and for each Columns block
+/// (the fifth of every group of six) its two columns and their Text blocks.
 fn long_page_uids() -> Vec<String> {
     let mut names = Vec::new();
     for n in 1..=60_u32 {
@@ -113,7 +110,7 @@ pub fn fixture_names() -> Vec<String> {
     names
 }
 
-/// The id map of the UX seed: every symbolic name with its UUID (harness.md 7.1 rule 2).
+/// The id map of the UX seed: every symbolic name with its UUID.
 #[must_use]
 pub fn fixture_ids() -> BTreeMap<String, Uuid> {
     fixture_names()
@@ -125,8 +122,8 @@ pub fn fixture_ids() -> BTreeMap<String, Uuid> {
         .collect()
 }
 
-/// The id map as `tests/e2e/fixture-ids.json` holds it (harness.md 7.3): a JSON object with
-/// sorted keys, two-space indentation and a final newline.
+/// The id map as `tests/e2e/fixture-ids.json` holds it: a JSON object with sorted keys, two-space
+/// indentation and a final newline.
 #[must_use]
 pub fn fixture_ids_json() -> String {
     let map: BTreeMap<String, String> = fixture_ids()

@@ -1,5 +1,5 @@
-//! The users of the test kit (docs/spec/harness.md 4.2, 4.3): [`SeedUser`], the users an app
-//! knows by name, and [`Acting`], what a test acts as.
+//! The users of the test kit: [`SeedUser`], the users an app knows by name, and [`Acting`], what a
+//! test acts as.
 
 use std::sync::Arc;
 
@@ -33,7 +33,7 @@ pub struct SeedUser {
 }
 
 impl SeedUser {
-    /// The fixture name: the lower-case first word of the name (harness.md 4.2).
+    /// The fixture name: the lower-case first word of the name.
     #[must_use]
     pub fn fixture_name(&self) -> String {
         first_word(self.name)
@@ -157,15 +157,14 @@ pub(crate) fn resolve_user(users: &[KnownUser], name: &str) -> UserId {
     }
 }
 
-/// What a test acts as: a principal on an app (docs/spec/harness.md 4.3). Get one with
-/// [`TestApp::as_user`], [`TestApp::as_token`], [`TestApp::as_system`] or
-/// [`TestApp::as_principal`], or act through an admin session with [`TestApp::with_session`] and
-/// [`TestApp::with_session_cookie`].
+/// What a test acts as: a principal on an app. Get one with [`TestApp::as_user`],
+/// [`TestApp::as_token`], [`TestApp::as_system`] or [`TestApp::as_principal`], or act through an
+/// admin session with [`TestApp::with_session`] and [`TestApp::with_session_cookie`].
 ///
 /// `dispatch` and `dispatch_json` call the app's `Dispatcher` with the principal and bypass no
-/// step; `read_json` runs a read of the app's `ReadRegistry` (rule 1). Each call runs inside the
-/// app's context, as a request handler or a console command runs, so the events reach the
-/// framework's event bus.
+/// step; `read_json` runs a read of the app's `ReadRegistry`. Each call runs inside the app's
+/// context, as a request handler or a console command runs, so the events reach the framework's
+/// event bus.
 #[derive(Clone)]
 pub struct Acting<'a> {
     app: &'a TestApp,
@@ -176,10 +175,9 @@ pub struct Acting<'a> {
     session: Option<Option<String>>,
 }
 
-// The kit returns `oxleaf::Error`, the one error type of docs/spec/actions.md 4.1.
 #[allow(
     clippy::result_large_err,
-    reason = "the methods return oxleaf::Error, whose shape docs/spec/actions.md 4.1 fixes"
+    reason = "the methods return oxleaf::Error, whose fields are part of the public API"
 )]
 impl<'a> Acting<'a> {
     pub(crate) const fn new(app: &'a TestApp, principal: Principal) -> Acting<'a> {
@@ -209,9 +207,9 @@ impl<'a> Acting<'a> {
     ///
     /// # Panics
     ///
-    /// Panics for a combination that no principal has (docs/spec/actions.md 2.1): a user
-    /// through MCP, a token through the admin, the system actor other than through the CLI. Panics
-    /// for acting through a session, which is the admin's.
+    /// Panics for a combination that no principal has: a user through MCP, a token through the
+    /// admin, the system actor other than through the CLI. Panics for acting through a session,
+    /// which is the admin's.
     #[must_use]
     pub fn source(self, source: Source) -> Self {
         assert!(
@@ -233,8 +231,7 @@ impl<'a> Acting<'a> {
         Acting::new(self.app, principal)
     }
 
-    /// The principal: what `oxleaf::auth::Access` and the dispatcher take. An addition to the kit
-    /// of docs/spec/harness.md 4.3.
+    /// The principal: what `oxleaf::auth::Access` and the dispatcher take.
     ///
     /// # Panics
     ///
@@ -314,9 +311,9 @@ impl<'a> Acting<'a> {
         .await
     }
 
-    /// Runs `f` in the app's context: in the caller's when it already runs inside an app, so that
-    /// a dispatch joins a framework transaction the caller has open there (harness.md 4.3 rule 1;
-    /// `Application::scope` would start a context without it), else in a new one of the app.
+    /// Runs `f` in the app's context: in the caller's when it already runs inside an app, so that a
+    /// dispatch joins a framework transaction the caller has open there (`Application::scope` would
+    /// start a context without it), else in a new one of the app.
     async fn in_app<T>(&self, f: impl AsyncFnOnce() -> T) -> T {
         if laravel::context::Context::current().is_some() {
             f().await

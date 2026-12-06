@@ -1,6 +1,5 @@
-//! Reading the canonical JSON form back into a description (docs/spec/content-model.md 4.2
-//! `from_json`, 4.5). The reader is strict: every member of 4.4 must be present with the right
-//! JSON type, and no other member may appear.
+//! Reading the canonical JSON form back into a description (`from_json`). The reader is strict:
+//! every member must be present with the right JSON type, and no other member may appear.
 
 use serde_json::{Map, Value};
 

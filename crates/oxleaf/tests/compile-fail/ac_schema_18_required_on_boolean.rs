@@ -1,6 +1,6 @@
 // expect: `required` is not allowed on this field type
 //
-// AC-SCHEMA-18 (CE-10): a boolean field always has a value, so it cannot be required.
+// AC-SCHEMA-18: a boolean field always has a value, so it cannot be required.
 
 use oxleaf::prelude::*;
 

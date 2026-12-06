@@ -1,5 +1,5 @@
-//! The action registry (docs/spec/actions.md 3.2): every write action with its input and output
-//! schema, built once at boot by `OxleafServiceProvider` and immutable afterwards.
+//! The action registry: every write action with its input and output schema, built once at boot by
+//! `OxleafServiceProvider` and immutable afterwards.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -15,7 +15,7 @@ use crate::audit::AuditCode;
 pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// How the dynamic path runs one entry: decode the JSON input into the action's struct, run the
-/// pipeline from step 3, encode the output.
+/// dispatcher's pipeline from step 3, encode the output.
 type RunAction = for<'a> fn(
     &'a Dispatcher,
     &'a Principal,
@@ -24,17 +24,17 @@ type RunAction = for<'a> fn(
     Prelude,
 ) -> BoxFuture<'a, Result<Value, Error>>;
 
-/// One action of the registry (3.2).
+/// One action of the registry.
 pub struct ActionEntry {
     pub meta: ActionMeta,
-    /// JSON Schema 2020-12 of the input struct (section 5).
+    /// JSON Schema 2020-12 of the input struct.
     pub input_schema: Value,
     /// JSON Schema 2020-12 of `Action::Output`.
     pub output_schema: Value,
     run: RunAction,
-    /// The optional input fields that never take `null` (5.1).
+    /// The optional input fields that never take `null`.
     non_nullable: Vec<String>,
-    /// Registers the entry's generated command (11.2).
+    /// Registers the entry's generated command.
     command: crate::cli::Register,
 }
 
@@ -53,8 +53,8 @@ impl ActionEntry {
     ///
     /// # Errors
     ///
-    /// A sentence when the input struct does not fit section 5 (it accepts unknown keys or is no
-    /// object).
+    /// A sentence when the input struct does not fit the input rules (it accepts unknown keys or is
+    /// no object).
     pub(crate) fn of<A: Action>() -> Result<ActionEntry, String> {
         let input = schema::input_schema::<A>(A::META.name, A::META.description)?;
         Ok(ActionEntry {
@@ -67,12 +67,12 @@ impl ActionEntry {
         })
     }
 
-    /// The hook that registers the entry's generated command (actions.md 11.2).
+    /// The hook that registers the entry's generated command.
     pub(crate) fn command(&self) -> crate::cli::Register {
         self.command
     }
 
-    /// Runs the entry with a JSON input: decode (3.4 step 2), then the pipeline from step 3 with
+    /// Runs the entry with a JSON input: decode, then the dispatcher's pipeline from step 3 with
     /// what the dispatch did before it authenticated the principal.
     pub(crate) fn run<'a>(
         &'a self,
@@ -107,7 +107,7 @@ fn run<'a, A: Action>(
     })
 }
 
-/// Every write action of the app (3.2), sorted by wire name in byte order.
+/// Every write action of the app, sorted by wire name in byte order.
 #[derive(Debug)]
 pub struct ActionRegistry {
     entries: Vec<ActionEntry>,
@@ -141,9 +141,9 @@ impl ActionRegistry {
     /// # Errors
     ///
     /// The first problem, as the boot error's text after `oxleaf: `: an entry whose schema could
-    /// not be built; `duplicate action wire name: <wire_name>` when two actions share a struct
-    /// name or a wire name (naming the later one's wire name); a wire name that does not follow
-    /// the struct name (3.1); an audit code that is none of the 30.
+    /// not be built; `duplicate action wire name: <wire_name>` when two actions share a struct name
+    /// or a wire name (naming the later one's wire name); a wire name that does not follow the
+    /// struct name; an audit code that is none of the 30.
     pub(crate) fn build(
         entries: impl IntoIterator<Item = Result<ActionEntry, String>>,
     ) -> Result<ActionRegistry, String> {
@@ -183,9 +183,9 @@ impl ActionRegistry {
     }
 }
 
-/// The wire name a struct name gives (3.1): `<Verb><Resource>` becomes the resource in snake
-/// case, `_`, the verb in lower case (`RestoreRevision` gives `revision_restore`). `None` for a
-/// name that is not two or more Pascal-case words.
+/// The wire name a struct name gives: `<Verb><Resource>` becomes the resource in snake case, `_`,
+/// the verb in lower case (`RestoreRevision` gives `revision_restore`). `None` for a name that is
+/// not two or more Pascal-case words.
 fn expected_wire_name(name: &str) -> Option<String> {
     let mut words: Vec<String> = Vec::new();
     for char in name.chars() {

@@ -1,6 +1,6 @@
-// expect: unknown tab 
+// expect: unknown tab
 //
-// AC-SCHEMA-21 (CE-15): `tab` names a tab of `#[tabs(...)]`.
+// AC-SCHEMA-21: `tab` names a tab of `#[tabs(...)]`.
 
 use oxleaf::prelude::*;
 

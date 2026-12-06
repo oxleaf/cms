@@ -1,10 +1,8 @@
-//! Forgotten passwords (docs/spec/editorial-access.md 11.5): `password_forgot` mails a reset
-//! link, `password_reset_check` tells the public reset screen whether its token is still good,
-//! and `password_reset` sets the new password.
+//! Forgotten passwords: `password_forgot` mails a reset link, `password_reset_check` tells the
+//! public reset screen whether its token is still good, and `password_reset` sets the new password.
 //!
-//! None of them is an action (docs/spec/architecture.md 5.4): no write-log entry, and only
-//! `password_reset` writes an audit entry (14.1). Like
-//! `sign_in`, they get the app's storage from the app context: call them inside a request
+//! None of them is an action: no write-log entry, and only `password_reset` writes an audit entry.
+//! Like `sign_in`, they get the app's storage from the app context: call them inside a request
 //! handler, a console command, a job or `Application::scope`.
 
 use laravel::hash::Password;
@@ -20,10 +18,10 @@ use crate::audit::{AuditCode, AuditLog, AuditTargetDraft, NewAuditEntry, TargetK
 use crate::id::UserId;
 use crate::storage::Tx;
 
-/// A reset token works for 60 minutes after `password_forgot` stored it (11.5).
+/// A reset token works for 60 minutes after `password_forgot` stored it.
 const RESET_LIFETIME: SignedDuration = SignedDuration::from_mins(60);
 
-/// Mails a password reset link (11.5, 11.8).
+/// Mails a password reset link.
 ///
 /// It first counts the request on the limit `forgot:{email}` (3 within 60 minutes), for every
 /// email (trimmed, without case), and commits the count at once. For an `active` user with that
@@ -77,8 +75,8 @@ pub async fn password_forgot(email: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Whether a reset token would be accepted now (11.5): it was stored, is not used, has not
-/// expired, and its user is `active`. It changes nothing.
+/// Whether a reset token would be accepted now: it was stored, is not used, has not expired, and
+/// its user is `active`. It changes nothing.
 ///
 /// # Errors
 ///
@@ -99,7 +97,7 @@ pub async fn password_reset_check(token: &str) -> Result<bool, Error> {
     Ok(reset.is_some_and(|reset| reset.status == UserStatus::Active && now < reset.expires_at))
 }
 
-/// Sets a new password with a reset token (11.5).
+/// Sets a new password with a reset token.
 ///
 /// The password rules come first (path `password`). On success the user's password hash is
 /// replaced, every reset token and every session of the user is deleted, the user's sign-in
@@ -153,10 +151,9 @@ async fn find(tx: &mut Tx, token: &str, lock: bool) -> Result<Option<TokenRecord
 }
 
 /// The audit entry of a password set through a token: code `user_updated`, the user as actor and
-/// target, source `admin`, details `{ "change": <change> }` (11.5, 11.6, 14.1; architecture.md
-/// 5.4). `action` is the operation's name (`password_reset`, `invitation_accept`), `at` its now.
-/// It is appended inside the operation's transaction, so it exists exactly when the operation
-/// committed.
+/// target, source `admin`, details `{ "change": <change> }`. `action` is the operation's name
+/// (`password_reset`, `invitation_accept`), `at` its now. It is appended inside the operation's
+/// transaction, so it exists exactly when the operation committed.
 ///
 /// # Errors
 ///

@@ -1,8 +1,7 @@
-//! Test access to the framework transaction handle of a `Tx` (docs/spec/storage.md 5.1).
+//! Test access to the framework transaction handle of a `Tx`.
 //!
-//! An addition to the kit of docs/spec/harness.md 4.3: AC-STORE-22 writes a row "through the
-//! framework transaction handle of the `Tx`", which is `pub(crate)`, from a test in another
-//! crate.
+//! A test in another crate writes a row through the framework transaction handle of a `Tx`, which
+//! is `pub(crate)`.
 
 use std::borrow::Cow;
 

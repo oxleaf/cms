@@ -1,4 +1,4 @@
-//! The audit entry and the shapes around it (docs/spec/editorial-access.md 14.2, 14.3).
+//! The audit entry and the shapes around it.
 
 use std::fmt;
 use std::str::FromStr;
@@ -11,7 +11,7 @@ use super::ActorRef;
 use crate::action::Source;
 use crate::id::LeafId;
 
-/// One audit entry as a read returns it (editorial-access.md 14.2).
+/// One audit entry as a read returns it.
 ///
 /// The JSON form has every member; `target`, `site` and `site_group` are `null` when absent:
 ///
@@ -34,7 +34,7 @@ pub struct AuditEntry {
     /// The actor with the names it had when the entry was written.
     pub actor: ActorRef,
     pub source: Source,
-    /// The audit code of docs/spec/architecture.md 5.1 and 5.2.
+    /// The audit code.
     pub code: AuditCode,
     /// The struct name: `"UpdateLeaf"`, `"PublishScheduled"`, or the name of an operation outside
     /// the dispatcher (`"password_reset"`).
@@ -45,9 +45,8 @@ pub struct AuditEntry {
     pub site: Option<String>,
     /// The site group of a leaf target (also when `site` is set).
     pub site_group: Option<String>,
-    /// A JSON object; the semantics owner of the action defines its keys
-    /// (docs/spec/actions.md 6.10). Read back with its keys in sorted order, the same from both
-    /// databases.
+    /// A JSON object; the semantics owner of the action defines its keys. Read back with its keys
+    /// in sorted order, the same from both databases.
     pub details: serde_json::Value,
 }
 
@@ -75,15 +74,15 @@ pub struct AuditTarget {
     #[serde(with = "opt_uuid")]
     #[schemars(with = "Option<Uuid>")]
     pub id: Option<Uuid>,
-    /// Stored when the entry was written (editorial-access.md 14.2): a leaf's title, an asset's
-    /// filename, a user's or token's name, a redirect's from path, a folder's path.
+    /// Stored when the entry was written: a leaf's title, an asset's filename, a user's or token's
+    /// name, a redirect's from path, a folder's path.
     pub label: String,
     /// Looked up when the entry is read.
     pub state: TargetState,
 }
 
 /// The target as it is stored: an [`AuditTarget`] without `state`. The action layer names it
-/// `oxleaf::action::AuditTargetDraft` (docs/spec/actions.md 3.1).
+/// `oxleaf::action::AuditTargetDraft`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditTargetDraft {
     pub kind: TargetKind,
@@ -118,7 +117,7 @@ pub enum TargetKind {
 }
 
 impl TargetKind {
-    /// Every kind, in the order of editorial-access.md 14.2.
+    /// Every kind, in a stable order.
     pub const ALL: [TargetKind; 6] = [
         TargetKind::Leaf,
         TargetKind::Asset,
@@ -161,8 +160,8 @@ pub enum TargetState {
     Gone,
 }
 
-/// The actor filter of `audit_list` (editorial-access.md 14.3): `person` is actor kind `user`,
-/// `agent` is actor kind `token`; entries of the `system` actor match neither.
+/// The actor filter of `audit_list`: `person` is actor kind `user`, `agent` is actor kind `token`;
+/// entries of the `system` actor match neither.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ActorType {
@@ -170,8 +169,8 @@ pub enum ActorType {
     Agent,
 }
 
-/// The filter of `AuditLog::list` and the input of `audit_list` (editorial-access.md 14.3).
-/// Filters combine with "and"; a missing one matches everything.
+/// The filter of `AuditLog::list` and the input of `audit_list`. Filters combine with "and"; a
+/// missing one matches everything.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AuditList {
@@ -207,8 +206,8 @@ pub struct AuditList {
     pub page: Option<u32>,
 }
 
-/// One page of a paged list read (docs/spec/actions.md 8.2 rule 5): `{ items, total, page,
-/// per_page }`. A page past the end has no items.
+/// One page of a paged list read: `{ items, total, page, per_page }`. A page past the end has no
+/// items.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Page<T> {
     pub items: Vec<T>,
@@ -251,9 +250,8 @@ mod opt_uuid {
     }
 }
 
-/// A time in its JSON form (docs/spec/architecture.md 4.1): an RFC 3339 UTC string with the `Z`
-/// suffix, without a fraction for a whole second and with three fraction digits otherwise. Any
-/// RFC 3339 offset reads, as UTC.
+/// A time in its JSON form: an RFC 3339 UTC string with the `Z` suffix, without a fraction for a
+/// whole second and with three fraction digits otherwise. Any RFC 3339 offset reads, as UTC.
 mod wire_time {
     use laravel::time::Timestamp;
     use serde::de::Error as _;
@@ -306,8 +304,7 @@ mod opt_wire_time {
 /// Declares [`AuditCode`] with its wire forms.
 macro_rules! audit_codes {
     ($($variant:ident => $wire:literal,)*) => {
-        /// The audit codes (editorial-access.md 14.2): exactly these 30 values, the stable codes of
-        /// docs/spec/architecture.md 5.1 and 5.2. Wire form: snake case.
+        /// The audit codes: exactly these 30 stable values. Wire form: snake case.
         #[derive(
             Clone,
             Copy,
@@ -327,7 +324,7 @@ macro_rules! audit_codes {
         }
 
         impl AuditCode {
-            /// Every code, in the order of editorial-access.md 14.2.
+            /// Every code, in a stable order.
             pub const ALL: [AuditCode; 30] = [$(AuditCode::$variant,)*];
 
             /// The wire form: `"scheduled_publish"`.

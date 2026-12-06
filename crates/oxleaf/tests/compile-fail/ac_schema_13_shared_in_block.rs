@@ -1,6 +1,6 @@
 // expect: is not allowed inside a block or a list item
 //
-// AC-SCHEMA-13 (CE-26): a block's fields are never shared.
+// AC-SCHEMA-13: a block's fields are never shared.
 
 use oxleaf::prelude::*;
 

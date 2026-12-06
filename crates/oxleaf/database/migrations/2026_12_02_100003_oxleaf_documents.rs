@@ -1,5 +1,4 @@
-//! `oxleaf_documents` and `oxleaf_revisions` (docs/spec/storage.md 3.4, 3.5), built with the
-//! framework's schema builder in the logical types of 2.2 (3.10).
+//! `oxleaf_documents` and `oxleaf_revisions`, built with the framework's schema builder.
 
 use laravel::db::AnyTransaction;
 

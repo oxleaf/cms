@@ -1,5 +1,5 @@
-# A fixture app (docs/spec/harness.md 2.2), made from the Laravel Rust application skeleton
-# (laravel/rust at the commit of tests/harness/versions.json).
+# A fixture app, made from the Laravel Rust application skeleton (laravel/rust at the commit of
+# tests/harness/versions.json).
 
 [package]
 name = "fixture-site-c"

@@ -1,12 +1,10 @@
-//! The index plan and extraction (docs/spec/storage.md 8.1 to 8.4, 8.6, 9.1, 11.3): which fields
-//! of a content type feed the typed indexes and the search text, the fingerprints that tell
-//! whether stored derived rows were built with the current plan, and the extraction of index
-//! values, references and search columns from a stored document.
+//! The index plan and extraction: which fields of a content type feed the typed indexes and the
+//! search text, the fingerprints that tell whether stored derived rows were built with the current
+//! plan, and the extraction of index values, references and search columns from a stored document.
 //!
-//! The plan is built once at boot from the schema description and from nothing else
-//! (D-MODEL-03). Extraction works on the tolerant read of content-model.md 5.5 (a missing or
-//! unreadable field has its default) and never fails: a value of another JSON type, `null`, an
-//! empty string and an empty array give no row.
+//! The plan is built once at boot from the schema description and from nothing else. Extraction
+//! works on the tolerant read form (a missing or unreadable field has its default) and never fails:
+//! a value of another JSON type, `null`, an empty string and an empty array give no row.
 
 use std::collections::BTreeMap;
 
@@ -20,28 +18,27 @@ use crate::schema::document::read::{midnight_utc, parse_date};
 use crate::schema::{FieldDef, FieldKind, RefTarget, SchemaDescription, rich_text_plain};
 use crate::site::SiteRegistry;
 
-/// The version of the derivation rules of sections 4.4, 8, 9 and 11: part of every fingerprint
-/// (8.6). A release of Oxleaf that changes one of those rules increments it, so every scope
-/// becomes stale and `oxleaf:index:rebuild` rewrites the derived rows.
+/// The version of the derivation rules (canonical JSON, typed indexes, relations and search): part
+/// of every fingerprint. A release of Oxleaf that changes one of those rules increments it, so
+/// every scope becomes stale and `oxleaf:index:rebuild` rewrites the derived rows.
 pub const INDEX_PLAN_VERSION: u32 = 1;
 
-/// One `#[indexed]` field of a content type (8.2).
+/// One `#[indexed]` field of a content type.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IndexedField {
-    /// The index key (8.1): the field handles from the content type down to the field, through
-    /// embedded structs only, joined with `.`.
+    /// The index key: the field handles from the content type down to the field, through embedded
+    /// structs only, joined with `.`.
     pub key: String,
     /// The typed index table; `None` for rich text (searchable only) and for relation and asset
     /// fields (their references are in the relation index with or without `#[indexed]`).
     pub kind: Option<IndexKind>,
     /// One row per value: a multi-select, or a multiple relation or asset field.
     pub multi: bool,
-    /// The value is part of the search text of the working draft (11.3): text, email and rich
-    /// text.
+    /// The value is part of the search text of the working draft: text, email and rich text.
     pub searchable: bool,
 }
 
-/// What `#[indexed]` does for the fields of every content type of a schema (8.2).
+/// What `#[indexed]` does for the fields of every content type of a schema.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IndexPlan {
     types: BTreeMap<String, TypePlan>,
@@ -54,7 +51,7 @@ struct TypePlan {
 }
 
 impl IndexPlan {
-    /// Built once at boot from the schema description, and from nothing else (D-MODEL-03).
+    /// Built once at boot from the schema description, and from nothing else.
     #[must_use]
     pub fn from_schema(schema: &SchemaDescription) -> IndexPlan {
         let types = schema
@@ -88,9 +85,9 @@ impl IndexPlan {
             .map_or(&[], |plan| plan.fields.as_slice())
     }
 
-    /// The fingerprint of a content type (8.6): the SHA-256 of the canonical JSON of
-    /// `{"plan": INDEX_PLAN_VERSION, "title": <the title source>, "fields": [[key, kind, multi,
-    /// searchable], ...]}` with the fields in ascending key order. For a content type the schema
+    /// The fingerprint of a content type: the SHA-256 of the canonical JSON of `{"plan":
+    /// INDEX_PLAN_VERSION, "title": <the title source>, "fields": [[key, kind, multi,
+    /// searchable],...]}` with the fields in ascending key order. For a content type the schema
     /// does not know, the fingerprint of an empty plan without a title source.
     #[must_use]
     pub fn fingerprint(&self, content_type: &str) -> String {
@@ -106,8 +103,8 @@ impl IndexPlan {
     }
 }
 
-/// The plan entry of an `#[indexed]` field; `None` for a field type that cannot be indexed
-/// (`link`, `blocks`, `struct`, `list`), which a description may mark anyway (8.2: ignored).
+/// The plan entry of an `#[indexed]` field; `None` for a field type that cannot be indexed (`link`,
+/// `blocks`, `struct`, `list`), which a description may mark anyway; the mark is ignored.
 fn indexed_field(key: String, field: &FieldDef) -> Option<IndexedField> {
     let (kind, multi, searchable) = match &field.kind {
         FieldKind::Text { .. } | FieldKind::Email => (Some(IndexKind::Text), false, true),
@@ -171,8 +168,8 @@ fn type_fingerprint_of(title: &Value, fields: &[IndexedField]) -> String {
     )
 }
 
-/// The site layout fingerprint (scope `*`, 8.6): the SHA-256 of the canonical JSON of
-/// `{"plan": INDEX_PLAN_VERSION, "groups": [[group, [site, ...]], ...]}` in the registry's order.
+/// The site layout fingerprint (scope `*`): the SHA-256 of the canonical JSON of `{"plan":
+/// INDEX_PLAN_VERSION, "groups": [[group, [site, ...]], ...]}` in the registry's order.
 pub(crate) fn layout_fingerprint(sites: &SiteRegistry) -> String {
     let groups: Vec<Value> = sites
         .groups()
@@ -184,8 +181,6 @@ pub(crate) fn layout_fingerprint(sites: &SiteRegistry) -> String {
         .collect();
     sha256_hex(canonical_json(&json!({ "plan": INDEX_PLAN_VERSION, "groups": groups })).as_bytes())
 }
-
-// --- Extraction (8.4, 9.1, 11.3) -----------------------------------------------------------------
 
 /// One row of `oxleaf_index_text`: the exact value cut to 255 scalar values and its sort key.
 #[derive(Clone, Debug, PartialEq)]
@@ -204,7 +199,7 @@ pub(crate) struct IndexEntry<T> {
     pub(crate) value: T,
 }
 
-/// One row of `oxleaf_relations` (9.1), at its position `ord` in the list.
+/// One row of `oxleaf_relations`, at its position `ord` in the list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ReferenceRow {
     /// The index key of the field when the field path holds no `_uid`; otherwise `None`.
@@ -213,7 +208,7 @@ pub(crate) struct ReferenceRow {
     pub(crate) target: RefTarget,
 }
 
-/// The three token columns of a search document (11.3) and its title key.
+/// The three token columns of a search document and its title key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SearchColumns {
     pub(crate) title: String,
@@ -223,8 +218,7 @@ pub(crate) struct SearchColumns {
 }
 
 impl SearchColumns {
-    /// The columns of a document whose title column holds `title` and nothing else: a
-    /// placeholder (11.3).
+    /// The columns of a document whose title column holds `title` and nothing else: a placeholder.
     pub(crate) fn title_only(title: &str) -> SearchColumns {
         SearchColumns {
             title: token_string(title),
@@ -254,7 +248,7 @@ pub(crate) struct Extracted {
     pub(crate) datetime: Vec<IndexEntry<Timestamp>>,
     pub(crate) boolean: Vec<IndexEntry<bool>>,
     pub(crate) references: Vec<ReferenceRow>,
-    /// The search document's columns: only for a working draft (11.3).
+    /// The search document's columns: only for a working draft.
     pub(crate) search: Option<SearchColumns>,
 }
 
@@ -335,7 +329,7 @@ impl Extracted {
             .map(|reference| {
                 let field_path = reference.field.to_string();
                 // The schema path differs from the field path exactly when a block or list item
-                // `_uid` is in it (content-model.md 5.2).
+                // `_uid` is in it.
                 let field_key = (field_path == reference.schema_path).then(|| field_path.clone());
                 ReferenceRow {
                     field_key,
@@ -355,8 +349,8 @@ impl Extracted {
         extracted
     }
 
-    /// The digest of these rows (`draft_derived`, `live_derived`, 8.4): the SHA-256 of their
-    /// canonical JSON. Equal digests mean equal derived rows, so a write may skip them.
+    /// The digest of these rows (`draft_derived`, `live_derived`): the SHA-256 of their canonical
+    /// JSON. Equal digests mean equal derived rows, so a write may skip them.
     pub(crate) fn digest(&self) -> String {
         let text: Vec<Value> = self
             .text
@@ -436,12 +430,12 @@ fn single<T>(key: &str, value: T) -> IndexEntry<T> {
 }
 
 /// A date-time index value: the read form's time in UTC (`YYYY-MM-DDTHH:MM:SSZ`, or a date of
-/// precision `date` at midnight UTC), with the milliseconds of the stored string when it holds
-/// the same time with a fraction (8.4: "in UTC, truncated to milliseconds"; the read form keeps
-/// whole seconds only).
+/// precision `date` at midnight UTC), with the milliseconds of the stored string when it holds the
+/// same time with a fraction (index values are in UTC, truncated to milliseconds; the read form
+/// keeps whole seconds only).
 fn date_time(read: &Value, stored: Option<&Value>) -> Option<Timestamp> {
     let text = read.as_str()?;
-    // The read form holds only dates that have a midnight in UTC (content-model.md 6.6).
+    // The read form holds only dates that have a midnight in UTC.
     let whole = match crate::time::parse(text) {
         Ok(at) => at,
         Err(_) => midnight_utc(parse_date(text)?)?,
@@ -456,12 +450,12 @@ fn date_time(read: &Value, stored: Option<&Value>) -> Option<Timestamp> {
     Some(whole)
 }
 
-/// The search tokens of a text joined by single spaces (11.2).
+/// The search tokens of a text joined by single spaces.
 pub(crate) fn token_string(text: &str) -> String {
     crate::search::tokens(text).join(" ")
 }
 
-/// Tokens joined by single spaces, cut at a token boundary to at most `max` bytes (2.6).
+/// Tokens joined by single spaces, cut at a token boundary to at most `max` bytes.
 pub(crate) fn cut_tokens(tokens: &[String], max: usize) -> String {
     let mut out = String::new();
     for token in tokens {

@@ -1,13 +1,13 @@
-//! The MCP client of the test kit (docs/spec/harness.md 4.3, rule 7): `app.mcp()`.
+//! The MCP client of the test kit: `app.mcp()`.
 //!
 //! It posts one JSON-RPC message per [`call`](McpClient::call) to `/mcp` on the admin origin
 //! through [`TestApp::request`], so a request passes the app's whole HTTP layer.
 //!
-//! - **Modern** (the default, MCP 2026-07-28; actions.md 12.3): the headers
-//!   `MCP-Protocol-Version: 2026-07-28` and `Mcp-Method: <method>`, `Mcp-Name: <name>` for the
-//!   methods whose name `rmcp` 3.12.1 requires in a header (`tools/call` and `prompts/get` from
-//!   `params.name`, `resources/read` from `params.uri`), and in `params._meta` the protocol
-//!   version (`io.modelcontextprotocol/protocolVersion`) and the client capabilities
+//! - **Modern** (the default, MCP 2026-07-28): the headers `MCP-Protocol-Version: 2026-07-28` and
+//!   `Mcp-Method: <method>`, `Mcp-Name: <name>` for the methods whose name `rmcp` 3.12.1 requires
+//!   in a header (`tools/call` and `prompts/get` from `params.name`, `resources/read` from
+//!   `params.uri`), and in `params._meta` the protocol version
+//!   (`io.modelcontextprotocol/protocolVersion`) and the client capabilities
 //!   (`io.modelcontextprotocol/clientCapabilities`, `{}`), which a modern request must carry.
 //! - **Legacy** ([`legacy`](McpClient::legacy), MCP 2025-11-25): the test sends `initialize`
 //!   itself; every other message carries `MCP-Protocol-Version: 2025-11-25` and no `_meta`.
@@ -18,11 +18,11 @@
 //! [`header`](McpClient::header), and the members of `params._meta` it passes, win over the
 //! client's own. The JSON-RPC `id` counts from 1 per client.
 //!
-//! - **Over standard input and output** ([`stdio`](McpClient::stdio), rule 7): the client starts
-//!   `<app> oxleaf:mcp` through [`TestApp::bin`] at its first call, with `OXLEAF_TOKEN` set to its
-//!   token, and keeps talking to that one process: each call writes one message as a line and
-//!   reads lines until the answer with the same `id`. The process is the client's: it is killed
-//!   when the client is dropped. Headers, `path` and `site` do not apply; `http_status` is `None`.
+//! - **Over standard input and output** ([`stdio`](McpClient::stdio)): the client starts `<app>
+//!   oxleaf:mcp` through [`TestApp::bin`] at its first call, with `OXLEAF_TOKEN` set to its token,
+//!   and keeps talking to that one process: each call writes one message as a line and reads lines
+//!   until the answer with the same `id`. The process is the client's: it is killed when the client
+//!   is dropped. Headers, `path` and `site` do not apply; `http_status` is `None`.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -46,7 +46,7 @@ pub const META_PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion
 /// The `_meta` key of the client capabilities of a modern request (MCP 2026-07-28).
 pub const META_CLIENT_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
 
-/// The client of `TestApp::mcp` (docs/spec/harness.md 4.3).
+/// The client of `TestApp::mcp`.
 #[must_use = "a client sends nothing until `call` is awaited"]
 pub struct McpClient<'a> {
     app: &'a TestApp,
@@ -62,7 +62,7 @@ pub struct McpClient<'a> {
     process: Mutex<Option<StdioProcess>>,
 }
 
-/// One answer of [`McpClient::call`] (docs/spec/harness.md 4.3).
+/// One answer of [`McpClient::call`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct McpResponse {
     /// The HTTP status; `None` over standard input and output.
@@ -123,23 +123,21 @@ impl<'a> McpClient<'a> {
     }
 
     /// The path and query the requests go to: `/mcp` by default, `/mcp?token=…` to show that a
-    /// query is never read. An addition to the kit of docs/spec/harness.md 4.3.
+    /// query is never read.
     pub fn path(mut self, path: &str) -> Self {
         path.clone_into(&mut self.path);
         self
     }
 
     /// The requests go to the host and prefix of a site instead of the admin origin, as
-    /// [`TestRequest::site`](super::TestRequest::site) sends them. An addition to the kit of
-    /// docs/spec/harness.md 4.3.
+    /// [`TestRequest::site`](super::TestRequest::site) sends them.
     pub fn site(mut self, handle: &str) -> Self {
         self.site = Some(handle.to_owned());
         self
     }
 
-    /// The calls go through `<app> oxleaf:mcp` over standard input and output, with
-    /// `OXLEAF_TOKEN` set to the client's token, instead of `POST /mcp` (docs/spec/harness.md 4.3
-    /// rule 7). The process starts at the first call.
+    /// The calls go through `<app> oxleaf:mcp` over standard input and output, with `OXLEAF_TOKEN`
+    /// set to the client's token, instead of `POST /mcp`. The process starts at the first call.
     pub fn stdio(mut self, app: &str) -> Self {
         self.stdio = Some(app.to_owned());
         self

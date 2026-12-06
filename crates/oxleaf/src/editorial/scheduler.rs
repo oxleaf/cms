@@ -1,14 +1,14 @@
-//! The scheduler runner (docs/spec/editorial-access.md 6.5).
+//! The scheduler runner.
 //!
 //! `OxleafServiceProvider` registers each job of [`OXLEAF_JOBS`] as its own framework task named
-//! `oxleaf:<job>`, every minute, on one runner when several instances exist (D-FIT-17); the task
-//! calls [`SchedulerRunner::run_job`]. The test kit's `TestApp::run_scheduler` and the test-mode
-//! endpoint of the scheduler call [`SchedulerRunner::run`].
+//! `oxleaf:<job>`, every minute, on one runner when several instances exist; the task calls
+//! [`SchedulerRunner::run_job`]. The test kit's `TestApp::run_scheduler` and the test-mode endpoint
+//! of the scheduler call [`SchedulerRunner::run`].
 //!
 //! A run reads the app clock once and runs every job at that time, in a fixed order:
-//! `schedule.run_due` (section 6.4), `trash.purge` (10.6), `auth.prune` (11.9), then the jobs of
-//! the other modules, in the order of [`OXLEAF_JOBS`]. The result has one [`ExecutedJob`] per
-//! system operation; a housekeeping job adds none.
+//! `schedule.run_due`, `trash.purge`, `auth.prune`, then the jobs of the other modules, in the
+//! order of [`OXLEAF_JOBS`]. The result has one [`ExecutedJob`] per system operation; a
+//! housekeeping job adds none.
 
 use std::sync::Arc;
 
@@ -20,7 +20,7 @@ use crate::clock::Clock;
 use crate::id::{AssetId, LeafId};
 use crate::storage::Storage;
 
-/// The jobs whose place in a run is fixed, in that order (6.5).
+/// The jobs whose place in a run is fixed, in that order.
 const FIXED_ORDER: [&str; 3] = ["schedule.run_due", "trash.purge", "auth.prune"];
 
 /// One job of Oxleaf's runner, whose framework task `oxleaf:<name>` the provider registers.
@@ -28,14 +28,14 @@ pub(crate) struct OxleafJob {
     pub(crate) name: &'static str,
     /// Whether its task refuses to overlap for 10 minutes. `schedule.run_due` does not: the
     /// framework's default lock lasts 24 hours, so a killed run would hold scheduled publishing
-    /// that long, and the claim of 6.4 already runs each due item once.
+    /// that long, and claiming a due item already runs it once.
     pub(crate) without_overlapping: bool,
     build: fn(Arc<dyn Storage>) -> Box<dyn ScheduledJob>,
 }
 
-/// Every job of Oxleaf's modules that exists so far. A module adds its job here, which gives it
-/// its framework task `oxleaf:<name>` too (assets.md: `uploads.sweep`); the runner puts the jobs
-/// of [`FIXED_ORDER`] at their place and runs the others after them, in the order of this list.
+/// Every job of Oxleaf's modules that exists so far. A module adds its job here, which gives it its
+/// framework task `oxleaf:<name>` too; the runner puts the jobs of [`FIXED_ORDER`] at their place
+/// and runs the others after them, in the order of this list.
 pub(crate) const OXLEAF_JOBS: &[OxleafJob] = &[OxleafJob {
     name: "auth.prune",
     without_overlapping: true,
@@ -79,9 +79,8 @@ pub trait ScheduledJob: Send + Sync {
     async fn run(&self, now: Timestamp) -> Vec<ExecutedJob>;
 }
 
-/// One system operation a run executed. Its JSON form is the object of
-/// docs/spec/harness.md 5.6: the keys `job`, `operation`, `leaf`, `asset`, `site` and `outcome`,
-/// absent values as `null`.
+/// One system operation a run executed. Its JSON form has the keys `job`, `operation`, `leaf`,
+/// `asset`, `site` and `outcome`, absent values as `null`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ExecutedJob {
     /// `"schedule.run_due"`, `"trash.purge"`, ...
@@ -94,7 +93,7 @@ pub struct ExecutedJob {
     pub outcome: JobOutcome,
 }
 
-/// How one system operation of a run ended (6.4, 6.5).
+/// How one system operation of a run ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum JobOutcome {
@@ -299,8 +298,8 @@ mod tests {
         assert!(nothing.is_empty());
     }
 
-    /// Every job of the list gets a place, so the runner of an app holds each one, and each has
-    /// its task (starter-hosting.md AC-HOSTING-21).
+    /// Every job of the list gets a place, so the runner of an app holds each one, and each has its
+    /// task.
     #[test]
     fn the_runner_holds_every_job_of_the_list_once() {
         let mut names: Vec<&str> = OXLEAF_JOBS.iter().map(|job| job.name).collect();

@@ -6,5 +6,6 @@ packages:
   - tests/*
 
 # pnpm 12 reads its own settings from this file and no longer from .npmrc.
-# .npmrc keeps `engine-strict=true` for harness.md 2.3 rule 2; this line makes it effective.
+# .npmrc keeps `engine-strict=true`, so an install refuses an unsupported engine; this line makes
+# it effective.
 engineStrict: true

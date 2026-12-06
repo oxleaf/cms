@@ -1,5 +1,5 @@
-//! What the migrations of `crates/oxleaf/database/migrations/` need beside the framework's
-//! schema builder (docs/spec/storage.md 2.2, 3.10, D-FIT-06).
+//! What the migrations of `crates/oxleaf/database/migrations/` need beside the framework's schema
+//! builder.
 //!
 //! A migration builds every table with `tx.schema().create(..)`, one definition for both
 //! databases. Two logical types have no builder method of their own on Postgres:
@@ -7,8 +7,8 @@
 //! - `text` is `text COLLATE "C"`, so text compares by code point. SQLite has no collation named
 //!   `C` and compares bytes already, so the collation is set on Postgres only.
 //! - `time` is `timestamptz`, while the builder's `timestamp` is `timestamp without time zone`
-//!   there (docs/spec/architecture.md section 10). Right after the table is created, and while it
-//!   is still empty, one statement changes the table's time columns to `timestamptz`.
+//!   there. Right after the table is created, and while it is still empty, one statement changes
+//!   the table's time columns to `timestamptz`.
 //!
 //! [`Columns`] adds both kinds of column to a table and issues that statement.
 

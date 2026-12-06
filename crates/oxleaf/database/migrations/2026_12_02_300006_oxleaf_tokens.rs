@@ -1,14 +1,12 @@
-//! `oxleaf_tokens` (docs/spec/editorial-access.md 13.1), built with the framework's schema builder
-//! in the logical types of docs/spec/storage.md 2.2 (3.10). A token belongs to one user, its owner
-//! (`user_id`, never null); its name is unique per owner; its secret is stored only as the
+//! `oxleaf_tokens`, built with the framework's schema builder. A token belongs to one user, its
+//! owner (`user_id`, never null); its name is unique per owner; its secret is stored only as the
 //! lowercase hex SHA-256 (`secret_hash`, unique); `scopes` maps a site handle to leaf actions.
-//! `expires_at` is always set and `last_used_at` is null until the first use. No time column has
-//! a default: the module passes the app clock's time (docs/spec/architecture.md 4.1).
+//! `expires_at` is always set and `last_used_at` is null until the first use. No time column has a
+//! default: the module passes the app clock's time.
 //!
 //! `seq` is the insertion order, the tiebreak of the newest-first order of `token_list` when two
-//! tokens share `created_at` (architecture.md 4.1: the test clock stands still). The database
-//! assigns it: it is of the logical type `seq`, so it is the primary key and the token's `id` is
-//! unique (13.1).
+//! tokens share `created_at` (a test clock stands still). The database assigns it: it is of the
+//! logical type `seq`, so it is the primary key and the token's `id` is unique.
 
 use laravel::db::AnyTransaction;
 

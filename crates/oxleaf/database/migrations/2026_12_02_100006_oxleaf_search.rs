@@ -1,8 +1,7 @@
-//! `oxleaf_search_docs` and `oxleaf_search`, the search index (docs/spec/storage.md 3.8).
-//! `oxleaf_search_docs` is built with the framework's schema builder in the logical types of 2.2;
-//! `oxleaf_search` holds the full-text data, which the builder has no form for (3.10): four
-//! `tsvector` columns with a GIN index on `all_tsv` on Postgres, an FTS5 table on SQLite. No
-//! Postgres extension is used.
+//! `oxleaf_search_docs` and `oxleaf_search`, the search index. `oxleaf_search_docs` is built with
+//! the framework's schema builder; `oxleaf_search` holds the full-text data, which the builder has
+//! no form for: four `tsvector` columns with a GIN index on `all_tsv` on Postgres, an FTS5 table on
+//! SQLite. No Postgres extension is used.
 
 use laravel::db::{AnyTransaction, Driver};
 
@@ -20,8 +19,8 @@ const POSTGRES: &[&str] = &[
     "CREATE INDEX oxleaf_search_all ON oxleaf_search USING gin (all_tsv)",
 ];
 
-// rowid of `oxleaf_search` = `oxleaf_search_docs.id`; each column holds a token string that
-// storage produced (11.2).
+// rowid of `oxleaf_search` = `oxleaf_search_docs.id`; each column holds a token string that storage
+// produced.
 const SQLITE: &[&str] = &[
     r#"CREATE VIRTUAL TABLE oxleaf_search USING fts5(c_title, c_text, c_extra, tokenize = "unicode61 remove_diacritics 0")"#,
 ];

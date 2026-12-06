@@ -1,4 +1,4 @@
-//! The errors of the boot validation of sites (docs/spec/multisite.md 2.4).
+//! The errors of the boot validation of sites.
 
 use std::fmt;
 
@@ -6,7 +6,7 @@ use std::fmt;
 /// failure message lists each as `<code>: <message>`, and the test kit returns them as values.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SiteConfigError {
-    /// A code of the table of multisite.md 2.4, such as `site.url_missing`.
+    /// A stable code, such as `site.url_missing`.
     pub code: &'static str,
     pub site_group: Option<String>,
     pub site: Option<String>,
@@ -23,9 +23,9 @@ impl fmt::Display for SiteConfigError {
 
 impl std::error::Error for SiteConfigError {}
 
-/// The boot error of an invalid site configuration (boot check 3 of
-/// docs/spec/starter-hosting.md 3.2): every error, in the order of multisite.md 2.4. Its message
-/// starts with `oxleaf: ` and holds each error on its own line as `<code>: <message>`.
+/// The boot error of an invalid site configuration (boot check 3): every error, in the order of the
+/// checks. Its message starts with `oxleaf: ` and holds each error on its own line as `<code>:
+/// <message>`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SiteConfigErrors(pub Vec<SiteConfigError>);
 
@@ -41,7 +41,7 @@ impl fmt::Display for SiteConfigErrors {
 
 impl std::error::Error for SiteConfigErrors {}
 
-/// The codes of multisite.md 2.4.
+/// The codes of the site configuration errors.
 pub(crate) mod code {
     pub(crate) const NO_GROUPS: &str = "site.no_groups";
     pub(crate) const GROUP_EMPTY: &str = "site.group_empty";

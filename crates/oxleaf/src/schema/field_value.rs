@@ -1,44 +1,40 @@
-//! The sealed traits of the Rust types a field may have (docs/spec/content-model.md 2.1, 2.4).
+//! The sealed traits of the Rust types a field may have.
 //!
-//! **Anchor of the compile-fail snapshots.** The `.stderr` snapshots of the cases
-//! `crates/oxleaf/tests/compile-fail/ac_schema_*.rs`, written by slice S-04, quote this file and
-//! no other file of `crates/oxleaf/src`. No later slice may change those snapshots
-//! (docs/spec/slices.md 2.3), so later slices leave these lines exactly as they are:
+//! The `.stderr` snapshots of the compile-fail cases quote this file and no other file of
+//! `crates/oxleaf/src`, so these stay exactly as they are:
 //!
 //! - the line `pub trait FieldValue: SealedFieldValue {}` (quoted when a site implements
-//!   `FieldValue`, CE-05);
-//! - the `message`, `label` and `note` texts of both `#[diagnostic::on_unimplemented]`
-//!   attributes (CE-04, CE-05);
+//!   `FieldValue`);
+//! - the `message`, `label` and `note` texts of both `#[diagnostic::on_unimplemented]` attributes;
 //! - the names `FieldValue` and `SealedFieldValue` and the path `oxleaf::__private`, which the
 //!   compiler prints.
 //!
-//! Everything else here may change. New items go inside `SealedFieldValue`, with or without a
-//! default: a site's `impl FieldValue for X {}` fails on the `SealedFieldValue` bound before any
-//! item is looked at, so new items do not change its error. The messages of the other rules of
-//! 2.6 live in `crates/oxleaf-macros/src/message.rs` under the same rule.
+//! New items go inside `SealedFieldValue`, with or without a default: a site's `impl FieldValue for
+//! X {}` fails on the `SealedFieldValue` bound before any item is looked at, so new items do not
+//! change its error. The messages of the derives' other rules live in
+//! `crates/oxleaf-macros/src/message.rs` under the same rule.
 //!
 //! The derives of `oxleaf-macros` reach every item through `<T as SealedFieldValue>::…` paths,
-//! never through a function with a `T: FieldValue` bound: a field type that is not in the table
-//! of 2.4 then gives one error at the field's type in the site's file, and no diagnostic quotes
-//! another line of this crate. The name `SealedFieldValue` is chosen to be unique among the
-//! dependencies: a trait of the same name that the type implements would add a note naming that
-//! dependency.
+//! never through a function with a `T: FieldValue` bound: a Rust type that is not a field type then
+//! gives one error at the field's type in the site's file, and no diagnostic quotes another line of
+//! this crate. The name `SealedFieldValue` is chosen to be unique among the dependencies: a trait
+//! of the same name that the type implements would add a note naming that dependency.
 //!
 //! Only `oxleaf` implements the traits, and the derives of `Options` and `FieldGroup` for the
-//! site's own enums and structs: a site cannot add a field type (D-SCOPE-34).
+//! site's own enums and structs: a site cannot add a field type.
 
 use serde_json::Value;
 
 use super::builder::SchemaBuilder;
 use super::description::{AssetKind, FieldKind, FieldType, LinkType};
 
-/// Implemented only inside `oxleaf` for the Rust types of the table of 2.4 (and by the derives of
+/// Implemented only inside `oxleaf` for the Rust types a field may have (and by the derives of
 /// `Options` and `FieldGroup`). Through its supertrait it describes the field type and reads and
 /// writes its stored value.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not an Oxleaf field type: custom field types are not supported",
     label = "not an Oxleaf field type",
-    note = "the Rust type of a field selects its field type; docs/spec/content-model.md 2.4 lists the types"
+    note = "the Rust type of a field selects its field type; the implementors of `oxleaf::schema::FieldValue` are the types"
 )]
 pub trait FieldValue: SealedFieldValue {}
 
@@ -47,7 +43,7 @@ pub trait FieldValue: SealedFieldValue {}
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not an Oxleaf field type: custom field types are not supported",
     label = "not an Oxleaf field type",
-    note = "the Rust type of a field selects its field type; docs/spec/content-model.md 2.4 lists the types"
+    note = "the Rust type of a field selects its field type; the implementors of `oxleaf::schema::FieldValue` are the types"
 )]
 pub trait SealedFieldValue: Sized + Send + Sync + 'static {
     /// The field type.
@@ -64,7 +60,7 @@ pub trait SealedFieldValue: Sized + Send + Sync + 'static {
     const ITEM_KEYED: bool = false;
     /// A relation declared with `Rel<T>` for a content type `T`, not with `Rel` (`AnyLeaf`).
     const TYPED_RELATION: bool = false;
-    /// All of the above, for the compile-time checks of the derives (content-model.md 2.6).
+    /// All of the above, for the compile-time checks of the derives.
     const INFO: FieldInfo = FieldInfo {
         ty: Self::TYPE,
         nullable: Self::NULLABLE,
@@ -76,8 +72,8 @@ pub trait SealedFieldValue: Sized + Send + Sync + 'static {
     };
 
     /// What `#[field(default = <expr>)]` takes: `<expr>` is borrowed as `&DefaultArg`. Types that
-    /// take no default have [`NoDefault`], which accepts any value, so that a `default` on such
-    /// a field gives the derive's own error (CE-10) rather than a type mismatch.
+    /// take no default have [`NoDefault`], which accepts any value, so that a `default` on such a
+    /// field gives the derive's own error rather than a type mismatch.
     type DefaultArg: ?Sized;
 
     /// The field kind with its options, and the type's empty value in the stored shape. Describes
@@ -92,9 +88,8 @@ pub trait SealedFieldValue: Sized + Send + Sync + 'static {
 
     /// The typed value of a stored value of a field declared with `attrs` (what `from_fields`
     /// calls); `None` when the value does not have the stored shape. The same as
-    /// [`__read`](Self::__read), except for a type whose read form depends on the field's
-    /// options: rich text is sanitized for the field's profile (docs/spec/content-model.md 5.5
-    /// rule 6, 7.6).
+    /// [`__read`](Self::__read), except for a type whose read form depends on the field's options:
+    /// rich text is sanitized for the field's profile.
     fn __read_field(value: &Value, _: &FieldAttrs<'_>) -> Option<Self> {
         Self::__read(value)
     }

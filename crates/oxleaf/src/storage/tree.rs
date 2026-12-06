@@ -1,12 +1,11 @@
-//! The tree and localizations (docs/spec/storage.md 6): creating a leaf and a localization
-//! (6.2), the path rule (6.3), `reachable` and the stored status (6.4, 6.5), the display title of
-//! placeholders (4.5), sibling positions, and the tree's row in `oxleaf_trees` that serializes
-//! the structural writes of one tree (5.5 rule 6). Slugs, the enabled switch, moves and reorders
-//! are in `moves.rs`, the trash in `trash.rs`; both build on what is here.
+//! The tree and localizations: creating a leaf and a localization, the path rule, `reachable` and
+//! the stored status, the display title of placeholders, sibling positions, and the tree's row in
+//! `oxleaf_trees` that serializes the structural writes of one tree. Slugs, the enabled switch,
+//! moves and reorders are in `moves.rs`, the trash in `trash.rs`; both build on what is here.
 //!
-//! A primitive checks what the stored data needs to stay consistent, in the order the spec
-//! gives, before it writes anything: a primitive that fails with any error other than `Busy` or
-//! `Database` has written nothing (5.5 rule 9).
+//! A primitive checks what the stored data needs to stay consistent, in a fixed order, before it
+//! writes anything: a primitive that fails with any error other than `Busy` or `Database` has
+//! written nothing.
 
 use std::collections::HashMap;
 
@@ -20,13 +19,11 @@ use super::rows::{self, LocRow, StampColumns, read_rows, status_case};
 use super::{LocalizationState, NewLeaf, NewLocalization, ParentRef, StorageError, Version};
 use crate::id::LeafId;
 
-// --- The tree's row (5.5 rule 6) -----------------------------------------------------------------
-
 /// Takes the row lock of the tree of `group` before a structural write reads what it checks, so
 /// that concurrent structural writes in one tree run one after the other. On Postgres the row is
 /// locked with `FOR UPDATE` (and created at version 0 when the group has none yet); on SQLite the
-/// transaction already holds the database's write lock (5.5 rule 8). The version itself grows in
-/// [`bump_tree`], once the write is done, so a write that fails a check changes nothing.
+/// transaction already holds the database's write lock. The version itself grows in [`bump_tree`],
+/// once the write is done, so a write that fails a check changes nothing.
 pub(crate) async fn lock_tree(exec: &mut Exec<'_>, group: &str) -> Result<(), StorageError> {
     let lock = exec.backend().for_update_of("oxleaf_trees");
     if lock.is_empty() {
@@ -98,10 +95,8 @@ pub(crate) async fn bump_tree(exec: &mut Exec<'_>, group: &str) -> Result<(), St
     Ok(())
 }
 
-// --- Slugs and paths (2.6, 6.3) ------------------------------------------------------------------
-
-/// A slug is at most 255 bytes and holds no `/`; it is empty exactly for the root leaf (2.6).
-/// Slug normalization and reserved slugs are multisite's rules, not storage's.
+/// A slug is at most 255 bytes and holds no `/`; it is empty exactly for the root leaf. Slug
+/// normalization and reserved slugs are multisite's rules, not storage's.
 pub(crate) fn check_slug(slug: &str, root: bool) -> Result<(), StorageError> {
     let valid = if root {
         slug.is_empty()
@@ -117,9 +112,9 @@ pub(crate) fn check_slug(slug: &str, root: bool) -> Result<(), StorageError> {
     }
 }
 
-/// The path of a localization from its effective slug (6.3): `/` for the root leaf, `/` + slug
-/// for a child of the root leaf, `/_data/` + slug for a direct child of `/_data`, and the
-/// parent's path on that site + `/` + slug for any other leaf.
+/// The path of a localization from its effective slug: `/` for the root leaf, `/` + slug for a
+/// child of the root leaf, `/_data/` + slug for a direct child of `/_data`, and the parent's path
+/// on that site + `/` + slug for any other leaf.
 pub(crate) fn path_of(parent: ParentRef, parent_path: &str, slug: &str) -> String {
     match parent {
         ParentRef::SiteRoot => "/".to_owned(),
@@ -129,7 +124,7 @@ pub(crate) fn path_of(parent: ParentRef, parent_path: &str, slug: &str) -> Strin
     }
 }
 
-/// `PathTooLong` above 1,024 bytes (2.6).
+/// `PathTooLong` above 1,024 bytes.
 pub(crate) fn check_path(site: &str, path: &str) -> Result<(), StorageError> {
     if path.len() > MAX_PATH_BYTES {
         return Err(StorageError::PathTooLong {
@@ -177,8 +172,6 @@ pub(crate) const fn parent_leaf(parent: ParentRef) -> Option<LeafId> {
         ParentRef::SiteRoot | ParentRef::DataRoot => None,
     }
 }
-
-// --- A leaf's row and its siblings (3.2, 6.2, 6.6) --------------------------------------------------
 
 /// The row of a leaf in `oxleaf_leaves`: its place in the tree.
 #[derive(Clone, Debug, FromRow)]
@@ -301,8 +294,6 @@ pub(crate) async fn touch_leaf(
     Ok(())
 }
 
-// --- Creating a leaf (6.2) -----------------------------------------------------------------------
-
 pub(crate) async fn create_leaf(exec: &mut Exec<'_>, new: NewLeaf) -> Result<(), StorageError> {
     let shared = exec.shared();
     let Some(group) = shared.sites.group(&new.site_group) else {
@@ -388,8 +379,7 @@ pub(crate) async fn create_leaf(exec: &mut Exec<'_>, new: NewLeaf) -> Result<(),
     let count = u32::try_from(count).unwrap_or(u32::MAX);
     let index = new.index.map_or(count, |index| index.min(count));
     let at = StampColumns::of(&new.stamp).at;
-    // Every scope without a row and without a leaf is current: record it before this leaf
-    // exists (8.6).
+    // Every scope without a row and without a leaf is current: record it before this leaf exists.
     index_state::record_empty_scopes(exec, at).await?;
     if index < count {
         let n = binds.len();
@@ -430,7 +420,7 @@ pub(crate) async fn create_leaf(exec: &mut Exec<'_>, new: NewLeaf) -> Result<(),
 }
 
 /// One placeholder row per site: `state` `absent`, `status` `disabled`, `version` 0, the empty
-/// title (6.2 step 4). Until the leaf has a localization, `title_site` is the row's own site.
+/// title. Until the leaf has a localization, `title_site` is the row's own site.
 async fn insert_placeholders(
     exec: &mut Exec<'_>,
     leaf: LeafId,
@@ -463,8 +453,6 @@ async fn insert_placeholders(
     .await?;
     Ok(())
 }
-
-// --- Creating a localization (6.2) ---------------------------------------------------------------
 
 pub(crate) async fn create_localization(
     exec: &mut Exec<'_>,
@@ -536,7 +524,6 @@ pub(crate) async fn create_localization(
     check_path(site, &path)?;
     check_path_free(exec, site, &path).await?;
 
-    // Every check passed: write.
     let (title, title_key) = rows::title_of(shared, &content_type, &new.document.fields);
     let derived = Derived::of_draft(shared, &content_type, &new.document, &title);
     let stamp = StampColumns::of(&new.stamp);
@@ -602,7 +589,7 @@ pub(crate) async fn create_localization(
         false,
     )
     .await?;
-    // The leaf's own row is right; its subtree on the site follows its reachability (6.4).
+    // The leaf's own row is right; its subtree on the site follows its reachability.
     refresh_reachable(exec, site, &lineage, parent_reachable).await?;
 
     match existing {
@@ -623,8 +610,6 @@ pub(crate) async fn create_localization(
     bump_tree(exec, &group).await?;
     Ok(Version::FIRST)
 }
-
-// --- Reachable and status (6.4, 6.5) -------------------------------------------------------------
 
 /// Recomputes `reachable`, and `status` where it changed, for every row on `site` of the subtree
 /// whose top leaf has `lineage` (the trash included): a localization is reachable when its own
@@ -679,8 +664,6 @@ pub(crate) async fn refresh_reachable(
     }
     Ok(())
 }
-
-// --- The display title of placeholders (4.5) -----------------------------------------------------
 
 /// Gives the placeholders of a leaf its display title: the working draft's title on the first
 /// site, in the group's site order, on which the leaf has a localization (`title_site` names

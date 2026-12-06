@@ -1,10 +1,7 @@
-//! SCHEMA: declaring the content model, content type properties and the schema description
-//! (docs/spec/content-model.md 2.7, 3.7, 4.6, 12.3).
+//! SCHEMA: declaring the content model, content type properties and the schema description.
 //!
 //! The tests whose names start with `ac_` are the checks of their ACs. The others test what the
 //! ACs stand on; they carry no AC ID. Every test runs on both databases.
-//!
-//! AC-SCHEMA-51 moved here from S-04 to S-05, which builds the `apply` its Then ends with.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -68,8 +65,6 @@ async fn ux() -> (Arc<SchemaDescription>, Value) {
 fn block_field<'a>(description: &'a Value, block: &str, field: &str) -> &'a Value {
     by_handle(&by_handle(&description["blocks"], block)["fields"], field)
 }
-
-// --- ACs ---------------------------------------------------------------------------------------
 
 #[laravel::test]
 async fn ac_schema_03_labels_name_only_the_languages_they_declare() {
@@ -802,8 +797,6 @@ impl RefLookup for KnowsNothing {
     }
 }
 
-// --- What the ACs stand on ----------------------------------------------------------------------
-
 #[laravel::test]
 async fn the_description_reads_back_from_its_canonical_json() {
     let description = describe(kitchen::configure).await;
@@ -1062,8 +1055,6 @@ async fn the_environment_check_comes_before_the_schema_check() {
         failure.schema_errors
     );
 }
-
-// --- The registries name no schema write and no forms feature (S-08) -----------------------------
 
 /// The wire names of every action and the names of every read of an app's registries.
 fn operation_names(app: &TestApp) -> Vec<String> {

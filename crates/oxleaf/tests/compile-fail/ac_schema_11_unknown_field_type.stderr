@@ -5,4 +5,4 @@ error[E0277]: `HashMap<String, String>` is not an Oxleaf field type: custom fiel
    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not an Oxleaf field type
    |
    = help: the trait `oxleaf::__private::SealedFieldValue` is not implemented for `HashMap<String, String>`
-   = note: the Rust type of a field selects its field type; docs/spec/content-model.md 2.4 lists the types
+   = note: the Rust type of a field selects its field type; the implementors of `oxleaf::schema::FieldValue` are the types

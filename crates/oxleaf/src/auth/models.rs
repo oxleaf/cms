@@ -1,12 +1,11 @@
-//! The crate-private models of the auth tables (docs/spec/editorial-access.md 11.1, 13.1;
-//! D-FIT-05). No model type is public: an app reads users, sessions and tokens only through the
-//! actions and reads of this module, which check permissions.
+//! The crate-private models of the auth tables. No model type is public: an app reads users,
+//! sessions and tokens only through the actions and reads of this module, which check permissions.
 //!
-//! The stores read rows into these models and filter with their typed columns, on the query
-//! builder that `Exec::table` starts on the storage connection, inside the operation's `Tx`
-//! scope or through the `Reader`. They write with the builder's `values!`, so each column gets
-//! exactly the value the operation gives it: the times from the app clock, and the password hash
-//! as its Argon2id string (11.5, AC-IDENT-59).
+//! The stores read rows into these models and filter with their typed columns, on the query builder
+//! that `Exec::table` starts on the storage connection, inside the operation's `Tx` scope or
+//! through the `Reader`. They write with the builder's `values!`, so each column gets exactly the
+//! value the operation gives it: the times from the app clock, and the password hash as its
+//! Argon2id string.
 //!
 //! The secret hashes are `#[serde(skip)]`, like the password hash, which the framework requires:
 //! no model's JSON form carries a secret.
@@ -90,8 +89,8 @@ pub(crate) struct PasswordReset {
     pub(crate) expires_at: Timestamp,
 }
 
-/// A row of `oxleaf_throttles`. Counting an attempt is one raw statement (11.4,
-/// docs/spec/architecture.md section 10); the rest uses the builder.
+/// A row of `oxleaf_throttles`. Counting an attempt is one raw statement; the rest uses the
+/// builder.
 #[model(table = "oxleaf_throttles")]
 pub(crate) struct Throttle {
     #[key]
@@ -113,7 +112,7 @@ pub(crate) struct UiState {
     pub(crate) recent_leaves: Json<Vec<RecentLeaf>>,
 }
 
-/// A row of `oxleaf_tokens` (13.1). `seq` is the insertion order and the key; `id` is unique.
+/// A row of `oxleaf_tokens`. `seq` is the insertion order and the key; `id` is unique.
 #[model(table = "oxleaf_tokens")]
 pub(crate) struct Token {
     pub(crate) id: TokenId,

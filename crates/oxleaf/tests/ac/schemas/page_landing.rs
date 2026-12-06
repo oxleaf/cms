@@ -1,5 +1,5 @@
-//! Two content type structs with one handle (AC-SCHEMA-41): `Page`, and `LandingPage` with
-//! `#[content_type(handle = "page")]`, both registered.
+//! Two content type structs with one handle: `Page`, and `LandingPage` with `#[content_type(handle
+//! = "page")]`, both registered.
 
 use oxleaf::prelude::*;
 

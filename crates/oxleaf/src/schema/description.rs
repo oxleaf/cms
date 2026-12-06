@@ -1,5 +1,5 @@
-//! The schema description: its definition types (docs/spec/content-model.md 4.2), content type
-//! properties (3), panels in the description (8.3) and the canonical JSON form (4.4).
+//! The schema description: its definition types, content type properties, panels in the
+//! description and the canonical JSON form.
 
 use serde_json::{Map, Value};
 
@@ -128,9 +128,9 @@ impl SchemaDescription {
         &self.rich_text
     }
 
-    /// The canonical JSON form (4.4): two-space indentation, `\n` line ends, one `\n` after the
-    /// closing brace, every member always present. Building the description twice from the same
-    /// code yields the same bytes.
+    /// The canonical JSON form: two-space indentation, `\n` line ends, one `\n` after the closing
+    /// brace, every member always present. Building the description twice from the same code yields
+    /// the same bytes.
     #[must_use]
     pub fn to_json(&self) -> String {
         let mut json =
@@ -184,10 +184,10 @@ impl SchemaDescription {
         ])
     }
 
-    /// Whether a leaf of content type `child` may be created or moved under `parent` (3.2):
-    /// false for a content type the description does not know; under the tree root exactly the
-    /// routable types; under `/_data` exactly the non-routable ones; under a leaf the types its
-    /// content type lists in `children`.
+    /// Whether a leaf of content type `child` may be created or moved under `parent`: false for a
+    /// content type the description does not know; under the tree root exactly the routable types;
+    /// under `/_data` exactly the non-routable ones; under a leaf the types its content type lists
+    /// in `children`.
     #[must_use]
     pub fn allows_child(&self, parent: ParentKind<'_>, child: &str) -> bool {
         let Some(child) = self.content_type(child) else {
@@ -224,9 +224,9 @@ pub struct ContentTypeDef {
     pub routable: bool,
     /// The allowed child types, in declaration order.
     pub children: Vec<String>,
-    /// The handle of the title field (3.3).
+    /// The handle of the title field.
     pub title: String,
-    /// The page a routable type renders with; `None` for a non-routable type (3.4).
+    /// The page a routable type renders with; `None` for a non-routable type.
     pub page: Option<String>,
     pub preview: PreviewTarget,
     pub tabs: Vec<TabDef>,
@@ -259,7 +259,7 @@ impl ContentTypeDef {
     }
 }
 
-/// A tab of a content type's form (3.6).
+/// A tab of a content type's form.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct TabDef {
     pub handle: String,
@@ -338,12 +338,12 @@ pub struct FieldDef {
     pub required: bool,
     pub shared: bool,
     pub indexed: bool,
-    /// The implicit title field of 3.3.
+    /// The implicit title field a content type gets when it declares none.
     pub implicit: bool,
     /// The tab of a content type's field when the type has tabs.
     pub tab: Option<String>,
     pub width: Width,
-    /// In the stored shape of the field type (section 6).
+    /// In the stored shape of the field type.
     pub default: Value,
 }
 
@@ -420,8 +420,7 @@ impl Precision {
     }
 }
 
-/// The field type of a field, with its options. The wire form is the field type enumeration of
-/// docs/spec/architecture.md 5.11; the beta has exactly these fourteen.
+/// The field type of a field, with its options. The wire form is [`FieldType`].
 #[derive(Clone, PartialEq, Debug)]
 pub enum FieldKind {
     Text {
@@ -503,7 +502,7 @@ impl FieldKind {
         }
     }
 
-    /// The `options` object of the field, members in the order of the table of 4.4.
+    /// The `options` object of the field, its members in canonical order.
     #[must_use]
     pub fn options(&self) -> Value {
         match self {
@@ -613,7 +612,7 @@ pub enum FieldType {
 }
 
 impl FieldType {
-    /// Every field type, in the order of docs/spec/architecture.md 5.11.
+    /// Every field type, in canonical order.
     pub const ALL: [FieldType; 14] = [
         FieldType::Text,
         FieldType::RichText,
@@ -733,8 +732,7 @@ impl LinkType {
     }
 }
 
-/// An asset type; wire form `image`, `document`, `video`, `other`. docs/spec/assets.md decides an
-/// asset's type.
+/// An asset type; wire form `image`, `document`, `video`, `other`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum AssetKind {
     Image,
@@ -767,7 +765,7 @@ impl AssetKind {
     }
 }
 
-/// Where a leaf of a content type previews (3.5).
+/// Where a leaf of a content type previews.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum PreviewTarget {
     /// A routable type: the leaf previews at its own URL.
@@ -815,7 +813,7 @@ impl PanelKind {
     }
 }
 
-/// A panel as the description holds it (8.3).
+/// A panel as the description holds it.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct PanelDef {
     pub handle: String,
@@ -830,8 +828,8 @@ pub struct PanelDef {
 }
 
 impl PanelDef {
-    /// The panel's JSON form in the description (8.3): `PanelJson`, which `schema_describe` also
-    /// lists per site group (docs/spec/actions.md 8.4).
+    /// The panel's JSON form in the description: `PanelJson`, which `schema_describe` also lists
+    /// per site group.
     pub(crate) fn to_value(&self) -> Value {
         object([
             ("handle", Value::from(self.handle.as_str())),
@@ -900,12 +898,12 @@ fn count(value: Option<u32>) -> Value {
     value.map_or(Value::Null, Value::from)
 }
 
-/// A bound of a number field: written as an integer on an integer field (4.4), also in the
-/// arguments of a number's problem.
+/// A bound of a number field: written as an integer on an integer field, also in the arguments of a
+/// number's problem.
 pub(crate) fn bound(value: Option<f64>, integer: bool) -> Value {
     match value {
         None => Value::Null,
-        // A whole number within the integer range of 6.4 converts without loss.
+        // A whole number within the safe integer range converts without loss.
         Some(value) if integer && value.fract() == 0.0 && value.abs() <= MAX_SAFE_INTEGER => {
             Value::from(value as i64)
         }
@@ -913,7 +911,7 @@ pub(crate) fn bound(value: Option<f64>, integer: bool) -> Value {
     }
 }
 
-/// The largest integer an integer field stores (6.4): 2^53 - 1, exactly representable as an f64.
+/// The largest integer an integer field stores: 2^53 - 1, exactly representable as an f64.
 pub(crate) const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991_i64 as f64;
 
 fn option_defs(options: &[OptionDef]) -> Value {

@@ -1,6 +1,5 @@
-//! The code the five derives generate (docs/spec/content-model.md 2.1). Every path in it starts
-//! with `::oxleaf::`, which works in a site's crate and, through `extern crate self as oxleaf;`,
-//! inside `crates/oxleaf` itself.
+//! The code the five derives generate. Every path in it starts with `::oxleaf::`, which works in a
+//! site's crate and, through `extern crate self as oxleaf;`, inside `crates/oxleaf` itself.
 //!
 //! The generated items of one derive live in one `const _: () = { … };` block, so two derives on
 //! one struct (`ContentType` and `Block`) never clash.
@@ -32,8 +31,7 @@ struct Field<'a> {
     attrs: FieldAttrs,
 }
 
-/// The named fields of a struct without generics (CE-01 otherwise), each with a valid field
-/// handle (CE-06 otherwise).
+/// The named fields of a struct without generics, each with a valid field handle.
 fn named_fields<'a>(input: &'a DeriveInput, derive: &str) -> syn::Result<Vec<Field<'a>>> {
     let message = message::struct_only(derive);
     if !input.generics.params.is_empty() || input.generics.where_clause.is_some() {
@@ -70,7 +68,7 @@ fn named_fields<'a>(input: &'a DeriveInput, derive: &str) -> syn::Result<Vec<Fie
         .collect()
 }
 
-/// `#[tabs]` on a block or a field group (CE-07, section 3.6).
+/// `#[tabs]` on a block or a field group.
 fn no_tabs(attributes: &[Attribute]) -> syn::Result<()> {
     match attributes.iter().find(|a| a.path().is_ident("tabs")) {
         Some(attribute) => Err(syn::Error::new(
@@ -150,7 +148,7 @@ fn binds_tighter_than_borrow(expression: &Expr) -> bool {
     )
 }
 
-/// `&<expr>`, spanned at the expression (CE-24 points there).
+/// `&<expr>`, spanned at the expression so a type error points there.
 fn borrowed(expression: &Expr) -> TokenStream {
     let tokens = expression.to_token_stream();
     let first = tokens
@@ -170,10 +168,9 @@ fn borrowed(expression: &Expr) -> TokenStream {
     }
 }
 
-/// The functions that return the declared defaults, in the stored shape. The default expression
-/// is bound to a `&<T as SealedFieldValue>::DefaultArg`, so a value of the wrong type is the
-/// compiler's own `mismatched types` at the site's expression (CE-24), and nothing in it quotes
-/// `oxleaf`.
+/// The functions that return the declared defaults, in the stored shape. The default expression is
+/// bound to a `&<T as SealedFieldValue>::DefaultArg`, so a value of the wrong type is the
+/// compiler's own `mismatched types` at the site's expression, and nothing in it quotes `oxleaf`.
 fn default_functions(fields: &[Field<'_>]) -> TokenStream {
     let functions = fields.iter().filter_map(|field| {
         let default = field.attrs.default.as_ref()?;
@@ -373,8 +370,8 @@ fn to_fields(fields: &[Field<'_>]) -> TokenStream {
     }
 }
 
-/// A container's handle: `handle = "..."` or the kebab-case of its name (CE-18 when it is not a
-/// type handle).
+/// A container's handle: `handle = "..."` or the kebab-case of its name; an error when it is not a
+/// type handle.
 fn type_handle(explicit: Option<&LitStr>, name: &Ident) -> syn::Result<String> {
     let (handle, span) = explicit.map_or_else(
         || (kebab_case(&name.unraw().to_string()), name.span()),
@@ -384,7 +381,7 @@ fn type_handle(explicit: Option<&LitStr>, name: &Ident) -> syn::Result<String> {
     Ok(handle)
 }
 
-/// The handles of the tabs or picker groups of a container (CE-18), each once.
+/// The handles of the tabs or picker groups of a container, each once.
 fn named_handles(items: &[crate::attr::Named], what: &str) -> syn::Result<Vec<String>> {
     let mut handles: Vec<String> = Vec::new();
     for item in items {
@@ -436,7 +433,6 @@ pub(crate) fn content_type(input: &DeriveInput) -> syn::Result<TokenStream> {
     let name = &input.ident;
     let handle = type_handle(attrs.handle.as_ref(), name)?;
     let routable = !attrs.non_routable;
-    // CE-16 and CE-25.
     if routable {
         if let Some(preview) = &attrs.preview {
             return Err(syn::Error::new(
@@ -456,7 +452,6 @@ pub(crate) fn content_type(input: &DeriveInput) -> syn::Result<TokenStream> {
     }
     let tab_handles = named_handles(&tabs, "tab")?;
 
-    // The title field (3.3; CE-13).
     let marked: Vec<&Field<'_>> = fields
         .iter()
         .filter(|field| field.attrs.title.is_some())
@@ -482,7 +477,6 @@ pub(crate) fn content_type(input: &DeriveInput) -> syn::Result<TokenStream> {
             Container::ContentType,
             role(field),
         )?;
-        // CE-15.
         if let Some(tab) = &field.attrs.tab
             && !tab_handles.contains(&tab.value.value())
         {

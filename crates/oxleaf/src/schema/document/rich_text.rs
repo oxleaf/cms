@@ -1,21 +1,21 @@
-//! Rich text input (docs/spec/content-model.md 7.3 to 7.5): the nodes and marks of the beta, the
-//! rules a rich text value must pass on write, and the references it holds (5.6).
+//! Rich text input: the nodes and marks of the beta, the rules a rich text value must pass on
+//! write, and the references it holds.
 //!
-//! **One problem per value, in a fixed walk order (plan D7).** 7.5 says `apply` reports the first
-//! structural problem of a rich text value and stops checking that value. Oxleaf applies that to
-//! every rule of 7.5: a rich text value yields at most one problem, the first in this depth-first
-//! walk. For each node, in order:
+//! **One problem per value, in a fixed walk order.** `apply` reports the first structural problem
+//! of a rich text value and stops checking that value. Oxleaf applies that to every rule of rich
+//! text input: a rich text value yields at most one problem, the first in this depth-first walk.
+//! For each node, in order:
 //!
-//! 1. its `type` is in the table of 7.3 (`unknown_node`; a `content` element that is not an
+//! 1. its `type` is a node type of the beta (`unknown_node`; a `content` element that is not an
 //!    object at all is `invalid_content` at that element);
 //! 2. the field's profile allows it (`node_not_allowed`);
 //! 3. its `content`, and for a text node its `marks`, are arrays when present (`invalid_content`
 //!    at the node);
 //! 4. its attributes (`invalid_attr`);
 //! 5. for a text node, its marks one by one (`unknown_mark`, `mark_not_allowed`, for a `link` the
-//!    link object (`invalid_attr`), `validation.linkType` and the URL, email and phone rules of
-//!    6.10), then `code` with another mark or a mark inside `codeBlock` (`invalid_marks`);
-//! 6. for a text node, its `text` (`invalid_text`, then the string rule of 5.4:
+//!    link object (`invalid_attr`), `validation.linkType` and the URL, email and phone rules), then
+//!    `code` with another mark or a mark inside `codeBlock` (`invalid_marks`);
+//! 6. for a text node, its `text` (`invalid_text`, then the string rule:
 //!    `validation.controlCharacter`);
 //! 7. the depth limit (`too_deep`);
 //! 8. the lookups: a `page` link mark to a leaf `refs` knows as non-routable
@@ -25,14 +25,14 @@
 //! 10. only then the node's content expression against its children (`invalid_content`, `at` the
 //!     first child that does not fit, or the node itself when a required child is missing).
 //!
-//! So a child's own problem comes before its parent's content expression (AC-RTEXT-07, AC-RTEXT-10).
-//! The admin mirrors this order.
+//! So a child's own problem comes before its parent's content expression. The admin mirrors this
+//! order.
 //!
-//! Validation runs on the input as given; canonicalization (7.4, `canonical.rs`) runs after it.
-//! What 7.4 drops or repairs is never a problem: extra members, attributes the table does not
-//! list, a missing attribute that has a default, duplicate marks, marks on a node that is not
-//! `text` (dropped without being checked, AC-RTEXT-26), a `doc` without content, and empty text
-//! nodes (they are left out when a content expression is matched).
+//! Validation runs on the input as given; canonicalization (`canonical.rs`) runs after it. What
+//! canonicalization drops or repairs is never a problem: extra members, attributes the table does
+//! not list, a missing attribute that has a default, duplicate marks, marks on a node that is not
+//! `text` (dropped without being checked), a `doc` without content, and empty text nodes (they are
+//! left out when a content expression is matched).
 
 use serde_json::{Map, Value};
 
@@ -51,16 +51,16 @@ use crate::schema::problem::{Problem, Tier};
 use crate::schema::rich_text::RichTextProfile;
 use crate::schema::values::{Link, RichText};
 
-/// The deepest level a node may have below `doc`, which is level 0 (7.5).
+/// The deepest level a node may have below `doc`, which is level 0.
 pub(crate) const MAX_DEPTH: usize = 32;
 
-/// The largest `start` of an `orderedList` (7.3).
+/// The largest `start` of an `orderedList`.
 pub(crate) const MAX_LIST_START: i64 = 99_999;
 
-/// The longest `language` of a `codeBlock` (7.3).
+/// The longest `language` of a `codeBlock`.
 const MAX_LANGUAGE_LEN: usize = 32;
 
-/// The reasons of `validation.richText` (7.5).
+/// The reasons of `validation.richText`.
 pub(crate) mod reason {
     pub(crate) const NOT_A_DOCUMENT: &str = "not_a_document";
     pub(crate) const UNKNOWN_NODE: &str = "unknown_node";
@@ -74,9 +74,7 @@ pub(crate) mod reason {
     pub(crate) const TOO_DEEP: &str = "too_deep";
 }
 
-// --- The nodes and marks of 7.3 ------------------------------------------------------------------
-
-/// A node type of the table of 7.3. The beta has these and no others (TC-MODEL-06, TC-MODEL-07).
+/// A node type. The beta has these and no others.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Node {
     Doc,
@@ -93,7 +91,7 @@ pub(crate) enum Node {
     Text,
 }
 
-/// The group of a node type (7.3): what a content expression asks for.
+/// The group of a node type: what a content expression asks for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Group {
     Block,
@@ -102,11 +100,11 @@ pub(crate) enum Group {
     None,
 }
 
-/// The content expression of a node type (7.3).
+/// The content expression of a node type.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Content {
-    /// `doc`: `block+`. A `doc` without content is not a problem: 7.4 step 1 makes it the empty
-    /// document. So it is checked as `block*`.
+    /// `doc`: `block+`. A `doc` without content is not a problem: canonicalization makes it the
+    /// empty document. So it is checked as `block*`.
     Document,
     /// `block+`.
     Blocks,
@@ -156,12 +154,12 @@ impl Node {
         }
     }
 
-    /// The node type of a `type`; `None` for a type the table of 7.3 does not have.
+    /// The node type of a `type`; `None` for a type the beta does not have.
     pub(crate) fn from_name(name: &str) -> Option<Node> {
         Node::ALL.into_iter().find(|node| node.name() == name)
     }
 
-    /// The node type of a node: an object whose `type` is in the table of 7.3.
+    /// The node type of a node: an object whose `type` is a node type.
     pub(crate) fn of(value: &Value) -> Option<Node> {
         value
             .get("type")
@@ -196,15 +194,15 @@ impl Node {
         }
     }
 
-    /// Whether the profile allows the node: `doc`, `paragraph` and `text` always, every other
-    /// node when the profile lists it (7.2).
+    /// Whether the profile allows the node: `doc`, `paragraph` and `text` always, every other node
+    /// when the profile lists it.
     pub(crate) fn allowed(self, profile: &RichTextProfile) -> bool {
         matches!(self, Node::Doc | Node::Paragraph | Node::Text)
             || profile.nodes.iter().any(|node| node == self.name())
     }
 }
 
-/// A mark type of the table of 7.3.
+/// A mark type.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Mark {
     Link,
@@ -236,20 +234,20 @@ impl Mark {
         }
     }
 
-    /// The mark type of a mark: an object whose `type` is in the table of 7.3.
+    /// The mark type of a mark: an object whose `type` is a mark type.
     pub(crate) fn of(value: &Value) -> Option<Mark> {
         let name = value.get("type").and_then(Value::as_str)?;
         Mark::ALL.into_iter().find(|mark| mark.name() == name)
     }
 
-    /// Whether the profile lists the mark (7.2).
+    /// Whether the profile lists the mark.
     pub(crate) fn allowed(self, profile: &RichTextProfile) -> bool {
         profile.marks.iter().any(|mark| mark == self.name())
     }
 }
 
-/// The link of a `link` mark: its attributes read as the link object of 6.10 without `text`
-/// (7.3). `None` when they are not a link object with a target.
+/// The link of a `link` mark: its attributes read as a link object without `text`. `None` when they
+/// are not a link object with a target.
 pub(crate) fn mark_link(mark: &Value) -> Option<Link> {
     match mark.get("attrs") {
         Some(Value::Object(attrs)) => match parse_link(attrs, false) {
@@ -260,7 +258,7 @@ pub(crate) fn mark_link(mark: &Value) -> Option<Link> {
     }
 }
 
-/// A valid `language` of a `codeBlock` (7.3): `^[a-z0-9-]{1,32}$`.
+/// A valid `language` of a `codeBlock`: `^[a-z0-9-]{1,32}$`.
 pub(crate) fn valid_language(language: &str) -> bool {
     (1..=MAX_LANGUAGE_LEN).contains(&language.len())
         && language
@@ -268,15 +266,13 @@ pub(crate) fn valid_language(language: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
-// --- Input -----------------------------------------------------------------------------------------
-
 impl Check<'_> {
-    /// Rich text (6.3, 7.4, 7.5): `null` is the empty document; an object is checked by the rules
-    /// of 7.5 against the field's profile and stored in its canonical form (7.4); anything else
-    /// is `validation.type`. A value gets at most one problem, the first of the walk of plan D7,
-    /// at the field's path. A structural problem (`validation.richText`) means the value has no
-    /// canonical form (`None`); after any other problem the value still has one, so the publish
-    /// tier sees it, as for the other field types.
+    /// Rich text: `null` is the empty document; an object is checked by the input rules against the
+    /// field's profile and stored in its canonical form; anything else is `validation.type`. A
+    /// value gets at most one problem, the first of the walk, at the field's path. A structural
+    /// problem (`validation.richText`) means the value has no canonical form (`None`); after any
+    /// other problem the value still has one, so the publish tier sees it, as for the other field
+    /// types.
     pub(crate) fn rich_text(
         &mut self,
         profile: &RichTextProfile,
@@ -323,9 +319,9 @@ impl Check<'_> {
 enum Violation {
     /// `validation.richText` with its reason and the JSON Pointer of the node.
     Structure { reason: &'static str, at: String },
-    /// Another key of 7.5, without arguments: `validation.controlCharacter`,
-    /// `validation.linkType`, `validation.url`, `validation.email`, `validation.phone`,
-    /// `validation.targetType`, `validation.assetType`.
+    /// Another key, without arguments: `validation.controlCharacter`, `validation.linkType`,
+    /// `validation.url`, `validation.email`, `validation.phone`, `validation.targetType`,
+    /// `validation.assetType`.
     Rule(&'static str),
 }
 
@@ -336,14 +332,14 @@ fn structure(reason: &'static str, at: &str) -> Violation {
     }
 }
 
-/// The walk of plan D7 over one rich text value.
+/// The walk over one rich text value.
 struct Walk<'w, 'a> {
     check: &'w Check<'a>,
     profile: &'w RichTextProfile,
 }
 
 impl Walk<'_, '_> {
-    /// The rules of 7.5 for a value that is an object: its root must be a `doc`.
+    /// The input rules for a value that is an object: its root must be a `doc`.
     fn document(&self, value: &Value) -> Result<(), Violation> {
         if Node::of(value) != Some(Node::Doc) {
             return Err(structure(reason::NOT_A_DOCUMENT, ""));
@@ -373,7 +369,7 @@ impl Walk<'_, '_> {
         }
         let children =
             array(object, "content").ok_or_else(|| structure(reason::INVALID_CONTENT, at))?;
-        // Marks on a node that is not `text` are dropped by 7.4 step 5 without being checked.
+        // Marks on a node that is not `text` are dropped by canonicalization without being checked.
         let marks = if node == Node::Text {
             array(object, "marks").ok_or_else(|| structure(reason::INVALID_CONTENT, at))?
         } else {
@@ -406,12 +402,12 @@ impl Walk<'_, '_> {
         self.content(node, children, at)
     }
 
-    /// The attributes of a node (7.3): `level` of a `heading` (an integer in the profile's
-    /// heading levels), `start` of an `orderedList` (an integer from 1 to 99,999, or missing),
-    /// `language` of a `codeBlock` (`null`, a string matching `^[a-z0-9-]{1,32}$`, or missing) and
-    /// `asset` of an `image` (a UUID string). A node type without attributes ignores `attrs`
-    /// (7.4 step 3 drops them); on a node type with attributes, `attrs` must be an object when it
-    /// is present. Attributes the table does not list are dropped, never checked.
+    /// The attributes of a node: `level` of a `heading` (an integer in the profile's heading
+    /// levels), `start` of an `orderedList` (an integer from 1 to 99,999, or missing), `language`
+    /// of a `codeBlock` (`null`, a string matching `^[a-z0-9-]{1,32}$`, or missing) and `asset` of
+    /// an `image` (a UUID string). A node type without attributes ignores `attrs` (canonicalization
+    /// drops them); on a node type with attributes, `attrs` must be an object when it is present.
+    /// Attributes the table does not list are dropped, never checked.
     fn attributes(
         &self,
         node: Node,
@@ -458,11 +454,10 @@ impl Walk<'_, '_> {
 
     /// The marks of a text node at `at`, one by one in input order: a known type, allowed by the
     /// profile, and for a `link` a link object with a target (else `invalid_attr`), of a type in
-    /// the profile's link types (`validation.linkType`) whose target passes its rule of 6.10
-    /// (`validation.url`, `validation.email`, `validation.phone`). Then `code` together with a
-    /// mark of another type, or any mark on text inside a `codeBlock`: `invalid_marks`. A
-    /// duplicate mark is not a problem (7.4 step 6 keeps the first), but it is checked like the
-    /// others.
+    /// the profile's link types (`validation.linkType`) whose target passes its rule
+    /// (`validation.url`, `validation.email`, `validation.phone`). Then `code` together with a mark
+    /// of another type, or any mark on text inside a `codeBlock`: `invalid_marks`. A duplicate mark
+    /// is not a problem (canonicalization keeps the first), but it is checked like the others.
     fn marks(&self, marks: &[Value], in_code_block: bool, at: &str) -> Result<(), Violation> {
         let mut types: Vec<Mark> = Vec::new();
         for mark in marks {
@@ -494,9 +489,8 @@ impl Walk<'_, '_> {
         Ok(())
     }
 
-    /// The rules that ask `refs`: a `page` link mark to a leaf it knows as non-routable, an
-    /// `image` whose asset it knows as not an image. A target it does not know is not a problem
-    /// here (7.5).
+    /// The rules that ask `refs`: a `page` link mark to a leaf it knows as non-routable, an `image`
+    /// whose asset it knows as not an image. A target it does not know is not a problem here.
     fn lookups(
         &self,
         node: Node,
@@ -537,9 +531,9 @@ impl Walk<'_, '_> {
         Ok(())
     }
 
-    /// The content expression of a node against its children (7.3), which have passed their own
-    /// rules. An empty text node is left out: 7.4 step 7 drops it. `at` is the first child that
-    /// does not fit, or the node itself when a required child is missing.
+    /// The content expression of a node against its children, which have passed their own rules. An
+    /// empty text node is left out: canonicalization drops it. `at` is the first child that does
+    /// not fit, or the node itself when a required child is missing.
     fn content(&self, node: Node, children: &[Value], at: &str) -> Result<(), Violation> {
         let kept: Vec<(usize, Node)> = children
             .iter()
@@ -623,16 +617,14 @@ fn array<'v>(object: &'v Map<String, Value>, name: &str) -> Option<&'v [Value]> 
     }
 }
 
-/// A text node whose `text` is `""`, which 7.4 step 7 drops.
+/// A text node whose `text` is `""`, which canonicalization drops.
 pub(crate) fn is_empty_text(node: &Value) -> bool {
     Node::of(node) == Some(Node::Text) && node.get("text").and_then(Value::as_str) == Some("")
 }
 
-// --- References (5.6) ----------------------------------------------------------------------------
-
-/// The references of a rich text value in document order (5.6): the leaf of every `page` link
-/// mark of a text node (`rich-text-link`) and the asset of every `image` node
-/// (`rich-text-image`). Nothing is looked up.
+/// The references of a rich text value in document order: the leaf of every `page` link mark of a
+/// text node (`rich-text-link`) and the asset of every `image` node (`rich-text-image`). Nothing is
+/// looked up.
 pub(crate) fn references<F: FnMut(RefTarget, RefVia)>(node: &Value, found: &mut F) {
     match Node::of(node) {
         Some(Node::Image) => {
@@ -681,7 +673,7 @@ mod tests {
             );
         }
         assert_eq!(Mark::of(&serde_json::json!({ "type": "highlight" })), None);
-        // The mark table is the mark order of the catalogue (TC-MODEL-10).
+        // The mark table is the mark order of the catalogue.
         let names: Vec<&str> = Mark::ALL.iter().map(|mark| mark.name()).collect();
         assert_eq!(names, crate::schema::rich_text::MARK_ORDER);
     }

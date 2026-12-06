@@ -1,5 +1,4 @@
-//! The schema `MiniNote` of docs/spec/editorial-access.md "Test schemas", and the variants of its
-//! roles that the RBAC ACs name.
+//! The schema `MiniNote` of the access tests, and the variants of its roles that the RBAC ACs name.
 //!
 //! - Site group `g` ("G") with `g-en` (locale `en`, no prefix) and `g-nl` (locale `nl`, prefix
 //!   `/nl`).
@@ -8,8 +7,8 @@
 //! - Panel `notes`: a tree panel from `/`.
 //! - Roles, in this order: `manager`, `pub-only`, `edit-only` ([`roles`]).
 //! - Users (provisioned, active, password `FIXTURE_PASSWORD`): `mia` (Manager on `g`), `pat`
-//!   (`pub-only` on `g`), `ed` (`edit-only` on `g`). The spec gives their handles only; their
-//!   names and emails are this file's ("Mia Manager", `mia@oxleaf.test`, …).
+//!   (`pub-only` on `g`), `ed` (`edit-only` on `g`). The access tests name them by handle only;
+//!   their names and emails are this file's ("Mia Manager", `mia@oxleaf.test`, …).
 //! - Content, created by `mia` at `FIXTURE_NOW` through the seed writer ([`content`]):
 //!   `note.root` at `/` with the title "Root", published on `g-en`; `note.first` at `/first` with
 //!   the title "First", a draft on `g-en`. Neither is enabled on `g-nl`.
@@ -112,14 +111,14 @@ pub fn configure(ox: &mut Oxleaf) {
     with_roles(ox, roles());
 }
 
-/// `MiniNote` with a second role registered under the handle `manager` (AC-RBAC-04).
+/// `MiniNote` with a second role registered under the handle `manager`.
 pub fn configure_with_a_second_manager(ox: &mut Oxleaf) {
     let mut roles = roles();
     roles.push(Role::new("manager"));
     with_roles(ox, roles);
 }
 
-/// `MiniNote` with the role `manager` registered as `Role::new("Manager")` (AC-RBAC-05).
+/// `MiniNote` with the role `manager` registered as `Role::new("Manager")`.
 pub fn configure_with_the_manager_handle_capitalized(ox: &mut Oxleaf) {
     let mut roles = roles();
     roles[0] = Role::new("Manager")
@@ -129,7 +128,7 @@ pub fn configure_with_the_manager_handle_capitalized(ox: &mut Oxleaf) {
     with_roles(ox, roles);
 }
 
-/// `MiniNote` without the capability `users.manage` in any role (AC-RBAC-05).
+/// `MiniNote` without the capability `users.manage` in any role.
 pub fn configure_without_users_manage(ox: &mut Oxleaf) {
     let mut roles = roles();
     roles[0] = Role::new("manager")
@@ -143,15 +142,15 @@ pub fn configure_without_users_manage(ox: &mut Oxleaf) {
     with_roles(ox, roles);
 }
 
-/// `MiniNote` with the role `manager` declared with `.label("de", "Leiter")` (AC-RBAC-28).
+/// `MiniNote` with the role `manager` declared with `.label("de", "Leiter")`.
 pub fn configure_with_a_german_manager_label(ox: &mut Oxleaf) {
     let mut roles = roles();
     roles[0] = manager().label("de", "Leiter");
     with_roles(ox, roles);
 }
 
-/// `MiniNote` without the role `edit-only` (AC-RBAC-29): an app rebuilt with it over the same
-/// database keeps `ed`'s stored assignment, which then grants nothing.
+/// `MiniNote` without the role `edit-only`: an app rebuilt with it over the same database keeps
+/// `ed`'s stored assignment, which then grants nothing.
 pub fn configure_without_edit_only(ox: &mut Oxleaf) {
     let mut roles = roles();
     roles.pop();

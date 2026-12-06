@@ -1,9 +1,8 @@
-//! Requests to a test's app (docs/spec/harness.md 4.3).
+//! Requests to a test's app.
 //!
 //! A request goes to the app's router as a server would hand it over: through the kernel, the
-//! global middleware, routing and error handling, without a socket. The kit sends nothing the
-//! test did not ask for, apart from the host (docs/spec/harness.md 4.3 rules 4 and 5) and the
-//! content headers of a body.
+//! global middleware, routing and error handling, without a socket. The kit sends nothing the test
+//! did not ask for, apart from the host and the content headers of a body.
 
 use std::net::{Ipv4Addr, SocketAddr};
 
@@ -119,7 +118,7 @@ impl<'a> TestRequest<'a> {
         self
     }
 
-    /// `Authorization: Bearer <token>`: an agent token on `/mcp` (docs/spec/harness.md 4.3).
+    /// `Authorization: Bearer <token>`: an agent token on `/mcp`.
     pub fn bearer(self, token: &str) -> Self {
         self.header("authorization", &format!("Bearer {token}"))
     }
@@ -135,8 +134,8 @@ impl<'a> TestRequest<'a> {
         self.header("content-type", content_type)
     }
 
-    /// Sends the body without its `Content-Length` header, as a client sends a body whose length
-    /// it does not declare (chunked). An addition to the kit of docs/spec/harness.md 4.3.
+    /// Sends the body without its `Content-Length` header, as a client sends a body whose length it
+    /// does not declare (chunked).
     pub fn without_content_length(mut self) -> Self {
         self.content_length = false;
         self

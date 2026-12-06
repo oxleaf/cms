@@ -1,4 +1,4 @@
-//! CLI: the generated commands and the `oxleaf:` commands (docs/spec/actions.md 11).
+//! CLI: the generated commands and the `oxleaf:` commands.
 //!
 //! The tests whose names start with `ac_` are the checks of their ACs. AC-CLI-23 is a static check
 //! (`tests/harness/checks/actions.checks.ts`). Every test runs on both databases. The tests that
@@ -67,12 +67,9 @@ async fn ac_cli_28_an_input_field_named_like_a_common_flag_stops_the_boot() {
     );
 }
 
-// --- The generator (actions.md 11.2 to 11.5), proven on the commands of this slice -------------
-//
-// AC-CLI-01 (every command of 11.1), AC-CLI-06, AC-CLI-08 and AC-CLI-12 (which run
-// `oxleaf:leaf:update`) wait for the slices that register those actions. These tests carry no AC
-// ID and run the same generator on `oxleaf:user:invite` and the reads of this slice, through the
-// `starter` binary as the `cli` ACs do.
+// AC-CLI-01 (every command), AC-CLI-06, AC-CLI-08 and AC-CLI-12 (which run `oxleaf:leaf:update`)
+// wait for the actions they run. These tests carry no AC ID and run the same generator on
+// `oxleaf:user:invite` and the reads that exist, through the `starter` binary as the `cli` ACs do.
 
 /// The assignment Editor on `demo`, as the CLI takes it.
 const EDITOR_ON_DEMO: &str = r#"[{"role":"editor","scope":{"site_group":"demo"},"panels":"all"}]"#;
@@ -359,7 +356,7 @@ async fn ac_cli_21_token_create_prints_the_secret_and_a_token_may_not_run_it() {
 
 #[laravel::test]
 async fn as_wins_over_oxleaf_token() {
-    // The rule of AC-CLI-07 (actions.md 11.3), whose own check needs `oxleaf:leaf:update` (S-10).
+    // The rule of AC-CLI-07, whose own check needs `oxleaf:leaf:update`.
     let app = TestApp::fixture(Fixture::Ux).await;
 
     let output = app
@@ -787,8 +784,6 @@ async fn the_binary_runs_on_the_apps_database_and_clock() {
     assert_eq!(detail["invitation"]["expires_at"], "2026-12-09T12:00:00Z");
 }
 
-// --- The fixture commands (harness.md 7.3), in the app's process ---------------------------------
-
 #[laravel::test]
 async fn the_fixture_commands_need_test_mode() {
     let app = harness_mini::builder()
@@ -885,7 +880,7 @@ async fn fixture_load_loads_a_seed_into_an_empty_database_once() {
 
     let loaded = app.command(&["oxleaf:fixture:load", "ux"]).await;
     assert_eq!(loaded.exit_code, 0, "{loaded:?}");
-    // The asset library and its assets arrive with slice S-14.
+    // The asset library does not exist yet, so the fixture loads no assets.
     assert_eq!(loaded.stdout, "loaded ux: 44 leaves, 0 assets, 8 users\n");
     let current = app.command(&["oxleaf:index:rebuild", "--check"]).await;
     assert_eq!(current.exit_code, 0, "{current:?}");

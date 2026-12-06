@@ -1,15 +1,15 @@
-//! Storage (docs/spec/storage.md): the one storage contract (`Storage`, `StorageRead`, `Tx`) and
-//! its Postgres and SQLite implementations, the stored document format, and the embedded database
-//! migrations of the content tables (`crates/oxleaf/database/migrations/`).
+//! Storage: the one storage contract (`Storage`, `StorageRead`, `Tx`) and its Postgres and SQLite
+//! implementations, the stored document format, and the embedded database migrations of the content
+//! tables (`crates/oxleaf/database/migrations/`).
 //!
 //! Storage is mechanism, not policy: it stores trees, localizations, documents and revisions and
-//! keeps the derived rows consistent; the specs that own the rules decide when a primitive may be
+//! keeps the derived rows consistent; the modules that own the rules decide when a primitive may be
 //! called. Every other module reaches content only through `dyn Storage` and `Tx`.
 //!
 //! The two implementations live in `postgres/` and `sqlite/` (the only subdirectories); what they
-//! share lives in the files beside them. Storage issues SQL through the app's default connection
-//! of Laravel Rust, with the framework's typed binds and row decoding, so it shares the pool and
-//! the transaction of an action (FA-1, FA-2, D-FIT-05).
+//! share lives in the files beside them. Storage issues SQL through the app's default connection of
+//! Laravel Rust, with the framework's typed binds and row decoding, so it shares the pool and the
+//! transaction of an action.
 
 mod backend;
 mod contract;
@@ -54,7 +54,7 @@ pub use self::error::StorageError;
 /// state (`Reader`), how they read a `json` column, and what a `Tx` shares with its storage
 /// handle.
 pub(crate) use self::exec::{Exec, Shared, StoredJson, database_error};
-/// Where stored leaves sit, for permission evaluation (docs/spec/editorial-access.md 12.4, 12.6).
+/// Where stored leaves sit, for permission evaluation.
 pub(crate) use self::places::{StoredPlace, leaves_at, place, subtree, trash_marks};
 pub use self::plan::{INDEX_PLAN_VERSION, IndexPlan, IndexedField};
 pub(crate) use self::reader::Reader;
@@ -65,21 +65,20 @@ pub use self::shapes::{
     RevisionMeta, ScanCursor, ScanItem, ScanPage, ScanSpec, StorageStats, StoredLeaf, TargetRow,
     Usage, UsageList, UsagePath, UsageQuery, UsageTarget,
 };
-/// The process-wide write lock of a SQLite database, which test mode's reset takes too
-/// (docs/spec/harness.md 5.2).
+/// The process-wide write lock of a SQLite database, which test mode's reset takes too.
 #[cfg(all(feature = "sqlite", feature = "testing"))]
 pub(crate) use self::sqlite::write_lock as database_write_lock;
 pub use self::stamp::{Stamp, StampActor, StampNames, StampSource};
 pub use self::tx::Tx;
 pub use self::version::Version;
-/// The target of a reference (docs/spec/content-model.md 5.6 owns the type).
+/// The target of a reference.
 pub use crate::schema::RefTarget;
-/// The search document of an asset (11.7).
+/// The search document of an asset.
 pub use crate::search::AssetSearchDoc;
 
-/// Builds the storage of an app from its default database connection, the schema description,
-/// the sites and the clock (5.1). `OxleafServiceProvider` registers the result as the app's one
-/// `Arc<dyn Storage>`.
+/// Builds the storage of an app from its default database connection, the schema description, the
+/// sites and the clock. `OxleafServiceProvider` registers the result as the app's one `Arc<dyn
+/// Storage>`.
 ///
 /// It opens no connection: the database's version is checked on first use, and a Postgres older
 /// than 14 or a SQLite older than 3.35 (or without FTS5) then answers
@@ -89,7 +88,7 @@ pub use crate::search::AssetSearchDoc;
 ///
 /// `StorageError::UnsupportedDatabase` for a driver other than Postgres and SQLite, for one whose
 /// cargo feature (`postgres`, `sqlite`) is off, and for a connection whose `time_precision` is
-/// below 3 (2.2 rule 2).
+/// below 3.
 pub fn open(
     connection: laravel::db::AnyConnection,
     schema: std::sync::Arc<crate::schema::SchemaDescription>,
@@ -118,9 +117,8 @@ pub(crate) fn open_with_roles(
     Ok(std::sync::Arc::new(handle))
 }
 
-/// The fewest fractional digits of seconds the connection may keep of a bound time: the
-/// framework truncates a bound time to the connection's `time_precision`, and storage keeps
-/// milliseconds (2.2 rule 2).
+/// The fewest fractional digits of seconds the connection may keep of a bound time: the framework
+/// truncates a bound time to the connection's `time_precision`, and storage keeps milliseconds.
 const MIN_TIME_PRECISION: u8 = 3;
 
 /// The backend of a connection's driver, from its configuration; it opens no connection.

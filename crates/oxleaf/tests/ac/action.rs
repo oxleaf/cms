@@ -1,11 +1,11 @@
-//! ACTION: the action layer (docs/spec/actions.md): principals, the dispatcher, the error model,
-//! the input schemas, events and the write log.
+//! ACTION: the action layer: principals, the dispatcher, the error model, the input schemas, events
+//! and the write log.
 //!
-//! The ACs that test the dispatcher use the schema `ActionLab` (actions.md 14) and its test action
-//! `TouchNote`. AC-ACTION-18 is a static check (`tests/harness/checks/actions.checks.ts`) and
-//! AC-ACTION-01 a compile-fail case (`tests/compile-fail/`). The tests without an AC ID check what
-//! the ACs stand on: the pipeline's steps, its atomicity and cancellation, the registry, the
-//! decoding, events and the write log. Every test runs on both databases.
+//! The ACs that test the dispatcher use the schema `ActionLab` and its test action `TouchNote`.
+//! AC-ACTION-18 is a static check (`tests/harness/checks/actions.checks.ts`) and AC-ACTION-01 a
+//! compile-fail case (`tests/compile-fail/`). The tests without an AC ID check what the ACs stand
+//! on: the pipeline's steps, its atomicity and cancellation, the registry, the decoding, events and
+//! the write log. Every test runs on both databases.
 
 use std::time::Duration;
 
@@ -21,8 +21,6 @@ use crate::schemas::action_lab::{
     self, LabClash, LabNoteJob, LateNote, LeafState, NoteTouched, ProbeNote, QueueNote, TouchMode,
     touch,
 };
-
-// --- Helpers -----------------------------------------------------------------------------------
 
 /// The number of audit entries `audit_list` returns to `lab-editor`, who holds `audit.view`.
 async fn audit_total(app: &TestApp) -> u64 {
@@ -90,8 +88,6 @@ fn assert_input_schema(name: &str, schema: &Value) {
     }
 }
 
-// --- AC-ACTION-11, AC-ACTION-26 ------------------------------------------------------------------
-
 #[laravel::test]
 async fn ac_action_11_a_no_op_returns_the_version_and_records_nothing() {
     let app = action_lab::app().await;
@@ -130,8 +126,6 @@ async fn ac_action_26_an_internal_error_says_only_internal_error() {
     );
 }
 
-// --- AC-ACTION-20 --------------------------------------------------------------------------------
-
 #[test]
 fn ac_action_20_every_error_kind_has_its_wire_form_status_and_exit_code() {
     let rows = [
@@ -159,15 +153,13 @@ fn ac_action_20_every_error_kind_has_its_wire_form_status_and_exit_code() {
     }
 }
 
-// --- AC-ACTION-27 --------------------------------------------------------------------------------
-
 #[laravel::test]
 async fn ac_action_27_every_input_schema_is_a_draft_2020_12_object_that_compiles() {
     let app = TestApp::fixture(Fixture::Ux).await;
     let actions = app.resolve::<ActionRegistry>();
     let reads = app.resolve::<ReadRegistry>();
 
-    // The reads of the slice exist, so the check below cannot pass on empty registries.
+    // Reads exist, so the check below cannot pass on empty registries.
     assert!(!reads.all().is_empty());
     for entry in actions.all() {
         assert_input_schema(entry.meta.name, &entry.input_schema);
@@ -176,8 +168,6 @@ async fn ac_action_27_every_input_schema_is_a_draft_2020_12_object_that_compiles
         assert_input_schema(entry.meta.struct_name, &entry.input_schema);
     }
 }
-
-// --- The pipeline (no AC ID) ---------------------------------------------------------------------
 
 #[laravel::test]
 async fn a_change_is_written_audited_emitted_and_recorded_once() {
@@ -404,7 +394,7 @@ async fn an_unknown_site_or_leaf_is_not_found_and_a_principal_without_edit_is_de
     assert_eq!(denied.kind, ErrorKind::PermissionDenied, "{denied}");
     assert_eq!(denied.to_json()["error"]["permission"], "edit");
     // A token that does not exist (never created, or revoked) is not authenticated, although its
-    // owner is active (the S-09 plan, decision 8).
+    // owner is active.
     let token = oxleaf::id::TokenId::new();
     let owner = oxleaf::id::UserId::from_uuid(fixture_id("user.lab")).expect("never nil");
     let gone = app
@@ -482,9 +472,9 @@ async fn touch_again(
     Ok(())
 }
 
-/// A listener runs once the commit is done, also of the write lock on SQLite (storage.md 5.5 rule
-/// 8): the framework's commit returns only after its after-commit work, so a listener's dispatch
-/// that waited for the lock would never end, nor would the dispatch that emitted its event.
+/// A listener runs once the commit is done, also of the write lock on SQLite: the framework's
+/// commit returns only after its after-commit work, so a listener's dispatch that waited for the
+/// lock would never end, nor would the dispatch that emitted its event.
 #[laravel::test]
 async fn a_listener_that_is_not_queued_can_dispatch_an_action() {
     let app = action_lab::app_from(action_lab::builder().events(|events| {
@@ -518,13 +508,11 @@ async fn the_futures_of_dispatch_and_read_can_move_between_threads() {
     let app = action_lab::builder().build().await;
     let editor = app.as_user("lab-editor");
 
-    // Never polled: the futures only have to be `Send` (harness.md 4.3 rule 9).
+    // Never polled: the futures only have to be `Send`.
     assert_send(&editor.dispatch(touch(TouchMode::Ok)));
     assert_send(&editor.dispatch_json("note_touch", json!({})));
     assert_send(&editor.read_json("audit_list", json!({})));
 }
-
-// --- The registry and its schemas (no AC ID) -----------------------------------------------------
 
 #[laravel::test]
 async fn the_registry_holds_the_registered_test_action_with_its_schemas() {
@@ -616,8 +604,6 @@ async fn an_action_registered_twice_stops_the_boot() {
     );
 }
 
-// --- Authentication (no AC ID) -------------------------------------------------------------------
-
 #[laravel::test]
 async fn a_user_who_is_not_active_is_unauthenticated_before_anything_else() {
     let app = TestApp::fixture(Fixture::Ux).await;
@@ -661,8 +647,6 @@ async fn a_read_that_does_not_exist_is_not_found_with_resource_read() {
     assert_eq!(error.kind, ErrorKind::NotFound);
     assert_eq!(error.to_json()["error"]["resource"], "read");
 }
-
-// --- schema_describe and the capability-gated reads (S-08: actions.md 8.3, 8.4) ----------------
 
 /// `schema_describe` as a user of the UX fixture.
 async fn describe(app: &TestApp, name: &str) -> Value {
@@ -870,7 +854,7 @@ async fn schema_describe_shows_the_system_actor_everything_and_a_viewer_what_it_
         system["site_groups"][0]["sites"][0]["can"],
         json!(["view", "edit", "translate", "publish", "delete", "move"])
     );
-    // The member `assets` arrives with the assets slice.
+    // The member `assets` arrives with the asset library.
     let keys: Vec<&str> = system
         .as_object()
         .expect("an object")
@@ -956,8 +940,6 @@ async fn the_outputs_of_the_reads_fit_their_output_schemas() {
     names.sort_unstable();
     assert_eq!(checked, names);
 }
-
-// --- The token actions (S-09: actions.md 6.1 rule 4, 6.9; AC-ACTION-14 moved in from S-08) -------
 
 #[laravel::test]
 async fn ac_action_40_a_token_secret_appears_in_no_audit_entry_event_write_log_or_list() {
@@ -1053,8 +1035,6 @@ async fn ac_action_14_a_token_through_the_cli_may_not_invite_a_user() {
     assert!(app.mailbox().is_empty(), "{:?}", app.mailbox());
 }
 
-// --- The user and account actions (S-08: actions.md 6.1 rule 4, 6.8, 6.11) ------------------------
-
 #[laravel::test]
 async fn ac_action_41_a_new_password_appears_in_no_audit_entry_event_or_write_log() {
     let app = TestApp::fixture(Fixture::Ux).await;
@@ -1103,8 +1083,7 @@ fn property_keys(schema: &Value) -> Vec<&str> {
         .collect()
 }
 
-/// What the registry holds for one user or account action (actions.md 6.8, 6.11; architecture.md
-/// 5.1).
+/// What the registry holds for one user or account action.
 struct Expected {
     name: &'static str,
     wire: &'static str,
@@ -1122,13 +1101,13 @@ const USERS_MANAGE: &[oxleaf::action::Permission] = &[oxleaf::action::Permission
 )];
 const SELF_SERVICE: &[oxleaf::action::Permission] = &[oxleaf::action::Permission::SelfService];
 
-/// What `RevokeToken` needs to be listed (actions.md 6.11).
+/// What `RevokeToken` needs to be listed.
 const REVOKE_NEEDS: &[oxleaf::action::Permission] = &[
     oxleaf::action::Permission::SelfService,
     oxleaf::action::Permission::Capability(oxleaf::auth::Capability::TokensManageAll),
 ];
 
-/// The nine user-only actions so far (6.8, 6.9) in wire-name order.
+/// The nine user-only actions so far in wire-name order.
 const USER_ACTIONS: [Expected; 9] = [
     Expected {
         name: "UpdateAccount",
@@ -1275,8 +1254,8 @@ async fn the_user_account_and_token_actions_are_in_the_registry_with_the_meta_an
         1
     );
     assert_eq!(update.input_schema["properties"]["user"]["format"], "uuid");
-    // 6.9: `expires_in_days` is an enumeration with the default 30, and a token's scopes hold
-    // only the four leaf actions of 13.3.
+    // `expires_in_days` is an enumeration with the default 30, and a token's scopes hold only the
+    // four leaf actions.
     let create = actions.get("token_create").expect("registered");
     let properties = &create.input_schema["properties"];
     assert_eq!(
@@ -1351,8 +1330,6 @@ async fn the_outputs_of_the_user_account_and_token_actions_fit_their_output_sche
     assert_eq!(app.events().len(), 9);
     assert_eq!(app.write_log().len(), 9);
 }
-
-// --- Errors and events through the framework (F-05: actions.md 4.5, 9.1) -------------------------
 
 /// The `StaleVersion` error of AC-ACTION-77: version 8, by Eddie Editor, at the fixtures' now.
 fn stale_by_eddie() -> Error {
@@ -1564,8 +1541,8 @@ async fn a_rate_limited_error_carries_retry_after_and_a_bare_question_mark_keeps
     assert_eq!(reports.take(), vec![BROKEN_CAUSE.to_owned()]);
 }
 
-/// A queued listener of the app on `AccountUpdated` (AC-ACTION-78). The queue fake records its
-/// job, so it never runs.
+/// A queued listener of the app on `AccountUpdated`. The queue fake records its job, so it never
+/// runs.
 #[laravel::event::listener(queued)]
 pub async fn account_webhook(
     _event: laravel::event::Event<oxleaf::action::events::AccountUpdated>,
@@ -1611,8 +1588,6 @@ async fn ac_action_78_a_queued_listener_on_an_oxleaf_event_gets_one_job_that_car
         json!({ "kind": "user", "user": ada })
     );
 }
-
-// --- AC-ACTION-79, AC-ACTION-80: the action's steps run inside its transaction's scope ----------
 
 /// `ActionLab` with one more of its test actions registered.
 async fn lab_with(register: fn(&mut oxleaf::Oxleaf)) -> TestApp {
@@ -1695,8 +1670,8 @@ async fn ac_action_80_a_plain_query_in_the_steps_sees_the_actions_write() {
 
 /// Another package's after-commit work that fails once the action committed does not fail the
 /// action: the framework's commit returns an `AfterCommitError`, which the dispatcher reports, and
-/// the dispatch returns its success, because the data is committed (storage.md 5.1; actions.md
-/// 3.4 step 10). A client that got an error would retry a committed action.
+/// the dispatch returns its success, because the data is committed. A client that got an error
+/// would retry a committed action.
 #[laravel::test]
 async fn failing_after_commit_work_of_another_package_leaves_the_action_committed_and_successful() {
     let app = lab_with(|ox| {

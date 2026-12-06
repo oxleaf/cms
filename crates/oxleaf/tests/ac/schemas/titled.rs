@@ -1,4 +1,4 @@
-//! The schema `Titled` (docs/spec/content-model.md 13.2). Registers `Book` and `AudioBook`.
+//! The schema `Titled`. Registers `Book` and `AudioBook`.
 
 use oxleaf::prelude::*;
 

@@ -1,10 +1,10 @@
-// The admin build of the harness slice: an empty shell.
+// The admin build for now: an empty shell.
 //
-// It writes what the real build (`vite build`, docs/spec/admin-architecture.md 2.4) will write
-// into `crates/oxleaf/admin-dist/`, for an admin that has no screen yet: Vite's manifest with the
-// one entry `src/main.tsx`, and the entry's file under `assets/`. The directory is emptied
-// first and `.gitkeep` is restored, as the real build does. The script needs no installed
-// package, so the gate `build` passes before the admin has dependencies.
+// It writes what the real build (`vite build`) will write into `crates/oxleaf/admin-dist/`, for an
+// admin that has no screen yet: Vite's manifest with the one entry `src/main.tsx`, and the entry's
+// file under `assets/`. The directory is emptied first and `.gitkeep` is restored, as the real
+// build does. The script needs no installed package, so the gate `build` passes before the admin
+// has dependencies.
 
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";

@@ -1,9 +1,9 @@
-//! The reads `audit_list` and `audit_get` (docs/spec/actions.md 8.3, editorial-access.md 14.3),
-//! over [`AuditLog::list`](super::AuditLog::list) and [`AuditLog::get`](super::AuditLog::get).
+//! The reads `audit_list` and `audit_get`, over [`AuditLog::list`](super::AuditLog::list) and
+//! [`AuditLog::get`](super::AuditLog::get).
 //!
 //! Both need the install-wide capability `audit.view`: its holder reads the entries of every site
 //! and group. It is checked before the entry is looked up, so a principal without it gets
-//! `PermissionDenied` whether or not the entry exists (actions.md 4.4 item 6).
+//! `PermissionDenied` whether or not the entry exists.
 
 use serde::{Deserialize, Serialize};
 

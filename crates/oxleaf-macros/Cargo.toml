@@ -9,7 +9,7 @@ repository.workspace = true
 readme = "README.md"
 keywords = ["cms", "oxleaf", "laravel", "macros"]
 
-# This crate depends on nothing in `crates/oxleaf` (docs/spec/architecture.md 1.2).
+# This crate depends on nothing in `crates/oxleaf`.
 [lib]
 proc-macro = true
 bench = false

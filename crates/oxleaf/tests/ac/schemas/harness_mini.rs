@@ -1,5 +1,5 @@
-//! The schema `HarnessMini` of docs/spec/harness.md 14.1: built with [`builder`] (the
-//! registration of [`configure`] and the user [`uma`]), no seed.
+//! The schema `HarnessMini`: built with [`builder`] (the registration of [`configure`] and the user
+//! [`uma`]), no seed.
 //!
 //! - Content type `note` (routable; allowed children `note`): `title` text, required, max 20;
 //!   `body` text, multiline.
@@ -8,11 +8,9 @@
 //! - Panel: the tree panel "Notes" (`notes`) from `/`.
 //! - Role `all`: the leaf actions `view`, `edit`, `publish`, `delete`, `move`; no capability.
 //! - Role `lab-admin`, registered after `all`, assigned to nobody, with the single capability
-//!   `users.manage` and no leaf action. harness.md 14.1 lists `all` only, but an app in which no
-//!   role holds `users.manage` does not boot (editorial-access.md 12.1, boot check 4), and the kit
-//!   builds its apps through the real provider (harness.md 15.2). The role is the decision D-1 of
-//!   the plan of S-07 (run 2026-12-04-b), recorded as a deviation for a person to settle in
-//!   harness.md 14.1; no AC reads the role list of `HarnessMini`.
+//!   `users.manage` and no leaf action: an app in which no role holds `users.manage` does not boot
+//!   (boot check 4), and the kit builds its apps through the real provider. No AC reads the role
+//!   list of `HarnessMini`.
 //! - User `uma` ("Uma Lab", `uma@lab.test`, English), role `all` on the site group `lab`.
 
 use oxleaf::prelude::*;

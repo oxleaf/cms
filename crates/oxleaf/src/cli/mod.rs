@@ -1,27 +1,25 @@
-//! The `oxleaf:` command surface (docs/spec/actions.md 11): the commands generated from the
-//! action and read registries, and the commands of the other owners that this crate builds so
-//! far: `oxleaf:user` (docs/spec/starter-hosting.md 7), `oxleaf:index:rebuild` and
-//! `oxleaf:storage:stats` (docs/spec/storage.md 8.6, 13.3), and, with the cargo feature
-//! `testing`, the fixture commands (docs/spec/harness.md 7.3).
+//! The `oxleaf:` command surface: the commands generated from the action and read registries, and
+//! the commands of the other owners that this crate builds so far: `oxleaf:user`,
+//! `oxleaf:index:rebuild` and `oxleaf:storage:stats`, and, with the cargo feature `testing`, the
+//! fixture commands.
 //!
-//! This module is the place for console and argument types (AC-ACTION-18): the action layer names
-//! none. The one other command, `oxleaf:mcp`, lives with the MCP server behind the cargo feature
-//! `mcp` (`mcp/stdio.rs`). A generated command contains no code of its own for its action. It
-//! builds a JSON input from its arguments, resolves the actor and calls
-//! `Dispatcher::dispatch_json` or `ReadRegistry::run_json` (11.2).
+//! This module is the place for console and argument types: the action layer names none. The one
+//! other command, `oxleaf:mcp`, lives with the MCP server behind the cargo feature `mcp`
+//! (`mcp/stdio.rs`). A generated command contains no code of its own for its action. It builds a
+//! JSON input from its arguments, resolves the actor and calls `Dispatcher::dispatch_json` or
+//! `ReadRegistry::run_json`.
 //!
 //! The module has no public items: its surface is the commands, which `OxleafServiceProvider`
 //! registers when the app's registries are built.
 //!
-//! **Generation** ("Framework assumptions to verify" #10 holds): each registry entry carries a
-//! hook that registers the command of its own Rust type, [`ActionCommand`] or [`ReadCommand`],
-//! whose clap definition is built at run time from the entry's `META`. The definition has one
-//! positional argument that takes every argument raw, so Oxleaf parses the field flags itself
-//! (11.4) and prints its own `--help` (11.5).
+//! **Generation**: each registry entry carries a hook that registers the command of its own Rust
+//! type, `ActionCommand` or `ReadCommand`, whose clap definition is built at run time from the
+//! entry's `META`. The definition has one positional argument that takes every argument raw, so
+//! Oxleaf parses the field flags itself and prints its own `--help`.
 
 #![allow(
     clippy::result_large_err,
-    reason = "the commands report oxleaf::Error, whose shape docs/spec/actions.md 4.1 fixes"
+    reason = "the commands report oxleaf::Error, whose fields are part of the public API"
 )]
 
 mod args;
@@ -48,8 +46,8 @@ pub(crate) use self::stdin::scripted as scripted_stdin;
 /// The hook of a registry entry that registers its generated command.
 pub(crate) type Register = fn(&mut Commands);
 
-/// The common flags of every generated command (11.4). An input field with one of these names
-/// stops the boot (11.2 rule 3).
+/// The common flags of every generated command. An input field with one of these names stops the
+/// boot.
 pub(crate) const COMMON_FLAGS: [&str; 4] = ["as", "input", "json", "help"];
 
 /// The hook of an action entry: registers `oxleaf:<resource>:<verb>` for `A`.
@@ -62,9 +60,9 @@ pub(crate) fn read_command<R: crate::action::Read>(commands: &mut Commands) {
     commands.add::<ReadCommand<R>>();
 }
 
-/// The name of the command of a wire name (11.2 rule 1): `oxleaf:<resource>:<verb>`, the wire
-/// name split at its last `_`, with `_` in the resource replaced by `-`
-/// (`revision_restore` gives `oxleaf:revision:restore`).
+/// The name of the command of a wire name: `oxleaf:<resource>:<verb>`, the wire name split at its
+/// last `_`, with `_` in the resource replaced by `-` (`revision_restore` gives
+/// `oxleaf:revision:restore`).
 pub(crate) fn command_name(wire_name: &str) -> String {
     match wire_name.rsplit_once('_') {
         Some((resource, verb)) => format!("oxleaf:{}:{verb}", resource.replace('_', "-")),
@@ -72,8 +70,8 @@ pub(crate) fn command_name(wire_name: &str) -> String {
     }
 }
 
-/// What the environment says about the CLI's actor (11.3), read once at boot: the value of
-/// `OXLEAF_TOKEN` when it is set and not empty. Its `Debug` form never shows the secret.
+/// What the environment says about the CLI's actor, read once at boot: the value of `OXLEAF_TOKEN`
+/// when it is set and not empty. Its `Debug` form never shows the secret.
 #[derive(Clone, Default)]
 pub(crate) struct CliEnvironment {
     pub(crate) token: Option<String>,
@@ -113,15 +111,15 @@ pub(crate) fn register(
     commands.add::<storage::StorageStats>();
 }
 
-/// The fixture commands of docs/spec/harness.md 7.3, which test mode's one entry point registers
+/// The fixture commands, which test mode's one entry point registers
 /// (`crate::testing::mode::register`).
 #[cfg(feature = "testing")]
 pub(crate) fn register_fixture_commands(commands: &mut Commands) {
     fixture::register(commands);
 }
 
-/// The boot check of 11.2 rule 3: the first input field of an entry with `meta.cli` that is named
-/// like a common flag, as `input field collides with a common flag: <wire_name>.<field>`.
+/// The boot check of the generated commands: the first input field of an entry with `meta.cli` that
+/// is named like a common flag, as `input field collides with a common flag: <wire_name>.<field>`.
 pub(crate) fn flag_collision(actions: &ActionRegistry, reads: &[ReadEntry]) -> Option<String> {
     let entries = actions
         .all()

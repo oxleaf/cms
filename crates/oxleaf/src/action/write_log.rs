@@ -1,11 +1,10 @@
-//! The write log (docs/spec/actions.md 10): the list behind the test-mode endpoint `actions`
-//! (docs/spec/harness.md 5.4).
+//! The write log: the list behind the test-mode endpoint `actions`.
 //!
 //! The dispatcher records one entry per dispatch that committed a change, after the commit and
-//! after the events (3.4 step 10): every action and every system operation. A failed dispatch, a
-//! no-op, a read and every operation outside the dispatcher record nothing. The log lives in
-//! memory, per app, and only with the cargo feature `testing` and `OXLEAF_TEST_MODE=1`;
-//! otherwise nothing is kept and [`WriteLog::entries`] is empty.
+//! after the events: every action and every system operation. A failed dispatch, a no-op, a read
+//! and every operation outside the dispatcher record nothing. The log lives in memory, per app, and
+//! only with the cargo feature `testing` and `OXLEAF_TEST_MODE=1`; otherwise nothing is kept and
+//! [`WriteLog::entries`] is empty.
 
 use std::sync::{Mutex, PoisonError};
 
@@ -16,10 +15,10 @@ use super::error::time_text;
 use super::{Actor, Source};
 use crate::id::{AssetId, LeafId};
 
-/// One recorded write (actions.md 10).
+/// One recorded write.
 ///
-/// Its JSON form is the shape of docs/spec/admin-ux.md 7.3, in camel case; `leafId`, `assetId`
-/// and `site` are left out when the entry has none:
+/// Its JSON form is in camel case; `leafId`, `assetId` and `site` are left out when the entry has
+/// none:
 ///
 /// ```json
 /// { "action": "UpdateLeaf", "actor": { "kind": "user", "user": "0b7c…" }, "source": "admin",
@@ -29,7 +28,7 @@ use crate::id::{AssetId, LeafId};
 pub struct WriteLogEntry {
     /// The struct name: `"UpdateLeaf"`, `"PublishScheduled"`.
     pub action: &'static str,
-    /// The bare form of actions.md 2.2.
+    /// In the bare form of [`Actor`].
     pub actor: Actor,
     pub source: Source,
     /// From the audit draft's target, when it is a leaf.
@@ -58,8 +57,8 @@ pub struct WriteLog {
     entries: Mutex<Vec<WriteLogEntry>>,
 }
 
-/// The app's write log, which keeps entries only in test mode (rule 5), read from test mode's own
-/// section, which no app can change.
+/// The app's write log, which keeps entries only in test mode, read from test mode's own section,
+/// which no app can change.
 #[cfg(feature = "testing")]
 #[laravel::container::singleton]
 async fn write_log(
@@ -94,7 +93,7 @@ impl WriteLog {
             .clone()
     }
 
-    /// Removes every entry (the test-mode reset, docs/spec/harness.md 5.2).
+    /// Removes every entry (the test-mode reset).
     pub fn clear(&self) {
         self.entries
             .lock()

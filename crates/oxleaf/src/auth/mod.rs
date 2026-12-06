@@ -1,52 +1,47 @@
-//! Oxleaf's admin users, the guard, sessions, roles and permission evaluation
-//! (docs/spec/editorial-access.md 11 and 12).
+//! Oxleaf's admin users, the guard, sessions, roles and permission evaluation.
 //!
-//! The roles of a site are registered in its `oxleaf.rs` with `ox.role(Role::new(…))` and fixed
-//! at boot (12.1); boot check 4 validates them and the container holds them as [`Roles`].
+//! The roles of a site are registered in its `oxleaf.rs` with `ox.role(Role::new(…))` and fixed at
+//! boot; the boot validates them and the container holds them as [`Roles`].
 //!
-//! [`AdminSessions`] is the admin's framework request guard (11.2 rule 1). `OxleafServiceProvider`
-//! registers it as a container service, so the app adds no auth wiring for Oxleaf and its own
-//! session guard stays as it is. A route protects itself with
-//! `Authenticate::via::<AdminSessions>()` and reads the user as `Authenticated<CurrentUser>`.
+//! [`AdminSessions`] is the admin's framework request guard. `OxleafServiceProvider` registers it
+//! as a container service, so the app adds no auth wiring for Oxleaf and its own session guard
+//! stays as it is. A route protects itself with `Authenticate::via::<AdminSessions>()` and reads
+//! the user as `Authenticated<CurrentUser>`.
 //!
-//! Users live in Oxleaf's own tables (11.1, the migrations of block `30`). A user holds role
-//! assignments ([`RoleAssignment`]: a role on a [`Scope`], limited by a [`PanelLimit`]).
-//! [`provision`] creates users, invitations and agent tokens without an acting user; passwords
-//! are stored as Argon2id hashes, and the secrets of sessions, invitations, resets and tokens
-//! only as their SHA-256.
+//! Users live in Oxleaf's own tables. A user holds role assignments ([`RoleAssignment`]: a role on
+//! a [`Scope`], limited by a [`PanelLimit`]). [`provision`] creates users, invitations and agent
+//! tokens without an acting user; passwords are stored as Argon2id hashes, and the secrets of
+//! sessions, invitations, resets and tokens only as their SHA-256.
 //!
 //! [`sign_in`] starts a session and hands its secret out in the cookie `oxleaf_session`;
-//! [`authenticate`] resolves a request to its [`CurrentUser`] through that cookie (11.2 to 11.4).
-//! [`password_forgot`] mails a reset link and [`password_reset`] sets a new password with it
-//! (11.5); [`invitation_accept`] sets an invited user's password and signs them in (11.6). The
-//! two mails (11.8), [`InvitationMail`] and [`PasswordResetMail`], are framework mailables, sent
-//! inside the operation's transaction; their links carry the token in the URL fragment.
-//! [`ui_state_set`] stores the last used site, the sidebar state and the recent leaves (11.10).
+//! [`authenticate`] resolves a request to its [`CurrentUser`] through that cookie.
+//! [`password_forgot`] mails a reset link and [`password_reset`] sets a new password with it;
+//! [`invitation_accept`] sets an invited user's password and signs them in. The two mails,
+//! [`InvitationMail`] and [`PasswordResetMail`], are framework mailables, sent inside the
+//! operation's transaction; their links carry the token in the URL fragment. [`ui_state_set`]
+//! stores the last used site, the sidebar state and the recent leaves.
 //!
 //! The user actions ([`InviteUser`], [`ResendInvitation`], [`UpdateUser`], [`DeactivateUser`],
-//! [`ReactivateUser`]; 11.6) and the account actions ([`UpdateAccount`], [`ChangePassword`];
-//! 11.7) run through the dispatcher of `oxleaf::action`, for users only.
+//! [`ReactivateUser`]) and the account actions ([`UpdateAccount`], [`ChangePassword`]) run through
+//! the dispatcher of `oxleaf::action`, for users only.
 //!
 //! The reads of the read registry ([`UserList`], [`UserGet`], [`RoleList`], [`RoleGet`] and
-//! [`SessionGet`]; docs/spec/actions.md 8.3) return users, roles and the signed-in session.
-//! `session_get` needs the session context that the transport sets after [`authenticate`]
-//! resolved the request's session.
+//! [`SessionGet`]) return users, roles and the signed-in session. `session_get` needs the session
+//! context that the transport sets after [`authenticate`] resolved the request's session.
 //!
-//! [`Access`] evaluates permissions (12.3 to 12.11): leaf actions with panel limits, scoped and
-//! install-wide capabilities, the subtree rules and the no-escalation rule. It is the one place
-//! where a permission rule is implemented.
+//! [`Access`] evaluates permissions: leaf actions with panel limits, scoped and install-wide
+//! capabilities, the subtree rules and the no-escalation rule. It is the one place where a
+//! permission rule is implemented.
 //!
-//! Agent tokens (13) belong to a user and are stored only by the hash of their secret.
+//! Agent tokens belong to a user and are stored only by the hash of their secret.
 //! [`authenticate_token`] resolves a secret to its [`TokenIdentity`], [`TokenList`] is the read
 //! `token_list`, and [`provision::token`] creates a token without an acting user. The actions
-//! [`CreateToken`] and [`RevokeToken`] (13.4) mint and revoke a user's own tokens; a token may
-//! do what its scopes and its owner both allow, which [`Access`] evaluates (13.3).
+//! [`CreateToken`] and [`RevokeToken`] mint and revoke a user's own tokens; a token may do what its
+//! scopes and its owner both allow, which [`Access`] evaluates.
 
-// Every operation of this module returns `oxleaf::Error`, the one error type of
-// docs/spec/actions.md 4.1, whose members the spec fixes.
 #![allow(
     clippy::result_large_err,
-    reason = "the operations return oxleaf::Error, whose shape docs/spec/actions.md 4.1 fixes"
+    reason = "the operations return oxleaf::Error, whose fields are part of the public API"
 )]
 
 mod access;

@@ -1,6 +1,6 @@
-//! The UI state of an admin user (docs/spec/editorial-access.md 11.10): the last used site, the
-//! sidebar state and the recently opened leaves, stored in `oxleaf_ui_state` and written with
-//! [`ui_state_set`]. `session_get` reads it back.
+//! The UI state of an admin user: the last used site, the sidebar state and the recently opened
+//! leaves, stored in `oxleaf_ui_state` and written with [`ui_state_set`]. `session_get` reads it
+//! back.
 
 use serde::{Deserialize, Serialize};
 
@@ -10,7 +10,7 @@ use super::store::{self, UiStateRecord};
 use crate::action::{Error, ErrorData, ErrorKind};
 use crate::id::LeafId;
 
-/// How many recently opened leaves are kept (11.1).
+/// How many recently opened leaves are kept.
 const RECENT_LEAVES: usize = 5;
 
 /// What [`ui_state_set`] changes; a member left `None` stays as stored.
@@ -30,11 +30,11 @@ pub struct RecentLeaf {
     pub site: String,
 }
 
-/// Stores the UI state of the signed-in user (11.10). `last_site` must be a site the user may
-/// access (12.2); `recent_leaf` is put first in the recently opened leaves, an equal entry
-/// further down is removed, and the list is cut to 5. Not an action: no write-log entry, no
-/// audit entry (architecture.md 5.4). A user without stored UI state gets the defaults first: no
-/// last used site, the sidebar open, no recent leaf.
+/// Stores the UI state of the signed-in user. `last_site` must be a site the user may access;
+/// `recent_leaf` is put first in the recently opened leaves, an equal entry further down is
+/// removed, and the list is cut to 5. Not an action: no write-log entry, no audit entry. A user
+/// without stored UI state gets the defaults first: no last used site, the sidebar open, no recent
+/// leaf.
 ///
 /// # Errors
 ///

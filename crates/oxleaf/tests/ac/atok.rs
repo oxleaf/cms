@@ -1,10 +1,10 @@
-//! ATOK: agent tokens (docs/spec/editorial-access.md 13).
+//! ATOK: agent tokens.
 //!
-//! The tests whose names start with `ac_` are the checks of their ACs. The others test what the
-//! ACs stand on: the token store through `oxleaf::auth::provision::token`, the order and the
-//! members of `token_list`, the seeded tokens, `TestApp::as_token`, the token actions and what a
-//! token holds (13.3); they carry no AC ID. The tests that read the table `oxleaf_tokens` may,
-//! because this spec defines it. Every test runs on both databases.
+//! The tests whose names start with `ac_` are the checks of their ACs. The others test what the ACs
+//! stand on: the token store through `oxleaf::auth::provision::token`, the order and the members of
+//! `token_list`, the seeded tokens, `TestApp::as_token`, the token actions and what a token holds;
+//! they carry no AC ID. The tests that read the table `oxleaf_tokens` may, because the token tests
+//! own that table. Every test runs on both databases.
 
 use std::collections::BTreeMap;
 use std::panic::AssertUnwindSafe;
@@ -79,7 +79,7 @@ async fn paulas_tokens(app: &TestApp) -> Value {
         .expect("paula reads her tokens")
 }
 
-/// The stored `last_used_at` of a token, read from the table this spec defines.
+/// The stored `last_used_at` of a token, read from the table `oxleaf_tokens`.
 async fn stored_last_used(app: &TestApp, token: TokenId) -> Value {
     let rows = app
         .database()
@@ -174,8 +174,6 @@ async fn cleanup_bot(app: &TestApp) -> TokenCreated {
         .await
         .expect("ada creates the cleanup bot")
 }
-
-// --- ACs ---------------------------------------------------------------------------------------
 
 #[laravel::test]
 async fn ac_atok_01_eddie_creates_a_token_for_demo_nl_with_view_added() {
@@ -597,7 +595,7 @@ async fn ac_atok_07_an_unknown_secret_and_one_without_the_prefix_do_not_authenti
     let first = assert_unauthenticated(authenticate(&app, &unknown).await);
     let second = assert_unauthenticated(authenticate(&app, without_prefix).await);
 
-    // The message never says which (docs/spec/actions.md 4.2).
+    // The message never says which.
     assert_eq!(first.to_json(), second.to_json());
     assert_eq!(first.data, ErrorData::None);
     // Neither attempt counts as a use of the content agent.
@@ -682,7 +680,7 @@ async fn ac_atok_14_the_expiry_state_and_days_left_follow_the_clock() {
             json!({ "state": "expired", "days_left": 0 }),
         ]
     );
-    // An expired token stays listed (13.5).
+    // An expired token stays listed.
     assert_eq!(items(&paulas_tokens(&app).await).len(), 1);
 }
 
@@ -709,13 +707,11 @@ async fn ac_atok_18_last_used_at_is_stored_at_most_once_a_minute() {
     assert_eq!(after_first, "2026-12-01T12:00:00.000Z");
     assert_eq!(after_second, "2026-12-01T12:00:00.000Z");
     assert_eq!(after_third, "2026-12-01T12:01:01.000Z");
-    // Authentication is no action: no audit entry, no event, no write-log entry (14.1).
+    // Authentication is no action: no audit entry, no event, no write-log entry.
     assert_eq!(audit_count(&app).await, 10);
     assert!(app.events().is_empty(), "{:?}", app.events());
     assert!(app.write_log().is_empty(), "{:?}", app.write_log());
 }
-
-// --- What the ACs stand on (no AC ID) ----------------------------------------------------------
 
 /// A token of `paula` to provision on the UX fixture, valid for 30 days.
 fn paulas(name: &str, secret: Option<&str>, value: Value) -> ProvisionToken {
@@ -1123,8 +1119,6 @@ async fn as_token_acts_as_a_seeded_token_through_mcp_or_the_cli() {
         .unwrap_or_default();
     assert_eq!(message, "unknown token: token.nobody");
 }
-
-// --- What a token holds (13.3; no AC ID: the ACs that dispatch with it come in later slices) ---
 
 fn leaf(app: &TestApp, name: &str) -> LeafId {
     LeafId::from_uuid(app.id(name)).expect("never nil")
@@ -1616,7 +1610,7 @@ fn first_issue_code(error: &Error) -> String {
     issues[0].code.clone()
 }
 
-/// The lowercase hex SHA-256 of a text: how a secret is stored (editorial-access.md 13.1).
+/// The lowercase hex SHA-256 of a text: how a secret is stored.
 fn sha256_hex(text: &str) -> String {
     use sha2::Digest as _;
     sha2::Sha256::digest(text.as_bytes())

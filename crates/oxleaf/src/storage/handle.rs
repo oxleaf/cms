@@ -4,8 +4,8 @@
 //! transaction begins, the SQLite write lock) is in `postgres/` and `sqlite/`.
 //!
 //! Its reads and `begin` join a framework transaction that their task has open on the default
-//! connection, as every framework query does (5.5 rules 3 and 4, D-FIT-07): a read there sees that
-//! transaction's state, and `begin` opens a savepoint of it.
+//! connection, as every framework query does: a read there sees that transaction's state, and
+//! `begin` opens a savepoint of it.
 
 use std::sync::Arc;
 
@@ -33,7 +33,7 @@ pub(crate) struct Handle {
     connection: Connection,
     engine: Engine,
     /// Set once the database's version was found supported. The check runs on first use, not at
-    /// boot, so that `migrate` runs before the database is reachable (8.6).
+    /// boot, so that `migrate` runs before the database is reachable.
     supported: OnceCell<()>,
 }
 

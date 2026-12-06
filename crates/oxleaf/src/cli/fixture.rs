@@ -1,9 +1,9 @@
-//! The fixture commands (docs/spec/harness.md 7.3): `oxleaf:fixture:load`, `oxleaf:fixture:snapshot`,
-//! `oxleaf:fixture:reset` and `oxleaf:fixture:ids`. They exist only with the cargo feature
-//! `testing`, and each exits with code 13 and `test mode is off` unless `OXLEAF_TEST_MODE=1`.
+//! The fixture commands: `oxleaf:fixture:load`, `oxleaf:fixture:snapshot`, `oxleaf:fixture:reset`
+//! and `oxleaf:fixture:ids`. They exist only with the cargo feature `testing`, and each exits with
+//! code 13 and `test mode is off` unless `OXLEAF_TEST_MODE=1`.
 //!
 //! They share their work with test mode (`crate::testing::mode`): the snapshot and the reset of
-//! test mode's reset endpoint (harness.md 5.2), and the id map of the `ux` seed. Success lines go to standard
+//! test mode's reset endpoint, and the id map of the `ux` seed. Success lines go to standard
 //! output, failure lines to standard error.
 
 use std::path::PathBuf;
@@ -15,8 +15,8 @@ use crate::testing::mode::{self, LoadFailure, ResetFailure};
 /// The exit code of every fixture command without test mode.
 const TEST_MODE_OFF: u8 = 13;
 
-/// Registers the four commands: from test mode's one entry point, in every app built with the
-/// cargo feature `testing` (harness.md 5.1 rule 8).
+/// Registers the four commands: from test mode's one entry point, in every app built with the cargo
+/// feature `testing`.
 pub(super) fn register(commands: &mut Commands) {
     commands.add::<FixtureLoad>();
     commands.add::<FixtureSnapshot>();

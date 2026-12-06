@@ -1,26 +1,23 @@
-//! Permission evaluation (docs/spec/editorial-access.md 12.3 to 12.11): [`Access`], the one place
-//! where a permission rule is implemented. The dispatcher and every read ask it
-//! (docs/spec/actions.md 3.4); nothing else checks a permission.
+//! Permission evaluation: [`Access`], the one place where a permission rule is implemented. The
+//! dispatcher and every read ask it; nothing else checks a permission.
 //!
-//! `Access` reads the principal's user and role assignments at every call and caches nothing, so
-//! a role change, a deactivation or a new assignment applies to the next call (12.11). It reads
-//! through `storage::Reader` on the app's default connection, as any framework query does:
-//! committed state, or the state of the framework transaction its task runs in, the scope of the
-//! action's `Tx` included (storage.md 5.5 rule 3); only [`read_scope`](Access::read_scope) reads
-//! through the `Tx` it is given.
+//! `Access` reads the principal's user and role assignments at every call and caches nothing, so a
+//! role change, a deactivation or a new assignment applies to the next call. It reads through
+//! `storage::Reader` on the app's default connection, as any framework query does: committed state,
+//! or the state of the framework transaction its task runs in, the scope of the action's `Tx`
+//! included; only [`read_scope`](Access::read_scope) reads through the `Tx` it is given.
 //!
-//! Panel-limited access needs the panels that include a leaf (content-model.md 8.5): the panel
-//! paths of the leaf's group are resolved on the group's first site, and the leaf's place comes
-//! from its stored lineage, so a leaf in the trash is evaluated at its kept parent and position.
+//! Panel-limited access needs the panels that include a leaf: the panel paths of the leaf's group
+//! are resolved on the group's first site, and the leaf's place comes from its stored lineage, so a
+//! leaf in the trash is evaluated at its kept parent and position.
 //!
-//! An agent token (13.3) holds the intersection of its scopes and what its owner holds at the
-//! moment of the call: per site of its scopes, the owner's assignments that cover the site, each
-//! cut down to the leaf actions the scopes list there (never `translate` or `move`) and to the
-//! scoped capabilities the scopes justify; and the install-wide asset capabilities the table of
-//! 13.3 allows. A token whose row is gone or expired, or whose owner is not active, holds
-//! nothing. The token's row is read at most once per dispatch (actions.md 13 #3): the dispatcher
-//! loads it when it authenticates the principal and runs the dispatch with it
-//! ([`with_loaded_token`]).
+//! An agent token holds the intersection of its scopes and what its owner holds at the moment of
+//! the call: per site of its scopes, the owner's assignments that cover the site, each cut down to
+//! the leaf actions the scopes list there (never `translate` or `move`) and to the scoped
+//! capabilities the scopes justify; and the install-wide asset capabilities a token may hold. A
+//! token whose row is gone or expired, or whose owner is not active, holds nothing. The token's row
+//! is read at most once per dispatch: the dispatcher loads it when it authenticates the principal
+//! and runs the dispatch with it ([`with_loaded_token`]).
 
 use std::collections::HashMap;
 use std::fmt;
@@ -44,9 +41,8 @@ use crate::storage::{Exec, ParentRef, Reader, Shared, StoredPlace, Tx};
 /// Every method that returns a `Result` fails with `PermissionDenied`, whose payload names the
 /// permission (a leaf action or capability in its wire form) and the site where one applies;
 /// `Internal` or `Unavailable` only when the database fails. The `system` actor and a principal
-/// with the source `scheduler` pass every check (12.4 step 2, 12.10), except that `trash.empty`
-/// is for a user actor only (12.7). An agent token holds what its scopes and its owner both hold
-/// (editorial-access.md 12.4 step 6, 13.3).
+/// with the source `scheduler` pass every check, except that `trash.empty` is for a user actor
+/// only. An agent token holds what its scopes and its owner both hold.
 pub struct Access {
     reader: Reader,
 }
@@ -57,39 +53,38 @@ impl fmt::Debug for Access {
     }
 }
 
-/// What a principal sees (12.9): the sites it may access and the install-wide capabilities it
-/// holds. `session_get` returns it as `access`.
+/// What a principal sees: the sites it may access and the install-wide capabilities it holds.
+/// `session_get` returns it as `access`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct AccessSummary {
     /// The sites the principal may access, in group order, then site order.
     pub sites: Vec<SiteAccess>,
-    /// The install-wide capabilities held, in the order of 12.1.
+    /// The install-wide capabilities held, in declaration order.
     pub capabilities: Vec<Capability>,
 }
 
-/// What a principal may do on one site (12.9).
+/// What a principal may do on one site.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct SiteAccess {
     pub site: String,
     pub site_group: String,
-    /// The union over the assignments that cover the site, `view` included, in the order of
-    /// 12.1.
+    /// The union over the assignments that cover the site, `view` included, in declaration order.
     pub leaf_actions: Vec<LeafAction>,
-    /// The scoped capabilities held on the site, in the order of 12.1.
+    /// The scoped capabilities held on the site, in declaration order.
     pub capabilities: Vec<Capability>,
     /// The panels the principal may view on the site, in declared order.
     pub panels: Vec<PanelAccess>,
 }
 
 /// One panel a principal may view on a site, with the leaf actions the assignments that reach it
-/// allow (12.9).
+/// allow.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct PanelAccess {
     pub panel: String,
     pub leaf_actions: Vec<LeafAction>,
 }
 
-/// Which leaves of a site list reads return for a principal (12.9).
+/// Which leaves of a site list reads return for a principal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ViewFilter {
     /// No assignment covers the site.
@@ -100,7 +95,7 @@ pub enum ViewFilter {
     Panels(Vec<String>),
 }
 
-/// The app's one `Access` (editorial-access.md 12.11), which reads on the default connection.
+/// The app's one `Access`, which reads on the default connection.
 #[laravel::container::singleton]
 async fn access(container: laravel::container::Container) -> laravel::Result<Access> {
     Ok(Access::new(
@@ -124,10 +119,10 @@ impl Access {
         holder(&mut self.reader.exec(), self.shared(), principal).await
     }
 
-    /// Whether the principal may perform a leaf action on a leaf on a site (12.4): the site
-    /// belongs to the leaf's group, and an assignment of the active user whose scope covers the
-    /// site allows the action, with no panel limit or naming a panel that includes the leaf. A
-    /// leaf in the trash is evaluated at its kept parent and position.
+    /// Whether the principal may perform a leaf action on a leaf on a site: the site belongs to the
+    /// leaf's group, and an assignment of the active user whose scope covers the site allows the
+    /// action, with no panel limit or naming a panel that includes the leaf. A leaf in the trash is
+    /// evaluated at its kept parent and position.
     ///
     /// # Errors
     ///
@@ -146,10 +141,10 @@ impl Access {
         }
     }
 
-    /// Whether the principal may perform a leaf action on a leaf that does not exist yet (12.4,
-    /// "Prospective leaf"): a leaf of `content_type` under `parent` on `site`. `parent` `None` is
-    /// the root that fits the content type (the root leaf's place, or directly under `/_data`):
-    /// a root is included by no panel, so only an assignment without a panel limit allows it.
+    /// Whether the principal may perform a leaf action on a leaf that does not exist yet: a leaf of
+    /// `content_type` under `parent` on `site`. `parent` `None` is the root that fits the content
+    /// type (the root leaf's place, or directly under `/_data`): a root is included by no panel, so
+    /// only an assignment without a panel limit allows it.
     ///
     /// # Errors
     ///
@@ -216,9 +211,9 @@ impl Access {
         }
     }
 
-    /// Whether the principal may write a leaf's document on a site with `UpdateLeaf` (12.5):
-    /// `edit` allows every change; `translate` allows a change that leaves every shared field as
-    /// stored (`changes_shared` false).
+    /// Whether the principal may write a leaf's document on a site with `UpdateLeaf`: `edit` allows
+    /// every change; `translate` allows a change that leaves every shared field as stored
+    /// (`changes_shared` false).
     ///
     /// # Errors
     ///
@@ -242,12 +237,12 @@ impl Access {
         }
     }
 
-    /// The subtree rule of move and reorder (12.6): `move` on every leaf of the subtree on every
-    /// site where that leaf is enabled; for a move (`new_parent` `Some`) also `move` on the new
-    /// parent on every site where the leaf or a descendant is enabled. `None` is a reorder,
-    /// `Some(None)` a move to the root, which no panel includes. Leaves in the trash under
-    /// another item are skipped. A subtree enabled on no site is evaluated on the sites where its
-    /// leaf has a document.
+    /// The subtree rule of move and reorder: `move` on every leaf of the subtree on every site
+    /// where that leaf is enabled; for a move (`new_parent` `Some`) also `move` on the new parent
+    /// on every site where the leaf or a descendant is enabled. `None` is a reorder, `Some(None)` a
+    /// move to the root, which no panel includes. Leaves in the trash under another item are
+    /// skipped. A subtree enabled on no site is evaluated on the sites where its leaf has a
+    /// document.
     ///
     /// # Errors
     ///
@@ -269,7 +264,7 @@ impl Access {
         };
         let shared = self.shared();
         let group = root.site_group.clone();
-        // S: the sites of the group on which the leaf or one of its descendants is enabled.
+        // The sites of the group on which the leaf or one of its descendants is enabled.
         let mut pairs: Vec<(&StoredPlace, String)> = members
             .iter()
             .flat_map(|member| {
@@ -334,10 +329,10 @@ impl Access {
         Ok(())
     }
 
-    /// The subtree rule of delete and restore (12.6): `delete` on every leaf of the subtree on
-    /// every site where that leaf has a document. For a leaf in the trash (a restore) the subtree
-    /// is the leaves that carry its trash mark; otherwise leaves in the trash under another item
-    /// are skipped.
+    /// The subtree rule of delete and restore: `delete` on every leaf of the subtree on every site
+    /// where that leaf has a document. For a leaf in the trash (a restore) the subtree is the
+    /// leaves that carry its trash mark; otherwise leaves in the trash under another item are
+    /// skipped.
     ///
     /// # Errors
     ///
@@ -377,10 +372,10 @@ impl Access {
         Ok(())
     }
 
-    /// Whether the principal holds a capability (12.7): a scoped one (`redirects.*`) on `site`,
-    /// through an assignment whose role has it and whose scope covers the site, whatever its
-    /// panel limit; an install-wide one through any assignment, whatever its scope. A scoped
-    /// capability asked without a site is not held. `trash.empty` is for a user actor only.
+    /// Whether the principal holds a capability: a scoped one (`redirects.*`) on `site`, through an
+    /// assignment whose role has it and whose scope covers the site, whatever its panel limit; an
+    /// install-wide one through any assignment, whatever its scope. A scoped capability asked
+    /// without a site is not held. `trash.empty` is for a user actor only.
     ///
     /// # Errors
     ///
@@ -403,9 +398,9 @@ impl Access {
         if held { Ok(()) } else { Err(denied()) }
     }
 
-    /// Whether the principal may edit the alt text of assets for a site (12.7): it holds
-    /// `assets.edit`, and an assignment whose scope covers the site allows `edit` or `translate`.
-    /// An agent token also needs `edit` on the site in its scopes (13.3).
+    /// Whether the principal may edit the alt text of assets for a site: it holds `assets.edit`,
+    /// and an assignment whose scope covers the site allows `edit` or `translate`. An agent token
+    /// also needs `edit` on the site in its scopes.
     ///
     /// # Errors
     ///
@@ -434,19 +429,19 @@ impl Access {
         }
     }
 
-    /// Whether the principal may give or take away an assignment (12.8, no escalation): for
-    /// every site the scope covers, every leaf action of the role held there through an
-    /// assignment without a panel limit (or, for a panel limit, per panel through an assignment
-    /// that is unrestricted or names it), `edit` counting as `translate`; every scoped capability
-    /// of the role held on those sites; every install-wide capability of the role held. The
-    /// `system` actor is not bound by the rule. A role, site group or site that is not registered gives nothing, so it is not
+    /// Whether the principal may give or take away an assignment without escalation: for every site
+    /// the scope covers, every leaf action of the role held there through an assignment without a
+    /// panel limit (or, for a panel limit, per panel through an assignment that is unrestricted or
+    /// names it), `edit` counting as `translate`; every scoped capability of the role held on those
+    /// sites; every install-wide capability of the role held. The `system` actor is not bound by
+    /// the rule. A role, site group or site that is not registered gives nothing, so it is not
     /// refused here: the action reports it as `InvalidInput`.
     ///
     /// # Errors
     ///
-    /// `PermissionDenied` with the reason `escalation`, the first permission the principal does
-    /// not hold and its site; for an agent token (which never holds `users.manage`, 13.3) or a
-    /// user who is not active, with the permission `users.manage`.
+    /// `PermissionDenied` with the reason `escalation`, the first permission the principal does not
+    /// hold and its site; for an agent token (which never holds `users.manage`) or a user who is
+    /// not active, with the permission `users.manage`.
     pub async fn assignable(
         &self,
         p: &Principal,
@@ -467,9 +462,9 @@ impl Access {
         let covered = scope_sites(&assignment.scope, &shared.sites);
         for site in &covered {
             for &action in role.leaf_actions() {
-                // `edit` allows everything `translate` does (12.5), so whoever holds `edit` gives
+                // `edit` allows everything `translate` does, so whoever holds `edit` gives
                 // `translate` without escalating: the fixture's Administrator, whose role has no
-                // `translate`, "can assign everything" (12.8).
+                // `translate`, "can assign everything".
                 let held = |grant: &&Grant| {
                     grant.covers(site, &shared.sites)
                         && (grant.allows(action)
@@ -500,9 +495,9 @@ impl Access {
         Ok(())
     }
 
-    /// Whether the principal may list the leaves of a site group through the picker reads
-    /// (12.9, reference access): it may access at least one site of the group. An agent token
-    /// needs `view` on a site of the group, whose owner may then access the group (13.3).
+    /// Whether the principal may list the leaves of a site group through the picker reads: it may
+    /// access at least one site of the group. An agent token needs `view` on a site of the group,
+    /// whose owner may then access the group.
     pub async fn can_reference(&self, p: &Principal, site_group: &str) -> bool {
         let shared = self.shared();
         let Some(group) = shared.sites.group(site_group) else {
@@ -521,9 +516,9 @@ impl Access {
         }
     }
 
-    /// Which leaves of a site list reads return for the principal (12.9): `All` when an
-    /// assignment that covers the site and allows `view` has no panel limit; else `Panels` with
-    /// the union of the panels such assignments name; `Nothing` when none covers the site.
+    /// Which leaves of a site list reads return for the principal: `All` when an assignment that
+    /// covers the site and allows `view` has no panel limit; else `Panels` with the union of the
+    /// panels such assignments name; `Nothing` when none covers the site.
     pub async fn view_filter(&self, p: &Principal, site: &str) -> ViewFilter {
         match self.holder(p).await {
             Ok(holder) => view_filter(&holder, site, self.shared()),
@@ -532,8 +527,8 @@ impl Access {
     }
 
     /// The view filter of a site as the read scope that storage evaluates inside its read
-    /// statements (12.11, storage.md 10.7), read through `tx`: `Nothing` is `ReadScope::none()`,
-    /// `All` one rule over the whole site, `Panels` one rule per panel whose root resolves.
+    /// statements, read through `tx`: `Nothing` is `ReadScope::none()`, `All` one rule over the
+    /// whole site, `Panels` one rule per panel whose root resolves.
     ///
     /// # Errors
     ///
@@ -613,18 +608,18 @@ impl Access {
                         .collect(),
                     None,
                 )),
-                // A root that resolves to nothing gives no rule; a tree or single panel never
-                // has `/_data` as its root (content-model.md 8.4).
+                // A root that resolves to nothing gives no rule; a tree or single panel never has
+                // `/_data` as its root.
                 (_, None) | (PanelKind::Tree | PanelKind::Single, Some(PanelRoot::Data)) => {}
             }
         }
         Ok(ReadScope::any_of(rules))
     }
 
-    /// What the principal sees (12.9): the sites it may access, in group order and then site
-    /// order, each with its leaf actions, its scoped capabilities and the panels it may view;
-    /// and the install-wide capabilities it holds. For an agent token: the sites of its scopes
-    /// that its owner may access, with the intersected leaf actions and the capabilities of 13.3.
+    /// What the principal sees: the sites it may access, in group order and then site order, each
+    /// with its leaf actions, its scoped capabilities and the panels it may view; and the
+    /// install-wide capabilities it holds. For an agent token: the sites of its scopes that its
+    /// owner may access, with the intersected leaf actions and the capabilities a token may hold.
     /// Empty for a user who is not active, for a token that is gone or expired, and when the
     /// database fails.
     pub async fn summary(&self, p: &Principal) -> AccessSummary {
@@ -710,7 +705,7 @@ impl Access {
         }
     }
 
-    /// Whether one of the wanted leaf actions is allowed on a stored leaf on a site (12.4).
+    /// Whether one of the wanted leaf actions is allowed on a stored leaf on a site.
     async fn leaf_allows(
         &self,
         p: &Principal,
@@ -736,7 +731,6 @@ impl Access {
                 Some(grants.as_slice())
             }
         };
-        // Step 1: the site belongs to the leaf's site group.
         let Some(place) = crate::storage::place(&mut self.reader.exec(), leaf).await? else {
             return Ok(false);
         };
@@ -766,23 +760,21 @@ impl Access {
     }
 }
 
-// --- What a principal holds --------------------------------------------------------------------
-
 /// What a principal holds at the moment of one call: read afresh at every call, never cached.
 pub(super) enum Holder {
-    /// The `system` actor, and a principal with the source `scheduler` (12.4 step 2, 12.10).
+    /// The `system` actor, and a principal with the source `scheduler`.
     Everything,
     /// A user who is not `active`, an unknown user; an agent token that is gone or expired, or
     /// whose owner is not `active`.
     Nothing,
-    /// The assignments of an active user whose roles are registered; an assignment whose role is
-    /// no longer registered grants nothing (12.1). For an agent token, the owner's assignments
-    /// cut down to the token's scopes (see [`token_grants`]).
+    /// The assignments of an active user whose roles are registered; an assignment whose role is no
+    /// longer registered grants nothing. For an agent token, the owner's assignments cut down to
+    /// the token's scopes (see [`token_grants`]).
     Grants(Vec<Grant>),
 }
 
 impl Holder {
-    /// Whether the principal may access the site (12.2): an assignment covers it.
+    /// Whether the principal may access the site: an assignment covers it.
     pub(super) fn may_access(&self, site: &str, sites: &SiteRegistry) -> bool {
         match self {
             Holder::Everything => sites.site(site).is_some(),
@@ -800,9 +792,9 @@ pub(super) struct Grant {
     panels: PanelLimit,
     leaf_actions: Vec<LeafAction>,
     capabilities: Vec<Capability>,
-    /// The grant allows the alt text of assets on the sites it covers (12.7, 13.3), with
-    /// `assets.edit` held besides: a user's when its role allows `edit` or `translate`; an agent
-    /// token's when also the token's scopes have `edit` on the site.
+    /// The grant allows the alt text of assets on the sites it covers, with `assets.edit` held
+    /// besides: a user's when its role allows `edit` or `translate`; an agent token's when also the
+    /// token's scopes have `edit` on the site.
     alt_text: bool,
 }
 
@@ -820,7 +812,7 @@ impl Grant {
         }
     }
 
-    /// The scope covers the site: it is that site, or the site group the site belongs to (12.2).
+    /// The scope covers the site: it is that site, or the site group the site belongs to.
     fn covers(&self, site: &str, sites: &SiteRegistry) -> bool {
         match &self.scope {
             None => false,
@@ -853,7 +845,7 @@ impl Grant {
     }
 }
 
-/// What a principal holds, read through `exec` (12.4 steps 2 and 3, 13.3).
+/// What a principal holds, read through `exec`.
 async fn holder(
     exec: &mut Exec<'_>,
     shared: &Shared,
@@ -890,10 +882,10 @@ pub(super) async fn user_holder(
     Ok(Holder::Grants(grants))
 }
 
-/// What an agent token holds (12.4 step 6, 13.3): nothing when its row is gone, belongs to
-/// another owner or is expired at the app clock's now, or when its owner holds nothing; else the
-/// owner's grants cut down to the token's scopes. The row comes from the dispatch that runs on
-/// this task when it loaded it ([`with_loaded_token`]), else from `exec`.
+/// What an agent token holds: nothing when its row is gone, belongs to another owner or is expired
+/// at the app clock's now, or when its owner holds nothing; else the owner's grants cut down to the
+/// token's scopes. The row comes from the dispatch that runs on this task when it loaded it
+/// ([`with_loaded_token`]), else from `exec`.
 async fn token_holder(
     exec: &mut Exec<'_>,
     shared: &Shared,
@@ -921,13 +913,12 @@ async fn token_holder(
 
 /// The grants of an agent token: for every registered site of its scopes and every grant of the
 /// owner that covers the site, a grant on that site alone with the owner's panel limit, the leaf
-/// actions both allow there (the scopes hold only `view`, `edit`, `publish` and `delete`), and
-/// the scoped capabilities of the owner's grant that the scopes justify (`redirects.view` with
-/// `view` on the site, `redirects.manage` with `publish`); and one grant that covers no site with
-/// the install-wide capabilities the owner holds and the scopes justify (`assets.view` with
-/// `view` on some site, `assets.upload` and `assets.edit` with `edit`, `assets.delete` with
-/// `delete`). `users.manage`, `audit.view`, `tokens.manage_all` and `trash.empty` are never
-/// carried (13.3).
+/// actions both allow there (the scopes hold only `view`, `edit`, `publish` and `delete`), and the
+/// scoped capabilities of the owner's grant that the scopes justify (`redirects.view` with `view`
+/// on the site, `redirects.manage` with `publish`); and one grant that covers no site with the
+/// install-wide capabilities the owner holds and the scopes justify (`assets.view` with `view` on
+/// some site, `assets.upload` and `assets.edit` with `edit`, `assets.delete` with `delete`).
+/// `users.manage`, `audit.view`, `tokens.manage_all` and `trash.empty` are never carried.
 fn token_grants(owner: &[Grant], scopes: &TokenScopes, sites: &SiteRegistry) -> Vec<Grant> {
     let registered = || scopes.iter().filter(|(site, _)| sites.site(site).is_some());
     let mut grants = Vec::new();
@@ -986,7 +977,7 @@ fn token_grants(owner: &[Grant], scopes: &TokenScopes, sites: &SiteRegistry) -> 
 
 tokio::task_local! {
     /// The token row of the dispatch or read that runs on this task, loaded once when the
-    /// dispatcher or the read registry authenticated its principal (actions.md 13 #3).
+    /// dispatcher or the read registry authenticated its principal.
     static LOADED_TOKEN: TokenRecord;
 }
 
@@ -1013,7 +1004,7 @@ fn loaded_token(token: TokenId) -> Option<TokenRecord> {
 }
 
 /// Whether the assignments hold a capability: a scoped one on the site, an install-wide one
-/// anywhere (12.7).
+/// anywhere.
 fn holds(
     grants: &[Grant],
     capability: Capability,
@@ -1031,7 +1022,7 @@ fn holds(
     }
 }
 
-/// The view filter of a site (12.9), over the assignments that cover the site and allow `view`.
+/// The view filter of a site, over the assignments that cover the site and allow `view`.
 fn view_filter(holder: &Holder, site: &str, shared: &Shared) -> ViewFilter {
     let grants = match holder {
         Holder::Everything => return ViewFilter::All,
@@ -1086,9 +1077,7 @@ fn scope_sites(scope: &Scope, sites: &SiteRegistry) -> Vec<String> {
     }
 }
 
-// --- Panel-limited access ----------------------------------------------------------------------
-
-/// Which assignments could allow a leaf action on a site (12.4 step 5).
+/// Which assignments could allow a leaf action on a site.
 enum Need<'g> {
     /// None covers the site and allows the action.
     No,
@@ -1112,8 +1101,8 @@ fn need<'g>(grants: &'g [Grant], action: LeafAction, site: &str, sites: &SiteReg
     }
 }
 
-/// The panels that include the leaves of one call (12.4 step 4), in one site group: its panel
-/// paths are resolved when a panel limit first needs them, and each leaf's panels once.
+/// The panels that include the leaves of one call, in one site group: its panel paths are resolved
+/// when a panel limit first needs them, and each leaf's panels once.
 struct Panels<'a> {
     shared: &'a Shared,
     group: &'a str,
@@ -1131,7 +1120,7 @@ impl<'a> Panels<'a> {
         }
     }
 
-    /// Step 5 of 12.4 on one site for the leaf at `place`; `None` is a root (the tree root or
+    /// The panel check on one site for the leaf at `place`; `None` is a root (the tree root or
     /// `/_data` as a parent), which no panel includes.
     async fn allows(
         &mut self,
@@ -1156,8 +1145,7 @@ impl<'a> Panels<'a> {
         }
     }
 
-    /// The handles of the panels of the group that include the leaf (any including panel
-    /// counts, D-EDIT-65).
+    /// The handles of the panels of the group that include the leaf (any including panel counts).
     async fn including(
         &mut self,
         exec: &mut Exec<'_>,
@@ -1182,8 +1170,6 @@ impl<'a> Panels<'a> {
         Ok(self.including.get(&place.id).map_or(&[][..], Vec::as_slice))
     }
 }
-
-// --- Errors ------------------------------------------------------------------------------------
 
 fn permission_denied(
     message: String,
@@ -1260,7 +1246,7 @@ mod kit_tests {
                 .await,
             Ok(())
         );
-        // The site must still belong to the leaf's site group (12.4 step 1).
+        // The site must still belong to the leaf's site group.
         assert!(
             access
                 .leaf(&system, LeafAction::View, leaf("leaf.bHome"), "demo-en")
@@ -1291,7 +1277,7 @@ mod kit_tests {
                 .await,
             Ok(())
         );
-        // `trash.empty` is for a user actor only (12.7).
+        // `trash.empty` is for a user actor only.
         assert!(
             access
                 .capability(&system, Capability::TrashEmpty, None)

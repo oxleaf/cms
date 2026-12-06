@@ -1,22 +1,22 @@
-//! The misuse rules of the derives (docs/spec/content-model.md 2.6).
+//! The misuse rules of the derives.
 //!
 //! Rules the derive can decide from the tokens are `syn::Error`s at the offending tokens (they
 //! become `compile_error!`). Rules that depend on a field's Rust type are decided by the compiler:
 //! per field, the derive emits one constant that reads `<T as SealedFieldValue>::INFO` and panics
 //! with the rule's message where the rule does not hold. The `panic!` carries the span of the
-//! site's offending tokens, so the error points into the site's file and quotes no line of
-//! `oxleaf` (docs/spec/harness.md 3.5; see `oxleaf::schema::field_value`).
+//! site's offending tokens, so the error points into the site's file and quotes no line of `oxleaf`
+//! (see `oxleaf::schema::field_value`).
 //!
-//! A field whose type is not in the table of 2.4 (CE-04) fails on the `SealedFieldValue` bound of
-//! the `<T as SealedFieldValue>::…` paths. Every such path is spanned at the field's type, so the
-//! compiler reports the error once, at that type.
+//! A field whose type is not a field type fails on the `SealedFieldValue` bound of the `<T as
+//! SealedFieldValue>::…` paths. Every such path is spanned at the field's type, so the compiler
+//! reports the error once, at that type.
 //!
-//! The compile-fail snapshots of slice S-04 hold the output of these rules, and no later slice
-//! may change them (docs/spec/slices.md 2.3). A change to the derives keeps that output:
+//! The compile-fail snapshots hold the output of these rules, and a change to the derives keeps
+//! that output:
 //!
 //! - generated code that names a field's type does so through [`FieldType::sealed`] or
 //!   [`FieldType::call`], never through `quote!(#ty …)` or a helper with a `T: FieldValue` bound,
-//!   which would add a second error to CE-04 or quote a line of `oxleaf`;
+//!   which would add a second error to an unknown field type or quote a line of `oxleaf`;
 //! - each field's rules stay in one top-level `const _: () = { … };` (the compiler names it `_`
 //!   in the error), in the order of [`type_rules`];
 //! - the texts stay those of `message.rs`.
@@ -28,7 +28,7 @@ use syn::{Ident, Path, Type};
 use crate::attr::{FieldAttrs, Number};
 use crate::message;
 
-/// The features that `allow(...)` and `deny(...)` name (7.2).
+/// The features that `allow(...)` and `deny(...)` name.
 pub(crate) const FEATURES: [&str; 14] = [
     "bold",
     "italic",
@@ -54,7 +54,7 @@ pub(crate) enum Container {
     FieldGroup,
 }
 
-/// What the title rules (3.3) say about a field of a content type.
+/// What the title rules say about a field of a content type.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TitleRole {
     /// Not the title field.
@@ -65,7 +65,7 @@ pub(crate) enum TitleRole {
     Named,
 }
 
-/// `^[a-z][a-z0-9_]*$`, at most 64 characters (architecture.md 4.1).
+/// `^[a-z][a-z0-9_]*$`, at most 64 characters.
 pub(crate) fn is_field_handle(handle: &str) -> bool {
     let mut bytes = handle.bytes();
     handle.len() <= 64
@@ -73,7 +73,7 @@ pub(crate) fn is_field_handle(handle: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
-/// `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, at most 64 characters (architecture.md 4.1).
+/// `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, at most 64 characters.
 pub(crate) fn is_type_handle(handle: &str) -> bool {
     handle.len() <= 64
         && handle
@@ -88,7 +88,7 @@ pub(crate) fn is_type_handle(handle: &str) -> bool {
         })
 }
 
-/// A path literal (3.5): starts with `/`, no empty segment, no trailing `/` unless it is `/`, no
+/// A path literal: starts with `/`, no empty segment, no trailing `/` unless it is `/`, no
 /// whitespace, `?` or `#`.
 pub(crate) fn is_path_literal(path: &str) -> bool {
     if path == "/" {
@@ -102,7 +102,7 @@ pub(crate) fn is_path_literal(path: &str) -> bool {
             .any(|character| character.is_whitespace() || character == '?' || character == '#')
 }
 
-/// The error of a handle that is not a type handle (CE-18).
+/// The error of a handle that is not a type handle.
 pub(crate) fn check_type_handle(handle: &str, span: Span) -> syn::Result<()> {
     if is_type_handle(handle) {
         Ok(())
@@ -250,7 +250,7 @@ fn option_rule(option: &str, variant: &str, span: Span) -> TokenStream {
     )
 }
 
-/// The rules on how a `min` or `max` literal fits the field type (2.5).
+/// The rules on how a `min` or `max` literal fits the field type.
 fn bound_rules(option: &str, number: &Number) -> Vec<TokenStream> {
     let mut rules = Vec::new();
     if !number.integer {
@@ -270,8 +270,7 @@ fn bound_rules(option: &str, number: &Number) -> Vec<TokenStream> {
     rules
 }
 
-/// The constant that checks the type-dependent rules of one field (CE-08, CE-09, CE-10, CE-12,
-/// CE-13, CE-14, CE-21, CE-26), or nothing when no rule applies.
+/// The constant that checks the type-dependent rules of one field, or nothing when no rule applies.
 pub(crate) fn type_rules(
     ty: &FieldType,
     attrs: &FieldAttrs,
@@ -280,7 +279,6 @@ pub(crate) fn type_rules(
 ) -> TokenStream {
     let mut rules = Vec::new();
 
-    // CE-26: a field group with a keyed field inside a block or a list item.
     let keyed = if container == Container::Block {
         quote!(::oxleaf::__private::keyed_in_block(field))
     } else {
@@ -303,7 +301,6 @@ pub(crate) fn type_rules(
         ));
     }
 
-    // CE-10: the options of 2.5 on a type they do not apply to.
     if let Some(span) = attrs.required {
         rules.push(option_rule("required", "Required", span));
     }
@@ -337,7 +334,6 @@ pub(crate) fn type_rules(
         rules.push(option_rule("headings", "Headings", headings.key));
     }
 
-    // CE-21 and CE-10 for `to(...)`.
     match &attrs.to {
         Some(to) => {
             rules.push(rule(
@@ -365,7 +361,6 @@ pub(crate) fn type_rules(
         )),
     }
 
-    // CE-12.
     if attrs.default.is_none() {
         rules.push(rule(
             quote!(::oxleaf::__private::needs_default(field)),
@@ -374,8 +369,7 @@ pub(crate) fn type_rules(
         ));
     }
 
-    // CE-13 and CE-14: the title field is a text field (its single line is checked from the
-    // tokens).
+    // Only the text type is checked here; its single line is checked from the tokens...
     match (title, attrs.title) {
         (TitleRole::Marked, Some(span)) => rules.push(rule(
             quote!(!::oxleaf::__private::is_text(field)),
@@ -399,7 +393,7 @@ pub(crate) fn type_rules(
     }
 }
 
-/// The constant that checks the routability of a child type (CE-17). `Self` needs no check.
+/// The constant that checks the routability of a child type. `Self` needs no check.
 pub(crate) fn child_rule(parent: &Ident, child: &Path, parent_routable: bool) -> TokenStream {
     if child.is_ident("Self") {
         return TokenStream::new();
@@ -421,8 +415,8 @@ pub(crate) fn child_rule(parent: &Ident, child: &Path, parent_routable: bool) ->
     }
 }
 
-/// The rules of one field that the tokens decide (CE-07, CE-10 for `headings`, CE-11 for rich
-/// text features, CE-13 and CE-14 for `multiline`, CE-22, CE-26 for a block's fields).
+/// The rules of one field that the tokens decide: `headings`, the rich text features, `multiline`
+/// on the title field and the keyed fields of a block.
 pub(crate) fn token_rules(
     handle: &str,
     attrs: &FieldAttrs,

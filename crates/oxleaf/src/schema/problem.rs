@@ -1,11 +1,11 @@
-//! Validation problems and their two tiers (docs/spec/content-model.md 5.3).
+//! Validation problems and their two tiers.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::path::FieldPath;
 
-/// The tier of a problem; wire form `save`, `publish` (docs/spec/architecture.md 5.11).
+/// The tier of a problem; wire form `save`, `publish`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Tier {
@@ -33,7 +33,7 @@ impl Tier {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Problem {
     pub path: FieldPath,
-    /// A message key of 5.8 ([`MESSAGE_KEYS`](super::MESSAGE_KEYS), or `validation.missingItem`).
+    /// A message key ([`MESSAGE_KEYS`](super::MESSAGE_KEYS), or `validation.missingItem`).
     pub key: String,
     /// Numbers, strings or null only.
     pub args: Map<String, Value>,

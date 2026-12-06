@@ -1,6 +1,6 @@
-//! Maintenance of stored content (docs/spec/storage.md 8.7, 13.3): the stable scan of every
-//! stored copy of a content type, the rewrite of one copy by a content migration, the rename of
-//! a content type, and the storage statistics.
+//! Maintenance of stored content: the stable scan of every stored copy of a content type, the
+//! rewrite of one copy by a content migration, the rename of a content type, and the storage
+//! statistics.
 //!
 //! A rewrite keeps everything derived consistent as `write_draft` or `publish` would, but it is
 //! not an edit: no revision is added, no stamp and no revision pointer changes, and only a
@@ -22,14 +22,12 @@ use super::{
 };
 use crate::id::{LeafId, RevisionId};
 
-/// The largest page of a scan (8.7).
+/// The largest page of a scan.
 const MAX_SCAN_LIMIT: u32 = 500;
 
-/// The fingerprint `rename_content_type` writes for both handles: never the SHA-256 of a plan,
-/// so both scopes are stale until a rebuild writes their current fingerprints (8.6).
+/// The fingerprint `rename_content_type` writes for both handles: never the SHA-256 of a plan, so
+/// both scopes are stale until a rebuild writes their current fingerprints.
 const STALE_FINGERPRINT: &str = "stale";
-
-// --- Scanning (8.7) ------------------------------------------------------------------------------
 
 /// The position of a stored copy in a scan: `Draft`, `Live`, `Scheduled`, `Revision`.
 const fn kind_rank(kind: DocKind) -> u8 {
@@ -153,8 +151,6 @@ struct ScanRow {
     revision_id: Option<RevisionId>,
     body: serde_json::Value,
 }
-
-// --- Rewriting (8.7) -----------------------------------------------------------------------------
 
 /// What a rewrite of a copy in `oxleaf_documents` needs of its localization.
 #[derive(FromRow)]
@@ -286,7 +282,7 @@ pub(crate) async fn rewrite(
         }
         // A revision returned above.
         DocKind::Scheduled | DocKind::Revision => {
-            // A scheduled snapshot feeds no derived row (8.4).
+            // A scheduled snapshot feeds no derived row.
             let mut binds = keys();
             binds.push(prepared.hash.as_str().into());
             exec.execute(
@@ -303,8 +299,8 @@ pub(crate) async fn rewrite(
     Ok(())
 }
 
-/// Replaces the document of a revision: its body, hash, size and title (4.4). The number, the
-/// event, the actor, the source and the time stay.
+/// Replaces the document of a revision: its body, hash, size and title. The number, the event, the
+/// actor, the source and the time stay.
 async fn rewrite_revision(
     exec: &mut Exec<'_>,
     item: &ScanItem,
@@ -346,12 +342,10 @@ async fn rewrite_revision(
     Ok(())
 }
 
-// --- Renaming a content type (8.7) ---------------------------------------------------------------
-
 /// Gives every leaf of content type `from`, in the tree and in the trash, the handle `to`, in
-/// `oxleaf_leaves`, `oxleaf_localizations` and the typed index rows (the search documents carry
-/// no content type, 3.8), and marks the fingerprints of both handles stale. Returns the number
-/// of leaves changed. Documents, versions, revisions and stamps are not touched.
+/// `oxleaf_leaves`, `oxleaf_localizations` and the typed index rows (the search documents carry no
+/// content type), and marks the fingerprints of both handles stale. Returns the number of leaves
+/// changed. Documents, versions, revisions and stamps are not touched.
 pub(crate) async fn rename_content_type(
     exec: &mut Exec<'_>,
     from: &str,
@@ -383,8 +377,8 @@ pub(crate) async fn rename_content_type(
         .await?;
     }
 
-    // Both scopes are stale: a row with a fingerprint no plan has. Deleting the rows would not
-    // do, because a scope without a row and without leaves counts as current (8.6).
+    // Both scopes are stale: a row with a fingerprint no plan has. Deleting the rows would not do,
+    // because a scope without a row and without leaves counts as current.
     let mut scopes = vec![from, to];
     scopes.dedup();
     let mut binds: Vec<Value<'_>> = vec![STALE_FINGERPRINT.into(), shared.clock.now().into()];
@@ -407,8 +401,6 @@ pub(crate) async fn rename_content_type(
     shared.current_scopes.forget();
     Ok(changed)
 }
-
-// --- Statistics (13.3) ---------------------------------------------------------------------------
 
 /// What storage holds, in one statement of aggregates. `database_bytes` is the database's size
 /// on disk: `pg_database_size` on Postgres, page count times page size on SQLite.

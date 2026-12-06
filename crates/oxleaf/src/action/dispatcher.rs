@@ -1,4 +1,4 @@
-//! The dispatcher (docs/spec/actions.md 3.3, 3.4): the one path every write takes.
+//! The dispatcher: the one path every write takes.
 
 use std::any::TypeId;
 use std::str::FromStr;
@@ -19,15 +19,26 @@ use crate::storage::{StorageError, Tx};
 
 /// Runs actions: a singleton of the app's container (`resolve::<Dispatcher>()`).
 ///
-/// One dispatch runs the steps of 3.4 in order: look up and decode (the dynamic path only), the
-/// user-only check, one transaction with one reading of the clock, authorize, validate, execute
-/// and one audit entry inside the transaction's scope, commit, and after the outermost commit the
-/// events and the write log entry, as after-commit work of the transaction. Inside a caller's
-/// framework transaction the transaction is a savepoint of it. A failed step ends the dispatch
-/// with its error and rolls everything back; so does dropping the dispatch's future before the
-/// commit. The whole dispatch runs in the calling task. The one write outside the transaction is
-/// the attempt `ChangePassword` counts on a connection of its own before anything else is read
-/// (3.4 "Atomicity"; editorial-access.md 11.7).
+/// One dispatch runs these steps in order:
+///
+/// 1. look up the action by its wire name (the dynamic path only);
+/// 2. decode the JSON input (the dynamic path only);
+/// 3. the user-only check;
+/// 4. begin one transaction and read the clock once; inside a caller's framework transaction the
+///    transaction is a savepoint of it;
+/// 5. authorize;
+/// 6. validate;
+/// 7. execute;
+/// 8. append one audit entry, inside the transaction's scope like steps 5 to 7;
+/// 9. commit;
+/// 10. after the outermost commit, emit the events and record the write log entry, as after-commit
+///     work of the transaction;
+/// 11. return the output.
+///
+/// A failed step ends the dispatch with its error and rolls everything back; so does dropping the
+/// dispatch's future before the commit. The whole dispatch runs in the calling task. The one write
+/// outside the transaction is the attempt `ChangePassword` counts on a connection of its own before
+/// anything else is read.
 pub struct Dispatcher {
     registry: Arc<ActionRegistry>,
     runtime: Arc<Runtime>,
@@ -41,8 +52,8 @@ impl std::fmt::Debug for Dispatcher {
     }
 }
 
-/// The app's dispatcher over its action registry and runtime (3.3), with the emitter of its
-/// events and its write log.
+/// The app's dispatcher over its action registry and runtime, with the emitter of its events and
+/// its write log.
 #[laravel::container::singleton]
 async fn dispatcher(
     registry: Arc<ActionRegistry>,
@@ -63,7 +74,7 @@ pub(crate) struct Prelude {
 
 /// What steps 5 to 8 leave for the commit.
 enum Done<O> {
-    /// No change (TC-ACTIONS-01): nothing is audited, emitted or recorded.
+    /// No change: nothing is audited, emitted or recorded.
     Unchanged(O),
     Changed {
         output: O,
@@ -87,8 +98,7 @@ impl Dispatcher {
         }
     }
 
-    /// The app's permission evaluation: what the MCP server computes a principal's tool set
-    /// with (actions.md 12.5).
+    /// The app's permission evaluation: what the MCP server computes a principal's tool set with.
     #[cfg_attr(
         not(feature = "mcp"),
         allow(dead_code, reason = "only the MCP server asks for it")
@@ -101,9 +111,12 @@ impl Dispatcher {
     ///
     /// # Errors
     ///
-    /// `Unauthenticated` for a principal whose user (or token owner) is not active, then the
-    /// errors of 3.4 in the order of 4.4. An `internal` error carries the message
-    /// `Internal error.`; its cause is logged.
+    /// `Unauthenticated` for a principal whose user (or token owner) is not active, then the errors
+    /// of steps 3 to 9, the first that applies: `PermissionDenied` for a user-only action,
+    /// `NotFound` for a missing target, `PermissionDenied`, `Trashed`, the `Conflict` of a leaf
+    /// that is not enabled, `StaleVersion`, `InvalidInput`, `ValidationFailed`, then the errors of
+    /// the execution and the commit. An `internal` error carries the message `Internal error.`; its
+    /// cause is logged.
     pub async fn dispatch<A: Action>(
         &self,
         principal: &Principal,
@@ -125,8 +138,8 @@ impl Dispatcher {
     ///
     /// # Errors
     ///
-    /// `Unauthenticated` first; `NotFound` with `resource: "action"` for a wire name that is not
-    /// in the registry; `InvalidInput` when the input does not decode (5.2); then as
+    /// `Unauthenticated` first; `NotFound` with `resource: "action"` for a wire name that is not in
+    /// the registry; `InvalidInput` when the input does not decode; then as
     /// [`dispatch`](Self::dispatch).
     pub async fn dispatch_json(
         &self,
@@ -148,17 +161,16 @@ impl Dispatcher {
         outcome.await.map_err(conceal)
     }
 
-    /// The path of the system operations (actions.md 7): only `SchedulerRunner` calls it, with a
-    /// principal of the source `scheduler`. It runs the pipeline from step 4: no user-only check,
-    /// and the principal is not authenticated again (2.3 rule 4). As on every path, a
-    /// `ChangePassword` attempt is counted first.
+    /// The path of the system operations: only `SchedulerRunner` calls it, with a principal of the
+    /// source `scheduler`. It runs the pipeline from step 4: no user-only check, and the principal
+    /// is not authenticated again. As on every path, a `ChangePassword` attempt is counted first.
     ///
     /// # Errors
     ///
     /// `RateLimited` or `Unavailable` of a counted attempt, then the errors of steps 5 to 9.
     #[allow(
         dead_code,
-        reason = "the system operations of later slices (S-16, S-23) run through it"
+        reason = "scheduled publishing and the trash run their system operations through it"
     )]
     pub(crate) async fn dispatch_system<A: Action>(
         &self,
@@ -170,10 +182,10 @@ impl Dispatcher {
             .map_err(conceal)
     }
 
-    /// The dispatch's one reading of the clock and, for `ChangePassword`, its counted attempt
-    /// (editorial-access.md 11.7). The count runs first, on the throttle's own connection: on
-    /// SQLite a write beside a caller's transaction that has read or written cannot commit
-    /// (storage.md 5.5 rule 11), and the dispatch's own reads join that transaction.
+    /// The dispatch's one reading of the clock and, for `ChangePassword`, its counted attempt. The
+    /// count runs first, on the throttle's own connection: on SQLite a write beside a caller's
+    /// transaction that has read or written cannot commit, and the dispatch's own reads join that
+    /// transaction.
     async fn prelude(&self, counts: bool, principal: &Principal) -> Prelude {
         let now = self.runtime.clock.now();
         let attempt = if counts {
@@ -225,8 +237,8 @@ impl Dispatcher {
                 entry,
             } => (output, events, entry),
         };
-        // Step 10, registered before step 9: the framework runs it after the outermost commit,
-        // in this context, and discards it on a rollback. It never fails.
+        // Step 10, registered before step 9: the framework runs it after the outermost commit, in
+        // this context, and discards it on a rollback. It never fails.
         let emitter = Arc::clone(&self.emitter);
         let write_log = Arc::clone(&self.write_log);
         tx.after_commit(move || async move {
@@ -239,7 +251,6 @@ impl Dispatcher {
             report_storage("registering a dispatch's after-commit work", &error);
             Error::internal()
         })?;
-        // Step 9, then step 11.
         commit(tx).await?;
         Ok(output)
     }
@@ -314,7 +325,7 @@ impl Dispatcher {
 
 /// Step 9: a failed commit is `Unavailable` when the database did not answer in time, else
 /// `Internal`, whose cause is logged. After-commit work of another package that failed after the
-/// commit is reported by the commit, which then succeeds (3.4 step 10).
+/// commit is reported by the commit, which then succeeds.
 async fn commit(tx: Tx) -> Result<(), Error> {
     tx.commit().await.map_err(|error| match error {
         StorageError::Busy => Error::new(
@@ -351,15 +362,15 @@ mod tests {
 
     #[test]
     fn the_registries_and_the_dispatcher_are_send_and_sync() {
-        // actions.md 3.3: resolvable from the container on any task.
+        // Resolvable from the container on any task.
         assert_send_sync::<Dispatcher>();
         assert_send_sync::<ActionRegistry>();
         assert_send_sync::<ReadRegistry>();
         assert_send_sync::<WriteLog>();
     }
 
-    /// The system path counts a `ChangePassword` attempt as the typed and dynamic paths do, so
-    /// the lockout does not depend on the entry point (actions.md 3.4 "Atomicity").
+    /// The system path counts a `ChangePassword` attempt as the typed and dynamic paths do, so the
+    /// lockout does not depend on the entry point.
     #[cfg(feature = "testing")]
     #[laravel::test]
     async fn the_system_path_counts_a_change_password_attempt() {

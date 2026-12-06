@@ -1,10 +1,10 @@
-//! Revisions (docs/spec/storage.md 7.4): full copies of a stored document, numbered per leaf per
-//! site from 1 without gaps, and the revision pointers of the three stored copies.
+//! Revisions: full copies of a stored document, numbered per leaf per site from 1 without gaps, and
+//! the revision pointers of the three stored copies.
 //!
-//! `append_revision` takes its number on the localization row in the same statement that stores
-//! it (`last_revision + 1`), so numbers have no gaps under concurrent writers either; with the
-//! copy and the pointer it costs three statements (13.2), four for a scheduled snapshot, whose
-//! title is read from its document.
+//! `append_revision` takes its number on the localization row in the same statement that stores it
+//! (`last_revision + 1`), so numbers have no gaps under concurrent writers either; with the copy
+//! and the pointer it costs three statements, four for a scheduled snapshot, whose title is read
+//! from its document.
 
 use laravel::db::FromRow;
 

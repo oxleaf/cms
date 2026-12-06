@@ -1,6 +1,5 @@
-//! The read `schema_describe` (docs/spec/actions.md 8.4): the content model, and the site groups,
-//! sites and panels the principal may see, with what it may do there. For an agent it is the first
-//! call.
+//! The read `schema_describe`: the content model, and the site groups, sites and panels the
+//! principal may see, with what it may do there. For an agent it is the first call.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,37 +14,35 @@ use crate::auth::{Capability, LeafAction, SiteAccess};
 #[serde(deny_unknown_fields)]
 pub struct SchemaDescribe {}
 
-/// What `schema_describe` returns (8.4).
+/// What `schema_describe` returns.
 ///
-/// The member `assets` (upload limits, allowed file types and transforms) is owned by
-/// docs/spec/assets.md and arrives with the assets slice; until then the view has no such member.
+/// The member `assets` (upload limits, allowed file types and transforms) arrives with the asset
+/// library; until then the view has no such member.
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct SchemaView {
-    /// The canonical JSON form of the schema description (docs/spec/content-model.md 4.4),
-    /// unfiltered: the content model is code, not content. That includes its `panels` member.
+    /// The canonical JSON form of the schema description, unfiltered: the content model is code,
+    /// not content. That includes its `panels` member.
     pub schema: Value,
     /// The site groups with a site the principal holds something on, in the order of `oxleaf.rs`.
     pub site_groups: Vec<SiteGroupView>,
-    /// The install-wide capabilities the principal holds, in the order of
-    /// docs/spec/editorial-access.md 12.1.
+    /// The install-wide capabilities the principal holds, in their declaration order.
     pub capabilities: Vec<Capability>,
 }
 
-/// One site group of [`SchemaView`]: the members of docs/spec/multisite.md 2.5 and the panels the
-/// principal holds on at least one of its sites.
+/// One site group of [`SchemaView`]: the site group's members and the panels the principal holds on
+/// at least one of its sites.
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct SiteGroupView {
     pub handle: String,
     pub name: String,
     /// The sites of the group the principal holds something on, in group order.
     pub sites: Vec<SiteView>,
-    /// The `PanelJson` (docs/spec/content-model.md 8.3) of every panel of the group the principal
-    /// holds on at least one site, in declared order.
+    /// The `PanelJson` of every panel of the group the principal holds on at least one site, in
+    /// declared order.
     pub panels: Vec<Value>,
 }
 
-/// One site of a [`SiteGroupView`]: the members of docs/spec/multisite.md 2.5, then `can` and
-/// `capabilities`.
+/// One site of a [`SiteGroupView`]: the site's members, then `can` and `capabilities`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct SiteView {
     pub handle: String,

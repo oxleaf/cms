@@ -1,6 +1,6 @@
-//! The references of a document and the schema path of a field path (docs/spec/content-model.md
-//! 5.6, 5.2). Both work on the read form, so they see exactly what `read` returns: blocks and
-//! items that rule 5 of 5.5 leaves out have no references and no schema path.
+//! The references of a document and the schema path of a field path. Both work on the read form, so
+//! they see exactly what `read` returns: blocks and items that the read form leaves out have no
+//! references and no schema path.
 
 use std::collections::HashSet;
 
@@ -55,10 +55,10 @@ impl RefVia {
 /// One reference found in a document.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Reference {
-    /// The field that holds the reference (5.2).
+    /// The field that holds the reference.
     pub field: FieldPath,
-    /// The schema path of `field` (5.2): block identifiers replaced by their block type handles,
-    /// list item identifiers removed.
+    /// The schema path of `field`: block identifiers replaced by their block type handles, list
+    /// item identifiers removed.
     pub schema_path: String,
     pub target: RefTarget,
     pub via: RefVia,
@@ -93,9 +93,9 @@ impl SchemaDescription {
         Ok(found.references)
     }
 
-    /// The schema path of a field path (5.2): the same path with every block `_uid` replaced by
-    /// that block's type handle and every list item `_uid` removed (`blocks.cta.link`,
-    /// `items.link`). The empty path is the document itself, whose schema path is empty too.
+    /// The schema path of a field path: the same path with every block `_uid` replaced by that
+    /// block's type handle and every list item `_uid` removed (`blocks.cta.link`, `items.link`).
+    /// The empty path is the document itself, whose schema path is empty too.
     ///
     /// Returns `None` when the path does not exist in the document's read form: a segment that is
     /// not a field there, a `_uid` of no block or item of the read form (they are matched as

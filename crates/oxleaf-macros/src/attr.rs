@@ -1,7 +1,7 @@
-//! Parsing the attributes of the derives (docs/spec/content-model.md 2.2, 2.3, 2.5).
+//! Parsing the attributes of the derives.
 //!
-//! Malformed input is a `syn::Error` at the offending tokens, never a panic. Every value keeps
-//! the span of its key, so the checks of 2.6 point at what the site wrote.
+//! Malformed input is a `syn::Error` at the offending tokens, never a panic. Every value keeps the
+//! span of its key, so the checks point at what the site wrote.
 
 use proc_macro2::Span;
 use quote::ToTokens;
@@ -16,7 +16,7 @@ use crate::message;
 /// group, in declaration order.
 pub(crate) type Pairs = Vec<(String, String)>;
 
-/// The error for a key an attribute does not take (CE-11).
+/// The error for a key an attribute does not take.
 fn unknown(meta: &ParseNestedMeta<'_>) -> syn::Error {
     let key = meta.path.get_ident().map_or_else(
         || meta.path.to_token_stream().to_string().replace(' ', ""),
@@ -55,7 +55,7 @@ fn nested_pairs(meta: &ParseNestedMeta<'_>) -> syn::Result<Pairs> {
     Ok(pairs)
 }
 
-/// One `language = "text"` pair (CE-23 otherwise).
+/// One `language = "text"` pair.
 fn language_pair(pair: &ParseNestedMeta<'_>) -> syn::Result<(String, String)> {
     let language = key(pair);
     let is_language = language.len() == 2 && language.bytes().all(|byte| byte.is_ascii_lowercase());

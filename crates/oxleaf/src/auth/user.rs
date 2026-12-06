@@ -1,5 +1,5 @@
-//! The enumerations of a user (docs/spec/editorial-access.md 11.1): admin language, theme and
-//! status, each with its lowercase wire form, the text its column stores.
+//! The enumerations of a user: admin language, theme and status, each with its lowercase wire form,
+//! the text its column stores.
 
 use std::fmt;
 use std::str::FromStr;
@@ -18,7 +18,7 @@ macro_rules! wire_enum {
         }
 
         impl $name {
-            /// Every value, in the order of editorial-access.md 11.1.
+            /// Every value, in declaration order.
             pub const ALL: &'static [$name] = &[$($name::$variant),+];
 
             /// The wire form, also the stored text.
@@ -71,8 +71,8 @@ wire_enum! {
 }
 
 wire_enum! {
-    /// Where a user stands (editorial-access.md 11.6): `invited` (no password yet), `active` or
-    /// `deactivated`. Only an `active` user signs in.
+    /// Where a user stands: `invited` (no password yet), `active` or `deactivated`. Only an
+    /// `active` user signs in.
     UserStatus {
         Invited => "invited",
         Active => "active",

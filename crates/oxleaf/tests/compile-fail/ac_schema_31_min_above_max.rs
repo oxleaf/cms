@@ -1,6 +1,6 @@
 // expect: `min` must not be greater than `max`
 //
-// AC-SCHEMA-31 (CE-22): `min` is at most `max`.
+// AC-SCHEMA-31: `min` is at most `max`.
 
 use oxleaf::prelude::*;
 

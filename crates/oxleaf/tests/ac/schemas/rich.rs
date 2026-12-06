@@ -1,5 +1,5 @@
-//! The schema `Rich` (docs/spec/content-model.md 13.3): one rich text field per profile.
-//! Registers `Rich` and the `Person` of 13.1. With it, `L_RICH` and the Rich lookup.
+//! The schema `Rich`: one rich text field per profile. Registers `Rich` and the kitchen's `Person`.
+//! With it, `L_RICH` and the Rich lookup.
 
 use oxleaf::prelude::*;
 use oxleaf::schema::{AssetFacts, LeafFacts, RefLookup};
@@ -42,7 +42,7 @@ pub fn configure(ox: &mut Oxleaf) {
 /// A leaf of content type `rich`, known to the Rich lookup.
 pub const L_RICH: &str = "55555555-5555-4555-8555-555555555555";
 
-/// The Rich lookup: answers like the test lookup of 13.1, except that it does not know
+/// The Rich lookup: answers like the kitchen's `TestLookup`, except that it does not know
 /// `L_KITCHEN` and knows `L_RICH` as a leaf of content type `rich`.
 pub struct RichLookup;
 

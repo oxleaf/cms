@@ -1,29 +1,27 @@
-//! The action layer (docs/spec/actions.md): the one path every write takes and the reads beside
-//! it, independent of any transport (D-ADMIN-18).
+//! The action layer: the one path every write takes and the reads beside it, independent of any
+//! transport.
 //!
-//! - [`Principal`] (2): who an operation runs as, an [`Actor`] plus a [`Source`].
-//! - [`Action`] (3.1): every write is one struct that implements it, with its [`ActionMeta`].
-//!   It runs with an [`ActionCx`] and returns an [`Outcome`] with an [`AuditDraft`].
-//! - [`ActionRegistry`] (3.2) and [`Dispatcher`] (3.3, 3.4): built once at boot; the dispatcher
-//!   authorizes, validates, executes in one transaction, appends the audit entry, commits, then
-//!   emits the events and records the write log entry.
-//! - [`Error`] (4): the one typed error, with its payload ([`ErrorData`]) and its JSON form.
-//! - Input and output schemas (5.1, [`Handle`]) and decoding (5.2).
-//! - [`Read`], [`ReadRegistry`] (8): read operations, filtered by the principal's permissions;
-//!   [`SchemaDescribe`] (8.4) is the first call of an agent.
-//! - [`ContentEvent`] and [`events`] (9): emitted on the framework's event bus after the commit;
-//!   each event derives the framework's `Event` and `Queueable`, so a listener may be queued.
-//! - [`WriteLog`] (10): the writes of test mode, behind its endpoint `actions` (harness.md 5.4).
+//! - [`Principal`]: who an operation runs as, an [`Actor`] plus a [`Source`].
+//! - [`Action`]: every write is one struct that implements it, with its [`ActionMeta`]. It runs
+//!   with an [`ActionCx`] and returns an [`Outcome`] with an [`AuditDraft`].
+//! - [`ActionRegistry`] and [`Dispatcher`]: built once at boot; the dispatcher authorizes,
+//!   validates, executes in one transaction, appends the audit entry, commits, then emits the
+//!   events and records the write log entry.
+//! - [`Error`]: the one typed error, with its payload ([`ErrorData`]) and its JSON form.
+//! - Input and output schemas ([`Handle`]) and decoding.
+//! - [`Read`], [`ReadRegistry`]: read operations, filtered by the principal's permissions;
+//!   [`SchemaDescribe`] is the first call of an agent.
+//! - [`ContentEvent`] and [`events`]: emitted on the framework's event bus after the commit; each
+//!   event derives the framework's `Event` and `Queueable`, so a listener may be queued.
+//! - [`WriteLog`]: the writes of test mode, behind its endpoint `actions`.
 //!
 //! The registries and the dispatcher are singletons of the app's container. Their public
 //! signatures name no type of a transport: the CLI, the MCP server and the admin's transport
 //! are thin adapters in their own modules.
 
-// Every operation of this module returns `oxleaf::Error`, the one error type of
-// docs/spec/actions.md 4.1, whose members the spec fixes.
 #![allow(
     clippy::result_large_err,
-    reason = "the operations return oxleaf::Error, whose shape docs/spec/actions.md 4.1 fixes"
+    reason = "the operations return oxleaf::Error, whose fields are part of the public API"
 )]
 
 mod catalogue;
@@ -54,11 +52,11 @@ pub use self::read::{Read, ReadCx, ReadEntry, ReadMeta, ReadRegistry};
 pub use self::registry::{ActionEntry, ActionRegistry};
 pub use self::schema::Handle;
 pub use self::write_log::{WriteLog, WriteLogEntry};
-/// The target of an audit entry as it is stored (3.1): `oxleaf::audit::AuditTargetDraft`.
+/// The target of an audit entry as it is stored: `oxleaf::audit::AuditTargetDraft`.
 pub use crate::audit::AuditTargetDraft;
 
 pub(crate) use self::error::time_text;
-/// Test mode loads a seed under it (docs/spec/harness.md 7.3).
+/// Test mode loads a seed under it.
 #[cfg(feature = "testing")]
 pub(crate) use self::event::CatchUnwind;
 pub(crate) use self::event::Emitter;

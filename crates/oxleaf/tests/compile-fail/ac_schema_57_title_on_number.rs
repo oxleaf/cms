@@ -1,6 +1,6 @@
 // expect: the title field must be a single-line text field
 //
-// AC-SCHEMA-57 (CE-14): the title field is a single-line text field.
+// AC-SCHEMA-57: the title field is a single-line text field.
 
 use oxleaf::prelude::*;
 

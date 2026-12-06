@@ -1,7 +1,7 @@
-//! Decoding a JSON input into the input struct of an action or a read (docs/spec/actions.md 5.2):
-//! one `serde` pass, the shape check. A mismatch is `InvalidInput` with the first issue in
-//! document order, a JSON Pointer (RFC 6901) to it and one of the codes `missing`,
-//! `unknown_field`, `type`, `format`, `enum` and `range`.
+//! Decoding a JSON input into the input struct of an action or a read: one `serde` pass, the shape
+//! check. A mismatch is `InvalidInput` with the first issue in document order, a JSON Pointer (RFC
+//! 6901) to it and one of the codes `missing`, `unknown_field`, `type`, `format`, `enum` and
+//! `range`.
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -10,7 +10,7 @@ use serde_path_to_error::Segment;
 use super::Error;
 
 /// Decodes `input` into the input struct of `operation` (a wire name). `non_nullable` lists the
-/// optional fields whose schema does not take `null` (5.1).
+/// optional fields whose schema does not take `null`.
 ///
 /// # Errors
 ///

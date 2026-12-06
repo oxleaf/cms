@@ -1,12 +1,11 @@
-//! The four typed index tables and `oxleaf_index_state` (docs/spec/storage.md 3.6, 3.9), built
-//! with the framework's schema builder in the logical types of 2.2 (3.10).
+//! The four typed index tables and `oxleaf_index_state`, built with the framework's schema builder.
 
 use laravel::db::AnyTransaction;
 use laravel::db::schema::Blueprint;
 
 use crate::storage::migration::Columns;
 
-/// The key columns every typed index table starts with (3.6).
+/// The key columns every typed index table starts with.
 fn key_columns(columns: &Columns, table: &mut Blueprint) {
     table.uuid("leaf_id");
     columns.text(table, "site");

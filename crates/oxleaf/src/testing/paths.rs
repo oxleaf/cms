@@ -1,5 +1,5 @@
-//! Where the kit keeps its files (docs/spec/harness.md 2.1 rule 2), and the two identifiers of
-//! section 3.4: the template key and the random name of one test's database.
+//! Where the kit keeps its files, and its two identifiers: the template key and the random name of
+//! one test's database.
 
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::path::{Path, PathBuf};
@@ -145,10 +145,8 @@ mod tests {
         let key = key_of(&first).expect("the file exists");
         // Another path with the same content.
         assert_ne!(key_of(&second), Some(key.clone()));
-        // Another size.
         std::fs::write(&first, b"abcd").expect("a file");
         assert_ne!(key_of(&first), Some(key));
-        // No file.
         assert_eq!(key_of(&directory.join("missing")), None);
 
         std::fs::remove_dir_all(&directory).expect("the scratch directory is removed");

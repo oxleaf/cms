@@ -1,17 +1,17 @@
-//! Writing a document (docs/spec/content-model.md 5.4): `apply`, and the checks of a stored
-//! document, `problems` and `publish_problems`.
+//! Writing a document: `apply`, and the checks of a stored document, `problems` and
+//! `publish_problems`.
 //!
-//! One walk serves all three. It normalizes every input value to the canonical stored value of
-//! its field type and reports the problems of the tiers it was asked for, in document order
-//! (5.3): fields in the description's order, a field's own problems before those of its nested
-//! values, and for one value its save-tier problems before its publish-tier problems. `apply`
-//! walks the input at the save tier; `problems` walks the read form of a stored document as if it
-//! were input, at both tiers; `publish_problems` walks the read form at the publish tier only.
+//! One walk serves all three. It normalizes every input value to the canonical stored value of its
+//! field type and reports the problems of the tiers it was asked for, in document order: fields in
+//! the description's order, a field's own problems before those of its nested values, and for one
+//! value its save-tier problems before its publish-tier problems. `apply` walks the input at the
+//! save tier; `problems` walks the read form of a stored document as if it were input, at both
+//! tiers; `publish_problems` walks the read form at the publish tier only.
 //!
-//! The rules of one value outside rich text (plan D8): a value of the wrong JSON type gets only
-//! the key its field type names for it (`validation.type`, or the "anything else" key of number,
-//! date/time and select); otherwise every save-tier rule that fails is reported once, in the order
-//! section 6 lists the rules, and the string rule of 5.4 comes last.
+//! The rules of one value outside rich text: a value of the wrong JSON type gets only the key its
+//! field type names for it (`validation.type`, or the "anything else" key of number, date/time and
+//! select); otherwise every save-tier rule that fails is reported once, in the order each field
+//! type documents its rules, and the string rule comes last.
 
 use std::collections::HashMap;
 use std::io;
@@ -31,16 +31,15 @@ use crate::schema::problem::{Problem, Tier};
 use crate::schema::rich_text::has_content;
 use crate::schema::{Fields, SchemaDescription, SchemaError};
 
-/// The largest compact UTF-8 JSON serialization of a stored document, in bytes (TC-MODEL-05).
+/// The largest compact UTF-8 JSON serialization of a stored document, in bytes.
 pub(crate) const MAX_DOCUMENT_BYTES: usize = 1_048_576;
 
 impl SchemaDescription {
-    /// Merges `input` into `stored` (a new document when `None`) and checks the save tier
-    /// (5.4). `input` is a patch of top-level fields: a field it names is normalized to the
-    /// canonical stored value of its type, a field it does not name keeps its stored value
-    /// untouched and unchecked, or gets its default when the document has none. Keys of `stored`
-    /// that the description does not know stay in the document. `refs` is used only to check the
-    /// type of a reference's target.
+    /// Merges `input` into `stored` (a new document when `None`) and checks the save tier. `input`
+    /// is a patch of top-level fields: a field it names is normalized to the canonical stored value
+    /// of its type, a field it does not name keeps its stored value untouched and unchecked, or
+    /// gets its default when the document has none. Keys of `stored` that the description does not
+    /// know stay in the document. `refs` is used only to check the type of a reference's target.
     ///
     /// Deterministic except for the identifiers of new blocks and list items, and idempotent:
     /// applying the read form of its own result changes nothing and returns an empty `changed`.
@@ -64,9 +63,9 @@ impl SchemaDescription {
             return Err(ApplyError::Invalid(check.problems));
         }
 
-        // The fields the input set whose value now differs from the read form of the stored one
-        // (5.4 step 8). Both sides are compared in their read forms, so the unknown keys that a
-        // stored embedded struct, block or list item keeps do not count as a change.
+        // The fields the input set whose value now differs from the read form of the stored one.
+        // Both sides are compared in their read forms, so the unknown keys that a stored embedded
+        // struct, block or list item keeps do not count as a change.
         let changed = def
             .fields
             .iter()
@@ -176,10 +175,10 @@ pub(crate) struct Check<'a> {
     /// The number of blocks and list fields on the path to the value being checked.
     pub(crate) depth: usize,
     /// The identifiers of the blocks and list items met so far, in document order, each with
-    /// whether one of them is in a field the input set (5.4 step 6).
+    /// whether one of them is in a field the input set.
     pub(crate) uids: HashMap<Uuid, bool>,
     /// The unknown keys of the stored blocks and list items of the top-level field being written,
-    /// by identifier (5.4 step 4).
+    /// by identifier.
     pub(crate) carry: HashMap<Uuid, Map<String, Value>>,
 }
 
@@ -216,9 +215,10 @@ impl<'a> Check<'a> {
         self.report(Problem::new(path.clone(), key, Tier::Save));
     }
 
-    /// Steps 1 to 7 of 5.4 for a whole document: the merged document. Steps 4 to 6 inside blocks
-    /// and list items belong to the collections (`collections.rs`); step 6 is checked while the
-    /// fields are walked, so its problems come in document order too.
+    /// The input rules for a whole document: the merged document. The unknown keys and the
+    /// identifiers of blocks and list items belong to the collections (`collections.rs`); duplicate
+    /// identifiers are checked while the fields are walked, so their problems come in document
+    /// order too.
     fn document(
         &mut self,
         def: &ContentTypeDef,
@@ -260,10 +260,10 @@ impl<'a> Check<'a> {
     /// are not unknown either (`_uid` and `_type` of a block). They are never taken from `input`:
     /// `base` holds them.
     ///
-    /// At the top level of a document (the empty `path`) it also prepares the steps of 5.4 that
-    /// look across a top-level field: the unknown keys of its stored blocks and list items, which
-    /// the items of the input carry over (step 4), and the identifiers of the items of a field the
-    /// input does not set, which take part in step 6.
+    /// At the top level of a document (the empty `path`) it also prepares the rules that look
+    /// across a top-level field: the unknown keys of its stored blocks and list items, which the
+    /// items of the input carry over, and the identifiers of the items of a field the input does
+    /// not set, which take part in the duplicate check.
     pub(crate) fn merge(
         &mut self,
         fields: &[FieldDef],
@@ -360,9 +360,9 @@ impl<'a> Check<'a> {
         }
     }
 
-    /// An embedded struct (6.12): its input object is handled like the top level of a document,
-    /// merged into the stored object; `null` sets every field of the group to its default. Keys
-    /// of the stored object that the group does not know stay, as at the top level (5.4 step 4).
+    /// An embedded struct: its input object is handled like the top level of a document, merged
+    /// into the stored object; `null` sets every field of the group to its default. Keys of the
+    /// stored object that the group does not know stay, as at the top level.
     fn embedded(
         &mut self,
         group: &str,
@@ -391,11 +391,11 @@ impl<'a> Check<'a> {
     }
 
     /// The publish-tier rules of a field's own value (not those of its nested values), on its
-    /// canonical stored value: `required` and empty (6.1), and the minimum of a multi-select
+    /// canonical stored value: `required` and empty, and the minimum of a multi-select
     /// (`validation.minChoices`), a multiple relation (`validation.minChoices`) and a multiple
     /// asset field (`validation.minItems`). For a collection, empty means zero items, and when
-    /// `required` and the minimum would both report, only `validation.required` is reported.
-    /// Blocks and lists check their own (`collections.rs`), as containers do.
+    /// `required` and the minimum would both report, only `validation.required` is reported. Blocks
+    /// and lists check their own (`collections.rs`), as containers do.
     pub(crate) fn publish_rules(&mut self, field: &FieldDef, value: &Value, path: &FieldPath) {
         if !self.tiers.publish {
             return;
@@ -444,9 +444,9 @@ impl<'a> Check<'a> {
     }
 }
 
-/// Whether a canonical stored value is empty for the rule `required` (6.1): a text with no
-/// character other than tab, line feed, carriage return and space; rich text without content
-/// (7.7); a collection with zero items; `null`.
+/// Whether a canonical stored value is empty for the rule `required`: a text with no character
+/// other than tab, line feed, carriage return and space; rich text without content; a collection
+/// with zero items; `null`.
 pub(crate) fn is_empty(kind: &FieldKind, value: &Value) -> bool {
     match (kind, value) {
         (FieldKind::Text { .. }, Value::String(text)) => {
@@ -458,15 +458,15 @@ pub(crate) fn is_empty(kind: &FieldKind, value: &Value) -> bool {
     }
 }
 
-/// The string rule of 5.4: whether the text holds a character that no string in a document may
-/// hold (U+0000 to U+0008, U+000B, U+000C, U+000E to U+001F, U+007F). Tab, line feed and carriage
-/// return are not among them.
+/// The string rule: whether the text holds a character that no string in a document may hold
+/// (U+0000 to U+0008, U+000B, U+000C, U+000E to U+001F, U+007F). Tab, line feed and carriage return
+/// are not among them.
 pub(crate) fn has_control_character(text: &str) -> bool {
     text.chars().any(is_control_character)
 }
 
-/// A character that the string rule of 5.4 forbids: U+0000 to U+0008, U+000B, U+000C, U+000E to
-/// U+001F, U+007F.
+/// A character that the string rule forbids: U+0000 to U+0008, U+000B, U+000C, U+000E to U+001F,
+/// U+007F.
 pub(crate) fn is_control_character(c: char) -> bool {
     matches!(
         c,

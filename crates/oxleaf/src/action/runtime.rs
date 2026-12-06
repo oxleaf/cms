@@ -30,8 +30,8 @@ impl std::fmt::Debug for Runtime {
     }
 }
 
-/// What actions and reads run with (actions.md 3.3, 8.1): the app's storage, permission
-/// evaluation, audit log and clock, and a reader of its default connection.
+/// What actions and reads run with: the app's storage, permission evaluation, audit log and clock,
+/// and a reader of its default connection.
 #[laravel::container::singleton]
 async fn runtime(
     storage: Arc<dyn Storage>,
@@ -55,16 +55,13 @@ async fn runtime(
 }
 
 impl Runtime {
-    /// Whether the principal may run anything at all (docs/spec/architecture.md 5.10,
-    /// harness.md AC-HARN-35): a user actor, and the owner of a token actor, must be `active`,
-    /// and a token actor's token must still exist and not be expired at the app clock's now
-    /// (editorial-access.md 13.2). The `system` actor passes, and so does a principal with the
-    /// source `scheduler`, which is not authorized again when its job runs (actions.md 2.3
-    /// rule 4).
+    /// Whether the principal may run anything at all: a user actor, and the owner of a token actor,
+    /// must be `active`, and a token actor's token must still exist and not be expired at the app
+    /// clock's now. The `system` actor passes, and so does a principal with the source `scheduler`,
+    /// which is not authorized again when its job runs.
     ///
     /// Returns the token row of a token actor, which the dispatch or read then runs with
-    /// (`oxleaf::auth::with_loaded_token`), so the token is read once per dispatch (actions.md
-    /// 13 #3).
+    /// (`oxleaf::auth::with_loaded_token`), so the token is read once per dispatch.
     ///
     /// # Errors
     ///
@@ -98,7 +95,7 @@ impl Runtime {
     }
 }
 
-/// The one answer to a principal that may not run anything (actions.md 4.2: it never says why).
+/// The one answer to a principal that may not run anything; it never says why.
 fn not_authenticated() -> Error {
     Error::new(
         ErrorKind::Unauthenticated,
@@ -107,8 +104,8 @@ fn not_authenticated() -> Error {
     )
 }
 
-/// The user-only check (actions.md 2.3 rule 2, 3.4 step 3): an operation marked user only is
-/// refused for every agent token, on every source, before `Access` is asked.
+/// The user-only check: an operation marked user only is refused for every agent token, on every
+/// source, before `Access` is asked.
 ///
 /// # Errors
 ///
@@ -133,14 +130,13 @@ pub(crate) fn user_only(
 }
 
 /// The error a client sees: an `internal` error carries the message `Internal error.` and no
-/// payload, and its cause goes to the framework's log (actions.md 4.2, 4.5).
+/// payload, and its cause goes to the framework's log.
 pub(crate) fn conceal(error: Error) -> Error {
     error.concealed()
 }
 
-/// The actor of a principal as a record names it: with the names it has now, read through `tx`,
-/// so a change the action itself made to the actor's name is seen (editorial-access.md 2.4,
-/// AC-AUDLOG-15).
+/// The actor of a principal as a record names it: with the names it has now, read through `tx`, so
+/// a change the action itself made to the actor's name is seen.
 ///
 /// # Errors
 ///

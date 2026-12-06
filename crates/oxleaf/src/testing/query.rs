@@ -1,5 +1,4 @@
-//! Read access to the database of a test's app (docs/spec/harness.md 4.3): stored state an AC
-//! asserts directly, as JSON rows.
+//! Read access to the database of a test's app: stored state an AC asserts directly, as JSON rows.
 
 use laravel::db::sqlx::error::BoxDynError;
 use laravel::db::sqlx::postgres::{PgArgumentBuffer, PgRow, PgTypeInfo, PgValueRef};
@@ -28,15 +27,14 @@ impl TestDatabase {
     }
 
     /// Runs one statement and returns its rows as JSON objects, column name to value. For tables
-    /// the calling AC's own spec defines.
+    /// the calling test's own module defines.
     ///
     /// Placeholders are written `$1`, `$2`, … on both databases. A parameter is bound by its JSON
-    /// type, following the column types of docs/spec/architecture.md 4.1: `null`, a boolean, a
-    /// whole number (64 bits) or another number, a string as text, an array or object as JSON
-    /// (`jsonb` on Postgres, text on SQLite). A string in the form of a UTC time
-    /// (`2026-12-01T12:00:00.000Z`, with or without the fraction) is bound as a time: a
-    /// `timestamptz` on Postgres, and on SQLite the text of the framework's timestamp form that
-    /// storage writes (docs/spec/storage.md 2.2). On Postgres a string in the form of a UUID
+    /// type, following storage's column types: `null`, a boolean, a whole number (64 bits) or
+    /// another number, a string as text, an array or object as JSON (`jsonb` on Postgres, text on
+    /// SQLite). A string in the form of a UTC time (`2026-12-01T12:00:00.000Z`, with or without the
+    /// fraction) is bound as a time: a `timestamptz` on Postgres, and on SQLite the text of the
+    /// framework's timestamp form that storage writes. On Postgres a string in the form of a UUID
     /// (36 lower-case characters) is bound as `uuid`; cast the placeholder (`$1::text`) where a
     /// column holds such text as text.
     ///

@@ -1,4 +1,4 @@
-//! Field paths (docs/spec/content-model.md 5.2): the position of a value in a document.
+//! Field paths: the position of a value in a document.
 
 use std::convert::Infallible;
 use std::fmt;

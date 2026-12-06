@@ -1,21 +1,19 @@
-//! `McpServer`: the one type that implements `rmcp`'s server handler (docs/spec/actions.md 12.1,
-//! 12.3, 12.7).
+//! `McpServer`: the one type that implements `rmcp`'s server handler.
 //!
 //! It implements `list_tools` and `call_tool` by hand over the two registries, without `rmcp`'s
 //! tool macros or tool router, which model one fixed tool set. It holds the registries and the
-//! dispatcher, and the framework context of the request (or console command) it serves: `rmcp`
-//! runs each request's handler in a spawned task, which the framework's context does not follow
-//! into, so the body of every `tools/list` and `tools/call` runs inside `Context::scope` of the
-//! captured context. Storage, the database layer, configuration and the clock then work exactly
-//! as in an admin request. Over HTTP the handler object is created per request, in the request's
-//! task, and holds nothing from an earlier request; `oxleaf:mcp` creates one for the command, in
-//! the command's context, with the command's token as the principal of every request (12.11).
+//! dispatcher, and the framework context of the request (or console command) it serves: `rmcp` runs
+//! each request's handler in a spawned task, which the framework's context does not follow into, so
+//! the body of every `tools/list` and `tools/call` runs inside `Context::scope` of the captured
+//! context. Storage, the database layer, configuration and the clock then work exactly as in an
+//! admin request. Over HTTP the handler object is created per request, in the request's task, and
+//! holds nothing from an earlier request; `oxleaf:mcp` creates one for the command, in the
+//! command's context, with the command's token as the principal of every request.
 //!
-//! Every `tools/list` and `tools/call` runs for at most `OXLEAF_MCP_TIMEOUT_MS` of real time
-//! (12.8). When the limit passes, its future is dropped, which cancels the dispatch and rolls its
-//! transaction back (3.4 "Cancellation"): a `tools/call` then answers a tool result with
-//! `isError: true` and kind `unavailable`, a `tools/list` the JSON-RPC error -32603 whose `data`
-//! is that error's `Error::to_json()`.
+//! Every `tools/list` and `tools/call` runs for at most `OXLEAF_MCP_TIMEOUT_MS` of real time. When
+//! the limit passes, its future is dropped, which cancels the dispatch and rolls its transaction
+//! back: a `tools/call` then answers a tool result with `isError: true` and kind `unavailable`, a
+//! `tools/list` the JSON-RPC error -32603 whose `data` is that error's `Error::to_json()`.
 //!
 //! The capabilities are `tools` only, with `listChanged` false. Resources, prompts, completions,
 //! logging and subscriptions answer the JSON-RPC error -32601 (method not found).
@@ -42,22 +40,22 @@ use super::limits;
 use super::tools::{ToolEntry, tool_set};
 use crate::action::{ActionRegistry, Dispatcher, Principal, ReadRegistry};
 
-/// The name of the server in `serverInfo` (12.3).
+/// The name of the server in `serverInfo`.
 pub(crate) const SERVER_NAME: &str = "oxleaf";
 
 /// The version of the server in `serverInfo`: the crate's version.
 pub(crate) const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// The instructions of `server/discover` and `initialize`, verbatim (12.3).
+/// The instructions of `server/discover` and `initialize`, verbatim.
 pub(crate) const INSTRUCTIONS: &str = "Oxleaf CMS. Call schema_describe first: it lists the sites you may work on, what you may do there, and every content type with its fields. Find content with leaf_search and tree_list, and read it with leaf_get. Find files with asset_list and read one with asset_get. Every write goes to a working draft; nothing is live until leaf_publish. A write that takes base_version needs the version from leaf_get or from the result of your previous write. On a stale_version error, read the leaf again and retry. Deleting moves an item to the trash; leaf_restore brings it back.";
 
-/// The protocol revisions the server supports, exactly (12.3): `2025-11-25` for legacy clients,
+/// The protocol revisions the server supports, exactly: `2025-11-25` for legacy clients,
 /// `2026-07-28` for modern requests.
 const SUPPORTED_VERSIONS: &[ProtocolVersion] =
     &[ProtocolVersion::V_2025_11_25, ProtocolVersion::V_2026_07_28];
 
 /// What every handler object shares: the registries and the dispatcher of the app, built once at
-/// boot, and the time limit of one `tools/list` or `tools/call` (12.8).
+/// boot, and the time limit of one `tools/list` or `tools/call`.
 #[derive(Clone)]
 pub(crate) struct Shared {
     pub(crate) actions: Arc<ActionRegistry>,
@@ -84,15 +82,15 @@ impl Shared {
     }
 }
 
-/// The MCP handler over the registries. Over HTTP one is created per request; `oxleaf:mcp`
-/// creates one for the command (12.11).
+/// The MCP handler over the registries. Over HTTP one is created per request; `oxleaf:mcp` creates
+/// one for the command.
 pub(crate) struct McpServer {
     shared: Shared,
     /// The framework context of the request (or command) that created the handler: `None` only
     /// outside the application, where nothing can be served.
     context: Option<Context>,
-    /// The principal of every request over standard input and output: the token of
-    /// `OXLEAF_TOKEN` (12.11 rule 2). `None` over HTTP, where each request carries its own.
+    /// The principal of every request over standard input and output: the token of `OXLEAF_TOKEN`.
+    /// `None` over HTTP, where each request carries its own.
     stdio_principal: Option<Principal>,
 }
 
@@ -106,8 +104,8 @@ impl McpServer {
         }
     }
 
-    /// The handler of `oxleaf:mcp` (12.11): it captures the command's framework context and acts
-    /// as `principal` for every request.
+    /// The handler of `oxleaf:mcp`: it captures the command's framework context and acts as
+    /// `principal` for every request.
     pub(crate) fn stdio(shared: Shared, principal: Principal) -> McpServer {
         McpServer {
             shared,
@@ -116,7 +114,7 @@ impl McpServer {
         }
     }
 
-    /// Runs `future` inside the captured framework context (12.7), without a time limit.
+    /// Runs `future` inside the captured framework context, without a time limit.
     ///
     /// # Errors
     ///
@@ -129,9 +127,9 @@ impl McpServer {
         Ok(context.scope(future).await)
     }
 
-    /// Runs `future` inside the captured framework context (12.7), for at most the time limit of
-    /// 12.8, measured in real time. `None` when the limit passed: the future, and with it a
-    /// dispatch and its transaction, has been dropped.
+    /// Runs `future` inside the captured framework context, for at most the time limit, measured in
+    /// real time. `None` when the limit passed: the future, and with it a dispatch and its
+    /// transaction, has been dropped.
     async fn in_context<F: Future>(&self, future: F) -> Result<Option<F::Output>, McpError> {
         match tokio::time::timeout(self.shared.time_limit, self.scoped(future)).await {
             Ok(output) => output.map(Some),
@@ -139,7 +137,7 @@ impl McpServer {
         }
     }
 
-    /// The error of a call that hit the time limit (12.8): kind `unavailable`.
+    /// The error of a call that hit the time limit: kind `unavailable`.
     fn timed_out(&self) -> crate::action::Error {
         limits::timed_out(self.shared.time_limit)
     }
@@ -234,16 +232,15 @@ impl ServerHandler for McpServer {
             .await?
         {
             Some(result) => result?,
-            // The time limit passed: the dispatch was cancelled (12.8, actions.md 4.5).
+            // The time limit passed: the dispatch was cancelled.
             None => call::tool_result(Err(self.timed_out())),
         };
         Ok(result.into())
     }
 
-    // Tools only (12.3): these answer -32601 whatever the capabilities say. `rmcp`'s own
-    // defaults for `logging/setLevel`, `prompts/get`, `resources/read` and the subscriptions
-    // already answer -32601 unconditionally; these four would answer otherwise if a capability
-    // were declared.
+    // Tools only: these answer -32601 whatever the capabilities say. `rmcp`'s own defaults for
+    // `logging/setLevel`, `prompts/get`, `resources/read` and the subscriptions already answer
+    // -32601 unconditionally; these four would answer otherwise if a capability were declared.
 
     async fn complete(
         &self,

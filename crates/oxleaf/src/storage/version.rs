@@ -1,4 +1,4 @@
-//! The version token (docs/spec/storage.md 2.4).
+//! The version token.
 
 use std::fmt;
 
@@ -52,7 +52,7 @@ impl<'de> serde::Deserialize<'de> for Version {
     }
 }
 
-/// `{ "type": "integer", "minimum": 1 }` (docs/spec/actions.md 5.1), inline.
+/// `{ "type": "integer", "minimum": 1 }`, inline.
 impl schemars::JsonSchema for Version {
     fn inline_schema() -> bool {
         true

@@ -1,5 +1,5 @@
-//! The seed writer (docs/spec/harness.md 7.2): how a seed writes its content, below the
-//! dispatcher, through the functions the owning modules provide for it.
+//! The seed writer: how a seed writes its content, below the dispatcher, through the functions the
+//! owning modules provide for it.
 //!
 //! ```ignore
 //! use oxleaf::testing::seed::By;
@@ -10,21 +10,20 @@
 //! seed.publish("leaf.lab.a", "lab-en", By::User("user.uma")).await;
 //! ```
 //!
-//! Every name a seed passes is a symbolic name: the writer derives its UUID with
-//! [`fixture_id`](super::fixture_id) and remembers it, so [`TestApp::id`](super::TestApp::id)
-//! knows it. Inside `fields`, a string `"@id:<name>"` becomes the UUID of that name.
+//! Every name a seed passes is a symbolic name: the writer derives its UUID with [`fixture_id`] and
+//! remembers it, so [`TestApp::id`](super::TestApp::id) knows it. Inside `fields`, a string
+//! `"@id:<name>"` becomes the UUID of that name.
 //!
-//! Each call is one transaction of its own and stores what the action it stands for stores
-//! (docs/spec/editorial-access.md 3, 5, 6, 7): the same documents, versions, revisions with
-//! their events and details, revision pointers, actors, sources and times. A call that cannot
-//! be stored panics: a seed that does not fit the app is a broken test.
+//! Each call is one transaction of its own and stores what the action it stands for stores: the
+//! same documents, versions, revisions with their events and details, revision pointers, actors,
+//! sources and times. A call that cannot be stored panics: a seed that does not fit the app is a
+//! broken test.
 //!
-//! The storage slice builds the storage-level calls: `at`, `source`, `leaf`, `localize`, `save`,
-//! `publish` and `trash_leaf`. The users slice adds `user`, `invitation` and `ui_state`, written
-//! through `oxleaf::auth::provision` and the auth module's store. The action slice adds `audit`,
-//! written through `AuditLog::append`. The agent token slice adds `token`, written through
-//! `oxleaf::auth::provision::token`. Schedules, assets, folders and redirects arrive with the
-//! slices that build their stores.
+//! The storage-level calls are `at`, `source`, `leaf`, `localize`, `save`, `publish` and
+//! `trash_leaf`. `user`, `invitation` and `ui_state` write through `oxleaf::auth::provision` and
+//! the auth module's store, `audit` through `AuditLog::append`, and `token` through
+//! `oxleaf::auth::provision::token`. Schedules, assets, folders and redirects arrive with their
+//! stores.
 //!
 //! A stamp names its actor with the name `oxleaf_users` holds for the user; a token actor with the
 //! name the token store holds for the token and the name of its owner. A user without a row (a
@@ -122,8 +121,7 @@ impl Known {
 /// What a seed remembered, shared with the app it seeds.
 pub(crate) type Names = Mutex<Known>;
 
-/// Writes a seed into an app (docs/spec/harness.md 7.2). Get one with
-/// [`TestApp::seed`](super::TestApp::seed).
+/// Writes a seed into an app. Get one with [`TestApp::seed`](super::TestApp::seed).
 pub struct SeedWriter<'a> {
     /// Where the writes go; `None` when the writer only learns the names of a seed.
     target: Option<Target<'a>>,
@@ -138,16 +136,16 @@ pub struct SeedWriter<'a> {
 pub(crate) struct Target<'a> {
     pub(crate) storage: Arc<dyn Storage>,
     pub(crate) clock: &'a TestClock,
-    /// The kit's application, whose framework clock moves with the test clock; `None` in a
-    /// served process, which cannot move it (docs/spec/harness.md 4.1 item 4).
+    /// The kit's application, whose framework clock moves with the test clock; `None` in a served
+    /// process, which cannot move it.
     pub(crate) app: Option<&'a laravel::Application>,
     pub(crate) schema: Arc<SchemaDescription>,
     pub(crate) sites: Arc<SiteRegistry>,
     pub(crate) audit: Arc<AuditLog>,
 }
 
-/// A reference lookup that knows no target: a seed's references are stored as given
-/// (docs/spec/content-model.md 5.4, "a target the lookup does not know is not a problem here").
+/// A reference lookup that knows no target: a seed's references are stored as given ("a target the
+/// lookup does not know is not a problem here").
 struct KnowsNothing;
 
 impl RefLookup for KnowsNothing {
@@ -217,7 +215,7 @@ impl<'a> SeedWriter<'a> {
     /// pass the save tier of the app's schema, and when storage refuses the write.
     #[allow(
         clippy::too_many_arguments,
-        reason = "the signature of docs/spec/harness.md 7.2"
+        reason = "a seed names every part of a leaf in one call"
     )]
     pub async fn leaf(
         &mut self,
@@ -404,9 +402,9 @@ impl<'a> SeedWriter<'a> {
         commit(tx, name).await;
     }
 
-    /// The working draft becomes the live version, with `published_at` the current time; a
-    /// revision "published" whose number the working draft and the live version both point to
-    /// (docs/spec/editorial-access.md 5.1). A pending scheduled snapshot is removed.
+    /// The working draft becomes the live version, with `published_at` the current time; a revision
+    /// "published" whose number the working draft and the live version both point to. A pending
+    /// scheduled snapshot is removed.
     ///
     /// # Panics
     ///
@@ -432,7 +430,7 @@ impl<'a> SeedWriter<'a> {
         tx.publish(leaf, site, PublishFrom::Draft, stamp.clone())
             .await
             .unwrap_or_else(|error| panic!("seed: publishing {name} on {site}: {error}"));
-        // editorial-access.md 5.1 rule 6 (TC-EDITORIAL-03): the leaf is live now.
+        // The leaf is live now, so its scheduled snapshot goes.
         if had_snapshot {
             tx.clear_scheduled(leaf, site)
                 .await
@@ -456,10 +454,10 @@ impl<'a> SeedWriter<'a> {
     }
 
     /// The scheduled snapshot of a localization and its revision "scheduled", as `ScheduleLeaf`
-    /// with `publish_at` stores them (docs/spec/editorial-access.md 6.2 rule 3): the snapshot is
-    /// a copy of the working draft, the revision carries `{ "publish_at", "unpublish_at" }`, and
-    /// the working draft and the snapshot both point to it. The schedule row is the schedule
-    /// store's, which builds `SeedWriter::schedule` on this step.
+    /// with `publish_at` stores them: the snapshot is a copy of the working draft, the revision
+    /// carries `{ "publish_at", "unpublish_at" }`, and the working draft and the snapshot both
+    /// point to it. The schedule row is the schedule store's, which builds `SeedWriter::schedule`
+    /// on this step.
     ///
     /// # Panics
     ///
@@ -511,8 +509,8 @@ impl<'a> SeedWriter<'a> {
         commit(tx, name).await;
     }
 
-    /// Moves a leaf and its subtree to the trash, at the storage level (docs/spec/storage.md
-    /// 6.7). The trash item is the trash store's.
+    /// Moves a leaf and its subtree to the trash, at the storage level. The trash item is the trash
+    /// store's.
     ///
     /// # Panics
     ///
@@ -532,8 +530,6 @@ impl<'a> SeedWriter<'a> {
             .unwrap_or_else(|error| panic!("seed: trashing {name}: {error}"));
         commit(tx, name).await;
     }
-
-    // --- Users -----------------------------------------------------------------------------
 
     /// A user with role assignments, through `oxleaf::auth::provision::user`, created now on the
     /// app clock: `name` is its symbolic name (`user.ada`), `status` `invited`, `active` or
@@ -594,7 +590,7 @@ impl<'a> SeedWriter<'a> {
         commit(tx, user).await;
     }
 
-    /// The stored last used site of a user (docs/spec/editorial-access.md 11.10).
+    /// The stored last used site of a user.
     ///
     /// # Panics
     ///
@@ -611,8 +607,6 @@ impl<'a> SeedWriter<'a> {
         commit(tx, user).await;
     }
 
-    // --- Agent tokens -----------------------------------------------------------------------
-
     /// An agent token of `owner` (a symbolic user name) through `oxleaf::auth::provision::token`,
     /// created now on the app clock: `name` is its symbolic name (`token.contentAgent`), `label`
     /// the token's name, `secret` its fixed secret (`oxl_` and 43 characters), `scopes` the JSON
@@ -624,7 +618,7 @@ impl<'a> SeedWriter<'a> {
     /// Panics for scopes or times of the wrong form, and when provisioning refuses the token.
     #[allow(
         clippy::too_many_arguments,
-        reason = "the signature of docs/spec/harness.md 7.2"
+        reason = "a seed names every part of a token in one call"
     )]
     pub async fn token(
         &mut self,
@@ -672,10 +666,8 @@ impl<'a> SeedWriter<'a> {
         commit(tx, name).await;
     }
 
-    // --- Audit entries ----------------------------------------------------------------------
-
-    /// One audit entry with explicit members, through `AuditLog::append` at the app clock's
-    /// time (docs/spec/harness.md 7.2). Seeding writes no other entry (7.1 rule 3).
+    /// One audit entry with explicit members, through `AuditLog::append` at the app clock's time.
+    /// Seeding writes no other entry.
     ///
     /// ```ignore
     /// seed.audit(json!({
@@ -836,8 +828,6 @@ impl<'a> SeedWriter<'a> {
         }
     }
 
-    // --- Names and stamps -------------------------------------------------------------------
-
     /// The UUID of a symbolic name, remembered.
     fn remember(&self, name: &str) -> Uuid {
         let id = fixture_id(name);
@@ -897,8 +887,8 @@ impl<'a> SeedWriter<'a> {
         }
     }
 
-    /// The stamp of a write by `by` now, read through `tx`: the actor with its names
-    /// (docs/spec/harness.md 7.2), the writer's source and the app clock's time.
+    /// The stamp of a write by `by` now, read through `tx`: the actor with its names, the writer's
+    /// source and the app clock's time.
     async fn stamp(&self, tx: &mut Tx, by: By) -> Stamp {
         self.stamp_of(tx, by.into()).await
     }
@@ -957,10 +947,8 @@ impl<'a> SeedWriter<'a> {
         }
     }
 
-    // --- Revisions --------------------------------------------------------------------------
-
     /// The UUID of revision `number` of a leaf on a site, remembered under its symbolic name
-    /// `revision.<leaf name without "leaf.">.<site>.<number>` (docs/spec/harness.md 7.4).
+    /// `revision.<leaf name without "leaf.">.<site>.<number>`.
     fn remember_revision(&self, leaf: &str, site: &str, number: u32) -> Uuid {
         let short = leaf.strip_prefix("leaf.").unwrap_or(leaf);
         self.remember(&format!("revision.{short}.{site}.{number}"))
@@ -979,9 +967,9 @@ impl<'a> SeedWriter<'a> {
     }
 
     /// Appends revision `number` of a localization from its working draft, as `record_revision`
-    /// does (docs/spec/editorial-access.md 7.2): the event, the details (`{}` when there are
-    /// none), the stamp, no autosave run; the working draft then points to it. Its id is the
-    /// UUID of `revision.<leaf name>.<site>.<number>`.
+    /// does: the event, the details (`{}` when there are none), the stamp, no autosave run; the
+    /// working draft then points to it. Its id is the UUID of `revision.<leaf
+    /// name>.<site>.<number>`.
     #[allow(
         clippy::too_many_arguments,
         reason = "every member of the revision is given"
@@ -1048,7 +1036,7 @@ fn parse_time(time: &str) -> Timestamp {
     )
 }
 
-/// The time of a schedule in its wire form (docs/spec/architecture.md 4.1).
+/// The time of a schedule in its wire form.
 fn wire_time(time: &str) -> String {
     crate::time::wire(parse_time(time))
 }

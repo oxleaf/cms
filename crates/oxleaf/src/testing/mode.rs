@@ -1,17 +1,16 @@
-//! Test mode (docs/spec/harness.md 5): the state an app keeps when it runs with the cargo feature
-//! `testing` and `OXLEAF_TEST_MODE=1`, and the operations that the test-mode endpoints and the
-//! test kit share (5.1 rule 6).
+//! Test mode: the state an app keeps when it runs with the cargo feature `testing` and
+//! `OXLEAF_TEST_MODE=1`, and the operations that the test-mode endpoints and the test kit share.
 //!
 //! Whether test mode is on is the provider's to read from test mode's own section
-//! (`TestModeConfig`, [`is_on`]), which no app can change. Test mode's registrations sit behind
-//! one entry point, [`register`], which the provider calls once with the cargo feature `testing`
-//! (5.1 rule 8): the fixture commands in every such app, and in test mode the test clock, the
-//! mailbox, the [`FaultRegistry`], the held queue jobs ([`HeldJobs`]), [`TestMode`] and the
-//! endpoints of `endpoints.rs`. Each is an explicit registration, never a discovered
-//! `#[singleton]`, `#[command]` or `#[listener]`: `app.discover` would register those whatever
-//! `OXLEAF_TEST_MODE` says. Its one other hook is [`configure`], in the provider's `config`
-//! phase, for what only that phase can change. None of the operations is an action: no audit
-//! entry, no write-log entry, no event (docs/spec/architecture.md 5.4).
+//! (`TestModeConfig`, [`is_on`]), which no app can change. Test mode's registrations sit behind one
+//! entry point, [`register`], which the provider calls once with the cargo feature `testing`: the
+//! fixture commands in every such app, and in test mode the test clock, the mailbox, the
+//! [`FaultRegistry`], the held queue jobs ([`HeldJobs`]), [`TestMode`] and the endpoints of
+//! `endpoints.rs`. Each is an explicit registration, never a discovered `#[singleton]`,
+//! `#[command]` or `#[listener]`: `app.discover` would register those whatever `OXLEAF_TEST_MODE`
+//! says. Its one other hook is [`configure`], in the provider's `config` phase, for what only that
+//! phase can change. None of the operations is an action: no audit entry, no write-log entry, no
+//! event.
 
 use std::collections::VecDeque;
 use std::future::Future;
@@ -34,19 +33,18 @@ use crate::clock::{Clock, TestClock};
 use crate::install::TestModeConfig;
 use crate::storage::Storage;
 
-/// What the test kit hands the provider (docs/spec/harness.md 4.2, 5.2): its event observers,
-/// the seed it loaded, and what a reset empties outside the container; and the registration of
-/// the fixture `OXLEAF_FIXTURE` names, which the provider fills in its `config` phase.
+/// What the test kit hands the provider: its event observers, the seed it loaded, and what a reset
+/// empties outside the container; and the registration of the fixture `OXLEAF_FIXTURE` names, which
+/// the provider fills in its `config` phase.
 #[derive(Default)]
 pub(crate) struct Kit {
     /// The test kit's capture of `TestApp::events` and its listeners.
     pub(crate) observers: Vec<Observer>,
-    /// The seed the test kit loaded into the app's database (5.9).
+    /// The seed the test kit loaded into the app's database.
     pub(crate) seed: Option<Fixture>,
     /// The test kit's captured events.
     pub(crate) reset_hooks: Vec<ResetHook>,
-    /// The registration of the fixture `OXLEAF_FIXTURE` names; it takes the place of the app's
-    /// own (7.3).
+    /// The registration of the fixture `OXLEAF_FIXTURE` names; it takes the place of the app's own.
     pub(crate) fixture_registration: OnceLock<Oxleaf>,
 }
 
@@ -71,14 +69,13 @@ impl TestMode {
         self.seed
     }
 
-    /// The time a reset sets the clock to: the seed's now (5.2 rule 5), else where the clock
-    /// started.
+    /// The time a reset sets the clock to: the seed's now, else where the clock started.
     fn now_after_reset(&self) -> Timestamp {
         self.seed.map_or(self.start, Fixture::now)
     }
 }
 
-/// A job held in test mode until `TestApp::run_queue` runs it (docs/spec/harness.md 4.2).
+/// A job held in test mode until `TestApp::run_queue` runs it.
 pub(crate) type HeldJob = Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send>;
 
 /// The queue jobs of test mode, held in dispatch order until the test runs them.
@@ -91,7 +88,7 @@ impl HeldJobs {
     /// Holds a job named `name` until the queue runs.
     #[allow(
         dead_code,
-        reason = "the queued job transforms.generate (docs/spec/assets.md, slice S-15) is held here"
+        reason = "the queued job transforms.generate of the asset library is held here"
     )]
     pub(crate) fn hold(&self, name: &'static str, job: HeldJob) {
         self.lock().push_back((name, job));
@@ -113,7 +110,7 @@ impl HeldJobs {
 }
 
 /// Whether test mode is on in the app of `config`: the cargo feature `testing` and
-/// `OXLEAF_TEST_MODE=1` (5.1 rule 1).
+/// `OXLEAF_TEST_MODE=1`.
 pub(crate) fn is_on(config: &Config) -> bool {
     config
         .get::<TestModeConfig>()
@@ -121,8 +118,8 @@ pub(crate) fn is_on(config: &Config) -> bool {
 }
 
 /// The `config` phase of test mode: the test kit's mailbox becomes the app's default mailer,
-/// whatever `MAIL_MAILER` says, so every mail is captured and none leaves the process (5.7).
-/// Returns the fixture whose registration takes the place of the app's own (7.3).
+/// whatever `MAIL_MAILER` says, so every mail is captured and none leaves the process. Returns the
+/// fixture whose registration takes the place of the app's own.
 pub(crate) fn configure(config: &mut Config) -> Option<Fixture> {
     let section = config.section::<TestModeConfig>();
     let (on, fixture) = (section.on, section.fixture);
@@ -132,11 +129,11 @@ pub(crate) fn configure(config: &mut Config) -> Option<Fixture> {
     fixture
 }
 
-/// The one entry point of test mode's registrations (5.1 rule 8): the fixture commands; and in
-/// test mode one `TestClock` under its own type and as `Arc<dyn Clock>`, replacing the system
-/// clock, so the test kit and the endpoints move the clock every module reads; the mailbox; the
-/// fault registry, the held jobs and [`TestMode`] as finished instances, one of each per app; and
-/// the test-mode endpoints.
+/// The one entry point of test mode's registrations: the fixture commands; and in test mode one
+/// `TestClock` under its own type and as `Arc<dyn Clock>`, replacing the system clock, so the test
+/// kit and the endpoints move the clock every module reads; the mailbox; the fault registry, the
+/// held jobs and [`TestMode`] as finished instances, one of each per app; and the test-mode
+/// endpoints.
 pub(crate) fn register(app: &mut Registrar, kit: &Kit) {
     crate::cli::register_fixture_commands(app.commands());
     let section = app.config().section::<TestModeConfig>().clone();
@@ -162,10 +159,9 @@ async fn service<T: ?Sized + Send + Sync + 'static>() -> Result<Arc<T>, laravel:
     Ok(laravel::resolve::<T>().await?.into())
 }
 
-/// The test-mode login (5.3): for an active user with this email, compared as sign-in compares
-/// it, a session started exactly as a successful `sign_in` starts one, without the password
-/// check and the rate limit. `None` for an unknown email and a user who is not active; nothing
-/// is stored then.
+/// The test-mode login: for an active user with this email, compared as sign-in compares it, a
+/// session started exactly as a successful `sign_in` starts one, without the password check and the
+/// rate limit. `None` for an unknown email and a user who is not active; nothing is stored then.
 pub(crate) async fn login(email: &str) -> Result<Option<SessionStarted>, laravel::Error> {
     let storage = service::<dyn Storage>().await?;
     let email_key = crate::auth::store::email_key(email);
@@ -190,15 +186,15 @@ pub(crate) async fn login(email: &str) -> Result<Option<SessionStarted>, laravel
 
 /// Why a reset did not happen.
 pub(crate) enum ResetFailure {
-    /// No fixture snapshot has been written (5.2 rule 1).
+    /// No fixture snapshot has been written.
     NoSnapshot,
     Failed(laravel::Error),
 }
 
-/// Restores the app to its fixture snapshot (5.2): every table, in one transaction; the asset
-/// disk; then the mailbox, the faults, the write log, the held jobs and what the reset hooks
-/// hold are emptied, the default cache store is flushed (which empties the `/mcp` rate-limit
-/// buckets), and the clock goes to the seed's now.
+/// Restores the app to its fixture snapshot: every table, in one transaction; the asset disk; then
+/// the mailbox, the faults, the write log, the held jobs and what the reset hooks hold are emptied,
+/// the default cache store is flushed (which empties the `/mcp` rate-limit buckets), and the clock
+/// goes to the seed's now.
 pub(crate) async fn reset() -> Result<(), ResetFailure> {
     match restore().await {
         Ok(true) => Ok(()),
@@ -231,8 +227,8 @@ async fn restore() -> Result<bool, laravel::Error> {
     Ok(true)
 }
 
-/// Writes the fixture snapshot of the app's current state: every table and the asset disk
-/// (docs/spec/harness.md 7.3). A newer snapshot replaces an older one.
+/// Writes the fixture snapshot of the app's current state: every table and the asset disk. A newer
+/// snapshot replaces an older one.
 pub(crate) async fn write_snapshot() -> Result<(), laravel::Error> {
     let storage = service::<dyn Storage>().await?;
     let manager = service::<laravel::db::DatabaseManager>().await?;
@@ -244,9 +240,9 @@ pub(crate) async fn write_snapshot() -> Result<(), laravel::Error> {
     Ok(())
 }
 
-/// The directory of the app's asset disk when that disk is local (docs/spec/starter-hosting.md
-/// 8.3): the default the provider adds, or a local disk of the app's own. A relative root is
-/// relative to the app's base path, as the framework resolves it.
+/// The directory of the app's asset disk when that disk is local: the default the provider adds, or
+/// a local disk of the app's own. A relative root is relative to the app's base path, as the
+/// framework resolves it.
 fn local_asset_root() -> Option<PathBuf> {
     let config = laravel::config();
     match config.filesystems.disks.get(crate::install::ASSET_DISK)? {
@@ -255,7 +251,7 @@ fn local_asset_root() -> Option<PathBuf> {
     }
 }
 
-/// What `oxleaf:fixture:load` stored (docs/spec/harness.md 7.3).
+/// What `oxleaf:fixture:load` stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Loaded {
     pub(crate) leaves: u64,
@@ -277,9 +273,9 @@ pub(crate) enum LoadFailure {
     Failed(laravel::Error),
 }
 
-/// Loads a seed into the app's database, whose migrations have run and which holds no leaf, user
-/// or asset, then writes the fixture snapshot (docs/spec/harness.md 7.3). A seed that does not fit
-/// the app's schema leaves nothing stored: the empty state is snapshotted first and restored.
+/// Loads a seed into the app's database, whose migrations have run and which holds no leaf, user or
+/// asset, then writes the fixture snapshot. A seed that does not fit the app's schema leaves
+/// nothing stored: the empty state is snapshotted first and restored.
 pub(crate) async fn load(seed: &str) -> Result<Loaded, LoadFailure> {
     let fixture = Fixture::from_name(seed).ok_or(LoadFailure::UnknownSeed)?;
     let storage = service::<dyn Storage>()
@@ -366,7 +362,7 @@ async fn stored(storage: &dyn Storage) -> Result<Loaded, crate::storage::Storage
         Err(_) => Ok(0),
     };
     let _ = tx.rollback().await;
-    // The asset library and its table arrive with slice S-14, which counts its assets here.
+    // The asset library counts its assets here once its table exists.
     Ok(Loaded {
         leaves: leaves?,
         assets: 0,

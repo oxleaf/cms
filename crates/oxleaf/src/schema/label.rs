@@ -1,4 +1,4 @@
-//! Labels per admin language and the humanized form of a handle (docs/spec/content-model.md 2.2).
+//! Labels per admin language and the humanized form of a handle.
 
 use std::collections::BTreeMap;
 

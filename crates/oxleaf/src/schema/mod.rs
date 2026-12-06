@@ -1,6 +1,5 @@
-//! The content model (docs/spec/content-model.md): the traits the derives of `oxleaf-macros`
-//! implement, the value types a site uses in its structs, and the schema description built from
-//! them at boot.
+//! The content model: the traits the derives of `oxleaf-macros` implement, the value types a site
+//! uses in its structs, and the schema description built from them at boot.
 //!
 //! ```ignore
 //! use oxleaf::prelude::*;
@@ -115,8 +114,8 @@ pub trait Options: Sized + Copy + Eq + Send + Sync + 'static {
 }
 
 impl SchemaDescription {
-    /// Reads a description from its canonical JSON form, strictly: every member of 4.4 must be
-    /// present with the right JSON type and no other member may appear.
+    /// Reads a description from its canonical JSON form, strictly: every member must be present
+    /// with the right JSON type and no other member may appear.
     ///
     /// # Errors
     ///
@@ -126,9 +125,9 @@ impl SchemaDescription {
     }
 }
 
-/// Builds the description of a registration (boot check 2): the registered content types with
-/// what they reach, or the types of a loaded description, and the panels of every site group.
-/// The errors of 4.3 come first, then those of the panels (8.4).
+/// Builds the description of a registration: the registered content types with what they reach, or
+/// the types of a loaded description, and the panels of every site group. The errors of the types
+/// come first, then those of the panels.
 pub(crate) fn build_description(oxleaf: &Oxleaf) -> Result<Arc<SchemaDescription>, SchemaErrors> {
     let panels = oxleaf
         .site_groups

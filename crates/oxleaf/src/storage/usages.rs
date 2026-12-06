@@ -1,6 +1,5 @@
-//! The reads of the relation index (docs/spec/storage.md 9.3, 9.4): where a leaf subtree or an
-//! asset is used, and which targets the documents of some leaves point at. Both read
-//! `oxleaf_relations` only; no document is parsed.
+//! The reads of the relation index: where a leaf subtree or an asset is used, and which targets the
+//! documents of some leaves point at. Both read `oxleaf_relations` only; no document is parsed.
 
 use std::collections::HashMap;
 
@@ -39,8 +38,8 @@ const fn variant_name(variant: Variant) -> &'static str {
 }
 
 /// The distinct targets of the documents of `sources` on `site` for one variant, ordered by the
-/// position of the source in `sources`, then by lowest `ord`; a source in the trash gives
-/// nothing (9.4). One statement; none for an empty `sources`.
+/// position of the source in `sources`, then by lowest `ord`; a source in the trash gives nothing.
+/// One statement; none for an empty `sources`.
 pub(crate) async fn targets(
     exec: &mut Exec<'_>,
     sources: &[LeafId],
@@ -117,10 +116,10 @@ struct UsageRow {
     first_title_key: Option<String>,
 }
 
-/// Where a target is used (9.3): the (source leaf, site) pairs whose working draft or live
-/// version refers to it, in the order of TC-STORAGE-11, without sources in the trash and, for a
-/// subtree, without sources inside it; `total` counts every pair whatever the limit. Two
-/// statements: the relation rows, then the summaries of the pairs the limit keeps.
+/// Where a target is used: the (source leaf, site) pairs whose working draft or live version refers
+/// to it, in usage order (see below), without sources in the trash and, for a subtree, without
+/// sources inside it; `total` counts every pair whatever the limit. Two statements: the relation
+/// rows, then the summaries of the pairs the limit keeps.
 pub(crate) async fn usages(
     exec: &mut Exec<'_>,
     query: &UsageQuery,
@@ -236,8 +235,8 @@ pub(crate) async fn usages(
         }
     }
 
-    // TC-STORAGE-11: site group in registry order, sources under `/_data` first, the title key on
-    // the first site of the group (missing last), `seq`; the pairs of one source in site order.
+    // Usage order: site group in registry order, sources under `/_data` first, the title key on the
+    // first site of the group (missing last), `seq`; the pairs of one source in site order.
     pairs.sort_by(|a, b| {
         (a.group, !a.data)
             .cmp(&(b.group, !b.data))

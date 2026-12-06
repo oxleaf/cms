@@ -1,3 +1,3 @@
-// @oxleaf/core: the framework-neutral entry (docs/spec/delivery.md). The package is a skeleton
-// until the slice that builds site delivery; it exports nothing yet.
+// @oxleaf/core: the framework-neutral entry. The package is a skeleton until site delivery exists;
+// it exports nothing yet.
 export {};

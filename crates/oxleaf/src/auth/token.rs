@@ -1,22 +1,21 @@
-//! Agent tokens (docs/spec/editorial-access.md 13): the token store, token authentication and the
-//! read `token_list`.
+//! Agent tokens: the token store, token authentication and the read `token_list`.
 //!
 //! A token belongs to one user, its owner, and lets an agent or a script act through MCP and the
-//! CLI with a subset of the owner's permissions (13.1). Its secret is `oxl_` followed by 43
-//! characters of unpadded base64url (32 random bytes). The secret is handed out once and stored
-//! only as the lowercase hex SHA-256 of the whole secret; it never appears in a list, an audit
-//! entry, an event, the write log or a log line, and no `Debug` form of this module shows it.
+//! CLI with a subset of the owner's permissions. Its secret is `oxl_` followed by 43 characters of
+//! unpadded base64url (32 random bytes). The secret is handed out once and stored only as the
+//! lowercase hex SHA-256 of the whole secret; it never appears in a list, an audit entry, an event,
+//! the write log or a log line, and no `Debug` form of this module shows it.
 //!
-//! - [`authenticate_token`] resolves a secret to its [`TokenIdentity`] (13.2). Like
+//! - [`authenticate_token`] resolves a secret to its [`TokenIdentity`]. Like
 //!   `oxleaf::auth::sign_in` it gets the app's storage from the app context.
-//! - [`TokenList`] is the read `token_list` (13.5, docs/spec/actions.md 8.3).
-//! - `oxleaf::auth::provision::token` creates a token without an acting user (11.11), through the
-//!   form rules of this module; the actions `CreateToken` and `RevokeToken` (13.4) use the same
-//!   rules and the same store.
+//! - [`TokenList`] is the read `token_list`.
+//! - `oxleaf::auth::provision::token` creates a token without an acting user, through the form
+//!   rules of this module; the actions `CreateToken` and `RevokeToken` use the same rules and the
+//!   same store.
 //!
 //! The table `oxleaf_tokens` is read and written only here (and created by its migration). Its
 //! column `seq`, the insertion order, breaks the tie of the newest-first order when two tokens
-//! share `created_at` (docs/spec/architecture.md 4.1).
+//! share `created_at`.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -37,11 +36,10 @@ use crate::schema::{FieldPath, Problem, Tier};
 use crate::site::SiteRegistry;
 use crate::storage::{Exec, StoredJson, Tx, database_error};
 
-/// The text every secret starts with (13.1).
+/// The text every secret starts with.
 pub const SECRET_PREFIX: &str = "oxl_";
 
-/// The leaf actions a token's scopes may hold, in the order of 12.1 (13.3): never `translate`
-/// or `move`.
+/// The leaf actions a token's scopes may hold, in declaration order: never `translate` or `move`.
 pub(crate) const SCOPE_ACTIONS: [LeafAction; 4] = [
     LeafAction::View,
     LeafAction::Edit,
@@ -49,11 +47,11 @@ pub(crate) const SCOPE_ACTIONS: [LeafAction; 4] = [
     LeafAction::Delete,
 ];
 
-/// The most characters a token's name has, after trimming (13.4 step 3).
+/// The most characters a token's name has, after trimming.
 const NAME_MAX: u32 = 80;
 
-/// The message keys of the token form rules (13.4 step 3). The admin's two bundles ship their
-/// texts (editorial-access.md 4.3, admin-architecture.md); a problem carries only the key.
+/// The message keys of the token form rules. The admin's two bundles ship their texts; a problem
+/// carries only the key.
 ///
 /// - `tokens.nameTaken`: "You already have a token with this name." / "Je hebt al een token met
 ///   deze naam."
@@ -61,18 +59,18 @@ const NAME_MAX: u32 = 80;
 const NAME_TAKEN: &str = "tokens.nameTaken";
 const SCOPE_REQUIRED: &str = "tokens.scopeRequired";
 
-/// A successful authentication stores its time when the stored one is older than this (13.2).
+/// A successful authentication stores its time when the stored one is older than this.
 const LAST_USE_GRANULARITY: SignedDuration = SignedDuration::from_secs(60);
 
-/// A token whose remaining time is at most this is `soon` to expire (13.5, D-EDIT-70).
+/// A token whose remaining time is at most this is `soon` to expire.
 const SOON: SignedDuration = SignedDuration::from_hours(7 * 24);
 
-/// A token's scopes (13.1): a site handle to a list of `view`, `edit`, `publish` and `delete`.
-/// The JSON form is `{ "<site>": ["view", "edit"] }`.
+/// A token's scopes: a site handle to a list of `view`, `edit`, `publish` and `delete`. The JSON
+/// form is `{ "<site>": ["view", "edit"] }`.
 pub type TokenScopes = BTreeMap<String, Vec<LeafAction>>;
 
-/// What [`authenticate_token`] resolves a secret to (13.2): the token, its owner, its name, the
-/// owner's name and the token's scopes. It holds no secret.
+/// What [`authenticate_token`] resolves a secret to: the token, its owner, its name, the owner's
+/// name and the token's scopes. It holds no secret.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TokenIdentity {
     pub token: TokenId,
@@ -82,20 +80,19 @@ pub struct TokenIdentity {
     pub scopes: BTreeMap<String, Vec<LeafAction>>,
 }
 
-/// Resolves the secret of an agent token to its identity (13.2). `AgentTokenAuth` on `/mcp`,
-/// `oxleaf:mcp` and the CLI with `OXLEAF_TOKEN` call it.
+/// Resolves the secret of an agent token to its identity. `AgentTokenAuth` on `/mcp`, `oxleaf:mcp`
+/// and the CLI with `OXLEAF_TOKEN` call it.
 ///
 /// On success the token's `last_used_at` becomes the app clock's now when it is null or more than
-/// 60 seconds old, in a transaction of its own; that write is no action, so it adds no audit
-/// entry, no event and no write-log entry (docs/spec/editorial-access.md 14.1). The secret is
-/// never logged.
+/// 60 seconds old, in a transaction of its own; that write is no action, so it adds no audit entry,
+/// no event and no write-log entry. The secret is never logged.
 ///
 /// # Errors
 ///
-/// `Unauthenticated`, always with the same message (docs/spec/actions.md 4.2), when the secret
-/// does not start with `oxl_`, when no token has its hash (never created, or revoked), when the
-/// app clock's now is at or past the token's `expires_at`, and when the owner is not `active`;
-/// `Internal` when the database fails.
+/// `Unauthenticated`, always with the same message, when the secret does not start with `oxl_`,
+/// when no token has its hash (never created, or revoked), when the app clock's now is at or past
+/// the token's `expires_at`, and when the owner is not `active`; `Internal` when the database
+/// fails.
 ///
 /// # Panics
 ///
@@ -132,7 +129,7 @@ pub async fn authenticate_token(secret: &str) -> Result<TokenIdentity, Error> {
     })
 }
 
-/// The one answer to a secret that does not authenticate (13.2, actions.md 4.2).
+/// The one answer to a secret that does not authenticate.
 pub(crate) fn unauthenticated() -> Error {
     Error::new(
         ErrorKind::Unauthenticated,
@@ -140,8 +137,6 @@ pub(crate) fn unauthenticated() -> Error {
         ErrorData::None,
     )
 }
-
-// --- The secret ----------------------------------------------------------------------------------
 
 /// A new secret: `oxl_` and 43 characters of unpadded base64url from 32 random bytes, with its
 /// stored hash. Its `Debug` form shows neither.
@@ -173,9 +168,7 @@ pub(crate) fn secret_hash(text: &str) -> String {
     secret::hash(text)
 }
 
-// --- Scopes and the form rules (13.4 steps 2 to 5) -----------------------------------------------
-
-/// Checks the handles and actions of scopes against the registration (13.4 step 2).
+/// Checks the handles and actions of scopes against the registration.
 ///
 /// # Errors
 ///
@@ -205,9 +198,9 @@ pub(crate) fn check_scopes(scopes: &TokenScopes, sites: &SiteRegistry) -> Result
     Ok(())
 }
 
-/// The problems of the form rules of 13.4 step 3, in this order: `name` has 1 to 80 characters
-/// after trimming (`validation.required`, `validation.maxLength` with `max`), the owner has no
-/// other token with that name (`tokens.nameTaken`), and at least one site has at least one action
+/// The problems of the token form rules, in this order: `name` has 1 to 80 characters after
+/// trimming (`validation.required`, `validation.maxLength` with `max`), the owner has no other
+/// token with that name (`tokens.nameTaken`), and at least one site has at least one action
 /// (`tokens.scopeRequired` on `scopes`). `name` is the trimmed name.
 ///
 /// # Errors
@@ -258,8 +251,8 @@ pub(crate) fn form_failed(problems: Vec<Problem>) -> Error {
     )
 }
 
-/// The scopes as a token stores them (13.4 step 4): `view` added to every site that has another
-/// action, each action once and in the order of 12.1, and a site without an action left out.
+/// The scopes as a token stores them: `view` added to every site that has another action, each
+/// action once and in declaration order, and a site without an action left out.
 pub(crate) fn with_view(scopes: &TokenScopes) -> TokenScopes {
     scopes
         .iter()
@@ -274,9 +267,9 @@ pub(crate) fn with_view(scopes: &TokenScopes) -> TokenScopes {
         .collect()
 }
 
-/// Whether at least one site and action of the scopes is not held by the owner, whose access
-/// `held` is (13.5 `scopes_exceeded`, 13.4 step 5): a site's leaf actions are the union over the
-/// owner's assignments that cover it, a panel-limited one included.
+/// Whether at least one site and action of the scopes is not held by the owner, whose access `held`
+/// is (`scopes_exceeded`): a site's leaf actions are the union over the owner's assignments that
+/// cover it, a panel-limited one included.
 pub(crate) fn exceeds(scopes: &TokenScopes, held: &AccessSummary) -> bool {
     scopes.iter().any(|(site, actions)| {
         let on_site = held.sites.iter().find(|access| access.site == *site);
@@ -305,15 +298,13 @@ fn invalid(pointer: &str, code: &str, message: &str) -> Error {
     )
 }
 
-// --- The store -----------------------------------------------------------------------------------
-
 /// A token as `oxleaf_tokens` stores it, without its secret hash and insertion order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TokenRecord {
     pub(crate) id: TokenId,
     pub(crate) owner: UserId,
     pub(crate) name: String,
-    /// As stored: `view` with every other action, in the order of 12.1.
+    /// As stored: `view` with every other action, in declaration order.
     pub(crate) scopes: TokenScopes,
     pub(crate) created_at: Timestamp,
     pub(crate) expires_at: Timestamp,
@@ -328,13 +319,12 @@ pub(crate) struct FoundToken {
     pub(crate) owner_status: UserStatus,
 }
 
-/// The error of a failed statement: `Unavailable` for a busy database, else `Internal`
-/// (docs/spec/storage.md 5.5 rule 9).
+/// The error of a failed statement: `Unavailable` for a busy database, else `Internal`.
 fn query_error(error: laravel::Error) -> Error {
     Error::from(database_error(error))
 }
 
-/// The builder on `oxleaf_tokens`, a crate-private model (13.1, D-FIT-05), on `exec`.
+/// The builder on `oxleaf_tokens`, a crate-private model, on `exec`.
 fn tokens(exec: &Exec<'_>) -> Result<Builder, Error> {
     Ok(exec.table(models::Token::META.table)?)
 }
@@ -531,7 +521,7 @@ async fn set_last_used(tx: &mut Tx, id: TokenId, at: Timestamp) -> Result<(), Er
 }
 
 /// The identifiers of `ids` that are stored tokens: the `target.state` of an audit entry whose
-/// target is a token (editorial-access.md 14.2: `gone` once revoked).
+/// target is a token (`gone` once revoked).
 ///
 /// # Errors
 ///
@@ -551,8 +541,6 @@ pub(crate) async fn existing_in(
     Ok(rows.into_iter().collect())
 }
 
-// --- token_list (13.5) ---------------------------------------------------------------------------
-
 /// The input of `token_list`: the tokens of one user, newest first.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
@@ -571,7 +559,7 @@ pub struct TokenItems {
     pub items: Vec<TokenSummary>,
 }
 
-/// One token of `token_list` (13.5). It never holds the secret or its hash.
+/// One token of `token_list`. It never holds the secret or its hash.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct TokenSummary {
     pub id: TokenId,
@@ -601,7 +589,7 @@ pub struct TokenOwner {
     pub name: String,
 }
 
-/// How close a token is to its expiry (13.5, D-EDIT-70).
+/// How close a token is to its expiry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct TokenExpiry {
     pub state: ExpiryState,
@@ -660,8 +648,8 @@ impl Read for TokenList {
 
     async fn run(self, cx: &ReadCx<'_>) -> Result<TokenItems, Error> {
         let principal = cx.principal();
-        // 13.5: the actor must be a user. A token never gets here (user only); the `system`
-        // actor has no tokens of its own.
+        // The actor must be a user. A token never gets here (user only); the `system` actor has no
+        // tokens of its own.
         let Actor::User { user: reader } = *principal.actor() else {
             return Err(Error::new(
                 ErrorKind::PermissionDenied,
@@ -674,8 +662,7 @@ impl Read for TokenList {
             ));
         };
         let owner = self.user.unwrap_or(reader);
-        // The capability does not depend on the target, so it comes before the lookup
-        // (actions.md 4.4).
+        // The capability does not depend on the target, so it comes before the lookup.
         if owner != reader {
             cx.access()
                 .capability(principal, Capability::TokensManageAll, None)

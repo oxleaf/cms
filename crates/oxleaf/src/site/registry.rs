@@ -1,4 +1,4 @@
-//! The registry of sites and site groups (docs/spec/multisite.md 2.5).
+//! The registry of sites and site groups.
 
 use std::sync::Arc;
 
@@ -109,9 +109,9 @@ impl Site {
         &self.inner.prefix
     }
 
-    /// The URL path of a path within the site (multisite.md 4.5): the prefix followed by the
-    /// path. For the path `/` of a site with a prefix that is the prefix followed by `/`
-    /// (`/nl/`). A path without its leading `/` gets one.
+    /// The URL path of a path within the site: the prefix followed by the path. For the path `/` of
+    /// a site with a prefix that is the prefix followed by `/` (`/nl/`). A path without its leading
+    /// `/` gets one.
     #[must_use]
     pub fn url_path(&self, path: &str) -> String {
         if path.starts_with('/') {
@@ -135,11 +135,11 @@ pub struct SiteRegistry {
     groups: Vec<SiteGroup>,
     admin_origin: String,
     admin_host_key: String,
-    /// The host key of `APP_URL`, one of the known host keys (multisite.md 3.1). `None` when
-    /// `APP_URL` does not parse as an origin while `OXLEAF_ADMIN_URL` gives the admin origin.
+    /// The host key of `APP_URL`, one of the known host keys. `None` when `APP_URL` does not parse
+    /// as an origin while `OXLEAF_ADMIN_URL` gives the admin origin.
     app_host_key: Option<String>,
-    /// The known host keys (multisite.md 3.1): every site's, the admin host key and the host key
-    /// of `APP_URL`, sorted ascending by byte, each once.
+    /// The known host keys: every site's, the admin host key and the host key of `APP_URL`, sorted
+    /// ascending by byte, each once.
     known_host_keys: Vec<String>,
 }
 
@@ -222,9 +222,9 @@ impl SiteRegistry {
         self.app_host_key.as_deref()
     }
 
-    /// The known host keys (multisite.md 3.1), sorted ascending by byte: the host key of every
-    /// site, the admin host key and the host key of `APP_URL`. A subdomain of a known host is
-    /// not known unless it is listed itself.
+    /// The known host keys, sorted ascending by byte: the host key of every site, the admin host
+    /// key and the host key of `APP_URL`. A subdomain of a known host is not known unless it is
+    /// listed itself.
     #[must_use]
     pub(crate) fn known_host_keys(&self) -> &[String] {
         &self.known_host_keys

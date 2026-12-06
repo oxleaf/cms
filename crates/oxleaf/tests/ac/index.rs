@@ -1,5 +1,5 @@
-//! INDEX: typed indexes, their maintenance, fingerprints and staleness (docs/spec/storage.md 8),
-//! and the search documents the same writes maintain (11.3, 11.7).
+//! INDEX: typed indexes, their maintenance, fingerprints and staleness, and the search documents
+//! the same writes maintain.
 //!
 //! The tests whose names start with `ac_` are the checks of their ACs. The others test what the
 //! ACs stand on; they carry no AC ID. Every test runs on both databases.
@@ -124,8 +124,6 @@ async fn all_index_rows(app: &TestApp, leaf: &str) -> Vec<String> {
     }
     rows
 }
-
-// --- ACs ---------------------------------------------------------------------------------------
 
 #[laravel::test]
 async fn ac_index_01_the_plan_lists_the_indexed_fields_in_schema_order() {
@@ -393,8 +391,6 @@ async fn ac_index_12_an_empty_database_has_every_scope_current() {
     assert_eq!(scopes, ["*", "datum", "folder", "item"]);
 }
 
-// --- Fingerprints and staleness (8.6) ------------------------------------------------------------
-
 #[laravel::test]
 async fn lab_base_and_the_ux_seed_load_with_nothing_stale() {
     let lab = lab::base_app().await;
@@ -477,8 +473,6 @@ async fn a_fingerprint_changes_with_the_indexed_fields_and_nothing_else() {
     assert_eq!(note.kind, Some(IndexKind::Text));
     assert!(note.searchable);
 }
-
-// --- Maintenance: skipping unchanged rows (8.4) and search documents (11.3) -------------------
 
 /// The search documents of a leaf as (site, title key, updated at), ordered by site.
 async fn leaf_documents(app: &TestApp, leaf: &str) -> Vec<(String, String, String)> {
@@ -753,7 +747,7 @@ async fn asset_documents_are_put_replaced_and_removed() {
     assert_eq!(app.database().count("oxleaf_search").await, 0);
 }
 
-/// Titles in the scripts of storage.md FA-5 and FA-9.
+/// Titles in the scripts the search engines must tokenize.
 const SCRIPTS: [&str; 6] = [
     "Écho Straße Ærø",
     "Καλημέρα κόσμε",
@@ -828,9 +822,9 @@ async fn engine_finds(app: &TestApp, doc_key: &str, prefix: &str) -> bool {
     !rows.is_empty()
 }
 
-/// storage.md FA-5 (SQLite: FTS5's `unicode61` keeps every token of 11.2 whole) and FA-9
-/// (Postgres: `array_to_tsvector`, `string_to_array` and a cast to `tsquery`): the engine holds
-/// exactly storage's tokens and finds each by its first character as a prefix term.
+/// SQLite (FTS5's `unicode61` keeps every token of storage's tokenizer whole) and Postgres
+/// (`array_to_tsvector`, `string_to_array` and a cast to `tsquery`): the engine holds exactly
+/// storage's tokens and finds each by its first character as a prefix term.
 #[laravel::test]
 async fn the_engine_keeps_storages_tokens_whole_in_every_script() {
     let app = lab::base_app().await;
@@ -860,10 +854,9 @@ async fn the_engine_keeps_storages_tokens_whole_in_every_script() {
     }
 }
 
-// --- Queries in their data form (10.9) and admin search (11.4 to 11.6) ------------------------
-//
-// The typed query builder is S-12's; these checks express a builder query as the `QuerySpec` it
-// produces ("the working-draft query on `Item` for `lab-en`" restricts to `content_types: ["item"]`).
+// The typed query builder does not exist yet; these checks express a builder query as the
+// `QuerySpec` it produces ("the working-draft query on `Item` for `lab-en`" restricts to
+// `content_types: ["item"]`).
 
 /// The data form of `leaves().site(site)`: published reads, no restriction, ordered by position.
 fn leaves_query(site: &str, variant: Variant) -> QuerySpec {
@@ -1035,8 +1028,6 @@ fn ux_leaf(app: &TestApp, name: &str) -> LeafId {
     LeafId::from_uuid(app.id(name)).expect("a fixture id is never nil")
 }
 
-// --- ACs ----------------------------------------------------------------------------------------
-
 #[laravel::test]
 async fn ac_index_08_a_query_through_the_tx_reads_its_own_working_draft() {
     let app = lab::base_app().await;
@@ -1052,7 +1043,7 @@ async fn ac_index_08_a_query_through_the_tx_reads_its_own_working_draft() {
         .expect("written");
 
     assert_eq!(found(&tx, &spec).await, ["lab.c"]);
-    // The handle sees only committed state (5.5 rule 3).
+    // The handle sees only committed state.
     assert!(found(&*storage, &spec).await.is_empty());
     tx.rollback().await.expect("rolled back");
 }
@@ -1100,8 +1091,6 @@ async fn ac_index_13_a_stale_content_type_refuses_queries_on_its_index_keys() {
         assert_eq!(storage.count(&spec).await, Err(stale.clone()), "{spec:?}");
     }
 }
-
-// --- Kit tests: queries ---------------------------------------------------------------------------
 
 /// The results of AC-QUERY-08: an order by a number, published and working draft.
 #[laravel::test]
@@ -1385,7 +1374,7 @@ async fn a_reference_anywhere_includes_blocks_and_rich_text() {
     );
 }
 
-/// 10.8: every refused query is refused before a statement runs.
+/// Every refused query is refused before a statement runs.
 #[laravel::test]
 async fn a_query_is_checked_completely_before_any_statement() {
     let app = lab::base_app().await;
@@ -1549,7 +1538,7 @@ async fn a_query_is_checked_completely_before_any_statement() {
     assert_eq!(storage.statements_executed(), before);
 }
 
-/// 10.4: `count` ignores order, limit and offset, and the terminal.
+/// `count` ignores order, limit and offset, and the terminal.
 #[laravel::test]
 async fn count_ignores_order_limit_offset_and_the_terminal() {
     let app = lab::base_app().await;
@@ -1570,7 +1559,7 @@ async fn count_ignores_order_limit_offset_and_the_terminal() {
     );
 }
 
-/// 13.2: the statement budgets of the reads.
+/// The statement budgets of the reads.
 #[laravel::test]
 async fn reads_keep_their_statement_budgets() {
     // A fresh boot over `Lab/base`: this app has not read `oxleaf_index_state` yet. The read that
@@ -1649,8 +1638,8 @@ async fn reads_keep_their_statement_budgets() {
     assert_eq!(grew(), 1, "index_status");
 }
 
-/// 10.5, TC-STORAGE-03: placeholders come only with `include_absent`, match no field filter,
-/// and order by their display title (the results of AC-QUERY-33).
+/// Placeholders come only with `include_absent`, match no field filter, and order by their
+/// display title (the results of AC-QUERY-33).
 #[laravel::test]
 async fn placeholders_come_with_include_absent_and_match_no_field_filter() {
     let app = lab::base_app().await;
@@ -1703,7 +1692,7 @@ async fn placeholders_come_with_include_absent_and_match_no_field_filter() {
     assert_eq!(found(&*storage, &without).await, ["lab.a"]);
 }
 
-/// 10.7: tree sets and scopes restrict inside the statement; an unknown leaf selects nothing.
+/// Tree sets and scopes restrict inside the statement; an unknown leaf selects nothing.
 #[laravel::test]
 async fn tree_sets_and_scopes_restrict_the_read() {
     let app = lab::base_app().await;
@@ -1813,7 +1802,7 @@ async fn tree_sets_and_scopes_restrict_the_read() {
     assert!(found(&*storage, &ids).await.is_empty());
 }
 
-/// 10.4, 10.9: documents in the order of the summaries, child counts and values.
+/// Documents in the order of the summaries, child counts and values.
 #[laravel::test]
 async fn a_read_loads_documents_child_counts_and_values() {
     let app = lab::base_app().await;
@@ -1917,8 +1906,8 @@ async fn a_read_loads_documents_child_counts_and_values() {
     assert_eq!(c["flag"], [IndexValue::Bool(false)]);
 }
 
-/// 10.4, 13.2: values come in the statement of the page: with an order, a cut, child counts,
-/// documents and the rows of the variant read.
+/// Values come in the statement of the page: with an order, a cut, child counts, documents and
+/// the rows of the variant read.
 #[laravel::test]
 async fn values_come_with_the_page_in_its_order() {
     let app = lab::base_app().await;
@@ -2025,7 +2014,7 @@ async fn values_come_with_the_page_in_its_order() {
     );
 }
 
-/// 10.6: a single relation orders by its target's title key on the same site and variant.
+/// A single relation orders by its target's title key on the same site and variant.
 #[laravel::test]
 async fn a_single_relation_orders_by_the_title_of_its_target() {
     let app = lab::base_app().await;
@@ -2054,7 +2043,7 @@ async fn a_single_relation_orders_by_the_title_of_its_target() {
     tx.rollback().await.expect("rolled back");
 }
 
-/// 10.6: system keys, explicit system keys, several keys and the cut.
+/// System keys, explicit system keys, several keys and the cut.
 #[laravel::test]
 async fn system_keys_order_and_limit_and_offset_cut() {
     let app = lab::base_app().await;
@@ -2110,7 +2099,7 @@ async fn system_keys_order_and_limit_and_offset_cut() {
     assert!(found(&*storage, &several).await.is_empty());
 }
 
-/// 10.2, 10.5: `matching` and `statuses` restrict working-draft reads.
+/// `matching` and `statuses` restrict working-draft reads.
 #[laravel::test]
 async fn matching_and_statuses_restrict_working_draft_reads() {
     let app = lab::base_app().await;
@@ -2151,7 +2140,7 @@ async fn matching_and_statuses_restrict_working_draft_reads() {
     assert!(found(&*storage, &statuses(Vec::new())).await.is_empty());
 }
 
-/// 8.6: on a stale content type only reads on its index keys are refused.
+/// On a stale content type only reads on its index keys are refused.
 #[laravel::test]
 async fn a_stale_content_type_still_answers_reads_without_index_keys() {
     let base = lab::base_app().await;
@@ -2187,8 +2176,8 @@ async fn a_stale_content_type_still_answers_reads_without_index_keys() {
         hits(&*storage, &search("alpha", &["lab-en"])).await.total,
         1
     );
-    // A refused query reads `oxleaf_index_state` again first, as storage's bookkeeping: the
-    // refusal executes no counted statement (10.8), however often it is repeated.
+    // A refused query reads `oxleaf_index_state` again first, as storage's bookkeeping: the refusal
+    // executes no counted statement, however often it is repeated.
     let before = storage.statements_executed();
     for _ in 0..2 {
         assert!(matches!(
@@ -2204,8 +2193,6 @@ async fn a_stale_content_type_still_answers_reads_without_index_keys() {
     }
     assert_eq!(storage.statements_executed(), before);
 }
-
-// --- Kit tests: admin search ----------------------------------------------------------------------
 
 /// The results of AC-FTS-02: a prefix of the title key.
 #[laravel::test]
@@ -2365,8 +2352,8 @@ async fn a_diaeresis_matches_the_same_as_without_it() {
     }
 }
 
-/// 11.4 to 11.6: the text column, placeholders, scope, content types, the order of the sites and
-/// paging with a total before the cut.
+/// The text column, placeholders, scope, content types, the order of the sites and paging with a
+/// total before the cut.
 #[laravel::test]
 async fn a_leaf_search_restricts_and_pages_in_the_statement() {
     let app = lab::base_app().await;
@@ -2466,7 +2453,7 @@ async fn a_leaf_search_restricts_and_pages_in_the_statement() {
     tx.rollback().await.expect("rolled back");
 }
 
-/// 11.4, 11.6: the refusals of a leaf search.
+/// The refusals of a leaf search.
 #[laravel::test]
 async fn a_leaf_search_refuses_long_queries_bad_limits_and_unknown_sites() {
     let app = lab::base_app().await;
@@ -2496,7 +2483,7 @@ async fn a_leaf_search_refuses_long_queries_bad_limits_and_unknown_sites() {
     ));
     let page = hits(&*storage, &search("alpha", &[])).await;
     assert_eq!((page.items.len(), page.total), (0, 0));
-    // Operators are ordinary tokens (11.4 rule 4).
+    // Operators are ordinary tokens.
     assert!(
         hits(&*storage, &search("alpha OR zzz", &["lab-en"]))
             .await
@@ -2511,7 +2498,7 @@ async fn a_leaf_search_refuses_long_queries_bad_limits_and_unknown_sites() {
     );
 }
 
-/// 11.5, 11.6: asset searches with their profiles, tiers and order.
+/// Asset searches with their profiles, tiers and order.
 #[laravel::test]
 async fn an_asset_search_matches_its_profile_in_rank_order() {
     let app = lab::base_app().await;
@@ -2630,10 +2617,8 @@ async fn an_asset_search_matches_its_profile_in_rank_order() {
     );
 }
 
-// --- Rebuild (8.6) -------------------------------------------------------------------------------
-
-/// An app with the schema `variant` over a database that holds `Lab/base` (harness.md 4.3 rule
-/// 11), and the app that wrote it.
+/// An app with the schema `variant` over a database that holds `Lab/base`, and the app that wrote
+/// it.
 async fn lab_base_opened_with(variant: fn(&mut oxleaf::Oxleaf)) -> (TestApp, TestApp) {
     let base = lab::base_app().await;
     let store = base.store();
@@ -2720,8 +2705,8 @@ async fn ac_index_15_a_rebuild_makes_a_stale_content_type_current() {
     assert_eq!(rows[0]["fingerprint"], json!(plan.fingerprint("item")));
 }
 
-/// storage.md 8.6: a scope found current inside a framework transaction is remembered only once
-/// the outermost transaction commits, so a caller's rollback of a rebuild leaves it stale.
+/// A scope found current inside a framework transaction is remembered only once the outermost
+/// transaction commits, so a caller's rollback of a rebuild leaves it stale.
 #[laravel::test]
 async fn a_rebuild_that_a_callers_transaction_rolls_back_leaves_the_scope_stale() {
     let (app, _base) = lab_base_opened_with(lab::configure_v2).await;

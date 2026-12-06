@@ -1,17 +1,17 @@
 //! The one place per write primitive where the derived rows of a document are brought up to date
-//! inside the `Tx` of the write (docs/spec/storage.md 5.5 rule 2): the typed index rows (8.4),
-//! the relation index (9.2) and the search documents (11.3, 11.7), with the digests
-//! `draft_derived` and `live_derived` that let a write skip rows whose content did not change.
+//! inside the `Tx` of the write: the typed index rows, the relation index and the search documents,
+//! with the digests `draft_derived` and `live_derived` that let a write skip rows whose content did
+//! not change.
 //!
-//! The primitives of sections 6 and 7 compute a [`Derived`] from the document they store, write
-//! its digest in the same statement as their own columns, and call these functions after their
-//! primary rows. Every multi-row write is one statement per table (13.1).
+//! The tree and document primitives compute a [`Derived`] from the document they store, write its
+//! digest in the same statement as their own columns, and call these functions after their primary
+//! rows. Every multi-row write is one statement per table.
 //!
 //! Search documents: one per row of `oxleaf_localizations` (placeholders too) and one per asset
-//! outside the trash. Each has three token columns that storage produced (11.2): on Postgres as
-//! `tsvector`s built with `array_to_tsvector(string_to_array(…))` (FA-9), on SQLite as an FTS5 row
-//! whose rowid is the document's id. A document's `updated_at` is when the working draft was
-//! written; a placeholder's is that of its fallback localization (11.3).
+//! outside the trash. Each has three token columns that storage produced: on Postgres as
+//! `tsvector`s built with `array_to_tsvector(string_to_array(…))`, on SQLite as an FTS5 row whose
+//! rowid is the document's id. A document's `updated_at` is when the working draft was written; a
+//! placeholder's is that of its fallback localization.
 
 use laravel::time::Timestamp;
 
@@ -23,7 +23,7 @@ use super::{Backend, Document, StorageError};
 use crate::id::{AssetId, LeafId};
 use crate::search::AssetSearchDoc;
 
-/// The four typed index tables (3.6).
+/// The four typed index tables.
 pub(crate) const INDEX_TABLES: [&str; 4] = [
     "oxleaf_index_text",
     "oxleaf_index_number",
@@ -34,9 +34,7 @@ pub(crate) const INDEX_TABLES: [&str; 4] = [
 /// Relation rows per `INSERT`, well below every bind limit.
 const RELATION_CHUNK: usize = 1_000;
 
-// --- The derived rows of a stored copy -----------------------------------------------------------
-
-/// The derived rows of one working draft or live version, and their digest (8.4).
+/// The derived rows of one working draft or live version, and their digest.
 #[derive(Clone, Debug)]
 pub(crate) struct Derived {
     extracted: Extracted,
@@ -106,10 +104,9 @@ impl<'a> Previous<'a> {
 }
 
 /// The working draft of (`leaf`, `site`) was written at `at`: its `draft` index and relation rows
-/// and its search document follow `derived` (8.4, 9.2, 11.7). When the digest is unchanged only
-/// the documents' `updated_at` follows (the localization's own and that of the placeholders whose
-/// fallback it is). `title_changed`: the caller refreshes the placeholders, which carries their
-/// `updated_at` too.
+/// and its search document follow `derived`. When the digest is unchanged only the documents'
+/// `updated_at` follows (the localization's own and that of the placeholders whose fallback it is).
+/// `title_changed`: the caller refreshes the placeholders, which carries their `updated_at` too.
 pub(crate) async fn draft_written(
     exec: &mut Exec<'_>,
     leaf: LeafId,
@@ -151,7 +148,7 @@ pub(crate) async fn draft_written(
 }
 
 /// The live version of (`leaf`, `site`) was replaced by `publish`: its `live` index and relation
-/// rows follow `derived` (8.4, 9.2); nothing is written when the digest is unchanged.
+/// rows follow `derived`; nothing is written when the digest is unchanged.
 pub(crate) async fn live_written(
     exec: &mut Exec<'_>,
     leaf: LeafId,
@@ -169,7 +166,7 @@ pub(crate) async fn live_written(
 }
 
 /// The live version of (`leaf`, `site`) was deleted by `unpublish`: its `live` index and relation
-/// rows go (8.4, 9.2). The caller clears `live_derived`.
+/// rows go. The caller clears `live_derived`.
 pub(crate) async fn live_removed(
     exec: &mut Exec<'_>,
     leaf: LeafId,
@@ -182,9 +179,8 @@ pub(crate) async fn live_removed(
     delete_rows(exec, leaf, site, "live").await
 }
 
-/// A leaf was created with one placeholder row per site of its group at `at` (6.2): each
-/// placeholder has a search document with the empty title until the leaf has a localization
-/// (11.3).
+/// A leaf was created with one placeholder row per site of its group at `at`: each placeholder has
+/// a search document with the empty title until the leaf has a localization.
 pub(crate) async fn leaf_created(
     exec: &mut Exec<'_>,
     leaf: LeafId,
@@ -194,8 +190,8 @@ pub(crate) async fn leaf_created(
     put_placeholder_documents(exec, leaf, sites, "", at).await
 }
 
-/// Inserts or replaces the search documents of placeholders of `leaf` on `sites`, with the
-/// display title `title` and the time `updated_at` (11.3). One statement per table.
+/// Inserts or replaces the search documents of placeholders of `leaf` on `sites`, with the display
+/// title `title` and the time `updated_at`. One statement per table.
 pub(crate) async fn put_placeholder_documents(
     exec: &mut Exec<'_>,
     leaf: LeafId,
@@ -219,9 +215,9 @@ pub(crate) async fn put_placeholder_documents(
     put_documents(exec, &docs).await
 }
 
-/// The placeholders of `leaf` on `sites` got the display title `title` from `fallback` (4.5):
-/// their search documents carry it, with the `updated_at` of the fallback localization (11.3).
-/// Without a fallback (no localization yet) the title is empty and `updated_at` stays.
+/// The placeholders of `leaf` on `sites` got the display title `title` from `fallback`: their
+/// search documents carry it, with the `updated_at` of the fallback localization. Without a
+/// fallback (no localization yet) the title is empty and `updated_at` stays.
 pub(crate) async fn placeholders_refreshed(
     exec: &mut Exec<'_>,
     leaf: LeafId,
@@ -277,8 +273,8 @@ pub(crate) async fn placeholders_refreshed(
 }
 
 /// Deletes the search rows, the relation rows whose source they are and the typed index rows of
-/// every leaf whose lineage starts with `lineage`, in that order: the first three steps of
-/// `purge` (6.7). Relation rows that point at those leaves stay.
+/// every leaf whose lineage starts with `lineage`, in that order: the first three steps of `purge`.
+/// Relation rows that point at those leaves stay.
 pub(crate) async fn purge_rows(exec: &mut Exec<'_>, lineage: &str) -> Result<(), StorageError> {
     let backend = exec.backend();
     let leaves = "SELECT id FROM oxleaf_leaves WHERE lineage >= $1 AND lineage < $2";
@@ -311,8 +307,6 @@ pub(crate) async fn purge_rows(exec: &mut Exec<'_>, lineage: &str) -> Result<(),
     }
     Ok(())
 }
-
-// --- Rebuild (8.6) ------------------------------------------------------------------------------
 
 /// Deletes the typed index rows and the relation rows of every copy of `leaves` (both variants,
 /// every site): the first step of a rebuild batch, which then inserts the recomputed rows with
@@ -389,10 +383,8 @@ pub(crate) async fn put_leaf_documents(
     Ok(())
 }
 
-// --- Asset search documents (11.7) ---------------------------------------------------------------
-
-/// Inserts or replaces the search document of an asset: the filename in the title column, the
-/// title and alt texts in the text column, the folder path in the extra column (11.3).
+/// Inserts or replaces the search document of an asset: the filename in the title column, the title
+/// and alt texts in the text column, the folder path in the extra column.
 pub(crate) async fn put_asset_doc(
     exec: &mut Exec<'_>,
     doc: AssetSearchDoc,
@@ -444,8 +436,6 @@ pub(crate) async fn remove_asset_doc(
     .await?;
     Ok(())
 }
-
-// --- Rows ----------------------------------------------------------------------------------------
 
 /// Deletes the typed index rows and the relation rows of one copy (`draft` or `live`).
 async fn delete_rows(
@@ -588,7 +578,7 @@ async fn insert_rows(
         .await?;
     }
 
-    // The relation index (9.1): one row per listed reference, `ord` its position in the list.
+    // The relation index: one row per listed reference, `ord` its position in the list.
     let references: Vec<(usize, &super::plan::ReferenceRow)> =
         extracted.references.iter().enumerate().collect();
     for chunk in references.chunks(RELATION_CHUNK) {
@@ -624,8 +614,6 @@ async fn insert_rows(
     Ok(())
 }
 
-// --- Search documents ----------------------------------------------------------------------------
-
 /// One search document as storage writes it.
 struct SearchDoc {
     key: String,
@@ -637,18 +625,18 @@ struct SearchDoc {
     updated_at: Timestamp,
 }
 
-/// `leaf:{leaf id}:{site}` (3.8).
+/// `leaf:{leaf id}:{site}`.
 pub(crate) fn leaf_doc_key(leaf: LeafId, site: &str) -> String {
     format!("leaf:{leaf}:{site}")
 }
 
-/// `asset:{asset id}` (3.8).
+/// `asset:{asset id}`.
 pub(crate) fn asset_doc_key(asset: AssetId) -> String {
     format!("asset:{asset}")
 }
 
 /// The column of `oxleaf_search` that holds the document's id: `doc_id` on Postgres, the FTS5
-/// `rowid` on SQLite (3.8).
+/// `rowid` on SQLite.
 const fn search_key(backend: Backend) -> &'static str {
     match backend {
         Backend::Postgres => "doc_id",
@@ -656,8 +644,7 @@ const fn search_key(backend: Backend) -> &'static str {
     }
 }
 
-/// A `tsvector` from the token string bound as `$n` (3.8): never built by the text search
-/// parser.
+/// A `tsvector` from the token string bound as `$n`: never built by the text search parser.
 fn tsvector(n: usize) -> String {
     format!("array_to_tsvector(string_to_array(${n}, ' '))")
 }

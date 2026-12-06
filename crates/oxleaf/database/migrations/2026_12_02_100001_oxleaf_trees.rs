@@ -1,5 +1,4 @@
-//! `oxleaf_trees` and `oxleaf_leaves` (docs/spec/storage.md 3.1, 3.2), built with the framework's
-//! schema builder in the logical types of 2.2 (3.10).
+//! `oxleaf_trees` and `oxleaf_leaves`, built with the framework's schema builder.
 //!
 //! `seq` is the primary key of `oxleaf_leaves` and the logical key `id` is unique. The
 //! self-reference `parent_id` is added once that unique key exists, because Postgres refuses a

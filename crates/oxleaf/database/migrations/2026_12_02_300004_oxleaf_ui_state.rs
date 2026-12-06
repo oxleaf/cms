@@ -1,6 +1,5 @@
-//! `oxleaf_ui_state` (docs/spec/editorial-access.md 11.1, 11.10), built with the framework's
-//! schema builder in the logical types of docs/spec/storage.md 2.2 (3.10): one row per user,
-//! `recent_leaves` a JSON array of `{ leaf, site }`, newest first, at most 5.
+//! `oxleaf_ui_state`, built with the framework's schema builder: one row per user, `recent_leaves`
+//! a JSON array of `{ leaf, site }`, newest first, at most 5.
 
 use laravel::db::AnyTransaction;
 

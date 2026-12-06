@@ -1,4 +1,4 @@
-//! The compile-fail runner (docs/spec/harness.md 3.5).
+//! The compile-fail runner.
 //!
 //! A `compile-fail` check is a case file `tests/compile-fail/ac_<prefix>_<nn>_<words>.rs` plus
 //! its committed snapshot, the same name with the extension `.stderr`. The case file starts with
@@ -15,8 +15,8 @@
 //! }
 //! ```
 //!
-//! A case passes when compilation fails and the compiler output equals the snapshot. A snapshot
-//! is written (`TRYBUILD=overwrite`) only by the slice that adds or changes the case.
+//! A case passes when compilation fails and the compiler output equals the snapshot. A snapshot is
+//! written (`TRYBUILD=overwrite`) only when a case is added or deliberately changed.
 
 use std::path::{Path, PathBuf};
 

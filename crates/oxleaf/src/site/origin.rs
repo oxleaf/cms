@@ -1,8 +1,8 @@
-//! Origins from the environment (docs/spec/multisite.md 2.3).
+//! Origins from the environment.
 //!
-//! The parser is Oxleaf's own, not a general URL parser: it accepts exactly the absolute
-//! `http` and `https` URLs that name an origin, and it never converts an internationalized host
-//! name to punycode (2.3 step 4 asks for the `xn--` form).
+//! The parser is Oxleaf's own, not a general URL parser: it accepts exactly the absolute `http` and
+//! `https` URLs that name an origin, and it never converts an internationalized host name to
+//! punycode: such a host must be given in its `xn--` form.
 
 use std::fmt;
 use std::net::Ipv6Addr;
@@ -66,8 +66,8 @@ pub(crate) enum PathRule {
     Ignored,
 }
 
-/// Parses a value as an origin with the algorithm of multisite.md 2.3. `Ok(None)` is a value
-/// that counts as unset: empty after trimming ASCII whitespace.
+/// Parses a value as an origin. `Ok(None)` is a value that counts as unset: empty after trimming
+/// ASCII whitespace.
 pub(crate) fn parse_origin(value: &str, path: PathRule) -> Result<Option<Origin>, OriginError> {
     // 1. Trim ASCII whitespace; an empty result counts as unset.
     let value = value.trim_matches(|character: char| character.is_ascii_whitespace());

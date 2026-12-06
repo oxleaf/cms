@@ -1,5 +1,5 @@
-//! The schema `Recursive` (docs/spec/content-model.md 13.2): a block `section` whose blocks field
-//! allows `section` and `note`. Registers `Tree`.
+//! The schema `Recursive`: a block `section` whose blocks field allows `section` and `note`.
+//! Registers `Tree`.
 
 use oxleaf::prelude::*;
 

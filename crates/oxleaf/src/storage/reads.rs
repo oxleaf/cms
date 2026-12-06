@@ -1,9 +1,8 @@
-//! The reads of the storage contract (docs/spec/storage.md 5.1), shared by both backends and by
-//! the storage handle and a `Tx`: each takes the [`Exec`] it runs on. Through the handle every
-//! statement is a single, self-contained statement (5.6); through a `Tx` reads see the
-//! transaction's own writes (5.5 rule 3).
+//! The reads of the storage contract, shared by both backends and by the storage handle and a `Tx`:
+//! each takes the [`Exec`] it runs on. Through the handle every statement is a single,
+//! self-contained statement; through a `Tx` reads see the transaction's own writes.
 //!
-//! Set reads never return a leaf in the trash; point reads by id also answer for one (5.2).
+//! Set reads never return a leaf in the trash; point reads by id also answer for one.
 
 use laravel::db::{AnyRow, FromRow, Value};
 use laravel::time::Timestamp;
@@ -17,8 +16,6 @@ use super::{
 use crate::id::{LeafId, RevisionId};
 use crate::query::{Found, QuerySpec};
 use crate::search::{AssetHit, AssetSearch, LeafHit, LeafSearch, SearchPage};
-
-// --- Leaves: section 10 ----------------------------------------------------------------------------
 
 pub(crate) async fn find(exec: &mut Exec<'_>, spec: &QuerySpec) -> Result<Found, StorageError> {
     super::find::find(exec, spec).await
@@ -58,10 +55,9 @@ pub(crate) async fn load(
     .await
 }
 
-/// One leaf on one site with the document of `variant`, in one statement (13.2), as the reads of
-/// 10.5 return it: outside the trash, and for the working draft a localization (enabled or
-/// disabled, reachable or not); for the live version an enabled, reachable localization with a
-/// live version.
+/// One leaf on one site with the document of `variant`, in one statement, as the leaf reads return
+/// it: outside the trash, and for the working draft a localization (enabled or disabled, reachable
+/// or not); for the live version an enabled, reachable localization with a live version.
 async fn stored_leaf(
     exec: &mut Exec<'_>,
     condition: &str,
@@ -125,7 +121,7 @@ pub(crate) async fn head(
 }
 
 /// Every site of the leaf's group, in the group's site order; rows of a site that is no longer
-/// declared are kept in the database and left out here (section 3).
+/// declared are kept in the database and left out here.
 pub(crate) async fn localizations(
     exec: &mut Exec<'_>,
     leaf: LeafId,
@@ -150,8 +146,8 @@ pub(crate) async fn localizations(
     Ok(summaries)
 }
 
-/// The ancestors of a leaf on a site, from the top down, without the leaf itself and without
-/// the `/_data` system node; leaves in the trash are left out (5.2).
+/// The ancestors of a leaf on a site, from the top down, without the leaf itself and without the
+/// `/_data` system node; leaves in the trash are left out.
 pub(crate) async fn ancestors(
     exec: &mut Exec<'_>,
     leaf: LeafId,
@@ -215,8 +211,6 @@ pub(crate) async fn descendant_count(
         .unwrap_or(0);
     Ok(u64::try_from(count).unwrap_or(0))
 }
-
-// --- Revisions: 7.4 --------------------------------------------------------------------------------
 
 /// The columns of a revision's metadata.
 const REVISION_COLUMNS: &str = "r.id, r.number, r.event, r.actor_kind, r.actor_id, \
@@ -311,8 +305,6 @@ pub(crate) async fn revision(
     }))
 }
 
-// --- The relation index: section 9 -----------------------------------------------------------------
-
 pub(crate) async fn usages(
     exec: &mut Exec<'_>,
     query: &UsageQuery,
@@ -329,8 +321,6 @@ pub(crate) async fn targets(
     super::usages::targets(exec, sources, site, variant).await
 }
 
-// --- Search: section 11 ----------------------------------------------------------------------------
-
 pub(crate) async fn search_leaves(
     exec: &mut Exec<'_>,
     spec: &LeafSearch,
@@ -345,19 +335,17 @@ pub(crate) async fn search_assets(
     super::fulltext::search_assets(exec, spec).await
 }
 
-// --- Maintenance: 8.6, 8.7, 13.3 -------------------------------------------------------------------
-
-/// The stored copies of a content type, page by page (8.7); see `maintenance`.
+/// The stored copies of a content type, page by page; see `maintenance`.
 pub(crate) async fn scan(exec: &mut Exec<'_>, spec: &ScanSpec) -> Result<ScanPage, StorageError> {
     super::maintenance::scan(exec, spec).await
 }
 
-/// Which scopes of the derived rows are stale (8.6); see `index_state`.
+/// Which scopes of the derived rows are stale; see `index_state`.
 pub(crate) async fn index_status(exec: &mut Exec<'_>) -> Result<IndexStatus, StorageError> {
     super::index_state::status(exec).await
 }
 
-/// What storage holds, in aggregate statements (13.3); see `maintenance`.
+/// What storage holds, in aggregate statements; see `maintenance`.
 pub(crate) async fn stats(exec: &mut Exec<'_>) -> Result<StorageStats, StorageError> {
     super::maintenance::stats(exec).await
 }

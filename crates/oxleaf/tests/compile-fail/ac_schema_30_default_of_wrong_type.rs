@@ -1,6 +1,6 @@
 // expect: mismatched types
 //
-// AC-SCHEMA-30 (CE-24): a default is an expression of the field's value type.
+// AC-SCHEMA-30: a default is an expression of the field's value type.
 
 use oxleaf::prelude::*;
 

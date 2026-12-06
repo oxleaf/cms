@@ -1,5 +1,4 @@
-//! The transaction of one action (docs/spec/storage.md 5.1, 5.5) and its write primitives
-//! (sections 6, 7, 8.7, 11.7).
+//! The transaction of one action and its write primitives.
 
 use std::fmt;
 use std::sync::Arc;
@@ -23,11 +22,11 @@ use crate::search::{AssetHit, AssetSearch, LeafHit, LeafSearch, SearchPage};
 
 /// The transaction of one action. Reads through it see its own writes.
 ///
-/// After [`commit`](Tx::commit) all of its writes are visible; after
-/// [`rollback`](Tx::rollback), or when the `Tx` is dropped without `commit`, none of them is,
-/// including rows other modules wrote through the same transaction (5.5 rule 2). Opened inside a
-/// framework transaction of its task, it is a savepoint of that transaction, and `commit` releases
-/// it (rule 4). A `Tx` offers no nesting API of its own.
+/// After [`commit`](Tx::commit) all of its writes are visible; after [`rollback`](Tx::rollback), or
+/// when the `Tx` is dropped without `commit`, none of them is, including rows other modules wrote
+/// through the same transaction. Opened inside a framework transaction of its task, it is a
+/// savepoint of that transaction, and `commit` releases it. A `Tx` offers no nesting API of its
+/// own.
 pub struct Tx {
     // Reads of `StorageRead` take `&self`, writes `&mut self`: the state sits behind an async
     // lock that the writes pass by with `get_mut`.
@@ -53,7 +52,7 @@ struct TxState {
 
 impl TxState {
     /// Runs statements in the transaction: on its handle, or on the joining default connection
-    /// while the scope runs. `counted`: storage's own statements (13.2).
+    /// while the scope runs. `counted`: storage's own statements.
     fn exec(&mut self, counted: bool) -> Exec<'_> {
         match (&mut self.handle, counted) {
             (Some(handle), true) => Exec::transaction(handle, &self.shared),
@@ -93,9 +92,9 @@ impl fmt::Debug for Tx {
 }
 
 impl Tx {
-    /// A `Tx` over an open framework transaction (or savepoint) of the app's default connection.
-    /// On SQLite it holds the process-wide write lock of its database until it ends, a `Tx` of its
-    /// own until the database has committed, before any after-commit work (5.5 rule 8).
+    /// A `Tx` over an open framework transaction (or savepoint) of the app's default connection. On
+    /// SQLite it holds the process-wide write lock of its database until it ends, a `Tx` of its own
+    /// until the database has committed, before any after-commit work.
     #[allow(dead_code, reason = "used only with a database feature")]
     pub(crate) fn new(
         handle: exec::Transaction,
@@ -114,7 +113,7 @@ impl Tx {
         }
     }
 
-    /// Commits every write of the transaction, or releases its savepoint (5.5 rule 4).
+    /// Commits every write of the transaction, or releases its savepoint.
     ///
     /// # Errors
     ///
@@ -145,9 +144,9 @@ impl Tx {
     }
 
     /// Runs `f` with the `Tx` inside the scope of its framework transaction
-    /// (`AnyTransaction::scope`, 5.1) and returns its result; it neither commits nor rolls back.
-    /// While `f` runs, every framework query, query-builder chain and model statement of the task
-    /// on the default connection, every queued job and framework event it dispatches and every
+    /// (`AnyTransaction::scope`) and returns its result; it neither commits nor rolls back. While
+    /// `f` runs, every framework query, query-builder chain and model statement of the task on the
+    /// default connection, every queued job and framework event it dispatches and every
     /// `db::after_commit` it registers joins the transaction, and so do the `Tx`'s own statements.
     /// Called inside the scope, it runs `f` as it is. Not public API.
     pub(crate) async fn scope<T>(&mut self, f: impl AsyncFnOnce(&mut Tx) -> T) -> T {
@@ -173,8 +172,8 @@ impl Tx {
     }
 
     /// Registers `work` to run once the outermost transaction has committed; a rollback of the
-    /// `Tx`, or of a transaction it is a savepoint of, discards it (5.5 rule 10). The framework
-    /// runs it in the context it was registered in. Not public API.
+    /// `Tx`, or of a transaction it is a savepoint of, discards it. The framework runs it in the
+    /// context it was registered in. Not public API.
     ///
     /// # Errors
     ///
@@ -188,11 +187,14 @@ impl Tx {
     }
 
     /// The framework's transaction handle, so that the other modules write their tables (users,
-    /// tokens, the audit log, asset metadata, redirects, schedules, the trash) in the same
-    /// database transaction (5.1, FA-1): `db::query!(tx, …)`, `tx.query(…)`. `None` while
-    /// [`scope`](Tx::scope) runs, where a framework query on the default connection joins the
-    /// transaction instead. Not public API.
-    #[allow(dead_code, reason = "the modules of later slices write through it")]
+    /// tokens, the audit log, asset metadata, redirects, schedules, the trash) in the same database
+    /// transaction: `db::query!(tx, …)`, `tx.query(…)`. `None` while [`scope`](Tx::scope) runs,
+    /// where a framework query on the default connection joins the transaction instead. Not public
+    /// API.
+    #[allow(
+        dead_code,
+        reason = "the modules that own those tables write through it"
+    )]
     pub(crate) fn db(&mut self) -> Option<&mut exec::Transaction> {
         self.state.get_mut().handle.as_mut()
     }
@@ -209,19 +211,16 @@ impl Tx {
     }
 
     /// Runs another module's statements inside the transaction: the users, sessions and other
-    /// tables of the auth module (docs/spec/editorial-access.md 11.1). They are not storage's
-    /// own, so `Storage::statements_executed` does not count them (13.2). `Exec::backend` and
-    /// `Exec::shared` give the forms that differ per database, the clock, the sites and the
-    /// roles.
+    /// tables of the auth module. They are not storage's own, so `Storage::statements_executed`
+    /// does not count them. `Exec::backend` and `Exec::shared` give the forms that differ per
+    /// database, the clock, the sites and the roles.
     pub(crate) fn framework(&mut self) -> Exec<'_> {
         self.state.get_mut().exec(false)
     }
 }
 
-// --- The tree and localizations (section 6) ------------------------------------------------------
-
 impl Tx {
-    /// Creates a leaf with a placeholder row per site of its group (6.2).
+    /// Creates a leaf with a placeholder row per site of its group.
     ///
     /// # Errors
     ///
@@ -231,7 +230,7 @@ impl Tx {
         tree::create_leaf(&mut self.exec(), new).await
     }
 
-    /// Turns a placeholder into a localization with its first working draft (6.2).
+    /// Turns a placeholder into a localization with its first working draft.
     ///
     /// # Errors
     ///
@@ -246,7 +245,7 @@ impl Tx {
         tree::create_localization(&mut self.exec(), leaf, site, new).await
     }
 
-    /// Sets the effective slug and recomputes the paths below it on that site (6.3).
+    /// Sets the effective slug and recomputes the paths below it on that site.
     ///
     /// # Errors
     ///
@@ -261,7 +260,7 @@ impl Tx {
         moves::set_slug(&mut self.exec(), leaf, site, slug, stamp).await
     }
 
-    /// Switches the leaf's own state on a site (6.4).
+    /// Switches the leaf's own state on a site.
     ///
     /// # Errors
     ///
@@ -276,11 +275,12 @@ impl Tx {
         moves::set_enabled(&mut self.exec(), leaf, site, enabled, stamp).await
     }
 
-    /// Moves a leaf with its subtree (6.6).
+    /// Moves a leaf with its subtree.
     ///
     /// # Errors
     ///
-    /// The integrity checks of 6.6, in their order.
+    /// In this order: `NotFound`, `Trashed`, `CrossGroup`, `AreaMismatch`, `CycleMove`, `TooDeep`,
+    /// `ParentNotLocalized`, `PathTooLong`, `PathTaken`.
     pub async fn move_leaf(
         &mut self,
         leaf: LeafId,
@@ -291,7 +291,7 @@ impl Tx {
         moves::move_leaf(&mut self.exec(), leaf, to, index, stamp).await
     }
 
-    /// Moves a leaf among its current siblings (6.6).
+    /// Moves a leaf among its current siblings.
     ///
     /// # Errors
     ///
@@ -305,8 +305,8 @@ impl Tx {
         moves::reorder(&mut self.exec(), leaf, index, stamp).await
     }
 
-    /// Moves a leaf and its subtree to the trash as one trash item. Returns the leaves that
-    /// entered the trash (6.7).
+    /// Moves a leaf and its subtree to the trash as one trash item. Returns the leaves that entered
+    /// the trash.
     ///
     /// # Errors
     ///
@@ -315,7 +315,7 @@ impl Tx {
         trash::trash(&mut self.exec(), leaf, stamp).await
     }
 
-    /// Brings a trash item back. Returns the restored leaves (6.7).
+    /// Brings a trash item back. Returns the restored leaves.
     ///
     /// # Errors
     ///
@@ -328,8 +328,7 @@ impl Tx {
         trash::restore(&mut self.exec(), item, stamp).await
     }
 
-    /// Removes a trash item permanently, with every leaf below it. Returns the removed leaves
-    /// (6.7).
+    /// Removes a trash item permanently, with every leaf below it. Returns the removed leaves.
     ///
     /// # Errors
     ///
@@ -339,10 +338,8 @@ impl Tx {
     }
 }
 
-// --- Documents and revisions (section 7) ---------------------------------------------------------
-
 impl Tx {
-    /// Replaces the working draft of a leaf on a site (7.1). Returns the new version.
+    /// Replaces the working draft of a leaf on a site. Returns the new version.
     ///
     /// # Errors
     ///
@@ -364,7 +361,7 @@ impl Tx {
     }
 
     /// Writes several sites of one leaf as one step, in ascending site handle order; all or
-    /// nothing (7.1).
+    /// nothing.
     ///
     /// # Errors
     ///
@@ -377,7 +374,7 @@ impl Tx {
         drafts::write(&mut self.exec(), leaf, writes).await
     }
 
-    /// Compares the version of a working draft without writing (7.1).
+    /// Compares the version of a working draft without writing.
     ///
     /// # Errors
     ///
@@ -391,7 +388,7 @@ impl Tx {
         drafts::check_version(&mut self.exec(), leaf, site, expected).await
     }
 
-    /// Copies the working draft or the scheduled snapshot to the live version (7.2).
+    /// Copies the working draft or the scheduled snapshot to the live version.
     ///
     /// # Errors
     ///
@@ -406,7 +403,7 @@ impl Tx {
         drafts::publish(&mut self.exec(), leaf, site, from, stamp).await
     }
 
-    /// Deletes the live version and its derived rows (7.2).
+    /// Deletes the live version and its derived rows.
     ///
     /// # Errors
     ///
@@ -420,7 +417,7 @@ impl Tx {
         drafts::unpublish(&mut self.exec(), leaf, site, stamp).await
     }
 
-    /// Copies the working draft to the scheduled snapshot (7.3).
+    /// Copies the working draft to the scheduled snapshot.
     ///
     /// # Errors
     ///
@@ -434,7 +431,7 @@ impl Tx {
         drafts::snapshot_scheduled(&mut self.exec(), leaf, site, stamp).await
     }
 
-    /// Deletes the scheduled snapshot; returns whether there was one (7.3).
+    /// Deletes the scheduled snapshot; returns whether there was one.
     ///
     /// # Errors
     ///
@@ -447,7 +444,7 @@ impl Tx {
         drafts::clear_scheduled(&mut self.exec(), leaf, site).await
     }
 
-    /// Stores a full copy of a stored document as the next revision; returns its number (7.4).
+    /// Stores a full copy of a stored document as the next revision; returns its number.
     ///
     /// # Errors
     ///
@@ -461,7 +458,7 @@ impl Tx {
         revisions::append_revision(&mut self.exec(), leaf, site, new).await
     }
 
-    /// Overwrites the document of a revision with the current document of `from` (7.4).
+    /// Overwrites the document of a revision with the current document of `from`.
     ///
     /// # Errors
     ///
@@ -476,7 +473,7 @@ impl Tx {
     }
 
     /// Sets the revision pointer of one stored copy (`Draft`, `Live` or `Scheduled`) of a
-    /// localization (7.4).
+    /// localization.
     ///
     /// # Errors
     ///
@@ -492,10 +489,8 @@ impl Tx {
     }
 }
 
-// --- Content migrations (8.7) and asset search documents (11.7) ----------------------------------
-
 impl Tx {
-    /// Replaces one stored copy with a transformed document (8.7).
+    /// Replaces one stored copy with a transformed document.
     ///
     /// # Errors
     ///
@@ -509,7 +504,7 @@ impl Tx {
     }
 
     /// Gives every leaf of content type `from` the handle `to`. Returns the number of leaves
-    /// changed (8.7).
+    /// changed.
     ///
     /// # Errors
     ///
@@ -517,7 +512,7 @@ impl Tx {
     pub async fn rename_content_type(&mut self, from: &str, to: &str) -> Result<u64, StorageError> {
         let changed = maintenance::rename_content_type(&mut self.exec(), from, to).await?;
         // The write forgot which scopes this process found current; a read beside the transaction
-        // may have found them current again before it commits (8.6).
+        // may have found them current again before it commits.
         let known = self.state.get_mut().shared.current_scopes.clone();
         self.after_commit(move || async move {
             known.forget();
@@ -527,7 +522,7 @@ impl Tx {
         Ok(changed)
     }
 
-    /// Inserts or replaces the search document of an asset (11.7).
+    /// Inserts or replaces the search document of an asset.
     ///
     /// # Errors
     ///
@@ -536,7 +531,7 @@ impl Tx {
         derived::put_asset_doc(&mut self.exec(), doc).await
     }
 
-    /// Removes the search document of an asset; no error when it is absent (11.7).
+    /// Removes the search document of an asset; no error when it is absent.
     ///
     /// # Errors
     ///
@@ -545,8 +540,6 @@ impl Tx {
         derived::remove_asset_doc(&mut self.exec(), asset).await
     }
 }
-
-// --- Reads through the transaction ---------------------------------------------------------------
 
 #[async_trait]
 impl StorageRead for Tx {
@@ -672,7 +665,7 @@ mod tests {
 
     /// A `Tx` whose scope was dropped before it finished has ended: dropping the scope rolled its
     /// transaction back, and every later statement, `commit` and `rollback` fails with `Database`,
-    /// so nothing of it runs outside the transaction (5.1).
+    /// so nothing of it runs outside the transaction.
     #[laravel::test]
     async fn a_tx_whose_scope_was_dropped_midway_fails_its_statements_commit_and_rollback() {
         let app = TestApp::builder()

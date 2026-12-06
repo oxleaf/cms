@@ -1,12 +1,11 @@
-//! Admin search (docs/spec/storage.md 11.4 to 11.6): `StorageRead::search_leaves` and
-//! `search_assets` on both databases.
+//! Admin search: `StorageRead::search_leaves` and `search_assets` on both databases.
 //!
 //! The query is tokenized with storage's own `tokens` (at most 200 scalar values, the first 16
-//! tokens used); every token is a prefix term that must match in a column of the search profile.
-//! On Postgres the terms are a `tsquery` cast from text, on SQLite an FTS5 `MATCH` expression
-//! with a column filter. Results are ranked by the discrete match tier of 11.5, which the
-//! statement computes the same way on both databases, never by an engine score. A query without
-//! tokens matches nothing and executes no statement.
+//! tokens used); every token is a prefix term that must match in a column of the search profile. On
+//! Postgres the terms are a `tsquery` cast from text, on SQLite an FTS5 `MATCH` expression with a
+//! column filter. Results are ranked by a discrete match tier, which the statement computes the
+//! same way on both databases, never by an engine score. A query without tokens matches nothing and
+//! executes no statement.
 
 use laravel::db::{AnyRow, FromRow};
 
@@ -24,10 +23,10 @@ use crate::search::{AssetHit, AssetProfile, AssetSearch, LeafHit, LeafSearch, Se
 /// The most hits `search_assets` returns.
 const MAX_ASSET_HITS: u32 = 10_000;
 
-/// `StorageRead::search_leaves` (11.6): working-draft summaries of leaves outside the trash whose
-/// search document on one of `sites` matches, restricted by the scope and the content types in
-/// the same statement; placeholders only with `include_absent`. `total` counts every match before
-/// `limit` and `offset`. Two statements: the total, then the page (none when the page is empty).
+/// `StorageRead::search_leaves`: working-draft summaries of leaves outside the trash whose search
+/// document on one of `sites` matches, restricted by the scope and the content types in the same
+/// statement; placeholders only with `include_absent`. `total` counts every match before `limit`
+/// and `offset`. Two statements: the total, then the page (none when the page is empty).
 pub(crate) async fn search_leaves(
     exec: &mut Exec<'_>,
     spec: &LeafSearch,
@@ -83,8 +82,8 @@ pub(crate) async fn search_leaves(
         });
     }
 
-    // The page, in the order of 11.5: the tier, the newest document first, the position of the
-    // hit's site in `sites`, then `seq`.
+    // The page, in rank order: the tier, the newest document first, the position of the hit's site
+    // in `sites`, then `seq`.
     let mut st = Statement::new(backend);
     let tier = tier_expression(&mut st, &terms);
     let conditions = leaf_conditions(&mut st, spec, &terms);
@@ -157,9 +156,8 @@ fn leaf_conditions(st: &mut Statement, spec: &LeafSearch, terms: &Terms) -> Stri
     all.join(" AND ")
 }
 
-/// `StorageRead::search_assets` (11.6): the matching assets in rank order: the tier, the newest
-/// document first, the title key, then the insertion order of the search document. One
-/// statement.
+/// `StorageRead::search_assets`: the matching assets in rank order: the tier, the newest document
+/// first, the title key, then the insertion order of the search document. One statement.
 pub(crate) async fn search_assets(
     exec: &mut Exec<'_>,
     spec: &AssetSearch,

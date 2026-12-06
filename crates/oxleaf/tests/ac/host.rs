@@ -1,8 +1,8 @@
-//! HOST: host handling (docs/spec/multisite.md 3).
+//! HOST: host handling.
 //!
 //! Every criterion uses the schema `Hosts` with the environment `E-HOSTS` unless it states a
-//! change. The tests whose names start with `ac_` are the checks of their ACs; the others test
-//! the framework assumptions this section rests on (FA-2, FA-3) and the kit's requests.
+//! change. The tests whose names start with `ac_` are the checks of their ACs; the others test the
+//! framework behaviour that host handling rests on and the kit's requests.
 
 use oxleaf::site::{HostMatch, HostResolution, SiteContext, SiteRegistry};
 use oxleaf::testing::{Fixture, TestApp, TestResponse};
@@ -43,8 +43,6 @@ fn json_of(response: &TestResponse) -> Value {
 async fn registry() -> std::sync::Arc<SiteRegistry> {
     Hosts::new().registry().await
 }
-
-// --- ACs ---------------------------------------------------------------------------------------
 
 #[laravel::test]
 async fn ac_host_19_the_ux_fixture_resolves_its_sites_by_host_and_prefix() {
@@ -329,10 +327,8 @@ async fn ac_host_21_a_site_on_the_admin_origin_is_both() {
     assert_eq!(body["admin_origin"], json!(true));
 }
 
-// --- Framework assumptions and the kit ---------------------------------------------------------
-
-/// FA-2 and architecture.md 12 #3: a route behind `AdminOrigin` runs on the admin origin only;
-/// on any other known host the client gets exactly what an unrouted path of that host gets.
+/// A route behind `AdminOrigin` runs on the admin origin only; on any other known host the client
+/// gets exactly what an unrouted path of that host gets.
 #[laravel::test]
 async fn a_route_behind_admin_origin_runs_on_the_admin_origin_only() {
     let app = Hosts::new()
@@ -370,7 +366,7 @@ async fn a_route_behind_admin_origin_runs_on_the_admin_origin_only() {
     }
 }
 
-/// FA-3: behind a trusted proxy the host is the client-facing one from `X-Forwarded-Host`;
+/// Behind a trusted proxy the host is the client-facing one from `X-Forwarded-Host`;
 /// without a trusted proxy that header is ignored. On Laravel Cloud (`LARAVEL_CLOUD=1`) an app
 /// that names no proxies trusts every proxy, and the kit's requests come from 127.0.0.1.
 #[laravel::test]
@@ -410,8 +406,8 @@ async fn behind_a_trusted_proxy_the_forwarded_host_resolves() {
     assert_eq!(wrong_port.status, 400, "{}", wrong_port.text());
 }
 
-/// harness.md 4.3 rules 4 and 5: a request goes to the admin origin unless the test names a
-/// host or a site; `site` sends the site's host and puts its prefix before the path.
+/// A request goes to the admin origin unless the test names a host or a site; `site` sends the
+/// site's host and puts its prefix before the path.
 #[laravel::test]
 async fn the_kit_sends_requests_to_the_admin_origin_or_a_site() {
     let app = Hosts::new()

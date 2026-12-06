@@ -1,15 +1,14 @@
-//! Sites and site groups (docs/spec/multisite.md).
+//! Sites and site groups.
 //!
 //! Site groups and sites are defined in the app's `src/oxleaf.rs` with
 //! [`Oxleaf::site_group`](crate::Oxleaf::site_group). The builders only collect what the
-//! registration says: calling a setter twice keeps the last value, they never panic and never
-//! read the environment. Every problem is found by the boot validation of multisite.md 2.4, which
-//! builds the [`SiteRegistry`] from the registration and the environment when
-//! `OxleafServiceProvider` boots.
+//! registration says: calling a setter twice keeps the last value, they never panic and never read
+//! the environment. Every problem is found by the boot validation, which builds the
+//! [`SiteRegistry`] from the registration and the environment when `OxleafServiceProvider` boots.
 //!
 //! Every request then passes [`HostResolver`], which resolves its host and path to a
-//! [`SiteContext`] or answers for an unknown host (multisite.md 3); [`current`] and
-//! [`host_match`] read the result anywhere in the request.
+//! [`SiteContext`] or answers for an unknown host; [`current`] and [`host_match`] read the result
+//! anywhere in the request.
 
 mod error;
 mod host;
@@ -36,7 +35,7 @@ pub struct SiteGroupBuilder {
     handle: String,
     name: Option<String>,
     sites: Vec<SiteBuilder>,
-    /// The panel sections, in the order of the `panels` calls (docs/spec/content-model.md 8).
+    /// The panel sections, in the order of the `panels` calls.
     panels: Vec<DeclaredSection>,
 }
 
@@ -66,9 +65,8 @@ impl SiteGroupBuilder {
         self
     }
 
-    /// Declares the panels under one sidebar heading, in sidebar order
-    /// (docs/spec/content-model.md 8.1). Each call adds a section; the sections keep the order of
-    /// the calls. The panels are validated at boot (8.4).
+    /// Declares the panels under one sidebar heading, in sidebar order. Each call adds a section;
+    /// the sections keep the order of the calls. The panels are validated at boot.
     pub fn panels(
         &mut self,
         heading: impl Into<Label>,

@@ -1,4 +1,4 @@
-//! DBPAR: Postgres and SQLite behave the same (docs/spec/storage.md 12).
+//! DBPAR: Postgres and SQLite behave the same.
 //!
 //! The tests whose names start with `ac_` are the checks of their ACs. The others test what the
 //! ACs stand on; they carry no AC ID. Every test runs on both databases with the same expected
@@ -21,8 +21,8 @@ use sha2::{Digest as _, Sha256};
 
 use crate::schemas::lab::{self, document, id};
 
-/// The columns of every content table of section 3 except `oxleaf_search` (whose full-text
-/// columns differ per database by design, 3.8), each with whether it may be `NULL`.
+/// The columns of every content table except `oxleaf_search` (whose full-text columns differ per
+/// database by design), each with whether it may be `NULL`.
 const COLUMNS: &[(&str, &[(&str, bool)])] = &[
     (
         "oxleaf_trees",
@@ -221,8 +221,6 @@ async fn the_content_tables_have_the_columns_of_section_3_on_both_databases() {
     }
 }
 
-// --- Concurrent structural writes (storage.md 5.5 rule 6) ----------------------------------------
-
 /// In one `Tx`: a new leaf of content type `item` under `lab.box` at `index`, localized on `lab-en`
 /// with `slug`; committed when both succeed, rolled back otherwise. Returns the leaf.
 async fn create_item_under_box(
@@ -373,7 +371,7 @@ async fn ac_dbpar_08_eight_concurrent_creates_keep_the_positions_dense() {
 async fn a_structural_write_waits_for_the_tree_row_and_then_sees_the_committed_tree() {
     let app = lab::base_app().await;
     if app.db() != Db::Postgres {
-        // On SQLite a second transaction does not even begin while the first is open (5.5 rule 8).
+        // On SQLite a second transaction does not even begin while the first is open.
         return;
     }
     let storage = app.storage();
@@ -402,8 +400,8 @@ async fn a_structural_write_waits_for_the_tree_row_and_then_sees_the_committed_t
         .await
         .expect("x localized");
 
-    // A second structural write in the same tree takes the tree's row first (5.5 rule 6): it
-    // waits for the first transaction and then checks against the committed tree.
+    // A second structural write in the same tree takes the tree's row first: it waits for the first
+    // transaction and then checks against the committed tree.
     let second = tokio::spawn(create_item_under_box(
         app.storage(),
         None,
@@ -428,8 +426,6 @@ async fn a_structural_write_waits_for_the_tree_row_and_then_sees_the_committed_t
     );
     assert_eq!(app.database().count("oxleaf_leaves").await, 9);
 }
-
-// --- Text, time and number comparison (12.1) ----------------------------------------------------
 
 /// The data form of the working-draft query on `Item` for `lab-en`.
 fn draft_items() -> QuerySpec {
@@ -553,7 +549,7 @@ async fn ac_dbpar_05_times_compare_at_millisecond_precision() {
     };
 
     assert_eq!(names(&*storage, &spec).await, ["lab.b", "lab.c"]);
-    // A finer filter value is truncated the same way before it is bound (2.2 rule 2).
+    // A finer filter value is truncated the same way before it is bound.
     let finer: laravel::time::Timestamp = "2026-11-05T10:00:00.123999Z".parse().expect("a time");
     let spec = QuerySpec {
         filters: vec![Filter::Eq(
@@ -594,9 +590,7 @@ async fn ac_dbpar_06_numbers_compare_as_f64() {
     );
 }
 
-// --- The parity dump (12.2) ------------------------------------------------------------------------
-
-/// The committed parity dump that both databases reproduce byte for byte (AC-DBPAR-03).
+/// The committed parity dump that both databases reproduce byte for byte.
 const GOLDEN: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/golden/storage_parity.json"
@@ -1033,7 +1027,7 @@ const SEARCHES: [&str; 11] = [
     "box",
 ];
 
-/// The parity dump of storage.md 12.2 on an app holding `Lab/base`, as a JSON value.
+/// The parity dump on an app holding `Lab/base`, as a JSON value.
 async fn parity_dump(app: &TestApp) -> Value {
     let storage = app.storage();
     let read: &dyn StorageRead = &*storage;
@@ -1157,7 +1151,7 @@ async fn ac_dbpar_03_the_parity_dump_equals_the_committed_file() {
 
     let dump = parity_dump(&app).await;
 
-    // What the spec states, before the bytes are compared: the queries of AC-QUERY-08 to 15, 19
+    // What the ACs state, before the bytes are compared: the queries of AC-QUERY-08 to 15, 19
     // and 20, the totals of `Lab/base` and a summary list per site.
     for (label, _, expected) in filter_queries() {
         assert_eq!(dump["filters"][label], json!(expected), "{label}");

@@ -1,7 +1,6 @@
-//! `oxleaf_sessions` and `oxleaf_throttles` (docs/spec/editorial-access.md 11.1, 11.3, 11.4),
-//! built with the framework's schema builder in the logical types of docs/spec/storage.md 2.2
-//! (3.10). A session's secret is stored only as its hash; a throttle row is keyed by its text, for
-//! example `sign_in:ada@oxleaf.test`.
+//! `oxleaf_sessions` and `oxleaf_throttles`, built with the framework's schema builder. A session's
+//! secret is stored only as its hash; a throttle row is keyed by its text, for example
+//! `sign_in:ada@oxleaf.test`.
 
 use laravel::db::AnyTransaction;
 

@@ -1,15 +1,15 @@
-//! The tool set of a principal and the tool definitions (docs/spec/actions.md 12.5).
+//! The tool set of a principal and the tool definitions.
 //!
-//! The tool set is computed from the two registries for every `tools/list` and every
-//! `tools/call`; the MCP server keeps no list of its own, so an action added to the registry gets
-//! its tool without a change here (D-ACT-16, D-ACT-17):
+//! The tool set is computed from the two registries for every `tools/list` and every `tools/call`;
+//! the MCP server keeps no list of its own, so an action added to the registry gets its tool
+//! without a change here:
 //!
 //! 1. every action entry with `meta.mcp`, without `meta.user_only`, for which `Access` says the
 //!    principal holds at least one permission of `meta.needs` on at least one site;
 //! 2. every read entry with `meta.mcp` (and without `meta.user_only`) whose `meta.needs` is empty
 //!    (`schema_describe`: always) or holds a permission the principal has somewhere: `view` for
-//!    `leaf_get`, `leaf_search` and `tree_list`, `assets.view` for `asset_list` and `asset_get`
-//!    (editorial-access.md 13.3). Only the reads that are registered appear.
+//!    `leaf_get`, `leaf_search` and `tree_list`, `assets.view` for `asset_list` and `asset_get`.
+//!    Only the reads that are registered appear.
 //!
 //! What the principal holds is read once per computation, from `Access::summary`: the sites it
 //! may access with their leaf actions and scoped capabilities, and its install-wide capabilities.
@@ -47,8 +47,8 @@ impl ToolEntry<'_> {
         }
     }
 
-    /// The tool definition of 12.5: `name`, `title`, `description`, `inputSchema` unchanged,
-    /// `annotations` and `_meta`; no `outputSchema` in the beta.
+    /// The tool definition: `name`, `title`, `description`, `inputSchema` unchanged, `annotations`
+    /// and `_meta`; no `outputSchema` in the beta.
     pub(crate) fn definition(&self) -> Tool {
         let (title, description, input_schema, annotations, meta) = match self {
             ToolEntry::Action(entry) => (
@@ -83,8 +83,8 @@ impl ToolEntry<'_> {
 }
 
 /// An input schema as the JSON object a tool definition carries. The registries generate every
-/// input schema as an object (section 5); anything else would be a defect of the registry, and
-/// is carried as an empty object rather than a panic.
+/// input schema as an object; anything else would be a defect of the registry, and is carried as an
+/// empty object rather than a panic.
 fn schema_object(schema: &Value) -> JsonObject {
     match schema {
         Value::Object(object) => object.clone(),
@@ -92,7 +92,7 @@ fn schema_object(schema: &Value) -> JsonObject {
     }
 }
 
-/// The tool set of `principal`, sorted by name in byte order (12.5, `tools/list`).
+/// The tool set of `principal` for `tools/list`, sorted by name in byte order.
 pub(crate) async fn tool_set<'a>(
     actions: &'a ActionRegistry,
     reads: &'a ReadRegistry,

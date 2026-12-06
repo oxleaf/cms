@@ -1,4 +1,4 @@
-//! The errors of storage (docs/spec/storage.md 5.4) and their conversion into `oxleaf::Error`.
+//! The errors of storage and their conversion into `oxleaf::Error`.
 
 use std::fmt;
 
@@ -13,9 +13,8 @@ use crate::query::QueryError;
 
 /// Why a storage call failed.
 ///
-/// A primitive that returns any error other than `Busy` or `Database` has written nothing, so
-/// the caller may go on using the `Tx`; after `Busy` or `Database` the `Tx` can only be rolled
-/// back (5.5 rule 9).
+/// A primitive that returns any error other than `Busy` or `Database` has written nothing, so the
+/// caller may go on using the `Tx`; after `Busy` or `Database` the `Tx` can only be rolled back.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StorageError {
     UnsupportedDatabase {
@@ -93,7 +92,7 @@ pub enum StorageError {
     UnknownContentType {
         content_type: String,
     },
-    /// Section 10.8.
+    /// A query that is not valid for the schema.
     Query(QueryError),
     /// A lock was not obtained, a deadlock or a serialization failure.
     Busy,
@@ -195,14 +194,13 @@ impl fmt::Display for StorageError {
 
 impl std::error::Error for StorageError {}
 
-/// The mapping of docs/spec/storage.md 5.4. `Conflict` and `NotAllowedHere` carry the reason code
-/// and the variant's fields as `details`; `StaleVersion` carries the current version, the last
-/// writer and the time; `NotFound` names the resource (`leaf` or `site`) and its id;
-/// `InvalidInput` carries one issue for the whole input. `Trashed` carries no payload: storage
-/// does not know who trashed the leaf or when, so the owner of the trash catches
-/// `StorageError::Trashed` first and builds the full answer. An `Internal` error keeps the
-/// failure as its message until the boundary that conceals it writes it to the log
-/// (docs/spec/actions.md 4.5); its JSON form says only `Internal error.`.
+/// The mapping to `oxleaf::Error`. `Conflict` and `NotAllowedHere` carry the reason code and the
+/// variant's fields as `details`; `StaleVersion` carries the current version, the last writer and
+/// the time; `NotFound` names the resource (`leaf` or `site`) and its id; `InvalidInput` carries
+/// one issue for the whole input. `Trashed` carries no payload: storage does not know who trashed
+/// the leaf or when, so the owner of the trash catches `StorageError::Trashed` first and builds the
+/// full answer. An `Internal` error keeps the failure as its message until the boundary that
+/// conceals it writes it to the log; its JSON form says only `Internal error.`.
 impl From<StorageError> for Error {
     fn from(error: StorageError) -> Error {
         let message = sentence(&error);

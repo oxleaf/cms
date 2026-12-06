@@ -1,8 +1,8 @@
-//! HOSTING: the environment variables and their parsing (docs/spec/starter-hosting.md 8), and
-//! the scheduled tasks the provider registers (3.1).
+//! HOSTING: the environment variables and their parsing, and the scheduled tasks the provider
+//! registers.
 //!
 //! The tests whose names start with `ac_` are the checks of their ACs. AC-HOSTING-01 (the
-//! literals of `crates/oxleaf/src` against the catalogue) is a static check of a later slice.
+//! literals of `crates/oxleaf/src` against the catalogue) will be a static check.
 
 use std::path::Path;
 
@@ -13,17 +13,15 @@ use serde_json::Value;
 
 use crate::schemas::harness_mini;
 
-/// `HarnessMini` with none of the optional variables set: the kit's default poll interval (1000,
-/// docs/spec/harness.md 4.2) and its `OXLEAF_ADMIN_URL` are taken away again, since an empty
-/// value counts as unset (8.2 rule 3), and `APP_URL` is an origin no default could give.
+/// `HarnessMini` with none of the optional variables set: the kit's default poll interval (1000)
+/// and its `OXLEAF_ADMIN_URL` are taken away again, since an empty value counts as unset, and
+/// `APP_URL` is an origin no default could give.
 fn without_optional_variables() -> oxleaf::testing::TestAppBuilder {
     harness_mini::builder()
         .env("OXLEAF_ADMIN_POLL_INTERVAL_MS", "")
         .env("OXLEAF_ADMIN_URL", "")
         .env("APP_URL", "http://admin.lab.test:8080")
 }
-
-// --- ACs ---------------------------------------------------------------------------------------
 
 #[laravel::test]
 async fn ac_hosting_03_the_configuration_has_the_defaults_of_the_catalogue() {
@@ -108,8 +106,6 @@ fn ac_hosting_06_unknown_variables_are_the_oxleaf_names_no_catalogue_entry_or_si
     assert_eq!(unknown, ["OXLEAF_ADMIN_POLL_MS", "OXLEAF_SITE_MARS_URL"]);
 }
 
-// --- The kit and the catalogue -----------------------------------------------------------------
-
 #[laravel::test]
 async fn an_app_of_the_kit_polls_every_second_and_parses_the_variables_it_is_given() {
     let defaults = harness_mini::builder().build().await.config();
@@ -167,7 +163,7 @@ async fn every_refused_value_is_one_line_of_the_environment_error() {
         "{}",
         failure.message
     );
-    // The token is never validated, so its value never reaches the message (8.1 item 6).
+    // The token is never validated, so its value never reaches the message.
     assert!(!failure.message.contains("oxa_"), "{}", failure.message);
 }
 
@@ -244,8 +240,6 @@ fn the_variable_of_a_site_that_is_not_registered_and_the_kits_own_are_unknown() 
 
     assert_eq!(unknown, ["OXLEAF_SITE_LAB_NL_URL", "OXLEAF_TEST_DB"]);
 }
-
-// --- The scheduled tasks ----------------------------------------------------------------------
 
 #[laravel::test]
 async fn ac_hosting_21_schedule_list_lists_one_oxleaf_task_per_job_of_the_runner() {

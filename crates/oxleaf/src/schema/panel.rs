@@ -1,5 +1,5 @@
-//! Panels (docs/spec/content-model.md 8): the definition API a site uses in `src/oxleaf.rs`, the
-//! panels in the description, their boot validation (8.4), and resolving and including (8.5).
+//! Panels: the definition API a site uses in `src/oxleaf.rs`, the panels in the description, their
+//! boot validation, and resolving and including.
 //!
 //! ```ignore
 //! group.panels("Content", [
@@ -27,7 +27,7 @@ const TITLE: &str = "title";
 /// The column that means the leaf's status on the site.
 const STATUS: &str = "status";
 
-/// The default columns of a list panel (8.2).
+/// The default columns of a list panel.
 const DEFAULT_COLUMNS: [&str; 2] = [TITLE, STATUS];
 
 /// A panel: a code-defined view over the tree of one site group, shown in the admin sidebar. One
@@ -35,8 +35,8 @@ const DEFAULT_COLUMNS: [&str; 2] = [TITLE, STATUS];
 /// [`SiteGroupBuilder::panels`].
 ///
 /// The builder only collects what the registration says. Calling an option twice keeps the last
-/// value; an option of another kind or a missing option is found by the boot validation of
-/// content-model.md 8.4, never by a panic.
+/// value; an option of another kind or a missing option is found by the boot validation, never by a
+/// panic.
 #[derive(Clone, PartialEq, Eq, Debug)]
 #[must_use = "a panel does nothing until it is handed to `group.panels`"]
 pub struct Panel {
@@ -144,8 +144,8 @@ impl Panel {
             .unwrap_or_else(|| derive_handle(self.name.en()))
     }
 
-    /// The panel as the description holds it, with the defaults of 8.2: a list panel sorts by
-    /// `title` and shows the columns `title` and `status` unless it declares others.
+    /// The panel as the description holds it, with the defaults: a list panel sorts by `title` and
+    /// shows the columns `title` and `status` unless it declares others.
     fn to_def(&self) -> PanelDef {
         let list = self.kind == PanelKind::List;
         PanelDef {
@@ -169,9 +169,9 @@ impl Panel {
         }
     }
 
-    /// The reasons of 8.4 why this panel is invalid, apart from its handle, in a fixed order:
-    /// missing options, options of another kind, paths, `/_data`, excluded paths outside `from`,
-    /// then for a list its content type, routability, columns and sort key.
+    /// The reasons why this panel is invalid, apart from its handle, in a fixed order: missing
+    /// options, options of another kind, paths, `/_data`, excluded paths outside `from`, then for a
+    /// list its content type, routability, columns and sort key.
     fn reasons(&self, description: &SchemaDescription, reasons: &mut Vec<PanelError>) {
         let mut push = |reason: PanelError| {
             if !reasons.contains(&reason) {
@@ -212,7 +212,6 @@ impl Panel {
             }
         }
 
-        // The paths of the options this kind has.
         let from = self.from.as_deref().filter(|_| kind != PanelKind::Single);
         let leaf = self.leaf.as_deref().filter(|_| kind == PanelKind::Single);
         let exclude: &[String] = match (&self.exclude, kind) {
@@ -316,9 +315,9 @@ pub(crate) fn sections(group: &SiteGroupBuilder) -> Vec<PanelSection> {
         .collect()
 }
 
-/// The boot validation of 8.4 (part of boot check 2): every invalid panel of every site group, in
-/// declaration order, as `SchemaError::Panel`. `panel` names the handle, or the English name when
-/// the panel has no valid handle.
+/// The boot validation of panels: every invalid panel of every site group, in declaration order, as
+/// `SchemaError::Panel`. `panel` names the handle, or the English name when the panel has no valid
+/// handle.
 pub(crate) fn check(
     groups: &[SiteGroupBuilder],
     description: &SchemaDescription,
@@ -357,8 +356,8 @@ pub(crate) fn check(
     }
 }
 
-/// The handle derived from a panel's English name (8.2): lowercase it, turn every run of
-/// characters outside `a-z0-9` into one `-`, and strip `-` from both ends.
+/// The handle derived from a panel's English name: lowercase it, turn every run of characters
+/// outside `a-z0-9` into one `-`, and strip `-` from both ends.
 fn derive_handle(name: &str) -> String {
     let mut handle = String::new();
     for character in name.to_lowercase().chars() {
@@ -371,8 +370,8 @@ fn derive_handle(name: &str) -> String {
     handle.trim_matches('-').to_owned()
 }
 
-/// A path literal (3.5): starts with `/`, has no empty segment, does not end with `/` unless it
-/// is exactly `/`, and contains no whitespace, `?` or `#`.
+/// A path literal: starts with `/`, has no empty segment, does not end with `/` unless it is
+/// exactly `/`, and contains no whitespace, `?` or `#`.
 pub(crate) fn is_path_literal(path: &str) -> bool {
     if path == "/" {
         return true;
@@ -403,8 +402,8 @@ fn is_below(path: &str, from: &str) -> bool {
         .is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// The field types a column may have (8.2): text, number, boolean, date-time, email, select,
-/// multi-select or single relation.
+/// The field types a column may have: text, number, boolean, date-time, email, select, multi-select
+/// or single relation.
 fn is_column_type(kind: &FieldKind) -> bool {
     match kind {
         FieldKind::Text { .. }
@@ -419,14 +418,13 @@ fn is_column_type(kind: &FieldKind) -> bool {
     }
 }
 
-/// The field types a sort key field may have (8.2): text, number, boolean, date-time, email,
-/// select or single relation.
+/// The field types a sort key field may have: text, number, boolean, date-time, email, select or
+/// single relation.
 fn is_sort_type(kind: &FieldKind) -> bool {
     !matches!(kind, FieldKind::MultiSelect { .. }) && is_column_type(kind)
 }
 
-/// Whether a field gets a filter in a list panel (8.2): an indexed select or an indexed single
-/// relation.
+/// Whether a field gets a filter in a list panel: an indexed select or an indexed single relation.
 fn is_filter(field: &FieldDef) -> bool {
     field.indexed
         && match &field.kind {
@@ -437,9 +435,9 @@ fn is_filter(field: &FieldDef) -> bool {
 }
 
 impl PanelDef {
-    /// The sortable columns of a list panel, in column order: `title`, and every column field
-    /// that a sort key may name (indexed, of a sortable type). The layer below the admin's
-    /// sortable table headers (admin-ux.md 5.2).
+    /// The sortable columns of a list panel, in column order: `title`, and every column field that
+    /// a sort key may name (indexed, of a sortable type). The layer below the admin's sortable
+    /// table headers.
     #[must_use]
     pub fn sortable_columns<'a>(&'a self, schema: &'a SchemaDescription) -> Vec<&'a str> {
         let content_type = self
@@ -479,8 +477,7 @@ impl PanelDef {
     }
 }
 
-/// Finds the leaf at a path of a site group: implemented by docs/spec/multisite.md over the
-/// stored tree.
+/// Finds the leaf at a path of a site group: implemented over the stored tree.
 pub trait PanelPaths {
     /// The leaf, not in the trash, whose path on the first site of the group is `path`.
     fn leaf_at(&self, site_group: &str, path: &str) -> Option<LeafId>;
@@ -523,8 +520,8 @@ pub struct LeafPlace<'a> {
 }
 
 impl SchemaDescription {
-    /// Resolves a panel's paths to leaves (8.5): its root, and for a tree panel its excluded
-    /// branches. `None` when the site group has no panel with this handle.
+    /// Resolves a panel's paths to leaves: its root, and for a tree panel its excluded branches.
+    /// `None` when the site group has no panel with this handle.
     #[must_use]
     pub fn resolve_panel(
         &self,
@@ -536,8 +533,8 @@ impl SchemaDescription {
             .map(|def| self.resolve(site_group, def, paths))
     }
 
-    /// Whether a panel includes a leaf (panel inclusion, admin-ux.md 3.4): false for a panel the
-    /// site group does not have and for a panel whose root resolved to nothing.
+    /// Whether a panel includes a leaf (panel inclusion): false for a panel the site group does not
+    /// have and for a panel whose root resolved to nothing.
     #[must_use]
     pub fn panel_includes(
         &self,
@@ -603,7 +600,7 @@ impl SchemaDescription {
     }
 }
 
-/// Panel inclusion (8.5).
+/// Panel inclusion.
 fn includes(def: &PanelDef, resolved: &ResolvedPanel, leaf: &LeafPlace<'_>) -> bool {
     match (def.kind, resolved.root) {
         (_, None) => false,
@@ -622,7 +619,7 @@ fn includes(def: &PanelDef, resolved: &ResolvedPanel, leaf: &LeafPlace<'_>) -> b
                     .iter()
                     .any(|branch| leaf.ancestors.contains(&branch.leaf))
         }
-        // A tree or single panel never has `/_data` as its root (8.4).
+        // A tree or single panel never has `/_data` as its root.
         (PanelKind::Tree | PanelKind::Single, Some(PanelRoot::Data)) => false,
     }
 }

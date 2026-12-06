@@ -1,6 +1,6 @@
 // expect: `to(...)` is only allowed on `Rel` without a type parameter
 //
-// AC-SCHEMA-62 (CE-21): `Rel<Person>` already names its one target type.
+// AC-SCHEMA-62: `Rel<Person>` already names its one target type.
 
 use oxleaf::prelude::*;
 

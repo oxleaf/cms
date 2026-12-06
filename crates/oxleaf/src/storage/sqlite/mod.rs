@@ -1,17 +1,15 @@
-//! The SQLite implementation of the storage contract (cargo feature `sqlite`,
-//! docs/spec/storage.md 2.1): what differs from Postgres. The statements both databases share
-//! live in the files beside this directory.
+//! The SQLite implementation of the storage contract (cargo feature `sqlite`): what differs from
+//! Postgres. The statements both databases share live in the files beside this directory.
 //!
-//! SQLite has one writer (5.5 rule 8). `Storage::begin` waits for a process-wide write lock of
-//! the database and starts the transaction as a write transaction at once; a second process (a
-//! CLI command beside the server) waits for the database lock up to the busy timeout of the
-//! framework's connections, 5 seconds (FA-7). A `Tx` of its own releases the lock once the
-//! database has committed, before any after-commit work runs. Inside a framework transaction of
-//! its task the `Tx` is a savepoint (rule 4): it takes the same lock and makes the same first
-//! write, so the enclosing transaction holds the database's write lock from then on until it
-//! ends, and the `Tx` holds the process-wide lock until it ends itself. Foreign keys
-//! are enforced on every connection of the framework (FA-7), so storage sets nothing per
-//! connection.
+//! SQLite has one writer. `Storage::begin` waits for a process-wide write lock of the database and
+//! starts the transaction as a write transaction at once; a second process (a CLI command beside
+//! the server) waits for the database lock up to the busy timeout of the framework's connections, 5
+//! seconds. A `Tx` of its own releases the lock once the database has committed, before any
+//! after-commit work runs. Inside a framework transaction of its task the `Tx` is a savepoint (rule
+//! 4): it takes the same lock and makes the same first write, so the enclosing transaction holds
+//! the database's write lock from then on until it ends, and the `Tx` holds the process-wide lock
+//! until it ends itself. Foreign keys are enforced on every connection of the framework, so storage
+//! sets nothing per connection.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex as StdMutex, PoisonError, Weak};
@@ -26,10 +24,9 @@ use super::exec::{Exec, database_error};
 const MIN_VERSION: (u32, u32) = (3, 35);
 
 /// The framework's managed transaction begins with a plain deferred `BEGIN` and cannot begin
-/// `IMMEDIATE` (docs/spec/architecture.md section 10), and the other modules must be able to
-/// join it (FA-1). A write as the first statement takes the database's write lock at once, which
-/// has the same effect (5.5 rule 8). It changes no row. It stands in for `BEGIN IMMEDIATE` and is
-/// not counted.
+/// `IMMEDIATE`, and the other modules must be able to join it. A write as the first statement takes
+/// the database's write lock at once, which has the same effect. It changes no row. It stands in
+/// for `BEGIN IMMEDIATE` and is not counted.
 const TAKE_WRITE_LOCK: &str = "UPDATE oxleaf_trees SET tree_version = tree_version WHERE 0";
 
 /// The write lock of every SQLite database this process opened, by the connection's source.
@@ -50,7 +47,7 @@ pub(crate) fn write_lock(connection: &AnyConnection) -> Arc<Mutex<()>> {
     lock
 }
 
-/// Refuses a SQLite older than 3.35 or without FTS5 (FA-4).
+/// Refuses a SQLite older than 3.35 or without FTS5.
 pub(crate) async fn check_version(exec: &mut Exec<'_>) -> Result<(), StorageError> {
     let (version, fts5) = exec
         .fetch_optional::<(String, i64)>(
@@ -78,19 +75,19 @@ pub(crate) async fn check_version(exec: &mut Exec<'_>) -> Result<(), StorageErro
 }
 
 /// Takes the write lock, opens the framework transaction (a savepoint inside a transaction of the
-/// task) and makes it a write transaction. The no-op first write is part of `BEGIN`, so it
-/// bypasses `Exec` and is not counted (storage.md 2.1, 13.2). When it fails, `Busy` included, the
-/// transaction is dropped, which rolls it back: a `Tx` that did not take the lock never exists.
+/// task) and makes it a write transaction. The no-op first write is part of `BEGIN`, so it bypasses
+/// `Exec` and is not counted. When it fails, `Busy` included, the transaction is dropped, which
+/// rolls it back: a `Tx` that did not take the lock never exists.
 ///
 /// A savepoint returns the lock for the `Tx` to hold until it ends. A transaction of its own
-/// returns none: the framework's commit returns only after the transaction's after-commit work
-/// has run (`laravel-rust-database-0.2.0/src/db/transaction.rs:394-431`), and that work may open a
-/// `Tx` (a listener that dispatches an action), which would wait for the lock for ever. The first
-/// write therefore runs in a savepoint whose one after-commit callback releases the lock: the
-/// framework runs the work of a transaction's savepoints before its own, in the order they began
+/// returns none: the framework's commit returns only after the transaction's after-commit work has
+/// run (`laravel-rust-database-0.2.0/src/db/transaction.rs:394-431`), and that work may open a `Tx`
+/// (a listener that dispatches an action), which would wait for the lock for ever. The first write
+/// therefore runs in a savepoint whose one after-commit callback releases the lock: the framework
+/// runs the work of a transaction's savepoints before its own, in the order they began
 /// (`laravel-rust-core-0.2.0/src/db/callbacks.rs:279-301`), so the lock is released once the
 /// database has committed and before any other after-commit work. A rollback, or dropping the
-/// transaction, discards the callback, which releases the lock too (5.5 rule 8).
+/// transaction, discards the callback, which releases the lock too.
 pub(crate) async fn begin(
     connection: &AnyConnection,
     lock: &Arc<Mutex<()>>,

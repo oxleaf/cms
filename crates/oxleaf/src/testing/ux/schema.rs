@@ -1,16 +1,13 @@
-//! The content model of the UX fixture (docs/spec/admin-ux.md 4.2), declared as
-//! docs/spec/content-model.md 12.1 shows it, with the labels of admin-ux.md 4.2 in full: the
-//! starter kit's model (Page with blocks, Article, Category, Menu, Settings and `oxleaf::Seo`)
-//! and what the admin tests need beyond it.
+//! The content model of the UX fixture, with its labels in full: the starter kit's model (Page with
+//! blocks, Article, Category, Menu, Settings and `oxleaf::Seo`) and what the admin tests need
+//! beyond it.
 //!
-//! A field that admin-ux.md 4.2 lists with a handle only has no `#[label]`: its label is the
-//! humanized handle in every language.
+//! A field the fixture names by its handle only has no `#[label]`: its label is the humanized
+//! handle in every language.
 
 use laravel::time::Timestamp;
 
 use crate::prelude::*;
-
-// --- Content types ------------------------------------------------------------------------------
 
 /// A page: routable, with blocks; the type of the home leaf and of most of the tree.
 #[derive(ContentType)]
@@ -112,8 +109,6 @@ pub struct Settings {
     pub social_links: List<SocialLink>,
 }
 
-// --- Field groups -------------------------------------------------------------------------------
-
 /// One item of a menu.
 #[derive(FieldGroup)]
 pub struct MenuItem {
@@ -131,8 +126,6 @@ pub struct SocialLink {
     #[field(required)]
     pub link: Option<Link>,
 }
-
-// --- Options ------------------------------------------------------------------------------------
 
 /// The format of an article.
 #[derive(Options, Debug)]
@@ -152,8 +145,8 @@ pub enum Tag {
     Guide,
 }
 
-/// The network of a social link. The values are the brand names in lower case, as in the
-/// `site-c` fixture (docs/spec/harness.md 7.7).
+/// The network of a social link. The values are the brand names in lower case, as in the `site-c`
+/// fixture.
 #[derive(Options, Debug)]
 pub enum Network {
     Mastodon,
@@ -165,9 +158,7 @@ pub enum Network {
     GitHub,
 }
 
-// --- Blocks -------------------------------------------------------------------------------------
-
-/// The blocks of a page, in picker order, under the picker groups of admin-ux.md 4.2.
+/// The blocks of a page, in picker order, under the picker groups of the UX fixture.
 #[derive(BlockSet)]
 #[picker(
     layout(en = "Layout", nl = "Indeling"),

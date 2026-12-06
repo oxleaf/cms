@@ -1,33 +1,29 @@
-//! The content of the UX fixture (docs/spec/harness.md 7.4; the fixture is
-//! docs/spec/admin-ux.md section 4), loaded through the seed writer.
+//! The content of the UX fixture, loaded through the seed writer.
 //!
-//! The storage slice loads the leaves part of docs/spec/slices.md 3.2: all 44 leaves in the tree
-//! of completion 1, their localizations, working drafts and live versions, the scheduled
-//! snapshot of `leaf.spring` (`demo-en`), every revision of admin-ux.md 4.5 and the default
-//! revisions of completion 9, and `leaf.oldPromo` in the trash at the storage level. The users
-//! slice adds the part "Users, the invitation of `ivy`, the stored last used site": the eight
-//! users of admin-ux.md 4.8 (completion 11), through `oxleaf::auth::provision`. The action slice
-//! adds the ten audit entries of admin-ux.md 4.10 (completion 12), through `AuditLog::append`,
-//! each written at its own time; their targets name the asset by its fixture id before that part
-//! loads. The agent token slice adds `token.contentAgent` of admin-ux.md 4.9, through
-//! `oxleaf::auth::provision::token`, at the time of its audit entry; from then on the stamps and
-//! the audit actor by the content agent take its names from the token store, with the values the
-//! earlier parts stored. The assets, the schedule rows, the redirects and the trash items are
-//! later parts; asset references are fixture ids without asset rows.
+//! The seed holds all 44 leaves in the tree, their localizations, working drafts and live versions,
+//! the scheduled snapshot of `leaf.spring` (`demo-en`), every revision of the fixture's history and
+//! the default revisions, and `leaf.oldPromo` in the trash at the storage level. It provisions the
+//! eight users through `oxleaf::auth::provision`, appends the ten audit entries through
+//! `AuditLog::append`, each written at its own time (their targets name the asset by its fixture id
+//! before the asset exists), and provisions `token.contentAgent` through
+//! `oxleaf::auth::provision::token` at the time of its audit entry; from then on the stamps and the
+//! audit actor by the content agent take its names from the token store. The assets, the schedule
+//! rows, the redirects and the trash items arrive with their modules; asset references are fixture
+//! ids without asset rows.
 //!
-//! The writes follow the history the fixture describes, oldest first, with the app clock at
-//! each recorded time; the clock ends at `FIXTURE_NOW` (harness.md 7.1 rule 5). The users come
-//! before the leaves they wrote, so every stamp takes its name from `oxleaf_users`; the names are
-//! the ones the leaves part stored before.
+//! The writes follow the history the fixture describes, oldest first, with the app clock at each
+//! recorded time; the clock ends at `FIXTURE_NOW`. The users come before the leaves they wrote, so
+//! every stamp takes its name from `oxleaf_users`; the names are the ones the leaves part stored
+//! before.
 //!
 //! | Time | Who | What |
 //! |---|---|---|
 //! | 2026-11-10 08:00 | | every user but `ivy`, and the stored last used sites of `ada`, `tess` and `nora` |
-//! | 2026-11-10 09:00 | `ada`, CLI | every localization that admin-ux.md 4.5 does not list, in tree order (a leaf on the first of those sites, then the others) |
+//! | 2026-11-10 09:00 | `ada`, CLI | every localization without a later history, in tree order (a leaf on the first of those sites, then the others) |
 //! | 2026-11-10 09:05 | `ada`, CLI | the publish of each of them that has a live version |
 //! | 2026-11-10 09:10 | `ada`, CLI | the save of `leaf.about` (`demo-nl`): its quote |
 //! | 2026-11-12 10:00 | `paula`, Admin | `leaf.oldPromo` to the trash |
-//! | 2026-11-20 to 11-29 | as 4.5 | `leaf.services`, `leaf.helloOxleaf` and `leaf.spring` on `demo-en`, each change with its audit entry (4.10, entries 1 to 4 and 7 to 9) |
+//! | 2026-11-20 to 11-29 | as the history has it | `leaf.services`, `leaf.helloOxleaf` and `leaf.spring` on `demo-en`, each change with its audit entry (entries 1 to 4 and 7 to 9) |
 //! | 2026-11-25 10:00 | `ada`, Admin | the audit entry of the upload of `asset.heroMountains` (entry 5) |
 //! | 2026-11-26 12:00 | `paula`, Admin | the audit entry of the creation of `token.contentAgent` (entry 6), and the token: view and edit on `demo-en` and `demo-nl`, expires 2026-12-26 12:00, last used 2026-11-27 07:15 |
 //! | 2026-11-30 16:00 | | `ivy`, invited, and her invitation (expires 2026-12-07 16:00), with the audit entry of `ada`'s invitation through the CLI (entry 10) |
@@ -75,7 +71,7 @@ impl FirstDay {
     }
 }
 
-/// The leaves in tree order (completion 1), each with what it got on 2026-11-10.
+/// The leaves in tree order, each with what it got on 2026-11-10.
 fn first_day() -> Vec<FirstDay> {
     let mut leaves = vec![
         FirstDay::new("leaf.home", "page", None)
@@ -89,7 +85,7 @@ fn first_day() -> Vec<FirstDay> {
             "team",
             leaves::page("Team"),
         ),
-        // `demo-en` comes on 2026-11-20 (admin-ux.md 4.5).
+        // `demo-en` comes on 2026-11-20.
         FirstDay::new("leaf.services", "page", Some("leaf.home")).site(
             "demo-nl",
             "diensten",
@@ -191,8 +187,8 @@ fn first_day() -> Vec<FirstDay> {
     leaves
 }
 
-/// The 44 leaves of the seed in tree order (completion 1): the leaves of admin-ux.md 4.4 and
-/// 4.12, `leaf.generated01` to `leaf.generated22` included.
+/// The 44 leaves of the seed in tree order: the leaves of the UX fixture, `leaf.generated01` to
+/// `leaf.generated22` included.
 pub(super) fn leaf_names() -> Vec<String> {
     first_day().into_iter().map(|leaf| leaf.name).collect()
 }
@@ -211,10 +207,10 @@ pub(super) fn first_day_revisions() -> Vec<(String, &'static str, u32)> {
         .collect()
 }
 
-/// One user of admin-ux.md 4.8: symbolic name, the user, status, last sign-in.
+/// One user of the UX fixture: symbolic name, the user, status, last sign-in.
 type FixtureUser = (&'static str, SeedUser, &'static str, Option<&'static str>);
 
-/// The users of admin-ux.md 4.8 in its order, with the statuses and last sign-ins of completion
+/// The users of the UX fixture in its order, with the statuses and last sign-ins of completion
 /// 11. Every assignment is to all panels except `nora`'s, which is limited to News.
 fn users() -> Vec<FixtureUser> {
     let user = |name, email, admin_language, assignments| SeedUser {
@@ -319,15 +315,15 @@ fn users() -> Vec<FixtureUser> {
     ]
 }
 
-/// The stored last used sites of admin-ux.md 4.8; the other users have none.
+/// The stored last used sites of the UX fixture; the other users have none.
 const LAST_SITES: [(&str, &str); 3] = [
     ("user.ada", "demo-en"),
     ("user.tess", "demo-nl"),
     ("user.nora", "demo-en"),
 ];
 
-/// The audit entry of a leaf change on `demo-en` (admin-ux.md 4.10): the leaf's title there is
-/// its label, and the entry carries the site and its group.
+/// The audit entry of a leaf change on `demo-en`: the leaf's title there is its label, and the
+/// entry carries the site and its group.
 #[allow(
     clippy::too_many_arguments,
     reason = "every member of the entry is given"
@@ -350,8 +346,7 @@ fn leaf_entry(
     })
 }
 
-/// The details of a `PublishLeaf` of a localization that had no live version
-/// (editorial-access.md 5.1 step 8).
+/// The details of a `PublishLeaf` of a localization that had no live version.
 fn first_publish(revision: u32) -> Value {
     json!({
         "revision": revision,
@@ -361,8 +356,8 @@ fn first_publish(revision: u32) -> Value {
     })
 }
 
-/// The details of an `UpdateLeaf` of one field of a localization that has no other site's
-/// draft to sync (editorial-access.md 3.3 step 9).
+/// The details of an `UpdateLeaf` of one field of a localization that has no other site's draft to
+/// sync.
 fn update(field: &str, revision: u32) -> Value {
     json!({
         "changed_fields": [field],
@@ -373,10 +368,8 @@ fn update(field: &str, revision: u32) -> Value {
     })
 }
 
-/// The ten audit entries of admin-ux.md 4.10, oldest first (completion 12), with the action names
-/// of docs/spec/architecture.md 5.1 and the details of docs/spec/actions.md 6.10 as the semantics
-/// owners define them, consistent with admin-ux.md 4.4 to 4.9: the revisions of 4.5, the asset of
-/// 4.6, the token of 4.9 and the invitation of 4.8.
+/// The ten audit entries of the UX fixture, oldest first, with the action names and details their
+/// actions write, consistent with the fixture's revisions, asset, token and invitation.
 pub(crate) fn audit_entries() -> [Value; 10] {
     [
         // 1. `ada` creates Services on English (revision 1 under Home).
@@ -423,16 +416,14 @@ pub(crate) fn audit_entries() -> [Value; 10] {
             "Hello Oxleaf",
             first_publish(2),
         ),
-        // 5. `ada` uploads hero-mountains.jpg to `images` (421,888 bytes, harness.md 7.4
-        //    completion 13; assets.md 4.4).
+        // 5. `ada` uploads hero-mountains.jpg to `images` (421,888 bytes).
         json!({
             "at": "2026-11-25T10:00:00Z", "actor": "user.ada", "source": "admin",
             "code": "asset_uploaded", "action": "CreateAsset",
             "target": { "kind": "asset", "id": "asset.heroMountains", "label": "hero-mountains.jpg" },
             "details": { "folder": "images", "size": 421_888, "file_type": "jpeg" },
         }),
-        // 6. `paula` creates the content agent: view and edit on both Demo sites, 30 days
-        //    (editorial-access.md 13.4 step 7).
+        // 6. `paula` creates the content agent: view and edit on both Demo sites, 30 days.
         json!({
             "at": "2026-11-26T12:00:00Z", "actor": "user.paula", "source": "admin",
             "code": "token_created", "action": "CreateToken",
@@ -453,7 +444,7 @@ pub(crate) fn audit_entries() -> [Value; 10] {
             "Hello Oxleaf",
             update("summary", 3),
         ),
-        // 8. `eddie` changes the blocks of Services (revision 3; editorial-access.md 14.2).
+        // 8. `eddie` changes the blocks of Services (revision 3).
         leaf_entry(
             "2026-11-28T14:00:00Z",
             "user.eddie",
@@ -464,8 +455,7 @@ pub(crate) fn audit_entries() -> [Value; 10] {
             "Services",
             update("blocks", 3),
         ),
-        // 9. `paula` schedules the publish of Spring campaign (revision 2, harness.md 7.4
-        //    completion 10).
+        // 9. `paula` schedules the publish of Spring campaign (revision 2).
         leaf_entry(
             "2026-11-29T09:00:00Z",
             "user.paula",
@@ -493,7 +483,7 @@ pub(crate) fn audit_entries() -> [Value; 10] {
 
 /// Loads the UX seed's parts into an app with the UX registration and no content.
 pub(crate) async fn load(seed: &mut SeedWriter<'_>) {
-    // Completion 11: every user was created at 2026-11-10T08:00:00Z, `ivy` later.
+    // Every user was created at 2026-11-10T08:00:00Z, `ivy` later.
     let mut users = users();
     let ivy = users.remove(5);
     seed.at("2026-11-10T08:00:00Z");
@@ -504,8 +494,8 @@ pub(crate) async fn load(seed: &mut SeedWriter<'_>) {
         seed.ui_state(user, site).await;
     }
 
-    // 2026-11-10: `ada` through the CLI (completion 9). Sibling order is the order of the
-    // `leaf` calls under one parent.
+    // 2026-11-10: `ada` through the CLI. Sibling order is the order of the `leaf` calls under one
+    // parent.
     let leaves = first_day();
     seed.source(Source::Cli).at("2026-11-10T09:00:00Z");
     for leaf in &leaves {
@@ -545,11 +535,11 @@ pub(crate) async fn load(seed: &mut SeedWriter<'_>) {
     )
     .await;
 
-    // admin-ux.md 4.12: `leaf.oldPromo`, published, to the trash.
+    // `leaf.oldPromo`, published, to the trash.
     seed.source(Source::Admin).at("2026-11-12T10:00:00Z");
     seed.trash_leaf("leaf.oldPromo", PAULA).await;
 
-    // admin-ux.md 4.5, with the audit entries of 4.10 (each moves the clock to its own time).
+    // The history, with its audit entries (each moves the clock to its own time).
     let [e1, e2, e3, e4, e5, e6, e7, e8, e9, e10] = audit_entries();
     seed.at("2026-11-20T09:00:00Z");
     seed.localize(
@@ -581,8 +571,8 @@ pub(crate) async fn load(seed: &mut SeedWriter<'_>) {
 
     // The upload of `asset.heroMountains`: its audit entry now, the asset with its own part.
     seed.audit(e5).await;
-    // admin-ux.md 4.9: `paula` creates the content agent (entry 6), 30 days; its last use is the
-    // update of 2026-11-27T07:15:00Z below.
+    // `paula` creates the content agent (entry 6), 30 days; its last use is the update of
+    // 2026-11-27T07:15:00Z below.
     seed.audit(e6).await;
     seed.token(
         "token.contentAgent",
@@ -615,7 +605,7 @@ pub(crate) async fn load(seed: &mut SeedWriter<'_>) {
     .await;
     seed.audit(e8).await;
 
-    // Completion 10: the scheduled publish of `leaf.spring` (`demo-en`), revision 2.
+    // The scheduled publish of `leaf.spring` (`demo-en`), revision 2.
     seed.at("2026-11-29T08:45:00Z");
     seed.localize(
         "leaf.spring",
@@ -636,7 +626,7 @@ pub(crate) async fn load(seed: &mut SeedWriter<'_>) {
     .await;
     seed.audit(e9).await;
 
-    // admin-ux.md 4.8: `ivy`'s invitation, sent 2026-11-30T16:00:00Z, expires 2026-12-07T16:00:00Z.
+    // `ivy`'s invitation, sent 2026-11-30T16:00:00Z, expires 2026-12-07T16:00:00Z.
     let (name, user, status, last_sign_in_at) = ivy;
     seed.at("2026-11-30T16:00:00Z");
     seed.user(name, user, status, last_sign_in_at).await;

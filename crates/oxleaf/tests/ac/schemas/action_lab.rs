@@ -1,5 +1,5 @@
-//! The schema `ActionLab` of docs/spec/actions.md 14: a small app for the ACs that test the
-//! dispatcher without depending on another spec's action semantics.
+//! The schema `ActionLab`: a small app for the ACs that test the dispatcher without depending on
+//! another area's action semantics.
 //!
 //! - Site group `lab` with one site `lab-en` (locale `en`, no prefix) on the kit's default origin,
 //!   which is also the admin origin.
@@ -8,24 +8,21 @@
 //! - Panel: the tree panel "Notes" (`notes`) from `/`.
 //! - Role `lab-editor`: the leaf actions `view` and `edit`, the capability `audit.view`.
 //! - Role `lab-admin`, registered after `lab-editor`, assigned to nobody, with the single
-//!   capability `users.manage`. actions.md 14 lists `lab-editor` only, but an app in which no role
-//!   holds `users.manage` does not boot (editorial-access.md 12.1, boot check 4); `HarnessMini`
-//!   has the same addition (decision D-1 of S-07). A deviation of the slice S-08.
+//!   capability `users.manage`: an app in which no role holds `users.manage` does not boot (boot
+//!   check 4); `HarnessMini` has the same addition.
 //! - User `lab-editor` ("Lab Editor", `lab-editor@oxleaf.test`, active), role `lab-editor` on the
 //!   site group `lab`. Its fixture name is `lab` (`user.lab`); a test acts as it with
 //!   `app.as_user("lab-editor")`.
 //! - Content: the leaf `lab.note` at `/` on `lab-en`, title "Note", a working draft, not
 //!   published, written by `lab-editor` at `FIXTURE_NOW`.
-//! - The token `lab.token` (name "Lab token"), owner `lab-editor`, scopes
-//!   `{ "lab-en": ["view", "edit"] }`, created at `FIXTURE_NOW`, expiring at
-//!   2027-12-01T12:00:00Z, never used; its secret is [`LAB_TOKEN`]. actions.md 14 leaves the
-//!   name, the secret and the expiry open (decision 4 of the S-09 plan). A test acts as it with
-//!   `app.as_token("lab.token")`.
+//! - The token `lab.token` (name "Lab token"), owner `lab-editor`, scopes `{ "lab-en": ["view",
+//!   "edit"] }`, created at `FIXTURE_NOW`, expiring at 2027-12-01T12:00:00Z, never used; its secret
+//!   is [`LAB_TOKEN`]. A test acts as it with `app.as_token("lab.token")`.
 //! - The test action [`TouchNote`], registered with `Oxleaf::action::<TouchNote>()`.
 //!
-//! [`LabClash`], [`LabFlagClash`], [`QueueNote`] and [`ProbeNote`] are the further test actions of
-//! actions.md 14; only the tests that need them register them. [`LateNote`] is a test action of
-//! the kit's own tests, not of actions.md 14.
+//! [`LabClash`], [`LabFlagClash`], [`QueueNote`] and [`ProbeNote`] are the further test actions;
+//! only the tests that need them register them. [`LateNote`] is a test action of the kit's own
+//! tests.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -152,9 +149,7 @@ pub fn touch(mode: TouchMode) -> TouchNote {
     }
 }
 
-// --- TouchNote ---------------------------------------------------------------------------------
-
-/// What `TouchNote` does (actions.md 14).
+/// What `TouchNote` does.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
 )]
@@ -181,7 +176,7 @@ pub struct TouchNote {
     pub mode: TouchMode,
 }
 
-/// The output of `TouchNote`: the `LeafState` of actions.md 6.1.
+/// The output of `TouchNote`: a `LeafState`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LeafState {
     pub leaf: LeafId,
@@ -207,7 +202,7 @@ impl LeafState {
 }
 
 /// The event of `TouchNote`. Like Oxleaf's own events, it is also a framework event that a queued
-/// listener can take (actions.md 9.1).
+/// listener can take.
 #[derive(
     Clone,
     Debug,
@@ -302,7 +297,7 @@ async fn authorize_note(note: &TouchNote, cx: &mut ActionCx<'_>) -> Result<(), E
 }
 
 /// The step `QueueNote` and `ProbeNote` add to `TouchNote`, right after the write and before the
-/// mode takes effect (actions.md 14).
+/// mode takes effect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Added {
     Nothing,
@@ -423,8 +418,6 @@ fn internal(message: &str) -> Error {
     Error::new(ErrorKind::Internal, message, ErrorData::None)
 }
 
-// --- QueueNote and ProbeNote ---------------------------------------------------------------------
-
 /// The versions `ProbeNote` read, oldest first, failed dispatches included.
 pub static PROBED: Mutex<Vec<i64>> = Mutex::new(Vec::new());
 
@@ -459,7 +452,7 @@ impl LabNoteJob {
 }
 
 /// The test action `QueueNote` (wire name `note_queue`): `TouchNote` that dispatches the framework
-/// queued job `LabNoteJob { leaf }` right after its write (AC-ACTION-79).
+/// queued job `LabNoteJob { leaf }` right after its write.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct QueueNote {
@@ -515,8 +508,7 @@ impl Action for QueueNote {
 }
 
 /// The test action `ProbeNote` (wire name `note_probe`): `TouchNote` that reads its leaf's version
-/// with a plain framework query right after its write and records it in [`PROBED`]
-/// (AC-ACTION-80).
+/// with a plain framework query right after its write and records it in [`PROBED`].
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProbeNote {
@@ -571,14 +563,12 @@ impl Action for ProbeNote {
     }
 }
 
-// --- LateNote ------------------------------------------------------------------------------------
-
 /// How often the after-commit work of `LateNote` ran.
 pub static LATE_RAN: AtomicUsize = AtomicUsize::new(0);
 
-/// The test action `LateNote` (wire name `note_late`): `TouchNote` that registers after-commit
-/// work with `db::after_commit` right after its write, which fails once it runs: another package's
-/// after-commit work that fails after the commit (actions.md 3.4 step 10).
+/// The test action `LateNote` (wire name `note_late`): `TouchNote` that registers after-commit work
+/// with `db::after_commit` right after its write, which fails once it runs: another package's
+/// after-commit work that fails after the commit.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LateNote {
@@ -630,8 +620,6 @@ impl Action for LateNote {
     }
 }
 
-// --- LabClash and LabFlagClash -------------------------------------------------------------------
-
 /// The test action `LabClash`: its struct name and wire name are those of `UpdateLeaf`, so
 /// registering it beside `UpdateLeaf` (or twice) stops the boot. It writes nothing.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
@@ -671,7 +659,7 @@ impl Action for LabClash {
 
 /// The test action `LabFlagClash` (`META.name` `ClashFlag`, wire name `flag_clash`, `cli` true):
 /// its input has a field named `as`, which collides with a common flag of the generated CLI
-/// commands (AC-CLI-28, whose boot check the CLI package of S-08 builds). It writes nothing.
+/// commands, which the boot check of the generated commands refuses. It writes nothing.
 #[allow(
     dead_code,
     reason = "AC-CLI-28 registers it once the CLI's boot check exists (S-08, the CLI package)"

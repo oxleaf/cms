@@ -1,4 +1,4 @@
-//! The benchmark runner (docs/spec/harness.md 8.1).
+//! The benchmark runner.
 //!
 //! A benchmark is a function in a bench target (`benches/*.rs` with `harness = false`),
 //! registered with this runner:
@@ -231,7 +231,7 @@ fn selected(bench: &Bench, selection: &Selection) -> bool {
         })
 }
 
-/// One result line (docs/spec/harness.md 8.1 rule 4) and whether the benchmark passed.
+/// One result line and whether the benchmark passed.
 fn result_line(bench: &Bench, db: Db, measurement: &Measurement) -> (String, bool) {
     let pass = measurement.value < bench.threshold;
     let line = json!({

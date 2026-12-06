@@ -1,5 +1,4 @@
-//! Procedural macros of the Oxleaf CMS: the derives of the content model
-//! (docs/spec/content-model.md 2).
+//! Procedural macros of the Oxleaf CMS: the derives of the content model.
 //!
 //! Sites never depend on this crate directly: `oxleaf` and `oxleaf::prelude` re-export every
 //! macro. The generated code names `::oxleaf::…`, so it works in a site's crate and inside

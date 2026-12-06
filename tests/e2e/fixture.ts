@@ -1,10 +1,10 @@
-// What the spec files of the Playwright suite need (docs/spec/harness.md 6.4). A spec file
-// imports from this file only, never from `@playwright/test`.
+// What the spec files of the Playwright suite need. A spec file imports from this file only, never
+// from `@playwright/test`.
 //
 // The constants, the types, the tag-driven viewport, `skipUnlessOutcome`, the axe helper and the
 // helpers for the test-mode endpoints are complete. The parts that need a running fixture app
-// (the worker app of 6.3 and the MCP client behind `agent`) arrive with the fixture apps; until
-// then they fail with a message that says so.
+// (the worker app and the MCP client behind `agent`) arrive with the fixture apps; until then they
+// fail with a message that says so.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -23,10 +23,7 @@ export type {
   TestInfo,
 } from "@playwright/test";
 
-// ---------------------------------------------------------------------------------------------
-// Constants (docs/spec/harness.md 7.4). `oxleaf::testing::ux` defines the same values.
-// ---------------------------------------------------------------------------------------------
-
+// `oxleaf::testing::ux` defines the same values.
 export const FIXTURE_NOW = "2026-12-01T12:00:00Z";
 export const FIXTURE_PASSWORD: string = "oxleaf-fixture-password-1";
 export const FIXTURE_AGENT_TOKEN: string = "oxl_fixtureAgentTokenFixtureAgentTokenFixtureAA";
@@ -37,14 +34,10 @@ export const ids: Record<string, string> = JSON.parse(
   readFileSync(fileURLToPath(new URL("./fixture-ids.json", import.meta.url)), "utf8"),
 ) as Record<string, string>;
 
-// ---------------------------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------------------------
-
-/** The fixture users of docs/spec/admin-ux.md 4.8, by fixture name. */
+/** The fixture users of the UX fixture, by fixture name. */
 export type FixtureUser = "ada" | "paula" | "eddie" | "tess" | "bob" | "ivy" | "dirk" | "nora";
 
-/** An entry of `GET /__oxleaf/test/actions` (docs/spec/actions.md, the write log). */
+/** An entry of the write log, `GET /__oxleaf/test/actions`. */
 export interface WriteLogEntry {
   /** The action's struct name, for example `UpdateLeaf`. */
   action: string;
@@ -56,7 +49,7 @@ export interface WriteLogEntry {
   at: string;
 }
 
-/** A job that `POST /__oxleaf/test/scheduler/run` executed (docs/spec/harness.md 5.6). */
+/** A job that `POST /__oxleaf/test/scheduler/run` executed. */
 export interface ExecutedJob {
   job: string | null;
   operation: string | null;
@@ -74,7 +67,7 @@ export interface CapturedMail {
   links: string[];
 }
 
-/** The body of `POST /__oxleaf/test/faults` (docs/spec/harness.md 5.8). */
+/** The body of `POST /__oxleaf/test/faults`. */
 export interface FaultInput {
   target: string;
   status?: number;
@@ -100,26 +93,21 @@ export interface Agent {
   ): Promise<{ status: number; isError: boolean; result: unknown; error?: unknown }>;
 }
 
-/** The app instance of one Playwright worker (docs/spec/harness.md 6.3). */
+/** The app instance of one Playwright worker. */
 export interface WorkerApp {
   /** The worker's `APP_URL`: `http://localhost:<base port + worker index>`. */
   baseURL: string;
 }
 
-// ---------------------------------------------------------------------------------------------
-// The extended test object
-// ---------------------------------------------------------------------------------------------
-
 function notBuilt(what: string): Error {
   return new Error(
-    `tests/e2e/fixture.ts: ${what} is not built yet; it arrives with the fixture apps (docs/spec/harness.md 6.3 and 6.4)`,
+    `tests/e2e/fixture.ts: ${what} is not built yet; it arrives with the fixture apps`,
   );
 }
 
 /**
- * `test` with one app instance per worker, the reset before each test and the viewport that
- * follows the tag `@narrow`. The browser clock is not touched: a test sets it as
- * docs/spec/admin-ux.md 7.5 says.
+ * `test` with one app instance per worker, the reset before each test and the viewport that follows
+ * the tag `@narrow`. The browser clock is not touched: a test sets it itself.
  */
 export const test = base.extend<{ resetApp: void }, { workerApp: WorkerApp }>({
   // One app process and database per worker: copies the project's template, starts the release
@@ -152,14 +140,10 @@ export const test = base.extend<{ resetApp: void }, { workerApp: WorkerApp }>({
   ],
 });
 
-// ---------------------------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------------------------
-
 /**
  * Starts a session for a fixture user through `POST /__oxleaf/test/login`, so that the session
- * cookie lands in the page's browser context (docs/spec/admin-ux.md 7.4). Call it after the
- * reset and before the first navigation.
+ * cookie lands in the page's browser context. Call it after the reset and before the first
+ * navigation.
  */
 export async function loginAs(page: Page, user: FixtureUser): Promise<void> {
   const response = await page
@@ -169,8 +153,8 @@ export async function loginAs(page: Page, user: FixtureUser): Promise<void> {
 }
 
 /**
- * An MCP client for an agent token: the `2026-07-28` protocol over `POST /mcp` with
- * `Authorization: Bearer <token>` (docs/spec/admin-ux.md 7.4).
+ * An MCP client for an agent token: the `2026-07-28` protocol over `POST /mcp` with `Authorization:
+ * Bearer <token>`.
  */
 export function agent(token: string, baseURL: string): Agent {
   void token;
@@ -224,7 +208,7 @@ export async function clearFaults(request: APIRequestContext): Promise<void> {
   expect(response.status(), "DELETE /__oxleaf/test/faults").toBe(204);
 }
 
-/** The axe run of docs/spec/admin-ux.md 7.7. */
+/** The axe run every admin screen passes. */
 export async function expectNoSeriousA11yViolations(page: Page): Promise<void> {
   await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
   const results = await new AxeBuilder({ page })

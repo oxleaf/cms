@@ -1,9 +1,8 @@
-//! FIXT: the fixtures (docs/spec/harness.md 7).
+//! FIXT: the fixtures.
 //!
-//! The tests whose names start with `ac_` are the checks of their ACs. The others test what the
-//! ACs stand on: the leaves part of the UX seed (docs/spec/slices.md 3.2) against
-//! docs/spec/admin-ux.md 4.4, 4.5 and 4.12, the seed writer and the `OXLEAF_FIXTURE` switch;
-//! they carry no AC ID. Every test runs on both databases.
+//! The tests whose names start with `ac_` are the checks of their ACs. The others test what the ACs
+//! stand on: the leaves part of the UX seed, the seed writer and the `OXLEAF_FIXTURE` switch; they
+//! carry no AC ID. Every test runs on both databases.
 
 use laravel::time::Timestamp;
 use oxleaf::editorial::Status;
@@ -64,7 +63,7 @@ impl RefLookup for KnowsNothing {
     }
 }
 
-/// The 44 leaves of the UX seed (admin-ux.md 4.4 and 4.12) in tree order.
+/// The 44 leaves of the UX seed in tree order.
 fn ux_leaves() -> Vec<String> {
     let mut names: Vec<String> = [
         "leaf.home",
@@ -100,8 +99,6 @@ fn ux_leaves() -> Vec<String> {
     );
     names
 }
-
-// --- ACs ---------------------------------------------------------------------------------------
 
 #[laravel::test]
 async fn ac_fixt_13_fixture_ids_are_fixed_version_5_uuids_that_the_app_knows() {
@@ -161,10 +158,8 @@ async fn ac_fixt_16_an_unknown_fixture_stops_the_boot() {
     );
 }
 
-// --- What the ACs stand on: the leaves of the UX seed ----------------------------------------
-
-/// admin-ux.md 4.4 and 4.12 "Brand B leaves": path, title and status per site; `None` where the
-/// leaf has no localization ("—", disabled).
+/// The fixture's leaves: path, title and status per site; `None` where the leaf has no localization
+/// ("—", disabled).
 type Row = Option<(String, String, Status)>;
 
 fn row(path: &str, title: &str, status: Status) -> Row {
@@ -727,8 +722,7 @@ async fn the_ux_seed_holds_the_agent_token_of_admin_ux_4_9() {
     );
 }
 
-/// The lowercase hex SHA-256 of a text: how a token's secret is stored (editorial-access.md
-/// 13.1).
+/// The lowercase hex SHA-256 of a text: how a token's secret is stored.
 fn sha256_hex(text: &str) -> String {
     use sha2::Digest as _;
     sha2::Sha256::digest(text.as_bytes())
@@ -970,8 +964,6 @@ async fn a_fixture_app_gives_brand_b_its_own_origin() {
     assert_eq!(origin("brand-b-en"), "http://brand-b.localhost:8000");
 }
 
-// --- What the ACs stand on: the seed writer ---------------------------------------------------
-
 #[laravel::test]
 async fn a_test_seeds_a_leaf_through_the_seed_writer() {
     let app = TestApp::builder().configure(lab::configure).build().await;
@@ -1109,8 +1101,6 @@ async fn a_seed_whose_fields_the_schema_rejects_panics() {
         .await;
 }
 
-// --- What the ACs stand on: `OXLEAF_FIXTURE` --------------------------------------------------
-
 #[laravel::test]
 async fn oxleaf_fixture_ux_registers_the_ux_fixture_in_place_of_the_apps_own() {
     for value in ["ux", "bench-10k"] {
@@ -1171,11 +1161,8 @@ async fn oxleaf_fixture_is_ignored_when_empty_or_outside_test_mode() {
     );
 }
 
-// --- The id map ---------------------------------------------------------------------------------
-
-/// `tests/e2e/fixture-ids.json` (docs/spec/harness.md 7.3, 7.4; slices.md 3.2) is the id map of
-/// the UX seed, byte for byte: every symbolic name, sorted, two-space indentation, a final
-/// newline.
+/// `tests/e2e/fixture-ids.json` is the id map of the UX seed, byte for byte: every symbolic name,
+/// sorted, two-space indentation, a final newline.
 #[test]
 fn the_committed_fixture_ids_file_is_the_id_map_of_the_ux_seed() {
     let path =
@@ -1206,7 +1193,7 @@ fn the_committed_fixture_ids_file_is_the_id_map_of_the_ux_seed() {
 }
 
 /// An app built from `Fixture::Ux` knows every name of the id map, the parts that load later
-/// included (docs/spec/harness.md 4.3, `id`).
+/// included (`id`).
 #[laravel::test]
 async fn the_ux_app_knows_every_name_of_the_id_map() {
     let app = TestApp::fixture(Fixture::Ux).await;

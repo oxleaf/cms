@@ -1,6 +1,5 @@
-//! Roles in code (docs/spec/editorial-access.md 12.1): the leaf actions, the capabilities, the
-//! `Role` a site registers with `ox.role(…)`, boot check 4 and the registry of the roles an app
-//! booted with.
+//! Roles in code: the leaf actions, the capabilities, the `Role` a site registers with
+//! `ox.role(…)`, boot check 4 and the registry of the roles an app booted with.
 
 use std::fmt;
 use std::str::FromStr;
@@ -12,8 +11,8 @@ use crate::schema::humanize;
 /// The languages a role's label and description may name: the admin languages.
 pub(crate) const ADMIN_LANGUAGES: [&str; 2] = ["en", "nl"];
 
-/// What a principal may do with a leaf on a site (12.1). The wire form is the lower-case name;
-/// the order of the variants is the order lists of leaf actions use.
+/// What a principal may do with a leaf on a site. The wire form is the lower-case name; the order
+/// of the variants is the order lists of leaf actions use.
 #[derive(
     Clone,
     Copy,
@@ -38,7 +37,7 @@ pub enum LeafAction {
 }
 
 impl LeafAction {
-    /// Every leaf action, in the order of 12.1.
+    /// Every leaf action, in declaration order.
     pub const ALL: [LeafAction; 6] = [
         LeafAction::View,
         LeafAction::Edit,
@@ -79,9 +78,9 @@ impl FromStr for LeafAction {
     }
 }
 
-/// A permission that is not a leaf action (12.1, 12.7). A scoped capability is held on the sites
-/// an assignment covers; an install-wide one is held through any assignment. The order of the
-/// variants is the order of 12.1, which lists of capabilities use.
+/// A permission that is not a leaf action. A scoped capability is held on the sites an assignment
+/// covers; an install-wide one is held through any assignment. Lists of capabilities use the order
+/// of the variants.
 #[derive(
     Clone,
     Copy,
@@ -123,13 +122,13 @@ pub enum Capability {
     /// `tokens.manage_all`, install-wide.
     #[serde(rename = "tokens.manage_all")]
     TokensManageAll,
-    /// `trash.empty`, install-wide; a user actor only (12.7).
+    /// `trash.empty`, install-wide; a user actor only.
     #[serde(rename = "trash.empty")]
     TrashEmpty,
 }
 
 impl Capability {
-    /// Every capability, in the order of 12.1.
+    /// Every capability, in declaration order.
     pub const ALL: [Capability; 10] = [
         Capability::RedirectsView,
         Capability::RedirectsManage,
@@ -201,7 +200,7 @@ impl fmt::Display for UnknownWireForm {
 impl std::error::Error for UnknownWireForm {}
 
 /// A named set of leaf actions and capabilities, defined in the app's `oxleaf.rs` and fixed at
-/// boot (12.1). Registered with `ox.role(role)`; roles keep their registration order.
+/// boot. Registered with `ox.role(role)`; roles keep their registration order.
 ///
 /// ```ignore
 /// ox.role(Role::new("manager").label("en", "Manager").allow([View, Edit, Publish]));
@@ -265,8 +264,7 @@ impl Role {
         self
     }
 
-    /// The five roles of docs/spec/admin-ux.md 4.7, in this order: administrator, publisher,
-    /// editor, translator, viewer.
+    /// The five default roles, in this order: administrator, publisher, editor, translator, viewer.
     #[must_use]
     pub fn defaults() -> Vec<Role> {
         use Capability::{
@@ -305,8 +303,7 @@ impl Role {
         ]
     }
 
-    /// The default role `admin` of the test schemas (docs/spec/content-model.md 13): every leaf
-    /// action and every capability.
+    /// The default role `admin` of the test schemas: every leaf action and every capability.
     #[cfg(any(test, feature = "testing"))]
     pub(crate) fn test_admin() -> Role {
         Role::new("admin")
@@ -315,7 +312,7 @@ impl Role {
     }
 }
 
-/// One error of boot check 4 (12.1). Each names the role it is about.
+/// One error of boot check 4. Each names the role it is about.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum RoleError {
     /// The handle is not a type handle.
@@ -354,9 +351,9 @@ impl fmt::Display for RoleError {
 
 impl std::error::Error for RoleError {}
 
-/// The boot error of invalid roles (boot check 4 of docs/spec/starter-hosting.md 3.2): every
-/// error, the roles' own in registration order and then the missing `users.manage`. Its message
-/// starts with `oxleaf: ` and holds one error per line.
+/// The boot error of invalid roles (boot check 4): every error, the roles' own in registration
+/// order and then the missing `users.manage`. Its message starts with `oxleaf: ` and holds one
+/// error per line.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct RoleErrors(pub Vec<RoleError>);
 
@@ -406,8 +403,8 @@ impl Roles {
     }
 }
 
-/// One role of [`Roles`], as it applies: `view` implied by any leaf action, and the lists in the
-/// order of 12.1 without repeats.
+/// One role of [`Roles`], as it applies: `view` implied by any leaf action, and the lists in
+/// declaration order without repeats.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct RegisteredRole {
     handle: String,
@@ -437,14 +434,13 @@ impl RegisteredRole {
         text_in(&self.descriptions, language)
     }
 
-    /// The leaf actions the role allows, `view` included when it allows any, in the order of
-    /// 12.1.
+    /// The leaf actions the role allows, `view` included when it allows any, in declaration order.
     #[must_use]
     pub fn leaf_actions(&self) -> &[LeafAction] {
         &self.leaf_actions
     }
 
-    /// The capabilities the role holds, in the order of 12.1.
+    /// The capabilities the role holds, in declaration order.
     #[must_use]
     pub fn capabilities(&self) -> &[Capability] {
         &self.capabilities
@@ -476,7 +472,7 @@ fn text_in<'a>(texts: &'a [(String, String)], language: &str) -> Option<&'a str>
     find(language).or_else(|| find("en"))
 }
 
-/// Boot check 4 (12.1): the registered roles as they apply, or every error. Reads no table.
+/// Boot check 4: the registered roles as they apply, or every error. Reads no table.
 ///
 /// # Errors
 ///

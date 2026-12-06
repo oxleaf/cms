@@ -1,16 +1,14 @@
-//! The input rules of the reference field types (docs/spec/content-model.md 6.8 to 6.10):
-//! relation, asset and link.
+//! The input rules of the reference field types: relation, asset and link.
 //!
 //! Each normalizer returns the canonical stored value, the shape `read` returns (identifiers in
-//! lowercase, a link with only the members of its type), or `None` when the input does not have
-//! the field type's shape. It reports the save-tier problems of the value once each, in the order
-//! its subsection lists the rules, and the string rule of 5.4 last (plan D8). `refs` is asked only
-//! for the type of a target; a target it does not know is stored without a problem (5.4).
+//! lowercase, a link with only the members of its type), or `None` when the input does not have the
+//! field type's shape. It reports the save-tier problems of the value once each, in the order of
+//! the field type's rules, and the string rule last. `refs` is asked only for the type of a target;
+//! a target it does not know is stored without a problem.
 //!
 //! The link object (`parse_link`), the URL rule (`valid_url`), the phone rule (`valid_phone`) and
 //! the target rules (`target_problem`, `Check::non_routable`) are crate-private so that the link
-//! marks of rich text (7.3, 7.5) use the same code: a link field and a link mark can never
-//! disagree (plan D13).
+//! marks of rich text use the same code: a link field and a link mark can never disagree.
 
 use std::collections::HashSet;
 
@@ -31,21 +29,21 @@ use crate::schema::problem::{Problem, Tier};
 use crate::schema::rich_text::URL_SCHEMES;
 use crate::schema::values::{Email, Link};
 
-/// The most characters (code points) a valid URL has (6.10).
+/// The most characters (code points) a valid URL has.
 pub(crate) const MAX_URL_CHARS: usize = 2_048;
 
-/// The most characters (code points) the `text` of a link field has (6.10).
+/// The most characters (code points) the `text` of a link field has.
 pub(crate) const MAX_LINK_TEXT_CHARS: u32 = 200;
 
-/// The fewest and the most digits of a valid phone number (6.10).
+/// The fewest and the most digits of a valid phone number.
 const PHONE_DIGITS: std::ops::RangeInclusive<usize> = 6..=20;
 
 impl Check<'_> {
-    /// Relation (6.8): a UUID string in any letter case, stored in lowercase, or `null`; a
-    /// multiple relation takes an array of them, `null` becoming `[]`. Rules, in this order: a
-    /// string that is not a UUID (`validation.type`), the same leaf twice (`validation.duplicate`),
-    /// more leaves than `max` (`validation.maxChoices` `{ max }`), a target that `refs` knows and
-    /// whose content type is not in `to` (`validation.targetType`).
+    /// Relation: a UUID string in any letter case, stored in lowercase, or `null`; a multiple
+    /// relation takes an array of them, `null` becoming `[]`. Rules, in this order: a string that
+    /// is not a UUID (`validation.type`), the same leaf twice (`validation.duplicate`), more leaves
+    /// than `max` (`validation.maxChoices` `{ max }`), a target that `refs` knows and whose content
+    /// type is not in `to` (`validation.targetType`).
     pub(crate) fn relation(
         &mut self,
         to: &[String],
@@ -68,10 +66,9 @@ impl Check<'_> {
         self.identifiers(keys, multiple, max, input, path, wrong_target)
     }
 
-    /// Asset (6.9): as a relation. Rules, in this order: not a UUID (`validation.type`), the same
-    /// asset twice (`validation.duplicate`), more assets than `max` (`blocks.max` `{ max }`), an
-    /// asset that `refs` knows and whose kind is not in a non-empty `accept`
-    /// (`validation.assetType`).
+    /// Asset: as a relation. Rules, in this order: not a UUID (`validation.type`), the same asset
+    /// twice (`validation.duplicate`), more assets than `max` (`blocks.max` `{ max }`), an asset
+    /// that `refs` knows and whose kind is not in a non-empty `accept` (`validation.assetType`).
     pub(crate) fn asset(
         &mut self,
         accept: &[AssetKind],
@@ -157,14 +154,14 @@ impl Check<'_> {
         }
     }
 
-    /// Link (6.10): `null`, or a link object stored in its canonical form (rules 1 to 5): only
-    /// the members of its type, `text` and for `url` `new_tab` always present, `""` as `null`,
-    /// targets trimmed, and a link without a target stored as `null`. Rules, in this order, all
-    /// at the field's path: not a link object (`validation.type`, and nothing else), a type
-    /// outside `link_types` (`validation.linkType`), then for a complete link its target rule
-    /// (`validation.url`, `validation.email` or `validation.phone`), a `text` longer than 200
-    /// characters (`validation.maxLength` `{ max: 200 }`), a `page` link to a leaf that `refs`
-    /// knows as non-routable (`validation.targetType`), and the string rule.
+    /// Link: `null`, or a link object stored in its canonical form: only the members of its type,
+    /// `text` and for `url` `new_tab` always present, `""` as `null`, targets trimmed, and a link
+    /// without a target stored as `null`. Rules, in this order, all at the field's path:
+    /// not a link object (`validation.type`, and nothing else), a type outside `link_types`
+    /// (`validation.linkType`), then for a complete link its target rule (`validation.url`,
+    /// `validation.email` or `validation.phone`), a `text` longer than 200 characters
+    /// (`validation.maxLength` `{ max: 200 }`), a `page` link to a leaf that `refs` knows as
+    /// non-routable (`validation.targetType`), and the string rule.
     pub(crate) fn link(
         &mut self,
         link_types: &[LinkType],
@@ -188,8 +185,8 @@ impl Check<'_> {
         if !link_types.contains(&link_type) {
             self.invalid(path, LINK_TYPE);
         }
-        // Rule 5: a link is complete or absent. The members of an incomplete link are dropped, so
-        // no other rule looks at them.
+        // A link is complete or absent. The members of an incomplete link are dropped, so no other
+        // rule looks at them.
         let Some(link) = link else {
             return Some(Value::Null);
         };
@@ -217,9 +214,9 @@ impl Check<'_> {
         Some(link.write())
     }
 
-    /// Whether `refs` knows the leaf and the description knows its content type as non-routable:
-    /// a `page` link may not point at it (6.10, 7.5). A leaf of a content type the description
-    /// does not know is not known as non-routable.
+    /// Whether `refs` knows the leaf and the description knows its content type as non-routable: a
+    /// `page` link may not point at it. A leaf of a content type the description does not know is
+    /// not known as non-routable.
     pub(crate) fn non_routable(&self, leaf: LeafId) -> bool {
         self.refs
             .leaf(leaf)
@@ -237,7 +234,7 @@ struct Keys {
     target: &'static str,
 }
 
-/// A link object read as input (6.10 rules 1 to 5).
+/// A link object read as input.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum LinkInput {
     /// Not a link object: `type` is missing or not one of `page`, `url`, `email`, `phone`, or a
@@ -245,19 +242,19 @@ pub(crate) enum LinkInput {
     /// `phone` or `text` not a string or `null`, `new_tab` not a boolean).
     Malformed,
     /// A link of this type whose target member is missing, `null` or `""` after trimming: it is
-    /// stored as `null` (rule 5).
+    /// stored as `null`.
     Incomplete(LinkType),
     /// A complete link in its canonical form. Its target has not been checked by its rule yet
     /// (`target_problem`).
     Complete(Link),
 }
 
-/// Reads a link object (6.10 rules 1 to 5): only the members of its type are looked at, every
-/// other member is dropped. `with_text` says whether `text` is one of its members: a link field
-/// has it, a rich text link mark does not (7.3), and there `text` is dropped like any other
-/// member. `text` `""` becomes `null`; `new_tab` missing means `false`; `leaf` follows the input
-/// rule of a relation (any letter case, stored in lowercase); `url`, `email` and `phone` lose
-/// their leading and trailing tabs, line breaks and spaces.
+/// Reads a link object: only the members of its type are looked at, every other member is dropped.
+/// `with_text` says whether `text` is one of its members: a link field has it, a rich text link
+/// mark does not, and there `text` is dropped like any other member. `text` `""` becomes `null`;
+/// `new_tab` missing means `false`; `leaf` follows the input rule of a relation (any letter case,
+/// stored in lowercase); `url`, `email` and `phone` lose their leading and trailing tabs, line
+/// breaks and spaces.
 pub(crate) fn parse_link(object: &Map<String, Value>, with_text: bool) -> LinkInput {
     let Some(link_type) = object
         .get("type")
@@ -339,8 +336,8 @@ fn strings(link: &Link) -> [Option<&str>; 2] {
     }
 }
 
-/// The key of the rule of 6.10 that the link's target breaks, if any: `validation.url` for a
-/// `url` that is not a valid URL, `validation.email` for an `email` that fails the rule of 6.6,
+/// The key of the target rule that the link's target breaks, if any: `validation.url` for a `url`
+/// that is not a valid URL, `validation.email` for an `email` that fails the email rule,
 /// `validation.phone` for a `phone` that is not a valid phone number. A `page` link's target is
 /// checked against `refs` (`Check::non_routable`).
 pub(crate) fn target_problem(link: &Link) -> Option<&'static str> {
@@ -352,13 +349,13 @@ pub(crate) fn target_problem(link: &Link) -> Option<&'static str> {
     }
 }
 
-/// The URL rule of 6.10, on a URL that has already lost its leading and trailing blanks: at most
-/// 2,048 characters, no whitespace or control character, `http://` or `https://` at the start
-/// (ASCII letters in any case), and the WHATWG URL parser gives a URL with a non-empty host. The
-/// URL is stored as entered, never as the parser serializes it.
+/// The URL rule, on a URL that has already lost its leading and trailing blanks: at most 2,048
+/// characters, no whitespace or control character, `http://` or `https://` at the start (ASCII
+/// letters in any case), and the WHATWG URL parser gives a URL with a non-empty host. The URL is
+/// stored as entered, never as the parser serializes it.
 ///
-/// The schemes are those of the catalogue's `url_schemes` (7.3), so the description tells the
-/// admin exactly the list the server checks, for link fields and link marks alike.
+/// The schemes are those of the catalogue's `url_schemes`, so the description tells the admin
+/// exactly the list the server checks, for link fields and link marks alike.
 pub(crate) fn valid_url(text: &str) -> bool {
     let starts_with = |scheme: &str| {
         text.get(..scheme.len())
@@ -371,8 +368,7 @@ pub(crate) fn valid_url(text: &str) -> bool {
         && Url::parse(text).is_ok_and(|url| url.host_str().is_some_and(|host| !host.is_empty()))
 }
 
-/// The phone rule of 6.10: only the digits `0` to `9`, spaces, `+`, `-`, `(` and `)`, with 6 to
-/// 20 digits.
+/// The phone rule: only the digits `0` to `9`, spaces, `+`, `-`, `(` and `)`, with 6 to 20 digits.
 pub(crate) fn valid_phone(text: &str) -> bool {
     text.chars()
         .all(|c| c.is_ascii_digit() || matches!(c, ' ' | '+' | '-' | '(' | ')'))

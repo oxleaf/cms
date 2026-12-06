@@ -1,19 +1,17 @@
-//! Sessions, sign-in, sign-out and the session cookie (docs/spec/editorial-access.md 11.2 to
-//! 11.4).
+//! Sessions, sign-in, sign-out and the session cookie.
 //!
 //! A session is a row of `oxleaf_sessions`. Its secret is the value of the cookie
 //! `oxleaf_session`: 32 random bytes handed out once as 43 characters of base64url, stored only
 //! as their SHA-256. A session is valid while its last request is less than 8 hours ago, its
 //! start less than 7 days ago (both on the app clock), and its user `active`.
 //!
-//! `sign_in`, `session_reauth` and `sign_out` are not actions (docs/spec/architecture.md 5.4):
-//! they write no write-log entry and no audit entry. Like `oxleaf::clock::now()`, they get the
-//! app's storage from the app context: call them inside a request handler, a console command, a
-//! job or `Application::scope`.
+//! `sign_in`, `session_reauth` and `sign_out` are not actions: they write no write-log entry and no
+//! audit entry. Like `oxleaf::clock::now()`, they get the app's storage from the app context: call
+//! them inside a request handler, a console command, a job or `Application::scope`.
 //!
 //! The cookie is a `Set-Cookie` value of Oxleaf's own, without a `Domain` attribute, so it stays
-//! host-only (11.2 rule 5). Oxleaf does not exempt it from the app's cookie encryption: where
-//! `EncryptCookies` runs, the value is encrypted on the wire and reads back unchanged.
+//! host-only. Oxleaf does not exempt it from the app's cookie encryption: where `EncryptCookies`
+//! runs, the value is encrypted on the wire and reads back unchanged.
 
 use std::fmt;
 use std::str::FromStr;
@@ -38,30 +36,30 @@ identifier! {
     SessionId
 }
 
-/// The name of the session cookie (11.2 rule 5).
+/// The name of the session cookie.
 pub(crate) const COOKIE: &str = "oxleaf_session";
 
 /// The path the session cookie is sent on.
 const COOKIE_PATH: &str = "/admin";
 
-/// A session ends after 8 hours without a request (TC-EDITORIAL-09).
+/// A session ends after 8 hours without a request.
 pub(crate) const IDLE_TIMEOUT: SignedDuration = SignedDuration::from_hours(8);
 
-/// A session ends at the latest 7 days after sign-in (TC-EDITORIAL-09); the cookie's `Max-Age`.
+/// A session ends at the latest 7 days after sign-in; the cookie's `Max-Age`.
 pub(crate) const ABSOLUTE_LIFETIME: SignedDuration = SignedDuration::from_hours(7 * 24);
 
-/// An authenticated request stores its time when the stored one is older than this (11.3).
+/// An authenticated request stores its time when the stored one is older than this.
 const ACTIVITY_GRANULARITY: SignedDuration = SignedDuration::from_secs(60);
 
-/// The signed-in Oxleaf user of a request (11.2): the user and the session it came through.
+/// The signed-in Oxleaf user of a request: the user and the session it came through.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct CurrentUser {
     pub user: UserId,
     pub session: SessionId,
 }
 
-/// The user of [`AdminSessions`]. Oxleaf checks passwords itself and has no "remember me"
-/// (11.3), so the framework gets neither a password hash nor a remember token.
+/// The user of [`AdminSessions`]. Oxleaf checks passwords itself and has no "remember me", so the
+/// framework gets neither a password hash nor a remember token.
 impl Authenticatable for CurrentUser {
     type Id = UserId;
 
@@ -78,9 +76,9 @@ impl Authenticatable for CurrentUser {
     }
 }
 
-/// The admin's request guard (11.2 rule 1): resolves a request to its [`CurrentUser`] through
-/// the cookie `oxleaf_session`, as [`authenticate`] does (rule 2). `OxleafServiceProvider`
-/// registers it; a route protects itself with `Authenticate::via::<AdminSessions>()`.
+/// The admin's request guard: resolves a request to its [`CurrentUser`] through the cookie
+/// `oxleaf_session`, as [`authenticate`] does. `OxleafServiceProvider` registers it; a route
+/// protects itself with `Authenticate::via::<AdminSessions>()`.
 #[derive(Debug)]
 pub struct AdminSessions {
     _private: (),
@@ -106,8 +104,7 @@ impl RequestGuard for AdminSessions {
     }
 }
 
-/// What [`sign_in`] and [`session_reauth`] take (11.4). The password's `Debug` form is redacted
-/// (11.5).
+/// What [`sign_in`] and [`session_reauth`] take. The password's `Debug` form is redacted.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SignIn {
     /// Compared trimmed and without case.
@@ -116,7 +113,7 @@ pub struct SignIn {
     pub password: Password,
 }
 
-/// A started session (11.4).
+/// A started session.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SessionStarted {
     pub user: UserId,
@@ -127,7 +124,7 @@ pub struct SessionStarted {
     pub cookie: String,
 }
 
-/// The `Debug` form leaves the cookie's secret out (11.5).
+/// The `Debug` form leaves the cookie's secret out.
 impl fmt::Debug for SessionStarted {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let attributes = self
@@ -142,7 +139,7 @@ impl fmt::Debug for SessionStarted {
     }
 }
 
-/// Signs a user in with email and password, and starts a session (11.4).
+/// Signs a user in with email and password, and starts a session.
 ///
 /// The email is trimmed and lowercased. The attempt is counted on the throttle
 /// `sign_in:{email}` before anything else; over the limit (5 attempts within 60 seconds of the
@@ -165,8 +162,8 @@ pub async fn sign_in(input: SignIn) -> Result<SessionStarted, Error> {
     password_sign_in(input).await
 }
 
-/// Signs the user in again after their session ended, and starts a new session: the same rules
-/// and the same throttle as [`sign_in`] (11.3, 11.4).
+/// Signs the user in again after their session ended, and starts a new session: the same rules and
+/// the same throttle as [`sign_in`].
 ///
 /// # Errors
 ///
@@ -179,7 +176,7 @@ pub async fn session_reauth(input: SignIn) -> Result<SessionStarted, Error> {
     password_sign_in(input).await
 }
 
-/// Ends a session (11.3). Ending a session that does not exist (any more) succeeds too.
+/// Ends a session. Ending a session that does not exist (any more) succeeds too.
 ///
 /// # Errors
 ///
@@ -196,10 +193,10 @@ pub async fn sign_out(session: SessionId) -> Result<(), Error> {
     Ok(())
 }
 
-/// Resolves a request to the signed-in Oxleaf user through the cookie `oxleaf_session` (11.2
-/// rule 2): its value is hashed and looked up in `oxleaf_sessions`; the session must be valid
-/// and its user `active`. A valid session's `last_active_at` becomes now when it is more than
-/// 60 seconds old. Only Oxleaf's tables are read: the app's own users and guards play no part.
+/// Resolves a request to the signed-in Oxleaf user through the cookie `oxleaf_session`: its value
+/// is hashed and looked up in `oxleaf_sessions`; the session must be valid and its user `active`. A
+/// valid session's `last_active_at` becomes now when it is more than 60 seconds old. Only Oxleaf's
+/// tables are read: the app's own users and guards play no part.
 ///
 /// # Errors
 ///
@@ -227,16 +224,15 @@ tokio::task_local! {
 /// sets after [`authenticate`] resolved the request's session (which refreshed its
 /// `last_active_at`), around the call of the dispatcher or the read registry.
 ///
-/// `docs/spec/actions.md` 2.1 allows no further `Principal` constructor and keeps the dispatcher's
-/// signatures free of transport types, so the session travels beside the principal: the
+/// [`Principal`](crate::action::Principal) has no constructor for a session and the dispatcher's
+/// signatures stay free of transport types, so the session travels beside the principal: the
 /// `ActionCx` and `ReadCx` of the operation carry it. `session_get` reads the session from it, and
-/// `ChangePassword` keeps that session (editorial-access.md 11.7). An operation outside such a
-/// context has no session.
+/// `ChangePassword` keeps that session. An operation outside such a context has no session.
 #[cfg_attr(
     not(feature = "testing"),
     allow(
         dead_code,
-        reason = "the test kit sets the context now; the admin's transport (S-25) sets it later"
+        reason = "the test kit sets the context now; the admin's data transport sets it later"
     )
 )]
 pub(crate) async fn as_signed_in<F: Future>(current: CurrentUser, operation: F) -> F::Output {
@@ -249,10 +245,9 @@ pub(crate) fn signed_in() -> Option<CurrentUser> {
     SIGNED_IN.try_with(|current| *current).ok()
 }
 
-/// Cross-site request forgery (11.2 rule 6): a request with a method other than `GET`, `HEAD`
-/// or `OPTIONS` that authenticates through the session cookie must carry an `Origin` header
-/// equal to the admin origin. Origins compare without regard to ASCII case and to a trailing
-/// `/`.
+/// Cross-site request forgery: a request with a method other than `GET`, `HEAD` or `OPTIONS` that
+/// authenticates through the session cookie must carry an `Origin` header equal to the admin
+/// origin. Origins compare without regard to ASCII case and to a trailing `/`.
 ///
 /// # Errors
 ///
@@ -310,7 +305,7 @@ pub(crate) async fn authenticate_secret(token: &str) -> Result<CurrentUser, Erro
     })
 }
 
-/// Whether a session is valid at `now` (11.3).
+/// Whether a session is valid at `now`.
 fn is_valid(session: &SessionRecord, now: Timestamp) -> bool {
     session.status == UserStatus::Active
         && now.duration_since(session.last_active_at) < IDLE_TIMEOUT
@@ -338,7 +333,7 @@ async fn password_sign_in(input: SignIn) -> Result<SessionStarted, Error> {
         tx.rollback().await?;
         user
     };
-    // The hash is computed whether or not the user exists or has a password (11.4 rule 3).
+    // The hash is computed whether or not the user exists or has a password.
     let password_matches = match user.as_ref().and_then(|user| user.password_hash.as_ref()) {
         Some(hash) => password::verify(&input.password, hash).await,
         None => password::verify_nobody(&input.password).await,
@@ -368,10 +363,10 @@ async fn is_unchanged(tx: &mut Tx, verified: &UserRecord) -> Result<bool, Error>
         }))
 }
 
-/// Starts a session for a user inside `tx`, exactly as a successful sign-in does once the
-/// password and the throttle have passed (11.4 rule 4): the user's sign-in throttle is removed,
-/// a session is stored, and `last_sign_in_at` becomes now. `invitation_accept` and the test-mode
-/// login (docs/spec/harness.md 5.3) start sessions through it.
+/// Starts a session for a user inside `tx`, exactly as a successful sign-in does once the password
+/// and the throttle have passed: the user's sign-in throttle is removed, a session is stored, and
+/// `last_sign_in_at` becomes now. `invitation_accept` and the test-mode login start sessions
+/// through it.
 pub(crate) async fn start_session(
     tx: &mut Tx,
     user: UserId,
@@ -391,14 +386,14 @@ pub(crate) async fn start_session(
     })
 }
 
-/// Ends every session of a user inside `tx` (`DeactivateUser`, `password_reset`; 11.3); returns
-/// how many ended.
+/// Ends every session of a user inside `tx` (`DeactivateUser`, `password_reset`); returns how many
+/// ended.
 pub(crate) async fn end_sessions(tx: &mut Tx, user: UserId) -> Result<u64, Error> {
     store::delete_sessions_of(tx, user, None).await
 }
 
-/// Ends every session of a user but `keep` inside `tx` (`ChangePassword` keeps the acting
-/// session; 11.3, 11.7); returns how many ended.
+/// Ends every session of a user but `keep` inside `tx` (`ChangePassword` keeps the acting session);
+/// returns how many ended.
 pub(crate) async fn end_other_sessions(
     tx: &mut Tx,
     user: UserId,
@@ -407,16 +402,16 @@ pub(crate) async fn end_other_sessions(
     store::delete_sessions_of(tx, user, Some(keep)).await
 }
 
-/// The `Set-Cookie` value that hands out a session's secret (11.2 rule 5).
+/// The `Set-Cookie` value that hands out a session's secret.
 fn session_cookie(token: &str, secure: bool) -> String {
     cookie(token, ABSOLUTE_LIFETIME.as_secs(), secure)
 }
 
-/// The `Set-Cookie` value that clears the session cookie on sign-out (11.2 rule 5): no value,
-/// `Max-Age=0`, the same path and flags.
+/// The `Set-Cookie` value that clears the session cookie on sign-out: no value, `Max-Age=0`, the
+/// same path and flags.
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "the admin's sign-out route (S-25) sends it")
+    expect(dead_code, reason = "the admin's sign-out route sends it")
 )]
 pub(crate) fn cleared_cookie(admin_origin: &str) -> String {
     cookie("", 0, is_https(admin_origin))
@@ -468,7 +463,7 @@ pub(super) async fn storage() -> Result<Arc<dyn Storage>, Error> {
         })
 }
 
-/// The one answer to every failed sign-in (11.4 rule 3).
+/// The one answer to every failed sign-in.
 fn wrong_credentials() -> Error {
     Error::new(
         ErrorKind::Unauthenticated,
@@ -477,7 +472,7 @@ fn wrong_credentials() -> Error {
     )
 }
 
-/// The one answer to a request without a valid session (11.2 rule 2).
+/// The one answer to a request without a valid session.
 pub(crate) fn no_session() -> Error {
     Error::new(
         ErrorKind::Unauthenticated,

@@ -1,6 +1,6 @@
 // expect: a content type has exactly one title field
 //
-// AC-SCHEMA-20 (CE-13): only one field carries `#[field(title)]`.
+// AC-SCHEMA-20: only one field carries `#[field(title)]`.
 
 use oxleaf::prelude::*;
 

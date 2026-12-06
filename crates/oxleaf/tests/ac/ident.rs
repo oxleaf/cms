@@ -1,4 +1,4 @@
-//! IDENT: Oxleaf's admin users, the guard and sessions (docs/spec/editorial-access.md 11).
+//! IDENT: Oxleaf's admin users, the guard and sessions.
 //!
 //! The tests whose names start with `ac_` are the checks of their ACs.
 
@@ -209,8 +209,6 @@ async fn six_wrong_sign_ins_for_eddie(app: &TestApp) -> Vec<oxleaf::Error> {
     }
     results
 }
-
-// --- ACs ---------------------------------------------------------------------------------------
 
 #[laravel::test]
 async fn ac_ident_02_a_wrong_password_and_an_unknown_email_get_the_same_error() {
@@ -448,10 +446,8 @@ async fn ac_ident_49_session_reauth_and_sign_in_count_on_one_throttle() {
     );
 }
 
-// --- Concurrent attempts (11.4, D-FIT-11) -------------------------------------------------------
-
-/// Runs `count` operations at once, each on a task of its own that starts once all are ready
-/// (docs/spec/harness.md 4.3 rule 9), and returns their results in task order.
+/// Runs `count` operations at once, each on a task of its own that starts once all are ready, and
+/// returns their results in task order.
 async fn at_once<T, F, Fut>(app: &TestApp, count: usize, operation: F) -> Vec<T>
 where
     F: Fn(TestApp) -> Fut,
@@ -552,8 +548,6 @@ async fn ac_ident_57_ten_concurrent_reset_requests_send_exactly_three_mails() {
     let mails = app.mailbox();
     assert_eq!(mails.len(), 3, "{mails:?}");
 }
-
-// --- Sessions: what later ACs stand on ---------------------------------------------------------
 
 #[laravel::test]
 async fn a_sign_in_stores_the_session_by_the_hash_of_its_secret_and_sets_the_last_sign_in() {
@@ -788,8 +782,6 @@ async fn sign_out_ends_only_that_session() {
     assert_eq!(current.session, second.session);
     assert_eq!(app.database().count("oxleaf_sessions").await, 1);
 }
-
-// --- What later ACs stand on: users, provisioning and `MiniNote` -------------------------------
 
 #[laravel::test]
 async fn mini_note_holds_its_users_and_its_content() {
@@ -1174,9 +1166,7 @@ async fn provision_stores_an_invitation_by_the_hash_of_its_token() {
     tx.rollback().await.expect("the rollback");
 }
 
-// --- Password reset, invitations and mail (11.5, 11.6, 11.8) ------------------------------------
-
-/// The admin origin of every app the kit builds (docs/spec/harness.md 4.2).
+/// The admin origin of every app the kit builds.
 const ADMIN_ORIGIN: &str = "http://localhost:8000";
 
 /// A valid new password of 14 characters.
@@ -1254,7 +1244,7 @@ fn conflict_reason(error: &oxleaf::Error) -> String {
 }
 
 /// The token of a link whose path ends at `{ADMIN_ORIGIN}{path}`: its fragment, 43 characters of
-/// unpadded base64url (editorial-access.md 11.8).
+/// unpadded base64url.
 fn fragment_token(mail: &CapturedMail, path: &str) -> String {
     assert_eq!(mail.links.len(), 1, "{mail:?}");
     let token = mail.links[0]
@@ -1545,7 +1535,7 @@ async fn a_failed_mail_hand_off_is_unavailable_and_stores_nothing() {
     assert_eq!(failed.kind, ErrorKind::Unavailable, "{failed}");
     assert!(app.mailbox().is_empty());
     assert_eq!(app.database().count("oxleaf_password_resets").await, 0);
-    // The request was counted before the mail (11.4), and stays counted.
+    // The request was counted before the mail, and stays counted.
     assert_eq!(
         rows(&app, "SELECT \"key\", \"count\" FROM oxleaf_throttles", &[]).await,
         [json!({ "key": "forgot:eddie@oxleaf.test", "count": 1 })]
@@ -1847,7 +1837,7 @@ async fn two_apps_capture_their_mail_separately() {
     assert_eq!(first.mailbox().len(), 2);
 }
 
-/// The lowercase hex SHA-256 of a text: how a secret is stored (editorial-access.md 11.1).
+/// The lowercase hex SHA-256 of a text: how a secret is stored.
 fn sha256_hex(text: &str) -> String {
     use sha2::Digest as _;
     sha2::Sha256::digest(text.as_bytes())
@@ -1855,8 +1845,6 @@ fn sha256_hex(text: &str) -> String {
         .map(|byte| format!("{byte:02x}"))
         .collect()
 }
-
-// --- The UI state (11.10) ----------------------------------------------------------------------
 
 /// `oxleaf::auth::ui_state_set` for a signed-in user, inside the app.
 #[allow(
@@ -1944,7 +1932,7 @@ async fn ui_state_set_stores_the_last_site_the_sidebar_and_the_recent_leaves() {
     let app = TestApp::fixture(Fixture::Ux).await;
     let ada = signed_in(&app, "ada").await;
 
-    // The When of AC-IDENT-40, read back from the table (its `session_get` is S-08's).
+    // The When of AC-IDENT-40, read back from the table.
     ui_state_set(
         &app,
         ada,
@@ -2057,8 +2045,6 @@ async fn ui_state_set_creates_the_defaults_and_refuses_a_user_who_may_access_not
     assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
     assert_eq!(ui_state_of(&app, "dirk").await, None);
 }
-
-// --- The reads of users and the session (S-08: actions.md 8.3, 11.6 "Reads", 11.10) -----------
 
 /// `session_get` through the admin in a session: the kit authenticates the session's cookie
 /// first, as the admin's transport does.
@@ -2461,7 +2447,7 @@ async fn ac_ident_54_the_session_cookie_is_encrypted_on_the_wire_and_reads_back_
 
     assert_ne!(pair, format!("oxleaf_session={secret}"));
     assert_eq!(read.text(), secret);
-    // The encryption keeps the attributes of rule 5: still host-only, still `HttpOnly`.
+    // The encryption keeps the cookie's attributes: still host-only, still `HttpOnly`.
     assert!(!on_the_wire[0].contains("Domain"), "{}", on_the_wire[0]);
     assert!(on_the_wire[0].contains("HttpOnly"), "{}", on_the_wire[0]);
     assert!(on_the_wire[0].contains("Path=/admin"), "{}", on_the_wire[0]);
@@ -2758,8 +2744,6 @@ async fn the_user_reads_are_for_users_only() {
         );
     }
 }
-
-// --- The user and account actions (S-08: 11.5 to 11.7, 14.1) -------------------------------------
 
 /// One assignment of a role on the site group `demo`, without a panel limit.
 fn on_demo(role: &str) -> AssignmentInput {
@@ -3117,7 +3101,7 @@ async fn ac_ident_27_only_an_invited_user_gets_an_invitation_again() {
     assert!(app.mailbox().is_empty(), "{:?}", app.mailbox());
 }
 
-/// `oxleaf::auth::authenticate_token` inside the app (editorial-access.md 13.2).
+/// `oxleaf::auth::authenticate_token` inside the app.
 #[allow(
     clippy::result_large_err,
     reason = "it hands on authenticate_token's result, whose error is oxleaf::Error"
@@ -3890,8 +3874,8 @@ async fn the_account_actions_need_a_user_actor_and_a_valid_new_password() {
             json!({ "min": 12 })
         )]
     );
-    // Every dispatch counts before the transaction (11.7); a right current password clears the
-    // count only when the change commits, so this failed one stays counted.
+    // Every dispatch counts before the transaction; a right current password clears the count only
+    // when the change commits, so this failed one stays counted.
     assert_eq!(
         rows(&app, "SELECT \"key\", \"count\" FROM oxleaf_throttles", &[]).await,
         [json!({ "key": "sign_in:eddie@oxleaf.test", "count": 1 })]
@@ -4054,8 +4038,6 @@ async fn the_last_holder_of_users_manage_is_kept_and_an_app_without_one_is_not_b
     assert_eq!(renamed.version.get(), 2);
 }
 
-// --- auth.prune (11.9) -------------------------------------------------------------------------
-
 /// The rows of the auth tables that `auth.prune` removes.
 async fn auth_rows(app: &TestApp) -> [u64; 4] {
     let database = app.database();
@@ -4167,8 +4149,6 @@ async fn auth_prune_ends_sessions_that_are_no_longer_valid_and_drops_old_invitat
     assert_eq!(audit_count(&app).await, 10);
 }
 
-// --- AC-IDENT-58: a caller's rollback keeps a counted attempt ------------------------------------
-
 #[laravel::test]
 async fn ac_ident_58_a_callers_rollback_keeps_a_counted_change_password_attempt() {
     let app = TestApp::fixture(Fixture::Ux).await;
@@ -4226,8 +4206,8 @@ async fn ac_ident_58_a_callers_rollback_keeps_a_counted_change_password_attempt(
 
 /// A success clears the sign-in key inside the caller's transaction, which then holds that key's
 /// row until it ends, while the next count for the key waits on its own connection. The wait ends
-/// after 5 seconds on both databases and the attempt is refused (storage.md 5.5 rule 11): the
-/// busy timeout on SQLite, the count's lock timeout on Postgres, where it would wait for ever.
+/// after 5 seconds on both databases and the attempt is refused: the busy timeout on SQLite, the
+/// count's lock timeout on Postgres, where it would wait for ever.
 #[laravel::test]
 async fn a_count_after_a_success_in_the_same_callers_transaction_is_unavailable_within_seconds() {
     let app = TestApp::fixture(Fixture::Ux).await;
@@ -4270,8 +4250,6 @@ async fn a_count_after_a_success_in_the_same_callers_transaction_is_unavailable_
         .expect("the first change committed with the caller");
 }
 
-// --- AC-IDENT-59: provisioning and a password change store Argon2id ----------------------------
-
 #[laravel::test]
 async fn ac_ident_59_provisioning_and_change_password_store_an_argon2id_hash() {
     let app = mini_note::build().await;
@@ -4300,7 +4278,7 @@ async fn ac_ident_59_provisioning_and_change_password_store_an_argon2id_hash() {
         .expect("the password changes");
     let changed = stored_hash().await;
 
-    // The hashes stay out of the failure messages (11.5).
+    // The hashes stay out of the failure messages.
     assert!(
         provisioned.starts_with("$argon2id$"),
         "the provisioned hash is not an Argon2id PHC string"

@@ -1,5 +1,5 @@
-//! `oxleaf:user` (docs/spec/starter-hosting.md 7): creates an admin user from the command line,
-//! the first administrator of a new install and any later user when no administrator can sign in.
+//! `oxleaf:user`: creates an admin user from the command line, the first administrator of a new
+//! install and any later user when no administrator can sign in.
 //!
 //! ```text
 //! oxleaf:user --email <email> --name <name> [--role <role handle>] [--scope <site group or site handle>]...
@@ -7,9 +7,8 @@
 //! ```
 //!
 //! The command runs as `(System, Cli)` through `oxleaf::auth::provision`: no permission is
-//! checked, no mail is sent and no audit entry is written (rules 3 and 4). Exit codes: 0 created,
-//! 2 invalid input (nothing stored), 7 validation failed (the error as JSON on standard error,
-//! nothing stored).
+//! checked, no mail is sent and no audit entry is written. Exit codes: 0 created, 2 invalid input
+//! (nothing stored), 7 validation failed (the error as JSON on standard error, nothing stored).
 
 use std::str::FromStr as _;
 use std::sync::Arc;
@@ -26,8 +25,7 @@ use crate::storage::Storage;
 /// The role `oxleaf:user` assigns without `--role`.
 const DEFAULT_ROLE: &str = "administrator";
 
-/// What the command prints when it has no password source and standard input is not a terminal
-/// (rule 1).
+/// What the command prints when it has no password source and standard input is not a terminal.
 pub(crate) const NO_PASSWORD_SOURCE: &str = "Pass --password-stdin or --invite.";
 
 /// Create an admin user: the first administrator of a new install, or any later user.
@@ -73,8 +71,7 @@ impl Command for UserCommand {
                 2
             }
             Err(Failure::Refused(error)) => {
-                // The CLI conceals: a failed database's cause goes to the log, never to the
-                // output (docs/spec/actions.md 4.5 item 3).
+                // The CLI conceals: a failed database's cause goes to the log, never to the output.
                 error.report_cause();
                 console.error(error.to_json().to_string());
                 match error.kind {
@@ -270,9 +267,8 @@ fn password_from_stdin() -> Result<String, Failure> {
     Ok(line)
 }
 
-/// The password typed twice on a terminal, without echo ("Framework assumptions to verify" #7
-/// holds: the framework's password prompt masks the input). Two answers that differ, or a prompt
-/// that cannot run, are invalid input.
+/// The password typed twice on a terminal, without echo: the framework's password prompt masks the
+/// input. Two answers that differ, or a prompt that cannot run, are invalid input.
 async fn prompted_password(console: &mut Console) -> Result<String, Failure> {
     let first = console
         .password("Password")

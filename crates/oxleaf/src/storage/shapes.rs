@@ -1,6 +1,5 @@
-//! The data shapes of the storage contract: the tree and localizations (6.1, 6.2), documents and
-//! revisions (7), index values and status (8.4, 8.6), scanning (8.7), the relation index (9) and
-//! statistics (13.3).
+//! The data shapes of the storage contract: the tree and localizations, documents and revisions,
+//! index values and status, scanning, the relation index and statistics.
 
 use std::collections::BTreeMap;
 
@@ -12,8 +11,6 @@ use super::{
 use crate::editorial::Status;
 use crate::id::{AssetId, LeafId, RevisionId};
 use crate::schema::RefTarget;
-
-// --- The tree and localizations (6.1, 6.2) --------------------------------------------------------
 
 /// The stored parent of a leaf. The `/_data` system node is not a stored row: a tree's two roots
 /// are the values `SiteRoot` and `DataRoot`.
@@ -29,7 +26,7 @@ pub enum ParentRef {
     Leaf(LeafId),
 }
 
-/// `null` for `SiteRoot`, `"_data"` for `DataRoot`, the leaf id string for `Leaf` (6.1).
+/// `null` for `SiteRoot`, `"_data"` for `DataRoot`, the leaf id string for `Leaf`.
 impl serde::Serialize for ParentRef {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
@@ -40,7 +37,7 @@ impl serde::Serialize for ParentRef {
     }
 }
 
-/// The JSON form of 6.1: `null`, `"_data"` or a leaf id string.
+/// The JSON form: `null`, `"_data"` or a leaf id string.
 impl<'de> serde::Deserialize<'de> for ParentRef {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<ParentRef, D::Error> {
         let text: Option<String> = serde::Deserialize::deserialize(deserializer)?;
@@ -124,16 +121,16 @@ pub struct LeafSummary {
     pub draft_updated_at: Option<Timestamp>,
     pub draft_actor: Option<StampActor>,
     pub draft_actor_names: StampNames,
-    /// The revision pointers of the three copies (7.4).
+    /// The revision pointers of the three copies.
     pub draft_revision: Option<u32>,
     pub live_revision: Option<u32>,
     pub scheduled_revision: Option<u32>,
     pub published_at: Option<Timestamp>,
     pub last_revision: u32,
     pub trashed_in: Option<LeafId>,
-    /// Only when the read asked for it (10.4).
+    /// Only when the read asked for it.
     pub child_count: Option<u32>,
-    /// Only the keys the read asked for (10.4).
+    /// Only the keys the read asked for.
     pub values: BTreeMap<String, Vec<IndexValue>>,
 }
 
@@ -158,7 +155,7 @@ pub struct PathChange {
     pub had_live: bool,
 }
 
-/// A new leaf (6.2). A leaf is always created with its first localization in the same `Tx`.
+/// A new leaf. A leaf is always created with its first localization in the same `Tx`.
 #[derive(Clone, Debug)]
 pub struct NewLeaf {
     pub id: LeafId,
@@ -170,7 +167,7 @@ pub struct NewLeaf {
     pub stamp: Stamp,
 }
 
-/// A new localization: it turns a placeholder into a localization (6.2).
+/// A new localization: it turns a placeholder into a localization.
 #[derive(Clone, Debug)]
 pub struct NewLocalization {
     /// The first working draft; its slug becomes the effective slug.
@@ -178,9 +175,7 @@ pub struct NewLocalization {
     pub stamp: Stamp,
 }
 
-// --- Documents and revisions (7) ------------------------------------------------------------------
-
-/// A write of the working draft (7.1).
+/// A write of the working draft.
 #[derive(Clone, Debug)]
 pub struct DraftWrite {
     /// `Some`: a checked write. `None`: an unchecked write.
@@ -189,14 +184,14 @@ pub struct DraftWrite {
     pub stamp: Stamp,
 }
 
-/// Which stored document `publish` copies to the live version (7.2).
+/// Which stored document `publish` copies to the live version.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PublishFrom {
     Draft,
     Scheduled,
 }
 
-/// A new revision (7.4).
+/// A new revision.
 #[derive(Clone, Debug)]
 pub struct NewRevision {
     pub id: RevisionId,
@@ -206,7 +201,7 @@ pub struct NewRevision {
     pub from: DocKind,
     /// Stored as given.
     pub details: Option<serde_json::Value>,
-    /// Stored as given (docs/spec/editorial-access.md 7.3).
+    /// Stored as given.
     pub autosave_run: Option<uuid::Uuid>,
     pub stamp: Stamp,
 }
@@ -235,8 +230,6 @@ pub struct Revision {
     pub document: Document,
 }
 
-// --- Typed indexes (8.4, 8.6) ---------------------------------------------------------------------
-
 /// A value of a typed index, a filter value or a value of `LeafSummary.values`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum IndexValue {
@@ -250,7 +243,7 @@ pub enum IndexValue {
     Asset(AssetId),
 }
 
-// The filter values of docs/spec/storage.md 10.3: numbers are `f64` on both databases (8.4).
+// Numbers are `f64` on both databases.
 
 impl From<&str> for IndexValue {
     fn from(text: &str) -> IndexValue {
@@ -313,15 +306,13 @@ pub enum IndexKind {
     DateTime,
 }
 
-/// Which scopes of the derived rows are stale (8.6).
+/// Which scopes of the derived rows are stale.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct IndexStatus {
     /// Ascending.
     pub stale_content_types: Vec<String>,
     pub site_layout_stale: bool,
 }
-
-// --- Scanning and rewriting (8.7) -----------------------------------------------------------------
 
 /// A page of stored copies of one content type.
 #[derive(Clone, Debug)]
@@ -360,8 +351,6 @@ pub struct ScanPage {
     pub items: Vec<ScanItem>,
     pub next: Option<ScanCursor>,
 }
-
-// --- The relation index (9) -----------------------------------------------------------------------
 
 /// What `usages` looks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -404,14 +393,12 @@ pub struct UsagePath {
     pub in_live: bool,
 }
 
-/// One distinct target of a source's document (9.4).
+/// One distinct target of a source's document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TargetRow {
     pub source: LeafId,
     pub target: RefTarget,
 }
-
-// --- Statistics (13.3) ----------------------------------------------------------------------------
 
 /// What storage holds, computed with aggregate statements only.
 #[derive(Clone, Debug, PartialEq, Eq)]

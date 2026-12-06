@@ -1,5 +1,5 @@
-//! Admin search (docs/spec/storage.md 11): the tokens storage computes itself, and the data
-//! types of the search read contract.
+//! Admin search: the tokens storage computes itself, and the data types of the search read
+//! contract.
 //!
 //! Both databases are used as plain token indexes: storage hands each engine the tokens of
 //! [`tokens`], so neither Postgres' text search configurations nor FTS5's tokenizer shape a
@@ -14,10 +14,10 @@ use crate::id::AssetId;
 use crate::query::ReadScope;
 use crate::storage::LeafSummary;
 
-/// The most Unicode scalar values a search token keeps (docs/spec/storage.md 2.6).
+/// The most Unicode scalar values a search token keeps.
 const TOKEN_CHARS: usize = 64;
 
-/// The search tokens of a text, in order (docs/spec/storage.md 11.2):
+/// The search tokens of a text, in order:
 ///
 /// 1. lowercase with the full Unicode lowercase mapping;
 /// 2. replace `ß` by `ss`, `æ` by `ae`, `œ` by `oe`, `ø` by `o`, `đ` by `d`, `ł` by `l`, `ı` by
@@ -76,9 +76,7 @@ pub fn key(text: &str) -> String {
     tokens(text).join(" ")
 }
 
-// --- The search read contract (11.5, 11.6) ------------------------------------------------------
-
-/// How a hit matched (docs/spec/storage.md 11.5), in rank order: the first that holds.
+/// How a hit matched, in rank order: the first that holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MatchTier {
     /// The document's title key equals the query's key.
@@ -91,7 +89,7 @@ pub enum MatchTier {
     Text,
 }
 
-/// A search over the working drafts of leaves (docs/spec/storage.md 11.6).
+/// A search over the working drafts of leaves.
 #[derive(Clone, Debug)]
 pub struct LeafSearch {
     pub q: String,
@@ -123,7 +121,7 @@ pub struct LeafHit {
 /// Which columns a token of an asset search may match in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AssetProfile {
-    /// Filename and folder: the command palette (docs/spec/admin-ux.md 5.20).
+    /// Filename and folder: the command palette.
     Palette,
     /// Filename, title and alt text on any site: the asset library and the asset picker.
     Library,
@@ -145,8 +143,7 @@ pub struct AssetHit {
     pub tier: MatchTier,
 }
 
-/// The search document of an asset (docs/spec/storage.md 11.7), which docs/spec/assets.md
-/// supplies with every asset write.
+/// The search document of an asset, which the asset library supplies with every asset write.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AssetSearchDoc {
     pub asset: AssetId,

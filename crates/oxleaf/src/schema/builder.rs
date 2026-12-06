@@ -1,5 +1,4 @@
-//! Building the description from the registered Rust types, and its boot validation
-//! (docs/spec/content-model.md 2.1, 4.3).
+//! Building the description from the registered Rust types, and its boot validation.
 
 use std::any::TypeId;
 
@@ -159,11 +158,11 @@ impl SchemaBuilder {
         finish(&mut self.groups, type_id, def);
     }
 
-    /// Builds the description without panels and validates it (4.3).
+    /// Builds the description without panels and validates it.
     ///
     /// # Errors
     ///
-    /// Returns every error of 4.3 that the registered types have.
+    /// Returns every error that the registered types have.
     pub fn build(self) -> Result<SchemaDescription, SchemaErrors> {
         let (description, errors) = self.into_parts(Vec::new());
         validate(description, errors)
@@ -226,7 +225,7 @@ fn finish<T>(entries: &mut [Entry<T>], type_id: TypeId, def: T) {
     }
 }
 
-/// The description when it passes the checks of 4.3, else every error.
+/// The description when it passes the checks, else every error.
 fn validate(
     description: SchemaDescription,
     mut errors: Vec<SchemaError>,
@@ -239,8 +238,8 @@ fn validate(
     }
 }
 
-/// The checks of 4.3 on a description whose types come from Rust types or from JSON: duplicate
-/// handles, unknown children and unknown relation targets, in that order.
+/// The checks on a description whose types come from Rust types or from JSON: duplicate handles,
+/// unknown children and unknown relation targets, in that order.
 pub(crate) fn check(description: &SchemaDescription, errors: &mut Vec<SchemaError>) {
     duplicates(description, errors);
     let is_content_type = |handle: &str| description.content_type(handle).is_some();

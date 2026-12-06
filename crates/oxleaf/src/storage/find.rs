@@ -1,20 +1,18 @@
-//! Queries in their data form (docs/spec/storage.md 10): `StorageRead::find` and `count` on both
-//! databases.
+//! Queries in their data form: `StorageRead::find` and `count` on both databases.
 //!
-//! A query is checked completely before any statement runs (10.8): `SiteRequired`,
-//! `UnknownSite`, `UnknownContentType`, then every filter (`UnknownField`, `NotIndexed`,
-//! `TypeMismatch`), every order key (`UnknownField`, `NotIndexed`, `NotSortable`) and every key of
-//! `values`, then the limits and variant rules (`InvalidQuery`), and last `IndexStale`, which
-//! reads `oxleaf_index_state` again before it fails (8.6).
+//! A query is checked completely before any statement runs: `SiteRequired`, `UnknownSite`,
+//! `UnknownContentType`, then every filter (`UnknownField`, `NotIndexed`, `TypeMismatch`), every
+//! order key (`UnknownField`, `NotIndexed`, `NotSortable`) and every key of `values`, then the
+//! limits and variant rules (`InvalidQuery`), and last `IndexStale`, which reads
+//! `oxleaf_index_state` again before it fails.
 //!
-//! One statement selects, filters, orders and cuts the summaries: published and working-draft
-//! reads (10.5) with their placeholders, filters on the typed index rows and on the relation
-//! index (10.3; a leaf appears at most once), the order of 10.6 (missing values last through an
-//! explicit `IS NULL` term, `seq` last), tree sets and the read scope (10.7); `values` join the
-//! index and relation rows of the page to that statement. A document read adds one statement for
-//! the documents (13.2). Deciding whether an index key may be used reads `oxleaf_index_state` at
-//! most once per process while the scope stays current, as uncounted bookkeeping. No statement
-//! evaluates a condition on the JSON of a document (D-STORE-13).
+//! One statement selects, filters, orders and cuts the summaries: published and working-draft reads
+//! with their placeholders, filters on the typed index rows and on the relation index (a leaf
+//! appears at most once), the order keys (missing values last through an explicit `IS NULL` term,
+//! `seq` last), tree sets and the read scope; `values` join the index and relation rows of the page
+//! to that statement. A document read adds one statement for the documents. Deciding whether an
+//! index key may be used reads `oxleaf_index_state` at most once per process while the scope stays
+//! current, as uncounted bookkeeping. No statement evaluates a condition on the JSON of a document.
 
 use std::collections::BTreeMap;
 
@@ -37,8 +35,6 @@ use crate::query::{
     Filter, Found, Load, OrderBy, QueryError, QuerySpec, ReadScope, ScopeRule, SystemKey, TreeSet,
 };
 use crate::schema::{FieldDef, FieldKind};
-
-// --- Statements ------------------------------------------------------------------------------------
 
 /// A statement's bound parameters while its text is built: each `bind` returns the placeholder
 /// of the value it appended. It owns its values, so the text can be built from borrowed parts.
@@ -96,8 +92,6 @@ pub(crate) fn limit_clause(backend: Backend, limit: Option<u32>, offset: u32) ->
         (None, offset, Backend::Sqlite) => format!(" LIMIT -1 OFFSET {offset}"),
     }
 }
-
-// --- Tree sets and scopes (10.7) ---------------------------------------------------------------
 
 /// The condition that the leaf `l` is in a tree set, evaluated on parent and lineage, so it holds
 /// for placeholders too. A set that names an unknown leaf or a leaf in the trash selects nothing;
@@ -177,8 +171,6 @@ fn rule_condition(st: &mut Statement, rule: &ScopeRule) -> String {
     format!("({})", parts.join(" AND "))
 }
 
-// --- Search terms (11.4) -------------------------------------------------------------------------
-
 /// The terms of a search query: its first 16 tokens, and the key of the whole query.
 pub(crate) struct Terms {
     pub(crate) tokens: Vec<String>,
@@ -200,7 +192,7 @@ impl Terms {
     }
 }
 
-/// Which columns of a search document a query token may match in (11.6).
+/// Which columns of a search document a query token may match in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Profile {
     /// Title and text: `search_leaves` and `matching`.
@@ -220,10 +212,10 @@ pub(crate) fn search_join(backend: Backend) -> &'static str {
     }
 }
 
-/// The condition that the search document matches every token in a column of the profile
-/// (11.4): on Postgres a `tsquery` of prefix terms joined by `&`, cast from text; on SQLite an
-/// FTS5 `MATCH` of prefix terms joined by `AND` with a column filter. A token consists of letters
-/// and digits only, so neither form needs escaping.
+/// The condition that the search document matches every token in a column of the profile: on
+/// Postgres a `tsquery` of prefix terms joined by `&`, cast from text; on SQLite an FTS5 `MATCH` of
+/// prefix terms joined by `AND` with a column filter. A token consists of letters and digits only,
+/// so neither form needs escaping.
 pub(crate) fn match_condition(st: &mut Statement, terms: &Terms, profile: Profile) -> String {
     match st.backend {
         Backend::Postgres => {
@@ -266,8 +258,8 @@ pub(crate) fn match_condition(st: &mut Statement, terms: &Terms, profile: Profil
     }
 }
 
-/// The match tier of 11.5 as a number (0 `Exact`, 1 `Prefix`, 2 `Title`, 3 `Text`), computed in
-/// the statement the same way on both databases.
+/// The match tier as a number (0 `Exact`, 1 `Prefix`, 2 `Title`, 3 `Text`), computed in the
+/// statement the same way on both databases.
 pub(crate) fn tier_expression(st: &mut Statement, terms: &Terms) -> String {
     let key = st.bind(terms.key.clone());
     let chars = terms.key.chars().count();
@@ -314,8 +306,6 @@ pub(crate) fn tier_of(row: &AnyRow) -> laravel::Result<crate::search::MatchTier>
         _ => MatchTier::Text,
     })
 }
-
-// --- Checking a query (10.8) ---------------------------------------------------------------------
 
 fn query(error: QueryError) -> StorageError {
     StorageError::Query(error)
@@ -379,7 +369,7 @@ impl Op {
     }
 }
 
-/// The operators a kind allows (8.2) and how the error names them.
+/// The operators a kind allows and how the error names them.
 fn allows(kind: IndexKind, op: &Op) -> Result<(), &'static str> {
     let allowed = match kind {
         IndexKind::Text => matches!(op, Op::Eq(_) | Op::In(_) | Op::Null | Op::NotNull),
@@ -434,13 +424,13 @@ struct Checked<'s> {
     site: &'s str,
     conditions: Vec<Condition>,
     order: Vec<(Order, bool)>,
-    /// The content types whose index state the read depends on (8.6).
+    /// The content types whose index state the read depends on.
     indexed_types: Vec<String>,
     /// The search tokens of `matching`; `None` restricts nothing.
     terms: Option<Terms>,
 }
 
-/// The field at an index key (8.1): field handles through embedded structs only.
+/// The field at an index key: field handles through embedded structs only.
 fn field_at<'a>(shared: &'a Shared, content_type: &str, key: &str) -> Option<&'a FieldDef> {
     let schema = &shared.schema;
     let mut segments = key.split('.');
@@ -477,10 +467,10 @@ fn not_resolved(shared: &Shared, content_type: &str, key: &str) -> QueryError {
     }
 }
 
-/// The kind of the typed index table of a key in every content type of the query (10.3).
+/// The kind of the typed index table of a key in every content type of the query.
 fn typed_kind(shared: &Shared, types: &[String], key: &str) -> Result<IndexKind, QueryError> {
     if types.is_empty() {
-        // Without content types no key names an index (10.3).
+        // Without content types no key names an index.
         return Err(unknown_field(key, ""));
     }
     let mut kinds = Vec::with_capacity(types.len());
@@ -596,8 +586,8 @@ fn check_filter(
     })
 }
 
-/// How an order key resolves in one content type (10.6), the first hit winning: a sortable index
-/// key, a single relation field, a system key.
+/// How an order key resolves in one content type, the first hit winning: a sortable index key, a
+/// single relation field, a system key.
 fn order_in(shared: &Shared, content_type: &str, key: &str) -> Result<Order, QueryError> {
     let indexed = shared
         .plan
@@ -684,7 +674,7 @@ fn check_order(shared: &Shared, types: &[String], by: &OrderBy) -> Result<Order,
     resolved.ok_or_else(|| unknown_field(key, ""))
 }
 
-/// A key of `values`: an index key with a typed table, or a relation or asset field (10.4).
+/// A key of `values`: an index key with a typed table, or a relation or asset field.
 fn check_value_key(shared: &Shared, types: &[String], key: &str) -> Result<(), QueryError> {
     for content_type in types {
         let indexed = shared
@@ -715,7 +705,7 @@ fn check_value_key(shared: &Shared, types: &[String], key: &str) -> Result<(), Q
     Ok(())
 }
 
-/// Every check of 10.8 that needs no statement, in its order.
+/// Every check of a query that needs no statement, in order.
 fn check<'s>(
     shared: &Shared,
     spec: &'s QuerySpec,
@@ -760,7 +750,6 @@ fn check<'s>(
         }
     }
 
-    // InvalidQuery: the limits of 2.6 and the rules of the variants (10.5, 10.8).
     if purpose == Purpose::Find && spec.order.len() > MAX_ORDER_KEYS {
         return Err(invalid(format!(
             "a query has at most {MAX_ORDER_KEYS} order keys"
@@ -818,15 +807,13 @@ fn check<'s>(
     })
 }
 
-/// `IndexStale` for a stale content type the read filters or orders on (8.6, TC-STORAGE-04).
+/// `IndexStale` for a stale content type the read filters or orders on.
 async fn require_current(exec: &mut Exec<'_>, checked: &Checked<'_>) -> Result<(), StorageError> {
     for content_type in &checked.indexed_types {
         index_state::require_current(exec, content_type).await?;
     }
     Ok(())
 }
-
-// --- The statement of a query --------------------------------------------------------------------
 
 /// A filter value, bound by its kind; text is cut to 255 scalar values as the index holds it.
 fn bind_value(st: &mut Statement, value: &IndexValue) -> String {
@@ -917,7 +904,7 @@ fn conditions(
             all.push("c.state = 'enabled' AND c.reachable AND c.live_hash IS NOT NULL".to_owned())
         }
         Variant::Draft if spec.include_absent && checked.conditions.is_empty() => {}
-        // A placeholder has no document: it matches no filter of 10.3 (TC-STORAGE-03).
+        // A placeholder has no document: it matches no filter.
         Variant::Draft => all.push("c.state <> 'absent'".to_owned()),
     }
     if let Some(types) = &spec.content_types {
@@ -972,8 +959,8 @@ fn order_list(terms: &[OrderTerm]) -> String {
         .join(", ")
 }
 
-/// The joins and the `ORDER BY` terms of a query (10.6): each key with missing values last through
-/// an explicit `IS NULL` term, then `seq`; without keys `position`, then `seq`.
+/// The joins and the `ORDER BY` terms of a query: each key with missing values last through an
+/// explicit `IS NULL` term, then `seq`; without keys `position`, then `seq`.
 fn order_sql(
     st: &mut Statement,
     spec: &QuerySpec,
@@ -1001,7 +988,7 @@ fn order_sql(
                     st.bind(field.clone())
                 ));
                 if *kind == IndexKind::Text {
-                    // The sort key, then the exact value (8.3); descending reverses both.
+                    // The sort key, then the exact value; descending reverses both.
                     terms.push((format!("{alias}.sort_key IS NULL"), false));
                     terms.push((format!("{alias}.sort_key"), descending));
                     terms.push((format!("{alias}.value"), descending));
@@ -1054,13 +1041,11 @@ fn order_sql(
     (joins, terms)
 }
 
-/// The number of children outside the trash, the same on every site (10.4).
+/// The number of children outside the trash, the same on every site.
 const CHILD_COUNT: &str = ", (SELECT count(*) FROM oxleaf_leaves k WHERE k.site_group = l.site_group \
      AND k.area = l.area AND k.parent_id = c.leaf_id AND k.trashed_in IS NULL) AS child_count";
 
-// --- find and count ------------------------------------------------------------------------------
-
-/// `StorageRead::find` (10.9).
+/// `StorageRead::find`.
 pub(crate) async fn find(exec: &mut Exec<'_>, spec: &QuerySpec) -> Result<Found, StorageError> {
     let shared = exec.shared();
     let backend = exec.backend();
@@ -1088,9 +1073,9 @@ pub(crate) async fn find(exec: &mut Exec<'_>, spec: &QuerySpec) -> Result<Found,
             .map(|row| row.summary)
             .collect()
     } else {
-        // The page and the values of its leaves in one statement (13.2: a summaries read is
-        // one statement): the page is cut in a CTE that also selects its order terms, the
-        // value rows are joined to it, and the outer order repeats the page's.
+        // The page and the values of its leaves in one statement, since a summaries read is one
+        // statement: the page is cut in a CTE that also selects its order terms, the value rows are
+        // joined to it, and the outer order repeats the page's.
         let keys: String = order
             .iter()
             .enumerate()
@@ -1144,7 +1129,7 @@ pub(crate) async fn find(exec: &mut Exec<'_>, spec: &QuerySpec) -> Result<Found,
     })
 }
 
-/// `StorageRead::count` (10.9): the rows `find` would return, ignoring order, limit and offset.
+/// `StorageRead::count`: the rows `find` would return, ignoring order, limit and offset.
 pub(crate) async fn count(exec: &mut Exec<'_>, spec: &QuerySpec) -> Result<u64, StorageError> {
     let shared = exec.shared();
     let checked = check(shared, spec, Purpose::Count)?;
@@ -1240,8 +1225,8 @@ fn value_of(row: &AnyRow) -> laravel::Result<Option<(String, IndexValue)>> {
     Ok(Some((row.try_get("value_field")?, value)))
 }
 
-/// The value rows of the leaves of the CTE `page` for the keys of `spec.values` (10.4), over the
-/// four index tables and the relation index, as `(leaf_id, field, ord, vkind, vtext, vnum, vbool,
+/// The value rows of the leaves of the CTE `page` for the keys of `spec.values`, over the four
+/// index tables and the relation index, as `(leaf_id, field, ord, vkind, vtext, vnum, vbool,
 /// vtarget)`.
 fn values_union(st: &mut Statement, spec: &QuerySpec, site: &str) -> String {
     let backend = st.backend;
@@ -1302,8 +1287,8 @@ fn values_union(st: &mut Statement, spec: &QuerySpec, site: &str) -> String {
 }
 
 /// The summaries of a read with values: the rows of one leaf are adjacent (the page's order is
-/// total) and ordered by field and `ord`, so each value is appended in stored order; a leaf
-/// without a value for a key has no entry for it (10.4).
+/// total) and ordered by field and `ord`, so each value is appended in stored order; a leaf without
+/// a value for a key has no entry for it.
 fn summaries_with_values(rows: Vec<FoundRow>) -> Vec<LeafSummary> {
     let mut summaries: Vec<LeafSummary> = Vec::new();
     for row in rows {

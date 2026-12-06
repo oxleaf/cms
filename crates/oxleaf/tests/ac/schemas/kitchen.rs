@@ -1,12 +1,12 @@
-//! The schema `Kitchen` (docs/spec/content-model.md 13.1): one field of every type. Registers
-//! `Kitchen` and `Person`. With it, the fixed identifiers of 13.1 and the test lookup.
+//! The schema `Kitchen`: one field of every type. Registers `Kitchen` and `Person`. With it, the
+//! fixed identifiers and the test lookup.
 
-// docs/spec/content-model.md 15 #1: the helper attributes of the derives do not collide with what
-// `laravel::prelude` brings into scope. This module declares `Kitchen` next to it, so every gate
-// that compiles the tests checks it.
+// The helper attributes of the derives do not collide with what `laravel::prelude` brings into
+// scope. This module declares `Kitchen` next to it, so every gate that compiles the tests checks
+// it.
 #[allow(
     unused_imports,
-    reason = "the import is the check of content-model.md 15 #1, not a use"
+    reason = "the import checks that the derives' helper attributes do not collide with it"
 )]
 use laravel::prelude::*;
 
@@ -139,8 +139,6 @@ pub fn configure(ox: &mut Oxleaf) {
     ox.content_type::<Person>();
     super::main_group(ox);
 }
-
-// --- Fixed identifiers and the test lookup (13.1) ----------------------------------------------
 
 /// A leaf of content type `person`.
 pub const L_PERSON: &str = "11111111-1111-4111-8111-111111111111";

@@ -1,14 +1,13 @@
-//! The documents of the UX fixture's leaves (docs/spec/admin-ux.md 4.4 and 4.12, with the
-//! completions of docs/spec/harness.md 7.4), as the fields a seed call takes: JSON by field
-//! handle, `"@id:<name>"` for the identifiers of other names. A field that is not given gets
-//! its default when the seed writer applies the fields.
+//! The documents of the UX fixture's leaves, as the fields a seed call takes: JSON by field handle,
+//! `"@id:<name>"` for the identifiers of other names. A field that is not given gets its default
+//! when the seed writer applies the fields.
 //!
-//! Values that admin-ux.md leaves open and that no completion fixes (the Dutch texts of
-//! `leaf.about` other than the Hero heading and the draft's quote) are chosen here once.
+//! Values the fixture leaves open (the Dutch texts of `leaf.about` other than the Hero heading and
+//! the draft's quote) are chosen here once.
 
 use serde_json::{Value, json};
 
-/// A rich text value of one paragraph holding `text` (completion 6).
+/// A rich text value of one paragraph holding `text`.
 pub(super) fn rich(text: &str) -> Value {
     json!({
         "type": "doc",
@@ -21,7 +20,7 @@ fn page_link(leaf: &str) -> Value {
     json!({ "type": "page", "leaf": format!("@id:{leaf}"), "text": null })
 }
 
-/// A page without blocks (completion 3): only its title.
+/// A page without blocks: only its title.
 pub(super) fn page(title: &str) -> Value {
     json!({ "title": title })
 }
@@ -31,9 +30,8 @@ pub(super) fn category(title: &str) -> Value {
     json!({ "title": title })
 }
 
-/// `leaf.about`: the five top-level blocks of admin-ux.md 4.4 with the same `_uid`s on both
-/// sites. On `demo-nl` the working draft differs from the live version only in the quote
-/// (`dutch_draft`).
+/// `leaf.about`: the five top-level blocks of the UX fixture with the same `_uid`s on both sites.
+/// On `demo-nl` the working draft differs from the live version only in the quote (`dutch_draft`).
 pub(super) fn about(site: &str, dutch_draft: bool) -> Value {
     let english = site == "demo-en";
     let text = |en: &str, nl: &str| {
@@ -101,7 +99,7 @@ pub(super) fn about(site: &str, dutch_draft: bool) -> Value {
     })
 }
 
-/// The Text block of `leaf.services` (completion 4).
+/// The Text block of `leaf.services`.
 fn services_text(body: &str) -> Value {
     json!({ "_uid": "@id:uid.servicesText", "_type": "text", "body": rich(body) })
 }
@@ -127,10 +125,10 @@ pub(super) fn services_nl() -> Value {
     json!({ "title": "Diensten", "blocks": [ services_text("Wij bouwen websites.") ] })
 }
 
-/// `leaf.longPage` (completion 5): ten groups of six blocks; in group `k`, four Text blocks
-/// "Paragraph {4k-3}" to "Paragraph {4k}", a Columns block whose two columns hold one Text block
-/// each ("Column {k} left", "Column {k} right") and an Image block with `asset.heroMountains`.
-/// The top-level blocks are `uid.longPage01` to `uid.longPage60` in order.
+/// `leaf.longPage`: ten groups of six blocks; in group `k`, four Text blocks "Paragraph {4k-3}" to
+/// "Paragraph {4k}", a Columns block whose two columns hold one Text block each ("Column {k} left",
+/// "Column {k} right") and an Image block with `asset.heroMountains`. The top-level blocks are
+/// `uid.longPage01` to `uid.longPage60` in order.
 pub(super) fn long_page() -> Value {
     let mut blocks = Vec::with_capacity(60);
     for k in 1..=10_u32 {
@@ -168,8 +166,8 @@ pub(super) fn long_page() -> Value {
     json!({ "title": "Long page", "blocks": blocks })
 }
 
-/// `leaf.helloOxleaf` on `demo-en` as created and published, with the summary of the live
-/// version; the content agent's save changes the summary (admin-ux.md 4.5).
+/// `leaf.helloOxleaf` on `demo-en` as created and published, with the summary of the live version;
+/// the content agent's save changes the summary.
 pub(super) fn hello_en() -> Value {
     json!({
         "title": "Hello Oxleaf",
@@ -217,8 +215,7 @@ pub(super) fn release_notes() -> Value {
     })
 }
 
-/// `leaf.winterSale` on `demo-en` and, with its Dutch title and summary (completion 7), on
-/// `demo-nl`.
+/// `leaf.winterSale` on `demo-en` and, with its Dutch title and summary, on `demo-nl`.
 pub(super) fn winter_sale(site: &str) -> Value {
     let (title, summary) = if site == "demo-en" {
         ("Winter sale", "Big discounts this winter.")
@@ -245,7 +242,7 @@ pub(super) fn generated(n: u32) -> Value {
     })
 }
 
-/// `leaf.oldPromo` (`demo-en`, admin-ux.md 4.12).
+/// `leaf.oldPromo` (`demo-en`).
 pub(super) fn old_promo() -> Value {
     json!({
         "title": "Old promo",
@@ -257,7 +254,7 @@ pub(super) fn old_promo() -> Value {
     })
 }
 
-/// `leaf.mainMenu`: four items with the same `_uid`s and links on both sites (completion 8).
+/// `leaf.mainMenu`: four items with the same `_uid`s and links on both sites.
 pub(super) fn main_menu(site: &str) -> Value {
     let english = site == "demo-en";
     let labels = if english {
@@ -284,8 +281,8 @@ pub(super) fn main_menu(site: &str) -> Value {
     })
 }
 
-/// `leaf.settings`: the site name, the shared contact email and one social link, the same on
-/// both sites (completion 8).
+/// `leaf.settings`: the site name, the shared contact email and one social link, the same on both
+/// sites.
 pub(super) fn settings(site: &str) -> Value {
     json!({
         "title": if site == "demo-en" { "Settings" } else { "Instellingen" },

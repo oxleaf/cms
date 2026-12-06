@@ -1,23 +1,23 @@
-//! The canonical form of a rich text value (docs/spec/content-model.md 7.4).
+//! The canonical form of a rich text value.
 //!
-//! `apply` stores a valid input document in this form; sanitizing on read (7.6) ends with the same
-//! steps. None of the steps is a problem:
+//! `apply` stores a valid input document in this form; sanitizing on read ends with the same steps.
+//! None of the steps is a problem:
 //!
 //! 1. `null`, and a `doc` without content, become the empty document.
 //! 2. A node keeps only `type`, `attrs`, `content`, `marks` and `text`; a mark keeps only `type`
-//!    and `attrs`. Only a text node keeps `text` (7.3: the text node carries it).
+//!    and `attrs`. Only a text node keeps `text`.
 //! 3. `attrs` is present exactly when the node or mark type has attributes, and holds exactly
 //!    those: a missing attribute with a default gets it (`orderedList.start` 1,
 //!    `codeBlock.language` `null`), other attributes are dropped. A `link` mark's attributes are
-//!    normalized as a link without `text` (6.10 steps 2 to 4).
+//!    normalized as a link without `text`.
 //! 4. `content` and `marks` are present exactly when they are not empty.
 //! 5. Marks on a node that is not `text` are dropped.
 //! 6. A mark set is sorted by the catalogue's `mark_order`; of two marks of the same type the
 //!    first is kept.
 //! 7. A text node whose `text` is `""` is dropped; adjacent text nodes with equal mark sets are
 //!    merged.
-//! 8. In a text node, `\r\n` and a lone `\r` become `\n`. Nothing else in the text changes
-//!    (TC-MODEL-09): no trimming, no collapsing of spaces.
+//! 8. In a text node, `\r\n` and a lone `\r` become `\n`. Nothing else in the text changes: no
+//!    trimming, no collapsing of spaces.
 //!
 //! Canonicalization is idempotent: a canonical document comes back unchanged.
 
@@ -27,9 +27,9 @@ use super::read;
 use super::rich_text::{Mark, Node, mark_link};
 use crate::schema::values::RichText;
 
-/// The canonical form of a rich text value that passed the rules of 7.5 (or was sanitized by
-/// 7.6). Total for any JSON value: what it does not understand (an element that is not a node,
-/// an unknown type) it drops or keeps by its `type` alone.
+/// The canonical form of a rich text value that passed the input rules (or was sanitized). Total
+/// for any JSON value: what it does not understand (an element that is not a node, an unknown type)
+/// it drops or keeps by its `type` alone.
 pub(crate) fn canonical<S: AsRef<str>>(value: &Value, mark_order: &[S]) -> Value {
     let Some(mut document) = node(value, mark_order) else {
         return RichText::empty().as_value().clone();
@@ -109,8 +109,8 @@ fn text_of(node: &Map<String, Value>) -> &str {
     node.get("text").and_then(Value::as_str).unwrap_or_default()
 }
 
-/// The attributes of a node type that has any (7.3), exactly those, with their defaults; `None`
-/// for a node type without attributes.
+/// The attributes of a node type that has any, exactly those, with their defaults; `None` for a
+/// node type without attributes.
 fn attributes(node: Node, attrs: Option<&Value>) -> Option<Value> {
     let attr = |name: &str| attrs.and_then(|attrs| attrs.get(name));
     let (name, value) = match node {

@@ -1,13 +1,12 @@
-//! Admin passwords (docs/spec/editorial-access.md 11.5): the length rule and the Argon2id hash.
+//! Admin passwords: the length rule and the Argon2id hash.
 //!
 //! A password has 12 to 128 characters (Unicode scalar values), is never trimmed, and has no rule
 //! about character classes. It travels as a `laravel::hash::Password` and is stored as a
 //! `laravel::hash::PasswordHash` holding an Argon2id PHC string
 //! (`$argon2id$v=19$m=19456,t=2,p=1$<salt>$<hash>`), computed with the `argon2` crate: the
-//! framework's hasher is bcrypt with a 72-byte cap (D-FIT-10; "Framework assumptions to verify"
-//! #5, fallback). Hashing and verification run on the blocking pool, so they never hold an async
-//! worker, and at most one per core runs at once. A password or a hash never appears in an
-//! output, a log or an error.
+//! framework's hasher is bcrypt with a 72-byte cap, which a 128-character password exceeds. Hashing
+//! and verification run on the blocking pool, so they never hold an async worker, and at most one
+//! per core runs at once. A password or a hash never appears in an output, a log or an error.
 
 use std::sync::OnceLock;
 
@@ -28,7 +27,7 @@ pub(crate) const TOO_SHORT: &str = "auth.passwordTooShort";
 /// The message key of a password longer than [`MAX_LENGTH`]; args `max`.
 pub(crate) const TOO_LONG: &str = "auth.passwordTooLong";
 
-/// Argon2id with 19 MiB of memory, 2 iterations and parallelism 1 (the fallback of #5).
+/// Argon2id with 19 MiB of memory, 2 iterations and parallelism 1.
 const MEMORY_KIB: u32 = 19 * 1024;
 const ITERATIONS: u32 = 2;
 const PARALLELISM: u32 = 1;
@@ -87,7 +86,7 @@ pub(crate) async fn verify(password: &Password, hash: &PasswordHash) -> bool {
 }
 
 /// Verifies a password against a hash no user has, and answers false: what sign-in does for an
-/// email without a user, so that its timing does not tell which emails exist (11.4 rule 3).
+/// email without a user, so that its timing does not tell which emails exist.
 pub(crate) async fn verify_nobody(password: &Password) -> bool {
     let password = password.clone();
     let _ = on_blocking_pool(move || verify_now(password.as_str(), nobody().as_str())).await;
@@ -95,9 +94,9 @@ pub(crate) async fn verify_nobody(password: &Password) -> bool {
 }
 
 /// Runs Argon2 work on the blocking pool, at most [`permits`] at once.
-/// `laravel::task::spawn_blocking` carries the app context and the tracing span, but panics
-/// outside an app, and provisioning hashes without one (11.11), so such a caller gets Tokio's
-/// blocking pool directly.
+/// `laravel::task::spawn_blocking` carries the app context and the tracing span, but panics outside
+/// an app, and provisioning hashes without one, so such a caller gets Tokio's blocking pool
+/// directly.
 ///
 /// Neither pool caps CPU-heavy work below Tokio's default of 512 threads, and the framework
 /// leaves the bound to the caller (`laravel-rust-core-0.2.0/src/task.rs:221`). Unauthenticated sign-ins for distinct emails each
@@ -136,7 +135,7 @@ fn permit_count() -> usize {
 
 fn hasher() -> Argon2<'static> {
     let params = Params::new(MEMORY_KIB, ITERATIONS, PARALLELISM, None)
-        .expect("the Argon2id parameters of editorial-access.md 11.5 are valid");
+        .expect("the Argon2id parameters are valid");
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
 }
 

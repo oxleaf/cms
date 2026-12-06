@@ -1,9 +1,8 @@
-//! The Postgres implementation of the storage contract (cargo feature `postgres`,
-//! docs/spec/storage.md 2.1): what differs from SQLite. The statements both databases share live
-//! in the files beside this directory.
+//! The Postgres implementation of the storage contract (cargo feature `postgres`): what differs
+//! from SQLite. The statements both databases share live in the files beside this directory.
 //!
-//! Postgres runs at its default `READ COMMITTED` (5.5 rule 3); structural writes lock their
-//! tree's row in `oxleaf_trees` (rule 6) and checked writes are conditional updates (rule 5).
+//! Postgres runs at its default `READ COMMITTED`; structural writes lock their tree's row in
+//! `oxleaf_trees` and checked writes are conditional updates.
 
 use laravel::db::{AnyConnection, AnyTransaction};
 
@@ -13,7 +12,7 @@ use super::exec::{Exec, database_error};
 /// The oldest supported major version, as `server_version_num` counts it.
 const MIN_VERSION_NUM: i64 = 140_000;
 
-/// Refuses a Postgres older than 14 (FA-9).
+/// Refuses a Postgres older than 14.
 pub(crate) async fn check_version(exec: &mut Exec<'_>) -> Result<(), StorageError> {
     let (num, version) = exec
         .fetch_optional::<(String, String)>(
@@ -33,7 +32,7 @@ pub(crate) async fn check_version(exec: &mut Exec<'_>) -> Result<(), StorageErro
 }
 
 /// Opens a transaction at the default isolation level, or a savepoint inside a transaction of the
-/// task (5.5 rule 4).
+/// task.
 pub(crate) async fn begin(
     connection: &AnyConnection,
 ) -> Result<AnyTransaction<'static>, StorageError> {
@@ -41,9 +40,9 @@ pub(crate) async fn begin(
 }
 
 /// Opens a transaction of its own on `connection`, the sign-in throttle's `outside_transaction()`
-/// handle, in which a wait for a lock ends after 5 seconds with `55P03`, a `Busy` (5.5 rules 9
-/// and 11), as the busy timeout ends one on SQLite. `SET LOCAL` lasts only until the transaction
-/// ends, so it leaves no session state behind a pooler (5.6 rule 2).
+/// handle, in which a wait for a lock ends after 5 seconds with `55P03`, a `Busy`, as the busy
+/// timeout ends one on SQLite. `SET LOCAL` lasts only until the transaction ends, so it leaves no
+/// session state behind a pooler.
 pub(crate) async fn begin_apart(
     connection: &AnyConnection,
 ) -> Result<AnyTransaction<'static>, StorageError> {

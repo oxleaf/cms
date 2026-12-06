@@ -1,4 +1,4 @@
-//! TMODE: the test-mode endpoints (docs/spec/harness.md 5).
+//! TMODE: the test-mode endpoints.
 //!
 //! The tests whose names start with `ac_` are the checks of their ACs. AC-TMODE-24 is a static
 //! check (`tests/harness/checks/harness.checks.ts`).
@@ -59,8 +59,6 @@ async fn invite(app: &TestApp, email: &str) {
         .await
         .expect("ada invites");
 }
-
-// --- ACs ---------------------------------------------------------------------------------------
 
 #[laravel::test]
 async fn ac_tmode_02_only_the_value_1_switches_test_mode_on() {
@@ -259,8 +257,6 @@ async fn ac_tmode_21_delete_clears_every_fault() {
     assert_eq!(app.faults().take("panel.load"), None);
     assert_eq!(app.faults().take("leaf.save"), None);
 }
-
-// --- The kit and the other endpoints -------------------------------------------------------------
 
 #[laravel::test]
 async fn a_reset_restores_the_ux_seed_and_empties_what_test_mode_keeps() {

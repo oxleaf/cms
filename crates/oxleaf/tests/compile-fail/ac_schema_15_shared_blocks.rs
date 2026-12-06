@@ -1,6 +1,6 @@
 // expect: cannot be `#[shared]`
 //
-// AC-SCHEMA-15 (CE-08): a blocks field cannot be shared.
+// AC-SCHEMA-15: a blocks field cannot be shared.
 
 use oxleaf::prelude::*;
 

@@ -1,4 +1,4 @@
-//! Indexed and shared keys (docs/spec/content-model.md 5.7).
+//! Indexed and shared keys.
 
 use serde_json::Value;
 

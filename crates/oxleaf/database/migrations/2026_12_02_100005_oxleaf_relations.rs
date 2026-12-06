@@ -1,6 +1,5 @@
-//! `oxleaf_relations`, the relation index (docs/spec/storage.md 3.7), built with the framework's
-//! schema builder in the logical types of 2.2 (3.10). `target_id` is not a foreign key: a target
-//! may be in the trash, purged, or in another site group.
+//! `oxleaf_relations`, the relation index, built with the framework's schema builder. `target_id`
+//! is not a foreign key: a target may be in the trash, purged, or in another site group.
 
 use laravel::db::AnyTransaction;
 
