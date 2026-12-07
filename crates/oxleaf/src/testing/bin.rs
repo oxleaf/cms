@@ -15,7 +15,8 @@
 //!   `target/harness/tmp/` removed after the run), so log lines such as test mode's boot warning
 //!   do not mix into standard error;
 //! - the working directory is the workspace root, so a path argument such as
-//!   `tests/e2e/fixture-ids.json` means what it means in a checkout.
+//!   `tests/e2e/fixture-ids.json` means what it means in a checkout, unless the test names another
+//!   with [`current_dir`](BinCommand::current_dir).
 //!
 //! [`spawn_stdio`](BinCommand::spawn_stdio) starts the binary for a conversation over its
 //! standard streams, as an agent talks to `oxleaf:mcp`: a [`StdioProcess`] writes lines, reads
@@ -62,7 +63,9 @@ pub struct BinCommand<'a> {
     name: String,
     args: Vec<String>,
     env: Vec<(String, String)>,
+    unset: Vec<String>,
     stdin: Option<String>,
+    current_dir: Option<PathBuf>,
 }
 
 impl<'a> BinCommand<'a> {
@@ -72,7 +75,9 @@ impl<'a> BinCommand<'a> {
             name: name.to_owned(),
             args: Vec::new(),
             env: Vec::new(),
+            unset: Vec::new(),
             stdin: None,
+            current_dir: None,
         }
     }
 
@@ -86,6 +91,20 @@ impl<'a> BinCommand<'a> {
     /// unset for Oxleaf's variables (`env("OXLEAF_TEST_MODE", "")`).
     pub fn env(mut self, key: &str, value: &str) -> Self {
         self.env.push((key.to_owned(), value.to_owned()));
+        self
+    }
+
+    /// Leaves a variable out of the binary's environment, also one the kit or the test's app would
+    /// set, such as a site's `OXLEAF_SITE_<HANDLE>_URL`; it wins over [`env`](Self::env).
+    pub fn unset(mut self, key: &str) -> Self {
+        self.unset.push(key.to_owned());
+        self
+    }
+
+    /// The working directory of the run, such as an empty directory for a command that writes
+    /// files relative to it; without it, the workspace root.
+    pub fn current_dir(mut self, path: impl AsRef<Path>) -> Self {
+        self.current_dir = Some(path.as_ref().to_path_buf());
         self
     }
 
@@ -196,7 +215,11 @@ impl<'a> BinCommand<'a> {
         let mut command = Command::new(&binary);
         command
             .args(&self.args)
-            .current_dir(paths::workspace_root())
+            .current_dir(
+                self.current_dir
+                    .as_deref()
+                    .unwrap_or_else(|| paths::workspace_root()),
+            )
             .env_clear()
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -208,6 +231,9 @@ impl<'a> BinCommand<'a> {
         }
         for (key, value) in self.environment(&base.0) {
             command.env(key, value);
+        }
+        for key in &self.unset {
+            command.env_remove(key);
         }
         (binary, command)
     }

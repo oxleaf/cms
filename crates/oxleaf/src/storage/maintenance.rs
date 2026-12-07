@@ -140,6 +140,20 @@ pub(crate) async fn scan(exec: &mut Exec<'_>, spec: &ScanSpec) -> Result<ScanPag
     Ok(ScanPage { items, next })
 }
 
+/// The content types of the stored leaves, the trash included, ascending and once each: a handle
+/// the schema no longer declares is listed too, because its leaves still hold documents.
+pub(crate) async fn stored_content_types(exec: &mut Exec<'_>) -> Result<Vec<String>, StorageError> {
+    let mut content_types: Vec<String> = exec
+        .fetch_all(
+            "SELECT DISTINCT content_type FROM oxleaf_leaves ORDER BY content_type",
+            Vec::new(),
+        )
+        .await?;
+    // The database orders text by its collation; sorting here keeps byte order on both.
+    content_types.sort();
+    Ok(content_types)
+}
+
 /// A row of a scan page.
 #[derive(FromRow)]
 struct ScanRow {

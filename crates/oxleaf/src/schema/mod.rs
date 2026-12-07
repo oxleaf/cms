@@ -42,6 +42,7 @@ pub use self::document::{
 };
 pub use self::error::{MigrationIdError, PanelError, SchemaError, SchemaErrors};
 pub use self::field_value::FieldValue;
+pub(crate) use self::json::from_value as description_from_value;
 pub use self::label::{Label, humanize};
 pub use self::messages::MESSAGE_KEYS;
 pub(crate) use self::panel::DeclaredSection;
@@ -138,6 +139,7 @@ pub(crate) fn build_description(oxleaf: &Oxleaf) -> Result<Arc<SchemaDescription
     let (description, mut errors) = description_parts(oxleaf, panels)?;
     builder::check(&description, &mut errors);
     panel::check(&oxleaf.site_groups, &description, &mut errors);
+    crate::migrate::check_ids(&oxleaf.migrations, &mut errors);
     if errors.is_empty() {
         Ok(Arc::new(description))
     } else {

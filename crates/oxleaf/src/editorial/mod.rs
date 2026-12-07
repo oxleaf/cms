@@ -42,6 +42,7 @@ pub use self::read::{
     LeafDetail, LeafGet, LeafLocalization, LeafSummary, LeafUsages, LeafVariant, TargetRef,
     TreeList, UsageItems, UsageRef, UsageRow,
 };
+pub(crate) use self::refs::KnownTargets;
 pub use self::restore::RestoreRevision;
 pub use self::revision::{
     RevisionDetail, RevisionEvent, RevisionGet, RevisionItems, RevisionList, RevisionRow,

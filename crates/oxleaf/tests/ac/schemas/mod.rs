@@ -11,11 +11,13 @@
 
 pub mod action_lab;
 pub mod bare;
+pub mod diff_base;
 pub mod harness_mini;
 pub mod hosts;
 pub mod kitchen;
 pub mod kitchen_shelf;
 pub mod lab;
+pub mod mig;
 pub mod mini_note;
 pub mod note_memo;
 pub mod page_landing;

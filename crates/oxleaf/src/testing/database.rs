@@ -818,9 +818,10 @@ mod tests {
         ));
     }
 
-    /// The migrations `OxleafServiceProvider` registers: the six storage files and the seven of the
-    /// users, tokens, audit log and presence. A template has run every one of them.
-    const OXLEAF_MIGRATIONS: i64 = 13;
+    /// The migrations `OxleafServiceProvider` registers: the six storage files, the applied content
+    /// migrations and the seven of the users, tokens, audit log and presence. A template has run
+    /// every one of them.
+    const OXLEAF_MIGRATIONS: i64 = 14;
 
     /// The number of rows of the `migrations` table of a SQLite file.
     async fn migrations_in(path: &Path) -> i64 {

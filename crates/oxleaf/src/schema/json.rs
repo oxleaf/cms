@@ -18,7 +18,13 @@ type Result<T> = std::result::Result<T, String>;
 pub(crate) fn from_json(json: &str) -> std::result::Result<SchemaDescription, SchemaError> {
     let value: Value = serde_json::from_str(json)
         .map_err(|error| SchemaError::InvalidJson(format!("not JSON: {error}")))?;
-    description(&value).map_err(SchemaError::InvalidJson)
+    from_value(&value)
+}
+
+/// Reads a description from its canonical form as a JSON value, such as the `schema` member of a
+/// schema snapshot.
+pub(crate) fn from_value(value: &Value) -> std::result::Result<SchemaDescription, SchemaError> {
+    description(value).map_err(SchemaError::InvalidJson)
 }
 
 fn description(value: &Value) -> Result<SchemaDescription> {

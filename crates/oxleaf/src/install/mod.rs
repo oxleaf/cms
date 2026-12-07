@@ -49,7 +49,7 @@ type Configure = Box<dyn Fn(&mut Oxleaf) + Send + Sync>;
 ///
 /// - Check 1: the `OXLEAF_` variables parse. The framework runs it with every configuration section
 ///   when the application is built, and stops with its own environment error.
-/// - Check 2: the content model is valid.
+/// - Check 2: the content model is valid, the IDs of the content migrations included.
 /// - Check 3: the sites, their hosts, prefixes and variables are valid.
 /// - Check 4: the roles are valid.
 /// - Check 6: the default database connection is Postgres or SQLite and keeps at least
@@ -204,8 +204,8 @@ impl ServiceProvider for OxleafServiceProvider {
         let registration = self.registration();
 
         // The services that are `#[singleton]` functions in their modules: permission evaluation,
-        // the audit log, the write log, the runtime, the dispatcher, the read registry, the
-        // scheduler runner and the MCP service.
+        // the audit log, the content migrations, the write log, the runtime, the dispatcher, the
+        // read registry, the scheduler runner and the MCP service.
         app.discover(env!("CARGO_CRATE_NAME"));
 
         // The description, as a finished instance: built once, immutable afterwards, and
@@ -228,6 +228,18 @@ impl ServiceProvider for OxleafServiceProvider {
         if let Ok(registry) = sites {
             app.instance_as::<SiteRegistry>(Arc::clone(registry));
         }
+
+        // The registered content migrations, ascending by ID, as a finished instance that needs no
+        // storage: the commands that only describe the schema read it without a database. Their
+        // IDs are checked with the content model (check 2).
+        app.instance(crate::migrate::RegisteredMigrations::new(
+            &registration.migrations,
+        ));
+
+        // The transform handles, which `oxleaf:types` reads without a database.
+        app.instance(crate::typegen::TransformHandles::new(
+            registration.transforms.clone(),
+        ));
 
         // The roles, as a finished instance too, validated now and reported by `boot` (check 4).
         let roles = self
@@ -414,6 +426,7 @@ impl ServiceProvider for OxleafServiceProvider {
             // Built now, so handlers and tests get the finished instances.
             app.resolve::<crate::auth::Access>().await?;
             app.resolve::<crate::audit::AuditLog>().await?;
+            app.resolve::<crate::migrate::Migrations>().await?;
             app.resolve::<crate::action::Dispatcher>().await?;
             app.resolve::<crate::action::ReadRegistry>().await?;
             app.resolve::<crate::editorial::SchedulerRunner>().await?;

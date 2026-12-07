@@ -39,6 +39,7 @@ pub mod id;
 pub mod install;
 #[cfg(feature = "mcp")]
 pub mod mcp;
+pub mod migrate;
 pub mod prelude;
 pub mod query;
 pub mod schema;
@@ -49,6 +50,7 @@ pub mod storage;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod time;
+pub mod typegen;
 
 #[doc(hidden)]
 #[path = "private.rs"]
@@ -65,6 +67,7 @@ pub use schema::Panel;
 pub use seo::Seo;
 
 use crate::auth::Role;
+use crate::migrate::ContentMigration;
 use crate::schema::{ContentType, SchemaBuilder};
 use crate::site::SiteGroupBuilder;
 
@@ -81,6 +84,10 @@ pub struct Oxleaf {
     pub(crate) site_groups: Vec<SiteGroupBuilder>,
     /// The roles in registration order. They are not part of the schema description.
     pub(crate) roles: Vec<Role>,
+    /// The content migrations in registration order, each Rust type once.
+    pub(crate) migrations: Vec<crate::migrate::Registered>,
+    /// The transform handles in registration order, which `oxleaf:types` reads.
+    pub(crate) transforms: Vec<String>,
     /// The canonical JSON of `load_description`, which replaces the registered types.
     #[cfg(feature = "testing")]
     pub(crate) description: Option<String>,
@@ -102,6 +109,8 @@ impl Oxleaf {
             content_types: Vec::new(),
             site_groups: Vec::new(),
             roles: Vec::new(),
+            migrations: Vec::new(),
+            transforms: Vec::new(),
             #[cfg(feature = "testing")]
             description: None,
             #[cfg(feature = "testing")]
@@ -143,6 +152,22 @@ impl Oxleaf {
     /// them.
     pub fn role(&mut self, role: Role) -> &mut Self {
         self.roles.push(role);
+        self
+    }
+
+    /// Registers a content migration. Registration order does not matter: pending migrations run
+    /// in ascending order of their IDs. Registering the same Rust type twice is a no-op. Boot
+    /// check 2 rejects an ID that is not of the form `YYYY_MM_DD_HHMMSS_name` and an ID that two
+    /// migrations share.
+    pub fn migration<M: ContentMigration>(&mut self) -> &mut Self {
+        let registration = crate::migrate::Registered::of::<M>();
+        if !self
+            .migrations
+            .iter()
+            .any(|registered| registered.same_type(&registration))
+        {
+            self.migrations.push(registration);
+        }
         self
     }
 

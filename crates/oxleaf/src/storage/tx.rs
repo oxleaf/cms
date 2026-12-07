@@ -502,6 +502,16 @@ impl Tx {
     ) -> Result<Option<RevisionMeta>, StorageError> {
         reads::newest_revision(&mut self.exec(), leaf, site).await
     }
+
+    /// The content types of the stored leaves as the transaction sees them, the trash included,
+    /// ascending: what a content migration scans, a handle the schema no longer declares included.
+    ///
+    /// # Errors
+    ///
+    /// `Busy` or `Database` when the read fails.
+    pub(crate) async fn stored_content_types(&mut self) -> Result<Vec<String>, StorageError> {
+        maintenance::stored_content_types(&mut self.exec()).await
+    }
 }
 
 impl Tx {

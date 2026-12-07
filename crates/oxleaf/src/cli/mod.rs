@@ -1,7 +1,8 @@
 //! The `oxleaf:` command surface: the commands generated from the action and read registries, and
 //! the commands of the other owners that this crate builds so far: `oxleaf:user`,
-//! `oxleaf:index:rebuild` and `oxleaf:storage:stats`, and, with the cargo feature `testing`, the
-//! fixture commands.
+//! `oxleaf:index:rebuild`, `oxleaf:storage:stats`, `oxleaf:content:migrate`, `oxleaf:schema:diff`,
+//! `oxleaf:schema:snapshot` and `oxleaf:types`, and, with the cargo feature `testing`, the fixture
+//! commands.
 //!
 //! This module is the place for console and argument types: the action layer names none. The one
 //! other command, `oxleaf:mcp`, lives with the MCP server behind the cargo feature `mcp`
@@ -23,12 +24,15 @@
 )]
 
 mod args;
+mod content;
 #[cfg(feature = "testing")]
 mod fixture;
 mod generated;
 mod output;
+mod schema;
 mod stdin;
 mod storage;
+mod types;
 mod user;
 
 use laravel::console::Commands;
@@ -109,6 +113,10 @@ pub(crate) fn register(
     commands.add::<user::UserCommand>();
     commands.add::<storage::IndexRebuild>();
     commands.add::<storage::StorageStats>();
+    commands.add::<content::ContentMigrate>();
+    commands.add::<schema::SchemaDiffCommand>();
+    commands.add::<schema::SchemaSnapshotCommand>();
+    commands.add::<types::TypesCommand>();
 }
 
 /// The fixture commands, which test mode's one entry point registers

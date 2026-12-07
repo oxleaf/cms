@@ -862,3 +862,30 @@ async fn ac_msite_27_no_operation_adds_changes_or_removes_a_site() {
         .collect();
     assert!(site_operations.is_empty(), "{site_operations:?}");
 }
+
+#[laravel::test]
+async fn ac_msite_29_a_console_command_does_not_run_without_a_site_url() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let work = app.asset_root().join("work");
+    std::fs::create_dir_all(&work).expect("created");
+
+    let output = app
+        .bin("starter")
+        .current_dir(&work)
+        .unset("OXLEAF_SITE_DEMO_NL_URL")
+        .args(&["oxleaf:types"])
+        .run()
+        .await;
+
+    assert_ne!(output.exit_code, 0, "{output:?}");
+    assert!(output.stderr.contains("site.url_missing"), "{output:?}");
+    assert!(
+        output.stderr.contains("OXLEAF_SITE_DEMO_NL_URL"),
+        "{output:?}"
+    );
+    let left: Vec<_> = std::fs::read_dir(&work)
+        .expect("listed")
+        .map(|entry| entry.expect("an entry").file_name())
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}

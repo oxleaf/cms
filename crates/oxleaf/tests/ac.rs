@@ -42,6 +42,8 @@ mod install;
 mod ltree;
 #[path = "ac/mcp.rs"]
 mod mcp;
+#[path = "ac/migr.rs"]
+mod migr;
 #[path = "ac/msite.rs"]
 mod msite;
 #[path = "ac/panel.rs"]
@@ -61,10 +63,14 @@ mod schema;
 /// The test schemas, shared by the modules of every prefix.
 #[path = "ac/schemas/mod.rs"]
 mod schemas;
+#[path = "ac/sdiff.rs"]
+mod sdiff;
 #[path = "ac/store.rs"]
 mod store;
 #[path = "ac/tmode.rs"]
 mod tmode;
+#[path = "ac/tsgen.rs"]
+mod tsgen;
 #[path = "ac/vtier.rs"]
 mod vtier;
 
