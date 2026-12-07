@@ -282,3 +282,165 @@ async fn ac_hosting_21_schedule_list_lists_one_oxleaf_task_per_job_of_the_runner
         assert_eq!(task["on_one_server"], true, "{task}");
     }
 }
+
+/// An empty directory of the test's own under `target/harness/tmp`, removed when the value is
+/// dropped.
+struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/harness/tmp")
+            .join(format!("{name}_{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&directory).expect("a scratch directory");
+        Scratch(directory)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// An 8 × 8 PNG.
+fn small_png() -> Vec<u8> {
+    use image::ImageEncoder as _;
+    let pixels: Vec<u8> = (0..8 * 8 * 3)
+        .map(|n| u8::try_from(n % 251).expect("a byte"))
+        .collect();
+    let mut png = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut png)
+        .write_image(&pixels, 8, 8, image::ExtendedColorType::Rgb8)
+        .expect("an 8 × 8 PNG");
+    png
+}
+
+#[laravel::test]
+async fn ac_hosting_07_the_default_disk_stores_at_the_variable_s_directory_and_serves_the_file() {
+    use oxleaf::asset::{ImportAsset, ImportDerivatives, import};
+
+    let directory = Scratch::new("hosting_07");
+    let app = harness_mini::builder()
+        .env(
+            "OXLEAF_ASSETS_LOCAL_ROOT",
+            directory.0.to_str().expect("a UTF-8 path"),
+        )
+        .build()
+        .await;
+    let png = small_png();
+    let id = oxleaf::id::AssetId::new();
+
+    let storage = app.storage();
+    app.scope(async || {
+        let mut tx = storage.begin().await.expect("a transaction");
+        import(
+            &mut tx,
+            ImportAsset {
+                id,
+                filename: "logo.png".to_owned(),
+                folder: String::new(),
+                bytes: png.clone().into(),
+                meta: std::collections::BTreeMap::new(),
+                credit: String::new(),
+                focal_point: None,
+                uploaded_by: oxleaf::action::Actor::System,
+                created_at: oxleaf::testing::FIXTURE_NOW.parse().expect("a time"),
+                derivatives: ImportDerivatives::All,
+                trashed: None,
+            },
+        )
+        .await
+        .expect("imported");
+        tx.commit().await.expect("committed");
+    })
+    .await;
+    let stored = std::fs::read(directory.0.join(format!("assets/{id}/logo.png")));
+    let asset = app
+        .as_user("uma")
+        .read_json("asset_get", serde_json::json!({ "asset": id }))
+        .await
+        .expect("asset_get as uma");
+    let url = asset["url"].as_str().expect("a url").to_owned();
+    let path = url::Url::parse(&url)
+        .expect("an absolute URL")
+        .path()
+        .to_owned();
+    let response = app.request("GET", &path).send().await;
+
+    assert_eq!(stored.ok().as_deref(), Some(png.as_slice()));
+    assert!(path.starts_with("/storage/oxleaf-assets/"), "{url}");
+    assert_eq!(response.status, 200, "{}", response.text());
+    assert_eq!(response.body, png);
+}
+
+#[laravel::test]
+async fn ac_hosting_08_an_own_filesystems_section_without_the_disk_stops_the_boot() {
+    let failure = harness_mini::builder()
+        .without_asset_disk()
+        .try_build()
+        .await
+        .map(|_| panic!("the app booted"))
+        .unwrap_or_else(|failure| failure);
+
+    assert!(
+        failure
+            .message
+            .contains("storage disk \"oxleaf-assets\" is not configured"),
+        "{}",
+        failure.message
+    );
+}
+
+#[laravel::test]
+async fn ac_hosting_22_a_local_disk_that_is_private_or_has_no_mount_has_no_public_url() {
+    use laravel::config::filesystems::LocalDisk;
+
+    let directory = Scratch::new("hosting_22");
+    let disks = [
+        LocalDisk::new(&directory.0).mount("/files"),
+        LocalDisk::new(&directory.0).public(),
+    ];
+    for disk in disks {
+        let failure = harness_mini::builder()
+            .asset_disk(disk)
+            .try_build()
+            .await
+            .map(|_| panic!("the app booted"))
+            .unwrap_or_else(|failure| failure);
+
+        assert!(
+            failure
+                .message
+                .contains("storage disk \"oxleaf-assets\" has no public URL"),
+            "{}",
+            failure.message
+        );
+    }
+}
+
+#[laravel::test]
+async fn ac_hosting_23_production_on_the_local_default_without_its_variable_warns_once() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let warning = "oxleaf: storage disk \"oxleaf-assets\" is the local default at";
+    let run = |root: Option<&str>| {
+        let mut command = app
+            .bin("starter")
+            .args(&["schedule:list"])
+            .env("APP_ENV", "production")
+            .env("LOG_CHANNEL", "stdout");
+        if let Some(root) = root {
+            command = command.env("OXLEAF_ASSETS_LOCAL_ROOT", root);
+        }
+        command.run()
+    };
+
+    let unset = run(Some("")).await;
+    let set = run(None).await;
+
+    assert_eq!(unset.exit_code, 0, "{unset:?}");
+    assert_eq!(set.exit_code, 0, "{set:?}");
+    let count = |stdout: &str| stdout.lines().filter(|line| line.contains(warning)).count();
+    assert_eq!(count(&unset.stdout), 1, "{}", unset.stdout);
+    assert_eq!(count(&set.stdout), 0, "{}", set.stdout);
+}

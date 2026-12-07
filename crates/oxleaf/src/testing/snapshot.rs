@@ -504,7 +504,7 @@ fn remove_dir(path: &Path) -> std::io::Result<()> {
 }
 
 /// Copies the files and directories under `from` into the existing directory `to`.
-fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+pub(crate) fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
         let target = to.join(entry.file_name());

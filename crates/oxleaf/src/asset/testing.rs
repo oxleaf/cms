@@ -1,0 +1,173 @@
+//! The fault and recording layer of the asset disk, with the cargo feature `testing`.
+//!
+//! Every operation of [`AssetStore`](super::AssetStore) passes through the app's [`Faults`]: it is
+//! recorded with its key, it fails with `Unavailable` without reaching the disk when a test told the
+//! layer to fail the next operation of its kind, and a put waits while a test holds puts. Test mode
+//! registers one `Faults` per app; the test kit hands it out with `TestApp::asset_faults()`.
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use tokio::sync::watch;
+
+use super::store::Op;
+use crate::action::{Error, ErrorData, ErrorKind};
+
+/// An operation of the asset disk.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DiskOp {
+    Url,
+    Put,
+    Get,
+    Size,
+    Delete,
+    Rename,
+}
+
+impl From<Op> for DiskOp {
+    fn from(op: Op) -> DiskOp {
+        match op {
+            Op::Url => DiskOp::Url,
+            Op::Put => DiskOp::Put,
+            Op::Get => DiskOp::Get,
+            Op::Size => DiskOp::Size,
+            Op::Delete => DiskOp::Delete,
+            Op::Rename => DiskOp::Rename,
+        }
+    }
+}
+
+/// The asset disk's fault and recording layer of one app: a shared handle.
+#[derive(Clone, Debug, Default)]
+pub struct Faults {
+    inner: Arc<Mutex<State>>,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    operations: Vec<(DiskOp, String)>,
+    fail_next: Vec<DiskOp>,
+    hold: Option<watch::Receiver<bool>>,
+}
+
+impl Faults {
+    /// Every operation since the last [`clear`](Self::clear), with its key, oldest first. A rename
+    /// is recorded with the key it moves from.
+    #[must_use]
+    pub fn operations(&self) -> Vec<(DiskOp, String)> {
+        self.lock().operations.clone()
+    }
+
+    /// Forgets the recorded operations.
+    pub fn clear(&self) {
+        self.lock().operations.clear();
+    }
+
+    /// The next operation of that kind fails with `Unavailable` without reaching the disk.
+    pub fn fail_next(&self, op: DiskOp) {
+        self.lock().fail_next.push(op);
+    }
+
+    /// Puts wait until the returned hold is released or dropped.
+    #[must_use]
+    pub fn hold_puts(&self) -> PutHold {
+        let (sender, receiver) = watch::channel(false);
+        self.lock().hold = Some(receiver);
+        PutHold { sender }
+    }
+
+    /// Records an operation and applies what the test asked for.
+    pub(crate) async fn pass(&self, op: DiskOp, key: &str) -> Result<(), Error> {
+        let (fails, hold) = {
+            let mut state = self.lock();
+            state.operations.push((op, key.to_owned()));
+            let fails = state
+                .fail_next
+                .iter()
+                .position(|pending| *pending == op)
+                .map(|at| state.fail_next.remove(at))
+                .is_some();
+            let hold = match op {
+                DiskOp::Put => state.hold.clone(),
+                _ => None,
+            };
+            (fails, hold)
+        };
+        if fails {
+            return Err(Error::new(
+                ErrorKind::Unavailable,
+                "The asset disk is unavailable.",
+                ErrorData::None,
+            ));
+        }
+        if let Some(mut hold) = hold {
+            // A hold that was dropped without a release ends the wait too.
+            let _ = hold.wait_for(|released| *released).await;
+        }
+        Ok(())
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A hold on the puts of the asset disk: they wait until it is released or dropped.
+#[derive(Debug)]
+pub struct PutHold {
+    sender: watch::Sender<bool>,
+}
+
+impl PutHold {
+    /// Lets the waiting puts and every later one go.
+    pub fn release(self) {
+        drop(self);
+    }
+}
+
+impl Drop for PutHold {
+    fn drop(&mut self) {
+        let _ = self.sender.send(true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[laravel::test]
+    async fn a_failure_is_for_the_next_operation_of_its_kind_only() {
+        let faults = Faults::default();
+        faults.fail_next(DiskOp::Put);
+
+        assert!(faults.pass(DiskOp::Get, "a").await.is_ok());
+        let failed = faults.pass(DiskOp::Put, "b").await.expect_err("fails");
+        assert_eq!(failed.kind, ErrorKind::Unavailable);
+        assert!(faults.pass(DiskOp::Put, "c").await.is_ok());
+        assert_eq!(
+            faults.operations(),
+            [
+                (DiskOp::Get, "a".to_owned()),
+                (DiskOp::Put, "b".to_owned()),
+                (DiskOp::Put, "c".to_owned())
+            ]
+        );
+        faults.clear();
+        assert!(faults.operations().is_empty());
+    }
+
+    #[laravel::test]
+    async fn a_put_waits_until_the_hold_is_released() {
+        let faults = Faults::default();
+        let hold = faults.hold_puts();
+        let waiting = {
+            let faults = faults.clone();
+            tokio::spawn(async move { faults.pass(DiskOp::Put, "k").await })
+        };
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished());
+
+        hold.release();
+
+        assert!(waiting.await.expect("joins").is_ok());
+    }
+}

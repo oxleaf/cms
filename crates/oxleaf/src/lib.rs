@@ -30,6 +30,7 @@ extern crate self as oxleaf;
 compile_error!("oxleaf needs the feature postgres or sqlite");
 
 pub mod action;
+pub mod asset;
 pub mod audit;
 pub mod auth;
 pub mod cli;
@@ -88,6 +89,8 @@ pub struct Oxleaf {
     pub(crate) migrations: Vec<crate::migrate::Registered>,
     /// The transform handles in registration order, which `oxleaf:types` reads.
     pub(crate) transforms: Vec<String>,
+    /// The asset settings of `assets`.
+    pub(crate) assets: crate::asset::AssetConfig,
     /// The canonical JSON of `load_description`, which replaces the registered types.
     #[cfg(feature = "testing")]
     pub(crate) description: Option<String>,
@@ -111,6 +114,7 @@ impl Oxleaf {
             roles: Vec::new(),
             migrations: Vec::new(),
             transforms: Vec::new(),
+            assets: crate::asset::AssetConfig::default(),
             #[cfg(feature = "testing")]
             description: None,
             #[cfg(feature = "testing")]

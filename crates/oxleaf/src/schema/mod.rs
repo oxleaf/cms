@@ -24,7 +24,7 @@ mod error;
 pub(crate) mod field_value;
 mod json;
 mod label;
-mod messages;
+pub(crate) mod messages;
 mod panel;
 mod path;
 mod problem;

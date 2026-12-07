@@ -175,17 +175,43 @@ pub struct TestStore {
 }
 
 /// The asset directory of one app: `target/harness/assets/t_<the hex of its database>/`, handed to
-/// the app as `OXLEAF_ASSETS_LOCAL_ROOT`. It is empty: the seeds have no asset disk content yet.
-/// Dropping the value removes the directory and its fixture snapshot `<dir>.snapshot/`.
+/// the app as `OXLEAF_ASSETS_LOCAL_ROOT`. An app built from a seed starts with a copy of the seed
+/// template's asset disk content, which is also its fixture snapshot `<dir>.snapshot/`; any other
+/// app starts empty. Dropping the value removes the directory and its snapshot.
 struct AssetDirectory(PathBuf);
 
 impl AssetDirectory {
-    fn create(id: &str) -> Self {
+    fn create(id: &str, template: Option<&Path>) -> Self {
         let path = paths::harness_subdirectory("assets").join(format!("t_{id}"));
         std::fs::create_dir_all(&path)
             .unwrap_or_else(|error| panic!("cannot create {}: {error}", path.display()));
+        if let Some(template) = template.filter(|template| template.is_dir()) {
+            let snapshot = super::snapshot::beside(&path);
+            for target in [&path, &snapshot] {
+                std::fs::create_dir_all(target)
+                    .and_then(|()| super::snapshot::copy_dir(template, target))
+                    .unwrap_or_else(|error| {
+                        panic!(
+                            "cannot copy {} to {}: {error}",
+                            template.display(),
+                            target.display()
+                        )
+                    });
+            }
+        }
         Self(path)
     }
+}
+
+/// Where an app's disk `oxleaf-assets` comes from.
+#[derive(Clone)]
+enum AssetDisk {
+    /// The provider's default local disk, at the app's asset directory.
+    Default,
+    /// None: the app's own configuration removes the disk after the provider's `config`.
+    Without,
+    /// The app's own disk, set after the provider's `config`.
+    Own(laravel::config::filesystems::DiskConfig),
 }
 
 impl Drop for AssetDirectory {
@@ -239,6 +265,10 @@ pub struct TestAppBuilder {
     events: Vec<AppEvents>,
     /// The app's own configuration of the framework's error handler.
     errors: Vec<AppErrors>,
+    /// Where the app's asset disk comes from.
+    asset_disk: AssetDisk,
+    /// Whether the framework's storage fake replaces the asset disk.
+    fake_asset_disk: bool,
 }
 
 #[derive(Clone)]
@@ -314,6 +344,8 @@ impl TestApp {
             listeners: Vec::new(),
             events: Vec::new(),
             errors: Vec::new(),
+            asset_disk: AssetDisk::Default,
+            fake_asset_disk: false,
         }
     }
 
@@ -538,6 +570,21 @@ impl TestApp {
     #[must_use]
     pub fn database(&self) -> TestDatabase {
         TestDatabase::new(self.clone())
+    }
+
+    /// The asset disk's fault and recording layer of this app: every operation of its
+    /// `AssetStore` passes through it.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the test built the app with test mode off: such an app has no fault layer.
+    #[must_use]
+    pub fn asset_faults(&self) -> crate::asset::testing::Faults {
+        assert!(
+            self.inner.faults.is_some(),
+            "the app has no asset fault layer: it was built with OXLEAF_TEST_MODE other than 1"
+        );
+        (*self.resolve::<crate::asset::testing::Faults>()).clone()
     }
 
     /// The asset directory the kit made for this app, `target/harness/assets/t_<hex>/`, which the
@@ -879,6 +926,29 @@ impl TestAppBuilder {
         self
     }
 
+    /// No storage disk `oxleaf-assets`: the app's own configuration removes it after the provider's
+    /// `config` ran, as an app whose own `filesystems` section has no such disk does.
+    pub fn without_asset_disk(mut self) -> Self {
+        self.asset_disk = AssetDisk::Without;
+        self
+    }
+
+    /// The app's own disk `oxleaf-assets`, set by the app's own configuration after the provider's
+    /// `config` ran, in place of the provider's default local disk.
+    pub fn asset_disk(mut self, disk: impl Into<laravel::config::filesystems::DiskConfig>) -> Self {
+        self.asset_disk = AssetDisk::Own(disk.into());
+        self
+    }
+
+    /// The framework's storage fake in place of the disk `oxleaf-assets`
+    /// (`laravel::storage::fake`), installed while the app is built and before anything resolves a
+    /// disk; the seed's asset objects are copied into it and the record of the app's asset `Faults`
+    /// is cleared. Not with [`reuse`](Self::reuse), which keeps the per-test directory.
+    pub fn fake_asset_disk(mut self) -> Self {
+        self.fake_asset_disk = true;
+        self
+    }
+
     fn add_route(mut self, method: &str, path: &str, answer: Answer, admin_origin: bool) -> Self {
         let method = Method::from_bytes(method.as_bytes())
             .unwrap_or_else(|_| panic!("{method:?} is not an HTTP method"));
@@ -916,6 +986,10 @@ impl TestAppBuilder {
     ///
     /// Panics as [`build`](Self::build) does for the two database variables.
     pub async fn try_build(self) -> Result<TestApp, BootFailure> {
+        assert!(
+            !(self.fake_asset_disk && self.reuse.is_some()),
+            "fake_asset_disk cannot be combined with reuse, which keeps the per-test directory"
+        );
         let (database, assets, directory, names, seed) = match &self.reuse {
             Some(store) => {
                 let database = Arc::clone(&store.database);
@@ -933,7 +1007,7 @@ impl TestAppBuilder {
                 let database =
                     TestDb::create(self.db.unwrap_or_else(current_db), self.seed, self.purpose)
                         .await;
-                let assets = AssetDirectory::create(database.id());
+                let assets = AssetDirectory::create(database.id(), database.assets_template());
                 let directory = Directory::create(&format!("t_{}", database.id()));
                 let names = match self.seed {
                     Some(seed) => seed.names().await,
@@ -1009,10 +1083,13 @@ impl TestAppBuilder {
             &directory,
             environment,
             provider,
-            self.routes,
-            self.routing,
-            self.events,
-            self.errors,
+            AppParts {
+                routes: self.routes,
+                routing: self.routing,
+                events: self.events,
+                errors: self.errors,
+                asset_disk: self.asset_disk,
+            },
         )
         // Boot check 1 is the framework's: a refused variable stops the app's creation with its
         // environment error (`StartupError::Env`), a failure like any other of the creation.
@@ -1020,6 +1097,11 @@ impl TestAppBuilder {
         app.boot()
             .await
             .map_err(|error| BootFailure::new(boot_message(&error), Some(&error)))?;
+        if self.fake_asset_disk {
+            let install: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> =
+                Box::pin(install_fake_asset_disk(&app, &assets.0, test_mode));
+            install.await;
+        }
         let (clock, mailbox, faults) = if test_mode {
             let clock = TestAppClock {
                 clock: app.resolve::<TestClock>().await,
@@ -1168,6 +1250,71 @@ fn last_value<'a>(environment: &'a [(String, String)], key: &str) -> Option<&'a 
         .map(|(_, value)| value.as_str())
 }
 
+/// What the app itself adds beside Oxleaf's provider.
+struct AppParts {
+    routes: Vec<Route>,
+    routing: Vec<AppRouting>,
+    events: Vec<AppEvents>,
+    errors: Vec<AppErrors>,
+    asset_disk: AssetDisk,
+}
+
+impl AppParts {
+    fn none() -> AppParts {
+        AppParts {
+            routes: Vec::new(),
+            routing: Vec::new(),
+            events: Vec::new(),
+            errors: Vec::new(),
+            asset_disk: AssetDisk::Default,
+        }
+    }
+}
+
+/// Installs the framework's storage fake for the disk `oxleaf-assets` of a booted app that has not
+/// resolved a disk yet, copies the files of the app's asset directory into it, and clears the
+/// record of the app's asset `Faults`.
+async fn install_fake_asset_disk(app: &Application, root: &Path, test_mode: bool) {
+    let mut files = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(&directory)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let key = path
+                .strip_prefix(root)
+                .expect("below the root")
+                .to_string_lossy()
+                .replace('\\', "/");
+            let bytes = std::fs::read(&path)
+                .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+            files.push((key, bytes));
+        }
+    }
+    app.scope(async || {
+        let disk = laravel::storage::fake(crate::asset::AssetStore::DISK)
+            .unwrap_or_else(|error| panic!("the asset disk's fake cannot be installed: {error:#}"));
+        for (key, bytes) in files {
+            let put: std::pin::Pin<
+                Box<dyn std::future::Future<Output = laravel::Result<()>> + Send>,
+            > = Box::pin(disk.put(&key, bytes));
+            put.await
+                .unwrap_or_else(|error| panic!("cannot copy {key} to the fake disk: {error:#}"));
+        }
+    })
+    .await;
+    if test_mode {
+        app.resolve::<crate::asset::testing::Faults>().await.clear();
+    }
+}
+
 /// Assembles the framework application, with no `with_auth` call: Oxleaf needs no auth wiring in
 /// the app. Not async: the framework's builder holds callbacks that cannot move between threads,
 /// and it must not live across an await of the kit's futures.
@@ -1175,16 +1322,34 @@ fn create(
     directory: &Directory,
     environment: Vec<(String, String)>,
     provider: OxleafServiceProvider,
-    routes: Vec<Route>,
-    app_routing: Vec<AppRouting>,
-    app_events: Vec<AppEvents>,
-    app_errors: Vec<AppErrors>,
+    parts: AppParts,
 ) -> Result<Application, StartupError> {
+    let AppParts {
+        routes,
+        routing: app_routing,
+        events: app_events,
+        errors: app_errors,
+        asset_disk,
+    } = parts;
     Application::configure()
         .for_testing(&directory.0)
         .with_envs(environment)
         .with_providers(move |providers| {
             providers.add(provider);
+        })
+        .with_config(move |config, _| match &asset_disk {
+            AssetDisk::Default => {}
+            AssetDisk::Without => {
+                config
+                    .filesystems
+                    .disks
+                    .remove(crate::asset::AssetStore::DISK);
+            }
+            AssetDisk::Own(disk) => {
+                config
+                    .filesystems
+                    .add_disk(crate::asset::AssetStore::DISK, disk.clone());
+            }
         })
         .with_events(move |events, _| {
             for listeners in &app_events {
@@ -1251,10 +1416,7 @@ pub(crate) async fn migrate(db: Db, url: &str) {
         &directory,
         environment,
         OxleafServiceProvider::with_registration(registration),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
+        AppParts::none(),
     )
     .unwrap_or_else(|error| panic!("the template's app cannot be created: {error}"));
 
@@ -1273,28 +1435,29 @@ pub(crate) async fn migrate(db: Db, url: &str) {
         .await;
 }
 
-/// Loads a seed into the database at `url`, whose migrations have run: the second step of building
-/// a seed's template. The app has the seed's registration and its default origins, in test mode;
-/// the seed writes through its storage.
+/// Loads a seed into the database at `url`, whose migrations have run, and its asset objects into
+/// the directory `assets`: the second step of building a seed's template. The app has the seed's
+/// registration and its default origins, in test mode; the seed writes through its storage.
 ///
 /// # Panics
 ///
 /// Panics when the app does not boot or the seed cannot be stored.
-pub(crate) async fn load_seed(db: Db, url: &str, seed: Fixture) {
+pub(crate) async fn load_seed(db: Db, url: &str, seed: Fixture, assets: &Path) {
     let directory = Directory::create(&format!("template_{}", paths::random_hex()));
     let mut registration = Oxleaf::new();
     seed.configure(&mut registration);
     let mut environment = default_environment();
     environment.extend(site_defaults(&registration, &[], Some(seed)));
+    environment.push((
+        "OXLEAF_ASSETS_LOCAL_ROOT".to_owned(),
+        assets.to_string_lossy().into_owned(),
+    ));
     environment.extend(database_environment(db, url));
     let app = create(
         &directory,
         environment,
         OxleafServiceProvider::with_registration(registration),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
-        Vec::new(),
+        AppParts::none(),
     )
     .unwrap_or_else(|error| panic!("the {} seed's app cannot be created: {error}", seed.name()));
     app.boot()
@@ -1314,7 +1477,8 @@ pub(crate) async fn load_seed(db: Db, url: &str, seed: Fixture) {
         },
         &names,
     );
-    seed.load(&mut writer).await;
+    // In the app's context: the asset library writes the seed's files to the app's asset disk.
+    app.scope(async || seed.load(&mut writer).await).await;
     drop(writer);
     // The fixture snapshot, so a test-mode reset of an app copied from this template restores the
     // seed: on Postgres the schema `oxleaf_snapshot`, which every copy of the template holds. On
@@ -1352,7 +1516,12 @@ mod tests {
         assert_send(&TestApp::builder().build());
         assert_send(&TestApp::builder().try_build());
         assert_send(&migrate(Db::Sqlite, "sqlite::memory:"));
-        assert_send(&load_seed(Db::Sqlite, "sqlite::memory:", Fixture::Ux));
+        assert_send(&load_seed(
+            Db::Sqlite,
+            "sqlite::memory:",
+            Fixture::Ux,
+            Path::new("unused"),
+        ));
         assert_send(&TestApp::fixture(Fixture::Ux));
         fn uses(app: &TestApp) {
             assert_send(&app.command(&["list"]));

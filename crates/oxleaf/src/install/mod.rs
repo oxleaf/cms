@@ -7,7 +7,7 @@ use std::future::Future;
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, Waker};
 
-use laravel::config::filesystems::LocalDisk;
+use laravel::config::filesystems::{DiskConfig, LocalDisk};
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
 use laravel::foundation::ServiceProvider;
@@ -26,7 +26,7 @@ pub(crate) use self::environment::TestModeConfig;
 pub use self::environment::{ENVIRONMENT, EnvScope, EnvVar, OxleafConfig, unknown_variables};
 
 /// The storage disk of the assets.
-pub(crate) const ASSET_DISK: &str = "oxleaf-assets";
+pub(crate) const ASSET_DISK: &str = crate::asset::AssetStore::DISK;
 
 /// Where the app serves the files of the default local asset disk.
 const ASSET_MOUNT: &str = "/storage/oxleaf-assets";
@@ -54,6 +54,8 @@ type Configure = Box<dyn Fn(&mut Oxleaf) + Send + Sync>;
 /// - Check 4: the roles are valid.
 /// - Check 6: the default database connection is Postgres or SQLite and keeps at least
 ///   milliseconds.
+/// - Check 7: the storage disk `oxleaf-assets` is configured and has a public URL, and the asset
+///   settings are valid. Only the disk configuration is read; no disk is resolved.
 /// - Check 9: with the cargo feature `mcp` and `OXLEAF_MCP_RATE_LIMIT` above 0, the default cache
 ///   store keeps values.
 ///
@@ -85,6 +87,13 @@ pub struct OxleafServiceProvider {
     actions: OnceLock<Result<Arc<ActionRegistry>, String>>,
     /// The entries of the read registry, or why one does not build.
     reads: OnceLock<Result<Vec<ReadEntry>, String>>,
+    /// The asset settings built from the registration, or every rule they break (boot check 7).
+    /// Built once, in the `register` phase.
+    assets: OnceLock<Result<Arc<crate::asset::AssetSettings>, crate::asset::AssetSettingsError>>,
+    /// The disk the provider added as the default asset disk, and whether `OXLEAF_ASSETS_LOCAL_ROOT`
+    /// was set: what the production warning compares the final configuration with. `None` when
+    /// the configuration already had a disk of that name.
+    default_disk: OnceLock<Option<(LocalDisk, bool)>>,
     /// What the test kit hands over, and the registration `OXLEAF_FIXTURE` switches to.
     #[cfg(feature = "testing")]
     kit: crate::testing::mode::Kit,
@@ -116,6 +125,8 @@ impl OxleafServiceProvider {
             roles: OnceLock::new(),
             actions: OnceLock::new(),
             reads: OnceLock::new(),
+            assets: OnceLock::new(),
+            default_disk: OnceLock::new(),
             #[cfg(feature = "testing")]
             kit: crate::testing::mode::Kit::default(),
         }
@@ -197,7 +208,13 @@ impl ServiceProvider for OxleafServiceProvider {
             .get_or_init(|| crate::cli::CliEnvironment {
                 token: environment::value(env, environment::TOKEN),
             });
-        add_default_asset_disk(config);
+        let added = add_default_asset_disk(config).map(|disk| {
+            (
+                disk,
+                environment::value(env, environment::ASSETS_LOCAL_ROOT).is_some(),
+            )
+        });
+        self.default_disk.get_or_init(|| added);
     }
 
     fn register(&self, app: &mut Registrar) {
@@ -235,6 +252,17 @@ impl ServiceProvider for OxleafServiceProvider {
         app.instance(crate::migrate::RegisteredMigrations::new(
             &registration.migrations,
         ));
+
+        // The asset settings, as a finished instance, validated now and reported by `boot`
+        // (check 7). Invalid settings leave the defaults in their place, so the services that read
+        // them resolve until the boot stops.
+        let assets = self
+            .assets
+            .get_or_init(|| crate::asset::AssetSettings::build(&registration.assets).map(Arc::new));
+        app.instance_as::<crate::asset::AssetSettings>(match assets {
+            Ok(settings) => Arc::clone(settings),
+            Err(_) => Arc::new(crate::asset::AssetSettings::default()),
+        });
 
         // The transform handles, which `oxleaf:types` reads without a database.
         app.instance(crate::typegen::TransformHandles::new(
@@ -345,6 +373,14 @@ impl ServiceProvider for OxleafServiceProvider {
 
         schedule_jobs(app);
 
+        // The upload endpoint, on every host, with the body limit and the timeout of the upload
+        // limit the app booted with.
+        let max_upload_bytes = match assets {
+            Ok(settings) => settings.max_upload_bytes,
+            Err(_) => crate::asset::AssetSettings::default().max_upload_bytes,
+        };
+        crate::asset::endpoint::register(app, max_upload_bytes);
+
         #[cfg(feature = "mcp")]
         if actions.is_ok() && reads.is_ok() {
             let admin_origin = sites
@@ -376,6 +412,9 @@ impl ServiceProvider for OxleafServiceProvider {
             #[cfg(feature = "testing")]
             if crate::testing::mode::is_on(app.config()) {
                 crate::testing::endpoints::warn();
+            }
+            if let Some(warning) = self.local_default_warning(app.config()) {
+                tracing::warn!(target: "oxleaf", "{warning}");
             }
         }
 
@@ -434,6 +473,16 @@ impl ServiceProvider for OxleafServiceProvider {
             app.resolve::<crate::mcp::McpHttp>().await?;
         }
 
+        // Check 7: the asset disk and the asset settings. Only the disk configuration is read: a
+        // disk resolved here would stop a test from installing the framework's storage fake.
+        let mut asset_errors: Vec<String> = asset_disk_error(app.config()).into_iter().collect();
+        if let Some(Err(errors)) = self.assets.get() {
+            asset_errors.push(errors.to_string());
+        }
+        if !asset_errors.is_empty() {
+            return Err(laravel::Error::msg(asset_errors.join("\n")));
+        }
+
         // Check 9: the `/mcp` rate limit counts in the default cache store, so with the limit on
         // that store must keep values. Only its configuration is read.
         #[cfg(feature = "mcp")]
@@ -480,18 +529,64 @@ fn unknown_in(env: &Env, registration: &Oxleaf) -> Vec<String> {
 /// already there, and the app's own storage configuration runs after the provider and replaces this
 /// one. The framework resolves a relative root against the app's base path. The root is the one
 /// read from the environment: the framework has no provider phase after the app's configuration in
-/// which the configuration can still change, so the section's root is read-only.
-fn add_default_asset_disk(config: &mut Config) {
+/// which the configuration can still change, so the section's root is read-only. Returns the disk it
+/// added.
+fn add_default_asset_disk(config: &mut Config) -> Option<LocalDisk> {
     if config.filesystems.disks.contains_key(ASSET_DISK) {
-        return;
+        return None;
     }
     let root = config
         .section::<OxleafConfig>()
         .assets_local_root()
         .to_path_buf();
-    config
-        .filesystems
-        .add_disk(ASSET_DISK, LocalDisk::new(root).mount(ASSET_MOUNT).public());
+    let disk = LocalDisk::new(root).mount(ASSET_MOUNT).public();
+    config.filesystems.add_disk(ASSET_DISK, disk.clone());
+    Some(disk)
+}
+
+/// The error of boot check 7 for the disk configuration: no disk `oxleaf-assets`, or one without a
+/// public URL. A public URL has a local disk that is public and has a mount, an S3 disk, and a
+/// Laravel Cloud disk with a public URL.
+fn asset_disk_error(config: &Config) -> Option<String> {
+    let public = match config.filesystems.disks.get(ASSET_DISK) {
+        None => {
+            return Some(format!(
+                "oxleaf: storage disk \"{ASSET_DISK}\" is not configured"
+            ));
+        }
+        Some(DiskConfig::Local(disk)) => disk.public && disk.mount.is_some(),
+        Some(DiskConfig::S3(_)) => true,
+        Some(DiskConfig::LaravelCloud(disk)) => disk.public_url.is_some(),
+        Some(_) => false,
+    };
+    (!public).then(|| format!("oxleaf: storage disk \"{ASSET_DISK}\" has no public URL"))
+}
+
+impl OxleafServiceProvider {
+    /// The warning of a production app whose asset disk is still the provider's local default
+    /// without `OXLEAF_ASSETS_LOCAL_ROOT`: its files would live on the instance's own filesystem.
+    fn local_default_warning(&self, config: &Config) -> Option<String> {
+        let (added, root_set) = self.default_disk.get()?.as_ref()?;
+        if *root_set || !config.app.env.is_production() {
+            return None;
+        }
+        match config.filesystems.disks.get(ASSET_DISK) {
+            Some(DiskConfig::Local(disk))
+                if disk.root == added.root
+                    && disk.mount == added.mount
+                    && disk.public == added.public =>
+            {
+                let root = config.app.base_path.join(&disk.root);
+                Some(format!(
+                    "oxleaf: storage disk \"{ASSET_DISK}\" is the local default at {}; production \
+                     needs a bucket or a directory that every instance shares and that survives \
+                     deploys",
+                    root.display()
+                ))
+            }
+            _ => None,
+        }
+    }
 }
 
 /// One framework task per job of the scheduler runner, named `oxleaf:<job>`, every minute, on one

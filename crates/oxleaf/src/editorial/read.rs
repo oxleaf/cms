@@ -539,7 +539,10 @@ async fn problems_of(
     let Ok(references) = schema.references(content_type, fields) else {
         return Ok(Vec::new());
     };
-    let known = KnownTargets::load(cx.storage(), site, &references).await?;
+    let known = KnownTargets::load(cx.storage(), site, &references)
+        .await?
+        .with_assets(&cx.reader().exec(), &references)
+        .await?;
     Ok(schema
         .problems(content_type, fields, &known)
         .unwrap_or_default())

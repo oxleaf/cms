@@ -153,6 +153,11 @@ impl ActionCx<'_> {
         self.tx
     }
 
+    /// The asset settings the app booted with.
+    pub(crate) fn asset_settings(&self) -> &crate::asset::AssetSettings {
+        &self.runtime.assets
+    }
+
     /// The session of the request the dispatch runs for: the context that the transport set after
     /// `oxleaf::auth::authenticate` resolved it. `ChangePassword` keeps it. `None` outside such a
     /// context.

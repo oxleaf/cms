@@ -8,7 +8,8 @@
 //! other command, `oxleaf:mcp`, lives with the MCP server behind the cargo feature `mcp`
 //! (`mcp/stdio.rs`). A generated command contains no code of its own for its action. It builds a
 //! JSON input from its arguments, resolves the actor and calls `Dispatcher::dispatch_json` or
-//! `ReadRegistry::run_json`.
+//! `ReadRegistry::run_json`. The one addition is `oxleaf:asset:create`, which also takes a local
+//! file (`--file`, `--folder`, `--filename`) and stages it as an upload before it dispatches.
 //!
 //! The module has no public items: its surface is the commands, which `OxleafServiceProvider`
 //! registers when the app's registries are built.
@@ -24,6 +25,7 @@
 )]
 
 mod args;
+mod asset_file;
 mod content;
 #[cfg(feature = "testing")]
 mod fixture;

@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use super::{Actor, Error, ErrorData, ErrorKind, Principal, Source};
+use crate::asset::AssetSettings;
 use crate::audit::{ActorKind, ActorRef, AuditLog};
 use crate::auth::token::TokenRecord;
 use crate::auth::{Access, UserStatus};
@@ -26,6 +27,8 @@ pub(crate) struct Runtime {
     pub(crate) reader: Reader,
     /// Who has which leaf open: what `presence_poll` records and lists.
     pub(crate) presence: PresenceStore,
+    /// The asset settings the app booted with.
+    pub(crate) assets: Arc<AssetSettings>,
 }
 
 impl std::fmt::Debug for Runtime {
@@ -35,8 +38,13 @@ impl std::fmt::Debug for Runtime {
 }
 
 /// What actions and reads run with: the app's storage, permission evaluation, audit log and clock,
-/// a reader of its default connection, and the presence store with the app's poll interval.
+/// a reader of its default connection, the presence store with the app's poll interval, and the
+/// asset settings.
 #[laravel::container::singleton]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the container injects each service the runtime holds"
+)]
 async fn runtime(
     storage: Arc<dyn Storage>,
     access: Arc<Access>,
@@ -44,6 +52,7 @@ async fn runtime(
     schema: Arc<SchemaDescription>,
     sites: Arc<SiteRegistry>,
     clock: Arc<dyn Clock>,
+    assets: Arc<AssetSettings>,
     container: laravel::container::Container,
 ) -> laravel::Result<Runtime> {
     let reader = crate::install::storage_reader(&container).await?;
@@ -61,6 +70,7 @@ async fn runtime(
         clock,
         reader,
         presence,
+        assets,
     })
 }
 

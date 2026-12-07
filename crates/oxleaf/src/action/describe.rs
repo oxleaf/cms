@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{Error, Read, ReadCx, ReadMeta};
+use crate::asset::AssetsConfigJson;
 use crate::auth::{Capability, LeafAction, SiteAccess};
 
 /// The input of `schema_describe`: no fields (`{}`).
@@ -15,9 +16,6 @@ use crate::auth::{Capability, LeafAction, SiteAccess};
 pub struct SchemaDescribe {}
 
 /// What `schema_describe` returns.
-///
-/// The member `assets` (upload limits, allowed file types and transforms) arrives with the asset
-/// library; until then the view has no such member.
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct SchemaView {
     /// The canonical JSON form of the schema description, unfiltered: the content model is code,
@@ -27,6 +25,8 @@ pub struct SchemaView {
     pub site_groups: Vec<SiteGroupView>,
     /// The install-wide capabilities the principal holds, in their declaration order.
     pub capabilities: Vec<Capability>,
+    /// The upload limits, the allowed file types and the transforms.
+    pub assets: AssetsConfigJson,
 }
 
 /// One site group of [`SchemaView`]: the site group's members and the panels the principal holds on
@@ -132,6 +132,7 @@ impl Read for SchemaDescribe {
             schema: schema.to_value(),
             site_groups,
             capabilities: summary.capabilities,
+            assets: cx.asset_settings().json(),
         })
     }
 }

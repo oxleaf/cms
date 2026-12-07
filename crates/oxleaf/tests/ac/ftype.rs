@@ -1148,6 +1148,35 @@ async fn ac_ftype_16_the_main_menu_references_its_four_links_in_order() {
 }
 
 #[laravel::test]
+async fn ac_ftype_15_the_about_page_references_the_contact_page_and_the_hero_image() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let description = app.resolve::<SchemaDescription>();
+    let draft = ux_draft(&app, "leaf.about", "demo-en").await;
+
+    let references = description
+        .references("page", &draft)
+        .expect("page is known");
+
+    let cta = reference(
+        &format!("blocks.{}.link", app.id("uid.aboutCta")),
+        "blocks.cta.link",
+        RefTarget::Leaf(LeafId::from_uuid(app.id("leaf.contact")).expect("never nil")),
+        RefVia::Link,
+    );
+    assert!(references.contains(&cta), "{references:#?}");
+    let hero_field = format!("blocks.{}.image", app.id("uid.aboutHero"));
+    let hero = AssetId::from_uuid(app.id("asset.heroMountains")).expect("never nil");
+    assert!(
+        references.iter().any(|reference| {
+            reference.field.as_str() == hero_field
+                && reference.schema_path == "blocks.hero.image"
+                && reference.target == RefTarget::Asset(hero)
+        }),
+        "{references:#?}"
+    );
+}
+
+#[laravel::test]
 async fn ac_ftype_17_indexed_and_shared_keys_of_article_and_kitchen() {
     let app = TestApp::fixture(Fixture::Ux).await;
     let ux = app.resolve::<SchemaDescription>();

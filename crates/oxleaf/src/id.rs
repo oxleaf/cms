@@ -1,7 +1,7 @@
 //! Identifier newtypes over a UUID.
 //!
 //! An identifier is written as 36 lowercase characters with hyphens in JSON, URLs, CLI input and
-//! logs. The seven types share one API. They deliberately implement neither `Ord` nor
+//! logs. The eight types share one API. They deliberately implement neither `Ord` nor
 //! `PartialOrd`: no ordering depends on an identifier.
 
 use std::fmt;
@@ -236,6 +236,11 @@ identifier! {
 identifier! {
     /// The identifier of a role assignment.
     AssignmentId
+}
+
+identifier! {
+    /// The identifier of an upload that is not finalized yet; it becomes the asset's identifier.
+    UploadId
 }
 
 #[cfg(test)]

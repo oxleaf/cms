@@ -818,8 +818,12 @@ async fn the_reads_of_the_slice_are_in_the_registry_with_their_meta() {
     assert_eq!(
         rows,
         [
+            ("asset_get", false, true, true),
+            ("asset_list", false, true, true),
+            ("asset_usages", false, true, false),
             ("audit_get", false, true, false),
             ("audit_list", false, true, false),
+            ("folder_list", false, true, false),
             ("leaf_get", false, true, true),
             ("leaf_list", false, true, false),
             ("leaf_search", false, true, true),
@@ -833,6 +837,7 @@ async fn the_reads_of_the_slice_are_in_the_registry_with_their_meta() {
             ("session_get", true, false, false),
             ("token_list", true, true, false),
             ("tree_list", false, true, true),
+            ("upload_url", false, true, false),
             ("user_get", true, true, false),
             ("user_list", true, true, false),
         ]
@@ -1001,14 +1006,14 @@ async fn schema_describe_shows_the_system_actor_everything_and_a_viewer_what_it_
         system["site_groups"][0]["sites"][0]["can"],
         json!(["view", "edit", "translate", "publish", "delete", "move"])
     );
-    // The member `assets` arrives with the asset library.
+    // The member `assets` of the asset library comes last.
     let keys: Vec<&str> = system
         .as_object()
         .expect("an object")
         .keys()
         .map(String::as_str)
         .collect();
-    assert_eq!(keys, ["schema", "site_groups", "capabilities"]);
+    assert_eq!(keys, ["schema", "site_groups", "capabilities", "assets"]);
 
     let tess = describe(&app, "tess").await;
     assert_eq!(handles(&tess["site_groups"]), ["demo"]);
@@ -1167,6 +1172,25 @@ async fn the_outputs_of_the_reads_fit_their_output_schemas() {
         (
             "leaf_list",
             json!({ "site": "demo-en", "panel": "categories" }),
+        ),
+        ("asset_list", json!({})),
+        ("asset_list", json!({ "type": "document", "per_page": 1 })),
+        (
+            "asset_get",
+            json!({ "asset": fixture_id("asset.heroMountains").to_string() }),
+        ),
+        (
+            "asset_get",
+            json!({ "asset": fixture_id("asset.priceList").to_string() }),
+        ),
+        (
+            "asset_usages",
+            json!({ "asset": fixture_id("asset.heroMountains").to_string() }),
+        ),
+        ("folder_list", json!({})),
+        (
+            "upload_url",
+            json!({ "filename": "notes.pdf", "size": 10, "folder": "documents" }),
         ),
     ] {
         let output = app
@@ -1358,6 +1382,15 @@ const REVOKE_NEEDS: &[oxleaf::action::Permission] = &[
 /// checks their entries.
 const LEAF_ACTIONS: [&str; 3] = ["leaf_create", "leaf_update", "revision_restore"];
 
+/// The asset actions so far.
+const ASSET_ACTIONS: [&str; 5] = [
+    "asset_create",
+    "asset_move",
+    "asset_update",
+    "folder_create",
+    "folder_delete",
+];
+
 /// The nine user-only actions so far in wire-name order.
 const USER_ACTIONS: [Expected; 9] = [
     Expected {
@@ -1468,6 +1501,7 @@ async fn the_user_account_and_token_actions_are_in_the_registry_with_the_meta_an
         .iter()
         .map(|row| row.wire)
         .chain(LEAF_ACTIONS)
+        .chain(ASSET_ACTIONS)
         .collect();
     expected.sort_unstable();
     assert_eq!(wire_names, expected, "the registry is sorted by wire name");
@@ -1556,6 +1590,24 @@ async fn the_outputs_of_the_user_account_and_token_actions_fit_their_output_sche
         .await
         .expect("ada reads leaf.services")["version"]
         .clone();
+    let staged = app
+        .scope(async || {
+            oxleaf::asset::stage_upload(
+                ada.principal(),
+                "quad.png",
+                "",
+                crate::assets_support::file("quad.png").into(),
+            )
+            .await
+        })
+        .await
+        .expect("ada stages quad.png");
+    let office = uid("asset.office");
+    let office_version = ada
+        .read_json("asset_get", json!({ "asset": office }))
+        .await
+        .expect("ada reads asset.office")["version"]
+        .clone();
 
     let mut checked = Vec::new();
     for (wire, input) in [
@@ -1604,6 +1656,17 @@ async fn the_outputs_of_the_user_account_and_token_actions_fit_their_output_sche
                 "base_version": services_version, "revision": 2,
             }),
         ),
+        ("asset_create", json!({ "upload": staged })),
+        (
+            "asset_update",
+            json!({ "asset": office, "base_version": office_version, "credit": "Schema" }),
+        ),
+        (
+            "asset_move",
+            json!({ "asset": office, "folder": "archive" }),
+        ),
+        ("folder_create", json!({ "folder": "press" })),
+        ("folder_delete", json!({ "folder": "press" })),
     ] {
         let output = ada
             .dispatch_json(wire, input)
@@ -1617,8 +1680,8 @@ async fn the_outputs_of_the_user_account_and_token_actions_fit_their_output_sche
     }
     assert_eq!(checked.len(), actions.all().len());
     // Every change wrote one audit entry, emitted one event and recorded one write.
-    assert_eq!(app.events().len(), 12);
-    assert_eq!(app.write_log().len(), 12);
+    assert_eq!(app.events().len(), 17);
+    assert_eq!(app.write_log().len(), 17);
 }
 
 #[laravel::test]

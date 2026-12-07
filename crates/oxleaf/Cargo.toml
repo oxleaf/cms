@@ -7,6 +7,8 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
+# The UX fixture's asset files are test data of the kit, not part of the published crate.
+exclude = ["tests/fixtures/ux/assets"]
 keywords = ["cms", "laravel", "content", "inertia", "mcp"]
 
 [lib]
@@ -44,6 +46,8 @@ async-trait = { workspace = true }
 base64ct = { workspace = true }
 # The random bytes of the auth secrets and the password salts.
 getrandom = { workspace = true }
+# The image checks of an upload: header dimensions, a full decode and the EXIF orientation.
+image = { workspace = true }
 laravel-rust = { workspace = true }
 # The exact requirement keeps the two crates in step; the path is for the monorepo.
 oxleaf-macros = { version = "=0.1.0", path = "../oxleaf-macros" }
@@ -56,6 +60,8 @@ http-body-util = { workspace = true, optional = true }
 # The MCP server, behind the feature `mcp`. Declared here rather than in the workspace, with its
 # exact requirement and features, because a static check of the harness reads this line.
 rmcp = { version = "=3.12.1", default-features = false, optional = true, features = ["server", "transport-io", "transport-streamable-http-server"] }
+# The SVG check of an upload.
+quick-xml = { workspace = true }
 # The pointer of the first decoding problem of an action or read input.
 serde_path_to_error = { workspace = true }
 # Content hashes, digests and fingerprints.

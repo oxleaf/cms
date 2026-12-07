@@ -889,3 +889,93 @@ async fn ac_msite_29_a_console_command_does_not_run_without_a_site_url() {
         .collect();
     assert!(left.is_empty(), "{left:?}");
 }
+
+#[laravel::test]
+async fn ac_msite_28_one_schema_users_and_asset_library_serve_both_site_groups() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let ada = app.as_user("ada");
+    let hero = app.id("asset.heroMountains").to_string();
+
+    let one = ada
+        .dispatch_json(
+            "leaf_create",
+            serde_json::json!({
+                "site": "demo-en", "content_type": "page",
+                "parent": app.id("leaf.home").to_string(),
+                "fields": { "title": "Shared one" },
+            }),
+        )
+        .await
+        .expect("ada creates a page on demo-en");
+    let two = ada
+        .dispatch_json(
+            "leaf_create",
+            serde_json::json!({
+                "site": "brand-b-en", "content_type": "page",
+                "parent": app.id("leaf.bHome").to_string(),
+                "fields": {
+                    "title": "Shared two",
+                    "blocks": [ { "_type": "hero", "heading": "Shared", "image": hero } ],
+                },
+            }),
+        )
+        .await
+        .expect("ada creates a page with the hero image on brand-b-en");
+
+    for (created, site) in [(&one, "demo-en"), (&two, "brand-b-en")] {
+        let leaf = ada
+            .read_json(
+                "leaf_get",
+                serde_json::json!({ "leaf": created["leaf"], "site": site }),
+            )
+            .await
+            .expect("ada reads the new leaf");
+        assert_eq!(leaf["content_type"], "page", "{leaf:#}");
+    }
+    let page = ada
+        .read_json("audit_list", serde_json::json!({}))
+        .await
+        .expect("ada holds audit.view");
+    let ada_id = app.id("user.ada").to_string();
+    for entry in &page["items"].as_array().expect("items")[..2] {
+        assert_eq!(entry["code"], "created", "{entry:#}");
+        assert_eq!(entry["actor"]["kind"], "user");
+        assert_eq!(entry["actor"]["user"], ada_id.as_str());
+    }
+}
+
+#[laravel::test]
+async fn an_images_only_field_refuses_a_document_asset() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = app
+        .as_user("ada")
+        .dispatch_json(
+            "leaf_create",
+            serde_json::json!({
+                "site": "brand-b-en", "content_type": "page",
+                "parent": app.id("leaf.bHome").to_string(),
+                "fields": {
+                    "title": "Price list",
+                    "blocks": [ {
+                        "_uid": "7d3f0c52-1b6e-4f7a-9c0d-2e5b8a4f6c11",
+                        "_type": "hero", "heading": "Prices",
+                        "image": app.id("asset.priceList").to_string(),
+                    } ],
+                },
+            }),
+        )
+        .await
+        .expect_err("a PDF in an images-only field");
+
+    let json = error.to_json();
+    assert_eq!(json["error"]["kind"], "validation_failed", "{json:#}");
+    assert!(
+        json["error"]["problems"]
+            .as_array()
+            .expect("problems")
+            .iter()
+            .any(|problem| problem["key"] == "validation.assetType"),
+        "{json:#}"
+    );
+}

@@ -2183,3 +2183,94 @@ async fn a_tool_call_body_reaches_the_dispatcher_untouched_by_the_input_middlewa
     assert_eq!(after["fields"]["summary"], "  x  ");
     assert_eq!(after["fields"]["title"], "");
 }
+
+#[laravel::test]
+async fn ac_mcp_48_the_token_lists_and_calls_the_two_asset_read_tools() {
+    let app = ux().await;
+
+    let listed = app
+        .mcp()
+        .token(FIXTURE_AGENT_TOKEN)
+        .call("tools/list", json!({}))
+        .await;
+    let team = call_tool(
+        &app,
+        FIXTURE_AGENT_TOKEN,
+        "asset_list",
+        json!({ "folder": "images/team" }),
+    )
+    .await;
+    let hero = call_tool(
+        &app,
+        FIXTURE_AGENT_TOKEN,
+        "asset_get",
+        json!({ "asset": app.id("asset.heroMountains") }),
+    )
+    .await;
+
+    let tools = result(&listed)["tools"].as_array().expect("tools");
+    let names: Vec<&str> = tools
+        .iter()
+        .map(|tool| tool["name"].as_str().expect("a name"))
+        .collect();
+    for expected in ["asset_get", "asset_list"] {
+        assert!(names.contains(&expected), "{expected}: {names:?}");
+        let tool = tools
+            .iter()
+            .find(|tool| tool["name"] == expected)
+            .expect("listed");
+        assert_eq!(tool["annotations"]["readOnlyHint"], true, "{tool:#}");
+    }
+    for absent in ["asset_usages", "upload_url"] {
+        assert!(!names.contains(&absent), "{absent}: {names:?}");
+    }
+    assert_eq!(result(&team)["isError"], false, "{:#}", team.message);
+    let team = structured(&team);
+    assert_eq!(team["total"], 1, "{team:#}");
+    assert_eq!(team["items"][0]["filename"], "ada.jpg");
+    assert_eq!(result(&hero)["isError"], false, "{:#}", hero.message);
+    let hero = structured(&hero);
+    assert_eq!(hero["filename"], "hero-mountains.jpg", "{hero:#}");
+    assert_eq!(hero["width"], 2400);
+}
+
+#[laravel::test]
+async fn the_library_actions_are_tools_for_a_token_with_edit_scopes_only() {
+    let app = ux().await;
+    let reader = eddies_view_token(&app).await;
+
+    let agent = agent_tools_list(&app).await;
+    let viewer = app.mcp().token(&reader).call("tools/list", json!({})).await;
+    let created = call_tool(
+        &app,
+        FIXTURE_AGENT_TOKEN,
+        "folder_create",
+        json!({ "folder": "press" }),
+    )
+    .await;
+
+    let agent_tools = tools(&agent);
+    for name in [
+        "asset_move",
+        "asset_update",
+        "folder_create",
+        "folder_delete",
+    ] {
+        let tool = agent_tools
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .unwrap_or_else(|| panic!("{name}: {:?}", names(&agent)));
+        assert_eq!(tool["annotations"]["readOnlyHint"], false, "{tool:#}");
+        assert_eq!(
+            tool["annotations"]["destructiveHint"],
+            name == "folder_delete",
+            "{tool:#}"
+        );
+        assert!(!names(&viewer).contains(&name.to_owned()), "{name}");
+    }
+    for absent in ["asset_create", "asset_usages"] {
+        assert!(!names(&agent).contains(&absent.to_owned()), "{absent}");
+    }
+    assert_eq!(result(&created)["isError"], false, "{:#}", created.message);
+    assert_eq!(structured(&created)["folder"]["path"], "press");
+}

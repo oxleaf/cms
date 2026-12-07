@@ -18,9 +18,12 @@
 //!
 //! An event arrives with its action. So far: the events of creating a leaf, of saving its working
 //! draft and of restoring a revision into it, the events of the user and account actions, each
-//! with the user it is about, and of the token actions, each with the token and its owner.
+//! with the user it is about, of the token actions, each with the token and its owner, of
+//! finalizing an upload into the asset library, of changing and moving an asset, and of creating
+//! and deleting an asset folder.
 
-use crate::id::{LeafId, TokenId, UserId};
+use crate::asset::AssetKind;
+use crate::id::{AssetId, LeafId, TokenId, UserId};
 use crate::storage::Version;
 
 /// Declares an event: a public struct with `meta` and the payload fields that derives the
@@ -202,5 +205,58 @@ event! {
         token: TokenId,
         /// The token's owner.
         user: UserId,
+    }
+}
+
+event! {
+    /// `CreateAsset` finalized an upload into a new asset of the library.
+    AssetCreated {
+        /// The new asset.
+        asset: AssetId,
+        /// Its filename, with the suffix it may have got.
+        filename: String,
+        /// Its folder path; `""` for the root.
+        folder: String,
+        /// Its kind.
+        kind: AssetKind,
+    }
+}
+
+event! {
+    /// `UpdateAsset` changed the metadata of an asset.
+    AssetUpdated {
+        /// The asset.
+        asset: AssetId,
+        /// The paths whose stored value changed: `filename`, `credit`, `focal_point`, then
+        /// `meta.{site}.alt` and `meta.{site}.title` per site in registration order.
+        changed: Vec<String>,
+    }
+}
+
+event! {
+    /// `MoveAsset` moved an asset into another folder.
+    AssetMoved {
+        /// The asset.
+        asset: AssetId,
+        /// The folder path before the move; `""` for the root.
+        from: String,
+        /// The folder path after the move; `""` for the root.
+        to: String,
+    }
+}
+
+event! {
+    /// `CreateFolder` created an asset folder.
+    FolderCreated {
+        /// The folder's path as stored.
+        folder: String,
+    }
+}
+
+event! {
+    /// `DeleteFolder` deleted an empty asset folder.
+    FolderDeleted {
+        /// The folder's path as stored.
+        folder: String,
     }
 }

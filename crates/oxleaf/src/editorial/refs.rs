@@ -2,24 +2,28 @@
 
 use std::collections::HashMap;
 
+use crate::action::Error;
 use crate::id::{AssetId, LeafId};
 use crate::query::{Load, QuerySpec, ReadScope};
-use crate::schema::{AssetFacts, LeafFacts, RefLookup, RefTarget, Reference};
-use crate::storage::{StorageError, StorageRead, Variant};
+use crate::schema::{AssetFacts, AssetKind, LeafFacts, RefLookup, RefTarget, Reference};
+use crate::storage::{Exec, StorageRead, Variant};
 
 /// The most leaves one lookup statement names.
 const IDS_PER_STATEMENT: usize = 1_000;
 
 /// The reference lookup of a document on a site: the content type of each referenced leaf that
-/// exists, is not in the trash and belongs to the site's group. Assets are not known here, which
-/// validation does not count as a problem.
+/// exists, is not in the trash and belongs to the site's group, and the kind of each referenced
+/// asset in the library, as `oxleaf::asset::lookup` reports it. A target that is not known here is
+/// not a problem for validation.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct KnownTargets {
     leaves: HashMap<LeafId, String>,
+    assets: HashMap<AssetId, AssetKind>,
 }
 
 impl KnownTargets {
-    /// Looks up the leaf targets of `references` in the group of `site`, batched.
+    /// Looks up the leaf targets of `references` in the group of `site`, batched. The asset
+    /// targets are added by [`with_assets`](Self::with_assets).
     ///
     /// # Errors
     ///
@@ -28,7 +32,7 @@ impl KnownTargets {
         read: &dyn StorageRead,
         site: &str,
         references: &[Reference],
-    ) -> Result<KnownTargets, StorageError> {
+    ) -> Result<KnownTargets, Error> {
         let mut ids: Vec<LeafId> = Vec::new();
         for reference in references {
             if let RefTarget::Leaf(leaf) = reference.target
@@ -44,7 +48,38 @@ impl KnownTargets {
                 leaves.insert(summary.id, summary.content_type);
             }
         }
-        Ok(KnownTargets { leaves })
+        Ok(KnownTargets {
+            leaves,
+            assets: HashMap::new(),
+        })
+    }
+
+    /// Adds the kinds of the asset targets of `references` that are in the library, read through
+    /// `exec`: a connection of the app, or inside an action's transaction scope its transaction.
+    ///
+    /// # Errors
+    ///
+    /// The storage errors of the read.
+    pub(crate) async fn with_assets(
+        mut self,
+        exec: &Exec<'_>,
+        references: &[Reference],
+    ) -> Result<KnownTargets, Error> {
+        let mut ids: Vec<AssetId> = Vec::new();
+        for reference in references {
+            if let RefTarget::Asset(asset) = reference.target
+                && !ids.contains(&asset)
+            {
+                ids.push(asset);
+            }
+        }
+        self.assets = crate::asset::states_in(exec, &ids)
+            .await?
+            .into_iter()
+            .filter(|(_, state)| !state.in_trash)
+            .map(|(id, state)| (id, state.kind))
+            .collect();
+        Ok(self)
     }
 }
 
@@ -55,8 +90,8 @@ impl RefLookup for KnownTargets {
         })
     }
 
-    fn asset(&self, _id: AssetId) -> Option<AssetFacts> {
-        None
+    fn asset(&self, id: AssetId) -> Option<AssetFacts> {
+        self.assets.get(&id).map(|kind| AssetFacts { kind: *kind })
     }
 }
 

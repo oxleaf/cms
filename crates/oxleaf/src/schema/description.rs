@@ -733,7 +733,18 @@ impl LinkType {
 }
 
 /// An asset type; wire form `image`, `document`, `video`, `other`.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    Debug,
+    serde::Serialize,
+    serde::Deserialize,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
 pub enum AssetKind {
     Image,
     Document,

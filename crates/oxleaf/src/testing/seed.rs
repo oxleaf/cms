@@ -26,8 +26,8 @@
 //! working draft to each; the writer itself points only the live version and the scheduled
 //! snapshot. `user`, `invitation` and `ui_state` write through `oxleaf::auth::provision` and
 //! the auth module's store, `audit` through `AuditLog::append`, and `token` through
-//! `oxleaf::auth::provision::token`. Schedules, assets, folders and redirects arrive with their
-//! stores.
+//! `oxleaf::auth::provision::token`, `folder` and `asset` through the asset library
+//! (`oxleaf::asset::import`). Schedules and redirects arrive with their stores.
 //!
 //! A stamp names its actor with the name `oxleaf_users` holds for the user; a token actor with the
 //! name the token store holds for the token and the name of its owner. A user without a row (a
@@ -194,6 +194,11 @@ impl<'a> SeedWriter<'a> {
             batching: false,
             pending: None,
         }
+    }
+
+    /// Whether the writer writes, or only learns the names a seed uses.
+    pub(crate) fn writes(&self) -> bool {
+        self.target.is_some()
     }
 
     /// Moves the app clock, and in a kit app its framework clock with it; every later write is
@@ -706,6 +711,109 @@ impl<'a> SeedWriter<'a> {
         )
         .await
         .unwrap_or_else(|error| panic!("seed: the token {name}: {error}"));
+        close(&mut self.pending, self.batching, tx, name).await;
+    }
+
+    /// A folder, with the spelling given; the missing folders above it are created too. Written
+    /// at the app clock's time through the asset library's path recreation.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the path breaks the folder rules or cannot be stored.
+    pub async fn folder(&mut self, path: &str) {
+        let Some(target) = &self.target else {
+            return;
+        };
+        crate::asset::validate_path(path)
+            .unwrap_or_else(|problem| panic!("seed: the folder {path}: {}", problem.key));
+        let at = crate::clock::Clock::now(target.clock);
+        let mut tx = open(&mut self.pending, target, path).await;
+        crate::asset::recreate_path(&mut tx, path, at)
+            .await
+            .unwrap_or_else(|error| panic!("seed: the folder {path}: {error}"));
+        close(&mut self.pending, self.batching, tx, path).await;
+    }
+
+    /// An asset under a symbolic name, through `oxleaf::asset::import` with `derivatives: All`:
+    /// `path` is its folder and filename (`images/team/ada.jpg`), `focal` its focal point (ignored
+    /// for a file that is no image), `alt` its alt text per site, uploaded by `by` at the app
+    /// clock's time, with an empty credit and no title.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the file or its metadata is refused, and when it cannot be stored.
+    pub async fn asset(
+        &mut self,
+        name: &str,
+        path: &str,
+        bytes: &[u8],
+        focal: (u8, u8),
+        alt: &[(&str, &str)],
+        by: By,
+    ) {
+        let id = AssetId::from_uuid(self.remember(name)).expect("a fixture id is never nil");
+        self.remember_actor(by);
+        let Some(target) = &self.target else {
+            return;
+        };
+        let (folder, filename) = path.rsplit_once('/').unwrap_or(("", path));
+        let uploaded_by = match by {
+            By::User(user) => crate::action::Actor::User {
+                user: UserId::from_uuid(fixture_id(user)).expect("never nil"),
+            },
+            By::Token(token) => {
+                let (_, owner) = super::ux::people::token(token)
+                    .unwrap_or_else(|| panic!("seed: unknown token {token:?}"));
+                crate::action::Actor::Token {
+                    token: TokenId::from_uuid(fixture_id(token)).expect("never nil"),
+                    owner: UserId::from_uuid(fixture_id(owner)).expect("never nil"),
+                }
+            }
+        };
+        let file_type_is_image = matches!(
+            filename
+                .rsplit_once('.')
+                .map(|(_, ext)| ext.to_ascii_lowercase())
+                .as_deref(),
+            Some("jpg" | "jpeg" | "png" | "webp" | "gif" | "svg" | "avif")
+        );
+        let asset = crate::asset::ImportAsset {
+            id,
+            filename: filename.to_owned(),
+            folder: folder.to_owned(),
+            bytes: laravel::storage::Bytes::copy_from_slice(bytes),
+            meta: alt
+                .iter()
+                .map(|(site, alt)| {
+                    (
+                        (*site).to_owned(),
+                        crate::asset::AssetMeta {
+                            alt: (*alt).to_owned(),
+                            title: String::new(),
+                        },
+                    )
+                })
+                .collect(),
+            credit: String::new(),
+            focal_point: file_type_is_image.then_some(crate::asset::FocalPoint {
+                x: focal.0,
+                y: focal.1,
+            }),
+            uploaded_by,
+            created_at: crate::clock::Clock::now(target.clock),
+            derivatives: crate::asset::ImportDerivatives::All,
+            trashed: None,
+        };
+        let app = target.app;
+        let mut tx = open(&mut self.pending, target, name).await;
+        let imported = match app {
+            Some(app) => {
+                app.scope(async || crate::asset::import(&mut tx, asset).await)
+                    .await
+            }
+            None => crate::asset::import(&mut tx, asset).await,
+        };
+        imported.unwrap_or_else(|error| panic!("seed: the asset {name}: {error}"));
         close(&mut self.pending, self.batching, tx, name).await;
     }
 

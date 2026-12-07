@@ -17,6 +17,7 @@ use laravel::console::{Command, Console};
 use serde_json::Value;
 
 use super::args::{self, Fields};
+use super::asset_file;
 use super::output::{self, Output};
 use super::{CliEnvironment, command_name};
 use crate::action::{
@@ -234,11 +235,25 @@ async fn run(operation: Operation, raw: &[String], console: &mut Console) -> lar
     };
     let command = command_name(operation.name());
     let fields = Fields::of(&entry.input_schema);
-    let parsed = args::parse(raw, &fields, &command, read_standard_input);
+    // `oxleaf:asset:create` also takes a local file in place of an upload.
+    let takes_file = operation == Operation::Action(asset_file::ACTION);
+    let (file, raw) = if takes_file {
+        match asset_file::take(raw) {
+            Ok((file, rest)) => (Ok(file), rest),
+            Err(error) => (Err(error), raw.to_vec()),
+        }
+    } else {
+        (Ok(None), raw.to_vec())
+    };
+    let parsed = args::parse(&raw, &fields, &command, read_standard_input);
     let output = Output::new(parsed.json);
 
     if parsed.help {
-        console.line(output::help(entry, &command, &fields));
+        let mut help = output::help(entry, &command, &fields);
+        if takes_file {
+            help.push_str(asset_file::HELP);
+        }
+        console.line(help);
         return Ok(0);
     }
     // The actor first, then the rest of the arguments...
@@ -252,6 +267,14 @@ async fn run(operation: Operation, raw: &[String], console: &mut Console) -> lar
     };
     let input = match parsed.input {
         Ok(input) => input,
+        Err(error) => return Ok(output.error(console, &error)),
+    };
+    let input = match file {
+        Ok(Some(file)) => match asset_file::stage(&principal, &file, input).await {
+            Ok(input) => input,
+            Err(error) => return Ok(output.error(console, &error)),
+        },
+        Ok(None) => input,
         Err(error) => return Ok(output.error(console, &error)),
     };
     let result = match operation {

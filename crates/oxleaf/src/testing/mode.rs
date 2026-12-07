@@ -5,7 +5,8 @@
 //! (`TestModeConfig`, [`is_on`]), which no app can change. Test mode's registrations sit behind one
 //! entry point, [`register`], which the provider calls once with the cargo feature `testing`: the
 //! fixture commands in every such app, and in test mode the test clock, the mailbox, the
-//! [`FaultRegistry`], the held queue jobs ([`HeldJobs`]), [`TestMode`] and the endpoints of
+//! [`FaultRegistry`], the asset disk's `Faults`, the held queue jobs ([`HeldJobs`]), [`TestMode`]
+//! and the endpoints of
 //! `endpoints.rs`. Each is an explicit registration, never a discovered `#[singleton]`,
 //! `#[command]` or `#[listener]`: `app.discover` would register those whatever `OXLEAF_TEST_MODE`
 //! says. Its one other hook is [`configure`], in the provider's `config` phase, for what only that
@@ -132,8 +133,8 @@ pub(crate) fn configure(config: &mut Config) -> Option<Fixture> {
 /// The one entry point of test mode's registrations: the fixture commands; and in test mode one
 /// `TestClock` under its own type and as `Arc<dyn Clock>`, replacing the system clock, so the test
 /// kit and the endpoints move the clock every module reads; the mailbox; the fault registry, the
-/// held jobs and [`TestMode`] as finished instances, one of each per app; and the test-mode
-/// endpoints.
+/// held jobs, the asset disk's `Faults` and [`TestMode`] as finished instances, one of each per app;
+/// and the test-mode endpoints.
 pub(crate) fn register(app: &mut Registrar, kit: &Kit) {
     crate::cli::register_fixture_commands(app.commands());
     let section = app.config().section::<TestModeConfig>().clone();
@@ -145,6 +146,7 @@ pub(crate) fn register(app: &mut Registrar, kit: &Kit) {
     app.instance_as::<dyn Clock>(clock);
     super::mail::register(app);
     app.instance_as::<FaultRegistry>(Arc::new(FaultRegistry::default()));
+    app.instance(crate::asset::testing::Faults::default());
     app.instance_as::<HeldJobs>(Arc::new(HeldJobs::default()));
     app.instance_as::<TestMode>(Arc::new(TestMode {
         seed: kit.seed.or(section.fixture),
@@ -361,11 +363,14 @@ async fn stored(storage: &dyn Storage) -> Result<Loaded, crate::storage::Storage
         Ok(_) => count_rows(&mut tx, "oxleaf_users").await,
         Err(_) => Ok(0),
     };
+    let assets = match leaves {
+        Ok(_) => count_rows(&mut tx, "oxleaf_assets").await,
+        Err(_) => Ok(0),
+    };
     let _ = tx.rollback().await;
-    // The asset library counts its assets here once its table exists.
     Ok(Loaded {
         leaves: leaves?,
-        assets: 0,
+        assets: assets?,
         users: users?,
     })
 }

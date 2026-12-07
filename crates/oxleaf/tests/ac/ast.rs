@@ -1,0 +1,1552 @@
+//! AST: the asset primitive, its settings, the asset disk and the reads of the library.
+//!
+//! The tests whose names start with `ac_` are the checks of their ACs. The others test what the
+//! ACs stand on; they carry no AC ID. Every test runs on both databases.
+
+use oxleaf::ErrorKind;
+use oxleaf::asset::{AssetKind, AssetStore, FileType};
+use oxleaf::testing::{Fixture, TestApp};
+use serde_json::{Value, json};
+
+use crate::schemas::asset_lab;
+
+async fn ux() -> TestApp {
+    TestApp::fixture(Fixture::Ux).await
+}
+
+/// A read as a user that must succeed.
+async fn read(app: &TestApp, user: &str, operation: &str, input: Value) -> Value {
+    app.as_user(user)
+        .read_json(operation, input.clone())
+        .await
+        .unwrap_or_else(|error| panic!("{operation} {input} as {user}: {error}"))
+}
+
+/// The kind of the error of a read that must fail.
+async fn refused(app: &TestApp, user: &str, operation: &str, input: Value) -> ErrorKind {
+    app.as_user(user)
+        .read_json(operation, input.clone())
+        .await
+        .map(|value| panic!("{operation} {input} as {user} succeeded: {value:#}"))
+        .unwrap_or_else(|error| error.kind)
+}
+
+/// The filenames of a page of `asset_list`, in order.
+fn filenames(page: &Value) -> Vec<&str> {
+    page["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["filename"].as_str().expect("a filename"))
+        .collect()
+}
+
+/// A registration of a variant of a test schema.
+type Registration = fn(&mut oxleaf::Oxleaf);
+
+/// The message of a boot that must fail.
+async fn boot_failure(configure: Registration) -> String {
+    match asset_lab::with(configure).try_build().await {
+        Ok(_) => panic!("the app booted"),
+        Err(failure) => failure.message,
+    }
+}
+
+#[laravel::test]
+async fn ac_ast_01_an_asset_id_is_no_leaf() {
+    let app = ux().await;
+    let hero = app.id("asset.heroMountains");
+
+    let error = app
+        .as_user("ada")
+        .read_json("leaf_get", json!({ "leaf": hero, "site": "demo-en" }))
+        .await
+        .expect_err("an asset is no leaf");
+
+    assert_eq!(error.kind, ErrorKind::NotFound, "{error}");
+}
+
+#[laravel::test]
+async fn ac_ast_02_bob_on_brand_b_sees_the_whole_library() {
+    let app = ux().await;
+
+    let page = read(&app, "bob", "asset_list", json!({})).await;
+
+    assert_eq!(page["total"], 5, "{page:#}");
+    let mut names = filenames(&page);
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "ada.jpg",
+            "hero-mountains.jpg",
+            "office.png",
+            "price-list.pdf",
+            "unused-banner.webp"
+        ]
+    );
+}
+
+#[laravel::test]
+async fn ac_ast_03_asset_get_returns_the_hero_image_with_its_metadata() {
+    let app = ux().await;
+
+    let asset = read(
+        &app,
+        "ada",
+        "asset_get",
+        json!({ "asset": app.id("asset.heroMountains") }),
+    )
+    .await;
+
+    assert_eq!(asset["filename"], "hero-mountains.jpg", "{asset:#}");
+    assert_eq!(asset["folder"], "images");
+    assert_eq!(asset["kind"], "image");
+    assert_eq!(asset["file_type"], "jpeg");
+    assert_eq!(asset["media_type"], "image/jpeg");
+    assert_eq!(asset["width"], 2400);
+    assert_eq!(asset["height"], 1600);
+    assert_eq!(asset["transformable"], true);
+    assert_eq!(asset["focal_point"], json!({ "x": 50, "y": 40 }));
+    assert_eq!(asset["credit"], "");
+    assert_eq!(
+        asset["meta"]["demo-en"]["alt"],
+        "Snowy mountains at sunrise"
+    );
+    assert_eq!(
+        asset["meta"]["demo-nl"]["alt"],
+        "Besneeuwde bergen bij zonsopgang"
+    );
+    assert_eq!(
+        asset["meta"]["brand-b-en"]["alt"],
+        "Snowy mountains at sunrise"
+    );
+}
+
+#[laravel::test]
+async fn ac_ast_04_an_asset_without_alt_text_has_no_meta_row_and_empty_meta() {
+    let app = ux().await;
+    let office = app.id("asset.office");
+
+    let rows = app
+        .database()
+        .query(
+            "SELECT site FROM oxleaf_asset_meta WHERE asset_id = $1",
+            &[json!(office.to_string())],
+        )
+        .await;
+    let asset = read(&app, "ada", "asset_get", json!({ "asset": office })).await;
+
+    assert!(rows.is_empty(), "{rows:?}");
+    let meta = asset["meta"].as_object().expect("meta");
+    let sites: Vec<&str> = meta.keys().map(String::as_str).collect();
+    assert_eq!(sites, ["demo-en", "demo-nl", "brand-b-en"]);
+    for site in sites {
+        assert_eq!(
+            asset["meta"][site],
+            json!({ "alt": "", "title": "" }),
+            "{site}"
+        );
+    }
+}
+
+#[laravel::test]
+async fn ac_ast_06_a_custom_type_with_an_html_extension_stops_the_boot() {
+    let message = boot_failure(|ox| {
+        asset_lab::sites_types_and_roles(ox);
+        ox.assets(|assets| {
+            assets.allow([FileType::custom(
+                "page",
+                &["html"],
+                "text/html",
+                AssetKind::Document,
+            )]);
+        });
+    })
+    .await;
+
+    assert!(
+        message.contains("extension \"html\" is never allowed"),
+        "{message}"
+    );
+}
+
+#[laravel::test]
+async fn ac_ast_07_an_upload_limit_of_0_stops_the_boot() {
+    let message = boot_failure(|ox| {
+        asset_lab::configure(ox);
+        ox.assets(|assets| {
+            assets.max_upload_bytes(0);
+        });
+    })
+    .await;
+
+    assert!(
+        message.contains("max_upload_bytes is out of range"),
+        "{message}"
+    );
+}
+
+#[laravel::test]
+async fn ac_ast_08_two_types_with_one_extension_stop_the_boot() {
+    let message = boot_failure(|ox| {
+        asset_lab::sites_types_and_roles(ox);
+        ox.assets(|assets| {
+            assets.allow([
+                FileType::JPEG,
+                FileType::custom("photo", &["jpg"], "image/x-photo", AssetKind::Other),
+            ]);
+        });
+    })
+    .await;
+
+    assert!(
+        message.contains("extension \"jpg\" is declared twice"),
+        "{message}"
+    );
+}
+
+#[laravel::test]
+async fn ac_ast_09_an_app_without_the_asset_disk_does_not_boot() {
+    let failure = asset_lab::builder()
+        .without_asset_disk()
+        .try_build()
+        .await
+        .map(|_| panic!("the app booted"))
+        .unwrap_or_else(|failure| failure);
+
+    assert!(
+        failure
+            .message
+            .contains("storage disk \"oxleaf-assets\" is not configured"),
+        "{}",
+        failure.message
+    );
+}
+
+#[laravel::test]
+async fn ac_ast_15_the_type_filter_finds_the_one_document() {
+    let app = ux().await;
+
+    let page = read(&app, "ada", "asset_list", json!({ "type": "document" })).await;
+
+    assert_eq!(page["total"], 1, "{page:#}");
+    assert_eq!(filenames(&page), ["price-list.pdf"]);
+    assert_eq!(page["items"][0]["width"], Value::Null);
+    assert_eq!(page["items"][0]["thumbnail_url"], Value::Null);
+}
+
+#[laravel::test]
+async fn ac_ast_16_a_folder_filter_lists_that_folder_only() {
+    let app = ux().await;
+
+    let page = read(
+        &app,
+        "ada",
+        "asset_list",
+        json!({ "folder": "images/team" }),
+    )
+    .await;
+
+    assert_eq!(page["total"], 1, "{page:#}");
+    assert_eq!(filenames(&page), ["ada.jpg"]);
+}
+
+#[laravel::test]
+async fn ac_ast_17_a_folder_filter_leaves_out_the_subfolders() {
+    let app = ux().await;
+
+    let page = read(&app, "ada", "asset_list", json!({ "folder": "images" })).await;
+
+    assert_eq!(page["total"], 3, "{page:#}");
+    let mut names = filenames(&page);
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        ["hero-mountains.jpg", "office.png", "unused-banner.webp"]
+    );
+}
+
+#[laravel::test]
+async fn ac_ast_18_the_root_folder_holds_no_asset() {
+    let app = ux().await;
+
+    let page = read(&app, "ada", "asset_list", json!({ "folder": "" })).await;
+
+    assert_eq!(page["total"], 0, "{page:#}");
+    assert_eq!(page["items"], json!([]));
+}
+
+#[laravel::test]
+async fn ac_ast_19_missing_alt_on_demo_nl_lists_the_images_without_dutch_alt_text() {
+    let app = ux().await;
+
+    let page = read(
+        &app,
+        "ada",
+        "asset_list",
+        json!({ "missing_alt": "demo-nl" }),
+    )
+    .await;
+
+    let mut names = filenames(&page);
+    names.sort_unstable();
+    assert_eq!(names, ["ada.jpg", "office.png"], "{page:#}");
+    assert_eq!(page["total"], 2);
+}
+
+#[laravel::test]
+async fn ac_ast_20_q_finds_an_asset_by_its_dutch_alt_text() {
+    let app = ux().await;
+
+    let page = read(&app, "ada", "asset_list", json!({ "q": "bergen" })).await;
+
+    assert_eq!(page["total"], 1, "{page:#}");
+    assert_eq!(filenames(&page), ["hero-mountains.jpg"]);
+}
+
+#[laravel::test]
+async fn ac_ast_21_assets_with_one_time_are_ordered_by_filename_and_paged() {
+    let app = ux().await;
+
+    let page = read(
+        &app,
+        "ada",
+        "asset_list",
+        json!({ "per_page": 2, "page": 2 }),
+    )
+    .await;
+
+    assert_eq!(page["total"], 5, "{page:#}");
+    assert_eq!(filenames(&page), ["office.png", "price-list.pdf"]);
+    assert_eq!(page["page"], 2);
+    assert_eq!(page["per_page"], 2);
+}
+
+#[laravel::test]
+async fn ac_ast_24_tess_sees_the_meta_of_her_two_sites_and_edits_the_dutch_one() {
+    let app = ux().await;
+
+    let asset = read(
+        &app,
+        "tess",
+        "asset_get",
+        json!({ "asset": app.id("asset.teamAda") }),
+    )
+    .await;
+
+    let sites: Vec<&str> = asset["meta"]
+        .as_object()
+        .expect("meta")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(sites, ["demo-en", "demo-nl"], "{asset:#}");
+    assert_eq!(asset["editable_meta_sites"], json!(["demo-nl"]));
+}
+
+#[laravel::test]
+async fn ac_ast_27_missing_alt_on_a_site_tess_may_not_view_or_no_site_is_refused() {
+    let app = ux().await;
+
+    let hidden = refused(
+        &app,
+        "tess",
+        "asset_list",
+        json!({ "missing_alt": "brand-b-en" }),
+    )
+    .await;
+    let unknown = refused(
+        &app,
+        "ada",
+        "asset_list",
+        json!({ "missing_alt": "no-such-site" }),
+    )
+    .await;
+
+    assert_eq!(hidden, ErrorKind::PermissionDenied);
+    assert_eq!(unknown, ErrorKind::InvalidInput);
+}
+
+#[laravel::test]
+async fn ac_ast_28_an_unknown_folder_is_not_found() {
+    let app = ux().await;
+
+    let kind = refused(
+        &app,
+        "ada",
+        "asset_list",
+        json!({ "folder": "no-such-folder" }),
+    )
+    .await;
+
+    assert_eq!(kind, ErrorKind::NotFound);
+}
+
+#[laravel::test]
+async fn ac_ast_74_no_item_is_private_or_signed() {
+    let app = ux().await;
+
+    let page = read(&app, "ada", "asset_list", json!({})).await;
+
+    let items = page["items"].as_array().expect("items");
+    assert_eq!(items.len(), 5, "{page:#}");
+    for item in items {
+        for member in ["visibility", "private", "signed_url"] {
+            assert!(item.get(member).is_none(), "{member}: {item:#}");
+        }
+        for member in ["url", "thumbnail_url"] {
+            if let Some(url) = item[member].as_str() {
+                assert!(!url.contains('?'), "{member}: {url}");
+            }
+        }
+        assert!(item["url"].as_str().is_some_and(|url| !url.is_empty()));
+    }
+}
+
+#[laravel::test]
+async fn ac_ast_76_the_other_rules_of_the_asset_settings_stop_the_boot() {
+    let cases: [(Registration, &str); 4] = [
+        (
+            |ox| {
+                asset_lab::sites_types_and_roles(ox);
+                ox.assets(|assets| {
+                    assets.allow([FileType::custom(
+                        "Bad Handle",
+                        &["bh"],
+                        "application/x-bh",
+                        AssetKind::Other,
+                    )]);
+                });
+            },
+            "invalid file type handle \"Bad Handle\"",
+        ),
+        (
+            |ox| {
+                asset_lab::sites_types_and_roles(ox);
+                ox.assets(|assets| {
+                    assets.allow([FileType::custom(
+                        "jpeg",
+                        &["jx"],
+                        "image/x-jx",
+                        AssetKind::Other,
+                    )]);
+                });
+            },
+            "invalid file type handle \"jpeg\"",
+        ),
+        (
+            |ox| {
+                asset_lab::sites_types_and_roles(ox);
+                ox.assets(|assets| {
+                    assets.allow([FileType::custom(
+                        "raw",
+                        &["raw"],
+                        "image/x-raw",
+                        AssetKind::Image,
+                    )]);
+                });
+            },
+            "custom file type \"raw\" cannot be an image",
+        ),
+        (
+            |ox| {
+                asset_lab::sites_types_and_roles(ox);
+                ox.assets(|assets| {
+                    assets.allow([]);
+                });
+            },
+            "no file types allowed",
+        ),
+    ];
+    for (configure, expected) in cases {
+        let message = boot_failure(configure).await;
+
+        assert!(message.starts_with("oxleaf: assets:"), "{message}");
+        assert!(message.contains(expected), "{expected}: {message}");
+    }
+}
+
+#[laravel::test]
+async fn schema_describe_carries_the_asset_settings_of_the_ux_fixture() {
+    let app = ux().await;
+
+    let view = read(&app, "ada", "schema_describe", json!({})).await;
+
+    let assets = &view["assets"];
+    assert_eq!(assets["max_upload_bytes"], 52_428_800, "{assets:#}");
+    assert_eq!(assets["max_image_pixels"], 50_000_000);
+    let handles: Vec<&str> = assets["file_types"]
+        .as_array()
+        .expect("file_types")
+        .iter()
+        .map(|file_type| file_type["handle"].as_str().expect("a handle"))
+        .collect();
+    assert_eq!(handles, ["jpeg", "png", "webp", "gif", "svg", "pdf", "mp4"]);
+    assert_eq!(
+        assets["file_types"][0],
+        json!({
+            "handle": "jpeg",
+            "extensions": ["jpg", "jpeg"],
+            "media_type": "image/jpeg",
+            "kind": "image",
+        })
+    );
+    assert_eq!(assets["transforms"], json!([]));
+}
+
+#[laravel::test]
+async fn asset_get_reads_the_url_from_the_disk_and_lists_no_transform_yet() {
+    let app = ux().await;
+    let office = app.id("asset.office");
+
+    let asset = read(&app, "ada", "asset_get", json!({ "asset": office })).await;
+    let expected = app
+        .scope(async || {
+            AssetStore::current()
+                .await
+                .url(&format!("assets/{office}/office.png"))
+                .await
+        })
+        .await
+        .expect("a URL");
+
+    assert_eq!(asset["url"], expected, "{asset:#}");
+    assert!(
+        expected.starts_with(&format!(
+            "http://localhost:8000/storage/oxleaf-assets/assets/{office}/"
+        )),
+        "{expected}"
+    );
+    assert_eq!(asset["transforms"], json!([]));
+    assert_eq!(asset["thumbnail_url"], Value::Null);
+    assert_eq!(asset["version"], 1);
+    assert_eq!(asset["created_at"], "2026-11-25T10:00:00Z");
+    assert_eq!(asset["uploaded_by"]["name"], "Ada Admin");
+    let rows = app
+        .database()
+        .query(
+            "SELECT filename, folder, storage_name, checksum FROM oxleaf_assets WHERE id = $1",
+            &[json!(office.to_string())],
+        )
+        .await;
+    for value in rows[0].values() {
+        assert!(!value.to_string().contains("://"), "{value}");
+    }
+}
+
+#[laravel::test]
+async fn the_seed_stores_the_fixture_files_byte_for_byte_on_the_asset_disk() {
+    let app = ux().await;
+    let hero = app.id("asset.heroMountains");
+    let key = format!("assets/{hero}/hero-mountains.jpg");
+
+    let (stored, size) = app
+        .scope(async || {
+            let store = AssetStore::current().await;
+            (
+                store.get(&key, 52_428_800).await.expect("read"),
+                store.size(&key).await.expect("size"),
+            )
+        })
+        .await;
+
+    let file = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/ux/assets/images/hero-mountains.jpg"),
+    )
+    .expect("the fixture file");
+    assert_eq!(size, Some(421_888));
+    assert_eq!(stored.as_deref(), Some(file.as_slice()));
+    assert!(app.asset_root().join(&key).is_file());
+}
+
+#[laravel::test]
+async fn a_read_without_assets_view_is_refused() {
+    let app = asset_lab::builder().build().await;
+
+    assert_eq!(
+        refused(&app, "vic", "asset_list", json!({})).await,
+        ErrorKind::PermissionDenied
+    );
+    assert_eq!(
+        refused(&app, "vic", "folder_list", json!({})).await,
+        ErrorKind::PermissionDenied
+    );
+}
+
+#[laravel::test]
+async fn the_fake_disk_starts_with_the_seed_objects_and_records_every_operation() {
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .fake_asset_disk()
+        .build()
+        .await;
+    let faults = app.asset_faults();
+    let office = app.id("asset.office");
+    let key = format!("assets/{office}/office.png");
+
+    assert!(faults.operations().is_empty(), "{:?}", faults.operations());
+    let size = app
+        .scope(async || AssetStore::current().await.size(&key).await)
+        .await
+        .expect("size");
+    assert_eq!(size, Some(983_040));
+    faults.fail_next(oxleaf::asset::testing::DiskOp::Url);
+    let failed = app
+        .as_user("ada")
+        .read_json("asset_get", json!({ "asset": office }))
+        .await
+        .expect_err("the disk fails");
+
+    assert_eq!(failed.kind, ErrorKind::Unavailable);
+    assert_eq!(
+        faults.operations(),
+        [
+            (oxleaf::asset::testing::DiskOp::Size, key.clone()),
+            (oxleaf::asset::testing::DiskOp::Url, key)
+        ]
+    );
+}
+
+#[laravel::test]
+async fn ac_ast_10_an_upload_keeps_its_name_as_storage_name_and_its_url_from_the_disk() {
+    let app = ux().await;
+
+    let uploaded = crate::assets_support::uploads(&app, &app.as_user("ada"), "quad.png", "images")
+        .await
+        .expect("ada uploads quad.png");
+
+    let id = uploaded.id().to_owned();
+    let key = format!("assets/{id}/quad.png");
+    let rows = app
+        .database()
+        .query(
+            "SELECT storage_name FROM oxleaf_assets WHERE id = $1",
+            &[json!(id)],
+        )
+        .await;
+    assert_eq!(rows[0]["storage_name"], "quad.png");
+    assert_eq!(
+        crate::assets_support::size_of(&app, &key).await,
+        Some(crate::assets_support::file("quad.png").len() as u64)
+    );
+    let asset = read(&app, "ada", "asset_get", json!({ "asset": id })).await;
+    let expected = app
+        .scope(async || AssetStore::current().await.url(&key).await)
+        .await
+        .expect("a URL");
+    assert_eq!(asset["url"], expected, "{asset:#}");
+    assert!(!expected.contains('?'), "{expected}");
+}
+
+#[laravel::test]
+async fn ac_ast_14_every_put_of_an_upload_is_under_its_own_prefix() {
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .fake_asset_disk()
+        .build()
+        .await;
+
+    let uploaded = crate::assets_support::uploads(&app, &app.as_user("ada"), "quad.jpg", "")
+        .await
+        .expect("ada uploads quad.jpg");
+    app.run_queue().await;
+
+    let prefix = format!("assets/{}/", uploaded.id());
+    let operations = app.asset_faults().operations();
+    let puts: Vec<&String> = operations
+        .iter()
+        .filter(|(op, _)| *op == oxleaf::asset::testing::DiskOp::Put)
+        .map(|(_, key)| key)
+        .collect();
+    assert!(!puts.is_empty(), "{operations:?}");
+    for key in puts {
+        assert!(key.starts_with(&prefix), "{key}");
+    }
+    for (op, key) in &operations {
+        assert!(key.starts_with("assets/"), "{op:?} {key}");
+    }
+}
+
+#[laravel::test]
+async fn ac_ast_23_a_role_without_asset_capabilities_reads_nothing_of_the_library() {
+    let app = asset_lab::builder().build().await;
+    let uploaded = crate::assets_support::uploads(&app, &app.as_user("uma"), "quad.png", "")
+        .await
+        .expect("uma uploads quad.png");
+
+    let listed = refused(&app, "vic", "asset_list", json!({})).await;
+    let got = refused(&app, "vic", "asset_get", json!({ "asset": uploaded.id() })).await;
+
+    assert_eq!(listed, ErrorKind::PermissionDenied);
+    assert_eq!(got, ErrorKind::PermissionDenied);
+}
+
+/// The stored version of an asset.
+async fn version_of(app: &TestApp, id: &str) -> i64 {
+    let rows = app
+        .database()
+        .query(
+            "SELECT version FROM oxleaf_assets WHERE id = $1",
+            &[json!(id)],
+        )
+        .await;
+    let version = &rows.first().expect("the asset row")["version"];
+    version
+        .as_i64()
+        .or_else(|| version.as_str().and_then(|text| text.parse().ok()))
+        .expect("a version")
+}
+
+/// `UpdateAsset` on the asset `id` as `acting`, with the asset's current version as
+/// `base_version` and the members of `input`.
+#[allow(
+    clippy::result_large_err,
+    reason = "it returns the action's oxleaf::Error"
+)]
+async fn update_asset(
+    app: &TestApp,
+    acting: &oxleaf::testing::Acting<'_>,
+    id: &str,
+    input: Value,
+) -> Result<Value, oxleaf::Error> {
+    let mut body = json!({ "asset": id, "base_version": version_of(app, id).await });
+    for (key, value) in input.as_object().expect("an object") {
+        body[key.as_str()] = value.clone();
+    }
+    acting.dispatch_json("asset_update", body).await
+}
+
+/// The identifier of a fixture asset as a string.
+fn asset_id(app: &TestApp, name: &str) -> String {
+    app.id(name).to_string()
+}
+
+/// The problems of a `ValidationFailed` error: path, key and arguments of each.
+fn problems_of(error: &oxleaf::Error) -> Vec<(String, String, Value)> {
+    assert_eq!(error.kind, ErrorKind::ValidationFailed, "{error}");
+    error.to_json()["error"]["problems"]
+        .as_array()
+        .expect("problems")
+        .iter()
+        .map(|problem| {
+            (
+                problem["path"].as_str().expect("a path").to_owned(),
+                problem["key"].as_str().expect("a key").to_owned(),
+                problem["args"].clone(),
+            )
+        })
+        .collect()
+}
+
+/// The newest audit entry as `ada` reads it with `audit_get`, details included.
+async fn newest_audit_entry(app: &TestApp) -> Value {
+    let page = read(app, "ada", "audit_list", json!({})).await;
+    let seq = page["items"][0]["seq"].clone();
+    read(app, "ada", "audit_get", json!({ "seq": seq })).await
+}
+
+/// The number of audit entries `ada` reads.
+async fn audit_total(app: &TestApp) -> u64 {
+    read(app, "ada", "audit_list", json!({})).await["total"]
+        .as_u64()
+        .expect("a total")
+}
+
+/// The JSON forms of the emitted events with this name, oldest first.
+fn events_named(app: &TestApp, name: &str) -> Vec<Value> {
+    use oxleaf::action::ContentEvent as _;
+    app.events()
+        .iter()
+        .filter(|event| event.name() == name)
+        .map(|event| event.to_json())
+        .collect()
+}
+
+/// The meta rows of an asset: site, alt and title, by site.
+async fn meta_rows(app: &TestApp, id: &str) -> Vec<(String, String, String)> {
+    let mut rows: Vec<(String, String, String)> = app
+        .database()
+        .query(
+            "SELECT site, alt, title FROM oxleaf_asset_meta WHERE asset_id = $1",
+            &[json!(id)],
+        )
+        .await
+        .iter()
+        .map(|row| {
+            let text = |key: &str| row[key].as_str().expect("a text").to_owned();
+            (text("site"), text("alt"), text("title"))
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+/// An `AssetLab` app in which `uma` uploaded `quad.png` to the root, and that asset's identifier.
+async fn lab_with_quad() -> (TestApp, String) {
+    let app = asset_lab::builder().build().await;
+    let uploaded = crate::assets_support::uploads(&app, &app.as_user("uma"), "quad.png", "")
+        .await
+        .expect("uma uploads quad.png");
+    let id = uploaded.id().to_owned();
+    (app, id)
+}
+
+#[laravel::test]
+async fn ac_ast_29_ada_writes_the_dutch_alt_text_of_the_team_photo() {
+    let app = ux().await;
+    let ada_photo = asset_id(&app, "asset.teamAda");
+    let before = version_of(&app, &ada_photo).await;
+
+    update_asset(
+        &app,
+        &app.as_user("ada"),
+        &ada_photo,
+        json!({ "meta": { "demo-nl": { "alt": "Portret van Ada" } } }),
+    )
+    .await
+    .expect("ada updates the alt text");
+
+    let asset = read(&app, "ada", "asset_get", json!({ "asset": ada_photo })).await;
+    assert_eq!(
+        asset["meta"]["demo-nl"]["alt"], "Portret van Ada",
+        "{asset:#}"
+    );
+    assert_eq!(asset["meta"]["demo-en"]["alt"], "Portrait of Ada");
+    assert_eq!(asset["version"], before + 1);
+    let rows = meta_rows(&app, &ada_photo).await;
+    assert!(
+        rows.iter()
+            .any(|(site, alt, _)| site == "demo-nl" && alt == "Portret van Ada"),
+        "{rows:?}"
+    );
+}
+
+#[laravel::test]
+async fn ac_ast_30_an_empty_alt_text_leaves_no_meta_row_for_the_site() {
+    let app = ux().await;
+    let banner = asset_id(&app, "asset.unusedBanner");
+
+    update_asset(
+        &app,
+        &app.as_user("ada"),
+        &banner,
+        json!({ "meta": { "demo-nl": { "alt": "" } } }),
+    )
+    .await
+    .expect("ada empties the Dutch alt text");
+
+    let rows = meta_rows(&app, &banner).await;
+    assert!(
+        !rows.iter().any(|(site, _, _)| site == "demo-nl"),
+        "{rows:?}"
+    );
+    assert!(
+        rows.iter()
+            .any(|(site, alt, _)| site == "demo-en" && alt == "Banner"),
+        "{rows:?}"
+    );
+}
+
+#[laravel::test]
+async fn emptying_both_values_deletes_an_existing_meta_row() {
+    let app = ux().await;
+    let banner = asset_id(&app, "asset.unusedBanner");
+
+    update_asset(
+        &app,
+        &app.as_user("ada"),
+        &banner,
+        json!({ "meta": { "demo-nl": { "alt": "Spandoek" } } }),
+    )
+    .await
+    .expect("ada writes the Dutch alt text");
+    update_asset(
+        &app,
+        &app.as_user("ada"),
+        &banner,
+        json!({ "meta": { "demo-nl": { "alt": "" } } }),
+    )
+    .await
+    .expect("ada empties it again");
+
+    let rows = meta_rows(&app, &banner).await;
+    assert!(
+        !rows.iter().any(|(site, _, _)| site == "demo-nl"),
+        "{rows:?}"
+    );
+}
+
+#[laravel::test]
+async fn ac_ast_31_a_translator_writes_the_alt_text_of_their_site() {
+    let app = ux().await;
+    let ada_photo = asset_id(&app, "asset.teamAda");
+
+    update_asset(
+        &app,
+        &app.as_user("tess"),
+        &ada_photo,
+        json!({ "meta": { "demo-nl": { "alt": "Portret van Ada" } } }),
+    )
+    .await
+    .expect("tess translates on demo-nl");
+
+    let asset = read(&app, "ada", "asset_get", json!({ "asset": ada_photo })).await;
+    assert_eq!(
+        asset["meta"]["demo-nl"]["alt"], "Portret van Ada",
+        "{asset:#}"
+    );
+}
+
+#[laravel::test]
+async fn ac_ast_32_a_viewer_site_in_meta_refuses_the_whole_change() {
+    let app = ux().await;
+    let ada_photo = asset_id(&app, "asset.teamAda");
+    let before = version_of(&app, &ada_photo).await;
+
+    let error = update_asset(
+        &app,
+        &app.as_user("tess"),
+        &ada_photo,
+        json!({ "meta": { "demo-en": { "alt": "Ada" }, "demo-nl": { "alt": "Ada" } } }),
+    )
+    .await
+    .expect_err("tess only views demo-en");
+
+    assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
+    let asset = read(&app, "ada", "asset_get", json!({ "asset": ada_photo })).await;
+    assert_eq!(
+        asset["meta"]["demo-en"]["alt"], "Portrait of Ada",
+        "{asset:#}"
+    );
+    assert_eq!(asset["meta"]["demo-nl"]["alt"], "");
+    assert_eq!(version_of(&app, &ada_photo).await, before);
+    assert_eq!(audit_total(&app).await, 10);
+}
+
+#[laravel::test]
+async fn ac_ast_33_edit_on_the_site_without_assets_edit_is_refused() {
+    let (app, quad) = lab_with_quad().await;
+
+    let error = update_asset(
+        &app,
+        &app.as_user("wim"),
+        &quad,
+        json!({ "meta": { "lab-en": { "alt": "Quadrants" } } }),
+    )
+    .await
+    .expect_err("wim holds no assets.edit");
+
+    assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
+}
+
+#[laravel::test]
+async fn ac_ast_34_assets_edit_with_only_view_on_the_site_is_refused() {
+    let (app, quad) = lab_with_quad().await;
+
+    let error = update_asset(
+        &app,
+        &app.as_user("lib"),
+        &quad,
+        json!({ "meta": { "lab-en": { "alt": "Quadrants" } } }),
+    )
+    .await
+    .expect_err("lib only views lab-en");
+
+    assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
+    assert_eq!(error.to_json()["error"]["site"], "lab-en", "{error}");
+}
+
+#[laravel::test]
+async fn ac_ast_35_a_librarian_writes_the_credit() {
+    let (app, quad) = lab_with_quad().await;
+
+    update_asset(&app, &app.as_user("lib"), &quad, json!({ "credit": "Lab" }))
+        .await
+        .expect("lib holds assets.edit");
+
+    let asset = app
+        .as_user("lib")
+        .read_json("asset_get", json!({ "asset": quad }))
+        .await
+        .expect("lib reads the asset");
+    assert_eq!(asset["credit"], "Lab", "{asset:#}");
+}
+
+#[laravel::test]
+async fn ac_ast_36_the_content_agent_writes_an_alt_text_through_mcp() {
+    let app = ux().await;
+    let office = asset_id(&app, "asset.office");
+
+    update_asset(
+        &app,
+        &app.as_token("token.contentAgent"),
+        &office,
+        json!({ "meta": { "demo-en": { "alt": "Office" } } }),
+    )
+    .await
+    .expect("the token edits demo-en");
+
+    let entry = newest_audit_entry(&app).await;
+    assert_eq!(entry["code"], "asset_updated", "{entry:#}");
+    assert_eq!(entry["actor"]["kind"], "token");
+    assert_eq!(entry["source"], "mcp");
+}
+
+#[laravel::test]
+async fn ac_ast_37_the_content_agent_may_not_write_a_site_outside_its_scopes() {
+    let app = ux().await;
+    let office = asset_id(&app, "asset.office");
+
+    let error = update_asset(
+        &app,
+        &app.as_token("token.contentAgent"),
+        &office,
+        json!({ "meta": { "brand-b-en": { "alt": "Office" } } }),
+    )
+    .await
+    .expect_err("the token has no scope on brand-b-en");
+
+    assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
+    assert_eq!(error.to_json()["error"]["site"], "brand-b-en", "{error}");
+    assert!(meta_rows(&app, &office).await.is_empty());
+}
+
+#[laravel::test]
+async fn ac_ast_38_a_stale_base_version_names_the_last_change() {
+    let app = ux().await;
+    let office = asset_id(&app, "asset.office");
+    let v = version_of(&app, &office).await;
+    app.as_user("paula")
+        .dispatch_json(
+            "asset_update",
+            json!({ "asset": office, "base_version": v, "meta": { "demo-en": { "alt": "Office" } } }),
+        )
+        .await
+        .expect("paula updates the alt text");
+
+    let error = app
+        .as_user("ada")
+        .dispatch_json(
+            "asset_update",
+            json!({ "asset": office, "base_version": v, "meta": { "demo-en": { "alt": "Our office" } } }),
+        )
+        .await
+        .expect_err("ada's base version is stale");
+
+    assert_eq!(error.kind, ErrorKind::StaleVersion, "{error}");
+    let json = error.to_json();
+    assert_eq!(json["error"]["current_version"], v + 1, "{json:#}");
+    assert_eq!(json["error"]["actor"]["kind"], "user");
+    assert_eq!(
+        json["error"]["actor"]["user"],
+        app.id("user.paula").to_string()
+    );
+    assert_eq!(json["error"]["actor"]["name"], "Paula Publisher");
+    assert_eq!(json["error"]["at"], "2026-12-01T12:00:00Z");
+    let asset = read(&app, "ada", "asset_get", json!({ "asset": office })).await;
+    assert_eq!(asset["meta"]["demo-en"]["alt"], "Office", "{asset:#}");
+}
+
+#[laravel::test]
+async fn ac_ast_39_a_new_focal_point_is_audited_and_emitted_as_changed() {
+    let app = ux().await;
+    let hero = asset_id(&app, "asset.heroMountains");
+
+    update_asset(
+        &app,
+        &app.as_user("ada"),
+        &hero,
+        json!({ "focal_point": { "x": 53, "y": 50 } }),
+    )
+    .await
+    .expect("ada moves the focal point");
+
+    let asset = read(&app, "ada", "asset_get", json!({ "asset": hero })).await;
+    assert_eq!(
+        asset["focal_point"],
+        json!({ "x": 53, "y": 50 }),
+        "{asset:#}"
+    );
+    let entry = newest_audit_entry(&app).await;
+    assert_eq!(entry["code"], "asset_updated", "{entry:#}");
+    assert_eq!(entry["target"]["label"], "hero-mountains.jpg");
+    assert_eq!(entry["details"], json!({ "changed": ["focal_point"] }));
+    let events = events_named(&app, "AssetUpdated");
+    assert_eq!(events.len(), 1, "{events:#?}");
+    assert_eq!(events[0]["asset"], hero);
+    assert_eq!(events[0]["changed"], json!(["focal_point"]));
+}
+
+#[laravel::test]
+async fn update_asset_lists_the_changed_paths_in_their_order() {
+    let app = ux().await;
+    let office = asset_id(&app, "asset.office");
+
+    update_asset(
+        &app,
+        &app.as_user("ada"),
+        &office,
+        json!({
+            "meta": {
+                "brand-b-en": { "title": "Office" },
+                "demo-en": { "alt": "Office", "title": "" },
+            },
+            "focal_point": { "x": 10, "y": 50 },
+            "credit": "Photo: Ada",
+            "filename": "our-office.png",
+        }),
+    )
+    .await
+    .expect("ada changes everything");
+
+    let entry = newest_audit_entry(&app).await;
+    assert_eq!(entry["target"]["label"], "our-office.png", "{entry:#}");
+    assert_eq!(
+        entry["details"]["changed"],
+        json!([
+            "filename",
+            "credit",
+            "focal_point",
+            "meta.demo-en.alt",
+            "meta.brand-b-en.title"
+        ])
+    );
+}
+
+#[laravel::test]
+async fn ac_ast_40_focal_point_values_out_of_range_are_two_problems() {
+    let app = ux().await;
+    let hero = asset_id(&app, "asset.heroMountains");
+
+    let error = update_asset(
+        &app,
+        &app.as_user("ada"),
+        &hero,
+        json!({ "focal_point": { "x": 101, "y": -1 } }),
+    )
+    .await
+    .expect_err("out of range");
+
+    let range = json!({ "min": 0, "max": 100 });
+    assert_eq!(
+        problems_of(&error),
+        [
+            (
+                "focal_point.x".to_owned(),
+                "validation.intRange".to_owned(),
+                range.clone()
+            ),
+            (
+                "focal_point.y".to_owned(),
+                "validation.intRange".to_owned(),
+                range
+            ),
+        ]
+    );
+    let asset = read(&app, "ada", "asset_get", json!({ "asset": hero })).await;
+    assert_eq!(
+        asset["focal_point"],
+        json!({ "x": 50, "y": 40 }),
+        "{asset:#}"
+    );
+}
+
+#[laravel::test]
+async fn ac_ast_41_a_document_has_no_focal_point() {
+    let app = ux().await;
+    let price_list = asset_id(&app, "asset.priceList");
+
+    let error = update_asset(
+        &app,
+        &app.as_user("ada"),
+        &price_list,
+        json!({ "focal_point": { "x": 50, "y": 50 } }),
+    )
+    .await
+    .expect_err("a PDF is no image");
+
+    let problems = problems_of(&error);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].0, "focal_point");
+    assert_eq!(problems[0].1, "asset.focalPoint.notImage");
+}
+
+#[laravel::test]
+async fn ac_ast_42_an_alt_text_has_at_most_500_characters() {
+    let app = ux().await;
+    let office = asset_id(&app, "asset.office");
+    let ada = app.as_user("ada");
+
+    let error = update_asset(
+        &app,
+        &ada,
+        &office,
+        json!({ "meta": { "demo-en": { "alt": "a".repeat(501) } } }),
+    )
+    .await
+    .expect_err("501 characters");
+    let fits = "b".repeat(500);
+    update_asset(
+        &app,
+        &ada,
+        &office,
+        json!({ "meta": { "demo-en": { "alt": fits } } }),
+    )
+    .await
+    .expect("500 characters fit");
+
+    assert_eq!(
+        problems_of(&error),
+        [(
+            "meta.demo-en.alt".to_owned(),
+            "validation.maxLength".to_owned(),
+            json!({ "max": 500 })
+        )]
+    );
+    let asset = read(&app, "ada", "asset_get", json!({ "asset": office })).await;
+    assert_eq!(asset["meta"]["demo-en"]["alt"], fits.as_str());
+}
+
+#[laravel::test]
+async fn ac_ast_43_an_unknown_site_or_member_is_invalid_input() {
+    let app = ux().await;
+    let office = asset_id(&app, "asset.office");
+    let ada = app.as_user("ada");
+
+    let unknown_site = update_asset(
+        &app,
+        &ada,
+        &office,
+        json!({ "meta": { "no-such-site": { "alt": "x" } } }),
+    )
+    .await
+    .expect_err("no such site");
+    let unknown_member = update_asset(&app, &ada, &office, json!({ "visibility": "private" }))
+        .await
+        .expect_err("no such member");
+
+    assert_eq!(unknown_site.kind, ErrorKind::InvalidInput, "{unknown_site}");
+    assert_eq!(
+        unknown_member.kind,
+        ErrorKind::InvalidInput,
+        "{unknown_member}"
+    );
+}
+
+#[laravel::test]
+async fn ac_ast_44_a_rename_keeps_the_url_and_the_object() {
+    let app = ux().await;
+    let office = asset_id(&app, "asset.office");
+    let key = format!("assets/{office}/office.png");
+    let before = read(&app, "ada", "asset_get", json!({ "asset": office })).await;
+    let size_before = crate::assets_support::size_of(&app, &key).await;
+
+    update_asset(
+        &app,
+        &app.as_user("ada"),
+        &office,
+        json!({ "filename": "Office Photo.PNG" }),
+    )
+    .await
+    .expect("ada renames the file");
+
+    let after = read(&app, "ada", "asset_get", json!({ "asset": office })).await;
+    assert_eq!(after["filename"], "office-photo.png", "{after:#}");
+    assert_eq!(after["url"], before["url"]);
+    assert_eq!(
+        crate::assets_support::size_of(&app, &key).await,
+        size_before
+    );
+    assert_eq!(size_before, Some(983_040));
+}
+
+#[laravel::test]
+async fn ac_ast_45_the_extension_cannot_change() {
+    let app = ux().await;
+    let office = asset_id(&app, "asset.office");
+
+    let error = update_asset(
+        &app,
+        &app.as_user("ada"),
+        &office,
+        json!({ "filename": "office.jpg" }),
+    )
+    .await
+    .expect_err("another extension");
+
+    let problems = problems_of(&error);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].0, "filename");
+    assert_eq!(problems[0].1, "asset.filename.extension");
+}
+
+#[laravel::test]
+async fn ac_ast_46_a_name_taken_in_the_folder_is_refused() {
+    let app = ux().await;
+    let uploaded = crate::assets_support::uploads(&app, &app.as_user("ada"), "quad.png", "images")
+        .await
+        .expect("ada uploads quad.png");
+
+    let error = update_asset(
+        &app,
+        &app.as_user("ada"),
+        uploaded.id(),
+        json!({ "filename": "office.png" }),
+    )
+    .await
+    .expect_err("office.png is taken in images");
+
+    let problems = problems_of(&error);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].0, "filename");
+    assert_eq!(problems[0].1, "asset.filename.exists");
+}
+
+#[laravel::test]
+async fn ac_ast_48_a_new_alt_text_is_found_by_the_search() {
+    let app = ux().await;
+    let office = asset_id(&app, "asset.office");
+
+    update_asset(
+        &app,
+        &app.as_user("ada"),
+        &office,
+        json!({ "meta": { "demo-nl": { "alt": "Kantoor" } } }),
+    )
+    .await
+    .expect("ada writes the Dutch alt text");
+
+    let page = read(&app, "ada", "asset_list", json!({ "q": "kantoor" })).await;
+    assert_eq!(page["total"], 1, "{page:#}");
+    assert_eq!(filenames(&page), ["office.png"]);
+}
+
+#[laravel::test]
+async fn ac_ast_49_a_credit_with_a_line_feed_is_refused() {
+    let app = ux().await;
+    let office = asset_id(&app, "asset.office");
+
+    let error = update_asset(
+        &app,
+        &app.as_user("ada"),
+        &office,
+        json!({ "credit": "Photo:\nAda" }),
+    )
+    .await
+    .expect_err("a control character");
+
+    let problems = problems_of(&error);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!(problems[0].0, "credit");
+    assert_eq!(problems[0].1, "asset.meta.controlCharacter");
+}
+
+#[laravel::test]
+async fn ac_ast_50_a_move_touches_no_object_and_keeps_the_url() {
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .fake_asset_disk()
+        .build()
+        .await;
+    let office = asset_id(&app, "asset.office");
+    let before = read(&app, "ada", "asset_get", json!({ "asset": office })).await;
+
+    app.as_user("eddie")
+        .dispatch_json(
+            "asset_move",
+            json!({ "asset": office, "folder": "archive" }),
+        )
+        .await
+        .expect("eddie moves the office photo");
+
+    let after = read(&app, "ada", "asset_get", json!({ "asset": office })).await;
+    assert_eq!(after["folder"], "archive", "{after:#}");
+    assert_eq!(after["url"], before["url"]);
+    let operations = app.asset_faults().operations();
+    assert!(!operations.is_empty(), "the reads asked for URLs");
+    for (op, key) in &operations {
+        assert_eq!(*op, oxleaf::asset::testing::DiskOp::Url, "{op:?} {key}");
+    }
+    let entry = newest_audit_entry(&app).await;
+    assert_eq!(entry["code"], "asset_moved", "{entry:#}");
+    assert_eq!(
+        entry["details"],
+        json!({ "from": "images", "to": "archive" })
+    );
+    let events = events_named(&app, "AssetMoved");
+    assert_eq!(events.len(), 1, "{events:#?}");
+    assert_eq!(events[0]["from"], "images");
+    assert_eq!(events[0]["to"], "archive");
+}
+
+#[laravel::test]
+async fn ac_ast_51_a_move_into_an_unknown_folder_is_not_found() {
+    let app = ux().await;
+    let office = asset_id(&app, "asset.office");
+
+    let error = app
+        .as_user("ada")
+        .dispatch_json(
+            "asset_move",
+            json!({ "asset": office, "folder": "no-such-folder" }),
+        )
+        .await
+        .expect_err("no such folder");
+
+    assert_eq!(error.kind, ErrorKind::NotFound, "{error}");
+    let asset = read(&app, "ada", "asset_get", json!({ "asset": office })).await;
+    assert_eq!(asset["folder"], "images", "{asset:#}");
+}
+
+#[laravel::test]
+async fn ac_ast_52_a_move_onto_a_taken_name_adds_a_suffix() {
+    let app = ux().await;
+    let ada = app.as_user("ada");
+    crate::assets_support::uploads(&app, &ada, "quad.png", "archive")
+        .await
+        .expect("the first quad.png");
+    let second = crate::assets_support::uploads(&app, &ada, "quad.png", "images")
+        .await
+        .expect("the second quad.png");
+
+    let moved = ada
+        .dispatch_json(
+            "asset_move",
+            json!({ "asset": second.id(), "folder": "archive" }),
+        )
+        .await
+        .expect("ada moves the second quad.png");
+
+    assert_eq!(moved["asset"]["filename"], "quad-1.png", "{moved:#}");
+    assert_eq!(moved["asset"]["folder"], "archive");
+    assert_eq!(moved["renamed_from"], "quad.png");
+}
+
+#[laravel::test]
+async fn ac_ast_53_a_move_needs_assets_edit() {
+    let (app, quad) = lab_with_quad().await;
+
+    let error = app
+        .as_user("wim")
+        .dispatch_json("asset_move", json!({ "asset": quad, "folder": "" }))
+        .await
+        .expect_err("wim holds no assets.edit");
+
+    assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
+}
+
+#[laravel::test]
+async fn an_unknown_asset_is_not_found_for_update_and_move() {
+    let app = ux().await;
+    let unknown = "00000000-0000-4000-8000-000000000001";
+
+    let updated = app
+        .as_user("ada")
+        .dispatch_json(
+            "asset_update",
+            json!({ "asset": unknown, "base_version": 1, "credit": "x" }),
+        )
+        .await
+        .expect_err("unknown");
+    let moved = app
+        .as_user("ada")
+        .dispatch_json("asset_move", json!({ "asset": unknown, "folder": "" }))
+        .await
+        .expect_err("unknown");
+
+    assert_eq!(updated.kind, ErrorKind::NotFound, "{updated}");
+    assert_eq!(moved.kind, ErrorKind::NotFound, "{moved}");
+}
+
+#[laravel::test]
+async fn an_update_without_changes_still_bumps_the_version() {
+    let app = ux().await;
+    let office = asset_id(&app, "asset.office");
+    let before = version_of(&app, &office).await;
+
+    let output = update_asset(&app, &app.as_user("ada"), &office, json!({}))
+        .await
+        .expect("an empty update");
+
+    assert_eq!(output["asset"]["version"], before + 1, "{output:#}");
+    assert_eq!(
+        newest_audit_entry(&app).await["details"],
+        json!({ "changed": [] })
+    );
+}
+
+#[laravel::test]
+async fn the_library_actions_carry_the_flags_of_the_catalogue() {
+    use oxleaf::action::{ActionRegistry, Permission};
+    use oxleaf::auth::Capability;
+    let app = ux().await;
+    let actions = app.resolve::<ActionRegistry>();
+
+    for (wire, name, code, event, needs, destructive, required) in [
+        (
+            "asset_update",
+            "UpdateAsset",
+            "asset_updated",
+            "AssetUpdated",
+            Capability::AssetsEdit,
+            false,
+            &["asset", "base_version"][..],
+        ),
+        (
+            "asset_move",
+            "MoveAsset",
+            "asset_moved",
+            "AssetMoved",
+            Capability::AssetsEdit,
+            false,
+            &["asset", "folder"][..],
+        ),
+        (
+            "folder_create",
+            "CreateFolder",
+            "folder_created",
+            "FolderCreated",
+            Capability::AssetsUpload,
+            false,
+            &["folder"][..],
+        ),
+        (
+            "folder_delete",
+            "DeleteFolder",
+            "folder_deleted",
+            "FolderDeleted",
+            Capability::AssetsUpload,
+            true,
+            &["folder"][..],
+        ),
+    ] {
+        let entry = actions.get(wire).expect("registered");
+        let meta = &entry.meta;
+        assert_eq!(
+            (meta.name, meta.audit_code, meta.event),
+            (name, code, event),
+            "{wire}"
+        );
+        assert_eq!(meta.needs, [Permission::Capability(needs)], "{wire}");
+        assert!(!meta.user_only, "{wire}");
+        assert_eq!(
+            [meta.cli, meta.mcp, meta.destructive],
+            [true, true, destructive],
+            "{wire}"
+        );
+        let mut listed: Vec<&str> = entry.input_schema["required"]
+            .as_array()
+            .map(|required| required.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        listed.sort_unstable();
+        assert_eq!(listed, required, "{wire}");
+    }
+    let usages = app
+        .resolve::<oxleaf::action::ReadRegistry>()
+        .get("asset_usages")
+        .expect("registered")
+        .meta;
+    assert_eq!([usages.cli, usages.mcp], [true, false]);
+}

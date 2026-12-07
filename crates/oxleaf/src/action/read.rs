@@ -109,6 +109,11 @@ impl ReadCx<'_> {
         &self.runtime.storage
     }
 
+    /// The asset settings the app booted with.
+    pub(crate) fn asset_settings(&self) -> &crate::asset::AssetSettings {
+        &self.runtime.assets
+    }
+
     /// The audit log, for `audit_list` and `audit_get`.
     pub(crate) fn audit(&self) -> &AuditLog {
         &self.runtime.audit

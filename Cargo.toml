@@ -88,6 +88,13 @@ http-body-util = { version = "=0.1.5", default-features = false }
 # A JSON Schema 2020-12 validator for the tests that compile the generated schemas. It has no
 # features and no HTTP client.
 boon = "=0.6.1"
+# The asset library's image checks: header dimensions, a full decode with limits and the EXIF
+# orientation of an uploaded JPEG, PNG or WebP. Pure Rust; no default features, so no encoder or
+# format beyond these three is compiled.
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+# The XML parser of the SVG check: it reports a document type declaration with its internal
+# subset, so entity declarations are seen and never expanded. Pure Rust, MIT, no default features.
+quick-xml = "=0.42.0"
 
 # These profile settings are part of what the benchmark gates measure. A change to
 # `[profile.release]` is made here and in the starter kit's own manifest together.
@@ -104,6 +111,20 @@ debug = false
 opt-level = 3
 
 [profile.dev.package.blake2]
+opt-level = 3
+
+# The image decoders: the test kit validates the UX fixture's images, the largest 2400 × 1600
+# pixels, whenever it builds a seed's template. Only the dev profile changes.
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
+
+[profile.dev.package.image-webp]
 opt-level = 3
 
 [profile.release]

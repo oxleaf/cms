@@ -54,8 +54,10 @@ impl Migrations {
                     let Ok(references) = self.schema.references(&content_type, fields) else {
                         continue;
                     };
-                    let targets =
-                        KnownTargets::load(&*self.storage, &item.site, &references).await?;
+                    let targets = KnownTargets::load(&*self.storage, &item.site, &references)
+                        .await?
+                        .with_assets(&self.reader.exec(), &references)
+                        .await?;
                     let Ok(problems) = self.schema.problems(&content_type, fields, &targets) else {
                         continue;
                     };

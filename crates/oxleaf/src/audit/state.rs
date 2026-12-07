@@ -23,8 +23,10 @@ enum Lookup {
     AlwaysExists,
     /// Agent tokens: `exists` while the token's row exists, `gone` once it is revoked.
     Tokens,
-    /// No lookup is registered yet: the kind's table does not exist yet (assets and folders arrive
-    /// with the asset library, redirects with delivery).
+    /// Assets: `trashed` in the trash, `gone` once purged.
+    Assets,
+    /// No lookup is registered yet: the kind's table does not exist yet (redirects arrive with
+    /// delivery). A folder target has no identifier, so it always reads as `exists`.
     Unregistered,
 }
 
@@ -34,7 +36,8 @@ fn lookup(kind: TargetKind) -> Lookup {
         TargetKind::Leaf => Lookup::Leaves,
         TargetKind::User => Lookup::AlwaysExists,
         TargetKind::Token => Lookup::Tokens,
-        TargetKind::Asset | TargetKind::Folder | TargetKind::Redirect => Lookup::Unregistered,
+        TargetKind::Asset => Lookup::Assets,
+        TargetKind::Folder | TargetKind::Redirect => Lookup::Unregistered,
     }
 }
 
@@ -80,6 +83,11 @@ pub(super) async fn states(
                     } else {
                         TargetState::Gone
                     };
+                    states.insert((kind, id), state);
+                }
+            }
+            Lookup::Assets => {
+                for (id, state) in crate::asset::target_states(exec, &ids).await? {
                     states.insert((kind, id), state);
                 }
             }

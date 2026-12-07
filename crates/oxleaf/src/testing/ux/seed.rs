@@ -7,9 +7,9 @@
 //! `AuditLog::append`, each written at its own time (their targets name the asset by its fixture id
 //! before the asset exists), and provisions `token.contentAgent` through
 //! `oxleaf::auth::provision::token` at the time of its audit entry; from then on the stamps and the
-//! audit actor by the content agent take its names from the token store. The assets, the schedule
-//! rows, the redirects and the trash items arrive with their modules; asset references are fixture
-//! ids without asset rows.
+//! audit actor by the content agent take its names from the token store. The library's folders and
+//! five assets go in through `oxleaf::asset::import`. The schedule rows, the redirects, the trash
+//! items and `asset.oldBanner` arrive with their modules.
 //!
 //! The writes follow the history the fixture describes, oldest first, with the app clock at each
 //! recorded time; the clock ends at `FIXTURE_NOW`. The users come before the leaves they wrote, so
@@ -24,7 +24,7 @@
 //! | 2026-11-10 09:10 | `ada`, CLI | the save of `leaf.about` (`demo-nl`): its quote |
 //! | 2026-11-12 10:00 | `paula`, Admin | `leaf.oldPromo` to the trash |
 //! | 2026-11-20 to 11-29 | as the history has it | `leaf.services`, `leaf.helloOxleaf` and `leaf.spring` on `demo-en`, each change with its audit entry (entries 1 to 4 and 7 to 9) |
-//! | 2026-11-25 10:00 | `ada`, Admin | the audit entry of the upload of `asset.heroMountains` (entry 5) |
+//! | 2026-11-25 10:00 | `ada`, Admin | the audit entry of the upload of `asset.heroMountains` (entry 5); the folders `images`, `images/team`, `documents` and `archive`, and the five assets of the library, from the files under `tests/fixtures/ux/assets/` |
 //! | 2026-11-26 12:00 | `paula`, Admin | the audit entry of the creation of `token.contentAgent` (entry 6), and the token: view and edit on `demo-en` and `demo-nl`, expires 2026-12-26 12:00, last used 2026-11-27 07:15 |
 //! | 2026-11-30 16:00 | | `ivy`, invited, and her invitation (expires 2026-12-07 16:00), with the audit entry of `ada`'s invitation through the CLI (entry 10) |
 
@@ -569,8 +569,10 @@ pub(crate) async fn load(seed: &mut SeedWriter<'_>) {
     seed.publish("leaf.helloOxleaf", "demo-en", PAULA).await;
     seed.audit(e4).await;
 
-    // The upload of `asset.heroMountains`: its audit entry now, the asset with its own part.
+    // The upload of `asset.heroMountains` (entry 5), and the library: the four folders and the five
+    // assets `ada` uploaded at that time.
     seed.audit(e5).await;
+    library(seed).await;
     // `paula` creates the content agent (entry 6), 30 days; its last use is the update of
     // 2026-11-27T07:15:00Z below.
     seed.audit(e6).await;
@@ -635,6 +637,90 @@ pub(crate) async fn load(seed: &mut SeedWriter<'_>) {
     seed.audit(e10).await;
 
     seed.at(crate::clock::FIXTURE_NOW);
+}
+
+/// The directory of the UX fixture's asset files, in this crate's source tree.
+pub(crate) fn assets_directory() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ux/assets")
+}
+
+/// The library of the fixture: the folders `images`, `images/team`, `documents` and `archive`, and
+/// the five assets with their focal points and alt texts, uploaded by `ada` at 2026-11-25T10:00:00Z
+/// with an empty credit.
+async fn library(seed: &mut SeedWriter<'_>) {
+    let root = assets_directory();
+    let read = |path: &str| -> Vec<u8> {
+        if !seed_writes(seed) {
+            return Vec::new();
+        }
+        std::fs::read(root.join(path)).unwrap_or_else(|_| {
+            panic!("ux fixture assets not found at {}", root.display());
+        })
+    };
+    let hero = read("images/hero-mountains.jpg");
+    let ada = read("images/team/ada.jpg");
+    let office = read("images/office.png");
+    let banner = read("images/unused-banner.webp");
+    let price_list = read("documents/price-list.pdf");
+
+    seed.at("2026-11-25T10:00:00Z");
+    for folder in ["images", "images/team", "documents", "archive"] {
+        seed.folder(folder).await;
+    }
+    seed.asset(
+        "asset.heroMountains",
+        "images/hero-mountains.jpg",
+        &hero,
+        (50, 40),
+        &[
+            ("demo-en", "Snowy mountains at sunrise"),
+            ("demo-nl", "Besneeuwde bergen bij zonsopgang"),
+            ("brand-b-en", "Snowy mountains at sunrise"),
+        ],
+        ADA,
+    )
+    .await;
+    seed.asset(
+        "asset.teamAda",
+        "images/team/ada.jpg",
+        &ada,
+        (50, 30),
+        &[("demo-en", "Portrait of Ada")],
+        ADA,
+    )
+    .await;
+    seed.asset(
+        "asset.office",
+        "images/office.png",
+        &office,
+        (50, 50),
+        &[],
+        ADA,
+    )
+    .await;
+    seed.asset(
+        "asset.unusedBanner",
+        "images/unused-banner.webp",
+        &banner,
+        (50, 50),
+        &[("demo-en", "Banner"), ("demo-nl", "Banner")],
+        ADA,
+    )
+    .await;
+    seed.asset(
+        "asset.priceList",
+        "documents/price-list.pdf",
+        &price_list,
+        (50, 50),
+        &[],
+        ADA,
+    )
+    .await;
+}
+
+/// Whether the writer writes; a writer that only learns names reads no file.
+fn seed_writes(seed: &SeedWriter<'_>) -> bool {
+    seed.writes()
 }
 
 #[cfg(test)]

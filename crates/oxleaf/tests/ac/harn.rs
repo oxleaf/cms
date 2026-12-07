@@ -22,9 +22,9 @@ use crate::schemas::harness_mini;
 const CHILD_ROLE: &str = "OXLEAF_KIT_CHILD";
 
 /// The migrations every app's database has run: the six of storage, the one of block 20 (the applied
-/// content migrations) and the seven of block 30: the four user tables, the audit log, the agent
-/// tokens and presence.
-const OXLEAF_MIGRATIONS: u64 = 14;
+/// content migrations), the seven of block 30 (the four user tables, the audit log, the agent tokens
+/// and presence) and the six of block 40, the asset library's.
+const OXLEAF_MIGRATIONS: u64 = 20;
 
 /// The repository root: two directories above this crate.
 fn workspace_root() -> PathBuf {
@@ -828,8 +828,8 @@ async fn an_app_runs_on_the_database_of_the_process_with_the_defaults_of_the_kit
     }
 
     // Every migration ran on the template the database was copied from: the six storage migrations,
-    // the applied content migrations, the four user migrations, the audit log, the agent tokens and
-    // presence.
+    // the applied content migrations, the four user migrations, the audit log, the agent tokens,
+    // presence and the six of the asset library.
     assert_eq!(app.database().count("migrations").await, OXLEAF_MIGRATIONS);
 }
 
@@ -1009,7 +1009,7 @@ async fn a_console_command_runs_in_the_test_process() {
         .collect();
     // The embedded migrations, in order: the six storage migrations, the applied content
     // migrations and the four user tables by name, then the audit log's and the agent tokens', then
-    // presence by name. The audit log's name holds a table name that only the audit module and the
+    // presence and the six of the asset library by name. The audit log's name holds a table name that only the audit module and the
     // migrations may name, so both are compared with the files in `database/migrations`.
     assert_eq!(
         ran.len(),
@@ -1046,6 +1046,18 @@ async fn a_console_command_runs_in_the_test_process() {
     assert!(ran[11].starts_with("2026_12_02_300005_"), "{status:?}");
     assert!(ran[12].starts_with("2026_12_02_300006_"), "{status:?}");
     assert_eq!(ran[13], "2026_12_02_300007_oxleaf_presence", "{status:?}");
+    assert_eq!(
+        ran[14..],
+        [
+            "2026_12_02_400001_oxleaf_assets",
+            "2026_12_02_400002_oxleaf_asset_meta",
+            "2026_12_02_400003_oxleaf_asset_folders",
+            "2026_12_02_400004_oxleaf_asset_derivatives",
+            "2026_12_02_400005_oxleaf_asset_uploads",
+            "2026_12_02_400006_oxleaf_asset_garbage",
+        ],
+        "{status:?}"
+    );
 
     let list = app.command(&["list"]).await;
     assert_eq!(list.exit_code, 0, "{list:?}");

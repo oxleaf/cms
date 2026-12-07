@@ -6,7 +6,9 @@
 //! - Site group `lab` with `lab-en` (locale `en`, no prefix) and `lab-nl` (locale `nl`, prefix
 //!   `/nl`), both on the kit's default origin `http://localhost:8000`.
 //! - Panel: the tree panel "Notes" (`notes`) from `/`.
-//! - Role `all`: the leaf actions `view`, `edit`, `publish`, `delete`, `move`; no capability.
+//! - Role `all`: the leaf actions `view`, `edit`, `publish`, `delete`, `move`, and the capability
+//!   `assets.view`, so `uma` can read the asset library (`asset_get`) as the hosting checks of the
+//!   asset disk do. No AC reads the capabilities or the tool list of `uma`.
 //! - Role `lab-admin`, registered after `all`, assigned to nobody, with the single capability
 //!   `users.manage` and no leaf action: an app in which no role holds `users.manage` does not boot
 //!   (boot check 4), and the kit builds its apps through the real provider. No AC reads the role
@@ -75,6 +77,10 @@ fn sites_and_roles(ox: &mut Oxleaf) {
         group.site("lab-nl", |site| site.locale("nl").prefix("/nl"));
         group.panels("Content", [Panel::tree("Notes").from("/")]);
     });
-    ox.role(Role::new("all").allow([View, Edit, Publish, Delete, Move]));
+    ox.role(
+        Role::new("all")
+            .allow([View, Edit, Publish, Delete, Move])
+            .capabilities([Capability::AssetsView]),
+    );
     ox.role(Role::new("lab-admin").capabilities([Capability::UsersManage]));
 }

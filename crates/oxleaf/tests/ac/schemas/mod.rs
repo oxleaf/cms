@@ -10,6 +10,7 @@
 //! [`main_group_with`] do, and the schemas with other site groups call it themselves.
 
 pub mod action_lab;
+pub mod asset_lab;
 pub mod bare;
 pub mod diff_base;
 pub mod harness_mini;

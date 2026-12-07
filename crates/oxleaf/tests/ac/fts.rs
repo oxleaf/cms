@@ -683,3 +683,79 @@ async fn a_leaf_in_the_trash_is_not_found() {
     assert!(in_tx.is_empty(), "{in_tx:?}");
     assert_eq!(in_tx_total, 0);
 }
+
+/// The fixture names of the assets an asset search returns, in rank order.
+async fn asset_hits(
+    read: &dyn StorageRead,
+    app: &TestApp,
+    q: &str,
+    profile: AssetProfile,
+) -> Vec<String> {
+    let names = [
+        "asset.heroMountains",
+        "asset.teamAda",
+        "asset.office",
+        "asset.unusedBanner",
+        "asset.priceList",
+    ];
+    read.search_assets(&AssetSearch {
+        q: q.to_owned(),
+        profile,
+        limit: None,
+    })
+    .await
+    .unwrap_or_else(|error| panic!("{q}: {error}"))
+    .into_iter()
+    .map(|hit| {
+        names
+            .iter()
+            .find(|name| app.id(name) == hit.asset.as_uuid())
+            .map_or_else(|| hit.asset.to_string(), |name| (*name).to_owned())
+    })
+    .collect()
+}
+
+#[laravel::test]
+async fn ac_fts_16_the_palette_matches_filenames_and_folders_only() {
+    let app = TestApp::fixture(oxleaf::testing::Fixture::Ux).await;
+    let storage = app.storage();
+
+    let mountains = asset_hits(&*storage, &app, "mountains", AssetProfile::Palette).await;
+    let team = asset_hits(&*storage, &app, "team", AssetProfile::Palette).await;
+    let bergen = asset_hits(&*storage, &app, "bergen", AssetProfile::Palette).await;
+
+    assert_eq!(mountains, ["asset.heroMountains"]);
+    assert_eq!(team, ["asset.teamAda"]);
+    assert!(bergen.is_empty(), "{bergen:?}");
+}
+
+#[laravel::test]
+async fn ac_fts_18_an_asset_document_is_removed_and_put_again_with_new_fields() {
+    let app = TestApp::fixture(oxleaf::testing::Fixture::Ux).await;
+    let storage = app.storage();
+    let office = oxleaf::id::AssetId::from_uuid(app.id("asset.office")).expect("never nil");
+
+    let mut tx = storage.begin().await.expect("a transaction");
+    tx.remove_asset_doc(office).await.expect("removed");
+    tx.commit().await.expect("committed");
+    let removed = asset_hits(&*storage, &app, "office", AssetProfile::Library).await;
+    let mut tx = storage.begin().await.expect("a transaction");
+    tx.put_asset_doc(search::AssetSearchDoc {
+        asset: office,
+        filename: "desk.png".to_owned(),
+        folder: "furniture".to_owned(),
+        texts: vec!["Standing desk".to_owned()],
+        updated_at: at(FIXTURE_NOW),
+    })
+    .await
+    .expect("put");
+    tx.commit().await.expect("committed");
+    let palette = asset_hits(&*storage, &app, "furn", AssetProfile::Palette).await;
+    let standing = asset_hits(&*storage, &app, "standing", AssetProfile::Library).await;
+    let library = asset_hits(&*storage, &app, "furn", AssetProfile::Library).await;
+
+    assert!(removed.is_empty(), "{removed:?}");
+    assert_eq!(palette, ["asset.office"]);
+    assert_eq!(standing, ["asset.office"]);
+    assert!(library.is_empty(), "{library:?}");
+}

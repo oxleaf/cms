@@ -202,6 +202,32 @@ async fn ac_tmode_12_the_sign_in_rate_limit_does_not_apply_to_the_test_login() {
 }
 
 #[laravel::test]
+async fn ac_tmode_14_an_offset_clock_time_stamps_the_next_audit_entry_in_utc() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let response = post(
+        &app,
+        "/__oxleaf/test/clock",
+        json!({ "now": "2026-12-08T10:00:01+01:00" }),
+    )
+    .await;
+    app.as_user("ada")
+        .dispatch_json("folder_create", json!({ "folder": "press" }))
+        .await
+        .expect("ada creates the folder press");
+
+    assert_eq!(response.status, 204, "{}", response.text());
+    let page = app
+        .as_user("ada")
+        .read_json("audit_list", json!({}))
+        .await
+        .expect("ada holds audit.view");
+    let newest = &page["items"][0];
+    assert_eq!(newest["code"], "folder_created", "{newest:#}");
+    assert_eq!(newest["at"], "2026-12-08T09:00:01Z");
+}
+
+#[laravel::test]
 async fn ac_tmode_15_a_clock_value_that_is_no_time_is_a_400_and_moves_nothing() {
     let app = TestApp::fixture(Fixture::Ux).await;
 

@@ -6,10 +6,19 @@
 
 #[path = "ac/action.rs"]
 mod action;
+#[path = "ac/afold.rs"]
+mod afold;
+/// The test files and phrases of the asset ACs, shared by the modules of every prefix.
+#[path = "ac/assets_support.rs"]
+mod assets_support;
+#[path = "ac/ast.rs"]
+mod ast;
 #[path = "ac/atok.rs"]
 mod atok;
 #[path = "ac/audlog.rs"]
 mod audlog;
+#[path = "ac/ause.rs"]
+mod ause;
 #[path = "ac/bench.rs"]
 mod bench;
 #[path = "ac/cli.rs"]
@@ -71,6 +80,8 @@ mod store;
 mod tmode;
 #[path = "ac/tsgen.rs"]
 mod tsgen;
+#[path = "ac/upload.rs"]
+mod upload;
 #[path = "ac/vtier.rs"]
 mod vtier;
 

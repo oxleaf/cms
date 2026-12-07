@@ -161,6 +161,12 @@ async fn the_app_has_one_command_per_entry_with_cli_and_the_commands_of_this_sli
         oxleaf,
         [
             "oxleaf:account:update",
+            "oxleaf:asset:create",
+            "oxleaf:asset:get",
+            "oxleaf:asset:list",
+            "oxleaf:asset:move",
+            "oxleaf:asset:update",
+            "oxleaf:asset:usages",
             "oxleaf:audit:get",
             "oxleaf:audit:list",
             "oxleaf:content:migrate",
@@ -168,6 +174,9 @@ async fn the_app_has_one_command_per_entry_with_cli_and_the_commands_of_this_sli
             "oxleaf:fixture:load",
             "oxleaf:fixture:reset",
             "oxleaf:fixture:snapshot",
+            "oxleaf:folder:create",
+            "oxleaf:folder:delete",
+            "oxleaf:folder:list",
             "oxleaf:index:rebuild",
             "oxleaf:invitation:resend",
             "oxleaf:leaf:create",
@@ -191,6 +200,7 @@ async fn the_app_has_one_command_per_entry_with_cli_and_the_commands_of_this_sli
             "oxleaf:token:revoke",
             "oxleaf:tree:list",
             "oxleaf:types",
+            "oxleaf:upload:url",
             "oxleaf:user",
             "oxleaf:user:deactivate",
             "oxleaf:user:get",
@@ -894,8 +904,8 @@ async fn fixture_load_loads_a_seed_into_an_empty_database_once() {
 
     let loaded = app.command(&["oxleaf:fixture:load", "ux"]).await;
     assert_eq!(loaded.exit_code, 0, "{loaded:?}");
-    // The asset library does not exist yet, so the fixture loads no assets.
-    assert_eq!(loaded.stdout, "loaded ux: 44 leaves, 0 assets, 8 users\n");
+    // The library's five assets; the one in the trash arrives with the trash.
+    assert_eq!(loaded.stdout, "loaded ux: 44 leaves, 5 assets, 8 users\n");
     let current = app.command(&["oxleaf:index:rebuild", "--check"]).await;
     assert_eq!(current.exit_code, 0, "{current:?}");
     assert_eq!(current.stdout, "indexes are current\n");

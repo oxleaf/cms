@@ -6,8 +6,9 @@
 //! copies the template `empty_<key>`, an app built from `Fixture::Ux` the template `ux_<key>`, one
 //! built from `Fixture::Bench10k` the template `bench_10k_<key>`.
 //!
-//! The seeds have no asset disk content yet, so a template has no `<seed>_<key>.assets/` directory;
-//! the asset library adds it.
+//! A seed's template also has the seed's asset disk content, the directory
+//! `target/harness/templates/<seed>_<key>.assets/`, which a test's asset directory starts as a copy
+//! of. The template `empty_<key>` has none: its apps start with an empty asset directory.
 //!
 //! | | Template | One test's database | A benchmark's database |
 //! |---|---|---|---|
@@ -75,6 +76,9 @@ pub(crate) struct TestDb {
     db: Db,
     id: String,
     place: Place,
+    /// The asset disk content of the seed's template: `<seed>_<key>.assets/`; `None` without a
+    /// seed.
+    assets: Option<PathBuf>,
 }
 
 enum Place {
@@ -95,6 +99,7 @@ impl TestDb {
     pub(crate) async fn create(db: Db, seed: Option<Fixture>, purpose: Purpose) -> Self {
         let key = paths::template_key();
         let name = seed.map_or(EMPTY_SEED, Fixture::template_name);
+        let assets = seed.map(|_| assets_template(name, key));
         match db {
             Db::Sqlite => {
                 report_version(db, sqlite_version).await;
@@ -103,6 +108,7 @@ impl TestDb {
                     db,
                     id,
                     place: Place::Sqlite { path },
+                    assets,
                 }
             }
             Db::Postgres => {
@@ -123,6 +129,7 @@ impl TestDb {
                         name: database,
                         maintenance,
                     },
+                    assets,
                 }
             }
         }
@@ -135,6 +142,12 @@ impl TestDb {
     /// The random part of the database's name; the app's other directories carry it too.
     pub(crate) fn id(&self) -> &str {
         &self.id
+    }
+
+    /// The asset disk content of the seed's template, which the app's asset directory starts as a
+    /// copy of; `None` without a seed.
+    pub(crate) fn assets_template(&self) -> Option<&Path> {
+        self.assets.as_deref()
     }
 
     /// The value of `DATABASE_URL` for the app.
@@ -322,6 +335,7 @@ fn remove_stale_files(templates: &Path, seed: &str, own: &str) {
         remove_sqlite_files(&templates.join(format!("{stem}.sqlite")));
         remove_sqlite_files(&templates.join(format!("{stem}.sqlite.build")));
         let _ = std::fs::remove_dir_all(templates.join(format!("{stem}.assets")));
+        let _ = std::fs::remove_dir_all(templates.join(format!("{stem}.assets.build")));
         // Last: without its lock file, what is left of this key anywhere counts as stale.
         let _ = std::fs::remove_file(lock_path(templates, seed, &other));
     }
@@ -358,11 +372,30 @@ async fn remove_stale_databases(
     }
 }
 
-/// Fills a new template database: every migration, then the seed's content.
-async fn build_template(db: Db, url: &str, seed: Option<Fixture>) {
+/// The asset disk content of a seed's template: `target/harness/templates/<seed>_<key>.assets/`.
+fn assets_template(seed: &str, key: &str) -> PathBuf {
+    paths::harness_subdirectory("templates").join(format!("{seed}_{key}.assets"))
+}
+
+/// Fills a new template database: every migration, then the seed's content, whose asset disk
+/// content goes to `<seed>_<key>.assets/`. The asset directory is built under another name and
+/// renamed before the database is, so a template database that exists always has its assets.
+async fn build_template(db: Db, url: &str, seed: Option<Fixture>, name: &str, key: &str) {
     super::app::migrate(db, url).await;
     if let Some(seed) = seed {
-        super::app::load_seed(db, url, seed).await;
+        let assets = assets_template(name, key);
+        let building = assets.with_extension("assets.build");
+        let _ = std::fs::remove_dir_all(&building);
+        let _ = std::fs::remove_dir_all(&assets);
+        std::fs::create_dir_all(&building)
+            .unwrap_or_else(|error| panic!("cannot create {}: {error}", building.display()));
+        super::app::load_seed(db, url, seed, &building).await;
+        std::fs::rename(&building, &assets).unwrap_or_else(|error| {
+            panic!(
+                "cannot move the template's assets to {}: {error}",
+                assets.display()
+            )
+        });
     }
 }
 
@@ -409,7 +442,7 @@ async fn sqlite_template(seed: &str, fixture: Option<Fixture>, key: &str) -> Pat
     // Built under another name and renamed, so a template that exists is always complete.
     let building = templates.join(format!("{seed}_{key}.sqlite.build"));
     remove_sqlite_files(&building);
-    build_template(Db::Sqlite, &sqlite_url(&building), fixture).await;
+    build_template(Db::Sqlite, &sqlite_url(&building), fixture, seed, key).await;
     std::fs::rename(&building, &template).unwrap_or_else(|error| {
         panic!(
             "cannot move the template to {}: {error}",
@@ -584,7 +617,14 @@ async fn postgres_template(
     if let Err(error) = built {
         panic!("cannot create the template database {building}: {error}");
     }
-    build_template(Db::Postgres, &database_url(maintenance, &building), fixture).await;
+    build_template(
+        Db::Postgres,
+        &database_url(maintenance, &building),
+        fixture,
+        seed,
+        key,
+    )
+    .await;
     let rename = format!(
         "ALTER DATABASE {} RENAME TO {}",
         identifier(&building),
@@ -819,9 +859,9 @@ mod tests {
     }
 
     /// The migrations `OxleafServiceProvider` registers: the six storage files, the applied content
-    /// migrations and the seven of the users, tokens, audit log and presence. A template has run
-    /// every one of them.
-    const OXLEAF_MIGRATIONS: i64 = 14;
+    /// migrations, the seven of the users, tokens, audit log and presence, and the six of the asset
+    /// library. A template has run every one of them.
+    const OXLEAF_MIGRATIONS: i64 = 20;
 
     /// The number of rows of the `migrations` table of a SQLite file.
     async fn migrations_in(path: &Path) -> i64 {

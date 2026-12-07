@@ -17,6 +17,11 @@ pub(crate) fn actions() -> Vec<Result<ActionEntry, String>> {
         ActionEntry::of::<crate::auth::ChangePassword>(),
         ActionEntry::of::<crate::auth::CreateToken>(),
         ActionEntry::of::<crate::auth::RevokeToken>(),
+        ActionEntry::of::<crate::asset::CreateAsset>(),
+        ActionEntry::of::<crate::asset::UpdateAsset>(),
+        ActionEntry::of::<crate::asset::MoveAsset>(),
+        ActionEntry::of::<crate::asset::CreateFolder>(),
+        ActionEntry::of::<crate::asset::DeleteFolder>(),
     ]
 }
 
@@ -40,5 +45,10 @@ pub(crate) fn reads() -> Vec<Result<ReadEntry, String>> {
         ReadEntry::of::<crate::audit::AuditList>(),
         ReadEntry::of::<crate::audit::AuditGet>(),
         ReadEntry::of::<crate::auth::SessionGet>(),
+        ReadEntry::of::<crate::asset::AssetList>(),
+        ReadEntry::of::<crate::asset::AssetGet>(),
+        ReadEntry::of::<crate::asset::AssetUsages>(),
+        ReadEntry::of::<crate::asset::FolderList>(),
+        ReadEntry::of::<crate::asset::UploadUrl>(),
     ]
 }

@@ -231,6 +231,9 @@ pub(crate) async fn save_tier(
         .references(content_type, input)
         .map_err(|_| unknown_content_type(content_type))?;
     let known = KnownTargets::load(&*tx, site, &references).await?;
+    let known = tx
+        .scope(async |tx| known.with_assets(&tx.framework(), &references).await)
+        .await?;
     let applied = schema.apply(content_type, stored, input, &known);
     let other_group = crate::site::check_reference_groups(tx, group.handle(), &references).await?;
     match applied {

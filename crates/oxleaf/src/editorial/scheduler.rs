@@ -36,14 +36,25 @@ pub(crate) struct OxleafJob {
 /// Every job of Oxleaf's modules that exists so far. A module adds its job here, which gives it its
 /// framework task `oxleaf:<name>` too; the runner puts the jobs of [`FIXED_ORDER`] at their place
 /// and runs the others after them, in the order of this list.
-pub(crate) const OXLEAF_JOBS: &[OxleafJob] = &[OxleafJob {
-    name: "auth.prune",
-    without_overlapping: true,
-    build: auth_prune,
-}];
+pub(crate) const OXLEAF_JOBS: &[OxleafJob] = &[
+    OxleafJob {
+        name: "auth.prune",
+        without_overlapping: true,
+        build: auth_prune,
+    },
+    OxleafJob {
+        name: "uploads.sweep",
+        without_overlapping: true,
+        build: uploads_sweep,
+    },
+];
 
 fn auth_prune(storage: Arc<dyn Storage>) -> Box<dyn ScheduledJob> {
     Box::new(crate::auth::prune::AuthPrune::new(storage))
+}
+
+fn uploads_sweep(storage: Arc<dyn Storage>) -> Box<dyn ScheduledJob> {
+    Box::new(crate::asset::UploadsSweep::new(storage))
 }
 
 /// The app's runner with the jobs of [`OXLEAF_JOBS`].
