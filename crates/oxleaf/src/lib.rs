@@ -58,6 +58,7 @@ use std::any::TypeId;
 
 pub use action::{Error, ErrorKind};
 pub use install::OxleafServiceProvider;
+pub use query::Leaf;
 // The macros of `oxleaf-macros`; sites never depend on that crate directly.
 pub use oxleaf_macros::*;
 pub use schema::Panel;

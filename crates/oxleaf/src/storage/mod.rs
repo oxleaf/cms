@@ -54,11 +54,19 @@ pub use self::error::StorageError;
 /// state (`Reader`), how they read a `json` column, and what a `Tx` shares with its storage
 /// handle.
 pub(crate) use self::exec::{Exec, Shared, StoredJson, database_error};
+/// The leaf search of `StorageRead::search_leaves`, also restricted to stored statuses: for the
+/// read `leaf_search`.
+pub(crate) use self::fulltext::search_leaves_by_status;
+/// The range of `per_page` of a paginated read.
+pub(crate) use self::limits::PER_PAGE;
 /// Where stored leaves sit, for permission evaluation.
 pub(crate) use self::places::{StoredPlace, leaves_at, place, subtree, trash_marks, tree_groups};
 pub use self::plan::{INDEX_PLAN_VERSION, IndexPlan, IndexedField};
 pub(crate) use self::reader::Reader;
 pub use self::rebuild::{RebuildOptions, RebuildReport, RebuiltType, rebuild};
+/// The sort key of a text, as storage keeps it for a title: a read that merges the title orders of
+/// several sites compares by it.
+pub(crate) use self::rows::sort_key;
 pub use self::shapes::{
     DocStats, DraftWrite, IndexKind, IndexStatus, IndexValue, LeafSummary, LocalizationState,
     NewLeaf, NewLocalization, NewRevision, ParentRef, PathChange, PublishFrom, Revision,

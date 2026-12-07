@@ -3718,6 +3718,57 @@ fn saved_revision() -> NewRevision {
 }
 
 #[laravel::test]
+async fn ac_store_85_the_reads_of_the_query_api_keep_their_statement_budgets() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let storage = app.storage();
+    let product = ux_leaf(&app, "leaf.catProduct");
+    let news = || {
+        oxleaf::Leaf::<oxleaf::testing::ux::Article>::query()
+            .site("demo-en")
+            .where_rel("category", product)
+            .order_by("-published_at")
+            .limit(20)
+    };
+    let mut spent = storage.statements_executed();
+    let mut grew = || {
+        let now = storage.statements_executed();
+        let grew = now - spent;
+        spent = now;
+        grew
+    };
+
+    let about = oxleaf::query::by_path(&storage, "demo-en", "/about", Variant::Live)
+        .await
+        .expect("the path lookup")
+        .expect("a leaf at /about");
+    let by_path = grew();
+    let leaves = news().get(&storage).await.expect("the documents");
+    let get = grew();
+    let page = news()
+        .paginate_summaries(&storage, 1, 20)
+        .await
+        .expect("a page of summaries");
+    let paginate_summaries = grew();
+
+    assert_eq!(about.id, ux_leaf(&app, "leaf.about"));
+    assert_eq!(by_path, 1, "by_path");
+    let found: Vec<LeafId> = leaves.iter().map(|leaf| leaf.id).collect();
+    let expected = [
+        ux_leaf(&app, "leaf.helloOxleaf"),
+        ux_leaf(&app, "leaf.winterSale"),
+    ];
+    assert_eq!(found, expected);
+    assert!(get <= 2, "{get} statements for get");
+    let paged: Vec<LeafId> = page.items.iter().map(|leaf| leaf.id).collect();
+    assert_eq!(paged, expected);
+    assert_eq!(page.total, 2);
+    assert!(
+        paginate_summaries <= 2,
+        "{paginate_summaries} statements for paginate_summaries"
+    );
+}
+
+#[laravel::test]
 async fn ac_store_86_a_save_that_changes_nothing_derived_costs_six_statements() {
     let app = lab::base_app().await;
     let storage = app.storage();

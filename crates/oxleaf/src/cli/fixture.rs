@@ -37,7 +37,7 @@ fn test_mode(console: &mut Console) -> bool {
 #[derive(clap::Parser, Debug)]
 #[command(name = "oxleaf:fixture:load")]
 pub(super) struct FixtureLoad {
-    /// The seed: `ux`, or one the app registered.
+    /// The seed: `ux`, `bench-10k`, or one the app registered.
     seed: String,
 }
 

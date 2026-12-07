@@ -2,7 +2,9 @@
 //!
 //! So far: the shared type [`Status`], which storage stores and returns; the lifecycle of a
 //! localization as reads show it ([`Lifecycle`]); the reads of leaves, [`LeafGet`] (`leaf_get`),
-//! [`TreeList`] (`tree_list`) and [`LeafUsages`] (`leaf_usages`); the actions [`CreateLeaf`],
+//! [`TreeList`] (`tree_list`), [`LeafUsages`] (`leaf_usages`), [`LeafSearch`] (`leaf_search`, the
+//! search of the command palette, the pickers and agents) and [`LeafList`] (`leaf_list`, the rows
+//! of a list panel); the actions [`CreateLeaf`],
 //! [`UpdateLeaf`] and [`RestoreRevision`], which return a [`LeafSaved`] and record a revision for
 //! every write of the working draft, one per autosave run; revisions, recorded through
 //! [`record_revision`] with a [`RevisionEvent`] and read with [`RevisionList`] (`revision_list`)
@@ -19,6 +21,7 @@
 
 mod create;
 mod lifecycle;
+mod list;
 pub(crate) mod presence;
 mod read;
 mod refs;
@@ -26,12 +29,14 @@ mod restore;
 pub(crate) mod revision;
 mod save;
 mod scheduler;
+mod search;
 mod update;
 
 use serde::{Deserialize, Serialize};
 
 pub use self::create::CreateLeaf;
 pub use self::lifecycle::{DraftInfo, Lifecycle, LiveInfo, ScheduleInfo};
+pub use self::list::{LeafList, LeafListRow};
 pub use self::presence::{PresencePoll, PresenceState, PresentUser, TrashedInfo};
 pub use self::read::{
     LeafDetail, LeafGet, LeafLocalization, LeafSummary, LeafUsages, LeafVariant, TargetRef,
@@ -45,6 +50,7 @@ pub use self::revision::{
 pub use self::save::LeafSaved;
 pub(crate) use self::scheduler::OXLEAF_JOBS;
 pub use self::scheduler::{ExecutedJob, JobOutcome, ScheduledJob, SchedulerRunner};
+pub use self::search::{LeafSearch, SearchScope, SearchSort};
 pub use self::update::UpdateLeaf;
 /// The one type of the `position` input: `oxleaf::site::tree::Position`.
 pub use crate::site::tree::Position;

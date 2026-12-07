@@ -11,7 +11,8 @@
 //! }
 //! ```
 //!
-//! Every gate is an absolute number: no benchmark is measured against an older build.
+//! Every gate is an absolute number: no benchmark is measured against an older build. A benchmark
+//! measures the app [`app`] builds: the `bench-10k` seed on a fresh copy of its template.
 //!
 //! This file and `clock.rs` are the only ones under `crates/oxleaf/src` that read a clock of the
 //! machine: a benchmark measures real time, whatever the app clock says.
@@ -22,7 +23,7 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
-use super::{Db, current_db};
+use super::{Db, Fixture, TestApp, current_db};
 
 /// A boxed future that can move between threads: what a benchmark's `run` returns.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -137,6 +138,34 @@ pub fn nearest_rank_p95(sorted_ascending: &[f64]) -> f64 {
     // Whole numbers: `0.95 × N` in floating point can land just above the position it means.
     let position = (sorted_ascending.len() * 95).div_ceil(100);
     sorted_ascending[position - 1]
+}
+
+/// The app a benchmark measures: [`Fixture::Bench10k`] on `db`, on a fresh copy of the seed's
+/// template named `target/harness/db/bench_<12 hex>.sqlite` or `oxleaf_bench_<12 hex>`. The first
+/// app of a benchmark binary builds the template. It prints to standard error how long the app took
+/// to be ready, which includes building the template when there was none yet.
+///
+/// The copy is removed when the last handle of the app is dropped. [`main`] ends the process
+/// without running destructors, so a benchmark drops its app before it returns its measurement.
+///
+/// # Panics
+///
+/// As [`TestAppBuilder::build`](super::TestAppBuilder::build).
+pub async fn app(db: Db) -> TestApp {
+    let started = Instant::now();
+    let app = TestApp::builder()
+        .fixture(Fixture::Bench10k)
+        .db(db)
+        .bench_database()
+        .build()
+        .await;
+    eprintln!(
+        "{} on {}: the app was ready after {:.3} s",
+        Fixture::Bench10k.name(),
+        db.name(),
+        started.elapsed().as_secs_f64()
+    );
+    app
 }
 
 /// A duration in milliseconds with three decimals.

@@ -854,9 +854,8 @@ async fn the_engine_keeps_storages_tokens_whole_in_every_script() {
     }
 }
 
-// The typed query builder does not exist yet; these checks express a builder query as the
-// `QuerySpec` it produces ("the working-draft query on `Item` for `lab-en`" restricts to
-// `content_types: ["item"]`).
+// These checks pin the results of a builder query on its data form, the `QuerySpec` it produces
+// ("the working-draft query on `Item` for `lab-en`" restricts to `content_types: ["item"]`).
 
 /// The data form of `leaves().site(site)`: published reads, no restriction, ordered by position.
 fn leaves_query(site: &str, variant: Variant) -> QuerySpec {
@@ -2703,6 +2702,36 @@ async fn ac_index_15_a_rebuild_makes_a_stale_content_type_current() {
         )
         .await;
     assert_eq!(rows[0]["fingerprint"], json!(plan.fingerprint("item")));
+}
+
+#[laravel::test]
+async fn ac_index_14_reads_without_index_keys_answer_while_a_content_type_is_stale() {
+    let (app, _base) = lab_base_opened_with(lab::configure_v2).await;
+    let storage = app.storage();
+    assert_eq!(
+        storage
+            .index_status()
+            .await
+            .expect("the status")
+            .stale_content_types,
+        ["item"]
+    );
+
+    let folders = oxleaf::Leaf::<lab::Folder>::query()
+        .site("lab-en")
+        .working_draft()
+        .get(&storage)
+        .await
+        .expect("the folders");
+    let alpha = oxleaf::query::by_path(&storage, "lab-en", "/box/alpha", Variant::Draft)
+        .await
+        .expect("the path lookup")
+        .expect("a leaf at /box/alpha");
+
+    let folders: Vec<LeafId> = folders.iter().map(|folder| folder.id).collect();
+    assert_eq!(folders, [id("lab.root"), id("lab.box")]);
+    assert_eq!(alpha.id, id("lab.a"));
+    assert_eq!(alpha.title, "Alpha");
 }
 
 /// A scope found current inside a framework transaction is remembered only once the outermost

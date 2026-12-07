@@ -397,8 +397,9 @@ impl FromStr for FixtureName {
     fn from_str(text: &str) -> Result<Self, String> {
         match text.trim() {
             "" => Ok(Self(None)),
-            "ux" | "bench-10k" => Ok(Self(Some(crate::testing::Fixture::Ux))),
-            other => Err(format!("unknown fixture \"{other}\"")),
+            name => crate::testing::Fixture::from_name(name)
+                .map(|fixture| Self(Some(fixture)))
+                .ok_or_else(|| format!("unknown fixture \"{name}\"")),
         }
     }
 }
@@ -637,7 +638,7 @@ mod tests {
                 .parse::<laravel::time::Timestamp>()
                 .expect("a time")
         );
-        assert_eq!(on.fixture, Some(crate::testing::Fixture::Ux));
+        assert_eq!(on.fixture, Some(crate::testing::Fixture::Bench10k));
 
         let message = read_test_mode_section(&[
             ("OXLEAF_TEST_MODE", "1"),

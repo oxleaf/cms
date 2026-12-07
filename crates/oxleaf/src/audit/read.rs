@@ -7,9 +7,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{AuditEntry, AuditList, Page};
+use super::{AuditEntry, AuditList};
 use crate::action::{Error, Permission, Read, ReadCx, ReadMeta};
 use crate::auth::Capability;
+use crate::query::Page;
 
 /// What both reads need to be listed and to run.
 const NEEDS: &[Permission] = &[Permission::Capability(Capability::AuditView)];

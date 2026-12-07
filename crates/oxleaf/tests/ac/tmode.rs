@@ -262,6 +262,28 @@ async fn ac_tmode_18_a_fault_is_taken_count_times() {
 }
 
 #[laravel::test]
+async fn ac_tmode_19_each_fault_that_breaks_a_rule_answers_400_and_registers_nothing() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let bodies = [
+        json!({ "target": "nope", "status": 500 }),
+        json!({ "target": "panel.load" }),
+        json!({ "target": "panel.load", "status": 200 }),
+        json!({ "target": "panel.load", "delayMs": 60001 }),
+        json!({ "target": "search", "validationError": { "field": "title", "key": "validation.maxLength" } }),
+        json!({ "target": "leaf.save", "status": 500, "validationError": { "field": "title", "key": "validation.maxLength" } }),
+    ];
+
+    for body in bodies {
+        let response = post(&app, "/__oxleaf/test/faults", body.clone()).await;
+        assert_eq!(response.status, 400, "{body}: {}", response.text());
+    }
+
+    for target in ["panel.load", "search", "leaf.save"] {
+        assert_eq!(app.faults().take(target), None, "{target}");
+    }
+}
+
+#[laravel::test]
 async fn ac_tmode_20_a_new_fault_replaces_the_one_of_its_target() {
     let app = TestApp::fixture(Fixture::Ux).await;
     let given = post(

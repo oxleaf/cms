@@ -311,7 +311,7 @@ async fn fixture_ids() -> Response {
         Err(response) => return response,
     };
     match mode.seed() {
-        Some(super::Fixture::Ux) => json_text(200, super::ux::fixture_ids_json()),
+        Some(seed) => json_text(200, seed.ids_json().await),
         None => json_text(200, "{}".to_owned()),
     }
 }

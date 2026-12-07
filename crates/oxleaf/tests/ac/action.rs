@@ -821,6 +821,8 @@ async fn the_reads_of_the_slice_are_in_the_registry_with_their_meta() {
             ("audit_get", false, true, false),
             ("audit_list", false, true, false),
             ("leaf_get", false, true, true),
+            ("leaf_list", false, true, false),
+            ("leaf_search", false, true, true),
             ("leaf_usages", false, true, false),
             ("presence_poll", false, false, false),
             ("revision_get", false, true, false),
@@ -883,6 +885,70 @@ async fn the_reads_of_the_slice_are_in_the_registry_with_their_meta() {
         revision_get.input_schema["properties"]["revision"]["minimum"],
         1
     );
+    let leaf_search = reads.get("leaf_search").expect("leaf_search");
+    assert_eq!(
+        leaf_search.input_schema["properties"]["per_page"]["maximum"],
+        200
+    );
+    assert_eq!(
+        leaf_search.input_schema["properties"]["q"]["maxLength"],
+        200
+    );
+    assert!(
+        leaf_search
+            .input_schema
+            .get("required")
+            .is_none_or(|required| required == &json!([])),
+        "{}",
+        leaf_search.input_schema
+    );
+    let mut keys = property_keys(&leaf_search.input_schema);
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "content_types",
+            "page",
+            "per_page",
+            "q",
+            "scope",
+            "site",
+            "sort",
+            "status"
+        ]
+    );
+    let enum_of = |schema: &Value, key: &str| -> Value {
+        let property = &schema["properties"][key];
+        match property["$ref"].as_str() {
+            Some(reference) => {
+                let name = reference.trim_start_matches("#/$defs/");
+                schema["$defs"][name]["enum"].clone()
+            }
+            None => property["enum"].clone(),
+        }
+    };
+    assert_eq!(
+        enum_of(&leaf_search.input_schema, "scope"),
+        json!(["accessible", "picker"])
+    );
+    assert_eq!(
+        enum_of(&leaf_search.input_schema, "sort"),
+        json!(["relevance", "title"])
+    );
+    let leaf_list = reads.get("leaf_list").expect("leaf_list");
+    assert_eq!(
+        leaf_list.input_schema["properties"]["per_page"]["maximum"],
+        100
+    );
+    assert_eq!(leaf_list.input_schema["required"], json!(["site", "panel"]));
+    let mut keys = property_keys(&leaf_list.input_schema);
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "filters", "page", "panel", "per_page", "q", "site", "sort", "status"
+        ]
+    );
     for name in [
         "leaf_get",
         "tree_list",
@@ -890,6 +956,8 @@ async fn the_reads_of_the_slice_are_in_the_registry_with_their_meta() {
         "revision_list",
         "revision_get",
         "presence_poll",
+        "leaf_search",
+        "leaf_list",
     ] {
         let entry = reads.get(name).expect("registered");
         assert_eq!(
@@ -1081,6 +1149,24 @@ async fn the_outputs_of_the_reads_fit_their_output_schemas() {
         (
             "presence_poll",
             json!({ "leaf": fixture_id("leaf.team").to_string(), "site": "demo-nl" }),
+        ),
+        ("leaf_search", json!({ "q": "hello" })),
+        (
+            "leaf_search",
+            json!({ "site": "demo-nl", "scope": "picker", "content_types": ["category"] }),
+        ),
+        (
+            "leaf_search",
+            json!({ "content_types": ["category"], "sort": "title", "status": "published" }),
+        ),
+        ("leaf_list", json!({ "site": "demo-en", "panel": "news" })),
+        (
+            "leaf_list",
+            json!({ "site": "demo-nl", "panel": "news", "page": 2 }),
+        ),
+        (
+            "leaf_list",
+            json!({ "site": "demo-en", "panel": "categories" }),
         ),
     ] {
         let output = app
@@ -2109,6 +2195,62 @@ async fn tree_list(app: &TestApp, user: &str, input: Value) -> Result<Value, Err
     app.as_user(user).read_json("tree_list", input).await
 }
 
+/// `leaf_search` as a user.
+#[allow(
+    clippy::result_large_err,
+    reason = "it hands on the read's result, whose error is oxleaf::Error"
+)]
+async fn leaf_search(app: &TestApp, user: &str, input: Value) -> Result<Value, Error> {
+    app.as_user(user).read_json("leaf_search", input).await
+}
+
+/// `leaf_list` as a user.
+#[allow(
+    clippy::result_large_err,
+    reason = "it hands on the read's result, whose error is oxleaf::Error"
+)]
+async fn leaf_list(app: &TestApp, user: &str, input: Value) -> Result<Value, Error> {
+    app.as_user(user).read_json("leaf_list", input).await
+}
+
+/// The items of a page.
+fn items(page: &Value) -> &Vec<Value> {
+    page["items"].as_array().expect("items")
+}
+
+/// The titles of the items of a page, in order.
+fn titles(page: &Value) -> Vec<&str> {
+    items(page)
+        .iter()
+        .map(|item| item["title"].as_str().expect("a title"))
+        .collect()
+}
+
+/// The items of a page as (title, site), in order.
+fn titles_and_sites(page: &Value) -> Vec<(&str, &str)> {
+    items(page)
+        .iter()
+        .map(|item| {
+            (
+                item["title"].as_str().expect("a title"),
+                item["site"].as_str().expect("a site"),
+            )
+        })
+        .collect()
+}
+
+/// The issues of an `InvalidInput` error, as (pointer, code).
+fn issues_of(error: &Error) -> Vec<(String, String)> {
+    assert_eq!(error.kind, ErrorKind::InvalidInput, "{error}");
+    match &error.data {
+        ErrorData::InvalidInput { issues } => issues
+            .iter()
+            .map(|issue| (issue.pointer.clone(), issue.code.clone()))
+            .collect(),
+        other => panic!("not an invalid_input payload: {other:?}"),
+    }
+}
+
 /// The items of a page whose `leaf` is one of `names`, as those names; any other item panics.
 fn item_names<'a>(page: &Value, names: &[&'a str]) -> Vec<&'a str> {
     page["items"]
@@ -2173,6 +2315,49 @@ async fn ac_action_10_a_failure_after_the_write_leaves_version_audit_events_and_
     assert_eq!(audit_total(&app).await, audit_before);
     assert!(app.events().is_empty(), "{:?}", names(&app.events()));
     assert_eq!(app.write_log().len(), log_before);
+}
+
+#[laravel::test]
+async fn ac_action_45_the_reads_write_no_audit_entry_event_or_log_entry_and_change_no_version() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let before = leaf_get(&app, "ada", "leaf.about", "demo-en", json!({}))
+        .await
+        .expect("ada may view it");
+
+    for (name, input) in [
+        ("schema_describe", json!({})),
+        (
+            "leaf_get",
+            json!({ "leaf": uid("leaf.about"), "site": "demo-en" }),
+        ),
+        ("leaf_search", json!({ "q": "hello" })),
+        ("tree_list", json!({ "site": "demo-en" })),
+        ("leaf_list", json!({ "site": "demo-en", "panel": "news" })),
+    ] {
+        app.as_user("eddie")
+            .read_json(name, input)
+            .await
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+    }
+
+    let audit = app
+        .as_user("ada")
+        .read_json("audit_list", json!({}))
+        .await
+        .expect("ada holds audit.view");
+    assert_eq!(audit["total"], 10, "{audit:#}");
+    assert_eq!(items(&audit).len(), 10);
+    assert!(app.events().is_empty(), "{:?}", names(&app.events()));
+    assert!(app.write_log().is_empty(), "{:?}", app.write_log());
+    // The app is in test mode, and the write log its endpoint serves is empty.
+    let actions = app.request("GET", "/__oxleaf/test/actions").send().await;
+    assert_eq!(actions.status, 200, "{}", actions.text());
+    assert_eq!(actions.json(), json!([]));
+    let after = leaf_get(&app, "ada", "leaf.about", "demo-en", json!({}))
+        .await
+        .expect("ada may view it");
+    assert!(before["version"].is_u64(), "{before:#}");
+    assert_eq!(after["version"], before["version"]);
 }
 
 #[laravel::test]
@@ -2272,6 +2457,70 @@ async fn ac_action_50_leaf_get_lists_the_publish_problems_and_what_the_reader_ma
 }
 
 #[laravel::test]
+async fn ac_action_51_nora_finds_what_her_panel_includes_and_not_about_us() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let about = leaf_search(&app, "nora", json!({ "site": "demo-en", "q": "about" }))
+        .await
+        .expect("nora may search demo-en");
+    let hello = leaf_search(&app, "nora", json!({ "site": "demo-en", "q": "hello" }))
+        .await
+        .expect("nora may search demo-en");
+
+    assert_eq!(about["total"], 0, "{about:#}");
+    assert!(items(&about).is_empty(), "{about:#}");
+    let item = items(&hello)
+        .iter()
+        .find(|item| item["leaf"] == uid("leaf.helloOxleaf"))
+        .unwrap_or_else(|| panic!("no item for Hello Oxleaf: {hello:#}"));
+    assert_eq!(item["site"], "demo-en");
+    assert_eq!(item["path"], "/news/hello-oxleaf");
+    assert_eq!(item["status"], "changed");
+}
+
+#[laravel::test]
+async fn ac_action_52_the_category_picker_lists_every_category_by_title_for_nora() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let page = leaf_search(
+        &app,
+        "nora",
+        json!({
+            "site": "demo-en",
+            "scope": "picker",
+            "content_types": ["category"],
+            "q": ""
+        }),
+    )
+    .await
+    .expect("nora may reference the leaves of demo");
+
+    assert_eq!(page["total"], 3, "{page:#}");
+    assert_eq!(titles(&page), ["Community", "Engineering", "Product"]);
+}
+
+#[laravel::test]
+async fn ac_action_54_without_a_site_the_search_covers_every_site_the_reader_may_view() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let tess = leaf_search(&app, "tess", json!({ "q": "hallo" }))
+        .await
+        .expect("tess may search");
+    let bob = leaf_search(&app, "bob", json!({ "q": "hello" }))
+        .await
+        .expect("bob may search");
+
+    assert!(
+        items(&tess)
+            .iter()
+            .any(|item| item["leaf"] == uid("leaf.helloOxleaf") && item["site"] == "demo-nl"),
+        "{tess:#}"
+    );
+    assert_eq!(bob["total"], 0, "{bob:#}");
+    assert!(items(&bob).is_empty(), "{bob:#}");
+}
+
+#[laravel::test]
 async fn ac_action_55_the_children_of_home_in_order_with_has_children() {
     let app = TestApp::fixture(Fixture::Ux).await;
 
@@ -2365,6 +2614,20 @@ async fn ac_action_58_a_parent_on_a_site_the_reader_cannot_see_or_of_another_gro
 
     assert_eq!(denied(&demo).1.as_deref(), Some("demo-en"));
     assert_eq!(not_found(&brand_b), "leaf");
+}
+
+#[laravel::test]
+async fn ac_action_61_a_page_of_more_than_200_is_invalid_input_at_per_page() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = leaf_search(&app, "ada", json!({ "q": "a", "per_page": 201 }))
+        .await
+        .expect_err("per_page is at most 200");
+
+    assert!(
+        issues_of(&error).contains(&("/per_page".to_owned(), "range".to_owned())),
+        "{error:?}"
+    );
 }
 
 #[laravel::test]
@@ -2542,6 +2805,15 @@ async fn reads_change_nothing_and_record_nothing() {
             "presence_poll",
             json!({ "leaf": uid("leaf.about"), "site": "demo-en" }),
         ),
+        ("leaf_search", json!({ "q": "hello" })),
+        (
+            "leaf_search",
+            json!({ "site": "demo-nl", "scope": "picker", "status": "disabled" }),
+        ),
+        (
+            "leaf_list",
+            json!({ "site": "demo-en", "panel": "news", "q": "winter" }),
+        ),
     ] {
         app.as_user("eddie")
             .read_json(name, input)
@@ -2562,6 +2834,621 @@ async fn reads_change_nothing_and_record_nothing() {
         .expect("ada holds audit.view")["total"]
         .clone();
     assert_eq!(entries, 10);
+}
+
+// What the search and the list panel read stand on (no AC ID).
+
+#[laravel::test]
+async fn leaf_search_ranks_by_tier_or_orders_by_title_as_sort_says() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let ranked = leaf_search(&app, "ada", json!({ "site": "demo-en", "q": "p" }))
+        .await
+        .expect("ada may search");
+    let by_title = leaf_search(
+        &app,
+        "ada",
+        json!({ "site": "demo-en", "q": "p", "sort": "title" }),
+    )
+    .await
+    .expect("ada may search");
+    let everything = leaf_search(
+        &app,
+        "ada",
+        json!({ "site": "demo-en", "q": "", "per_page": 200 }),
+    )
+    .await
+    .expect("ada may search");
+
+    // "Product" starts with the query, "Long page" only has a word that does.
+    assert_eq!(titles(&ranked), ["Product", "Long page"]);
+    assert_eq!(ranked["total"], 2);
+    assert_eq!(titles(&by_title), ["Long page", "Product"]);
+    assert_eq!(by_title["total"], 2);
+    // Without a query: every leaf of the site by title, and no `/_data` node.
+    let all = titles(&everything);
+    assert_eq!(everything["total"], json!(all.len()));
+    let mut sorted = all.clone();
+    sorted.sort_by_key(|title| oxleaf::search::key(title));
+    assert_eq!(all, sorted);
+    assert!(all.contains(&"Main menu") && all.contains(&"Generated article 22"));
+    assert!(
+        items(&everything)
+            .iter()
+            .all(|item| item["path"] != "/_data" && item["site"] == "demo-en"),
+        "{everything:#}"
+    );
+}
+
+#[laravel::test]
+async fn leaf_search_filters_by_status_inside_the_statement() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let both = leaf_search(&app, "ada", json!({ "q": "oxleaf" }))
+        .await
+        .expect("ada may search");
+    let published = leaf_search(&app, "ada", json!({ "q": "oxleaf", "status": "published" }))
+        .await
+        .expect("ada may search");
+    let changed = leaf_search(
+        &app,
+        "ada",
+        json!({ "q": "oxleaf", "status": "changed", "per_page": 1 }),
+    )
+    .await
+    .expect("ada may search");
+    let drafts = leaf_search(
+        &app,
+        "ada",
+        json!({ "site": "demo-en", "q": "", "status": "draft" }),
+    )
+    .await
+    .expect("ada may search");
+    let paged = leaf_search(
+        &app,
+        "ada",
+        json!({ "site": "demo-en", "q": "", "status": "draft", "per_page": 1, "page": 2 }),
+    )
+    .await
+    .expect("ada may search");
+
+    assert_eq!(both["total"], 2, "{both:#}");
+    assert_eq!(titles_and_sites(&published), [("Hallo Oxleaf", "demo-nl")]);
+    assert_eq!(published["total"], 1);
+    assert_eq!(titles_and_sites(&changed), [("Hello Oxleaf", "demo-en")]);
+    assert_eq!(changed["total"], 1);
+    assert_eq!(titles(&drafts), ["Contact", "Release notes 0.1"]);
+    assert_eq!(drafts["total"], 2);
+    // The total counts the matches of the status, not a page cut after the fact.
+    assert_eq!(titles(&paged), ["Release notes 0.1"]);
+    assert_eq!(paged["total"], 2);
+}
+
+#[laravel::test]
+async fn leaf_search_limits_the_hits_to_the_content_types() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let categories = leaf_search(
+        &app,
+        "ada",
+        json!({ "site": "demo-en", "content_types": ["category"] }),
+    )
+    .await
+    .expect("ada may search");
+    let pages = leaf_search(
+        &app,
+        "ada",
+        json!({ "site": "demo-en", "q": "p", "content_types": ["page"] }),
+    )
+    .await
+    .expect("ada may search");
+    let none = leaf_search(
+        &app,
+        "ada",
+        json!({ "site": "demo-en", "content_types": [] }),
+    )
+    .await
+    .expect("ada may search");
+    let unknown = leaf_search(
+        &app,
+        "ada",
+        json!({ "site": "demo-en", "content_types": ["page", "newsletter"] }),
+    )
+    .await
+    .expect_err("there is no content type newsletter");
+
+    assert_eq!(titles(&categories), ["Community", "Engineering", "Product"]);
+    assert!(
+        items(&categories)
+            .iter()
+            .all(|item| item["content_type"] == "category"),
+        "{categories:#}"
+    );
+    assert_eq!(titles(&pages), ["Long page"]);
+    assert_eq!(pages["total"], 1);
+    assert_eq!(none["total"], 0);
+    assert_eq!(
+        issues_of(&unknown),
+        [(
+            "/content_types/1".to_owned(),
+            "unknown_content_type".to_owned()
+        )]
+    );
+}
+
+#[laravel::test]
+async fn leaf_search_pages_through_a_ranked_result_without_gaps_or_repeats() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let search = async |page: u32, per_page: u32| {
+        leaf_search(
+            &app,
+            "ada",
+            json!({ "site": "demo-en", "q": "generated", "page": page, "per_page": per_page }),
+        )
+        .await
+        .expect("ada may search")
+    };
+
+    let whole = search(1, 50).await;
+    let second = search(2, 10).await;
+    let third = search(3, 10).await;
+    let past = search(4, 10).await;
+
+    assert_eq!(whole["total"], 22);
+    assert_eq!(items(&whole).len(), 22);
+    for page in [&second, &third, &past] {
+        assert_eq!(page["total"], 22, "{page:#}");
+        assert_eq!(page["per_page"], 10);
+    }
+    assert_eq!(second["page"], 2);
+    assert_eq!(items(&second)[..], items(&whole)[10..20]);
+    assert_eq!(items(&third)[..], items(&whole)[20..22]);
+    assert!(items(&past).is_empty());
+}
+
+#[laravel::test]
+async fn leaf_search_refuses_an_unknown_site_a_site_without_view_and_a_picker_without_site() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let bob = leaf_search(&app, "bob", json!({ "site": "demo-en", "q": "hello" }))
+        .await
+        .expect_err("bob holds nothing on demo-en");
+    let bob_picker = leaf_search(&app, "bob", json!({ "site": "demo-en", "scope": "picker" }))
+        .await
+        .expect_err("bob may access no site of demo");
+    let unknown = leaf_search(&app, "ada", json!({ "site": "no-such-site" }))
+        .await
+        .expect_err("no such site");
+    let picker = leaf_search(&app, "ada", json!({ "scope": "picker", "q": "a" }))
+        .await
+        .expect_err("the picker needs a site");
+    let long = leaf_search(&app, "ada", json!({ "q": "a".repeat(201) }))
+        .await
+        .expect_err("q holds at most 200 characters");
+    let page = leaf_search(&app, "ada", json!({ "page": 0 }))
+        .await
+        .expect_err("pages start at 1");
+
+    assert_eq!(
+        denied(&bob),
+        (Some("view".to_owned()), Some("demo-en".to_owned()))
+    );
+    assert_eq!(denied(&bob_picker).1.as_deref(), Some("demo-en"));
+    assert_eq!(not_found(&unknown), "site");
+    assert_eq!(
+        issues_of(&picker),
+        [("/site".to_owned(), "missing".to_owned())]
+    );
+    assert_eq!(issues_of(&long), [("/q".to_owned(), "range".to_owned())]);
+    assert_eq!(issues_of(&page), [("/page".to_owned(), "range".to_owned())]);
+}
+
+#[laravel::test]
+async fn the_picker_lists_a_leaf_without_a_document_on_the_site_with_path_null() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let page = leaf_search(
+        &app,
+        "ada",
+        json!({ "site": "demo-nl", "scope": "picker", "content_types": ["category"] }),
+    )
+    .await
+    .expect("ada may reference the leaves of demo");
+    let accessible = leaf_search(
+        &app,
+        "ada",
+        json!({ "site": "demo-nl", "content_types": ["category"] }),
+    )
+    .await
+    .expect("ada may search demo-nl");
+    let community = leaf_search(
+        &app,
+        "ada",
+        json!({ "site": "demo-nl", "scope": "picker", "q": "community" }),
+    )
+    .await
+    .expect("ada may reference the leaves of demo");
+
+    assert_eq!(titles(&page), ["Community", "Product", "Techniek"]);
+    let placeholder = &items(&page)[0];
+    assert_eq!(placeholder["leaf"], uid("leaf.catCommunity"));
+    assert_eq!(placeholder["site"], "demo-nl");
+    assert_eq!(placeholder["title_site"], "demo-en");
+    assert_eq!(placeholder["path"], Value::Null);
+    assert_eq!(placeholder["slug"], Value::Null);
+    assert_eq!(placeholder["status"], "disabled");
+    // The accessible scope lists documents only; the picker also finds a placeholder by its title.
+    assert_eq!(titles(&accessible), ["Product", "Techniek"]);
+    assert_eq!(
+        item_names(&community, &["leaf.catCommunity"]),
+        ["leaf.catCommunity"]
+    );
+}
+
+#[laravel::test]
+async fn reference_access_opens_the_picker_of_a_site_the_reader_may_not_view() {
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .user(oxleaf::testing::SeedUser {
+            name: "Nel Dutch",
+            email: "nel@oxleaf.test",
+            admin_language: "nl",
+            assignments: vec![("editor", "demo-nl", None)],
+        })
+        .build()
+        .await;
+
+    let picker = leaf_search(
+        &app,
+        "nel",
+        json!({ "site": "demo-en", "scope": "picker", "content_types": ["category"] }),
+    )
+    .await
+    .expect("nel may reference the leaves of demo");
+    let accessible = leaf_search(&app, "nel", json!({ "site": "demo-en" }))
+        .await
+        .expect_err("nel may view nothing on demo-en");
+    let everywhere = leaf_search(&app, "nel", json!({ "q": "product" }))
+        .await
+        .expect("nel may search her sites");
+
+    assert_eq!(titles(&picker), ["Community", "Engineering", "Product"]);
+    assert!(
+        items(&picker).iter().all(|item| item["path"].is_string()),
+        "{picker:#}"
+    );
+    assert_eq!(denied(&accessible).1.as_deref(), Some("demo-en"));
+    assert_eq!(titles_and_sites(&everywhere), [("Product", "demo-nl")]);
+}
+
+#[laravel::test]
+async fn a_search_by_title_over_several_sites_merges_them_by_title_position_and_site() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let search = async |input: Value| {
+        leaf_search(&app, "ada", input)
+            .await
+            .expect("ada may search")
+    };
+
+    let whole = search(json!({ "content_types": ["category"] })).await;
+    let second = search(json!({ "content_types": ["category"], "per_page": 2, "page": 2 })).await;
+    let third = search(json!({ "content_types": ["category"], "per_page": 2, "page": 3 })).await;
+    let past = search(json!({ "content_types": ["category"], "per_page": 2, "page": 4 })).await;
+    let sorted = search(json!({ "q": "product", "sort": "title" })).await;
+
+    assert_eq!(
+        titles_and_sites(&whole),
+        [
+            ("Community", "demo-en"),
+            ("Engineering", "demo-en"),
+            ("Product", "demo-en"),
+            ("Product", "demo-nl"),
+            ("Techniek", "demo-nl"),
+        ]
+    );
+    assert_eq!(whole["total"], 5);
+    assert_eq!(
+        titles_and_sites(&second),
+        [("Product", "demo-en"), ("Product", "demo-nl")]
+    );
+    assert_eq!(titles_and_sites(&third), [("Techniek", "demo-nl")]);
+    assert!(items(&past).is_empty());
+    for page in [&second, &third, &past] {
+        assert_eq!(page["total"], 5, "{page:#}");
+    }
+    assert_eq!(
+        titles_and_sites(&sorted),
+        [("Product", "demo-en"), ("Product", "demo-nl")]
+    );
+}
+
+#[laravel::test]
+async fn a_leaf_in_the_trash_is_never_a_search_hit() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let old_promo = uid("leaf.oldPromo");
+
+    for (user, input) in [
+        ("ada", json!({ "q": "old promo" })),
+        ("ada", json!({ "q": "promo", "sort": "title" })),
+        ("ada", json!({ "per_page": 200 })),
+        (
+            "ada",
+            json!({ "site": "demo-en", "scope": "picker", "q": "promo" }),
+        ),
+        (
+            "ada",
+            json!({ "site": "demo-en", "scope": "picker", "per_page": 200 }),
+        ),
+        ("paula", json!({ "q": "old" })),
+    ] {
+        let page = leaf_search(&app, user, input.clone())
+            .await
+            .unwrap_or_else(|error| panic!("{input}: {error}"));
+        assert!(
+            items(&page).iter().all(|item| item["leaf"] != old_promo),
+            "{input}: {page:#}"
+        );
+    }
+}
+
+#[laravel::test]
+async fn leaf_list_gives_the_rows_of_the_news_panel_in_its_order_with_their_columns() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let first = leaf_list(&app, "ada", json!({ "site": "demo-en", "panel": "news" }))
+        .await
+        .expect("ada holds the news panel");
+    let second = leaf_list(
+        &app,
+        "ada",
+        json!({ "site": "demo-en", "panel": "news", "page": 2 }),
+    )
+    .await
+    .expect("ada holds the news panel");
+    let hello = leaf_get(&app, "ada", "leaf.helloOxleaf", "demo-en", json!({}))
+        .await
+        .expect("ada may view it");
+
+    assert_eq!(first["total"], 25);
+    assert_eq!(
+        (first["page"].clone(), first["per_page"].clone()),
+        (json!(1), json!(20))
+    );
+    assert_eq!(items(&first).len(), 20);
+    assert_eq!(
+        &titles(&first)[..3],
+        ["Release notes 0.1", "Hello Oxleaf", "Generated article 01"]
+    );
+    assert_eq!(second["total"], 25);
+    assert_eq!(items(&second).len(), 5);
+    assert_eq!(titles(&second).last(), Some(&"Generated article 22"));
+    let row = &items(&first)[1];
+    assert_eq!(row["leaf"], uid("leaf.helloOxleaf"));
+    assert_eq!(row["path"], "/news/hello-oxleaf");
+    assert_eq!(row["status"], "changed");
+    assert_eq!(
+        row["columns"],
+        json!({
+            "published_at": hello["fields"]["published_at"],
+            "category": uid("leaf.catProduct"),
+        })
+    );
+    assert!(row["columns"]["published_at"].is_string(), "{row:#}");
+    assert_eq!(items(&first)[0]["columns"]["category"], Value::Null);
+    assert!(row.get("fields").is_none(), "{row:#}");
+}
+
+#[laravel::test]
+async fn leaf_list_sorts_searches_and_filters_inside_the_statement() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let list = async |more: Value| {
+        let mut input = json!({ "site": "demo-en", "panel": "news" });
+        if let (Some(input), Some(more)) = (input.as_object_mut(), more.as_object()) {
+            input.extend(more.clone());
+        }
+        leaf_list(&app, "ada", input)
+            .await
+            .expect("ada holds the news panel")
+    };
+
+    let by_title = list(json!({ "sort": "title" })).await;
+    let by_title_down = list(json!({ "sort": "-title" })).await;
+    let by_category = list(json!({ "sort": "category", "per_page": 100 })).await;
+    let winter = list(json!({ "q": "winter" })).await;
+    let drafts = list(json!({ "status": "draft" })).await;
+    let product_rows = list(json!({ "filters": { "category": uid("leaf.catProduct") } })).await;
+    let engineering_page = list(
+        json!({ "filters": { "category": uid("leaf.catEngineering") }, "per_page": 5, "page": 5 }),
+    )
+    .await;
+
+    assert_eq!(titles(&by_title)[0], "Generated article 01");
+    assert_eq!(titles(&by_title_down)[0], "Winter sale");
+    assert_eq!(by_title["total"], 25);
+    // By the category's title: Engineering before Product, the article without one last.
+    let categories: Vec<&str> = titles(&by_category);
+    assert_eq!(categories.len(), 25);
+    assert!(
+        categories[..22]
+            .iter()
+            .all(|title| title.starts_with("Generated article")),
+        "{categories:?}"
+    );
+    let mut product: Vec<&str> = categories[22..24].to_vec();
+    product.sort_unstable();
+    assert_eq!(product, ["Hello Oxleaf", "Winter sale"]);
+    assert_eq!(categories[24], "Release notes 0.1");
+    assert_eq!(titles(&winter), ["Winter sale"]);
+    assert_eq!(winter["total"], 1);
+    assert_eq!(titles(&drafts), ["Release notes 0.1"]);
+    assert_eq!(drafts["total"], 1);
+    assert_eq!(titles(&product_rows), ["Hello Oxleaf", "Winter sale"]);
+    assert_eq!(product_rows["total"], 2);
+    assert_eq!(engineering_page["total"], 22);
+    assert_eq!(
+        titles(&engineering_page),
+        ["Generated article 21", "Generated article 22"]
+    );
+}
+
+#[laravel::test]
+async fn leaf_list_lists_the_leaves_without_a_document_on_the_site_as_disabled() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let first = leaf_list(&app, "ada", json!({ "site": "demo-nl", "panel": "news" }))
+        .await
+        .expect("ada holds the news panel");
+    let second = leaf_list(
+        &app,
+        "ada",
+        json!({ "site": "demo-nl", "panel": "news", "page": 2 }),
+    )
+    .await
+    .expect("ada holds the news panel");
+    let disabled = leaf_list(
+        &app,
+        "ada",
+        json!({ "site": "demo-nl", "panel": "news", "status": "disabled", "per_page": 100 }),
+    )
+    .await
+    .expect("ada holds the news panel");
+
+    assert_eq!(first["total"], 25);
+    let rows: Vec<&Value> = items(&first).iter().chain(items(&second)).collect();
+    assert_eq!(rows.len(), 25);
+    let placeholders: Vec<&&Value> = rows
+        .iter()
+        .filter(|row| row["status"] == "disabled")
+        .collect();
+    assert_eq!(placeholders.len(), 23);
+    for row in &placeholders {
+        assert_eq!(row["columns"], json!({}), "{row:#}");
+        assert_eq!(row["path"], Value::Null, "{row:#}");
+        assert_eq!(row["title_site"], "demo-en", "{row:#}");
+    }
+    let hello = rows
+        .iter()
+        .find(|row| row["leaf"] == uid("leaf.helloOxleaf"))
+        .expect("Hallo Oxleaf is listed");
+    assert_eq!(hello["title"], "Hallo Oxleaf");
+    assert_eq!(hello["status"], "published");
+    assert_eq!(hello["columns"]["category"], uid("leaf.catProduct"));
+    let notes = rows
+        .iter()
+        .find(|row| row["leaf"] == uid("leaf.releaseNotes"))
+        .expect("Release notes 0.1 is listed");
+    assert_eq!(notes["status"], "disabled");
+    assert_eq!(notes["title"], "Release notes 0.1");
+    assert_eq!(disabled["total"], 23);
+}
+
+#[laravel::test]
+async fn leaf_list_refuses_what_the_panel_does_not_allow() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let list = async |input: Value| leaf_list(&app, "ada", input).await.expect_err("refused");
+
+    let unknown_site = list(json!({ "site": "no-such-site", "panel": "news" })).await;
+    let unknown_panel = list(json!({ "site": "demo-en", "panel": "nope" })).await;
+    let tree = list(json!({ "site": "demo-en", "panel": "pages" })).await;
+    let single = list(json!({ "site": "demo-en", "panel": "settings" })).await;
+    let summary = list(json!({ "site": "demo-en", "panel": "news", "sort": "summary" })).await;
+    let status = list(json!({ "site": "demo-en", "panel": "news", "sort": "-status" })).await;
+    let filter = list(json!({
+        "site": "demo-en", "panel": "news", "filters": { "published_at": "2026-11-21T08:30:00Z" }
+    }))
+    .await;
+    let number = list(json!({
+        "site": "demo-en", "panel": "news", "filters": { "category": 5 }
+    }))
+    .await;
+    let not_an_id = list(json!({
+        "site": "demo-en", "panel": "news", "filters": { "category": "product" }
+    }))
+    .await;
+    let per_page = list(json!({ "site": "demo-en", "panel": "news", "per_page": 101 })).await;
+
+    assert_eq!(not_found(&unknown_site), "site");
+    assert_eq!(not_found(&unknown_panel), "panel");
+    assert_eq!(issues_of(&tree), [("/panel".to_owned(), "enum".to_owned())]);
+    assert_eq!(
+        issues_of(&single),
+        [("/panel".to_owned(), "enum".to_owned())]
+    );
+    assert_eq!(
+        issues_of(&summary),
+        [("/sort".to_owned(), "enum".to_owned())]
+    );
+    assert_eq!(
+        issues_of(&status),
+        [("/sort".to_owned(), "enum".to_owned())]
+    );
+    assert_eq!(
+        issues_of(&filter),
+        [(
+            "/filters/published_at".to_owned(),
+            "unknown_field".to_owned()
+        )]
+    );
+    assert_eq!(
+        issues_of(&number),
+        [("/filters/category".to_owned(), "type".to_owned())]
+    );
+    assert_eq!(
+        issues_of(&not_an_id),
+        [("/filters/category".to_owned(), "format".to_owned())]
+    );
+    assert_eq!(
+        issues_of(&per_page),
+        [("/per_page".to_owned(), "range".to_owned())]
+    );
+}
+
+#[laravel::test]
+async fn leaf_list_needs_the_panel_on_the_site() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let news = leaf_list(&app, "nora", json!({ "site": "demo-en", "panel": "news" }))
+        .await
+        .expect("nora holds the news panel");
+    let categories = leaf_list(
+        &app,
+        "nora",
+        json!({ "site": "demo-en", "panel": "categories" }),
+    )
+    .await
+    .expect_err("nora does not hold the categories panel");
+    let bob = leaf_list(&app, "bob", json!({ "site": "demo-en", "panel": "news" }))
+        .await
+        .expect_err("bob holds nothing on demo-en");
+    let brand_b = leaf_list(
+        &app,
+        "bob",
+        json!({ "site": "brand-b-en", "panel": "news" }),
+    )
+    .await
+    .expect("bob holds the news panel of brand-b-en");
+    let ada = leaf_list(
+        &app,
+        "ada",
+        json!({ "site": "demo-en", "panel": "categories" }),
+    )
+    .await
+    .expect("ada holds every panel");
+
+    assert_eq!(news["total"], 25);
+    assert_eq!(
+        denied(&categories),
+        (Some("view".to_owned()), Some("demo-en".to_owned()))
+    );
+    assert_eq!(denied(&bob).1.as_deref(), Some("demo-en"));
+    assert_eq!(brand_b["total"], 0);
+    assert!(items(&brand_b).is_empty());
+    // The panel's own sort is the title; it has no column besides title and status.
+    assert_eq!(titles(&ada), ["Community", "Engineering", "Product"]);
+    assert!(
+        items(&ada).iter().all(|row| row["columns"] == json!({})),
+        "{ada:#}"
+    );
 }
 
 #[laravel::test]

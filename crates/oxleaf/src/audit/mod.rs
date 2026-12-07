@@ -28,12 +28,14 @@ use serde::{Deserialize, Serialize};
 
 pub use self::entry::{
     ActorType, AuditCode, AuditEntry, AuditList, AuditTarget, AuditTargetDraft, NewAuditEntry,
-    Page, TargetKind, TargetState, UnknownAuditCode,
+    TargetKind, TargetState, UnknownAuditCode,
 };
 pub use self::read::AuditGet;
 use self::store::StoredEntry;
 use crate::action::Error;
 use crate::id::{TokenId, UserId};
+/// The page of a paged read, which `audit_list` returns.
+pub use crate::query::Page;
 use crate::site::SiteRegistry;
 use crate::storage::{Reader, Tx};
 

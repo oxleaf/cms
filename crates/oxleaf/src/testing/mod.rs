@@ -80,19 +80,30 @@ pub fn admin_role() -> crate::auth::Role {
 }
 
 /// The seeds that live in the crate: `TestApp::fixture(Fixture::Ux)`.
-///
-/// `Bench10k` arrives with the typed query API, which builds its seed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Fixture {
     /// The UX fixture: the content, sites, users and history the admin's tests run on.
     Ux,
+    /// The `bench-10k` seed: the UX fixture's registration and content plus 10,000 generated
+    /// leaves in the site group `demo`, on which the benchmark gates are measured.
+    Bench10k,
 }
 
 impl Fixture {
-    /// The seed's name: the prefix of its templates and the value of `OXLEAF_FIXTURE`.
+    /// The seed's name: the value of `OXLEAF_FIXTURE` and of `oxleaf:fixture:load`.
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Fixture::Ux => "ux",
+            Fixture::Bench10k => "bench-10k",
+        }
+    }
+
+    /// The prefix of the seed's templates (`<prefix>_<key>`): its name with `_` for `-`, so a
+    /// Postgres template's name is a plain identifier.
+    pub(crate) const fn template_name(self) -> &'static str {
+        match self {
+            Fixture::Ux => "ux",
+            Fixture::Bench10k => "bench_10k",
         }
     }
 
@@ -100,6 +111,7 @@ impl Fixture {
     pub(crate) fn from_name(name: &str) -> Option<Fixture> {
         match name {
             "ux" => Some(Fixture::Ux),
+            "bench-10k" => Some(Fixture::Bench10k),
             _ => None,
         }
     }
@@ -107,14 +119,14 @@ impl Fixture {
     /// The seed's now: where its writes end and where a test-mode reset puts the clock.
     pub(crate) fn now(self) -> laravel::time::Timestamp {
         match self {
-            Fixture::Ux => crate::clock::fixture_now(),
+            Fixture::Ux | Fixture::Bench10k => crate::clock::fixture_now(),
         }
     }
 
-    /// The seed's registration.
+    /// The seed's registration: both seeds have the UX fixture's.
     pub(crate) fn configure(self, ox: &mut crate::Oxleaf) {
         match self {
-            Fixture::Ux => ux::configure(ox),
+            Fixture::Ux | Fixture::Bench10k => ux::configure(ox),
         }
     }
 
@@ -122,20 +134,24 @@ impl Fixture {
     /// of a test schema.
     pub(crate) fn origin(self, site: &str) -> Option<&'static str> {
         match (self, site) {
-            (Fixture::Ux, "brand-b-en") => Some("http://brand-b.localhost:8000"),
-            (Fixture::Ux, _) => None,
+            (Fixture::Ux | Fixture::Bench10k, "brand-b-en") => {
+                Some("http://brand-b.localhost:8000")
+            }
+            (Fixture::Ux | Fixture::Bench10k, _) => None,
         }
     }
 
-    /// Loads the seed's content through `writer`.
+    /// Loads the seed's content through `writer`: the UX seed, and for `bench-10k` the generated
+    /// leaves after it.
     pub(crate) async fn load(self, writer: &mut seed::SeedWriter<'_>) {
-        match self {
-            Fixture::Ux => ux::seed::load(writer).await,
+        ux::seed::load(writer).await;
+        if self == Fixture::Bench10k {
+            ux::bench::load(writer).await;
         }
     }
 
     /// The symbolic names of the seed, with their UUIDs, and its users: the seed run through a
-    /// writer that writes nothing, and every name of the seed's id map (`ux::fixture_ids`), the
+    /// writer that writes nothing, and every name of the UX seed's id map (`ux::fixture_ids`), the
     /// parts that load later included.
     pub(crate) async fn names(self) -> seed::Known {
         let names = seed::Names::default();
@@ -143,10 +159,30 @@ impl Fixture {
         let mut known = names
             .into_inner()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match self {
-            Fixture::Ux => known.names.extend(ux::fixture_ids()),
-        }
+        known.names.extend(ux::fixture_ids());
         known
+    }
+
+    /// The id map of the seed as `GET /__oxleaf/test/fixture-ids` answers it: a JSON object with
+    /// sorted keys, two-space indentation and a final newline. For the UX seed the content of
+    /// `tests/e2e/fixture-ids.json`.
+    pub(crate) async fn ids_json(self) -> String {
+        match self {
+            Fixture::Ux => ux::fixture_ids_json(),
+            Fixture::Bench10k => {
+                let map: std::collections::BTreeMap<String, String> = self
+                    .names()
+                    .await
+                    .names
+                    .into_iter()
+                    .map(|(name, id)| (name, id.hyphenated().to_string()))
+                    .collect();
+                let mut text =
+                    serde_json::to_string_pretty(&map).expect("a map of strings serializes");
+                text.push('\n');
+                text
+            }
+        }
     }
 }
 

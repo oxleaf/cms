@@ -25,8 +25,9 @@ use super::{
     Scope, Theme, UserStatus,
 };
 use crate::action::{Actor, Error, ErrorKind, Handle, Permission, Read, ReadCx, ReadMeta};
-use crate::audit::{ActorRef, Page};
+use crate::audit::ActorRef;
 use crate::id::{LeafId, UserId};
+use crate::query::Page;
 
 /// What the user and role reads need to be listed and to run.
 const USERS_MANAGE: &[Permission] = &[Permission::Capability(Capability::UsersManage)];

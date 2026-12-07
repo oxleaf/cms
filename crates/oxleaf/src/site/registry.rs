@@ -128,6 +128,13 @@ impl Site {
     }
 }
 
+/// A query reads the site: `Leaf::<Article>::query().site(&site)`.
+impl crate::query::SiteKey for Site {
+    fn site_handle(&self) -> &str {
+        self.handle()
+    }
+}
+
 /// Every site group and site of the app, with the admin origin. Built once, when
 /// `OxleafServiceProvider` boots, and immutable afterwards; a singleton of the app's container.
 #[derive(Clone, PartialEq, Eq, Debug)]

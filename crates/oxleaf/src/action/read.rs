@@ -16,7 +16,7 @@ use crate::audit::AuditLog;
 use crate::auth::{Access, CurrentUser, with_loaded_token};
 use crate::schema::SchemaDescription;
 use crate::site::SiteRegistry;
-use crate::storage::StorageRead;
+use crate::storage::{Storage, StorageRead};
 
 /// A read operation: one Rust struct that is its input. A read writes no audit entry, emits no
 /// event, is not recorded in the write log and changes no version.
@@ -102,6 +102,11 @@ impl ReadCx<'_> {
     #[must_use]
     pub fn storage(&self) -> &dyn StorageRead {
         &*self.runtime.storage
+    }
+
+    /// The storage handle as a source of `oxleaf::query`, for the reads that run a `LeafQuery`.
+    pub(crate) fn source(&self) -> &Arc<dyn Storage> {
+        &self.runtime.storage
     }
 
     /// The audit log, for `audit_list` and `audit_get`.

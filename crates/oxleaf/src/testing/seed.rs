@@ -16,8 +16,9 @@
 //!
 //! Each call is one transaction of its own and stores what the action it stands for stores: the
 //! same documents, versions, revisions with their events and details, revision pointers, actors,
-//! sources and times. A call that cannot be stored panics: a seed that does not fit the app is a
-//! broken test.
+//! sources and times. A seed of the crate may open a batch, in which the calls share one
+//! transaction and store the same rows. A call that cannot be stored panics: a seed that does not
+//! fit the app is a broken test.
 //!
 //! The storage-level calls are `at`, `source`, `leaf`, `localize`, `save`, `publish` and
 //! `trash_leaf`. Their revisions go through the function behind
@@ -135,6 +136,12 @@ pub struct SeedWriter<'a> {
     /// The number of revisions of each localization this writer created, for a writer without
     /// a target (it cannot ask the storage).
     revisions: HashMap<(Uuid, String), u32>,
+    /// Whether a batch is open: the calls write into one shared transaction until
+    /// [`commit_batch`](Self::commit_batch).
+    batching: bool,
+    /// The shared transaction of the open batch, from its first call on; a call holds it while it
+    /// writes.
+    pending: Option<Tx>,
 }
 
 /// The app a seed is written into.
@@ -171,6 +178,8 @@ impl<'a> SeedWriter<'a> {
             names,
             source: StampSource::Cli,
             revisions: HashMap::new(),
+            batching: false,
+            pending: None,
         }
     }
 
@@ -182,6 +191,8 @@ impl<'a> SeedWriter<'a> {
             names,
             source: StampSource::Cli,
             revisions: HashMap::new(),
+            batching: false,
+            pending: None,
         }
     }
 
@@ -207,6 +218,28 @@ impl<'a> SeedWriter<'a> {
     pub fn source(&mut self, source: Source) -> &mut Self {
         self.source = source.into();
         self
+    }
+
+    /// Opens a batch: the calls after it write into one transaction, which
+    /// [`commit_batch`](Self::commit_batch) commits, instead of committing one transaction each. A
+    /// large seed loads much faster this way and stores the same rows. `user` is not allowed
+    /// inside a batch: it provisions through a transaction of its own.
+    pub(crate) fn begin_batch(&mut self) {
+        assert!(!self.batching, "seed: a batch is already open");
+        self.batching = true;
+    }
+
+    /// Commits the transaction of the open batch and closes the batch.
+    ///
+    /// # Panics
+    ///
+    /// When no batch is open, and when the commit fails.
+    pub(crate) async fn commit_batch(&mut self) {
+        assert!(self.batching, "seed: no batch is open");
+        self.batching = false;
+        if let Some(tx) = self.pending.take() {
+            commit(tx, "a batch").await;
+        }
     }
 
     /// A new leaf with its localization and working draft on one site, and revision 1
@@ -262,7 +295,7 @@ impl<'a> SeedWriter<'a> {
             fields: applied(&target.schema, content_type, None, fields, name),
         };
 
-        let mut tx = begin(target, name).await;
+        let mut tx = open(&mut self.pending, target, name).await;
         let stamp = self.stamp(&mut tx, by).await;
         tx.create_leaf(NewLeaf {
             id: leaf,
@@ -295,7 +328,7 @@ impl<'a> SeedWriter<'a> {
             &stamp,
         )
         .await;
-        commit(tx, name).await;
+        close(&mut self.pending, self.batching, tx, name).await;
     }
 
     /// The leaf on another site of its group: localization, working draft, revision 1
@@ -315,7 +348,7 @@ impl<'a> SeedWriter<'a> {
             return;
         };
 
-        let mut tx = begin(target, name).await;
+        let mut tx = open(&mut self.pending, target, name).await;
         let stamp = self.stamp(&mut tx, by).await;
         let (content_type, parent) = placed(&mut tx, leaf, name).await;
         let document = Document {
@@ -343,7 +376,7 @@ impl<'a> SeedWriter<'a> {
             &stamp,
         )
         .await;
-        commit(tx, name).await;
+        close(&mut self.pending, self.batching, tx, name).await;
     }
 
     /// A partial update of the working draft (a patch of top-level fields, as `UpdateLeaf`
@@ -364,7 +397,7 @@ impl<'a> SeedWriter<'a> {
             return;
         };
 
-        let mut tx = begin(target, name).await;
+        let mut tx = open(&mut self.pending, target, name).await;
         let stamp = self.stamp(&mut tx, by).await;
         let number = next_revision(&mut tx, leaf, site, name).await;
         let stored = tx
@@ -405,7 +438,7 @@ impl<'a> SeedWriter<'a> {
             &stamp,
         )
         .await;
-        commit(tx, name).await;
+        close(&mut self.pending, self.batching, tx, name).await;
     }
 
     /// The working draft becomes the live version, with `published_at` the current time; a revision
@@ -425,7 +458,7 @@ impl<'a> SeedWriter<'a> {
             return;
         };
 
-        let mut tx = begin(target, name).await;
+        let mut tx = open(&mut self.pending, target, name).await;
         let stamp = self.stamp(&mut tx, by).await;
         let number = next_revision(&mut tx, leaf, site, name).await;
         let had_snapshot = tx
@@ -456,7 +489,7 @@ impl<'a> SeedWriter<'a> {
         tx.set_revision_pointer(leaf, site, DocKind::Live, Some(number))
             .await
             .unwrap_or_else(|error| panic!("seed: pointing the live version of {name}: {error}"));
-        commit(tx, name).await;
+        close(&mut self.pending, self.batching, tx, name).await;
     }
 
     /// The scheduled snapshot of a localization and its revision "scheduled", as `ScheduleLeaf`
@@ -490,7 +523,7 @@ impl<'a> SeedWriter<'a> {
             return;
         };
 
-        let mut tx = begin(target, name).await;
+        let mut tx = open(&mut self.pending, target, name).await;
         let stamp = self.stamp(&mut tx, by).await;
         let number = next_revision(&mut tx, leaf, site, name).await;
         tx.snapshot_scheduled(leaf, site, stamp.clone())
@@ -512,7 +545,7 @@ impl<'a> SeedWriter<'a> {
             .unwrap_or_else(|error| {
                 panic!("seed: pointing the scheduled snapshot of {name}: {error}")
             });
-        commit(tx, name).await;
+        close(&mut self.pending, self.batching, tx, name).await;
     }
 
     /// Moves a leaf and its subtree to the trash, at the storage level. The trash item is the trash
@@ -529,12 +562,12 @@ impl<'a> SeedWriter<'a> {
             return;
         };
 
-        let mut tx = begin(target, name).await;
+        let mut tx = open(&mut self.pending, target, name).await;
         let stamp = self.stamp(&mut tx, by).await;
         tx.trash(leaf, stamp)
             .await
             .unwrap_or_else(|error| panic!("seed: trashing {name}: {error}"));
-        commit(tx, name).await;
+        close(&mut self.pending, self.batching, tx, name).await;
     }
 
     /// A user with role assignments, through `oxleaf::auth::provision::user`, created now on the
@@ -553,6 +586,10 @@ impl<'a> SeedWriter<'a> {
         status: &str,
         last_sign_in_at: Option<&str>,
     ) {
+        assert!(
+            !self.batching,
+            "seed: a user is provisioned outside a batch"
+        );
         let uuid = self.remember(name);
         self.names
             .lock()
@@ -589,11 +626,11 @@ impl<'a> SeedWriter<'a> {
             return;
         };
         let expires_at = parse_time(expires_at);
-        let mut tx = begin(target, user).await;
+        let mut tx = open(&mut self.pending, target, user).await;
         crate::auth::provision::invitation(&mut tx, id, Some(token), expires_at)
             .await
             .unwrap_or_else(|error| panic!("seed: the invitation of {user}: {error}"));
-        commit(tx, user).await;
+        close(&mut self.pending, self.batching, tx, user).await;
     }
 
     /// The stored last used site of a user.
@@ -606,11 +643,11 @@ impl<'a> SeedWriter<'a> {
         let Some(target) = &self.target else {
             return;
         };
-        let mut tx = begin(target, user).await;
+        let mut tx = open(&mut self.pending, target, user).await;
         crate::auth::store::put_last_site(&mut tx, id, last_site)
             .await
             .unwrap_or_else(|error| panic!("seed: the UI state of {user}: {error}"));
-        commit(tx, user).await;
+        close(&mut self.pending, self.batching, tx, user).await;
     }
 
     /// An agent token of `owner` (a symbolic user name) through `oxleaf::auth::provision::token`,
@@ -654,7 +691,7 @@ impl<'a> SeedWriter<'a> {
         };
         let scopes: TokenScopes = serde_json::from_value(scopes)
             .unwrap_or_else(|error| panic!("seed: the scopes of {name}: {error}"));
-        let mut tx = begin(target, name).await;
+        let mut tx = open(&mut self.pending, target, name).await;
         provision::token(
             &mut tx,
             ProvisionToken {
@@ -669,7 +706,7 @@ impl<'a> SeedWriter<'a> {
         )
         .await
         .unwrap_or_else(|error| panic!("seed: the token {name}: {error}"));
-        commit(tx, name).await;
+        close(&mut self.pending, self.batching, tx, name).await;
     }
 
     /// One audit entry with explicit members, through `AuditLog::append` at the app clock's time.
@@ -758,7 +795,7 @@ impl<'a> SeedWriter<'a> {
             return;
         };
 
-        let mut tx = begin(target_app, &action).await;
+        let mut tx = open(&mut self.pending, target_app, &action).await;
         let actor = self.actor_ref(&mut tx, &actor).await;
         if site_group.is_none()
             && let Some(AuditTargetDraft {
@@ -798,7 +835,7 @@ impl<'a> SeedWriter<'a> {
             .append(&mut tx, entry)
             .await
             .unwrap_or_else(|error| panic!("seed: the audit entry {action}: {error}"));
-        commit(tx, &action).await;
+        close(&mut self.pending, self.batching, tx, &action).await;
     }
 
     /// The actor of an audit entry with the names it has now: a user's from `oxleaf_users` (else
@@ -1086,6 +1123,24 @@ async fn commit(tx: Tx, name: &str) {
     tx.commit()
         .await
         .unwrap_or_else(|error| panic!("seed: committing {name}: {error}"));
+}
+
+/// The transaction a call writes into: the open batch's (`pending`, once its first call began it),
+/// else a new one.
+async fn open(pending: &mut Option<Tx>, target: &Target<'_>, name: &str) -> Tx {
+    match pending.take() {
+        Some(tx) => tx,
+        None => begin(target, name).await,
+    }
+}
+
+/// Ends a call's writes: back to the open batch, or committed when no batch is open.
+async fn close(pending: &mut Option<Tx>, batching: bool, tx: Tx, name: &str) {
+    if batching {
+        *pending = Some(tx);
+    } else {
+        commit(tx, name).await;
+    }
 }
 
 /// The content type and the parent of a stored leaf, from any of its localizations.

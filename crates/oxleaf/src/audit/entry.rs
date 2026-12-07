@@ -206,17 +206,6 @@ pub struct AuditList {
     pub page: Option<u32>,
 }
 
-/// One page of a paged list read: `{ items, total, page, per_page }`. A page past the end has no
-/// items.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct Page<T> {
-    pub items: Vec<T>,
-    /// Every matching row, on every page.
-    pub total: u64,
-    pub page: u32,
-    pub per_page: u32,
-}
-
 /// An optional UUID in its JSON form: the 36 lowercase characters with hyphens, or `null`. The
 /// crate builds `uuid` without its `serde` feature.
 mod opt_uuid {

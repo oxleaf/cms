@@ -503,9 +503,12 @@ fn typed_kind(shared: &Shared, types: &[String], key: &str) -> Result<IndexKind,
     Ok(kind)
 }
 
-/// A key of `where_rel`, `where_asset` or a reference value: a relation, asset, link or rich text
-/// field in every content type of the query. Without content types the key is read as given.
+/// A key of `where_rel` or `where_asset`: a relation, asset, link or rich text field in every
+/// content type of the query. Without content types no key names a field, as for a typed filter.
 fn check_reference_key(shared: &Shared, types: &[String], key: &str) -> Result<(), QueryError> {
+    if types.is_empty() {
+        return Err(unknown_field(key, ""));
+    }
     for content_type in types {
         match field_at(shared, content_type, key) {
             Some(field)

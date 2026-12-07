@@ -16,7 +16,9 @@ use super::find::{
     search_join, tier_expression, tier_of,
 };
 use super::limits::PER_PAGE;
+use super::reader::Reader;
 use super::rows::{SUMMARY_COLUMNS, SUMMARY_COPIES, summary};
+use crate::editorial::Status;
 use crate::id::AssetId;
 use crate::search::{AssetHit, AssetProfile, AssetSearch, LeafHit, LeafSearch, SearchPage};
 
@@ -30,6 +32,26 @@ const MAX_ASSET_HITS: u32 = 10_000;
 pub(crate) async fn search_leaves(
     exec: &mut Exec<'_>,
     spec: &LeafSearch,
+) -> Result<SearchPage<LeafHit>, StorageError> {
+    search(exec, spec, None).await
+}
+
+/// [`search_leaves`] on committed state through `reader`, also restricted to the stored statuses
+/// `statuses` inside the same statements, so `total` stays exact: what the read `leaf_search`
+/// runs for its `status` input. A placeholder's status is `disabled`.
+pub(crate) async fn search_leaves_by_status(
+    reader: &Reader,
+    spec: &LeafSearch,
+    statuses: &[Status],
+) -> Result<SearchPage<LeafHit>, StorageError> {
+    search(&mut reader.exec(), spec, Some(statuses)).await
+}
+
+/// The leaf search of [`search_leaves`], restricted to `statuses` when given.
+async fn search(
+    exec: &mut Exec<'_>,
+    spec: &LeafSearch,
+    statuses: Option<&[Status]>,
 ) -> Result<SearchPage<LeafHit>, StorageError> {
     let shared = exec.shared();
     let backend = exec.backend();
@@ -63,7 +85,7 @@ pub(crate) async fn search_leaves(
 
     // The total: the same joins and conditions, without the stored copies and the order.
     let mut st = Statement::new(backend);
-    let conditions = leaf_conditions(&mut st, spec, &terms);
+    let conditions = leaf_conditions(&mut st, spec, &terms, statuses);
     let sql = format!(
         "SELECT count(*) AS n FROM oxleaf_search_docs sd {} \
          JOIN oxleaf_localizations c ON c.leaf_id = sd.leaf_id AND c.site = sd.site \
@@ -86,7 +108,7 @@ pub(crate) async fn search_leaves(
     // in `sites`, then `seq`.
     let mut st = Statement::new(backend);
     let tier = tier_expression(&mut st, &terms);
-    let conditions = leaf_conditions(&mut st, spec, &terms);
+    let conditions = leaf_conditions(&mut st, spec, &terms, statuses);
     let site_order = spec
         .sites
         .iter()
@@ -135,8 +157,13 @@ impl FromRow for AssetHitRow {
 }
 
 /// The conditions of a leaf search over the search document `sd`, the localization `c` and the
-/// leaf `l`.
-fn leaf_conditions(st: &mut Statement, spec: &LeafSearch, terms: &Terms) -> String {
+/// leaf `l`; with `statuses`, the stored status is one of them.
+fn leaf_conditions(
+    st: &mut Statement,
+    spec: &LeafSearch,
+    terms: &Terms,
+    statuses: Option<&[Status]>,
+) -> String {
     let mut all = vec![
         "sd.kind = 'leaf'".to_owned(),
         in_list(st, "sd.site", spec.sites.iter().cloned()),
@@ -148,6 +175,13 @@ fn leaf_conditions(st: &mut Statement, spec: &LeafSearch, terms: &Terms) -> Stri
     }
     if let Some(types) = &spec.content_types {
         all.push(in_list(st, "c.content_type", types.iter().cloned()));
+    }
+    if let Some(statuses) = statuses {
+        all.push(in_list(
+            st,
+            "c.status",
+            statuses.iter().map(|status| status.as_str()),
+        ));
     }
     let sites: Vec<&str> = spec.sites.iter().map(String::as_str).collect();
     if let Some(scope) = scope_condition(st, &spec.scope, &sites) {

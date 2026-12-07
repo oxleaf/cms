@@ -22,6 +22,8 @@ mod dbpar;
 mod draft;
 #[path = "ac/fixt.rs"]
 mod fixt;
+#[path = "ac/fts.rs"]
+mod fts;
 #[path = "ac/ftype.rs"]
 mod ftype;
 #[path = "ac/harn.rs"]
@@ -44,6 +46,8 @@ mod mcp;
 mod msite;
 #[path = "ac/panel.rs"]
 mod panel;
+#[path = "ac/query.rs"]
+mod query;
 #[path = "ac/rbac.rs"]
 mod rbac;
 #[path = "ac/relidx.rs"]

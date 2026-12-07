@@ -171,6 +171,8 @@ async fn the_app_has_one_command_per_entry_with_cli_and_the_commands_of_this_sli
             "oxleaf:invitation:resend",
             "oxleaf:leaf:create",
             "oxleaf:leaf:get",
+            "oxleaf:leaf:list",
+            "oxleaf:leaf:search",
             "oxleaf:leaf:update",
             "oxleaf:leaf:usages",
             "oxleaf:mcp",
@@ -1495,4 +1497,100 @@ async fn tree_list_and_leaf_usages_print_what_their_reads_answer() {
         .await
         .expect("ada reads the usages");
     assert_eq!(found, read);
+}
+
+#[laravel::test]
+async fn leaf_search_and_leaf_list_print_what_their_reads_answer() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let filters = format!(r#"{{"category":"{}"}}"#, id(&app, "leaf.catProduct"));
+
+    let search = starter(
+        &app,
+        &[
+            "oxleaf:leaf:search",
+            "--as",
+            "nora@oxleaf.test",
+            "--site",
+            "demo-en",
+            "--scope",
+            "picker",
+            "--content-types",
+            r#"["category"]"#,
+        ]
+        .map(str::to_owned),
+        &[],
+    )
+    .await;
+    let list = starter(
+        &app,
+        &[
+            "oxleaf:leaf:list",
+            "--as",
+            "ada@oxleaf.test",
+            "--site",
+            "demo-en",
+            "--panel",
+            "news",
+            "--filters",
+            filters.as_str(),
+            "--per-page",
+            "1",
+        ]
+        .map(str::to_owned),
+        &[],
+    )
+    .await;
+    let refused = starter(
+        &app,
+        &[
+            "oxleaf:leaf:list",
+            "--as",
+            "nora@oxleaf.test",
+            "--site",
+            "demo-en",
+            "--panel",
+            "categories",
+        ]
+        .map(str::to_owned),
+        &[],
+    )
+    .await;
+
+    assert_eq!(search.exit_code, 0, "{search:?}");
+    assert!(search.stderr.is_empty(), "{search:?}");
+    let found = one_json_line(&search.stdout);
+    assert_eq!(found["total"], 3, "{found:#}");
+    let read = app
+        .as_user("nora")
+        .read_json(
+            "leaf_search",
+            json!({ "site": "demo-en", "scope": "picker", "content_types": ["category"] }),
+        )
+        .await
+        .expect("nora may reference the leaves of demo");
+    assert_eq!(found, read);
+    assert_eq!(list.exit_code, 0, "{list:?}");
+    assert!(list.stderr.is_empty(), "{list:?}");
+    let page = one_json_line(&list.stdout);
+    assert_eq!(page["total"], 2, "{page:#}");
+    let read = app
+        .as_user("ada")
+        .read_json(
+            "leaf_list",
+            json!({
+                "site": "demo-en",
+                "panel": "news",
+                "filters": { "category": id(&app, "leaf.catProduct") },
+                "per_page": 1
+            }),
+        )
+        .await
+        .expect("ada holds the news panel");
+    assert_eq!(page, read);
+    assert_eq!(refused.exit_code, 4, "{refused:?}");
+    assert!(refused.stdout.is_empty(), "{refused:?}");
+    assert_eq!(
+        one_json_line(&refused.stderr)["error"]["kind"],
+        "permission_denied"
+    );
 }

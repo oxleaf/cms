@@ -17,10 +17,9 @@ use super::Status;
 use super::lifecycle::{self, DraftInfo, Lifecycle, LiveInfo, ScheduleInfo};
 use super::refs::{self, KnownTargets};
 use crate::action::{Error, ErrorData, ErrorKind, Handle, Permission, Read, ReadCx, ReadMeta};
-use crate::audit::Page;
 use crate::auth::{LeafAction, ViewFilter};
 use crate::id::{AssetId, LeafId};
-use crate::query::{Load, OrderBy, OrderKey, QuerySpec, ReadScope, SystemKey, TreeSet};
+use crate::query::{Load, OrderBy, OrderKey, Page, QuerySpec, ReadScope, SystemKey, TreeSet};
 use crate::schema::{ExcludedBranch, Fields, PanelKind, PanelRoot, Problem, RefTarget};
 use crate::search::{LeafSearch, MatchTier};
 use crate::site::tree::{self, TreeRoot};
@@ -547,7 +546,12 @@ async fn problems_of(
 }
 
 /// A stored summary as a list row.
-fn row(cx: &ReadCx<'_>, site: &Site, stored: &Stored, has_children: bool) -> LeafSummary {
+pub(super) fn row(
+    cx: &ReadCx<'_>,
+    site: &Site,
+    stored: &Stored,
+    has_children: bool,
+) -> LeafSummary {
     let routable = cx
         .schema()
         .content_type(&stored.content_type)
@@ -607,15 +611,30 @@ fn usage_row(usage: &Usage) -> UsageRow {
     }
 }
 
-/// `page` and `per_page` of `tree_list`, checked.
+/// `page` and `per_page` of a paged read of leaves, checked.
 #[derive(Clone, Copy, Debug)]
-struct Paging {
-    page: u32,
-    per_page: u32,
+pub(super) struct Paging {
+    pub(super) page: u32,
+    pub(super) per_page: u32,
 }
 
 impl Paging {
+    /// The paging of `tree_list`: 100 per page by default, at most 200.
     fn of(page: Option<u32>, per_page: Option<u32>) -> Result<Paging, Error> {
+        Paging::checked(page, per_page, TREE_PER_PAGE, MAX_TREE_PER_PAGE)
+    }
+
+    /// `page` from 1 (1 when absent) and `per_page` from 1 to `max` (`default` when absent).
+    ///
+    /// # Errors
+    ///
+    /// `InvalidInput` with the code `range` at `/page` or `/per_page`.
+    pub(super) fn checked(
+        page: Option<u32>,
+        per_page: Option<u32>,
+        default: u32,
+        max: u32,
+    ) -> Result<Paging, Error> {
         let page = page.unwrap_or(1);
         if page == 0 {
             return Err(Error::invalid_input(
@@ -624,23 +643,28 @@ impl Paging {
                 "The page starts at 1.",
             ));
         }
-        let per_page = per_page.unwrap_or(TREE_PER_PAGE);
-        if per_page == 0 || per_page > MAX_TREE_PER_PAGE {
+        let per_page = per_page.unwrap_or(default);
+        if per_page == 0 || per_page > max {
             return Err(Error::invalid_input(
                 "/per_page",
                 "range",
-                format!("per_page is from 1 to {MAX_TREE_PER_PAGE}."),
+                format!("per_page is from 1 to {max}."),
             ));
         }
         Ok(Paging { page, per_page })
     }
 
     /// The rows before this page.
-    fn offset(self) -> u32 {
+    pub(super) fn offset(self) -> u32 {
         (self.page - 1).saturating_mul(self.per_page)
     }
 
-    fn page<T>(self, items: Vec<T>, total: u64) -> Page<T> {
+    /// The rows up to the end of this page.
+    pub(super) fn end(self) -> u32 {
+        self.page.saturating_mul(self.per_page)
+    }
+
+    pub(super) fn page<T>(self, items: Vec<T>, total: u64) -> Page<T> {
         Page {
             items,
             total,
@@ -720,13 +744,13 @@ impl TreePanel {
 
 /// Which leaves of a site the reader may view: the view filter and the read scope that storage
 /// applies inside its statements.
-struct Visible {
-    filter: ViewFilter,
-    scope: ReadScope,
+pub(super) struct Visible {
+    pub(super) filter: ViewFilter,
+    pub(super) scope: ReadScope,
 }
 
 impl Visible {
-    async fn of(cx: &ReadCx<'_>, site: &str) -> Result<Visible, Error> {
+    pub(super) async fn of(cx: &ReadCx<'_>, site: &str) -> Result<Visible, Error> {
         let principal = cx.principal();
         Ok(Visible {
             filter: cx.access().view_filter(principal, site).await,
@@ -735,7 +759,7 @@ impl Visible {
     }
 
     /// For each stored leaf, whether it has a child on the site that the reader may view.
-    async fn has_children(
+    pub(super) async fn has_children(
         &self,
         cx: &ReadCx<'_>,
         site: &str,

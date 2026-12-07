@@ -1185,6 +1185,55 @@ async fn oxleaf_fixture_ux_registers_the_ux_fixture_in_place_of_the_apps_own() {
 }
 
 #[laravel::test]
+async fn the_bench_10k_seed_is_known_by_name_to_the_load_command_and_to_test_mode() {
+    // A known seed into a database that holds content: refused as not empty, not as unknown.
+    let loaded = TestApp::fixture(Fixture::Ux).await;
+    let output = loaded.command(&["oxleaf:fixture:load", "bench-10k"]).await;
+    assert_eq!(output.exit_code, 11, "{output:?}");
+    assert!(
+        output.stderr.contains("the database is not empty"),
+        "{output:?}"
+    );
+
+    // `OXLEAF_FIXTURE=bench-10k` makes test mode serve that seed: its id map holds the UX seed's
+    // names and the generated ones.
+    let app = TestApp::builder()
+        .configure(lab::configure)
+        .env("OXLEAF_FIXTURE", "bench-10k")
+        .build()
+        .await;
+    let response = app
+        .request("GET", "/__oxleaf/test/fixture-ids")
+        .send()
+        .await;
+    assert_eq!(response.status, 200);
+    let text = response.text();
+    assert!(text.starts_with("{\n  \"") && text.ends_with("\"\n}\n"));
+    let ids = response.json();
+    let ids = ids.as_object().expect("an object");
+    for name in [
+        "leaf.about",
+        "revision.services.demo-en.3",
+        "leaf.bench.root",
+        "leaf.bench.cat07",
+        "leaf.bench.article08980",
+        "uid.bench.105.3.1.0",
+        "revision.bench.article00010.demo-en.3",
+    ] {
+        assert_eq!(ids[name], json!(fixture_id(name).to_string()), "{name}");
+    }
+    let generated = ids
+        .keys()
+        .filter(|name| name.starts_with("leaf.bench."))
+        .count();
+    assert_eq!(generated, 10_000);
+    assert_eq!(
+        ids.keys().filter(|name| name.starts_with("leaf.")).count(),
+        10_044
+    );
+}
+
+#[laravel::test]
 async fn oxleaf_fixture_is_ignored_when_empty_or_outside_test_mode() {
     let empty = TestApp::builder()
         .configure(lab::configure)

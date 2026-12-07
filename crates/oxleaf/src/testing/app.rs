@@ -12,7 +12,7 @@ use laravel::testing::MakesConsoleRequests;
 use serde_json::Value;
 
 use super::bin::BinCommand;
-use super::database::TestDb;
+use super::database::{Purpose, TestDb};
 use super::events::CapturedEvent;
 use super::faults::FaultRegistry;
 use super::mail::{CapturedMail, Mailbox};
@@ -223,6 +223,8 @@ pub struct TestAppBuilder {
     /// The seed whose content the app's database starts with.
     seed: Option<Fixture>,
     db: Option<Db>,
+    /// Whom the app's database serves: its name tells a benchmark's from a test's.
+    purpose: Purpose,
     /// The database of an earlier app to build over, instead of a copy of a template.
     reuse: Option<TestStore>,
     env: Vec<(String, String)>,
@@ -303,6 +305,7 @@ impl TestApp {
             registration_of: None,
             seed: None,
             db: None,
+            purpose: Purpose::Test,
             reuse: None,
             env: Vec::new(),
             routes: Vec::new(),
@@ -762,6 +765,13 @@ impl TestAppBuilder {
         self
     }
 
+    /// A benchmark's app: its database is named `bench_<12 hex>.sqlite` or `oxleaf_bench_<12 hex>`
+    /// (`oxleaf::testing::bench::app`).
+    pub(crate) fn bench_database(mut self) -> Self {
+        self.purpose = Purpose::Bench;
+        self
+    }
+
     /// Build over the database of an earlier app ([`TestApp::store`]): another registration on the
     /// same content. No template is copied, no seed is loaded (a `seed` or `fixture` content is
     /// ignored) and no stored row changes; the app's migrations have already run on that database.
@@ -920,7 +930,9 @@ impl TestAppBuilder {
                 )
             }
             None => {
-                let database = TestDb::create(self.db.unwrap_or_else(current_db), self.seed).await;
+                let database =
+                    TestDb::create(self.db.unwrap_or_else(current_db), self.seed, self.purpose)
+                        .await;
                 let assets = AssetDirectory::create(database.id());
                 let directory = Directory::create(&format!("t_{}", database.id()));
                 let names = match self.seed {
@@ -949,10 +961,9 @@ impl TestAppBuilder {
         let mut chosen = default_environment();
         chosen.extend(self.env.iter().cloned());
         let test_mode = last_value(&chosen, "OXLEAF_TEST_MODE") == Some("1");
-        let switched = match last_value(&chosen, "OXLEAF_FIXTURE") {
-            Some("ux" | "bench-10k") if test_mode => Some(Fixture::Ux),
-            _ => None,
-        };
+        let switched = last_value(&chosen, "OXLEAF_FIXTURE")
+            .filter(|_| test_mode)
+            .and_then(|name| Fixture::from_name(name.trim()));
         let site_defaults = match switched {
             Some(fixture) => {
                 let mut sites = Oxleaf::new();

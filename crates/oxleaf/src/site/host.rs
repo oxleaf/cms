@@ -41,6 +41,13 @@ pub struct SiteContext {
     pub path: String,
 }
 
+/// A query reads the site of the request: `Leaf::<Article>::query().site(&context)`.
+impl crate::query::SiteKey for SiteContext {
+    fn site_handle(&self) -> &str {
+        self.site.handle()
+    }
+}
+
 /// The host key of a request's host: the host lowercased, one trailing dot removed from the host
 /// name, and a port of 80 or 443 removed; any other port stays part of the key. `None` for a
 /// request without a host. An IPv6 literal keeps its brackets and takes the compressed form, as an

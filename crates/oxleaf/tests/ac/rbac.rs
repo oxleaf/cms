@@ -234,6 +234,44 @@ async fn ac_rbac_11_reference_access_needs_one_site_of_the_group_not_the_panel()
 }
 
 #[laravel::test]
+async fn ac_rbac_12_the_picker_lists_the_categories_outside_noras_panels_as_references() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let page = app
+        .as_user("nora")
+        .read_json(
+            "leaf_search",
+            json!({ "site": "demo-en", "scope": "picker", "content_types": ["category"] }),
+        )
+        .await
+        .expect("nora may reference the leaves of demo");
+
+    assert_eq!(page["total"], 3, "{page:#}");
+    let items = page["items"].as_array().expect("items");
+    let listed: Vec<(String, &str)> = items
+        .iter()
+        .map(|item| {
+            (
+                item["leaf"].as_str().expect("a leaf").to_owned(),
+                item["title"].as_str().expect("a title"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (fixture_id("leaf.catCommunity").to_string(), "Community"),
+            (fixture_id("leaf.catEngineering").to_string(), "Engineering"),
+            (fixture_id("leaf.catProduct").to_string(), "Product"),
+        ]
+    );
+    for item in items {
+        assert!(item["path"].is_string(), "{item}");
+        assert!(item.get("fields").is_none(), "{item}");
+    }
+}
+
+#[laravel::test]
 async fn ac_rbac_13_a_scoped_capability_is_held_on_the_sites_its_assignment_covers() {
     let app = TestApp::fixture(Fixture::Ux).await;
     let access = access(&app);

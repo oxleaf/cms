@@ -25,7 +25,9 @@ pub(crate) fn reads() -> Vec<Result<ReadEntry, String>> {
     vec![
         ReadEntry::of::<super::SchemaDescribe>(),
         ReadEntry::of::<crate::editorial::LeafGet>(),
+        ReadEntry::of::<crate::editorial::LeafSearch>(),
         ReadEntry::of::<crate::editorial::TreeList>(),
+        ReadEntry::of::<crate::editorial::LeafList>(),
         ReadEntry::of::<crate::editorial::LeafUsages>(),
         ReadEntry::of::<crate::editorial::RevisionList>(),
         ReadEntry::of::<crate::editorial::RevisionGet>(),

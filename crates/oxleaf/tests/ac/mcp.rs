@@ -35,6 +35,9 @@ const SERVER_INFO_META: &str = "io.modelcontextprotocol/serverInfo";
 /// The largest body `/mcp` takes: 2 MiB.
 const BODY_LIMIT: usize = 2_097_152;
 
+/// The `_meta` key of an action tool, which holds the action's struct name.
+const META_ACTION: &str = "oxleaf/action";
+
 async fn ux() -> TestApp {
     TestApp::fixture(Fixture::Ux).await
 }
@@ -363,6 +366,34 @@ fn has_unauthenticated_line(stderr: &str) -> bool {
         serde_json::from_str::<Value>(line)
             .is_ok_and(|error| error["error"]["kind"] == "unauthenticated")
     })
+}
+
+#[laravel::test]
+async fn ac_mcp_04_a_token_with_view_only_lists_the_reads_of_leaves_and_no_leaf_write() {
+    let app = ux().await;
+    let secret = eddies_view_token(&app).await;
+
+    let response = app.mcp().token(&secret).call("tools/list", json!({})).await;
+
+    assert_eq!(response.http_status, Some(200), "{:#}", response.message);
+    let listed = names(&response);
+    for read in ["leaf_get", "leaf_search", "schema_describe", "tree_list"] {
+        assert!(listed.contains(&read.to_owned()), "{read}: {listed:?}");
+    }
+    let actions: Vec<Value> = tools(&response)
+        .iter()
+        .map(|tool| tool["_meta"][META_ACTION].clone())
+        .collect();
+    for action in [
+        "CreateLeaf",
+        "UpdateLeaf",
+        "TranslateLeaf",
+        "RestoreRevision",
+        "PublishLeaf",
+        "DeleteLeaf",
+    ] {
+        assert!(!actions.contains(&json!(action)), "{action}: {listed:?}");
+    }
 }
 
 #[laravel::test]
@@ -974,11 +1005,13 @@ async fn a_modern_tools_list_through_the_app_answers_json_with_the_tools_sorted(
     assert_eq!(listed, sorted);
     assert!(listed.contains(&"schema_describe".to_owned()), "{listed:?}");
     // The content agent's owner edits on demo, so the token lists the tools that create a leaf,
-    // save its working draft and restore a revision into it, and the reads of a leaf and of the
-    // tree; `leaf_usages`, the reads of revisions and the presence poll have no tool.
+    // save its working draft and restore a revision into it, and the reads of a leaf, the search
+    // and the tree; `leaf_usages`, `leaf_list`, the reads of revisions and the presence poll have
+    // no tool.
     for tool in [
         "leaf_create",
         "leaf_get",
+        "leaf_search",
         "leaf_update",
         "revision_restore",
         "tree_list",
@@ -987,6 +1020,7 @@ async fn a_modern_tools_list_through_the_app_answers_json_with_the_tools_sorted(
     }
     for read in [
         "leaf_usages",
+        "leaf_list",
         "revision_list",
         "revision_get",
         "presence_poll",
@@ -1016,6 +1050,7 @@ async fn a_modern_tools_list_through_the_app_answers_json_with_the_tools_sorted(
         [
             "leaf_create",
             "leaf_get",
+            "leaf_search",
             "leaf_update",
             "note_touch",
             "revision_restore",
@@ -1951,6 +1986,85 @@ async fn ac_mcp_27_leaf_get_returns_the_dutch_document_its_status_version_and_ca
         "{detail:#}"
     );
     assert_eq!(sorted_strings(&detail["can"]), ["edit", "view"]);
+}
+
+#[laravel::test]
+async fn ac_mcp_28_leaf_search_finds_what_the_token_may_view_and_nothing_in_the_trash() {
+    let app = ux().await;
+
+    let hello = call_tool(
+        &app,
+        FIXTURE_AGENT_TOKEN,
+        "leaf_search",
+        json!({ "q": "hello" }),
+    )
+    .await;
+    let brand = call_tool(
+        &app,
+        FIXTURE_AGENT_TOKEN,
+        "leaf_search",
+        json!({ "q": "brand" }),
+    )
+    .await;
+
+    for response in [&hello, &brand] {
+        assert_eq!(result(response)["isError"], false, "{:#}", response.message);
+    }
+    let hello = structured(&hello);
+    let brand = structured(&brand);
+    let items = |page: &Value| page["items"].as_array().expect("items").clone();
+    assert!(
+        items(&hello).iter().any(|item| {
+            item["leaf"] == uid(&app, "leaf.helloOxleaf") && item["site"] == "demo-en"
+        }),
+        "{hello:#}"
+    );
+    let old_promo = uid(&app, "leaf.oldPromo");
+    for item in items(&hello).iter().chain(&items(&brand)) {
+        assert_ne!(item["site"], "brand-b-en", "{item}");
+        assert_ne!(item["leaf"], old_promo, "{item}");
+    }
+    // The same query finds Brand B for `ada`, who may view it: the token's scope left it out.
+    let ada = app
+        .as_user("ada")
+        .read_json("leaf_search", json!({ "q": "brand" }))
+        .await
+        .expect("ada may search");
+    assert!(
+        items(&ada).iter().any(|item| item["site"] == "brand-b-en"),
+        "{ada:#}"
+    );
+}
+
+/// `leaf_search` over `/mcp` answers what the read answers the token; `leaf_list` has no tool.
+#[laravel::test]
+async fn leaf_search_is_a_tool_and_leaf_list_is_not() {
+    let app = ux().await;
+    let input = json!({ "q": "generated", "per_page": 5, "page": 2 });
+
+    let found = call_tool(&app, FIXTURE_AGENT_TOKEN, "leaf_search", input.clone()).await;
+    let listed = call_tool(
+        &app,
+        FIXTURE_AGENT_TOKEN,
+        "leaf_list",
+        json!({ "site": "demo-en", "panel": "news" }),
+    )
+    .await;
+
+    assert_eq!(result(&found)["isError"], false, "{:#}", found.message);
+    let read = app
+        .as_token("token.contentAgent")
+        .read_json("leaf_search", input)
+        .await
+        .expect("the agent may search");
+    assert_eq!(structured(&found), read);
+    assert_eq!(read["total"], 22);
+    let error = rpc_error(&listed);
+    assert_eq!(error["code"], -32602);
+    assert_eq!(error["message"], "Unknown tool: leaf_list");
+    let definition = tool(&agent_tools_list(&app).await, "leaf_search");
+    assert_eq!(definition["annotations"], json!({ "readOnlyHint": true }));
+    assert_eq!(definition["_meta"], json!({ "oxleaf/read": "leaf_search" }));
 }
 
 #[laravel::test]

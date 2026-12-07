@@ -3,15 +3,16 @@
 //! The first test of a test binary that asks for a seed builds a template: a database with every
 //! migration run and the seed loaded. Later tests copy it. A template is identified by
 //! `<seed>_<key>`; the key changes whenever the test binary is rebuilt. An app without a seed
-//! copies the template `empty_<key>`, an app built from `Fixture::Ux` the template `ux_<key>`.
+//! copies the template `empty_<key>`, an app built from `Fixture::Ux` the template `ux_<key>`, one
+//! built from `Fixture::Bench10k` the template `bench_10k_<key>`.
 //!
 //! The seeds have no asset disk content yet, so a template has no `<seed>_<key>.assets/` directory;
 //! the asset library adds it.
 //!
-//! | | Template | One test's database |
-//! |---|---|---|
-//! | SQLite | `target/harness/templates/<seed>_<key>.sqlite` | `target/harness/db/t_<12 hex>.sqlite` |
-//! | Postgres | the database `oxleaf_tpl_<seed>_<key>` | the database `oxleaf_t_<12 hex>` |
+//! | | Template | One test's database | A benchmark's database |
+//! |---|---|---|---|
+//! | SQLite | `target/harness/templates/<seed>_<key>.sqlite` | `target/harness/db/t_<12 hex>.sqlite` | `target/harness/db/bench_<12 hex>.sqlite` |
+//! | Postgres | the database `oxleaf_tpl_<seed>_<key>` | the database `oxleaf_t_<12 hex>` | the database `oxleaf_bench_<12 hex>` |
 
 use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions};
@@ -35,9 +36,36 @@ const ADVISORY_LOCK: i64 = 7301;
 /// The seed name of the template without content.
 const EMPTY_SEED: &str = "empty";
 
-/// What a database name of one test starts with, and a template's.
+/// What a database name of one test starts with, a template's, and a benchmark's.
 const TEST_PREFIX: &str = "oxleaf_t_";
 const TEMPLATE_PREFIX: &str = "oxleaf_tpl_";
+const BENCH_PREFIX: &str = "oxleaf_bench_";
+
+/// Whom an app's database serves: one test, or one benchmark run. It decides the database's name,
+/// so the harness's cleanup tells a leftover benchmark database from a test's.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Purpose {
+    Test,
+    Bench,
+}
+
+impl Purpose {
+    /// What the name of a SQLite copy starts with: `t_` or `bench_`.
+    const fn file_prefix(self) -> &'static str {
+        match self {
+            Purpose::Test => "t_",
+            Purpose::Bench => "bench_",
+        }
+    }
+
+    /// What the name of a Postgres copy starts with.
+    const fn database_prefix(self) -> &'static str {
+        match self {
+            Purpose::Test => TEST_PREFIX,
+            Purpose::Bench => BENCH_PREFIX,
+        }
+    }
+}
 
 /// The length of a template key and of a test database's random name.
 const KEY_LENGTH: usize = 12;
@@ -57,20 +85,20 @@ enum Place {
 impl TestDb {
     /// A new database for one app: a copy of the template of `seed` (`empty_<key>` without a
     /// seed, `ux_<key>` for the UX fixture), which is built first when this test binary has
-    /// none yet.
+    /// none yet, named for its `purpose`.
     ///
     /// # Panics
     ///
     /// Panics with `OXLEAF_TEST_PG_URL is not set; run: pnpm harness pg start` when a Postgres
     /// database is asked for and the variable is not set, and when the database cannot be
     /// reached or the template cannot be built.
-    pub(crate) async fn create(db: Db, seed: Option<Fixture>) -> Self {
+    pub(crate) async fn create(db: Db, seed: Option<Fixture>, purpose: Purpose) -> Self {
         let key = paths::template_key();
-        let name = seed.map_or(EMPTY_SEED, Fixture::name);
+        let name = seed.map_or(EMPTY_SEED, Fixture::template_name);
         match db {
             Db::Sqlite => {
                 report_version(db, sqlite_version).await;
-                let (id, path) = copy_sqlite_template(name, seed, key).await;
+                let (id, path) = copy_sqlite_template(name, seed, key, purpose).await;
                 Self {
                     db,
                     id,
@@ -84,7 +112,7 @@ impl TestDb {
                 let mut connection = connect(&maintenance).await;
                 report_version(db, async || postgres_version(&mut connection).await).await;
                 let id = paths::random_hex();
-                let database = format!("{TEST_PREFIX}{id}");
+                let database = format!("{}{id}", purpose.database_prefix());
                 copy_postgres_template(&mut connection, &maintenance, (name, seed), key, &database)
                     .await;
                 let _ = connection.close().await;
@@ -391,11 +419,13 @@ async fn sqlite_template(seed: &str, fixture: Option<Fixture>, key: &str) -> Pat
     template
 }
 
-/// Copies the template to `target/harness/db/t_<12 random hex>.sqlite`.
+/// Copies the template to `target/harness/db/t_<12 random hex>.sqlite`, or `bench_<…>.sqlite` for a
+/// benchmark.
 async fn copy_sqlite_template(
     seed: &str,
     fixture: Option<Fixture>,
     key: &str,
+    purpose: Purpose,
 ) -> (String, PathBuf) {
     let databases = paths::harness_subdirectory("db");
     let mut attempts = 0;
@@ -403,7 +433,7 @@ async fn copy_sqlite_template(
         attempts += 1;
         let template = sqlite_template(seed, fixture, key).await;
         let id = paths::random_hex();
-        let path = databases.join(format!("t_{id}.sqlite"));
+        let path = databases.join(format!("{}{id}.sqlite", purpose.file_prefix()));
         if path.exists() {
             continue;
         }
@@ -855,7 +885,7 @@ mod tests {
         assert_eq!(before, after);
 
         // A test's database is a copy under target/harness/db.
-        let (id, copy) = copy_sqlite_template(&seed, None, key).await;
+        let (id, copy) = copy_sqlite_template(&seed, None, key, Purpose::Test).await;
         assert_eq!(
             copy,
             paths::harness_dir()
@@ -863,7 +893,17 @@ mod tests {
                 .join(format!("t_{id}.sqlite"))
         );
         assert_eq!(migrations_in(&copy).await, OXLEAF_MIGRATIONS);
+        // A benchmark's database is a copy named `bench_<hex>`.
+        let (bench_id, bench_copy) = copy_sqlite_template(&seed, None, key, Purpose::Bench).await;
+        assert_eq!(
+            bench_copy,
+            paths::harness_dir()
+                .join("db")
+                .join(format!("bench_{bench_id}.sqlite"))
+        );
+        assert_eq!(migrations_in(&bench_copy).await, OXLEAF_MIGRATIONS);
 
+        remove_sqlite_files(&bench_copy);
         remove_sqlite_files(&copy);
         remove_sqlite_files(&template);
         let _ = std::fs::remove_file(lock_path(&templates, &seed, key));

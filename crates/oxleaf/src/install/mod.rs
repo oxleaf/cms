@@ -173,9 +173,9 @@ impl ServiceProvider for OxleafServiceProvider {
         // application is built (boot check 1).
         config.discover(env!("CARGO_CRATE_NAME"), env);
         // Test mode's `config` hook: the mailbox becomes the default mailer, and
-        // `OXLEAF_FIXTURE=ux` replaces the registration with the UX fixture's. Of the app's own
-        // `configure` only the delivery registration is kept; Oxleaf has none yet, so `configure`
-        // runs, once, and nothing of it is kept.
+        // `OXLEAF_FIXTURE=ux` or `bench-10k` replaces the registration with the UX fixture's. Of the
+        // app's own `configure` only the delivery registration is kept; Oxleaf has none yet, so
+        // `configure` runs, once, and nothing of it is kept.
         #[cfg(feature = "testing")]
         if let Some(fixture) = crate::testing::mode::configure(config) {
             let _own = self.own_registration();

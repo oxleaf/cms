@@ -14,11 +14,15 @@
 //! and the later parts of the seed arrive with their modules. [`fixture_ids`] is the one list of
 //! the seed's symbolic names, the parts that load later included.
 //!
+//! The `bench-10k` seed (`Fixture::Bench10k`) has the same registration: it is this seed plus the
+//! 10,000 leaves its generator writes (`bench.rs`), on which the benchmark gates are measured.
+//!
 //! The fixture's constants are defined here once; `tests/e2e/fixture.ts` repeats them.
 //!
 //! The module is declared with the derives of `oxleaf-macros` inside this crate, so compiling it
 //! checks that the derives work inside `oxleaf` too.
 
+pub(crate) mod bench;
 mod ids;
 mod leaves;
 pub(crate) mod people;
