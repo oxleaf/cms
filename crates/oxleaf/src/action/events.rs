@@ -16,9 +16,9 @@
 //! their names. That form is a compatibility contract: a payload field added later carries
 //! `#[serde(default)]`, and a renamed one keeps its old name with `#[serde(alias = "…")]`.
 //!
-//! An event arrives with its action. So far: the events of creating a leaf and of saving its
-//! working draft, the events of the user and account actions, each with the user it is about, and
-//! of the token actions, each with the token and its owner.
+//! An event arrives with its action. So far: the events of creating a leaf, of saving its working
+//! draft and of restoring a revision into it, the events of the user and account actions, each
+//! with the user it is about, and of the token actions, each with the token and its owner.
 
 use crate::id::{LeafId, TokenId, UserId};
 use crate::storage::Version;
@@ -108,6 +108,23 @@ event! {
         autosave: bool,
         /// The other sites whose working draft the save changed through a shared field, in group
         /// order.
+        synced_sites: Vec<String>,
+    }
+}
+
+event! {
+    /// `RestoreRevision` made the fields of an earlier revision the working draft's again.
+    RevisionRestored {
+        /// The leaf.
+        leaf: LeafId,
+        /// The site of the restored working draft.
+        site: String,
+        /// The number of the revision whose fields were restored.
+        from_revision: u32,
+        /// The revision the restore appended.
+        revision: u32,
+        /// The other sites whose working draft the restore changed through a shared field, in
+        /// group order.
         synced_sites: Vec<String>,
     }
 }

@@ -487,6 +487,21 @@ impl Tx {
     ) -> Result<(), StorageError> {
         revisions::set_revision_pointer(&mut self.exec(), leaf, site, copy, number).await
     }
+
+    /// The metadata of the newest revision of a leaf on a site, without its document, or `None`
+    /// for a localization without revisions: what the editorial workflow decides on before it
+    /// writes a revision.
+    ///
+    /// # Errors
+    ///
+    /// `Database` when the read fails.
+    pub(crate) async fn newest_revision(
+        &mut self,
+        leaf: LeafId,
+        site: &str,
+    ) -> Result<Option<RevisionMeta>, StorageError> {
+        reads::newest_revision(&mut self.exec(), leaf, site).await
+    }
 }
 
 impl Tx {

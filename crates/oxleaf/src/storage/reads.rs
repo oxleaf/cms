@@ -282,6 +282,24 @@ pub(crate) async fn revisions(
         .collect())
 }
 
+/// The metadata of the newest revision of a leaf on a site, without its document, or `None` for a
+/// localization without revisions.
+pub(crate) async fn newest_revision(
+    exec: &mut Exec<'_>,
+    leaf: LeafId,
+    site: &str,
+) -> Result<Option<RevisionMeta>, StorageError> {
+    let sql = format!(
+        "SELECT {REVISION_COLUMNS} FROM oxleaf_localizations c JOIN oxleaf_revisions r \
+         ON r.leaf_id = c.leaf_id AND r.site = c.site AND r.number = c.last_revision \
+         WHERE c.leaf_id = $1 AND c.site = $2"
+    );
+    Ok(exec
+        .fetch_optional::<MetaRow>(&sql, vec![leaf.into(), site.into()])
+        .await?
+        .map(|row| row.0))
+}
+
 /// One revision with its document, or `None`.
 pub(crate) async fn revision(
     exec: &mut Exec<'_>,

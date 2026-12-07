@@ -3,6 +3,8 @@
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use super::RevisionEvent;
+use super::revision::{self, Pointers, Record};
 use super::save::{self, LeafSaved};
 use crate::action::events::LeafCreated;
 use crate::action::{
@@ -11,7 +13,7 @@ use crate::action::{
 };
 use crate::audit::{AuditTargetDraft, TargetKind};
 use crate::auth::LeafAction;
-use crate::id::LeafId;
+use crate::id::{LeafId, RevisionId};
 use crate::schema::Applied;
 use crate::site::tree::{self, NewLeafPlace, Placement, Position};
 use crate::storage::{
@@ -142,16 +144,21 @@ impl Action for CreateLeaf {
             )
             .await
             .map_err(|error| placed(error, home))?;
-        let revision = save::record_revision(
+        let revision = revision::record(
             cx.tx(),
             leaf,
             &self.site,
-            "created",
-            json!({}),
-            &stamp,
-            None,
+            Record {
+                id: RevisionId::new(),
+                event: RevisionEvent::Created,
+                detail: json!({}),
+                stamp: &stamp,
+                autosave_run: None,
+                before: Pointers::default(),
+            },
         )
-        .await?;
+        .await?
+        .number;
         let status = cx
             .tx()
             .head(leaf, &self.site)

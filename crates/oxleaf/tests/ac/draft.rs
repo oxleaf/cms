@@ -80,6 +80,38 @@ fn problems(error: &Error) -> Vec<Value> {
 }
 
 #[laravel::test]
+async fn ac_draft_06_a_new_leaf_is_a_draft_with_one_revision_on_its_site_only() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let created = app
+        .as_user("eddie")
+        .dispatch(article("demo-en", json!({ "title": "Draft idea" })))
+        .await
+        .expect("eddie creates the article");
+
+    assert_eq!(created.version, Version::FIRST);
+    assert_eq!(created.revision, 1);
+    assert_eq!(created.status, Status::Draft);
+    assert_eq!(created.slug, "draft-idea");
+    assert_eq!(created.path, "/news/draft-idea");
+    let new = created.leaf.to_string();
+    let revisions = app
+        .as_user("eddie")
+        .read_json("revision_list", json!({ "leaf": new, "site": "demo-en" }))
+        .await
+        .expect("eddie lists the revisions");
+    let items = revisions["items"].as_array().expect("an items array");
+    assert_eq!(items.len(), 1, "{revisions:#}");
+    assert_eq!(items[0]["event"], "created");
+    let dutch = app
+        .as_user("ada")
+        .read_json("leaf_get", json!({ "leaf": new, "site": "demo-nl" }))
+        .await
+        .expect("ada reads the new leaf on demo-nl");
+    assert_eq!(dutch["status"], "disabled", "{dutch:#}");
+}
+
+#[laravel::test]
 async fn ac_draft_07_a_translator_may_not_create_a_leaf() {
     let app = TestApp::fixture(Fixture::Ux).await;
     let before = news_children(&app, "demo-nl").await;
@@ -729,6 +761,31 @@ async fn ac_draft_19_a_save_without_fields_and_slug_is_invalid_input() {
 
     assert_eq!(error.kind, ErrorKind::InvalidInput, "{error}");
     assert_eq!(current(&app, "ada", "leaf.about", "demo-en").await, base);
+}
+
+#[laravel::test]
+async fn ac_draft_20_reading_a_leaf_and_polling_its_presence_write_nothing() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let before = current(&app, "ada", "leaf.about", "demo-en").await;
+    let revisions = crate::revision::revision_count(&app, "leaf.about", "demo-en").await;
+
+    for _ in 0..5 {
+        draft(&app, "ada", "leaf.about", "demo-en").await;
+        app.as_user("ada")
+            .read_json(
+                "presence_poll",
+                json!({ "leaf": id("leaf.about"), "site": "demo-en" }),
+            )
+            .await
+            .expect("ada polls the presence on about");
+    }
+
+    assert_eq!(current(&app, "ada", "leaf.about", "demo-en").await, before);
+    assert_eq!(
+        crate::revision::revision_count(&app, "leaf.about", "demo-en").await,
+        revisions
+    );
+    assert!(app.write_log().is_empty(), "{:?}", app.write_log());
 }
 
 #[laravel::test]

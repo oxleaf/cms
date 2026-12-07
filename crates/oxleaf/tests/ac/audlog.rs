@@ -1230,6 +1230,63 @@ async fn ac_audlog_15_an_entry_keeps_the_actor_name_it_was_written_with() {
     assert_eq!(invited["actor"]["name"], "Ada Admin");
 }
 
+#[laravel::test]
+async fn ac_audlog_10_sign_in_reads_presence_ui_state_and_sign_out_write_no_entry() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let input = oxleaf::auth::SignIn {
+        email: "ada@oxleaf.test".to_owned(),
+        password: oxleaf::testing::FIXTURE_PASSWORD.into(),
+    };
+
+    let started = app
+        .scope(async move || oxleaf::auth::sign_in(input).await)
+        .await
+        .expect("ada signs in");
+    let about = json!({ "leaf": fixture_id("leaf.about").to_string(), "site": "demo-en" });
+    let ada = app.with_session(&started);
+    ada.read_json("leaf_get", about.clone())
+        .await
+        .expect("ada reads about");
+    ada.read_json("presence_poll", about)
+        .await
+        .expect("ada polls the presence on about");
+    let current = oxleaf::auth::CurrentUser {
+        user: started.user,
+        session: started.session,
+    };
+    app.scope(async move || {
+        oxleaf::auth::ui_state_set(
+            &current,
+            oxleaf::auth::UiStateSet {
+                sidebar_collapsed: Some(true),
+                ..oxleaf::auth::UiStateSet::default()
+            },
+        )
+        .await
+    })
+    .await
+    .expect("ada collapses the sidebar");
+    let session = started.session;
+    app.scope(async move || oxleaf::auth::sign_out(session).await)
+        .await
+        .expect("ada signs out");
+
+    // Each step happened: the poll and the UI state are stored, the session is gone.
+    assert_eq!(app.database().count("oxleaf_presence").await, 1);
+    let collapsed = app
+        .database()
+        .query(
+            "SELECT CASE WHEN sidebar_collapsed THEN 1 ELSE 0 END AS collapsed              FROM oxleaf_ui_state WHERE user_id = $1",
+            &[json!(fixture_id("user.ada").to_string())],
+        )
+        .await;
+    assert_eq!(collapsed.len(), 1, "{collapsed:?}");
+    assert_eq!(collapsed[0]["collapsed"], 1, "{collapsed:?}");
+    assert_eq!(app.database().count("oxleaf_sessions").await, 0);
+    let page = read_list(&app, "ada", json!({})).await;
+    assert_eq!(page["total"], 10, "{page:#}");
+}
+
 /// `ada` saves `fields` on `leaf.contact` (`demo-en`) at the current version: the version
 /// `leaf_get` returns to her.
 async fn ada_saves_contact(app: &TestApp, fields: Value) {

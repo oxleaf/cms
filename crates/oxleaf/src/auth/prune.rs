@@ -1,9 +1,9 @@
 //! `auth.prune`: the housekeeping job of the auth tables.
 //!
 //! It deletes the sessions that are no longer valid, the invitations whose `expires_at` is more
-//! than 30 days ago, the password resets whose `expires_at` is more than 24 hours ago, and the
-//! throttle rows whose window has ended. It writes no audit entry and reports no executed job. The
-//! presence rows arrive with `oxleaf_presence`, which adds them here.
+//! than 30 days ago, the password resets whose `expires_at` is more than 24 hours ago, the
+//! presence rows whose `last_seen_at` is more than 1 hour ago, and the throttle rows whose window
+//! has ended. It writes no audit entry and reports no executed job.
 
 use std::sync::Arc;
 
@@ -34,7 +34,8 @@ impl AuthPrune {
     }
 
     /// Deletes what is due at `now`, in one transaction; returns how many rows went. The deletes
-    /// use the query builder on the crate-private models inside the scope of that transaction.
+    /// use the query builder inside the scope of that transaction: on the crate-private models of
+    /// the auth tables, and on the presence store's table.
     pub(crate) async fn prune(&self, now: Timestamp) -> Result<u64, StorageError> {
         let now = crate::clock::truncate_to_millis(now);
         let mut tx = self.storage.begin().await?;
@@ -71,6 +72,7 @@ impl AuthPrune {
                     .delete()
                     .await
                     .map_err(database_error)?;
+                deleted += crate::editorial::presence::prune(&exec, now).await?;
                 // A window ends at its start plus the window of its limit, which the key's prefix
                 // names (`sign_in:` or `forgot:`). A prefix is the half-open range of keys up to
                 // the same text ending in `;`, the character after `:`: a plain comparison that

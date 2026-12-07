@@ -29,8 +29,8 @@ use crate::storage::{
     LeafSummary as Stored, ParentRef, StorageRead, Usage, UsageQuery, UsageTarget, Variant, Version,
 };
 
-/// What the three reads need to be listed and to run: `view` somewhere.
-const VIEW: &[Permission] = &[Permission::Leaf(LeafAction::View)];
+/// What the reads of a leaf need to be listed and to run: `view` somewhere.
+pub(super) const VIEW: &[Permission] = &[Permission::Leaf(LeafAction::View)];
 
 /// The page size of `tree_list` when the input leaves it out.
 const TREE_PER_PAGE: u32 = 100;
@@ -504,7 +504,7 @@ impl Read for LeafUsages {
 }
 
 /// The registered site with this handle.
-fn site_of<'a>(cx: &'a ReadCx<'_>, handle: &Handle) -> Result<&'a Site, Error> {
+pub(super) fn site_of<'a>(cx: &'a ReadCx<'_>, handle: &Handle) -> Result<&'a Site, Error> {
     cx.sites()
         .site(handle)
         .ok_or_else(|| Error::not_found("site", handle.as_str()))

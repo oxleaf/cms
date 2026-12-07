@@ -822,6 +822,9 @@ async fn the_reads_of_the_slice_are_in_the_registry_with_their_meta() {
             ("audit_list", false, true, false),
             ("leaf_get", false, true, true),
             ("leaf_usages", false, true, false),
+            ("presence_poll", false, false, false),
+            ("revision_get", false, true, false),
+            ("revision_list", false, true, false),
             ("role_get", true, true, false),
             ("role_list", true, true, false),
             ("schema_describe", false, true, true),
@@ -857,7 +860,37 @@ async fn the_reads_of_the_slice_are_in_the_registry_with_their_meta() {
         reads.get("leaf_usages").expect("leaf_usages").input_schema["required"],
         json!(["leaf"])
     );
-    for name in ["leaf_get", "tree_list", "leaf_usages"] {
+    assert_eq!(
+        reads
+            .get("revision_list")
+            .expect("revision_list")
+            .input_schema["required"],
+        json!(["leaf", "site"])
+    );
+    let revision_get = reads.get("revision_get").expect("revision_get");
+    assert_eq!(
+        revision_get.input_schema["required"],
+        json!(["leaf", "site", "revision"])
+    );
+    assert_eq!(
+        reads
+            .get("presence_poll")
+            .expect("presence_poll")
+            .input_schema["required"],
+        json!(["leaf", "site"])
+    );
+    assert_eq!(
+        revision_get.input_schema["properties"]["revision"]["minimum"],
+        1
+    );
+    for name in [
+        "leaf_get",
+        "tree_list",
+        "leaf_usages",
+        "revision_list",
+        "revision_get",
+        "presence_poll",
+    ] {
         let entry = reads.get(name).expect("registered");
         assert_eq!(
             entry.meta.needs,
@@ -949,6 +982,15 @@ async fn the_outputs_of_the_reads_fit_their_output_schemas() {
         .await
         .expect("ada signs in");
 
+    // eddie has leaf.helloOxleaf open, so ada's poll lists him.
+    app.as_user("eddie")
+        .read_json(
+            "presence_poll",
+            json!({ "leaf": fixture_id("leaf.helloOxleaf").to_string(), "site": "demo-en" }),
+        )
+        .await
+        .expect("eddie polls");
+
     let mut checked = Vec::new();
     for (name, input) in [
         ("schema_describe", json!({})),
@@ -1007,6 +1049,38 @@ async fn the_outputs_of_the_reads_fit_their_output_schemas() {
         (
             "leaf_usages",
             json!({ "leaf": fixture_id("leaf.contact").to_string() }),
+        ),
+        (
+            "revision_list",
+            json!({ "leaf": fixture_id("leaf.spring").to_string(), "site": "demo-en" }),
+        ),
+        (
+            "revision_list",
+            json!({ "leaf": fixture_id("leaf.team").to_string(), "site": "demo-nl" }),
+        ),
+        (
+            "revision_get",
+            json!({
+                "leaf": fixture_id("leaf.services").to_string(),
+                "site": "demo-en",
+                "revision": 2
+            }),
+        ),
+        (
+            "revision_get",
+            json!({
+                "leaf": fixture_id("leaf.helloOxleaf").to_string(),
+                "site": "demo-en",
+                "revision": 3
+            }),
+        ),
+        (
+            "presence_poll",
+            json!({ "leaf": fixture_id("leaf.helloOxleaf").to_string(), "site": "demo-en" }),
+        ),
+        (
+            "presence_poll",
+            json!({ "leaf": fixture_id("leaf.team").to_string(), "site": "demo-nl" }),
         ),
     ] {
         let output = app
@@ -1196,7 +1270,7 @@ const REVOKE_NEEDS: &[oxleaf::action::Permission] = &[
 
 /// The leaf actions so far; [`the_leaf_actions_are_in_the_registry_with_the_meta_and_inputs`]
 /// checks their entries.
-const LEAF_ACTIONS: [&str; 2] = ["leaf_create", "leaf_update"];
+const LEAF_ACTIONS: [&str; 3] = ["leaf_create", "leaf_update", "revision_restore"];
 
 /// The nine user-only actions so far in wire-name order.
 const USER_ACTIONS: [Expected; 9] = [
@@ -1388,6 +1462,14 @@ async fn the_outputs_of_the_user_account_and_token_actions_fit_their_output_sche
         .await
         .expect("ada reads leaf.contact")["version"]
         .clone();
+    let services_version = ada
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": uid("leaf.services"), "site": "demo-en" }),
+        )
+        .await
+        .expect("ada reads leaf.services")["version"]
+        .clone();
 
     let mut checked = Vec::new();
     for (wire, input) in [
@@ -1429,6 +1511,13 @@ async fn the_outputs_of_the_user_account_and_token_actions_fit_their_output_sche
                 "fields": { "title": "Schema check" },
             }),
         ),
+        (
+            "revision_restore",
+            json!({
+                "leaf": uid("leaf.services"), "site": "demo-en",
+                "base_version": services_version, "revision": 2,
+            }),
+        ),
     ] {
         let output = ada
             .dispatch_json(wire, input)
@@ -1442,8 +1531,8 @@ async fn the_outputs_of_the_user_account_and_token_actions_fit_their_output_sche
     }
     assert_eq!(checked.len(), actions.all().len());
     // Every change wrote one audit entry, emitted one event and recorded one write.
-    assert_eq!(app.events().len(), 11);
-    assert_eq!(app.write_log().len(), 11);
+    assert_eq!(app.events().len(), 12);
+    assert_eq!(app.write_log().len(), 12);
 }
 
 #[laravel::test]
@@ -1571,6 +1660,52 @@ async fn the_leaf_actions_are_in_the_registry_with_the_meta_and_inputs() {
             "{optional} takes no null: {properties:#}"
         );
     }
+
+    let restore = actions.get("revision_restore").expect("registered");
+    let meta = &restore.meta;
+    assert_eq!(
+        (meta.name, meta.audit_code, meta.event, meta.title),
+        (
+            "RestoreRevision",
+            "restored",
+            "RevisionRestored",
+            "Restore a revision"
+        )
+    );
+    assert_eq!(
+        meta.needs,
+        [oxleaf::action::Permission::Leaf(
+            oxleaf::auth::LeafAction::Edit
+        )]
+    );
+    assert!(!meta.user_only);
+    assert_eq!([meta.cli, meta.mcp, meta.destructive], [true, true, false]);
+    assert_eq!(
+        actions
+            .by_name("RestoreRevision")
+            .map(|entry| entry.meta.wire_name),
+        Some("revision_restore")
+    );
+    let schema = &restore.input_schema;
+    assert_eq!(
+        property_keys(schema),
+        ["leaf", "site", "base_version", "revision"]
+    );
+    let mut required: Vec<&str> = schema["required"]
+        .as_array()
+        .expect("a required list")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    required.sort_unstable();
+    assert_eq!(required, ["base_version", "leaf", "revision", "site"]);
+    let properties = &schema["properties"];
+    assert_eq!(properties["leaf"]["format"], "uuid", "{properties:#}");
+    assert_eq!(properties["base_version"]["type"], "integer");
+    assert_eq!(properties["base_version"]["minimum"], 1, "{properties:#}");
+    assert_eq!(properties["revision"]["type"], "integer");
+    assert_eq!(properties["revision"]["minimum"], 1, "{properties:#}");
+    assert_eq!(properties["site"]["maxLength"], 64, "{properties:#}");
 }
 
 /// The `StaleVersion` error of AC-ACTION-77: version 8, by Eddie Editor, at the fixtures' now.
@@ -2395,6 +2530,18 @@ async fn reads_change_nothing_and_record_nothing() {
             json!({ "site": "demo-en", "parent": uid("leaf.home") }),
         ),
         ("leaf_usages", json!({ "leaf": uid("leaf.contact") })),
+        (
+            "revision_list",
+            json!({ "leaf": uid("leaf.about"), "site": "demo-en" }),
+        ),
+        (
+            "revision_get",
+            json!({ "leaf": uid("leaf.about"), "site": "demo-en", "revision": 1 }),
+        ),
+        (
+            "presence_poll",
+            json!({ "leaf": uid("leaf.about"), "site": "demo-en" }),
+        ),
     ] {
         app.as_user("eddie")
             .read_json(name, input)

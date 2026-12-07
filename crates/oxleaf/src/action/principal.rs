@@ -46,6 +46,18 @@ impl From<Source> for crate::storage::StampSource {
     }
 }
 
+impl From<crate::storage::StampSource> for Source {
+    fn from(source: crate::storage::StampSource) -> Self {
+        use crate::storage::StampSource;
+        match source {
+            StampSource::Admin => Self::Admin,
+            StampSource::Cli => Self::Cli,
+            StampSource::Mcp => Self::Mcp,
+            StampSource::Scheduler => Self::Scheduler,
+        }
+    }
+}
+
 /// Who acts: a user, an agent token with its owner, or the `system` actor.
 ///
 /// The bare JSON form, which the write log and events use: `{ "kind": "user", "user": id }`, `{

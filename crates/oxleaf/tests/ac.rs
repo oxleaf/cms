@@ -14,6 +14,8 @@ mod audlog;
 mod bench;
 #[path = "ac/cli.rs"]
 mod cli;
+#[path = "ac/conc.rs"]
+mod conc;
 #[path = "ac/dbpar.rs"]
 mod dbpar;
 #[path = "ac/draft.rs"]
@@ -46,6 +48,8 @@ mod panel;
 mod rbac;
 #[path = "ac/relidx.rs"]
 mod relidx;
+#[path = "ac/revision.rs"]
+mod revision;
 #[path = "ac/rtext.rs"]
 mod rtext;
 #[path = "ac/schema.rs"]

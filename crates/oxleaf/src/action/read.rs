@@ -48,7 +48,8 @@ pub struct ReadMeta {
 }
 
 /// What a read sees: the principal, the app clock's now, the schema description, the sites,
-/// permission evaluation and read access to storage. No transaction, no way to write content.
+/// permission evaluation and read access to storage. No transaction, no way to write content; the
+/// one thing a read records is presence, through the presence store.
 pub struct ReadCx<'a> {
     principal: &'a Principal,
     now: Timestamp,
@@ -111,6 +112,11 @@ impl ReadCx<'_> {
     /// Reads on the default connection: the auth tables and the roles.
     pub(crate) fn reader(&self) -> &crate::storage::Reader {
         &self.runtime.reader
+    }
+
+    /// The presence store, for `presence_poll`: the one state a read records that is not content.
+    pub(crate) fn presence(&self) -> &crate::editorial::presence::PresenceStore {
+        &self.runtime.presence
     }
 
     /// The session of the request the read runs for: the context that the transport set after

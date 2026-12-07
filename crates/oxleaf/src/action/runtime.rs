@@ -8,6 +8,8 @@ use crate::audit::{ActorKind, ActorRef, AuditLog};
 use crate::auth::token::TokenRecord;
 use crate::auth::{Access, UserStatus};
 use crate::clock::Clock;
+use crate::editorial::presence::PresenceStore;
+use crate::install::OxleafConfig;
 use crate::schema::SchemaDescription;
 use crate::site::SiteRegistry;
 use crate::storage::{Reader, Storage, Tx};
@@ -22,6 +24,8 @@ pub(crate) struct Runtime {
     pub(crate) clock: Arc<dyn Clock>,
     /// Reads on the default connection without a `Tx`: the actor's status.
     pub(crate) reader: Reader,
+    /// Who has which leaf open: what `presence_poll` records and lists.
+    pub(crate) presence: PresenceStore,
 }
 
 impl std::fmt::Debug for Runtime {
@@ -31,7 +35,7 @@ impl std::fmt::Debug for Runtime {
 }
 
 /// What actions and reads run with: the app's storage, permission evaluation, audit log and clock,
-/// and a reader of its default connection.
+/// a reader of its default connection, and the presence store with the app's poll interval.
 #[laravel::container::singleton]
 async fn runtime(
     storage: Arc<dyn Storage>,
@@ -43,6 +47,11 @@ async fn runtime(
     container: laravel::container::Container,
 ) -> laravel::Result<Runtime> {
     let reader = crate::install::storage_reader(&container).await?;
+    let poll_interval_ms = container
+        .config()
+        .section::<OxleafConfig>()
+        .poll_interval_ms;
+    let presence = PresenceStore::new(Arc::clone(&storage), poll_interval_ms);
     Ok(Runtime {
         storage,
         access,
@@ -51,6 +60,7 @@ async fn runtime(
         sites,
         clock,
         reader,
+        presence,
     })
 }
 

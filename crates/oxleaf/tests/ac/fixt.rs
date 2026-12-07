@@ -5,6 +5,7 @@
 //! carry no AC ID. Every test runs on both databases.
 
 use laravel::time::Timestamp;
+use oxleaf::audit::{AuditList, AuditLog};
 use oxleaf::editorial::Status;
 use oxleaf::id::{AssetId, LeafId, RevisionId, TokenId, UserId};
 use oxleaf::schema::{AssetFacts, LeafFacts, RefLookup, SchemaDescription, Tier};
@@ -14,7 +15,7 @@ use oxleaf::testing::ux::FIXTURE_AGENT_TOKEN;
 use oxleaf::testing::{FIXTURE_PASSWORD, Fixture, TestApp, fixture_id};
 use serde_json::{Value, json};
 
-use crate::schemas::lab;
+use crate::schemas::{harness_mini, lab};
 
 /// The leaf of a symbolic name of the UX seed.
 fn leaf(app: &TestApp, name: &str) -> LeafId {
@@ -1081,6 +1082,56 @@ async fn a_test_seeds_a_leaf_through_the_seed_writer() {
         oxleaf::clock::Clock::now(app.clock()),
         at("2026-11-11T10:00:00Z")
     );
+}
+
+#[laravel::test]
+async fn ac_fixt_30_a_seed_written_through_the_seed_writer_records_no_audit_entry_and_no_write() {
+    let app = harness_mini::builder().build().await;
+    {
+        let mut seed = app.seed();
+        seed.at("2026-11-10T09:00:00Z");
+        seed.leaf(
+            "leaf.lab.a",
+            "note",
+            None,
+            "lab-en",
+            "a",
+            json!({ "title": "A" }),
+            By::User("user.uma"),
+        )
+        .await;
+        seed.publish("leaf.lab.a", "lab-en", By::User("user.uma"))
+            .await;
+    }
+    let a = fixture_id("leaf.lab.a").to_string();
+    let uma = app.as_user("uma");
+
+    let detail = uma
+        .read_json("leaf_get", json!({ "leaf": a, "site": "lab-en" }))
+        .await
+        .expect("uma reads the leaf");
+    let revisions = uma
+        .read_json("revision_list", json!({ "leaf": a, "site": "lab-en" }))
+        .await
+        .expect("uma lists the revisions");
+    let audit = app
+        .resolve::<AuditLog>()
+        .list(AuditList::default())
+        .await
+        .expect("the audit log reads");
+
+    assert_eq!(detail["leaf"], a, "{detail:#}");
+    assert_eq!(detail["status"], "published", "{detail:#}");
+    let times: Vec<&Value> = revisions["items"]
+        .as_array()
+        .expect("an items array")
+        .iter()
+        .map(|item| &item["at"])
+        .collect();
+    assert_eq!(times, ["2026-11-10T09:00:00Z", "2026-11-10T09:00:00Z"]);
+    assert_eq!(audit.total, 0);
+    assert!(audit.items.is_empty());
+    assert!(app.write_log().is_empty(), "{:?}", app.write_log());
 }
 
 #[laravel::test]

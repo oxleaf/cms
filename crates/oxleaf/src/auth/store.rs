@@ -549,6 +549,23 @@ pub(crate) async fn users_in(exec: &mut Exec<'_>) -> Result<Vec<UserRecord>, Err
     rows.into_iter().map(UserRecord::try_from).collect()
 }
 
+/// The users with these identifiers that exist, in no particular order, on any `Exec`; the callers
+/// order them. An empty list reads nothing.
+pub(crate) async fn users_among(
+    exec: &mut Exec<'_>,
+    ids: &[UserId],
+) -> Result<Vec<UserRecord>, Error> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows: Vec<models::User> = table::<models::User>(exec)?
+        .filter(models::User::id.is_in(ids.iter().copied()))
+        .get()
+        .await
+        .map_err(query_error)?;
+    rows.into_iter().map(UserRecord::try_from).collect()
+}
+
 /// A stored role assignment with its user and the site group its scope lies in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StoredAssignment {

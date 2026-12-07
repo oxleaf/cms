@@ -4,8 +4,9 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use super::lifecycle;
-use super::save::{self, LeafSaved};
+use super::RevisionEvent;
+use super::revision::{self, Pointers, Record};
+use super::save::{self, Draft, LeafSaved};
 use crate::action::events::LeafUpdated;
 use crate::action::{
     Action, ActionCx, ActionMeta, AuditDraft, Error, ErrorData, ErrorKind, EventMeta, Handle,
@@ -13,18 +14,18 @@ use crate::action::{
 };
 use crate::audit::{AuditTargetDraft, TargetKind};
 use crate::auth::LeafAction;
-use crate::id::LeafId;
+use crate::id::{LeafId, RevisionId};
 use crate::schema::{Applied, Fields, SchemaDescription};
 use crate::site::shared::{WriteContext, changed_shared_paths, sync_shared};
 use crate::site::tree;
-use crate::storage::{
-    Document, DraftWrite, LeafSummary, StorageError, StorageRead as _, Variant, Version,
-};
+use crate::storage::{Document, DraftWrite, LeafSummary, StorageRead as _, Version};
 
 /// Saves the working draft of a leaf on one site: the fields that `fields` names replace their
 /// values and every other field keeps its stored value; `slug` changes the draft slug. The save
 /// grows the version by 1 and appends a revision `updated`, also when the values equal the stored
-/// ones.
+/// ones. A save of an autosave run updates the run's revision instead while the working draft
+/// still points to it, the same actor wrote it and neither the live version nor the scheduled
+/// snapshot holds it; such a save writes no audit entry.
 ///
 /// A slug saved on a localization without a live version becomes the current slug at once; with a
 /// live version it waits in the working draft until that draft goes live or the live version is
@@ -45,7 +46,8 @@ pub struct UpdateLeaf {
     /// The slug on `site`, normalized before it is checked.
     #[serde(default)]
     pub slug: Option<String>,
-    /// The autosave run of the preview this save belongs to.
+    /// The autosave run of the preview this save belongs to: the saves of one run by one actor
+    /// share one revision.
     #[serde(default)]
     pub autosave_run: Option<Uuid>,
 }
@@ -78,7 +80,7 @@ impl Action for UpdateLeaf {
         if self.fields.is_none() && self.slug.is_none() {
             return Err(nothing_to_save());
         }
-        let target = self.target(cx).await?;
+        let target = save::draft_of(cx, self.leaf, &self.site).await?;
         let changes_shared = self.changes_shared(cx.schema(), &target);
         cx.access()
             .update(cx.principal(), self.leaf, &self.site, changes_shared)
@@ -88,9 +90,9 @@ impl Action for UpdateLeaf {
     }
 
     async fn validate(&self, cx: &mut ActionCx<'_>) -> Result<(), Error> {
-        let target = match cx.carried::<Target>() {
+        let target = match cx.carried::<Draft>() {
             Some(target) => target,
-            None => self.target(cx).await?,
+            None => save::draft_of(cx, self.leaf, &self.site).await?,
         };
         let checked = self.checked(cx, target).await?;
         cx.carry(checked);
@@ -106,7 +108,7 @@ impl Action for UpdateLeaf {
         } = match cx.carried::<Checked>() {
             Some(checked) => checked,
             None => {
-                let target = self.target(cx).await?;
+                let target = save::draft_of(cx, self.leaf, &self.site).await?;
                 self.checked(cx, target).await?
             }
         };
@@ -133,21 +135,26 @@ impl Action for UpdateLeaf {
                 },
             )
             .await
-            .map_err(|error| refused(error, self.base_version))?;
+            .map_err(|error| save::refused(error, self.base_version))?;
         if !summary.has_live && summary.slug.as_deref() != Some(draft_slug.as_str()) {
             let now = cx.now();
             tree::apply_slug_at(cx.tx(), leaf, &site, &draft_slug, now).await?;
         }
-        let revision = save::record_revision(
+        let recorded = revision::record(
             cx.tx(),
             leaf,
             &site,
-            "updated",
-            json!({}),
-            &stamp,
-            self.autosave_run,
+            Record {
+                id: RevisionId::new(),
+                event: RevisionEvent::Updated,
+                detail: json!({}),
+                stamp: &stamp,
+                autosave_run: self.autosave_run,
+                before: Pointers::of(&summary),
+            },
         )
         .await?;
+        let revision = recorded.number;
         let synced_sites = match &applied {
             Some(applied) => {
                 let principal = cx.principal().clone();
@@ -211,17 +218,10 @@ impl Action for UpdateLeaf {
             path: saved.path.unwrap_or_default(),
             synced_sites,
         };
-        Ok(Outcome::changed(output, audit, vec![Box::new(event)]))
+        let mut outcome = Outcome::changed(output, audit, vec![Box::new(event)]);
+        outcome.audit_entry = !recorded.coalesced;
+        Ok(outcome)
     }
-}
-
-/// The localization the save targets, as `authorize` read it.
-struct Target {
-    summary: LeafSummary,
-    /// The working draft's document; `None` for a localization without one. For a leaf in the
-    /// trash, the document of the revision its working draft points to, which holds the same
-    /// content.
-    document: Option<Document>,
 }
 
 /// What `validate` found valid, for `execute`.
@@ -236,45 +236,9 @@ struct Checked {
 }
 
 impl UpdateLeaf {
-    /// The localization of the leaf on the site, in the tree or in the trash.
-    ///
-    /// # Errors
-    ///
-    /// `NotFound` for an unknown site (`site`), and for a leaf that does not exist or is not in the
-    /// site's group (`leaf`); the storage errors of the reads.
-    async fn target(&self, cx: &mut ActionCx<'_>) -> Result<Target, Error> {
-        if cx.sites().site(&self.site).is_none() {
-            return Err(Error::not_found("site", self.site.as_str()));
-        }
-        if let Some(stored) = cx.tx().load(self.leaf, &self.site, Variant::Draft).await? {
-            return Ok(Target {
-                summary: stored.summary,
-                document: Some(stored.document),
-            });
-        }
-        let Some(summary) = cx
-            .tx()
-            .localizations(self.leaf)
-            .await?
-            .into_iter()
-            .find(|row| row.site == self.site.as_str())
-        else {
-            return Err(Error::not_found("leaf", self.leaf.to_string()));
-        };
-        let document = match (summary.trashed_in, summary.draft_revision) {
-            (Some(_), Some(number)) => cx
-                .tx()
-                .revision(self.leaf, &self.site, number)
-                .await?
-                .map(|revision| revision.document),
-            _ => None,
-        };
-        Ok(Target { summary, document })
-    }
-
     /// Whether the save changes a shared value: a shared field named in `fields` whose value
     /// differs from the stored one. Without a stored document every named shared field counts.
-    fn changes_shared(&self, schema: &SchemaDescription, target: &Target) -> bool {
+    fn changes_shared(&self, schema: &SchemaDescription, target: &Draft) -> bool {
         let Some(input) = &self.fields else {
             return false;
         };
@@ -300,24 +264,9 @@ impl UpdateLeaf {
     /// `base_version` is the working draft's version, the save tier of `fields` applied to the
     /// stored working draft, then the slug. A slug that fails is reported together with the
     /// problems of the content, after them.
-    async fn checked(&self, cx: &mut ActionCx<'_>, target: Target) -> Result<Checked, Error> {
-        let Target { summary, document } = target;
-        if let Some(item) = summary.trashed_in {
-            return Err(Error::from(StorageError::Trashed {
-                leaf: self.leaf,
-                item,
-            }));
-        }
-        if !lifecycle::enabled(&summary) {
-            return Err(Error::conflict(
-                "not_enabled",
-                json!({ "site": self.site.as_str() }),
-                format!("The leaf is not enabled on {}.", self.site),
-            ));
-        }
-        if summary.version != Some(self.base_version) {
-            return Err(stale(&summary, self.base_version));
-        }
+    async fn checked(&self, cx: &mut ActionCx<'_>, target: Draft) -> Result<Checked, Error> {
+        let Draft { summary, document } = target;
+        save::check_state(&summary, self.leaf, &self.site, self.base_version)?;
         let Some(stored) = document else {
             return Err(Error::new(
                 ErrorKind::Internal,
@@ -388,63 +337,4 @@ fn nothing_to_save() -> Error {
     );
     error.message = "Missing field in the input: give fields or slug.".to_owned();
     error
-}
-
-/// The `StaleVersion` error of a save based on `base`: the current version, the last writer and
-/// the time of that write, with the message an agent reads to retry.
-fn stale(summary: &LeafSummary, base: Version) -> Error {
-    match (
-        summary.version,
-        summary.draft_actor,
-        summary.draft_updated_at,
-    ) {
-        (Some(current), Some(actor), Some(at)) => stale_version(
-            current,
-            crate::storage::actor_ref(actor, &summary.draft_actor_names),
-            at,
-            base,
-        ),
-        _ => Error::new(
-            ErrorKind::Internal,
-            format!(
-                "the working draft of {} on {} has no version or stamp",
-                summary.id, summary.site
-            ),
-            ErrorData::None,
-        ),
-    }
-}
-
-fn stale_version(
-    current: Version,
-    actor: crate::audit::ActorRef,
-    at: laravel::time::Timestamp,
-    base: Version,
-) -> Error {
-    Error::new(
-        ErrorKind::StaleVersion,
-        format!(
-            "The working draft is at version {current}, not {base}. Read the leaf again and \
-             retry with base_version {current}."
-        ),
-        ErrorData::StaleVersion {
-            current_version: current,
-            actor,
-            at,
-        },
-    )
-}
-
-/// A storage error of the checked write: another writer that came first is `StaleVersion` with the
-/// message of a stale save; any other error as storage reports it.
-fn refused(error: StorageError, base: Version) -> Error {
-    match error {
-        StorageError::Stale {
-            current,
-            actor,
-            names,
-            at,
-        } => stale_version(current, crate::storage::actor_ref(actor, &names), at, base),
-        error => Error::from(error),
-    }
 }

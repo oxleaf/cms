@@ -20,7 +20,10 @@
 //! broken test.
 //!
 //! The storage-level calls are `at`, `source`, `leaf`, `localize`, `save`, `publish` and
-//! `trash_leaf`. `user`, `invitation` and `ui_state` write through `oxleaf::auth::provision` and
+//! `trash_leaf`. Their revisions go through the function behind
+//! `oxleaf::editorial::record_revision`, with the seed's fixed revision ids, which points the
+//! working draft to each; the writer itself points only the live version and the scheduled
+//! snapshot. `user`, `invitation` and `ui_state` write through `oxleaf::auth::provision` and
 //! the auth module's store, `audit` through `AuditLog::append`, and `token` through
 //! `oxleaf::auth::provision::token`. Schedules, assets, folders and redirects arrive with their
 //! stores.
@@ -46,12 +49,14 @@ use crate::audit::{
 use crate::auth::provision::{self, ProvisionToken};
 use crate::auth::{TokenScopes, UserStatus};
 use crate::clock::TestClock;
+use crate::editorial::RevisionEvent;
+use crate::editorial::revision::{self, Pointers, Record};
 use crate::id::{AssetId, LeafId, RevisionId, TokenId, UserId};
 use crate::schema::{ApplyError, AssetFacts, Fields, LeafFacts, RefLookup, SchemaDescription};
 use crate::site::SiteRegistry;
 use crate::storage::{
-    DocKind, Document, DraftWrite, NewLeaf, NewLocalization, NewRevision, ParentRef, PublishFrom,
-    Stamp, StampActor, StampNames, StampSource, Storage, StorageRead as _, Tx, Variant,
+    DocKind, Document, DraftWrite, NewLeaf, NewLocalization, ParentRef, PublishFrom, Stamp,
+    StampActor, StampNames, StampSource, Storage, StorageRead as _, Tx, Variant,
 };
 
 /// Who a seed call is made by: a symbolic name, `"user.ada"` or `"token.contentAgent"`.
@@ -207,7 +212,8 @@ impl<'a> SeedWriter<'a> {
     /// A new leaf with its localization and working draft on one site, and revision 1
     /// ("created"), as `CreateLeaf` stores them. `parent` `None` puts the leaf at the root that
     /// fits its content type: the root leaf `/` for a routable type, `/_data` for another. The
-    /// leaf becomes the last child of its parent.
+    /// leaf becomes the last child of its parent. The root leaf's slug is the empty string on
+    /// every site, whatever `slug` says.
     ///
     /// # Panics
     ///
@@ -252,7 +258,7 @@ impl<'a> SeedWriter<'a> {
             .handle()
             .to_owned();
         let document = Document {
-            slug: slug.to_owned(),
+            slug: slug_at(parent, slug),
             fields: applied(&target.schema, content_type, None, fields, name),
         };
 
@@ -284,7 +290,7 @@ impl<'a> SeedWriter<'a> {
             name,
             site,
             number,
-            "created",
+            RevisionEvent::Created,
             json!({}),
             &stamp,
         )
@@ -293,7 +299,7 @@ impl<'a> SeedWriter<'a> {
     }
 
     /// The leaf on another site of its group: localization, working draft, revision 1
-    /// ("created").
+    /// ("created"). The root leaf's slug is the empty string, whatever `slug` says.
     ///
     /// # Panics
     ///
@@ -311,9 +317,9 @@ impl<'a> SeedWriter<'a> {
 
         let mut tx = begin(target, name).await;
         let stamp = self.stamp(&mut tx, by).await;
-        let content_type = content_type_of(&mut tx, leaf, name).await;
+        let (content_type, parent) = placed(&mut tx, leaf, name).await;
         let document = Document {
-            slug: slug.to_owned(),
+            slug: slug_at(parent, slug),
             fields: applied(&target.schema, &content_type, None, fields, name),
         };
         tx.create_localization(
@@ -332,7 +338,7 @@ impl<'a> SeedWriter<'a> {
             name,
             site,
             number,
-            "created",
+            RevisionEvent::Created,
             json!({}),
             &stamp,
         )
@@ -394,7 +400,7 @@ impl<'a> SeedWriter<'a> {
             name,
             site,
             number,
-            "updated",
+            RevisionEvent::Updated,
             json!({}),
             &stamp,
         )
@@ -442,7 +448,7 @@ impl<'a> SeedWriter<'a> {
             name,
             site,
             number,
-            "published",
+            RevisionEvent::Published,
             json!({}),
             &stamp,
         )
@@ -496,7 +502,7 @@ impl<'a> SeedWriter<'a> {
             name,
             site,
             number,
-            "scheduled",
+            RevisionEvent::Scheduled,
             details,
             &stamp,
         )
@@ -966,10 +972,10 @@ impl<'a> SeedWriter<'a> {
         *counted
     }
 
-    /// Appends revision `number` of a localization from its working draft, as `record_revision`
-    /// does: the event, the details (`{}` when there are none), the stamp, no autosave run; the
-    /// working draft then points to it. Its id is the UUID of `revision.<leaf
-    /// name>.<site>.<number>`.
+    /// Records revision `number` of a localization from its working draft through the editorial
+    /// module's revision function: the event, the details (`{}` when there are none), the stamp,
+    /// no autosave run; the working draft then points to it. Its id is the UUID of
+    /// `revision.<leaf name>.<site>.<number>`.
     #[allow(
         clippy::too_many_arguments,
         reason = "every member of the revision is given"
@@ -981,28 +987,28 @@ impl<'a> SeedWriter<'a> {
         name: &str,
         site: &str,
         number: u32,
-        event: &str,
+        event: RevisionEvent,
         details: Value,
         stamp: &Stamp,
     ) {
         let id = self.remember_revision(name, site, number);
-        let appended = tx
-            .append_revision(
-                leaf,
-                site,
-                NewRevision {
-                    id: RevisionId::from_uuid(id).expect("never nil"),
-                    event: event.to_owned(),
-                    from: DocKind::Draft,
-                    details: Some(details),
-                    autosave_run: None,
-                    stamp: stamp.clone(),
-                },
-            )
-            .await
-            .unwrap_or_else(|error| panic!("seed: revision {number} of {name} on {site}: {error}"));
+        let recorded = revision::record(
+            tx,
+            leaf,
+            site,
+            Record {
+                id: RevisionId::from_uuid(id).expect("never nil"),
+                event,
+                detail: details,
+                stamp,
+                autosave_run: None,
+                before: Pointers::default(),
+            },
+        )
+        .await
+        .unwrap_or_else(|error| panic!("seed: revision {number} of {name} on {site}: {error}"));
         assert_eq!(
-            appended, number,
+            recorded.number, number,
             "seed: the revision of {name} on {site} got another number"
         );
     }
@@ -1082,13 +1088,23 @@ async fn commit(tx: Tx, name: &str) {
         .unwrap_or_else(|error| panic!("seed: committing {name}: {error}"));
 }
 
-/// The content type of a stored leaf, from any of its localizations.
-async fn content_type_of(tx: &mut Tx, leaf: LeafId, name: &str) -> String {
-    tx.localizations(leaf)
+/// The content type and the parent of a stored leaf, from any of its localizations.
+async fn placed(tx: &mut Tx, leaf: LeafId, name: &str) -> (String, ParentRef) {
+    let row = tx
+        .localizations(leaf)
         .await
         .unwrap_or_else(|error| panic!("seed: reading {name}: {error}"))
         .into_iter()
         .next()
-        .unwrap_or_else(|| panic!("seed: no leaf {name}"))
-        .content_type
+        .unwrap_or_else(|| panic!("seed: no leaf {name}"));
+    (row.content_type, row.parent)
+}
+
+/// The slug a seed stores for a leaf under `parent`: the root leaf has the empty slug on every
+/// site, so a seed that names one for it does not break the tree.
+fn slug_at(parent: ParentRef, slug: &str) -> String {
+    match parent {
+        ParentRef::SiteRoot => String::new(),
+        ParentRef::DataRoot | ParentRef::Leaf(_) => slug.to_owned(),
+    }
 }

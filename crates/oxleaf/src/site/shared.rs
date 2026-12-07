@@ -9,7 +9,8 @@
 //!   write may change none.
 //! - [`sync_shared`] writes the changed values into the working drafts of the other sites, in the
 //!   transaction of the write. Each written draft grows its version and gets a revision `updated`
-//!   with the detail `synced_from`.
+//!   with the detail `synced_from`, which a later save of the same autosave run updates in place
+//!   as it does on the site of the write.
 //!
 //! Live versions and scheduled snapshots are copies: they keep an older shared value until their
 //! site publishes again.
@@ -23,7 +24,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::action::{Actor, Error, Principal};
-use crate::id::{AssetId, LeafId};
+use crate::editorial::RevisionEvent;
+use crate::editorial::revision::{self, Pointers, Record};
+use crate::id::{AssetId, LeafId, RevisionId};
 use crate::schema::{
     ApplyError, AssetFacts, FieldPath, Fields, LeafFacts, RefLookup, SchemaDescription,
 };
@@ -77,7 +80,9 @@ pub fn changed_shared_paths(
 ///    document stays as it is. The drafts are written in one step, in ascending site handle
 ///    order, without a version check; each one's version grows by 1.
 /// 3. Each written site gets a revision `updated` with the detail `{ "synced_from": site }`, by
-///    the actor and source of `write` and with its autosave run.
+///    the actor and source of `write` and with its autosave run. Each site decides by its own
+///    revisions whether a save of that run joins its revision of the run instead, by the rule of
+///    `editorial::record_revision`.
 /// 4. A site where the leaf is absent has no document and gets none.
 ///
 /// Returns the handles of the written sites, in group order. The time of the writes is the time
@@ -166,14 +171,23 @@ pub async fn sync_shared(
     writes.sort_by(|a, b| a.0.cmp(&b.0));
     let written = tx.write_drafts(leaf, writes).await?;
     for (handle, _) in &written {
-        crate::editorial::record_revision(
+        let before = rows
+            .iter()
+            .find(|row| row.site == *handle)
+            .map(Pointers::of)
+            .unwrap_or_default();
+        revision::record(
             tx,
             leaf,
             handle,
-            "updated",
-            json!({ "synced_from": site }),
-            &stamp,
-            write.autosave_run,
+            Record {
+                id: RevisionId::new(),
+                event: RevisionEvent::Updated,
+                detail: json!({ "synced_from": site }),
+                stamp: &stamp,
+                autosave_run: write.autosave_run,
+                before,
+            },
         )
         .await?;
     }

@@ -61,6 +61,52 @@ async fn invite(app: &TestApp, email: &str) {
 }
 
 #[laravel::test]
+async fn ac_tmode_13_the_actions_endpoint_lists_the_save_and_not_the_reads() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let contact = json!({ "leaf": app.id("leaf.contact").to_string(), "site": "demo-en" });
+    let eddie = app.as_user("eddie");
+    let read = eddie
+        .read_json("leaf_get", contact.clone())
+        .await
+        .expect("eddie reads contact");
+    eddie
+        .dispatch_json(
+            "leaf_update",
+            json!({
+                "leaf": app.id("leaf.contact").to_string(),
+                "site": "demo-en",
+                "base_version": read["version"],
+                "fields": { "title": "Contact Eddie" },
+            }),
+        )
+        .await
+        .expect("eddie saves contact");
+    eddie
+        .read_json("leaf_get", contact.clone())
+        .await
+        .expect("eddie reads contact again");
+    eddie
+        .read_json("presence_poll", contact)
+        .await
+        .expect("eddie polls the presence on contact");
+
+    let response = app.request("GET", "/__oxleaf/test/actions").send().await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    assert_eq!(
+        response.json(),
+        json!([{
+            "action": "UpdateLeaf",
+            "actor": { "kind": "user", "user": app.id("user.eddie").to_string() },
+            "source": "admin",
+            "leafId": app.id("leaf.contact").to_string(),
+            "site": "demo-en",
+            "at": "2026-12-01T12:00:00Z",
+        }])
+    );
+}
+
+#[laravel::test]
 async fn ac_tmode_02_only_the_value_1_switches_test_mode_on() {
     let app = TestApp::builder()
         .fixture(Fixture::Ux)

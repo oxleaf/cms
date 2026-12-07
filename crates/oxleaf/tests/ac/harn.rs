@@ -21,9 +21,9 @@ use crate::schemas::harness_mini;
 /// Set in a process that a test of this file started: it names what that process has to do.
 const CHILD_ROLE: &str = "OXLEAF_KIT_CHILD";
 
-/// The migrations every app's database has run: the six of storage and the six of the auth module:
-/// the four user tables, the audit log and the agent tokens.
-const OXLEAF_MIGRATIONS: u64 = 12;
+/// The migrations every app's database has run: the six of storage and the seven of block 30: the
+/// four user tables, the audit log, the agent tokens and presence.
+const OXLEAF_MIGRATIONS: u64 = 13;
 
 /// The repository root: two directories above this crate.
 fn workspace_root() -> PathBuf {
@@ -827,7 +827,7 @@ async fn an_app_runs_on_the_database_of_the_process_with_the_defaults_of_the_kit
     }
 
     // Every migration ran on the template the database was copied from: the six storage migrations,
-    // the four user migrations, the audit log and the agent tokens.
+    // the four user migrations, the audit log, the agent tokens and presence.
     assert_eq!(app.database().count("migrations").await, OXLEAF_MIGRATIONS);
 }
 
@@ -1006,9 +1006,9 @@ async fn a_console_command_runs_in_the_test_process() {
         .filter_map(|line| line.split_whitespace().next())
         .collect();
     // The embedded migrations, in order: the ten of the storage and user tables by name, then the
-    // audit log's and the agent tokens'. The audit log's name holds a table name that only the
-    // audit module and the migrations may name, so both are compared with the files in
-    // `database/migrations`.
+    // audit log's and the agent tokens', then presence by name. The audit log's name holds a table
+    // name that only the audit module and the migrations may name, so both are compared with the
+    // files in `database/migrations`.
     assert_eq!(
         ran.len(),
         usize::try_from(OXLEAF_MIGRATIONS).expect("a count"),
@@ -1042,6 +1042,7 @@ async fn a_console_command_runs_in_the_test_process() {
     assert_eq!(ran, files, "{status:?}");
     assert!(ran[10].starts_with("2026_12_02_300005_"), "{status:?}");
     assert!(ran[11].starts_with("2026_12_02_300006_"), "{status:?}");
+    assert_eq!(ran[12], "2026_12_02_300007_oxleaf_presence", "{status:?}");
 
     let list = app.command(&["list"]).await;
     assert_eq!(list.exit_code, 0, "{list:?}");

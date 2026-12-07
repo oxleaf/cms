@@ -1,17 +1,22 @@
-//! What every write of a working draft shares: its output ([`LeafSaved`]), the stamp of the
-//! write, the save tier with the reference lookup, and the revision it appends.
+//! What every write of a working draft shares: its output ([`LeafSaved`]), the localization it
+//! targets and the state checks before it, the stamp of the write, the answer to a stale write,
+//! and the save tier with the reference lookup.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use uuid::Uuid;
+use serde_json::json;
 
 use super::Status;
+use super::lifecycle;
 use super::refs::KnownTargets;
-use crate::action::{ActionCx, Actor, Error};
-use crate::id::{LeafId, RevisionId};
+use crate::action::{ActionCx, Actor, Error, ErrorData, ErrorKind, Handle};
+use crate::audit::ActorRef;
+use crate::id::LeafId;
 use crate::schema::{Applied, ApplyError, ContentTypeDef, Fields, Problem};
 use crate::site::tree::unknown_content_type;
-use crate::storage::{DocKind, NewRevision, Stamp, StampActor, StampNames, Tx, Version};
+use crate::storage::{
+    Document, LeafSummary, Stamp, StampActor, StampNames, StorageError, StorageRead as _, Tx,
+    Variant, Version,
+};
 
 /// What a write of a working draft returns: the localization's state after the write.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -29,6 +34,144 @@ pub struct LeafSaved {
     pub path: String,
     /// The other sites whose working draft the write changed through a shared field.
     pub synced_sites: Vec<String>,
+}
+
+/// The localization a write of the working draft targets, in the tree or in the trash.
+pub(super) struct Draft {
+    pub(super) summary: LeafSummary,
+    /// The working draft's document; `None` for a localization without one. For a leaf in the
+    /// trash, the document of the revision its working draft points to, which holds the same
+    /// content.
+    pub(super) document: Option<Document>,
+}
+
+/// The localization of `leaf` on `site` that a write of its working draft targets.
+///
+/// # Errors
+///
+/// `NotFound` for an unknown site (`site`), and for a leaf that does not exist or is not in the
+/// site's group (`leaf`); the storage errors of the reads.
+pub(super) async fn draft_of(
+    cx: &mut ActionCx<'_>,
+    leaf: LeafId,
+    site: &Handle,
+) -> Result<Draft, Error> {
+    if cx.sites().site(site).is_none() {
+        return Err(Error::not_found("site", site.as_str()));
+    }
+    if let Some(stored) = cx.tx().load(leaf, site, Variant::Draft).await? {
+        return Ok(Draft {
+            summary: stored.summary,
+            document: Some(stored.document),
+        });
+    }
+    let Some(summary) = cx
+        .tx()
+        .localizations(leaf)
+        .await?
+        .into_iter()
+        .find(|row| row.site == site.as_str())
+    else {
+        return Err(Error::not_found("leaf", leaf.to_string()));
+    };
+    let document = match (summary.trashed_in, summary.draft_revision) {
+        (Some(_), Some(number)) => cx
+            .tx()
+            .revision(leaf, site, number)
+            .await?
+            .map(|revision| revision.document),
+        _ => None,
+    };
+    Ok(Draft { summary, document })
+}
+
+/// The checks of the target's state that every write of a working draft runs before it looks at
+/// its input, in order: the leaf is not in the trash, it is enabled on the site, and `base` is the
+/// working draft's version.
+///
+/// # Errors
+///
+/// `Trashed`; `Conflict` with reason `not_enabled` and details `{ "site" }`; `StaleVersion` with
+/// the current version, the last writer and the time of that write.
+pub(super) fn check_state(
+    summary: &LeafSummary,
+    leaf: LeafId,
+    site: &str,
+    base: Version,
+) -> Result<(), Error> {
+    if let Some(item) = summary.trashed_in {
+        return Err(Error::from(StorageError::Trashed { leaf, item }));
+    }
+    if !lifecycle::enabled(summary) {
+        return Err(Error::conflict(
+            "not_enabled",
+            json!({ "site": site }),
+            format!("The leaf is not enabled on {site}."),
+        ));
+    }
+    if summary.version != Some(base) {
+        return Err(stale(summary, base));
+    }
+    Ok(())
+}
+
+/// A storage error of a checked write of the working draft: another writer that came first is
+/// `StaleVersion` with the message of a stale write; any other error as storage reports it.
+pub(super) fn refused(error: StorageError, base: Version) -> Error {
+    match error {
+        StorageError::Stale {
+            current,
+            actor,
+            names,
+            at,
+        } => stale_version(current, crate::storage::actor_ref(actor, &names), at, base),
+        error => Error::from(error),
+    }
+}
+
+/// The `StaleVersion` error of a write based on `base`: the current version, the last writer and
+/// the time of that write, with the message an agent reads to retry.
+fn stale(summary: &LeafSummary, base: Version) -> Error {
+    match (
+        summary.version,
+        summary.draft_actor,
+        summary.draft_updated_at,
+    ) {
+        (Some(current), Some(actor), Some(at)) => stale_version(
+            current,
+            crate::storage::actor_ref(actor, &summary.draft_actor_names),
+            at,
+            base,
+        ),
+        _ => Error::new(
+            ErrorKind::Internal,
+            format!(
+                "the working draft of {} on {} has no version or stamp",
+                summary.id, summary.site
+            ),
+            ErrorData::None,
+        ),
+    }
+}
+
+fn stale_version(
+    current: Version,
+    actor: ActorRef,
+    at: laravel::time::Timestamp,
+    base: Version,
+) -> Error {
+    Error::new(
+        ErrorKind::StaleVersion,
+        format!(
+            "The working draft is at version {current}, not {base}. Read the leaf again and \
+             retry with base_version {current}."
+        ),
+        ErrorData::StaleVersion {
+            current_version: current,
+            actor,
+            at,
+        },
+    )
 }
 
 /// The stamp of the action's writes: its actor with the names it has now, its source and the
@@ -99,38 +242,6 @@ pub(crate) async fn save_tier(
         }
         Err(ApplyError::Schema(_)) => Err(unknown_content_type(content_type)),
     }
-}
-
-/// Appends a revision with the working draft's document to a localization: the event, its detail
-/// (`{}` when there is none), the stamp and the autosave run. The working draft then points to it.
-/// Returns its number.
-///
-/// # Errors
-///
-/// The storage errors of the write.
-pub(crate) async fn record_revision(
-    tx: &mut Tx,
-    leaf: LeafId,
-    site: &str,
-    event: &str,
-    detail: Value,
-    stamp: &Stamp,
-    autosave_run: Option<Uuid>,
-) -> Result<u32, Error> {
-    Ok(tx
-        .append_revision(
-            leaf,
-            site,
-            NewRevision {
-                id: RevisionId::new(),
-                event: event.to_owned(),
-                from: DocKind::Draft,
-                details: Some(detail),
-                autosave_run,
-                stamp: stamp.clone(),
-            },
-        )
-        .await?)
 }
 
 /// Problems by the place of their top-level field in the content type: a key that is no field

@@ -2,10 +2,15 @@
 //!
 //! So far: the shared type [`Status`], which storage stores and returns; the lifecycle of a
 //! localization as reads show it ([`Lifecycle`]); the reads of leaves, [`LeafGet`] (`leaf_get`),
-//! [`TreeList`] (`tree_list`) and [`LeafUsages`] (`leaf_usages`); the actions [`CreateLeaf`] and
-//! [`UpdateLeaf`], which return a [`LeafSaved`] and append a revision for every save; and the
-//! [`SchedulerRunner`] with its list of jobs. Publishing, scheduling, the revision reads and the
-//! trash arrive later.
+//! [`TreeList`] (`tree_list`) and [`LeafUsages`] (`leaf_usages`); the actions [`CreateLeaf`],
+//! [`UpdateLeaf`] and [`RestoreRevision`], which return a [`LeafSaved`] and record a revision for
+//! every write of the working draft, one per autosave run; revisions, recorded through
+//! [`record_revision`] with a [`RevisionEvent`] and read with [`RevisionList`] (`revision_list`)
+//! and [`RevisionGet`] (`revision_get`); presence, read with [`PresencePoll`] (`presence_poll`),
+//! which records a user as present and lists the other users who have the leaf open; and the
+//! [`SchedulerRunner`] with its list of jobs. There are no locks: every write of a working draft
+//! carries the version it was based on and is refused as stale when another write came first, and
+//! presence is information only. Publishing, scheduling and the trash arrive later.
 
 #![allow(
     clippy::result_large_err,
@@ -14,8 +19,11 @@
 
 mod create;
 mod lifecycle;
+pub(crate) mod presence;
 mod read;
 mod refs;
+mod restore;
+pub(crate) mod revision;
 mod save;
 mod scheduler;
 mod update;
@@ -24,12 +32,17 @@ use serde::{Deserialize, Serialize};
 
 pub use self::create::CreateLeaf;
 pub use self::lifecycle::{DraftInfo, Lifecycle, LiveInfo, ScheduleInfo};
+pub use self::presence::{PresencePoll, PresenceState, PresentUser, TrashedInfo};
 pub use self::read::{
     LeafDetail, LeafGet, LeafLocalization, LeafSummary, LeafUsages, LeafVariant, TargetRef,
     TreeList, UsageItems, UsageRef, UsageRow,
 };
+pub use self::restore::RestoreRevision;
+pub use self::revision::{
+    RevisionDetail, RevisionEvent, RevisionGet, RevisionItems, RevisionList, RevisionRow,
+    record_revision,
+};
 pub use self::save::LeafSaved;
-pub(crate) use self::save::record_revision;
 pub(crate) use self::scheduler::OXLEAF_JOBS;
 pub use self::scheduler::{ExecutedJob, JobOutcome, ScheduledJob, SchedulerRunner};
 pub use self::update::UpdateLeaf;

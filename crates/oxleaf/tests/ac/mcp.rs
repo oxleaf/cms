@@ -8,7 +8,7 @@
 
 use std::time::{Duration, Instant};
 
-use oxleaf::action::{Action, ActionRegistry, Actor, Source};
+use oxleaf::action::{Action, ActionRegistry, Actor, Source, WriteLog};
 use oxleaf::audit::{AuditList, AuditLog};
 use oxleaf::auth::{CreateToken, DeactivateUser, RevokeToken, SignIn};
 use oxleaf::id::{LeafId, TokenId, UserId};
@@ -973,12 +973,26 @@ async fn a_modern_tools_list_through_the_app_answers_json_with_the_tools_sorted(
     sorted.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
     assert_eq!(listed, sorted);
     assert!(listed.contains(&"schema_describe".to_owned()), "{listed:?}");
-    // The content agent's owner edits on demo, so the token lists the tools that create a leaf and
-    // save its working draft, and the reads of a leaf and of the tree; `leaf_usages` has no tool.
-    for tool in ["leaf_create", "leaf_get", "leaf_update", "tree_list"] {
+    // The content agent's owner edits on demo, so the token lists the tools that create a leaf,
+    // save its working draft and restore a revision into it, and the reads of a leaf and of the
+    // tree; `leaf_usages`, the reads of revisions and the presence poll have no tool.
+    for tool in [
+        "leaf_create",
+        "leaf_get",
+        "leaf_update",
+        "revision_restore",
+        "tree_list",
+    ] {
         assert!(listed.contains(&tool.to_owned()), "{tool}: {listed:?}");
     }
-    assert!(!listed.contains(&"leaf_usages".to_owned()), "{listed:?}");
+    for read in [
+        "leaf_usages",
+        "revision_list",
+        "revision_get",
+        "presence_poll",
+    ] {
+        assert!(!listed.contains(&read.to_owned()), "{read}: {listed:?}");
+    }
     // No user-only tool for a token.
     for withheld in [
         "token_create",
@@ -1004,6 +1018,7 @@ async fn a_modern_tools_list_through_the_app_answers_json_with_the_tools_sorted(
             "leaf_get",
             "leaf_update",
             "note_touch",
+            "revision_restore",
             "schema_describe",
             "tree_list"
         ]
@@ -1774,6 +1789,49 @@ async fn ac_mcp_19_leaf_update_as_the_agent_is_saved_audited_and_logged_with_the
     assert_eq!(log.len(), 1, "{log:?}");
     assert_eq!(log[0].action, "UpdateLeaf");
     assert_eq!(log[0].source, Source::Mcp);
+}
+
+#[laravel::test]
+async fn ac_mcp_20_a_token_without_edit_on_the_site_is_denied_and_nothing_is_written() {
+    let app = ux().await;
+    let secret = app
+        .as_user("eddie")
+        .dispatch(CreateToken {
+            name: "Dutch editor".to_owned(),
+            expires_in_days: None,
+            scopes: serde_json::from_value(json!({ "demo-nl": ["view", "edit"] })).expect("scopes"),
+        })
+        .await
+        .expect("eddie creates a token")
+        .secret;
+    let v = crate::cli::current_version(&app, "ada", "leaf.helloOxleaf", "demo-en").await;
+    let before = crate::revision::revision_count(&app, "leaf.helloOxleaf", "demo-en").await;
+    // The log starts after the setup, whose `CreateToken` it recorded.
+    app.resolve::<WriteLog>().clear();
+
+    let response = call_tool(
+        &app,
+        &secret,
+        "leaf_update",
+        update_arguments(
+            &app,
+            "leaf.helloOxleaf",
+            "demo-en",
+            v,
+            json!({ "summary": "x" }),
+        ),
+    )
+    .await;
+
+    let error = tool_error(&response);
+    assert_eq!(error["kind"], "permission_denied", "{error:#}");
+    assert_eq!(error["site"], "demo-en", "{error:#}");
+    let log = app.write_log();
+    assert!(log.is_empty(), "{log:?}");
+    assert_eq!(
+        crate::revision::revision_count(&app, "leaf.helloOxleaf", "demo-en").await,
+        before
+    );
 }
 
 #[laravel::test]
