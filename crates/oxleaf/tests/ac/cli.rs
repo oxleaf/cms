@@ -7,7 +7,7 @@
 use oxleaf::action::{ActionRegistry, ReadRegistry, Source};
 use oxleaf::audit::{AuditList, AuditLog};
 use oxleaf::testing::ux::FIXTURE_AGENT_TOKEN;
-use oxleaf::testing::{Fixture, TestApp};
+use oxleaf::testing::{CommandOutput, Fixture, TestApp};
 use serde_json::{Value, json};
 
 use crate::action::Reports;
@@ -67,16 +67,16 @@ async fn ac_cli_28_an_input_field_named_like_a_common_flag_stops_the_boot() {
     );
 }
 
-// AC-CLI-01 (every command), AC-CLI-06, AC-CLI-08 and AC-CLI-12 (which run `oxleaf:leaf:update`)
-// wait for the actions they run. These tests carry no AC ID and run the same generator on
-// `oxleaf:user:invite` and the reads that exist, through the `starter` binary as the `cli` ACs do.
+// AC-CLI-01 (every command) waits for the actions it runs. These tests carry no AC ID and run the
+// same generator on `oxleaf:user:invite` and the reads, through the `starter` binary as the `cli`
+// ACs do; the checks of the leaf commands are at the end of this file.
 
 /// The assignment Editor on `demo`, as the CLI takes it.
 const EDITOR_ON_DEMO: &str = r#"[{"role":"editor","scope":{"site_group":"demo"},"panels":"all"}]"#;
 
 /// The one JSON line of an output stream.
 #[track_caller]
-fn one_json_line(text: &str) -> Value {
+pub(crate) fn one_json_line(text: &str) -> Value {
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 1, "one line: {text:?}");
     assert!(text.ends_with('\n'), "a final newline: {text:?}");
@@ -94,7 +94,7 @@ async fn user_total(app: &TestApp) -> u64 {
 }
 
 /// The newest audit entry, as JSON.
-async fn newest_audit(app: &TestApp) -> Value {
+pub(crate) async fn newest_audit(app: &TestApp) -> Value {
     let page = app
         .resolve::<AuditLog>()
         .list(AuditList::default())
@@ -169,6 +169,10 @@ async fn the_app_has_one_command_per_entry_with_cli_and_the_commands_of_this_sli
             "oxleaf:fixture:snapshot",
             "oxleaf:index:rebuild",
             "oxleaf:invitation:resend",
+            "oxleaf:leaf:create",
+            "oxleaf:leaf:get",
+            "oxleaf:leaf:update",
+            "oxleaf:leaf:usages",
             "oxleaf:mcp",
             "oxleaf:role:get",
             "oxleaf:role:list",
@@ -177,6 +181,7 @@ async fn the_app_has_one_command_per_entry_with_cli_and_the_commands_of_this_sli
             "oxleaf:token:create",
             "oxleaf:token:list",
             "oxleaf:token:revoke",
+            "oxleaf:tree:list",
             "oxleaf:user",
             "oxleaf:user:deactivate",
             "oxleaf:user:get",
@@ -356,7 +361,7 @@ async fn ac_cli_21_token_create_prints_the_secret_and_a_token_may_not_run_it() {
 
 #[laravel::test]
 async fn as_wins_over_oxleaf_token() {
-    // The rule of AC-CLI-07, whose own check needs `oxleaf:leaf:update`.
+    // The rule of AC-CLI-07 on the command of another action.
     let app = TestApp::fixture(Fixture::Ux).await;
 
     let output = app
@@ -918,4 +923,573 @@ async fn fixture_load_of_a_seed_that_does_not_fit_stores_nothing() {
     );
     assert_eq!(app.database().count("oxleaf_leaves").await, 0);
     assert_eq!(app.database().count("oxleaf_users").await, 0);
+}
+
+// The leaf commands through the `starter` binary: `oxleaf:leaf:update`, `oxleaf:leaf:create`,
+// `oxleaf:leaf:get`, `oxleaf:tree:list` and `oxleaf:leaf:usages`. Their standard streams are pipes.
+// AC-CLI-25 runs `oxleaf:leaf:delete`, which waits for `DeleteLeaf`.
+
+/// The UUID of a symbolic name of the UX seed, as a flag value.
+fn id(app: &TestApp, name: &str) -> String {
+    app.id(name).to_string()
+}
+
+/// `leaf_get` of a leaf of the UX fixture on a site, as `user`.
+async fn leaf_get(app: &TestApp, user: &str, leaf: &str, site: &str) -> Value {
+    app.as_user(user)
+        .read_json("leaf_get", json!({ "leaf": id(app, leaf), "site": site }))
+        .await
+        .unwrap_or_else(|error| panic!("{user} reads {leaf} on {site}: {error}"))
+}
+
+/// "The current version": the working draft's version of a leaf of the UX fixture on a site, as
+/// `user` reads it with `leaf_get`.
+pub(crate) async fn current_version(app: &TestApp, user: &str, leaf: &str, site: &str) -> u64 {
+    leaf_get(app, user, leaf, site).await["version"]
+        .as_u64()
+        .expect("a version")
+}
+
+/// `oxleaf:leaf:update` of a leaf of the UX fixture on a site at `v` with the JSON text `fields`,
+/// with `--as <actor>` after the command name when there is an actor.
+pub(crate) fn leaf_update_args(
+    app: &TestApp,
+    actor: Option<&str>,
+    leaf: &str,
+    site: &str,
+    v: u64,
+    fields: &str,
+) -> Vec<String> {
+    let mut args = vec!["oxleaf:leaf:update".to_owned()];
+    if let Some(actor) = actor {
+        args.extend(["--as".to_owned(), actor.to_owned()]);
+    }
+    args.extend([
+        "--leaf".to_owned(),
+        id(app, leaf),
+        "--site".to_owned(),
+        site.to_owned(),
+        "--base-version".to_owned(),
+        v.to_string(),
+        "--fields".to_owned(),
+        fields.to_owned(),
+    ]);
+    args
+}
+
+/// The command of AC-CLI-03 with `actor`: `leaf.contact` (`demo-en`) titled "Contact us" at `v`.
+fn contact_us(app: &TestApp, actor: Option<&str>, v: u64) -> Vec<String> {
+    leaf_update_args(
+        app,
+        actor,
+        "leaf.contact",
+        "demo-en",
+        v,
+        r#"{"title":"Contact us"}"#,
+    )
+}
+
+/// Runs `starter` with `args` and the environment values `env`.
+pub(crate) async fn starter(app: &TestApp, args: &[String], env: &[(&str, &str)]) -> CommandOutput {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut command = app.bin("starter").args(&args);
+    for (key, value) in env {
+        command = command.env(key, value);
+    }
+    command.run().await
+}
+
+/// The number of audit entries.
+async fn audit_total(app: &TestApp) -> u64 {
+    app.resolve::<AuditLog>()
+        .list(AuditList::default())
+        .await
+        .expect("a page")
+        .total
+}
+
+/// The first issue of the `invalid_input` error on standard error, as (pointer, code).
+#[track_caller]
+fn first_issue(stderr: &str) -> (String, String) {
+    let error = one_json_line(stderr);
+    assert_eq!(error["error"]["kind"], "invalid_input", "{error}");
+    let issue = &error["error"]["issues"][0];
+    (
+        issue["pointer"].as_str().expect("a pointer").to_owned(),
+        issue["code"].as_str().expect("a code").to_owned(),
+    )
+}
+
+#[laravel::test]
+async fn ac_cli_03_leaf_update_as_a_user_prints_one_compact_line_and_is_audited_as_cli() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "eddie", "leaf.contact", "demo-en").await;
+
+    let output = starter(&app, &contact_us(&app, Some("eddie@oxleaf.test"), v), &[]).await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let saved = one_json_line(&output.stdout);
+    // Standard output is a pipe, so the line is the compact form.
+    assert_eq!(
+        output.stdout.trim_end(),
+        serde_json::to_string(&saved).expect("serializes"),
+        "{output:?}"
+    );
+    assert_eq!(saved["version"], v + 1, "{saved}");
+    assert_eq!(saved["synced_sites"], json!([]), "{saved}");
+    let entry = newest_audit(&app).await;
+    assert_eq!(entry["code"], "updated", "{entry:#}");
+    assert_eq!(entry["source"], "cli");
+    assert_eq!(entry["actor"]["kind"], "user");
+    assert_eq!(entry["actor"]["user"], json!(app.id("user.eddie")));
+}
+
+#[laravel::test]
+async fn ac_cli_04_leaf_update_with_oxleaf_token_runs_as_the_token_with_the_source_cli() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "paula", "leaf.helloOxleaf", "demo-en").await;
+    let args = leaf_update_args(
+        &app,
+        None,
+        "leaf.helloOxleaf",
+        "demo-en",
+        v,
+        r#"{"summary":"From the CLI."}"#,
+    );
+
+    let output = starter(&app, &args, &[("OXLEAF_TOKEN", FIXTURE_AGENT_TOKEN)]).await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    let entry = newest_audit(&app).await;
+    assert_eq!(entry["code"], "updated", "{entry:#}");
+    assert_eq!(entry["source"], "cli");
+    assert_eq!(entry["actor"]["kind"], "token");
+    assert_eq!(entry["actor"]["token"], json!(app.id("token.contentAgent")));
+    assert_eq!(entry["actor"]["user"], json!(app.id("user.paula")));
+}
+
+#[laravel::test]
+async fn ac_cli_05_leaf_update_without_an_actor_exits_3_and_changes_nothing() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "ada", "leaf.contact", "demo-en").await;
+
+    let output = starter(&app, &contact_us(&app, None, v), &[]).await;
+
+    assert_eq!(output.exit_code, 3, "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert_eq!(
+        one_json_line(&output.stderr)["error"]["kind"],
+        "unauthenticated"
+    );
+    assert_eq!(
+        current_version(&app, "ada", "leaf.contact", "demo-en").await,
+        v
+    );
+}
+
+#[laravel::test]
+async fn ac_cli_06_an_actor_who_cannot_sign_in_or_does_not_exist_gets_one_answer() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "ada", "leaf.contact", "demo-en").await;
+    let mut lines = Vec::new();
+
+    for actor in ["dirk@oxleaf.test", "ivy@oxleaf.test", "nobody@oxleaf.test"] {
+        let output = starter(&app, &contact_us(&app, Some(actor), v), &[]).await;
+        assert_eq!(output.exit_code, 3, "{actor}: {output:?}");
+        assert_eq!(
+            one_json_line(&output.stderr)["error"]["kind"],
+            "unauthenticated",
+            "{actor}"
+        );
+        lines.push(output.stderr);
+    }
+
+    assert_eq!(lines[0], lines[1]);
+    assert_eq!(lines[1], lines[2]);
+    assert_eq!(
+        current_version(&app, "ada", "leaf.contact", "demo-en").await,
+        v
+    );
+}
+
+#[laravel::test]
+async fn ac_cli_07_as_wins_over_oxleaf_token_on_leaf_update() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "ada", "leaf.contact", "demo-en").await;
+
+    let output = starter(
+        &app,
+        &contact_us(&app, Some("ada@oxleaf.test"), v),
+        &[("OXLEAF_TOKEN", FIXTURE_AGENT_TOKEN)],
+    )
+    .await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    let entry = newest_audit(&app).await;
+    assert_eq!(entry["code"], "updated", "{entry:#}");
+    assert_eq!(entry["source"], "cli");
+    assert_eq!(entry["actor"]["kind"], "user");
+    assert_eq!(entry["actor"]["user"], json!(app.id("user.ada")));
+}
+
+#[laravel::test]
+async fn ac_cli_08_the_same_leaf_update_again_is_stale_and_exits_6() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "eddie", "leaf.contact", "demo-en").await;
+    let command = contact_us(&app, Some("eddie@oxleaf.test"), v);
+    let first = starter(&app, &command, &[]).await;
+    assert_eq!(first.exit_code, 0, "{first:?}");
+
+    let again = starter(&app, &command, &[]).await;
+
+    assert_eq!(again.exit_code, 6, "{again:?}");
+    assert!(again.stdout.is_empty(), "{again:?}");
+    let error = one_json_line(&again.stderr);
+    assert_eq!(error["error"]["kind"], "stale_version", "{error}");
+    assert_eq!(error["error"]["current_version"], v + 1, "{error}");
+}
+
+#[laravel::test]
+async fn ac_cli_10_leaf_get_of_an_unknown_leaf_exits_5_with_resource_leaf() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let args = [
+        "oxleaf:leaf:get",
+        "--as",
+        "ada@oxleaf.test",
+        "--leaf",
+        "00000000-0000-4000-8000-00000000abcd",
+        "--site",
+        "demo-en",
+    ]
+    .map(str::to_owned);
+
+    let output = starter(&app, &args, &[]).await;
+
+    assert_eq!(output.exit_code, 5, "{output:?}");
+    let error = one_json_line(&output.stderr);
+    assert_eq!(error["error"]["kind"], "not_found", "{error}");
+    assert_eq!(error["error"]["resource"], "leaf", "{error}");
+}
+
+#[laravel::test]
+async fn ac_cli_11_fields_from_a_file_with_a_title_too_long_exit_7_with_the_problem() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "eddie", "leaf.contact", "demo-en").await;
+    let file = app.asset_root().join("long-title.json");
+    std::fs::write(&file, json!({ "title": "a".repeat(121) }).to_string())
+        .expect("the file is written");
+    let fields = format!("@{}", file.display());
+    let args = leaf_update_args(
+        &app,
+        Some("eddie@oxleaf.test"),
+        "leaf.contact",
+        "demo-en",
+        v,
+        &fields,
+    );
+
+    let output = starter(&app, &args, &[]).await;
+
+    assert_eq!(output.exit_code, 7, "{output:?}");
+    let error = one_json_line(&output.stderr);
+    assert_eq!(error["error"]["kind"], "validation_failed", "{error}");
+    assert_eq!(
+        error["error"]["problems"],
+        json!([{ "path": "title", "key": "validation.maxLength", "args": { "max": 120 }, "tier": "save" }])
+    );
+    assert_eq!(
+        current_version(&app, "eddie", "leaf.contact", "demo-en").await,
+        v
+    );
+}
+
+#[laravel::test]
+async fn ac_cli_12_an_unknown_flag_on_leaf_update_exits_2_with_its_pointer() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "eddie", "leaf.contact", "demo-en").await;
+    let mut args = contact_us(&app, Some("eddie@oxleaf.test"), v);
+    args.extend(["--colour".to_owned(), "blue".to_owned()]);
+
+    let output = starter(&app, &args, &[]).await;
+
+    assert_eq!(output.exit_code, 2, "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error = one_json_line(&output.stderr);
+    assert_eq!(error["error"]["kind"], "invalid_input", "{error}");
+    let issues = error["error"]["issues"].as_array().expect("issues");
+    assert!(
+        issues
+            .iter()
+            .any(|issue| issue["pointer"] == "/colour" && issue["code"] == "unknown_field"),
+        "{error}"
+    );
+    assert_eq!(
+        current_version(&app, "eddie", "leaf.contact", "demo-en").await,
+        v
+    );
+}
+
+#[laravel::test]
+async fn ac_cli_13_leaf_update_reads_its_input_from_standard_input() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "eddie", "leaf.contact", "demo-en").await;
+    let input = json!({
+        "leaf": id(&app, "leaf.contact"),
+        "site": "demo-en",
+        "base_version": v,
+        "fields": { "title": "From stdin" },
+    });
+
+    let output = app
+        .bin("starter")
+        .args(&[
+            "oxleaf:leaf:update",
+            "--as",
+            "eddie@oxleaf.test",
+            "--input",
+            "-",
+        ])
+        .stdin(&input.to_string())
+        .run()
+        .await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    let detail = leaf_get(&app, "eddie", "leaf.contact", "demo-en").await;
+    assert_eq!(detail["fields"]["title"], "From stdin");
+}
+
+#[laravel::test]
+async fn ac_cli_14_a_field_flag_replaces_the_key_of_an_input_file() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "eddie", "leaf.contact", "demo-en").await;
+    let file = app.asset_root().join("update.json");
+    std::fs::write(
+        &file,
+        json!({
+            "leaf": id(&app, "leaf.contact"),
+            "site": "demo-en",
+            "base_version": v,
+            "fields": { "title": "From the file" },
+        })
+        .to_string(),
+    )
+    .expect("the file is written");
+    let at_file = format!("@{}", file.display());
+
+    let output = app
+        .bin("starter")
+        .args(&[
+            "oxleaf:leaf:update",
+            "--as",
+            "eddie@oxleaf.test",
+            "--input",
+            &at_file,
+            "--fields",
+            r#"{"title":"From the flag"}"#,
+        ])
+        .run()
+        .await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    let detail = leaf_get(&app, "eddie", "leaf.contact", "demo-en").await;
+    assert_eq!(detail["fields"]["title"], "From the flag");
+    assert_eq!(detail["version"], v + 1);
+}
+
+#[laravel::test]
+async fn ac_cli_15_leaf_get_of_the_live_variant_prints_it_and_writes_nothing() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let args = [
+        "oxleaf:leaf:get",
+        "--as",
+        "eddie@oxleaf.test",
+        "--leaf",
+        id(&app, "leaf.helloOxleaf").as_str(),
+        "--site",
+        "demo-en",
+        "--variant",
+        "live",
+    ]
+    .map(str::to_owned);
+
+    let output = starter(&app, &args, &[]).await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let detail = one_json_line(&output.stdout);
+    assert_eq!(
+        detail["fields"]["summary"], "Our first article.",
+        "{detail:#}"
+    );
+    assert_eq!(detail["status"], "changed", "{detail:#}");
+    assert_eq!(audit_total(&app).await, 10);
+}
+
+#[laravel::test]
+async fn ac_cli_16_leaf_get_outside_the_readers_sites_exits_4() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let args = [
+        "oxleaf:leaf:get",
+        "--as",
+        "tess@oxleaf.test",
+        "--leaf",
+        id(&app, "leaf.bHome").as_str(),
+        "--site",
+        "brand-b-en",
+    ]
+    .map(str::to_owned);
+
+    let output = starter(&app, &args, &[]).await;
+
+    assert_eq!(output.exit_code, 4, "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert_eq!(
+        one_json_line(&output.stderr)["error"]["kind"],
+        "permission_denied"
+    );
+}
+
+#[laravel::test]
+async fn ac_cli_17_the_help_of_leaf_update_lists_every_field_flag_without_an_actor() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let output = starter(
+        &app,
+        &["oxleaf:leaf:update".to_owned(), "--help".to_owned()],
+        &[],
+    )
+    .await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    for flag in [
+        "--leaf",
+        "--site",
+        "--base-version",
+        "--fields",
+        "--slug",
+        "--autosave-run",
+        "--as",
+        "--input",
+        "--json",
+    ] {
+        assert!(output.stdout.contains(flag), "{flag}: {}", output.stdout);
+    }
+}
+
+#[laravel::test]
+async fn ac_cli_22_leaf_create_prints_the_new_draft_with_its_slug_and_path() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let args = [
+        "oxleaf:leaf:create",
+        "--as",
+        "ada@oxleaf.test",
+        "--site",
+        "demo-en",
+        "--content-type",
+        "page",
+        "--parent",
+        id(&app, "leaf.home").as_str(),
+        "--fields",
+        r#"{"title":"New page"}"#,
+    ]
+    .map(str::to_owned);
+
+    let output = starter(&app, &args, &[]).await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let saved = one_json_line(&output.stdout);
+    assert_eq!(saved["status"], "draft", "{saved}");
+    assert_eq!(saved["version"], 1, "{saved}");
+    assert_eq!(saved["slug"], "new-page", "{saved}");
+    assert_eq!(saved["path"], "/new-page", "{saved}");
+}
+
+#[laravel::test]
+async fn ac_cli_27_input_that_is_no_object_and_a_flag_given_twice_exit_2() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "eddie", "leaf.contact", "demo-en").await;
+    let not_an_object = [
+        "oxleaf:leaf:update",
+        "--as",
+        "eddie@oxleaf.test",
+        "--input",
+        "[1]",
+    ]
+    .map(str::to_owned);
+    let mut twice = contact_us(&app, Some("eddie@oxleaf.test"), v);
+    twice.extend(["--site".to_owned(), "demo-en".to_owned()]);
+
+    let array = starter(&app, &not_an_object, &[]).await;
+    let repeated = starter(&app, &twice, &[]).await;
+
+    assert_eq!(array.exit_code, 2, "{array:?}");
+    assert_eq!(repeated.exit_code, 2, "{repeated:?}");
+    assert_eq!(first_issue(&array.stderr).0, "");
+    assert_eq!(first_issue(&repeated.stderr).0, "/site");
+    assert_eq!(
+        current_version(&app, "eddie", "leaf.contact", "demo-en").await,
+        v
+    );
+}
+
+#[laravel::test]
+async fn tree_list_and_leaf_usages_print_what_their_reads_answer() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let news = id(&app, "leaf.news");
+    let product = id(&app, "leaf.catProduct");
+
+    let tree = starter(
+        &app,
+        &[
+            "oxleaf:tree:list",
+            "--as",
+            "ada@oxleaf.test",
+            "--site",
+            "demo-en",
+            "--parent",
+            news.as_str(),
+        ]
+        .map(str::to_owned),
+        &[],
+    )
+    .await;
+    let usages = starter(
+        &app,
+        &[
+            "oxleaf:leaf:usages",
+            "--as",
+            "ada@oxleaf.test",
+            "--leaf",
+            product.as_str(),
+        ]
+        .map(str::to_owned),
+        &[],
+    )
+    .await;
+
+    assert_eq!(tree.exit_code, 0, "{tree:?}");
+    assert!(tree.stderr.is_empty(), "{tree:?}");
+    let page = one_json_line(&tree.stdout);
+    assert_eq!(page["total"], 25, "{page:#}");
+    let read = app
+        .as_user("ada")
+        .read_json("tree_list", json!({ "site": "demo-en", "parent": news }))
+        .await
+        .expect("ada lists the news");
+    assert_eq!(page, read);
+    assert_eq!(usages.exit_code, 0, "{usages:?}");
+    assert!(usages.stderr.is_empty(), "{usages:?}");
+    let found = one_json_line(&usages.stdout);
+    assert!(
+        found["total"].as_u64().is_some_and(|total| total >= 2),
+        "{found:#}"
+    );
+    let read = app
+        .as_user("ada")
+        .read_json("leaf_usages", json!({ "leaf": product }))
+        .await
+        .expect("ada reads the usages");
+    assert_eq!(found, read);
 }

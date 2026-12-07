@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use laravel::time::Timestamp;
 
-use super::TestApp;
+use super::{TestApp, TestRequest};
 use crate::action::{Action, Actor, Dispatcher, Principal, ReadRegistry, Source};
 use crate::auth::provision::{self, ProvisionUser};
 use crate::auth::{AssignmentInput, PanelLimit, Scope, UserStatus};
@@ -242,6 +242,45 @@ impl<'a> Acting<'a> {
         self.principal.as_ref().unwrap_or_else(|| {
             panic!("the principal of a session cookie is known only once a call authenticates it")
         })
+    }
+
+    /// An admin-origin request that carries a session cookie of this user: `send` starts a new
+    /// session, as a successful sign-in starts one, and sends its cookie (a new session per call
+    /// chain). A method other than `GET`, `HEAD` and `OPTIONS` also carries `Origin: <admin
+    /// origin>`; a header the test sets itself replaces either.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a principal that is not a user acting through the admin (`as_user` without
+    /// another source), for acting through a session (`with_session`), and for a user the app does
+    /// not know by name. `send` panics with `<name> cannot sign in` for a user who is not active
+    /// (`ivy`, `dirk`).
+    pub fn request(&self, method: &str, path: &str) -> TestRequest<'a> {
+        assert!(
+            self.session.is_none(),
+            "acting through a session sends its cookie with each call; use app.request with it"
+        );
+        let principal = self.principal();
+        let (Actor::User { user }, Source::Admin) = (*principal.actor(), principal.source()) else {
+            panic!(
+                "only a user acting through the admin has a session, not {:?} through {}",
+                principal.actor(),
+                principal.source().wire()
+            );
+        };
+        let known = self
+            .app
+            .known_user(user)
+            .unwrap_or_else(|| panic!("the app knows no user {user} by name"));
+        let request = TestRequest::new(self.app, method, path).signed_in(&known.name, &known.email);
+        if ["GET", "HEAD", "OPTIONS"]
+            .iter()
+            .any(|read| method.eq_ignore_ascii_case(read))
+        {
+            request
+        } else {
+            request.header("origin", self.app.sites().admin_origin())
+        }
     }
 
     /// Dispatches an action through `Dispatcher::dispatch`: the typed path.

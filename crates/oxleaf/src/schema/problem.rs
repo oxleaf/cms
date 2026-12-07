@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 use super::path::FieldPath;
 
 /// The tier of a problem; wire form `save`, `publish`.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Tier {
     /// The value is invalid: it blocks saving and publishing.
@@ -30,7 +30,7 @@ impl Tier {
 /// One validation problem: where, which message key, its arguments and its tier. It never
 /// carries translated text. In JSON it is exactly
 /// `{ "path": "summary", "key": "validation.maxLength", "args": { "max": 300 }, "tier": "save" }`.
-#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Problem {
     pub path: FieldPath,
     /// A message key ([`MESSAGE_KEYS`](super::MESSAGE_KEYS), or `validation.missingItem`).

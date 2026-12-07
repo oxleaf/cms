@@ -27,6 +27,14 @@ pub struct TestRequest<'a> {
     body: Vec<u8>,
     /// Whether a body goes with its `Content-Length` header (the default).
     content_length: bool,
+    /// The user whose new admin session the request carries, from `Acting::request`.
+    session: Option<SessionFor>,
+}
+
+/// The user a session-carrying request signs in when it is sent.
+struct SessionFor {
+    name: String,
+    email: String,
 }
 
 /// Where a request goes.
@@ -62,7 +70,19 @@ impl<'a> TestRequest<'a> {
             headers: Vec::new(),
             body: Vec::new(),
             content_length: true,
+            session: None,
         }
+    }
+
+    /// The request carries the cookie of a new admin session of the user with this email, started
+    /// when the request is sent as a successful sign-in starts one. A `Cookie` header the test sets
+    /// itself wins.
+    pub(crate) fn signed_in(mut self, name: &str, email: &str) -> Self {
+        self.session = Some(SessionFor {
+            name: name.to_owned(),
+            email: email.to_owned(),
+        });
+        self
     }
 
     /// The host and prefix of a site: the request goes to the site's origin, and the path of
@@ -146,8 +166,19 @@ impl<'a> TestRequest<'a> {
     /// # Panics
     ///
     /// Panics when the method, the path, the host or a header is not valid HTTP, and when the
-    /// response body fails part way.
-    pub async fn send(self) -> TestResponse {
+    /// response body fails part way. A request of `Acting::request` panics with `<name> cannot sign
+    /// in` for a user who is not active.
+    pub async fn send(mut self) -> TestResponse {
+        if let Some(session) = self.session.take() {
+            let cookie = session.start(self.app).await;
+            if !self
+                .headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("cookie"))
+            {
+                self.headers.push(("cookie".to_owned(), cookie));
+            }
+        }
         let application = self.app.app();
         let sites = self.app.sites();
         let path = if self.path.starts_with('/') {
@@ -226,6 +257,33 @@ impl<'a> TestRequest<'a> {
                 .collect(),
             body: body.to_vec(),
         }
+    }
+}
+
+impl SessionFor {
+    /// Starts the session as the test-mode sign-in does, and returns the `Cookie` header's value.
+    ///
+    /// # Panics
+    ///
+    /// Panics with `<name> cannot sign in` for a user who is not active (invited or deactivated),
+    /// and when the session cannot be stored.
+    async fn start(&self, app: &TestApp) -> String {
+        let started = app
+            .scope(async || super::mode::login(&self.email).await)
+            .await
+            .unwrap_or_else(|error| panic!("a session for {} was not stored: {error}", self.name))
+            .unwrap_or_else(|| {
+                panic!(
+                    "{} cannot sign in: only an active user has an admin session",
+                    self.name
+                )
+            });
+        started
+            .cookie
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .to_owned()
     }
 }
 

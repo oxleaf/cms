@@ -173,6 +173,48 @@ impl Error {
         )
     }
 
+    /// A `validation_failed` error with its problems, never empty: "1 problem blocks saving.",
+    /// "2 problems block saving.".
+    pub(crate) fn validation_failed(problems: Vec<Problem>) -> Error {
+        let message = match problems.len() {
+            1 => "1 problem blocks saving.".to_owned(),
+            n => format!("{n} problems block saving."),
+        };
+        Error::new(
+            ErrorKind::ValidationFailed,
+            message,
+            ErrorData::ValidationFailed { problems },
+        )
+    }
+
+    /// A `not_allowed_here` error with its reason and details.
+    pub(crate) fn not_allowed_here(
+        reason: &str,
+        details: Value,
+        message: impl Into<String>,
+    ) -> Error {
+        Error::new(
+            ErrorKind::NotAllowedHere,
+            message,
+            ErrorData::NotAllowedHere {
+                reason: reason.to_owned(),
+                details,
+            },
+        )
+    }
+
+    /// A `conflict` error with its reason and details.
+    pub(crate) fn conflict(reason: &str, details: Value, message: impl Into<String>) -> Error {
+        Error::new(
+            ErrorKind::Conflict,
+            message,
+            ErrorData::Conflict {
+                reason: reason.to_owned(),
+                details,
+            },
+        )
+    }
+
     /// The `internal` error the client sees: the message `Internal error.` and no payload.
     pub(crate) fn internal() -> Error {
         Error::new(ErrorKind::Internal, INTERNAL_MESSAGE, ErrorData::None)

@@ -98,6 +98,25 @@ impl Serialize for FieldPath {
     }
 }
 
+/// `{ "type": "string" }`, inline.
+impl schemars::JsonSchema for FieldPath {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "FieldPath".into()
+    }
+
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        "oxleaf::schema::FieldPath".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "type": "string" })
+    }
+}
+
 impl<'de> Deserialize<'de> for FieldPath {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<FieldPath, D::Error> {
         String::deserialize(deserializer).map(FieldPath)

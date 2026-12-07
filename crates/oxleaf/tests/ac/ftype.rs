@@ -3295,3 +3295,124 @@ fn ref_via_has_its_wire_forms() {
         );
     }
 }
+
+/// The working draft of a leaf of the UX fixture on `demo-en`, as `eddie` reads it.
+async fn eddies_draft(app: &TestApp, name: &str) -> Value {
+    app.as_user("eddie")
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": oxleaf::testing::fixture_id(name).to_string(), "site": "demo-en" }),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("eddie reads {name}: {error}"))
+}
+
+/// `eddie` saves `fields` on a leaf of the UX fixture on `demo-en` at the version he reads.
+#[allow(
+    clippy::result_large_err,
+    reason = "it hands on the dispatch's result, whose error is oxleaf::Error"
+)]
+async fn eddie_saves(app: &TestApp, name: &str, fields: Value) -> Result<Value, oxleaf::Error> {
+    let version = eddies_draft(app, name).await["version"].clone();
+    app.as_user("eddie")
+        .dispatch_json(
+            "leaf_update",
+            json!({
+                "leaf": oxleaf::testing::fixture_id(name).to_string(), "site": "demo-en",
+                "base_version": version, "fields": fields,
+            }),
+        )
+        .await
+}
+
+#[laravel::test]
+async fn ac_ftype_20_a_text_over_its_maximum_is_refused_by_the_dispatcher() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let before = eddies_draft(&app, "leaf.helloOxleaf").await;
+
+    let error = eddie_saves(
+        &app,
+        "leaf.helloOxleaf",
+        json!({ "summary": "a".repeat(301) }),
+    )
+    .await
+    .expect_err("301 letters, 300 at most");
+
+    assert_eq!(error.kind, oxleaf::ErrorKind::ValidationFailed, "{error}");
+    assert_eq!(
+        error.to_json()["error"]["problems"],
+        json!([problem(
+            "summary",
+            "validation.maxLength",
+            json!({ "max": 300 }),
+            "save"
+        )])
+    );
+    let after = eddies_draft(&app, "leaf.helloOxleaf").await;
+    assert_eq!(after["fields"]["summary"], before["fields"]["summary"]);
+    assert_eq!(after["version"], before["version"]);
+}
+
+#[laravel::test]
+async fn ac_ftype_21_an_empty_required_field_blocks_publishing_only() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    eddie_saves(
+        &app,
+        "leaf.releaseNotes",
+        json!({ "title": "Release notes 0.1.1" }),
+    )
+    .await
+    .expect("an empty category does not block saving");
+
+    let stored = ux_draft(&app, "leaf.releaseNotes", "demo-en").await;
+    assert_eq!(stored["title"], "Release notes 0.1.1");
+    let found = app
+        .resolve::<SchemaDescription>()
+        .publish_problems("article", &stored)
+        .expect("a known content type");
+    assert_eq!(
+        as_json(&found),
+        [problem(
+            "category",
+            "validation.required",
+            json!({}),
+            "publish"
+        )]
+    );
+}
+
+#[laravel::test]
+async fn ac_ftype_22_an_invalid_email_over_mcp_gets_the_problems_the_admin_gets() {
+    use oxleaf::testing::ux::FIXTURE_AGENT_TOKEN;
+
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let fields = json!({ "author_email": "not-an-email" });
+    let v =
+        crate::mcp::agent_version(&app, FIXTURE_AGENT_TOKEN, "leaf.helloOxleaf", "demo-en").await;
+
+    let response = crate::mcp::call_tool(
+        &app,
+        FIXTURE_AGENT_TOKEN,
+        "leaf_update",
+        crate::mcp::update_arguments(&app, "leaf.helloOxleaf", "demo-en", v, fields.clone()),
+    )
+    .await;
+    let eddies = crate::cli::current_version(&app, "eddie", "leaf.helloOxleaf", "demo-en").await;
+    let by_eddie = app
+        .as_user("eddie")
+        .dispatch_json(
+            "leaf_update",
+            crate::mcp::update_arguments(&app, "leaf.helloOxleaf", "demo-en", eddies, fields),
+        )
+        .await
+        .expect_err("the email is invalid");
+
+    let error = crate::mcp::tool_error(&response);
+    assert_eq!(error["kind"], "validation_failed", "{error:#}");
+    let expected = json!([
+        { "path": "author_email", "key": "validation.email", "args": {}, "tier": "save" }
+    ]);
+    assert_eq!(error["problems"], expected);
+    assert_eq!(by_eddie.to_json()["error"]["problems"], expected);
+}

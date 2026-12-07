@@ -130,6 +130,29 @@ pub(crate) async fn trash_marks(
     exec.fetch_all(&sql, binds).await
 }
 
+/// The most leaves one statement of [`tree_groups`] names.
+const GROUPS_PER_STATEMENT: usize = 1_000;
+
+/// The site group of each of `leaves` that is in a tree: an unknown, purged or trashed leaf is
+/// left out. One statement per 1,000 leaves; none for an empty list.
+pub(crate) async fn tree_groups(
+    exec: &mut Exec<'_>,
+    leaves: &[LeafId],
+) -> Result<Vec<(LeafId, String)>, StorageError> {
+    let mut groups = Vec::new();
+    for chunk in leaves.chunks(GROUPS_PER_STATEMENT) {
+        let list: Vec<String> = (1..=chunk.len()).map(|i| format!("${i}")).collect();
+        let sql = format!(
+            "SELECT l.id, l.site_group FROM oxleaf_leaves l \
+             WHERE l.trashed_in IS NULL AND l.id IN ({})",
+            list.join(", ")
+        );
+        let binds: Vec<Value<'_>> = chunk.iter().map(Into::into).collect();
+        groups.extend(exec.fetch_all::<(LeafId, String)>(&sql, binds).await?);
+    }
+    Ok(groups)
+}
+
 /// The leaves, not in the trash, whose effective path on `site` is one of `paths`: what
 /// `resolve_path(site, path, Variant::Draft)` answers for each path, in one statement and
 /// without the documents. A path that resolves to nothing is left out.

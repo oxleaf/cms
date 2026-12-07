@@ -9,14 +9,21 @@
 
 use std::time::Duration;
 
+use oxleaf::action::events::LeafUpdated;
 use oxleaf::action::{
-    ActionRegistry, Actor, ContentEvent, Dispatcher, ErrorData, Principal, ReadRegistry, Source,
+    ActionRegistry, Actor, ContentEvent, Dispatcher, ErrorData, Handle, Principal, ReadRegistry,
+    Source, WriteLog,
 };
 use oxleaf::audit::{AuditEntry, AuditList, AuditLog};
+use oxleaf::editorial::UpdateLeaf;
+use oxleaf::storage::Version;
+use oxleaf::testing::ux::FIXTURE_AGENT_TOKEN;
 use oxleaf::testing::{CapturedEvent, Fixture, TestApp, fixture_id};
 use oxleaf::{Error, ErrorKind};
 use serde_json::{Value, json};
 
+use crate::cli::{leaf_update_args, one_json_line};
+use crate::mcp::{call_tool, result, structured, tool_error, update_arguments};
 use crate::schemas::action_lab::{
     self, LabClash, LabNoteJob, LateNote, LeafState, NoteTouched, ProbeNote, QueueNote, TouchMode,
     touch,
@@ -813,15 +820,54 @@ async fn the_reads_of_the_slice_are_in_the_registry_with_their_meta() {
         [
             ("audit_get", false, true, false),
             ("audit_list", false, true, false),
+            ("leaf_get", false, true, true),
+            ("leaf_usages", false, true, false),
             ("role_get", true, true, false),
             ("role_list", true, true, false),
             ("schema_describe", false, true, true),
             ("session_get", true, false, false),
             ("token_list", true, true, false),
+            ("tree_list", false, true, true),
             ("user_get", true, true, false),
             ("user_list", true, true, false),
         ]
     );
+    let tree_list = reads.get("tree_list").expect("tree_list");
+    assert_eq!(
+        tree_list.input_schema["properties"]["per_page"]["maximum"],
+        200
+    );
+    assert_eq!(tree_list.input_schema["required"], json!(["site"]));
+    let root = &tree_list.input_schema["properties"]["root"];
+    let root = match root["$ref"].as_str() {
+        Some(reference) => {
+            let name = reference.trim_start_matches("#/$defs/");
+            &tree_list.input_schema["$defs"][name]
+        }
+        None => root,
+    };
+    assert_eq!(root["enum"], json!(["routable", "data"]), "{root}");
+    let leaf_get = reads.get("leaf_get").expect("leaf_get");
+    assert_eq!(leaf_get.input_schema["required"], json!(["leaf", "site"]));
+    assert_eq!(
+        leaf_get.input_schema["properties"]["leaf"],
+        json!({ "type": "string", "format": "uuid" })
+    );
+    assert_eq!(
+        reads.get("leaf_usages").expect("leaf_usages").input_schema["required"],
+        json!(["leaf"])
+    );
+    for name in ["leaf_get", "tree_list", "leaf_usages"] {
+        let entry = reads.get(name).expect("registered");
+        assert_eq!(
+            entry.meta.needs,
+            [oxleaf::action::Permission::Leaf(
+                oxleaf::auth::LeafAction::View
+            )],
+            "{name}"
+        );
+        assert_input_schema(entry.meta.struct_name, &entry.input_schema);
+    }
     let user_list = reads.get("user_list").expect("user_list");
     assert_eq!(
         user_list.input_schema["properties"]["per_page"]["maximum"],
@@ -920,6 +966,47 @@ async fn the_outputs_of_the_reads_fit_their_output_schemas() {
         (
             "token_list",
             json!({ "user": fixture_id("user.paula").to_string() }),
+        ),
+        (
+            "leaf_get",
+            json!({ "leaf": fixture_id("leaf.helloOxleaf").to_string(), "site": "demo-en" }),
+        ),
+        (
+            "leaf_get",
+            json!({
+                "leaf": fixture_id("leaf.helloOxleaf").to_string(),
+                "site": "demo-en",
+                "variant": "live"
+            }),
+        ),
+        (
+            "leaf_get",
+            json!({ "leaf": fixture_id("leaf.team").to_string(), "site": "demo-nl" }),
+        ),
+        (
+            "leaf_get",
+            json!({ "leaf": fixture_id("leaf.settings").to_string(), "site": "demo-nl" }),
+        ),
+        (
+            "tree_list",
+            json!({ "site": "demo-nl", "parent": fixture_id("leaf.home").to_string() }),
+        ),
+        ("tree_list", json!({ "site": "demo-en", "root": "data" })),
+        (
+            "tree_list",
+            json!({
+                "site": "demo-en",
+                "panel": "pages",
+                "parent": fixture_id("leaf.home").to_string()
+            }),
+        ),
+        (
+            "tree_list",
+            json!({ "site": "demo-en", "panel": "pages", "q": "team" }),
+        ),
+        (
+            "leaf_usages",
+            json!({ "leaf": fixture_id("leaf.contact").to_string() }),
         ),
     ] {
         let output = app
@@ -1107,6 +1194,10 @@ const REVOKE_NEEDS: &[oxleaf::action::Permission] = &[
     oxleaf::action::Permission::Capability(oxleaf::auth::Capability::TokensManageAll),
 ];
 
+/// The leaf actions so far; [`the_leaf_actions_are_in_the_registry_with_the_meta_and_inputs`]
+/// checks their entries.
+const LEAF_ACTIONS: [&str; 2] = ["leaf_create", "leaf_update"];
+
 /// The nine user-only actions so far in wire-name order.
 const USER_ACTIONS: [Expected; 9] = [
     Expected {
@@ -1213,11 +1304,13 @@ async fn the_user_account_and_token_actions_are_in_the_registry_with_the_meta_an
     let actions = app.resolve::<ActionRegistry>();
 
     let wire_names: Vec<&str> = actions.all().iter().map(|e| e.meta.wire_name).collect();
-    assert_eq!(
-        wire_names,
-        USER_ACTIONS.iter().map(|row| row.wire).collect::<Vec<_>>(),
-        "the registry is sorted by wire name"
-    );
+    let mut expected: Vec<&str> = USER_ACTIONS
+        .iter()
+        .map(|row| row.wire)
+        .chain(LEAF_ACTIONS)
+        .collect();
+    expected.sort_unstable();
+    assert_eq!(wire_names, expected, "the registry is sorted by wire name");
     for row in &USER_ACTIONS {
         let wire = row.wire;
         let entry = actions.get(wire).expect("registered");
@@ -1287,6 +1380,14 @@ async fn the_outputs_of_the_user_account_and_token_actions_fit_their_output_sche
     let content_agent = fixture_id("token.contentAgent").to_string();
     let demo_viewer =
         json!([{ "role": "viewer", "scope": { "site_group": "demo" }, "panels": "all" }]);
+    let contact_version = ada
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": uid("leaf.contact"), "site": "demo-en" }),
+        )
+        .await
+        .expect("ada reads leaf.contact")["version"]
+        .clone();
 
     let mut checked = Vec::new();
     for (wire, input) in [
@@ -1314,6 +1415,20 @@ async fn the_outputs_of_the_user_account_and_token_actions_fit_their_output_sche
             json!({ "name": "Schema bot", "scopes": { "demo-en": ["view", "edit"] } }),
         ),
         ("token_revoke", json!({ "token": content_agent })),
+        (
+            "leaf_create",
+            json!({
+                "site": "demo-en", "content_type": "article", "parent": uid("leaf.news"),
+                "fields": { "title": "Schema check" },
+            }),
+        ),
+        (
+            "leaf_update",
+            json!({
+                "leaf": uid("leaf.contact"), "site": "demo-en", "base_version": contact_version,
+                "fields": { "title": "Schema check" },
+            }),
+        ),
     ] {
         let output = ada
             .dispatch_json(wire, input)
@@ -1327,8 +1442,135 @@ async fn the_outputs_of_the_user_account_and_token_actions_fit_their_output_sche
     }
     assert_eq!(checked.len(), actions.all().len());
     // Every change wrote one audit entry, emitted one event and recorded one write.
-    assert_eq!(app.events().len(), 9);
-    assert_eq!(app.write_log().len(), 9);
+    assert_eq!(app.events().len(), 11);
+    assert_eq!(app.write_log().len(), 11);
+}
+
+#[laravel::test]
+async fn the_leaf_actions_are_in_the_registry_with_the_meta_and_inputs() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let actions = app.resolve::<ActionRegistry>();
+
+    let create = actions.get("leaf_create").expect("registered");
+    let meta = &create.meta;
+    assert_eq!(
+        (meta.name, meta.audit_code, meta.event, meta.title),
+        ("CreateLeaf", "created", "LeafCreated", "Create a leaf")
+    );
+    assert_eq!(
+        meta.needs,
+        [oxleaf::action::Permission::Leaf(
+            oxleaf::auth::LeafAction::Edit
+        )]
+    );
+    assert!(!meta.user_only);
+    assert_eq!([meta.cli, meta.mcp, meta.destructive], [true, true, false]);
+    assert_eq!(
+        actions
+            .by_name("CreateLeaf")
+            .map(|entry| entry.meta.wire_name),
+        Some("leaf_create")
+    );
+    let schema = &create.input_schema;
+    assert_eq!(
+        property_keys(schema),
+        [
+            "site",
+            "content_type",
+            "parent",
+            "position",
+            "slug",
+            "fields"
+        ]
+    );
+    assert_eq!(schema["required"], json!(["site", "content_type"]));
+    let properties = &schema["properties"];
+    for handle in ["site", "content_type"] {
+        assert_eq!(
+            properties[handle]["maxLength"], 64,
+            "{handle}: {properties:#}"
+        );
+        assert!(properties[handle]["pattern"].is_string(), "{handle}");
+    }
+    assert!(
+        properties["parent"].to_string().contains("null"),
+        "parent takes null: {properties:#}"
+    );
+    assert!(
+        !properties["slug"].to_string().contains("null"),
+        "slug takes no null: {properties:#}"
+    );
+    assert_eq!(properties["position"]["default"], "last", "{properties:#}");
+    assert_eq!(properties["fields"]["type"], "object", "{properties:#}");
+    assert_eq!(
+        properties["fields"]["description"],
+        "Field handle to stored value. The fields of each content type are in schema_describe."
+    );
+    // JSON `null` for `parent` is the root that fits the content type; for `slug` it is refused.
+    let ada = app.as_user("ada");
+    let root = ada
+        .dispatch_json(
+            "leaf_create",
+            json!({ "site": "demo-en", "content_type": "settings", "parent": null }),
+        )
+        .await
+        .expect("a settings leaf under /_data");
+    assert_eq!(root["path"], "/_data/settings-2", "{root}");
+    let error = ada
+        .dispatch_json(
+            "leaf_create",
+            json!({ "site": "demo-en", "content_type": "settings", "slug": null }),
+        )
+        .await
+        .expect_err("slug is not nullable");
+    assert_eq!(error.kind, ErrorKind::InvalidInput, "{error}");
+
+    let update = actions.get("leaf_update").expect("registered");
+    let meta = &update.meta;
+    assert_eq!(
+        (meta.name, meta.audit_code, meta.event, meta.title),
+        ("UpdateLeaf", "updated", "LeafUpdated", "Update a leaf")
+    );
+    assert_eq!(
+        meta.needs,
+        [
+            oxleaf::action::Permission::Leaf(oxleaf::auth::LeafAction::Edit),
+            oxleaf::action::Permission::Leaf(oxleaf::auth::LeafAction::Translate),
+        ]
+    );
+    assert!(!meta.user_only);
+    assert_eq!([meta.cli, meta.mcp, meta.destructive], [true, true, false]);
+    let schema = &update.input_schema;
+    assert_eq!(
+        property_keys(schema),
+        [
+            "leaf",
+            "site",
+            "base_version",
+            "fields",
+            "slug",
+            "autosave_run"
+        ]
+    );
+    assert_eq!(schema["required"], json!(["leaf", "site", "base_version"]));
+    let properties = &schema["properties"];
+    assert_eq!(properties["leaf"]["format"], "uuid", "{properties:#}");
+    assert_eq!(
+        properties["autosave_run"]["format"], "uuid",
+        "{properties:#}"
+    );
+    assert_eq!(properties["base_version"]["minimum"], 1, "{properties:#}");
+    assert_eq!(properties["fields"]["type"], "object", "{properties:#}");
+    assert_eq!(
+        properties["fields"]["description"],
+        "Field handle to stored value. The fields of each content type are in schema_describe."
+    );
+    for optional in ["fields", "slug", "autosave_run"] {
+        assert!(
+            !properties[optional].to_string().contains("null"),
+            "{optional} takes no null: {properties:#}"
+        );
+    }
 }
 
 /// The `StaleVersion` error of AC-ACTION-77: version 8, by Eddie Editor, at the fixtures' now.
@@ -1697,4 +1939,1408 @@ async fn failing_after_commit_work_of_another_package_leaves_the_action_committe
         v.get() + 1,
         "the write is committed"
     );
+}
+
+/// The UUID string of a symbolic name.
+fn uid(name: &str) -> String {
+    fixture_id(name).to_string()
+}
+
+/// `leaf_get` as a user, with more input members.
+#[allow(
+    clippy::result_large_err,
+    reason = "it hands on the read's result, whose error is oxleaf::Error"
+)]
+async fn leaf_get(
+    app: &TestApp,
+    user: &str,
+    leaf: &str,
+    site: &str,
+    more: Value,
+) -> Result<Value, Error> {
+    let mut input = json!({ "leaf": uid(leaf), "site": site });
+    if let (Some(input), Some(more)) = (input.as_object_mut(), more.as_object()) {
+        input.extend(more.clone());
+    }
+    app.as_user(user).read_json("leaf_get", input).await
+}
+
+/// `tree_list` as a user.
+#[allow(
+    clippy::result_large_err,
+    reason = "it hands on the read's result, whose error is oxleaf::Error"
+)]
+async fn tree_list(app: &TestApp, user: &str, input: Value) -> Result<Value, Error> {
+    app.as_user(user).read_json("tree_list", input).await
+}
+
+/// The items of a page whose `leaf` is one of `names`, as those names; any other item panics.
+fn item_names<'a>(page: &Value, names: &[&'a str]) -> Vec<&'a str> {
+    page["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| {
+            names
+                .iter()
+                .copied()
+                .find(|name| item["leaf"] == uid(name))
+                .unwrap_or_else(|| panic!("an unexpected item: {item}"))
+        })
+        .collect()
+}
+
+/// The payload of a `PermissionDenied` error: its permission and site.
+fn denied(error: &Error) -> (Option<String>, Option<String>) {
+    assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
+    match &error.data {
+        ErrorData::PermissionDenied {
+            permission, site, ..
+        } => (permission.clone(), site.clone()),
+        other => panic!("not a permission_denied payload: {other:?}"),
+    }
+}
+
+/// The `resource` of a `NotFound` error.
+fn not_found(error: &Error) -> String {
+    assert_eq!(error.kind, ErrorKind::NotFound, "{error}");
+    match &error.data {
+        ErrorData::NotFound { resource, .. } => resource.clone(),
+        other => panic!("not a not_found payload: {other:?}"),
+    }
+}
+
+#[laravel::test]
+async fn ac_action_10_a_failure_after_the_write_leaves_version_audit_events_and_log_unchanged() {
+    let app = action_lab::app().await;
+    let read = async || {
+        app.as_user("lab-editor")
+            .read_json(
+                "leaf_get",
+                json!({ "leaf": action_lab::note(), "site": action_lab::SITE }),
+            )
+            .await
+            .expect("lab-editor may view the note")["version"]
+            .clone()
+    };
+    let v = read().await;
+    let audit_before = audit_total(&app).await;
+    let log_before = app.write_log().len();
+
+    let error = app
+        .as_user("lab-editor")
+        .dispatch(touch(TouchMode::FailAfterWrite))
+        .await
+        .expect_err("it fails after the write");
+
+    assert_eq!(error.kind, ErrorKind::Internal, "{error}");
+    assert_eq!(read().await, v);
+    assert_eq!(audit_total(&app).await, audit_before);
+    assert!(app.events().is_empty(), "{:?}", names(&app.events()));
+    assert_eq!(app.write_log().len(), log_before);
+}
+
+#[laravel::test]
+async fn ac_action_46_leaf_get_returns_the_draft_or_the_live_version_and_the_localizations() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let draft = leaf_get(
+        &app,
+        "eddie",
+        "leaf.helloOxleaf",
+        "demo-en",
+        json!({ "variant": "draft" }),
+    )
+    .await
+    .expect("eddie may view it");
+    let live = leaf_get(
+        &app,
+        "eddie",
+        "leaf.helloOxleaf",
+        "demo-en",
+        json!({ "variant": "live" }),
+    )
+    .await
+    .expect("eddie may view it");
+
+    assert_eq!(draft["fields"]["summary"], "Updated by the content agent.");
+    assert_eq!(draft["status"], "changed");
+    assert_eq!(live["fields"]["summary"], "Our first article.");
+    assert!(draft["version"].is_u64(), "{draft:#}");
+    assert_eq!(draft["version"], live["version"]);
+    for detail in [&draft, &live] {
+        let entries: Vec<(&Value, &Value)> = detail["localizations"]
+            .as_array()
+            .expect("localizations")
+            .iter()
+            .map(|entry| (&entry["site"], &entry["path"]))
+            .collect();
+        assert_eq!(
+            entries,
+            [
+                (&json!("demo-en"), &json!("/news/hello-oxleaf")),
+                (&json!("demo-nl"), &json!("/nieuws/hallo-oxleaf")),
+            ]
+        );
+    }
+}
+
+#[laravel::test]
+async fn ac_action_47_a_leaf_outside_the_readers_panels_or_sites_is_denied() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let nora = leaf_get(&app, "nora", "leaf.about", "demo-en", json!({}))
+        .await
+        .expect_err("About us is outside the News panel");
+    let bob = leaf_get(&app, "bob", "leaf.helloOxleaf", "demo-en", json!({}))
+        .await
+        .expect_err("bob holds nothing on demo-en");
+
+    denied(&nora);
+    assert_eq!(denied(&bob).1.as_deref(), Some("demo-en"));
+}
+
+#[laravel::test]
+async fn ac_action_49_a_leaf_without_a_document_on_the_site_is_returned_disabled() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let team = leaf_get(&app, "ada", "leaf.team", "demo-nl", json!({}))
+        .await
+        .expect("a leaf without a document is returned");
+
+    assert_eq!(team["status"], "disabled");
+    assert_eq!(team["fields"], Value::Null);
+    assert_eq!(team["version"], Value::Null);
+    assert_eq!(team["title"], "Team");
+    assert_eq!(team["title_site"], "demo-en");
+    assert_eq!(team["path"], Value::Null);
+    assert_eq!(team["problems"], json!([]));
+}
+
+#[laravel::test]
+async fn ac_action_50_leaf_get_lists_the_publish_problems_and_what_the_reader_may_do() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let notes = leaf_get(&app, "ada", "leaf.releaseNotes", "demo-en", json!({}))
+        .await
+        .expect("ada may view it");
+
+    let problems = notes["problems"].as_array().expect("problems");
+    assert!(
+        problems.iter().any(|problem| problem["path"] == "category"
+            && problem["key"] == "validation.required"
+            && problem["tier"] == "publish"),
+        "{problems:#?}"
+    );
+    let can = notes["can"].as_array().expect("can");
+    assert!(can.contains(&json!("publish")), "{can:?}");
+}
+
+#[laravel::test]
+async fn ac_action_55_the_children_of_home_in_order_with_has_children() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let page = tree_list(
+        &app,
+        "ada",
+        json!({ "site": "demo-en", "parent": uid("leaf.home") }),
+    )
+    .await
+    .expect("ada may list the children");
+
+    let titles: Vec<&str> = page["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["title"].as_str().expect("a title"))
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "About us",
+            "Services",
+            "Contact",
+            "Spring campaign",
+            "Long page",
+            "News",
+            "Categories"
+        ]
+    );
+    let item = |title: &str| {
+        page["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .find(|item| item["title"] == title)
+            .cloned()
+            .expect("an item")
+    };
+    assert_eq!(item("About us")["has_children"], true);
+    assert_eq!(item("Contact")["has_children"], false);
+}
+
+#[laravel::test]
+async fn ac_action_56_without_a_parent_the_tree_lists_the_home_leaf() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let page = tree_list(&app, "ada", json!({ "site": "demo-en" }))
+        .await
+        .expect("ada may list the tree");
+
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["items"][0]["leaf"], uid("leaf.home"));
+    assert_eq!(page["items"][0]["path"], "/");
+}
+
+#[laravel::test]
+async fn ac_action_57_the_data_root_lists_the_menu_and_the_settings_without_urls() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let page = tree_list(&app, "ada", json!({ "site": "demo-en", "root": "data" }))
+        .await
+        .expect("ada may list the tree");
+
+    assert_eq!(
+        item_names(&page, &["leaf.mainMenu", "leaf.settings"]),
+        ["leaf.mainMenu", "leaf.settings"]
+    );
+    for item in page["items"].as_array().expect("items") {
+        assert_eq!(item["url"], Value::Null, "{item}");
+    }
+}
+
+#[laravel::test]
+async fn ac_action_58_a_parent_on_a_site_the_reader_cannot_see_or_of_another_group() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let demo = tree_list(
+        &app,
+        "bob",
+        json!({ "site": "demo-en", "parent": uid("leaf.home") }),
+    )
+    .await
+    .expect_err("bob holds nothing on demo-en");
+    let brand_b = tree_list(
+        &app,
+        "bob",
+        json!({ "site": "brand-b-en", "parent": uid("leaf.home") }),
+    )
+    .await
+    .expect_err("leaf.home is not in the group of brand-b-en");
+
+    assert_eq!(denied(&demo).1.as_deref(), Some("demo-en"));
+    assert_eq!(not_found(&brand_b), "leaf");
+}
+
+#[laravel::test]
+async fn ac_action_76_run_json_runs_a_read_by_name_and_decodes_its_input() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let reads = app.resolve::<ReadRegistry>();
+    let ada = app.as_user("ada").principal().clone();
+    let about = uid("leaf.about");
+
+    let found = reads
+        .run_json(
+            &ada,
+            "leaf_get",
+            json!({ "leaf": about, "site": "demo-en" }),
+        )
+        .await
+        .expect("ada may view it");
+    let unknown = reads
+        .run_json(&ada, "no_such_read", json!({}))
+        .await
+        .expect_err("no such read");
+    let extra = reads
+        .run_json(
+            &ada,
+            "leaf_get",
+            json!({ "leaf": about, "site": "demo-en", "foo": 1 }),
+        )
+        .await
+        .expect_err("an unknown input field");
+
+    assert!(found.is_object(), "{found}");
+    assert_eq!(found["leaf"], about);
+    assert_eq!(found["site"], "demo-en");
+    assert_eq!(found["variant"], "draft");
+    assert_eq!(found["status"], "published");
+    assert_eq!(not_found(&unknown), "read");
+    assert_eq!(
+        first_issue(&extra),
+        ("/foo".to_owned(), "unknown_field".to_owned())
+    );
+}
+
+// What the read ACs stand on (no AC ID).
+
+#[laravel::test]
+async fn leaf_get_of_a_trashed_unknown_or_foreign_leaf_or_site_is_not_found() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let trashed = leaf_get(&app, "ada", "leaf.oldPromo", "demo-en", json!({}))
+        .await
+        .expect_err("in the trash");
+    let unknown = app
+        .as_user("ada")
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": "00000000-0000-4000-8000-00000000abcd", "site": "demo-en" }),
+        )
+        .await
+        .expect_err("no such leaf");
+    let site = leaf_get(&app, "ada", "leaf.about", "no-such-site", json!({}))
+        .await
+        .expect_err("no such site");
+
+    assert_eq!(not_found(&trashed), "leaf");
+    assert_eq!(not_found(&unknown), "leaf");
+    assert_eq!(not_found(&site), "site");
+}
+
+#[laravel::test]
+async fn leaf_get_returns_the_lifecycle_of_the_working_draft() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let hello = leaf_get(&app, "ada", "leaf.helloOxleaf", "demo-en", json!({}))
+        .await
+        .expect("ada may view it");
+
+    assert_eq!(hello["enabled"], true);
+    assert_eq!(hello["variant"], "draft");
+    assert_eq!(hello["slug"], "hello-oxleaf");
+    assert!(
+        hello["draft"]["revision"].as_u64().is_some_and(|n| n >= 1),
+        "{hello:#}"
+    );
+    assert_eq!(hello["draft"]["updated_by"]["kind"], "token");
+    assert!(hello["live"]["revision"].as_u64().is_some(), "{hello:#}");
+    assert_eq!(hello["schedule"], Value::Null);
+    assert_eq!(
+        (&hello["publish_at"], &hello["unpublish_at"]),
+        (&Value::Null, &Value::Null)
+    );
+    // The Administrator role allows every leaf action but `translate`.
+    assert_eq!(
+        hello["can"],
+        json!(["view", "edit", "publish", "delete", "move"])
+    );
+    assert_eq!(
+        hello["url"],
+        format!(
+            "{}/news/hello-oxleaf",
+            app.resolve::<oxleaf::site::SiteRegistry>()
+                .site("demo-en")
+                .expect("demo-en")
+                .origin()
+        )
+    );
+    // The read form: every field of the content type, defaults filled.
+    assert!(hello["fields"].get("seo").is_some(), "{hello:#}");
+    let entry = &hello["localizations"][0];
+    let keys: Vec<&str> = entry
+        .as_object()
+        .expect("an entry")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "site",
+            "state",
+            "slug",
+            "path",
+            "url",
+            "disabled_via",
+            "status"
+        ]
+    );
+    assert_eq!(entry["state"], "enabled");
+
+    // The live variant has no problems; `tess` translates on demo-nl only.
+    let live = leaf_get(
+        &app,
+        "ada",
+        "leaf.releaseNotes",
+        "demo-en",
+        json!({ "variant": "live" }),
+    )
+    .await
+    .expect("ada may view it");
+    assert_eq!(
+        (&live["fields"], &live["problems"]),
+        (&Value::Null, &json!([]))
+    );
+    let tess = leaf_get(&app, "tess", "leaf.about", "demo-nl", json!({}))
+        .await
+        .expect("tess may view it");
+    assert_eq!(tess["can"], json!(["view", "translate"]));
+}
+
+#[laravel::test]
+async fn reads_change_nothing_and_record_nothing() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let before = leaf_get(&app, "ada", "leaf.about", "demo-en", json!({}))
+        .await
+        .expect("ada may view it");
+
+    for (name, input) in [
+        (
+            "leaf_get",
+            json!({ "leaf": uid("leaf.about"), "site": "demo-en" }),
+        ),
+        (
+            "tree_list",
+            json!({ "site": "demo-en", "parent": uid("leaf.home") }),
+        ),
+        ("leaf_usages", json!({ "leaf": uid("leaf.contact") })),
+    ] {
+        app.as_user("eddie")
+            .read_json(name, input)
+            .await
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+    }
+
+    assert!(app.events().is_empty());
+    assert!(app.write_log().is_empty());
+    let after = leaf_get(&app, "ada", "leaf.about", "demo-en", json!({}))
+        .await
+        .expect("ada may view it");
+    assert_eq!(before["version"], after["version"]);
+    let entries = app
+        .as_user("ada")
+        .read_json("audit_list", json!({}))
+        .await
+        .expect("ada holds audit.view")["total"]
+        .clone();
+    assert_eq!(entries, 10);
+}
+
+#[laravel::test]
+async fn ac_action_33_an_unknown_content_type_is_invalid_input_at_content_type() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = app
+        .as_user("eddie")
+        .dispatch(oxleaf::editorial::CreateLeaf {
+            site: oxleaf::action::Handle::new("demo-en").expect("a handle"),
+            content_type: oxleaf::action::Handle::new("newsletter").expect("a handle"),
+            parent: Some(uid("leaf.news").parse().expect("a leaf id")),
+            position: None,
+            slug: None,
+            fields: serde_json::Map::new(),
+        })
+        .await
+        .expect_err("newsletter is no content type");
+
+    assert_eq!(error.kind, ErrorKind::InvalidInput, "{error}");
+    let ErrorData::InvalidInput { issues } = &error.data else {
+        panic!("not an invalid_input payload: {error:?}");
+    };
+    assert!(
+        issues
+            .iter()
+            .any(|issue| issue.pointer == "/content_type" && issue.code == "unknown_content_type"),
+        "{issues:?}"
+    );
+}
+
+#[laravel::test]
+async fn ac_action_43_a_site_without_permission_is_denied_and_an_unknown_site_not_found() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let input =
+        |site: &str| json!({ "content_type": "page", "parent": null, "fields": {}, "site": site });
+
+    let brand = app
+        .as_user("tess")
+        .dispatch_json("leaf_create", input("brand-b-en"))
+        .await
+        .expect_err("tess holds nothing on brand-b-en");
+    let unknown = app
+        .as_user("tess")
+        .dispatch_json("leaf_create", input("no-such-site"))
+        .await
+        .expect_err("no such site");
+
+    assert_eq!(denied(&brand).1.as_deref(), Some("brand-b-en"));
+    assert_eq!(not_found(&unknown), "site");
+    let top = tree_list(&app, "ada", json!({ "site": "brand-b-en" }))
+        .await
+        .expect("ada lists brand-b-en");
+    assert_eq!(item_names(&top, &["leaf.bHome"]), ["leaf.bHome"]);
+}
+
+// The action layer through `UpdateLeaf` on the UX fixture: the order of the pipeline's errors, the
+// error payloads, the decoding and schema of `leaf_update`, the audit entry, the event and the
+// write log of a save.
+
+/// The working draft's version of a leaf of the UX fixture on a site, as `user` reads it with
+/// `leaf_get`: "the current version".
+async fn current_version(app: &TestApp, user: &str, leaf: &str, site: &str) -> u64 {
+    leaf_get(app, user, leaf, site, json!({}))
+        .await
+        .unwrap_or_else(|error| panic!("{user} reads {leaf} on {site}: {error}"))["version"]
+        .as_u64()
+        .expect("a version")
+}
+
+/// `UpdateLeaf` of a leaf of the UX fixture on a site with `fields`, based on `base`.
+fn update_leaf(leaf: &str, site: &str, base: u64, fields: &Value) -> UpdateLeaf {
+    UpdateLeaf {
+        leaf: uid(leaf).parse().expect("a leaf id"),
+        site: Handle::new(site).expect("a handle"),
+        base_version: Version::new(base).expect("at least 1"),
+        fields: Some(fields.as_object().cloned().expect("an object")),
+        slug: None,
+        autosave_run: None,
+    }
+}
+
+/// The `UpdateLeaf` of AC-ACTION-06: `leaf.contact` (`demo-en`) with the title "Contact us",
+/// based on `base`.
+fn contact_us(base: u64) -> UpdateLeaf {
+    update_leaf(
+        "leaf.contact",
+        "demo-en",
+        base,
+        &json!({ "title": "Contact us" }),
+    )
+}
+
+/// A title of 121 characters: one over the limit of the title field.
+fn too_long_title() -> Value {
+    json!({ "title": "a".repeat(121) })
+}
+
+/// `audit_list` as `ada`, who holds `audit.view`.
+async fn audit_page(app: &TestApp, input: Value) -> Value {
+    app.as_user("ada")
+        .read_json("audit_list", input)
+        .await
+        .expect("ada holds audit.view")
+}
+
+/// Every issue of an `InvalidInput` error, as (pointer, code).
+fn issues(error: &Error) -> Vec<(String, String)> {
+    assert_eq!(error.kind, ErrorKind::InvalidInput, "{error}");
+    match &error.data {
+        ErrorData::InvalidInput { issues } => issues
+            .iter()
+            .map(|issue| (issue.pointer.clone(), issue.code.clone()))
+            .collect(),
+        other => panic!("not an invalid_input payload: {other:?}"),
+    }
+}
+
+/// The keys of a JSON object, sorted.
+fn sorted_keys(value: &Value) -> Vec<&str> {
+    let mut keys: Vec<&str> = value
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    keys
+}
+
+#[laravel::test]
+async fn ac_action_03_a_token_is_denied_what_its_owner_no_longer_holds() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let paula = uid("user.paula");
+    let stored = app
+        .as_user("ada")
+        .read_json("user_get", json!({ "user": paula }))
+        .await
+        .expect("ada reads paula");
+    app.as_user("ada")
+        .dispatch_json(
+            "user_update",
+            json!({
+                "user": paula,
+                "base_version": stored["version"],
+                "assignments": [{ "role": "viewer", "scope": { "site_group": "demo" }, "panels": "all" }],
+            }),
+        )
+        .await
+        .expect("ada narrows paula to Viewer on demo");
+    let v = current_version(&app, "ada", "leaf.helloOxleaf", "demo-en").await;
+
+    // The token's scopes still name `edit` on demo-en; its owner no longer holds it.
+    let error = app
+        .as_token("token.contentAgent")
+        .dispatch(update_leaf(
+            "leaf.helloOxleaf",
+            "demo-en",
+            v,
+            &json!({ "summary": "x" }),
+        ))
+        .await
+        .expect_err("the token holds no more than its owner");
+
+    assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
+    assert_eq!(
+        current_version(&app, "ada", "leaf.helloOxleaf", "demo-en").await,
+        v
+    );
+}
+
+#[laravel::test]
+async fn ac_action_05_a_test_action_with_the_wire_name_of_update_leaf_stops_the_boot() {
+    let failure = TestApp::builder()
+        .configure(|ox| {
+            action_lab::configure(ox);
+            ox.action::<LabClash>();
+        })
+        .try_build()
+        .await
+        .err()
+        .expect("the boot fails");
+
+    assert!(
+        failure
+            .message
+            .contains("duplicate action wire name: leaf_update"),
+        "{}",
+        failure.message
+    );
+}
+
+#[laravel::test]
+async fn ac_action_06_a_save_grows_the_version_by_one_and_leaf_get_returns_it() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "eddie", "leaf.contact", "demo-en").await;
+
+    let output = app
+        .as_user("eddie")
+        .dispatch(contact_us(v))
+        .await
+        .expect("eddie saves contact");
+
+    let output = serde_json::to_value(&output).expect("serializes");
+    assert_eq!(output["version"], v + 1, "{output:#}");
+    assert_eq!(output["status"], "draft");
+    assert_eq!(output["synced_sites"], json!([]));
+    let detail = leaf_get(&app, "eddie", "leaf.contact", "demo-en", json!({}))
+        .await
+        .expect("eddie reads contact");
+    assert_eq!(detail["version"], v + 1);
+    assert_eq!(detail["fields"]["title"], "Contact us");
+}
+
+#[laravel::test]
+async fn ac_action_07_a_save_is_audited_with_its_actor_source_target_site_and_time() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "eddie", "leaf.contact", "demo-en").await;
+
+    app.as_user("eddie")
+        .dispatch(contact_us(v))
+        .await
+        .expect("eddie saves contact");
+
+    let page = audit_page(&app, json!({})).await;
+    assert_eq!(page["total"], 11);
+    assert_eq!(page["items"].as_array().expect("items").len(), 11);
+    let entry = &page["items"][0];
+    assert_eq!(entry["code"], "updated", "{entry:#}");
+    assert_eq!(entry["action"], "UpdateLeaf");
+    assert_eq!(
+        entry["actor"],
+        json!({ "kind": "user", "user": uid("user.eddie"), "name": "Eddie Editor" })
+    );
+    assert_eq!(entry["source"], "admin");
+    assert_eq!(entry["target"]["kind"], "leaf");
+    assert_eq!(entry["target"]["id"], uid("leaf.contact"));
+    assert_eq!(entry["site"], "demo-en");
+    assert_eq!(entry["at"], oxleaf::testing::FIXTURE_NOW);
+}
+
+#[laravel::test]
+async fn ac_action_08_a_principal_without_edit_is_denied_before_its_values_are_validated() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "ada", "leaf.about", "demo-en").await;
+
+    // `tess` views demo-en and edits nothing there; the title is one character too long.
+    let error = app
+        .as_user("tess")
+        .dispatch(update_leaf("leaf.about", "demo-en", v, &too_long_title()))
+        .await
+        .expect_err("tess may not save on demo-en");
+    let invalid = app
+        .as_user("ada")
+        .dispatch(update_leaf("leaf.about", "demo-en", v, &too_long_title()))
+        .await
+        .expect_err("the title is too long");
+
+    assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
+    assert_eq!(invalid.kind, ErrorKind::ValidationFailed, "{invalid}");
+    assert_eq!(
+        current_version(&app, "ada", "leaf.about", "demo-en").await,
+        v
+    );
+}
+
+/// The state and the call of AC-ACTION-09: `eddie` saved "Contact us" at `v`, then saves a title
+/// that is too long at `v` again. Returns `v` and the second result's error.
+async fn stale_contact(app: &TestApp) -> (u64, Error) {
+    let v = current_version(app, "eddie", "leaf.contact", "demo-en").await;
+    let eddie = app.as_user("eddie");
+    eddie.dispatch(contact_us(v)).await.expect("the first save");
+    let error = eddie
+        .dispatch(update_leaf("leaf.contact", "demo-en", v, &too_long_title()))
+        .await
+        .expect_err("the second save is based on an old version");
+    (v, error)
+}
+
+#[laravel::test]
+async fn ac_action_09_a_stale_version_is_refused_before_the_values_are_validated() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let (v, error) = stale_contact(&app).await;
+
+    assert_eq!(error.kind, ErrorKind::StaleVersion, "{error}");
+    let ErrorData::StaleVersion {
+        current_version, ..
+    } = &error.data
+    else {
+        panic!("not a stale_version payload: {error:?}");
+    };
+    assert_eq!(current_version.get(), v + 1);
+    // At the current version the same title is refused by the save tier.
+    let invalid = app
+        .as_user("eddie")
+        .dispatch(update_leaf(
+            "leaf.contact",
+            "demo-en",
+            v + 1,
+            &too_long_title(),
+        ))
+        .await
+        .expect_err("the title is too long");
+    assert_eq!(invalid.kind, ErrorKind::ValidationFailed, "{invalid}");
+}
+
+#[laravel::test]
+async fn ac_action_21_the_json_form_of_a_stale_version_carries_the_version_writer_and_time() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let (v, error) = stale_contact(&app).await;
+
+    let json = error.to_json();
+
+    assert_eq!(sorted_keys(&json), ["error"], "{json:#}");
+    let body = &json["error"];
+    assert_eq!(
+        sorted_keys(body),
+        ["actor", "at", "current_version", "kind", "message"],
+        "{json:#}"
+    );
+    assert_eq!(body["kind"], "stale_version");
+    assert!(
+        body["message"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty()),
+        "{json:#}"
+    );
+    assert_eq!(body["current_version"], v + 1);
+    assert_eq!(
+        body["actor"],
+        json!({ "kind": "user", "user": uid("user.eddie"), "name": "Eddie Editor" })
+    );
+    assert_eq!(body["at"], "2026-12-01T12:00:00Z");
+}
+
+#[laravel::test]
+async fn ac_action_22_an_unknown_leaf_is_not_found_and_a_site_without_permission_denied() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let unknown = "00000000-0000-4000-8000-00000000abcd";
+
+    let missing = app
+        .as_user("eddie")
+        .dispatch(UpdateLeaf {
+            leaf: unknown.parse().expect("a leaf id"),
+            site: Handle::new("demo-en").expect("a handle"),
+            base_version: Version::FIRST,
+            fields: Some(serde_json::Map::new()),
+            slug: None,
+            autosave_run: None,
+        })
+        .await
+        .expect_err("no such leaf");
+    let bob = app
+        .as_user("bob")
+        .dispatch(update_leaf("leaf.about", "demo-en", 1, &json!({})))
+        .await
+        .expect_err("bob holds nothing on demo-en");
+
+    assert_eq!(missing.kind, ErrorKind::NotFound, "{missing}");
+    let ErrorData::NotFound { resource, id } = &missing.data else {
+        panic!("not a not_found payload: {missing:?}");
+    };
+    assert_eq!(resource, "leaf");
+    assert_eq!(id.as_deref(), Some(unknown));
+    assert_eq!(denied(&bob).1.as_deref(), Some("demo-en"));
+}
+
+#[laravel::test]
+async fn ac_action_28_the_input_schema_of_leaf_update() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let actions = app.resolve::<ActionRegistry>();
+
+    let schema = &actions
+        .get("leaf_update")
+        .expect("leaf_update is registered")
+        .input_schema;
+
+    let mut required: Vec<&str> = schema["required"]
+        .as_array()
+        .expect("a required list")
+        .iter()
+        .map(|key| key.as_str().expect("a key"))
+        .collect();
+    required.sort_unstable();
+    assert_eq!(required, ["base_version", "leaf", "site"], "{schema:#}");
+    assert_eq!(
+        sorted_keys(&schema["properties"]),
+        [
+            "autosave_run",
+            "base_version",
+            "fields",
+            "leaf",
+            "site",
+            "slug"
+        ]
+    );
+    let properties = &schema["properties"];
+    assert_eq!(properties["leaf"]["format"], "uuid", "{properties:#}");
+    assert_eq!(properties["base_version"]["type"], "integer");
+    assert_eq!(properties["base_version"]["minimum"], 1);
+}
+
+#[laravel::test]
+async fn ac_action_29_an_input_without_site_has_one_missing_issue_at_site() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = app
+        .as_user("eddie")
+        .dispatch_json(
+            "leaf_update",
+            json!({ "leaf": uid("leaf.contact"), "base_version": 1, "fields": {} }),
+        )
+        .await
+        .expect_err("site is required");
+
+    assert_eq!(issues(&error), [("/site".to_owned(), "missing".to_owned())]);
+}
+
+#[laravel::test]
+async fn ac_action_30_a_key_leaf_update_does_not_have_is_an_unknown_field() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = app
+        .as_user("eddie")
+        .dispatch_json(
+            "leaf_update",
+            json!({
+                "leaf": uid("leaf.contact"),
+                "site": "demo-en",
+                "base_version": 1,
+                "fields": {},
+                "foo": 1
+            }),
+        )
+        .await
+        .expect_err("foo is no input field");
+
+    let found = issues(&error);
+    assert!(
+        found.contains(&("/foo".to_owned(), "unknown_field".to_owned())),
+        "{found:?}"
+    );
+}
+
+#[laravel::test]
+async fn ac_action_31_a_base_version_given_as_a_string_is_a_type_issue() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = app
+        .as_user("eddie")
+        .dispatch_json(
+            "leaf_update",
+            json!({
+                "leaf": uid("leaf.contact"),
+                "site": "demo-en",
+                "base_version": "1",
+                "fields": {}
+            }),
+        )
+        .await
+        .expect_err("base_version is a number");
+
+    let found = issues(&error);
+    assert!(
+        found.contains(&("/base_version".to_owned(), "type".to_owned())),
+        "{found:?}"
+    );
+}
+
+#[laravel::test]
+async fn ac_action_32_an_unknown_field_handle_is_a_save_problem_not_invalid_input() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "eddie", "leaf.helloOxleaf", "demo-en").await;
+
+    let error = app
+        .as_user("eddie")
+        .dispatch(update_leaf(
+            "leaf.helloOxleaf",
+            "demo-en",
+            v,
+            &json!({ "titel": "Hallo" }),
+        ))
+        .await
+        .expect_err("titel is no field of an article");
+
+    assert_eq!(error.kind, ErrorKind::ValidationFailed, "{error}");
+    let json = error.to_json();
+    let problems = json["error"]["problems"].as_array().expect("problems");
+    assert_eq!(problems.len(), 1, "{problems:#?}");
+    assert_eq!(problems[0]["path"], "titel");
+    assert_eq!(problems[0]["key"], "validation.unknownField");
+    assert_eq!(problems[0]["tier"], "save");
+    assert_eq!(
+        current_version(&app, "eddie", "leaf.helloOxleaf", "demo-en").await,
+        v
+    );
+}
+
+#[laravel::test]
+async fn ac_action_34_a_save_replaces_only_the_fields_it_names() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "eddie", "leaf.helloOxleaf", "demo-en").await;
+
+    app.as_user("eddie")
+        .dispatch(update_leaf(
+            "leaf.helloOxleaf",
+            "demo-en",
+            v,
+            &json!({ "summary": "Only the summary." }),
+        ))
+        .await
+        .expect("eddie saves the summary");
+
+    let detail = leaf_get(&app, "ada", "leaf.helloOxleaf", "demo-en", json!({}))
+        .await
+        .expect("ada reads the article");
+    let fields = &detail["fields"];
+    assert_eq!(fields["summary"], "Only the summary.", "{fields:#}");
+    assert_eq!(fields["title"], "Hello Oxleaf");
+    assert_eq!(fields["reading_time"], 3);
+    assert_eq!(fields["author_email"], "ada@oxleaf.test");
+}
+
+#[laravel::test]
+async fn ac_action_35_a_translator_who_changes_a_shared_field_is_denied_edit() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "tess", "leaf.helloOxleaf", "demo-nl").await;
+
+    let error = app
+        .as_user("tess")
+        .dispatch(update_leaf(
+            "leaf.helloOxleaf",
+            "demo-nl",
+            v,
+            &json!({ "featured": false }),
+        ))
+        .await
+        .expect_err("featured is shared");
+
+    assert_eq!(
+        denied(&error),
+        (Some("edit".to_owned()), Some("demo-nl".to_owned()))
+    );
+    for site in ["demo-nl", "demo-en"] {
+        let detail = leaf_get(&app, "ada", "leaf.helloOxleaf", site, json!({}))
+            .await
+            .expect("ada reads the article");
+        assert_eq!(detail["fields"]["featured"], true, "{site}");
+    }
+}
+
+#[laravel::test]
+async fn ac_action_66_a_save_emits_one_leaf_updated_event() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "eddie", "leaf.contact", "demo-en").await;
+
+    app.as_user("eddie")
+        .dispatch(contact_us(v))
+        .await
+        .expect("eddie saves contact");
+
+    let events = app.events();
+    assert_eq!(names(&events), ["LeafUpdated"]);
+    let event = events[0].to_json();
+    for (key, value) in [
+        ("event", json!("LeafUpdated")),
+        ("action", json!("UpdateLeaf")),
+        (
+            "actor",
+            json!({ "kind": "user", "user": uid("user.eddie") }),
+        ),
+        ("source", json!("admin")),
+        ("at", json!("2026-12-01T12:00:00Z")),
+        ("leaf", json!(uid("leaf.contact"))),
+        ("site", json!("demo-en")),
+        ("version", json!(v + 1)),
+        ("autosave", json!(false)),
+        ("synced_sites", json!([])),
+    ] {
+        assert_eq!(event[key], value, "{key}: {event:#}");
+    }
+}
+
+/// Whether [`refuse_leaf_updated`] ran.
+static REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A listener of the app on `LeafUpdated` that returns an error.
+async fn refuse_leaf_updated(_event: laravel::event::Event<LeafUpdated>) -> laravel::Result<()> {
+    REFUSED.store(true, std::sync::atomic::Ordering::SeqCst);
+    Err(laravel::Error::msg("a listener of LeafUpdated fails"))
+}
+
+#[laravel::test]
+async fn ac_action_67_a_listener_that_fails_changes_nothing() {
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .events(|events| {
+            events.listen(refuse_leaf_updated);
+        })
+        .build()
+        .await;
+    let v = current_version(&app, "eddie", "leaf.contact", "demo-en").await;
+
+    let output = app.as_user("eddie").dispatch(contact_us(v)).await;
+
+    assert!(output.is_ok(), "{output:?}");
+    assert!(
+        REFUSED.load(std::sync::atomic::Ordering::SeqCst),
+        "the listener ran"
+    );
+    let detail = leaf_get(&app, "ada", "leaf.contact", "demo-en", json!({}))
+        .await
+        .expect("ada reads contact");
+    assert_eq!(detail["fields"]["title"], "Contact us");
+    assert_eq!(audit_page(&app, json!({})).await["total"], 11);
+}
+
+/// The version [`read_after_update`] read.
+static READ_VERSION: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
+
+/// A listener of the app on `LeafUpdated` that reads `leaf_get` for the event's leaf and site as
+/// `ada` and keeps the version it gets.
+async fn read_after_update(
+    event: laravel::event::Event<LeafUpdated>,
+    reads: laravel::container::Inject<ReadRegistry>,
+) -> laravel::Result<()> {
+    let ada = oxleaf::id::UserId::from_uuid(fixture_id("user.ada")).expect("never nil");
+    let detail = reads
+        .run_json(
+            &Principal::admin(ada),
+            "leaf_get",
+            json!({ "leaf": event.leaf, "site": event.site }),
+        )
+        .await
+        .map_err(|error| laravel::Error::msg(error.to_string()))?;
+    *READ_VERSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(detail["version"].clone());
+    Ok(())
+}
+
+#[laravel::test]
+async fn ac_action_68_a_listener_reads_the_state_the_action_committed() {
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .events(|events| {
+            events.listen(read_after_update);
+        })
+        .build()
+        .await;
+    let v = current_version(&app, "eddie", "leaf.contact", "demo-en").await;
+
+    let output = app
+        .as_user("eddie")
+        .dispatch(contact_us(v))
+        .await
+        .expect("eddie saves contact");
+
+    let read = READ_VERSION
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+        .expect("the listener read leaf_get");
+    let events = app.events();
+    assert_eq!(names(&events), ["LeafUpdated"]);
+    assert_eq!(read, events[0].to_json()["version"]);
+    assert_eq!(read, json!(output.version.get()));
+    assert_eq!(read, json!(v + 1));
+}
+
+#[laravel::test]
+async fn ac_action_70_the_actions_endpoint_returns_the_write_log_entry_of_a_save() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "eddie", "leaf.contact", "demo-en").await;
+    app.as_user("eddie")
+        .dispatch(contact_us(v))
+        .await
+        .expect("eddie saves contact");
+
+    let response = app.request("GET", "/__oxleaf/test/actions").send().await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    assert_eq!(
+        response.json(),
+        json!([{
+            "action": "UpdateLeaf",
+            "actor": { "kind": "user", "user": uid("user.eddie") },
+            "source": "admin",
+            "leafId": uid("leaf.contact"),
+            "site": "demo-en",
+            "at": "2026-12-01T12:00:00Z"
+        }])
+    );
+}
+
+#[laravel::test]
+async fn ac_action_73_without_test_mode_the_write_log_keeps_nothing() {
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .env("OXLEAF_TEST_MODE", "0")
+        .build()
+        .await;
+    let v = current_version(&app, "eddie", "leaf.contact", "demo-en").await;
+
+    let output = app.as_user("eddie").dispatch(contact_us(v)).await;
+
+    assert!(output.is_ok(), "{output:?}");
+    assert!(
+        app.resolve::<WriteLog>().entries().is_empty(),
+        "{:?}",
+        app.resolve::<WriteLog>().entries()
+    );
+}
+
+#[laravel::test]
+async fn ac_action_75_an_input_without_fields_and_slug_is_a_missing_issue_at_the_root() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "eddie", "leaf.contact", "demo-en").await;
+
+    let error = app
+        .as_user("eddie")
+        .dispatch_json(
+            "leaf_update",
+            json!({ "leaf": uid("leaf.contact"), "site": "demo-en", "base_version": v }),
+        )
+        .await
+        .expect_err("nothing to save");
+
+    let found = issues(&error);
+    assert!(
+        found.contains(&(String::new(), "missing".to_owned())),
+        "{found:?}"
+    );
+    assert_eq!(
+        current_version(&app, "eddie", "leaf.contact", "demo-en").await,
+        v
+    );
+}
+
+// One `UpdateLeaf` on the three channels, each on a fresh UX fixture: `eddie` with the source
+// `admin` through the dispatcher, `eddie` through the CLI (the generated command, run in the app's
+// process), and `token.contentAgent` through MCP (`tools/call` on `/mcp`).
+
+/// What one channel answered: the output, or the error's JSON members; and for the CLI its exit
+/// code.
+struct Answer {
+    outcome: Result<Value, Value>,
+    exit_code: Option<i32>,
+}
+
+/// Three fresh UX fixtures and `v`, the current version of `leaf.helloOxleaf` (`demo-en`), which is
+/// the same on all three: as `eddie` reads it on the first two and the agent on the third.
+async fn three_fixtures() -> ([TestApp; 3], u64) {
+    let apps = [
+        TestApp::fixture(Fixture::Ux).await,
+        TestApp::fixture(Fixture::Ux).await,
+        TestApp::fixture(Fixture::Ux).await,
+    ];
+    let v = current_version(&apps[0], "eddie", "leaf.helloOxleaf", "demo-en").await;
+    assert_eq!(
+        current_version(&apps[1], "eddie", "leaf.helloOxleaf", "demo-en").await,
+        v
+    );
+    assert_eq!(
+        crate::mcp::agent_version(&apps[2], FIXTURE_AGENT_TOKEN, "leaf.helloOxleaf", "demo-en")
+            .await,
+        v
+    );
+    (apps, v)
+}
+
+/// `UpdateLeaf` on `leaf.helloOxleaf` (`demo-en`) at `v` with `fields` on the three channels, one
+/// app each.
+async fn on_three_channels(apps: &[TestApp; 3], v: u64, fields: &Value) -> [Answer; 3] {
+    let admin = apps[0]
+        .as_user("eddie")
+        .dispatch(update_leaf("leaf.helloOxleaf", "demo-en", v, fields))
+        .await
+        .map(|saved| serde_json::to_value(saved).expect("serializes"))
+        .map_err(|error| error.to_json()["error"].clone());
+
+    let args = leaf_update_args(
+        &apps[1],
+        Some("eddie@oxleaf.test"),
+        "leaf.helloOxleaf",
+        "demo-en",
+        v,
+        &fields.to_string(),
+    );
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let output = apps[1].command(&args).await;
+    let cli = if output.exit_code == 0 {
+        assert!(output.stderr.is_empty(), "{output:?}");
+        Ok(one_json_line(&output.stdout))
+    } else {
+        assert!(output.stdout.is_empty(), "{output:?}");
+        Err(one_json_line(&output.stderr)["error"].clone())
+    };
+
+    let response = call_tool(
+        &apps[2],
+        FIXTURE_AGENT_TOKEN,
+        "leaf_update",
+        update_arguments(&apps[2], "leaf.helloOxleaf", "demo-en", v, fields.clone()),
+    )
+    .await;
+    assert_eq!(response.http_status, Some(200), "{:#}", response.message);
+    let mcp = if result(&response)["isError"] == false {
+        Ok(structured(&response))
+    } else {
+        Err(tool_error(&response))
+    };
+
+    [
+        Answer {
+            outcome: admin,
+            exit_code: None,
+        },
+        Answer {
+            outcome: cli,
+            exit_code: Some(output.exit_code),
+        },
+        Answer {
+            outcome: mcp,
+            exit_code: None,
+        },
+    ]
+}
+
+#[laravel::test]
+async fn ac_action_15_a_save_is_the_same_on_the_admin_the_cli_and_mcp() {
+    let (apps, v) = three_fixtures().await;
+
+    let answers =
+        on_three_channels(&apps, v, &json!({ "summary": "Same on every channel." })).await;
+
+    let outputs: Vec<&Value> = answers
+        .iter()
+        .map(|answer| {
+            answer
+                .outcome
+                .as_ref()
+                .unwrap_or_else(|error| panic!("the save failed: {error:#}"))
+        })
+        .collect();
+    assert_eq!(outputs[0]["version"], v + 1, "{:#}", outputs[0]);
+    assert_eq!(outputs[1], outputs[0]);
+    assert_eq!(outputs[2], outputs[0]);
+    assert_eq!(answers[1].exit_code, Some(0));
+
+    let mut details = Vec::new();
+    let mut entries = Vec::new();
+    for app in &apps {
+        details.push(
+            leaf_get(app, "ada", "leaf.helloOxleaf", "demo-en", json!({}))
+                .await
+                .expect("ada reads hello"),
+        );
+        entries.push(audit_page(app, json!({})).await["items"][0].clone());
+    }
+    assert_eq!(details[0]["version"], v + 1);
+    assert_eq!(
+        details[0]["fields"]["summary"], "Same on every channel.",
+        "{:#}",
+        details[0]
+    );
+    for detail in &details[1..] {
+        assert_eq!(detail["fields"], details[0]["fields"]);
+        assert_eq!(detail["version"], details[0]["version"]);
+    }
+    assert_eq!(entries[0]["code"], "updated", "{:#}", entries[0]);
+    assert_eq!(entries[0]["action"], "UpdateLeaf");
+    assert_eq!(entries[0]["target"]["id"], uid("leaf.helloOxleaf"));
+    assert_eq!(entries[0]["site"], "demo-en");
+    assert!(entries[0]["details"].is_object(), "{:#}", entries[0]);
+    let sources: Vec<&Value> = entries.iter().map(|entry| &entry["source"]).collect();
+    assert_eq!(sources, [&json!("admin"), &json!("cli"), &json!("mcp")]);
+    let eddie = json!({ "kind": "user", "user": uid("user.eddie"), "name": "Eddie Editor" });
+    assert_eq!(entries[0]["actor"], eddie);
+    assert_eq!(entries[1]["actor"], eddie);
+    assert_eq!(entries[2]["actor"]["kind"], "token", "{:#}", entries[2]);
+    assert_eq!(entries[2]["actor"]["token"], uid("token.contentAgent"));
+    // Without the actor and the source the three entries are equal: code, action, target, site,
+    // site group, details and time.
+    let rest = |entry: &Value| {
+        let mut entry = entry.clone();
+        let object = entry.as_object_mut().expect("an object");
+        object.remove("actor");
+        object.remove("source");
+        entry
+    };
+    assert_eq!(rest(&entries[1]), rest(&entries[0]));
+    assert_eq!(rest(&entries[2]), rest(&entries[0]));
+}
+
+#[laravel::test]
+async fn ac_action_16_a_save_tier_problem_is_the_same_on_the_admin_the_cli_and_mcp() {
+    let (apps, v) = three_fixtures().await;
+
+    let answers = on_three_channels(&apps, v, &json!({ "summary": "a".repeat(301) })).await;
+
+    let errors: Vec<&Value> = answers
+        .iter()
+        .map(|answer| {
+            answer
+                .outcome
+                .as_ref()
+                .err()
+                .unwrap_or_else(|| panic!("the save succeeded: {:?}", answer.outcome))
+        })
+        .collect();
+    for error in &errors {
+        assert_eq!(error["kind"], "validation_failed", "{error:#}");
+    }
+    assert_eq!(answers[1].exit_code, Some(7));
+    assert_eq!(
+        errors[0]["problems"],
+        json!([{ "path": "summary", "key": "validation.maxLength", "args": { "max": 300 }, "tier": "save" }])
+    );
+    assert_eq!(errors[1]["problems"], errors[0]["problems"]);
+    assert_eq!(errors[2]["problems"], errors[0]["problems"]);
+    for app in &apps {
+        assert_eq!(
+            current_version(app, "ada", "leaf.helloOxleaf", "demo-en").await,
+            v
+        );
+    }
 }

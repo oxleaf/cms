@@ -20,6 +20,7 @@
 //! and runs the dispatch with it ([`with_loaded_token`]).
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::fmt;
 use std::future::Future;
 
@@ -543,24 +544,9 @@ impl Access {
         let holder = tx
             .scope(async |tx| holder(&mut tx.framework(), shared, p).await)
             .await?;
-        let rule = |include: TreeSet, exclude: Vec<TreeSet>, content_types: Option<Vec<String>>| {
-            ScopeRule {
-                site: site.to_owned(),
-                include,
-                exclude,
-                content_types,
-            }
-        };
         let panels = match view_filter(&holder, site, shared) {
-            ViewFilter::Nothing => return Ok(ReadScope::none()),
-            ViewFilter::All => {
-                return Ok(ReadScope::any_of(vec![rule(
-                    TreeSet::All,
-                    Vec::new(),
-                    None,
-                )]));
-            }
             ViewFilter::Panels(panels) => panels,
+            filter => return Ok(scope_of(&filter, site, shared, None)),
         };
         let Some(group) = shared.sites.group_of(site).map(|group| group.handle()) else {
             return Ok(ReadScope::none());
@@ -568,52 +554,187 @@ impl Access {
         let paths = tx
             .scope(async |tx| panel_paths::load(&mut tx.framework(), group).await)
             .await?;
-        let mut rules = Vec::new();
-        for handle in &panels {
-            let Some(def) = shared
-                .schema
-                .panels(group)
-                .iter()
-                .find(|def| def.handle == *handle)
-            else {
-                continue;
-            };
-            let Some(resolved) = shared.schema.resolve_panel(group, handle, &paths) else {
-                continue;
-            };
-            let content_types = def
-                .content_type
-                .clone()
-                .map(|content_type| vec![content_type]);
-            match (def.kind, resolved.root) {
-                (PanelKind::Single, Some(PanelRoot::Leaf(root))) => {
-                    rules.push(rule(TreeSet::Leaf(root), Vec::new(), None));
-                }
-                (PanelKind::List, Some(PanelRoot::Leaf(root))) => rules.push(rule(
-                    TreeSet::ChildrenOf(ParentRef::Leaf(root)),
-                    Vec::new(),
-                    content_types,
-                )),
-                (PanelKind::List, Some(PanelRoot::Data)) => rules.push(rule(
-                    TreeSet::ChildrenOf(ParentRef::DataRoot),
-                    Vec::new(),
-                    content_types,
-                )),
-                (PanelKind::Tree, Some(PanelRoot::Leaf(root))) => rules.push(rule(
-                    TreeSet::SubtreeOf(root),
-                    resolved
-                        .excluded
-                        .iter()
-                        .map(|branch| TreeSet::DescendantsOf(branch.leaf))
-                        .collect(),
-                    None,
-                )),
-                // A root that resolves to nothing gives no rule; a tree or single panel never has
-                // `/_data` as its root.
-                (_, None) | (PanelKind::Tree | PanelKind::Single, Some(PanelRoot::Data)) => {}
+        Ok(scope_of(
+            &ViewFilter::Panels(panels),
+            site,
+            shared,
+            Some(&paths),
+        ))
+    }
+
+    /// [`read_scope`](Self::read_scope) on committed state, read through the app's default
+    /// connection like the other checks: for the reads, which run without a transaction.
+    pub(crate) async fn committed_read_scope(
+        &self,
+        p: &Principal,
+        site: &str,
+    ) -> Result<ReadScope, Error> {
+        let shared = self.shared();
+        let holder = self.holder(p).await?;
+        let panels = match view_filter(&holder, site, shared) {
+            ViewFilter::Panels(panels) => panels,
+            filter => return Ok(scope_of(&filter, site, shared, None)),
+        };
+        let Some(group) = shared.sites.group_of(site).map(|group| group.handle()) else {
+            return Ok(ReadScope::none());
+        };
+        let paths = panel_paths::load(&mut self.reader.exec(), group).await?;
+        Ok(scope_of(
+            &ViewFilter::Panels(panels),
+            site,
+            shared,
+            Some(&paths),
+        ))
+    }
+
+    /// The leaf actions the principal holds on a stored leaf on a site, in declaration order: an
+    /// action is held when [`leaf`](Self::leaf) would allow it. Empty for an unknown leaf or site
+    /// and for a site of another group.
+    ///
+    /// # Errors
+    ///
+    /// `Internal` or `Unavailable` when the database fails.
+    pub(crate) async fn leaf_actions(
+        &self,
+        p: &Principal,
+        leaf: LeafId,
+        site: &str,
+    ) -> Result<Vec<LeafAction>, Error> {
+        let shared = self.shared();
+        let Some(group) = shared.sites.group_of(site) else {
+            return Ok(Vec::new());
+        };
+        let holder = self.holder(p).await?;
+        let grants = match &holder {
+            Holder::Nothing => return Ok(Vec::new()),
+            Holder::Everything => None,
+            Holder::Grants(grants) => Some(grants.as_slice()),
+        };
+        let Some(place) = crate::storage::place(&mut self.reader.exec(), leaf).await? else {
+            return Ok(Vec::new());
+        };
+        if place.site_group != group.handle() {
+            return Ok(Vec::new());
+        }
+        let Some(grants) = grants else {
+            return Ok(LeafAction::ALL.to_vec());
+        };
+        let mut panels = Panels::new(shared, group.handle());
+        let leaf_place = place.place();
+        let mut held = Vec::new();
+        for action in LeafAction::ALL {
+            if panels
+                .allows(
+                    &mut self.reader.exec(),
+                    grants,
+                    action,
+                    site,
+                    Some(&leaf_place),
+                )
+                .await?
+            {
+                held.push(action);
             }
         }
-        Ok(ReadScope::any_of(rules))
+        Ok(held)
+    }
+
+    /// For each pair of a stored leaf and a site, whether [`leaf`](Self::leaf) would allow the
+    /// action there; the principal's assignments are read once.
+    ///
+    /// # Errors
+    ///
+    /// `Internal` or `Unavailable` when the database fails.
+    pub(crate) async fn allowed_each(
+        &self,
+        p: &Principal,
+        action: LeafAction,
+        pairs: &[(LeafId, &str)],
+    ) -> Result<Vec<bool>, Error> {
+        let shared = self.shared();
+        let holder = self.holder(p).await?;
+        let grants = match &holder {
+            Holder::Nothing => return Ok(vec![false; pairs.len()]),
+            Holder::Everything => None,
+            Holder::Grants(grants) => Some(grants.as_slice()),
+        };
+        let mut places: HashMap<LeafId, Option<StoredPlace>> = HashMap::new();
+        let mut panels: HashMap<String, Panels<'_>> = HashMap::new();
+        let mut allowed = Vec::with_capacity(pairs.len());
+        for &(leaf, site) in pairs {
+            let Some(group) = shared.sites.group_of(site) else {
+                allowed.push(false);
+                continue;
+            };
+            let place = match places.entry(leaf) {
+                Entry::Occupied(known) => known.into_mut(),
+                Entry::Vacant(unknown) => {
+                    unknown.insert(crate::storage::place(&mut self.reader.exec(), leaf).await?)
+                }
+            };
+            let Some(place) = place else {
+                allowed.push(false);
+                continue;
+            };
+            if place.site_group != group.handle() {
+                allowed.push(false);
+                continue;
+            }
+            let Some(grants) = grants else {
+                allowed.push(true);
+                continue;
+            };
+            let panels = panels
+                .entry(group.handle().to_owned())
+                .or_insert_with(|| Panels::new(shared, group.handle()));
+            allowed.push(
+                panels
+                    .allows(
+                        &mut self.reader.exec(),
+                        grants,
+                        action,
+                        site,
+                        Some(&place.place()),
+                    )
+                    .await?,
+            );
+        }
+        Ok(allowed)
+    }
+
+    /// Whether the principal may perform a leaf action on a stored leaf on at least one site of
+    /// its group.
+    ///
+    /// # Errors
+    ///
+    /// `PermissionDenied` with the action and no site, also for an unknown leaf.
+    pub(crate) async fn leaf_anywhere(
+        &self,
+        p: &Principal,
+        action: LeafAction,
+        leaf: LeafId,
+    ) -> Result<(), Error> {
+        let shared = self.shared();
+        let sites = match crate::storage::place(&mut self.reader.exec(), leaf).await? {
+            Some(place) => group_sites(&shared.sites, &place.site_group),
+            None => Vec::new(),
+        };
+        let pairs: Vec<(LeafId, &str)> = sites.iter().map(|site| (leaf, site.as_str())).collect();
+        if self
+            .allowed_each(p, action, &pairs)
+            .await?
+            .into_iter()
+            .any(|allowed| allowed)
+        {
+            Ok(())
+        } else {
+            Err(permission_denied(
+                format!("The principal may not {action} the leaf on any site."),
+                action.as_str(),
+                None,
+                None,
+            ))
+        }
     }
 
     /// What the principal sees: the sites it may access, in group order and then site order, each
@@ -1053,6 +1174,81 @@ fn view_filter(holder: &Holder, site: &str, shared: &Shared) -> ViewFilter {
             .map(str::to_owned)
             .collect(),
     )
+}
+
+/// The read scope of a view filter on a site: `Nothing` is `ReadScope::none()`, `All` one rule
+/// over the whole site, `Panels` one rule per panel whose root resolves through `paths` (`None`
+/// resolves none).
+fn scope_of(
+    filter: &ViewFilter,
+    site: &str,
+    shared: &Shared,
+    paths: Option<&StoredPanelPaths>,
+) -> ReadScope {
+    let rule =
+        |include: TreeSet, exclude: Vec<TreeSet>, content_types: Option<Vec<String>>| ScopeRule {
+            site: site.to_owned(),
+            include,
+            exclude,
+            content_types,
+        };
+    let panels = match filter {
+        ViewFilter::Nothing => return ReadScope::none(),
+        ViewFilter::All => return ReadScope::any_of(vec![rule(TreeSet::All, Vec::new(), None)]),
+        ViewFilter::Panels(panels) => panels,
+    };
+    let (Some(group), Some(paths)) = (
+        shared.sites.group_of(site).map(|group| group.handle()),
+        paths,
+    ) else {
+        return ReadScope::none();
+    };
+    let mut rules = Vec::new();
+    for handle in panels {
+        let Some(def) = shared
+            .schema
+            .panels(group)
+            .iter()
+            .find(|def| def.handle == *handle)
+        else {
+            continue;
+        };
+        let Some(resolved) = shared.schema.resolve_panel(group, handle, paths) else {
+            continue;
+        };
+        let content_types = def
+            .content_type
+            .clone()
+            .map(|content_type| vec![content_type]);
+        match (def.kind, resolved.root) {
+            (PanelKind::Single, Some(PanelRoot::Leaf(root))) => {
+                rules.push(rule(TreeSet::Leaf(root), Vec::new(), None));
+            }
+            (PanelKind::List, Some(PanelRoot::Leaf(root))) => rules.push(rule(
+                TreeSet::ChildrenOf(ParentRef::Leaf(root)),
+                Vec::new(),
+                content_types,
+            )),
+            (PanelKind::List, Some(PanelRoot::Data)) => rules.push(rule(
+                TreeSet::ChildrenOf(ParentRef::DataRoot),
+                Vec::new(),
+                content_types,
+            )),
+            (PanelKind::Tree, Some(PanelRoot::Leaf(root))) => rules.push(rule(
+                TreeSet::SubtreeOf(root),
+                resolved
+                    .excluded
+                    .iter()
+                    .map(|branch| TreeSet::DescendantsOf(branch.leaf))
+                    .collect(),
+                None,
+            )),
+            // A root that resolves to nothing gives no rule; a tree or single panel never has
+            // `/_data` as its root.
+            (_, None) | (PanelKind::Tree | PanelKind::Single, Some(PanelRoot::Data)) => {}
+        }
+    }
+    ReadScope::any_of(rules)
 }
 
 /// The sites of a group in group order; none for an unknown group.

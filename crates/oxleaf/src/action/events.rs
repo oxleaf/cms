@@ -16,10 +16,12 @@
 //! their names. That form is a compatibility contract: a payload field added later carries
 //! `#[serde(default)]`, and a renamed one keeps its old name with `#[serde(alias = "…")]`.
 //!
-//! An event arrives with its action. So far: the events of the user and account actions, each with
-//! the user it is about, and of the token actions, each with the token and its owner.
+//! An event arrives with its action. So far: the events of creating a leaf and of saving its
+//! working draft, the events of the user and account actions, each with the user it is about, and
+//! of the token actions, each with the token and its owner.
 
-use crate::id::{TokenId, UserId};
+use crate::id::{LeafId, TokenId, UserId};
+use crate::storage::Version;
 
 /// Declares an event: a public struct with `meta` and the payload fields that derives the
 /// framework's `Event` and `Queueable` and `serde`'s traits, and its [`ContentEvent`]
@@ -76,6 +78,39 @@ macro_rules! event {
 /// The macro by path, for the unit tests of `event.rs`; the events themselves are declared here.
 #[cfg(test)]
 pub(crate) use event;
+
+event! {
+    /// `CreateLeaf` created a leaf with its first localization.
+    LeafCreated {
+        /// The new leaf.
+        leaf: LeafId,
+        /// The site of its first localization.
+        site: String,
+        /// Its content type's handle.
+        content_type: String,
+        /// The parent leaf; `null` under the root that fits the content type.
+        parent: Option<LeafId>,
+    }
+}
+
+event! {
+    /// `UpdateLeaf` saved the working draft of a leaf on a site.
+    LeafUpdated {
+        /// The leaf.
+        leaf: LeafId,
+        /// The site of the saved working draft.
+        site: String,
+        /// The working draft's version after the save.
+        version: Version,
+        /// The revision the save appended.
+        revision: u32,
+        /// The save came from the autosave of the preview: the input named an autosave run.
+        autosave: bool,
+        /// The other sites whose working draft the save changed through a shared field, in group
+        /// order.
+        synced_sites: Vec<String>,
+    }
+}
 
 event! {
     /// `InviteUser` invited a user.

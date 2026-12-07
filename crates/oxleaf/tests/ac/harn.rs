@@ -1538,3 +1538,405 @@ async fn ac_harn_39_fail_next_mail_fails_one_hand_off() {
     assert_eq!(mails.len(), 1, "{mails:?}");
     assert_eq!(mails[0].to, "new@oxleaf.test");
 }
+
+/// `leaf_get` for `leaf.about` (`demo-en`) as `ada`.
+async fn about_as_ada(app: &TestApp) -> Value {
+    app.as_user("ada")
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": fixture_id("leaf.about").to_string(), "site": "demo-en" }),
+        )
+        .await
+        .expect("ada may view leaf.about")
+}
+
+#[laravel::test]
+async fn ac_harn_20_two_ux_apps_in_one_process_read_the_same_leaf() {
+    let first = TestApp::fixture(Fixture::Ux).await;
+    let second = TestApp::fixture(Fixture::Ux).await;
+
+    let one = about_as_ada(&first).await;
+    let two = about_as_ada(&second).await;
+
+    assert!(one["version"].is_u64(), "{one:#}");
+    assert_eq!(one["leaf"], fixture_id("leaf.about").to_string());
+    assert_eq!(one, two);
+}
+
+#[laravel::test]
+async fn ac_harn_66_eight_apps_copied_concurrently_from_the_postgres_template() {
+    oxleaf::testing::skip_unless_db!(Db::Postgres);
+    let first = TestApp::fixture(Fixture::Ux).await;
+    let expected = about_as_ada(&first).await["version"].clone();
+
+    let builds = (0..8).map(|_| {
+        tokio::spawn(async {
+            let app = TestApp::fixture(Fixture::Ux).await;
+            let name = database_name(&app).await;
+            let version = about_as_ada(&app).await["version"].clone();
+            (app, name, version)
+        })
+    });
+    let mut apps = Vec::new();
+    for build in builds.collect::<Vec<_>>() {
+        apps.push(build.await.expect("every build returns an app"));
+    }
+
+    let names: std::collections::HashSet<&str> =
+        apps.iter().map(|(_, name, _)| name.as_str()).collect();
+    assert_eq!(names.len(), 8, "{names:?}");
+    for (_, name, version) in &apps {
+        assert!(name.starts_with("oxleaf_t_"), "{name}");
+        assert_eq!(version, &expected, "{name}");
+    }
+}
+
+#[laravel::test]
+async fn harness_mini_v2_adds_a_whole_number_with_the_default_0() {
+    let app = TestApp::builder()
+        .configure(harness_mini::configure_v2)
+        .build()
+        .await;
+
+    let description = app.resolve::<oxleaf::schema::SchemaDescription>();
+    let note = description.content_type("note").expect("note");
+    let fields: Vec<&str> = note
+        .fields
+        .iter()
+        .map(|field| field.handle.as_str())
+        .collect();
+    assert_eq!(fields, ["title", "body", "rating"]);
+    let blank = description.blank("note").expect("a blank note");
+    assert_eq!(blank.get("rating"), Some(&json!(0)));
+}
+
+/// `CreateLeaf` of a note on `lab-en` as `uma`, with no parent (the note is then the home leaf).
+async fn create_note(app: &TestApp, title: &str) -> Value {
+    app.as_user("uma")
+        .dispatch_json(
+            "leaf_create",
+            json!({ "site": "lab-en", "content_type": "note", "fields": { "title": title } }),
+        )
+        .await
+        .expect("uma creates a note")
+}
+
+/// The leaves under the routable root of `lab-en`, as `uma` lists them.
+async fn lab_top(app: &TestApp) -> Value {
+    app.as_user("uma")
+        .read_json("tree_list", json!({ "site": "lab-en", "root": "routable" }))
+        .await
+        .expect("uma lists the tree")
+}
+
+#[laravel::test]
+async fn ac_harn_17_two_apps_in_one_process_have_their_own_content() {
+    let first = harness_mini::builder().build().await;
+    let second = harness_mini::builder().build().await;
+
+    let created = create_note(&first, "One").await;
+
+    let one = lab_top(&first).await;
+    let none = lab_top(&second).await;
+    let items = one["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1, "{one:#}");
+    assert_eq!(items[0]["leaf"], created["leaf"]);
+    assert_eq!(none["items"], json!([]), "{none:#}");
+    assert_eq!(none["total"], 0);
+}
+
+#[laravel::test]
+async fn ac_harn_42_an_app_rebuilt_over_the_store_reads_the_content_with_the_new_schema() {
+    let app = harness_mini::builder().build().await;
+    let created = create_note(&app, "Kept").await;
+    let store = app.store();
+
+    let second = TestApp::builder()
+        .configure(harness_mini::configure_v2)
+        .reuse(&store)
+        .build()
+        .await;
+
+    let detail = second
+        .as_user("uma")
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": created["leaf"], "site": "lab-en" }),
+        )
+        .await
+        .expect("uma reads the leaf on the second app");
+    assert_eq!(detail["fields"]["title"], "Kept", "{detail:#}");
+    assert_eq!(detail["fields"]["rating"], 0, "{detail:#}");
+}
+
+/// The JSON input of an `UpdateLeaf` of a leaf of the UX fixture on `demo-en` with `fields`, at
+/// the version `reader` gets from `leaf_get`: "at the current version".
+async fn input_at_current(app: &TestApp, reader: &str, leaf: &str, fields: Value) -> Value {
+    let id = fixture_id(leaf).to_string();
+    let detail = app
+        .as_user(reader)
+        .read_json("leaf_get", json!({ "leaf": id, "site": "demo-en" }))
+        .await
+        .unwrap_or_else(|error| panic!("{reader} reads {leaf}: {error}"));
+    json!({
+        "leaf": id,
+        "site": "demo-en",
+        "base_version": detail["version"],
+        "fields": fields,
+    })
+}
+
+/// [`input_at_current`] as the typed `UpdateLeaf`.
+async fn update_at_current(
+    app: &TestApp,
+    reader: &str,
+    leaf: &str,
+    fields: Value,
+) -> oxleaf::editorial::UpdateLeaf {
+    serde_json::from_value(input_at_current(app, reader, leaf, fields).await)
+        .expect("an UpdateLeaf input")
+}
+
+#[laravel::test]
+async fn ac_harn_31_a_dispatch_through_the_kit_is_recorded_emitted_and_audited() {
+    use oxleaf::action::{Actor, ContentEvent as _};
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let input = update_at_current(
+        &app,
+        "eddie",
+        "leaf.contact",
+        json!({ "title": "Contact us" }),
+    )
+    .await;
+
+    let result = app.as_user("eddie").dispatch(input).await;
+
+    assert!(result.is_ok(), "{result:?}");
+    let log = app.write_log();
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert_eq!(log[0].action, "UpdateLeaf");
+    assert_eq!(log[0].source, Source::Admin);
+    let eddie = UserId::from_uuid(fixture_id("user.eddie")).expect("never nil");
+    assert_eq!(log[0].actor, Actor::User { user: eddie });
+    let events: Vec<&str> = app.events().iter().map(|event| event.name()).collect();
+    assert_eq!(events, ["LeafUpdated"]);
+    let audit = app
+        .as_user("ada")
+        .read_json("audit_list", json!({}))
+        .await
+        .expect("ada holds audit.view");
+    assert_eq!(audit["items"][0]["code"], "updated", "{audit:#}");
+}
+
+#[laravel::test]
+async fn ac_harn_32_the_kit_dispatches_as_a_token_through_mcp_and_as_a_user_through_the_cli() {
+    use oxleaf::action::Actor;
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let fields = json!({ "summary": "Through the kit." });
+
+    let input = update_at_current(&app, "ada", "leaf.helloOxleaf", fields.clone()).await;
+    app.as_token("token.contentAgent")
+        .dispatch(input)
+        .await
+        .expect("the token saves");
+    let input = update_at_current(&app, "ada", "leaf.helloOxleaf", fields).await;
+    app.as_user("ada")
+        .source(Source::Cli)
+        .dispatch(input)
+        .await
+        .expect("ada saves through the CLI");
+
+    let log = app.write_log();
+    let sources: Vec<Source> = log.iter().map(|entry| entry.source).collect();
+    assert_eq!(sources, [Source::Mcp, Source::Cli]);
+    assert!(
+        matches!(log[0].actor, Actor::Token { .. }),
+        "{:?}",
+        log[0].actor
+    );
+    let first = serde_json::to_value(&log[0]).expect("serializes");
+    assert_eq!(first["actor"]["kind"], "token", "{first:#}");
+}
+
+/// The message of a panic payload.
+fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
+    panic
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).to_owned()))
+        .unwrap_or_default()
+}
+
+#[laravel::test]
+async fn ac_harn_35_a_user_who_cannot_sign_in_is_unauthenticated_and_has_no_session() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let input = input_at_current(
+        &app,
+        "ada",
+        "leaf.contact",
+        json!({ "title": "Contact us" }),
+    )
+    .await;
+
+    let dispatch = app
+        .as_user("dirk")
+        .dispatch_json("leaf_update", input)
+        .await;
+    let session_app = app.clone();
+    let request = tokio::spawn(async move {
+        session_app
+            .as_user("dirk")
+            .request("GET", "/admin")
+            .send()
+            .await
+    })
+    .await;
+
+    let error = dispatch.expect_err("dirk is deactivated");
+    assert_eq!(error.kind, oxleaf::ErrorKind::Unauthenticated, "{error}");
+    let panic = request.expect_err("the request panics").into_panic();
+    let message = panic_message(panic.as_ref());
+    assert!(message.contains("cannot sign in"), "{message}");
+}
+
+#[laravel::test]
+async fn ac_harn_45_of_two_joined_saves_on_one_version_exactly_one_succeeds() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let first = update_at_current(&app, "eddie", "leaf.contact", json!({ "title": "One" })).await;
+    let second = update_at_current(&app, "eddie", "leaf.contact", json!({ "title": "Two" })).await;
+    assert_eq!(first.base_version, second.base_version);
+    let eddie = app.as_user("eddie");
+
+    let (one, two) = tokio::join!(eddie.dispatch(first), eddie.dispatch(second));
+
+    let (succeeded, failed): (Vec<_>, Vec<_>) = [one, two].into_iter().partition(Result::is_ok);
+    assert_eq!(succeeded.len(), 1, "{succeeded:?} {failed:?}");
+    let error = failed
+        .into_iter()
+        .next()
+        .and_then(Result::err)
+        .expect("one failed");
+    assert_eq!(error.kind, oxleaf::ErrorKind::StaleVersion, "{error}");
+}
+
+/// The user the admin guard found, and the request's `Origin` header.
+async fn signed_in_as(
+    laravel::auth::Authenticated(current): laravel::auth::Authenticated<oxleaf::auth::CurrentUser>,
+    request: laravel::http::Request,
+) -> String {
+    format!(
+        "{} {}",
+        current.user,
+        request.header("origin").unwrap_or("no origin")
+    )
+}
+
+#[laravel::test]
+async fn a_session_carrying_request_is_signed_in_and_names_the_admin_origin_on_a_write() {
+    use laravel::auth::Authenticate;
+    use oxleaf::auth::AdminSessions;
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .routing(|routing| {
+            routing.routes(|router| {
+                router
+                    .get("/admin/whoami", signed_in_as)
+                    .middleware(Authenticate::via::<AdminSessions>());
+                router
+                    .post("/admin/whoami", signed_in_as)
+                    .middleware(Authenticate::via::<AdminSessions>());
+            });
+        })
+        .build()
+        .await;
+    let ada = fixture_id("user.ada").to_string();
+    let origin = "http://localhost:8000";
+
+    let read = app
+        .as_user("ada")
+        .request("GET", "/admin/whoami")
+        .send()
+        .await;
+    let write = app
+        .as_user("ada@oxleaf.test")
+        .request("POST", "/admin/whoami")
+        .send()
+        .await;
+    let other = app
+        .as_user("ada")
+        .request("POST", "/admin/whoami")
+        .header("origin", "http://elsewhere.test")
+        .send()
+        .await;
+    let guest = app.request("GET", "/admin/whoami").send().await;
+
+    assert_eq!(read.status, 200, "{}", read.text());
+    assert_eq!(read.text(), format!("{ada} no origin"));
+    assert_eq!(write.status, 200, "{}", write.text());
+    assert_eq!(write.text(), format!("{ada} {origin}"));
+    assert_eq!(other.text(), format!("{ada} http://elsewhere.test"));
+    assert_ne!(guest.status, 200, "{}", guest.text());
+    // Each request started a session of its own.
+    assert_eq!(app.database().count("oxleaf_sessions").await, 3);
+}
+
+#[laravel::test]
+async fn ac_harn_41_the_starter_binary_uses_the_tests_database_and_clock() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    app.clock().set(at("2026-12-03T10:00:00Z"));
+    let v = crate::cli::current_version(&app, "eddie", "leaf.contact", "demo-en").await;
+    let args = crate::cli::leaf_update_args(
+        &app,
+        Some("eddie@oxleaf.test"),
+        "leaf.contact",
+        "demo-en",
+        v,
+        r#"{"title":"From the binary"}"#,
+    );
+
+    let output = crate::cli::starter(&app, &args, &[]).await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    let detail = app
+        .as_user("eddie")
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": app.id("leaf.contact").to_string(), "site": "demo-en" }),
+        )
+        .await
+        .expect("eddie reads contact");
+    assert_eq!(detail["fields"]["title"], "From the binary");
+    assert_eq!(
+        crate::cli::newest_audit(&app).await["at"],
+        "2026-12-03T10:00:00Z"
+    );
+}
+
+#[laravel::test]
+async fn ac_harn_44_the_mcp_client_lists_tools_over_http_and_over_stdio() {
+    use oxleaf::testing::ux::FIXTURE_AGENT_TOKEN;
+
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let over_http = app
+        .mcp()
+        .token(FIXTURE_AGENT_TOKEN)
+        .call("tools/list", json!({}))
+        .await;
+    let over_stdio = app
+        .mcp()
+        .token(FIXTURE_AGENT_TOKEN)
+        .stdio("starter")
+        .call("tools/list", json!({}))
+        .await;
+
+    for response in [&over_http, &over_stdio] {
+        assert!(
+            crate::mcp::names(response).contains(&"leaf_update".to_owned()),
+            "{:#}",
+            response.message
+        );
+    }
+    assert_eq!(over_http.http_status, Some(200));
+    assert_eq!(over_stdio.http_status, None);
+}

@@ -12,6 +12,9 @@
 //!   (boot check 4), and the kit builds its apps through the real provider. No AC reads the role
 //!   list of `HarnessMini`.
 //! - User `uma` ("Uma Lab", `uma@lab.test`, English), role `all` on the site group `lab`.
+//!
+//! `HarnessMiniV2` ([`configure_v2`]) is `HarnessMini` with one more field on `note`: `rating`, a
+//! whole number with the default 0.
 
 use oxleaf::prelude::*;
 use oxleaf::testing::{SeedUser, TestApp, TestAppBuilder};
@@ -41,9 +44,32 @@ pub struct Note {
     pub body: String,
 }
 
+/// `note` of `HarnessMiniV2`: the fields of [`Note`] and `rating`.
+#[derive(ContentType)]
+#[content_type(handle = "note", children(NoteV2))]
+pub struct NoteV2 {
+    #[field(required, max = 20)]
+    pub title: String,
+    #[field(multiline)]
+    pub body: String,
+    #[field(default = 0)]
+    pub rating: i64,
+}
+
 /// The registration of `HarnessMini`.
 pub fn configure(ox: &mut Oxleaf) {
     ox.content_type::<Note>();
+    sites_and_roles(ox);
+}
+
+/// The registration of `HarnessMiniV2`.
+pub fn configure_v2(ox: &mut Oxleaf) {
+    ox.content_type::<NoteV2>();
+    sites_and_roles(ox);
+}
+
+/// The site group, panel and roles of `HarnessMini` and `HarnessMiniV2`.
+fn sites_and_roles(ox: &mut Oxleaf) {
     ox.site_group("lab", |group| {
         group.site("lab-en", |site| site.locale("en"));
         group.site("lab-nl", |site| site.locale("nl").prefix("/nl"));

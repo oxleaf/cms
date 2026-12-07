@@ -16,6 +16,8 @@ mod bench;
 mod cli;
 #[path = "ac/dbpar.rs"]
 mod dbpar;
+#[path = "ac/draft.rs"]
+mod draft;
 #[path = "ac/fixt.rs"]
 mod fixt;
 #[path = "ac/ftype.rs"]
@@ -32,6 +34,8 @@ mod ident;
 mod index;
 #[path = "ac/install.rs"]
 mod install;
+#[path = "ac/ltree.rs"]
+mod ltree;
 #[path = "ac/mcp.rs"]
 mod mcp;
 #[path = "ac/msite.rs"]
@@ -53,6 +57,8 @@ mod schemas;
 mod store;
 #[path = "ac/tmode.rs"]
 mod tmode;
+#[path = "ac/vtier.rs"]
+mod vtier;
 
 /// Runs the crate's compile-fail cases: every `tests/compile-fail/ac_*.rs` must fail to compile
 /// with the output of its `.stderr` snapshot, and the snapshot must contain every `// expect: `

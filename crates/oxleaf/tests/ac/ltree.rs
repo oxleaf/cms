@@ -1,0 +1,1634 @@
+//! LTREE: the tree of a site group: its roots, slugs, paths and URLs, and how `leaf_get` and
+//! `tree_list` show it.
+//!
+//! The tests whose names start with `ac_` are the checks of their ACs. The others check what the
+//! ACs stand on: `tree_list` with a tree panel and with its search, and `leaf_usages`. Every test
+//! runs on both databases.
+
+use oxleaf::action::ErrorData;
+use oxleaf::auth::{AssignmentInput, PanelLimit, Scope, UpdateUser};
+use oxleaf::site::SiteRegistry;
+use oxleaf::site::tree::{apply_slug, check_slug, slugify};
+use oxleaf::testing::{Fixture, TestApp, fixture_id};
+use oxleaf::{Error, ErrorKind};
+use serde_json::{Value, json};
+
+use crate::schemas::tree;
+
+/// The UUID string of a symbolic name of the UX fixture.
+fn id(name: &str) -> String {
+    fixture_id(name).to_string()
+}
+
+/// `leaf_get` for a leaf of the UX fixture on a site, as a user.
+#[allow(
+    clippy::result_large_err,
+    reason = "it hands on the read's result, whose error is oxleaf::Error"
+)]
+async fn leaf_get(app: &TestApp, user: &str, leaf: &str, site: &str) -> Result<Value, Error> {
+    app.as_user(user)
+        .read_json("leaf_get", json!({ "leaf": id(leaf), "site": site }))
+        .await
+}
+
+/// `tree_list` as a user.
+#[allow(
+    clippy::result_large_err,
+    reason = "it hands on the read's result, whose error is oxleaf::Error"
+)]
+async fn tree_list(app: &TestApp, user: &str, input: Value) -> Result<Value, Error> {
+    app.as_user(user).read_json("tree_list", input).await
+}
+
+/// The `leaf` members of the items of a page, as the symbolic names of `names`.
+fn leaves<'a>(page: &Value, names: &[&'a str]) -> Vec<&'a str> {
+    page["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| {
+            let leaf = item["leaf"].as_str().expect("a leaf id");
+            names
+                .iter()
+                .copied()
+                .find(|name| id(name) == leaf)
+                .unwrap_or_else(|| panic!("{leaf} is none of {names:?}"))
+        })
+        .collect()
+}
+
+/// The localizations entry of a `leaf_get` result for a site.
+fn localization<'a>(detail: &'a Value, site: &str) -> &'a Value {
+    detail["localizations"]
+        .as_array()
+        .expect("localizations")
+        .iter()
+        .find(|entry| entry["site"] == site)
+        .unwrap_or_else(|| panic!("no entry for {site}: {detail:#}"))
+}
+
+/// The origin of a site of the app.
+fn origin(app: &TestApp, site: &str) -> String {
+    app.resolve::<SiteRegistry>()
+        .site(site)
+        .expect("a site of the app")
+        .origin()
+        .to_owned()
+}
+
+/// The children of `leaf.home` in sibling order.
+const HOME_CHILDREN: [&str; 7] = [
+    "leaf.about",
+    "leaf.services",
+    "leaf.contact",
+    "leaf.spring",
+    "leaf.longPage",
+    "leaf.news",
+    "leaf.categories",
+];
+
+#[laravel::test]
+async fn ac_ltree_01_a_leaf_has_one_id_and_type_and_a_slug_and_path_per_site() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let en = leaf_get(&app, "ada", "leaf.about", "demo-en")
+        .await
+        .expect("ada may view it");
+    let nl = leaf_get(&app, "ada", "leaf.about", "demo-nl")
+        .await
+        .expect("ada may view it");
+
+    for detail in [&en, &nl] {
+        assert_eq!(detail["leaf"], id("leaf.about"), "{detail:#}");
+        assert_eq!(detail["content_type"], "page");
+    }
+    assert_eq!(
+        (&en["slug"], &en["path"]),
+        (&json!("about"), &json!("/about"))
+    );
+    assert_eq!(
+        (&nl["slug"], &nl["path"]),
+        (&json!("over-ons"), &json!("/over-ons"))
+    );
+}
+
+#[laravel::test]
+async fn ac_ltree_02_a_localization_has_its_path_and_the_url_of_its_site() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let detail = leaf_get(&app, "ada", "leaf.helloOxleaf", "demo-en")
+        .await
+        .expect("ada may view it");
+
+    let en = localization(&detail, "demo-en");
+    assert_eq!(en["path"], "/news/hello-oxleaf");
+    assert_eq!(
+        en["url"],
+        format!("{}/news/hello-oxleaf", origin(&app, "demo-en"))
+    );
+    let nl = localization(&detail, "demo-nl");
+    assert_eq!(nl["path"], "/nieuws/hallo-oxleaf");
+    assert_eq!(
+        nl["url"],
+        format!("{}/nl/nieuws/hallo-oxleaf", origin(&app, "demo-nl"))
+    );
+}
+
+#[laravel::test]
+async fn ac_ltree_03_the_home_leaf_has_no_slug_and_the_root_path_on_every_site() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let detail = leaf_get(&app, "ada", "leaf.home", "demo-en")
+        .await
+        .expect("ada may view it");
+
+    assert_eq!(detail["slug"], "");
+    assert_eq!(detail["path"], "/");
+    assert_eq!(
+        localization(&detail, "demo-en")["url"],
+        format!("{}/", origin(&app, "demo-en"))
+    );
+    let nl = localization(&detail, "demo-nl");
+    assert_eq!(nl["path"], "/");
+    assert_eq!(nl["url"], format!("{}/nl/", origin(&app, "demo-nl")));
+}
+
+#[laravel::test]
+async fn ac_ltree_04_a_leaf_under_data_has_a_path_and_no_url() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let detail = leaf_get(&app, "ada", "leaf.settings", "demo-nl")
+        .await
+        .expect("ada may view it");
+
+    assert_eq!(detail["path"], "/_data/settings");
+    let entries = detail["localizations"].as_array().expect("localizations");
+    assert_eq!(entries.len(), 2, "{detail:#}");
+    for entry in entries {
+        assert_eq!(entry["url"], Value::Null, "{entry}");
+    }
+}
+
+#[laravel::test]
+async fn ac_ltree_05_the_two_roots_list_the_home_leaf_and_the_data_leaves() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let routable = tree_list(
+        &app,
+        "ada",
+        json!({ "site": "demo-en", "root": "routable" }),
+    )
+    .await
+    .expect("ada may list the tree");
+    let data = tree_list(&app, "ada", json!({ "site": "demo-en", "root": "data" }))
+        .await
+        .expect("ada may list the tree");
+
+    assert_eq!(leaves(&routable, &["leaf.home"]), ["leaf.home"]);
+    assert_eq!(
+        leaves(&data, &["leaf.mainMenu", "leaf.settings"]),
+        ["leaf.mainMenu", "leaf.settings"]
+    );
+    for page in [&routable, &data] {
+        for item in page["items"].as_array().expect("items") {
+            assert_ne!(item["path"], "/_data", "{item}");
+        }
+    }
+}
+
+#[laravel::test]
+async fn ac_ltree_13_allowed_child_types_that_mix_routability_stop_the_boot() {
+    for (parent, child) in [("page", "item"), ("folder", "post")] {
+        let failure = tree::changed(parent, child)
+            .await
+            .try_build()
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("{parent} with {child} boots"));
+
+        let error = failure
+            .site_errors
+            .iter()
+            .find(|error| error.code == "tree.mixed_routability")
+            .unwrap_or_else(|| panic!("no tree.mixed_routability: {:#?}", failure.site_errors));
+        assert!(
+            error.message.contains(parent) && error.message.contains(child),
+            "{}",
+            error.message
+        );
+    }
+}
+
+/// The vectors of `slugify`: input and result.
+fn slug_vectors() -> Vec<(String, String)> {
+    let a = |n: usize| "a".repeat(n);
+    vec![
+        ("My first post".into(), "my-first-post".into()),
+        ("Categorieën".into(), "categorieen".into()),
+        ("Release notes 0.1".into(), "release-notes-0-1".into()),
+        ("  Hello,   World!  ".into(), "hello-world".into()),
+        ("Straße & Ærø".into(), "strasse-aero".into()),
+        ("Über uns".into(), "uber-uns".into()),
+        ("don't".into(), "don-t".into()),
+        ("Łódź".into(), "lodz".into()),
+        ("ĲSVRĲ".into(), "ijsvrij".into()),
+        ("İstanbul".into(), "istanbul".into()),
+        ("over-ons".into(), "over-ons".into()),
+        ("日本語".into(), String::new()),
+        ("---".into(), String::new()),
+        (a(101), a(100)),
+        (format!("{} b", a(99)), a(99)),
+    ]
+}
+
+#[laravel::test]
+async fn ac_ltree_14_slugify_gives_the_vectors_and_is_idempotent() {
+    for (input, expected) in slug_vectors() {
+        let slug = slugify(&input);
+        assert_eq!(slug, expected, "{input:?}");
+        assert_eq!(slugify(&slug), slug, "{input:?}");
+    }
+}
+
+#[laravel::test]
+async fn ac_ltree_36_a_leaf_without_a_localization_is_listed_disabled_without_a_path() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let page = tree_list(
+        &app,
+        "ada",
+        json!({ "site": "demo-nl", "parent": id("leaf.home") }),
+    )
+    .await
+    .expect("ada may list the children");
+
+    assert_eq!(leaves(&page, &HOME_CHILDREN), HOME_CHILDREN);
+    let long_page = page["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["leaf"] == id("leaf.longPage"))
+        .expect("leaf.longPage");
+    assert_eq!(long_page["status"], "disabled");
+    assert_eq!(long_page["path"], Value::Null);
+}
+
+#[laravel::test]
+async fn ac_ltree_46_a_leaf_is_not_found_on_a_site_of_another_group() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let routable = tree_list(
+        &app,
+        "ada",
+        json!({ "site": "brand-b-en", "root": "routable" }),
+    )
+    .await
+    .expect("ada may list the tree");
+    let about = leaf_get(&app, "ada", "leaf.about", "brand-b-en").await;
+
+    assert_eq!(leaves(&routable, &["leaf.bHome"]), ["leaf.bHome"]);
+    let error = about.expect_err("not in the group of brand-b-en");
+    assert_eq!(error.kind, ErrorKind::NotFound, "{error}");
+}
+
+// What the ACs above stand on (no AC ID).
+
+#[laravel::test]
+async fn a_tree_panel_lists_its_root_and_marks_the_branches_of_a_list_panel() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let top = tree_list(&app, "ada", json!({ "site": "demo-en", "panel": "pages" }))
+        .await
+        .expect("ada may list the panel");
+    assert_eq!(leaves(&top, &["leaf.home"]), ["leaf.home"]);
+    assert_eq!(top["total"], 1);
+    assert!(top["items"][0].get("children_panel").is_none(), "{top:#}");
+
+    let level = tree_list(
+        &app,
+        "ada",
+        json!({ "site": "demo-en", "panel": "pages", "parent": id("leaf.home") }),
+    )
+    .await
+    .expect("ada may list the panel");
+    assert_eq!(leaves(&level, &HOME_CHILDREN), HOME_CHILDREN);
+    let children_panel = |name: &str| {
+        level["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .find(|item| item["leaf"] == id(name))
+            .expect("an item")
+            .get("children_panel")
+            .cloned()
+    };
+    assert_eq!(children_panel("leaf.news"), Some(json!("news")));
+    assert_eq!(children_panel("leaf.categories"), Some(json!("categories")));
+    assert_eq!(children_panel("leaf.about"), None);
+    assert!(
+        level["items"][0].get("matched").is_none(),
+        "matched is for a search only"
+    );
+
+    // The children of an excluded branch belong to its list panel, not to the tree panel.
+    let excluded = tree_list(
+        &app,
+        "ada",
+        json!({ "site": "demo-en", "panel": "pages", "parent": id("leaf.news") }),
+    )
+    .await
+    .expect("ada may list the panel");
+    assert_eq!(excluded["total"], 0);
+    assert_eq!(excluded["items"], json!([]));
+
+    // Only a tree panel of the site's group; an unknown handle is not found.
+    let list = tree_list(&app, "ada", json!({ "site": "demo-en", "panel": "news" }))
+        .await
+        .expect_err("a list panel");
+    assert_eq!(list.kind, ErrorKind::InvalidInput, "{list}");
+    let unknown = tree_list(&app, "ada", json!({ "site": "demo-en", "panel": "nope" }))
+        .await
+        .expect_err("no such panel");
+    assert!(
+        matches!(&unknown.data, ErrorData::NotFound { resource, .. } if resource == "panel"),
+        "{unknown:?}"
+    );
+}
+
+#[laravel::test]
+async fn the_search_of_a_tree_panel_lists_the_matches_with_their_ancestors() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let names = ["leaf.home", "leaf.about", "leaf.team"];
+
+    let found = tree_list(
+        &app,
+        "ada",
+        json!({ "site": "demo-en", "panel": "pages", "q": "team" }),
+    )
+    .await
+    .expect("ada may search the panel");
+
+    assert_eq!(found["total"], 1, "{found:#}");
+    assert_eq!(leaves(&found, &names), names);
+    let matched: Vec<&Value> = found["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| &item["matched"])
+        .collect();
+    assert_eq!(matched, [&json!(false), &json!(false), &json!(true)]);
+
+    // A leaf below an excluded branch is not in the panel.
+    let excluded = tree_list(
+        &app,
+        "ada",
+        json!({ "site": "demo-en", "panel": "pages", "q": "hello" }),
+    )
+    .await
+    .expect("ada may search the panel");
+    assert_eq!(excluded["total"], 0, "{excluded:#}");
+
+    // A search needs a panel, and lists the whole panel.
+    for (input, pointer) in [
+        (json!({ "site": "demo-en", "q": "team" }), "/panel"),
+        (
+            json!({ "site": "demo-en", "panel": "pages", "q": "team", "parent": id("leaf.home") }),
+            "/parent",
+        ),
+        (
+            json!({ "site": "demo-en", "parent": id("leaf.home"), "root": "data" }),
+            "/root",
+        ),
+    ] {
+        let error = tree_list(&app, "ada", input).await.expect_err("refused");
+        assert_eq!(error.kind, ErrorKind::InvalidInput, "{error}");
+        let ErrorData::InvalidInput { issues } = &error.data else {
+            panic!("{error:?}");
+        };
+        assert_eq!(issues[0].pointer, pointer);
+    }
+}
+
+#[laravel::test]
+async fn tree_list_pages_its_rows_and_refuses_a_page_size_above_200() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let second = tree_list(
+        &app,
+        "ada",
+        json!({ "site": "demo-en", "parent": id("leaf.home"), "page": 2, "per_page": 3 }),
+    )
+    .await
+    .expect("ada may list the children");
+    assert_eq!(second["total"], 7);
+    assert_eq!(
+        (&second["page"], &second["per_page"]),
+        (&json!(2), &json!(3))
+    );
+    assert_eq!(
+        leaves(&second, &HOME_CHILDREN),
+        ["leaf.spring", "leaf.longPage", "leaf.news"]
+    );
+    let past = tree_list(
+        &app,
+        "ada",
+        json!({ "site": "demo-en", "parent": id("leaf.home"), "page": 9 }),
+    )
+    .await
+    .expect("a page past the end");
+    assert_eq!((&past["items"], &past["total"]), (&json!([]), &json!(7)));
+
+    let error = tree_list(&app, "ada", json!({ "site": "demo-en", "per_page": 201 }))
+        .await
+        .expect_err("too many per page");
+    let ErrorData::InvalidInput { issues } = &error.data else {
+        panic!("{error:?}");
+    };
+    assert_eq!(
+        (issues[0].pointer.as_str(), issues[0].code.as_str()),
+        ("/per_page", "range")
+    );
+}
+
+#[laravel::test]
+async fn a_panel_limited_reader_sees_only_the_rows_of_its_panels() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    // `nora` holds the News panel only: the children of Home are out of her panels, the News
+    // articles are hers.
+    let home = tree_list(
+        &app,
+        "nora",
+        json!({ "site": "demo-en", "parent": id("leaf.home") }),
+    )
+    .await
+    .expect_err("Home is outside the News panel");
+    assert_eq!(home.kind, ErrorKind::PermissionDenied, "{home}");
+    let top = tree_list(&app, "nora", json!({ "site": "demo-en" }))
+        .await
+        .expect("nora may list the top, which she cannot see");
+    assert_eq!((&top["items"], &top["total"]), (&json!([]), &json!(0)));
+    let detail = leaf_get(&app, "nora", "leaf.helloOxleaf", "demo-en")
+        .await
+        .expect("an article of the News panel");
+    assert_eq!(detail["has_children"], false);
+    assert_eq!(detail["can"], json!(["view", "edit"]));
+}
+
+#[laravel::test]
+async fn leaf_usages_counts_every_usage_and_lists_the_viewable_ones() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let sources = ["leaf.mainMenu", "leaf.about"];
+
+    let usages = app
+        .as_user("ada")
+        .read_json("leaf_usages", json!({ "leaf": id("leaf.contact") }))
+        .await
+        .expect("ada may view the leaf");
+
+    // Sources under `/_data` first, the sites of one source together in group order.
+    assert_eq!(usages["total"], 4, "{usages:#}");
+    let rows: Vec<(&str, &str)> = usages["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| {
+            let leaf = item["leaf"].as_str().expect("a leaf");
+            let name = sources
+                .into_iter()
+                .find(|name| id(name) == leaf)
+                .expect("a known source");
+            (name, item["site"].as_str().expect("a site"))
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("leaf.mainMenu", "demo-en"),
+            ("leaf.mainMenu", "demo-nl"),
+            ("leaf.about", "demo-en"),
+            ("leaf.about", "demo-nl"),
+        ]
+    );
+    let about = &usages["items"][2];
+    assert_eq!(about["paths"][0]["target"]["kind"], "leaf");
+    assert_eq!(about["paths"][0]["target"]["id"], id("leaf.contact"));
+    assert_eq!(about["paths"][0]["in_draft"], true);
+
+    // References from inside the subtree do not count.
+    let home = app
+        .as_user("ada")
+        .read_json("leaf_usages", json!({ "leaf": id("leaf.home") }))
+        .await
+        .expect("ada may view the leaf");
+    assert_eq!(home["total"], 2, "{home:#}");
+
+    // A reader limited to the Pages panel sees the usage in About us, not in the main menu.
+    app.as_user("ada")
+        .dispatch(UpdateUser {
+            user: oxleaf::id::UserId::from_uuid(fixture_id("user.nora")).expect("never nil"),
+            base_version: user_version(&app, "user.nora").await,
+            name: None,
+            admin_language: None,
+            assignments: Some(vec![AssignmentInput {
+                role: "viewer".to_owned(),
+                scope: Scope::SiteGroup("demo".to_owned()),
+                panels: PanelLimit::Only(vec!["pages".to_owned()]),
+            }]),
+        })
+        .await
+        .expect("ada changes nora's assignments");
+    let limited = app
+        .as_user("nora")
+        .read_json("leaf_usages", json!({ "leaf": id("leaf.contact") }))
+        .await
+        .expect("nora may view Contact");
+    assert_eq!(limited["total"], 4, "{limited:#}");
+    let leaves: Vec<&Value> = limited["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| &item["leaf"])
+        .collect();
+    assert_eq!(leaves, [&json!(id("leaf.about")), &json!(id("leaf.about"))]);
+
+    // A leaf the reader may view on no site, and an unknown leaf.
+    let denied = app
+        .as_user("bob")
+        .read_json("leaf_usages", json!({ "leaf": id("leaf.contact") }))
+        .await
+        .expect_err("bob holds nothing on demo");
+    assert_eq!(denied.kind, ErrorKind::PermissionDenied, "{denied}");
+    let unknown = app
+        .as_user("ada")
+        .read_json(
+            "leaf_usages",
+            json!({ "leaf": "00000000-0000-4000-8000-00000000abcd" }),
+        )
+        .await
+        .expect_err("no such leaf");
+    assert!(
+        matches!(&unknown.data, ErrorData::NotFound { resource, .. } if resource == "leaf"),
+        "{unknown:?}"
+    );
+}
+
+/// The current version of a user of the UX fixture, through `user_get` as `ada`.
+async fn user_version(app: &TestApp, name: &str) -> oxleaf::storage::Version {
+    let user = app
+        .as_user("ada")
+        .read_json("user_get", json!({ "user": id(name) }))
+        .await
+        .expect("ada may read users");
+    serde_json::from_value(user["version"].clone()).expect("a version")
+}
+
+#[laravel::test]
+async fn the_schema_tree_boots_with_its_sites_roles_and_users() {
+    let app = tree::build().await;
+    let sites = app.resolve::<SiteRegistry>();
+
+    let handles: Vec<(&str, &str, &str)> = sites
+        .sites()
+        .map(|site| (site.handle(), site.origin(), site.prefix()))
+        .collect();
+    assert_eq!(
+        handles,
+        [
+            ("main-en", "http://tree.test", ""),
+            ("main-de", "http://tree.test", "/de"),
+            ("other-en", "http://other.test", ""),
+        ]
+    );
+    assert_eq!(sites.admin_origin(), "http://tree.test");
+    for (user, site) in [
+        ("root", "main-en"),
+        ("root", "other-en"),
+        ("pia", "main-de"),
+    ] {
+        let empty = tree_list(&app, user, json!({ "site": site }))
+            .await
+            .unwrap_or_else(|error| panic!("{user} on {site}: {error}"));
+        assert_eq!(empty["total"], 0, "{user} on {site}");
+    }
+    let tom = tree_list(&app, "tom", json!({ "site": "main-en" }))
+        .await
+        .expect_err("tom holds nothing on main-en");
+    assert_eq!(tom.kind, ErrorKind::PermissionDenied, "{tom}");
+}
+
+/// `CreateLeaf` as a user, its input as JSON.
+#[allow(
+    clippy::result_large_err,
+    reason = "it hands on the dispatch's result, whose error is oxleaf::Error"
+)]
+async fn create(app: &TestApp, user: &str, input: Value) -> Result<Value, Error> {
+    app.as_user(user).dispatch_json("leaf_create", input).await
+}
+
+/// `CreateLeaf` as a user that must succeed; its output.
+async fn created(app: &TestApp, user: &str, input: Value) -> Value {
+    create(app, user, input.clone())
+        .await
+        .unwrap_or_else(|error| panic!("{user} creates {input}: {error}"))
+}
+
+/// The problems of a `ValidationFailed` error as `(path, key, args, tier)` in JSON.
+fn problems(error: &Error) -> Vec<Value> {
+    assert_eq!(error.kind, ErrorKind::ValidationFailed, "{error}");
+    error.to_json()["error"]["problems"]
+        .as_array()
+        .expect("problems")
+        .clone()
+}
+
+/// The one problem of a `ValidationFailed` error about the slug: its key and arguments; its path
+/// is `@slug` and its tier `save`.
+fn slug_problem(error: &Error) -> (String, Value) {
+    let problems = problems(error);
+    assert_eq!(problems.len(), 1, "{problems:#?}");
+    let problem = &problems[0];
+    assert_eq!(problem["path"], "@slug", "{problem}");
+    assert_eq!(problem["tier"], "save", "{problem}");
+    (
+        problem["key"].as_str().expect("a key").to_owned(),
+        problem["args"].clone(),
+    )
+}
+
+/// The reason of a `NotAllowedHere` or `Conflict` error.
+fn reason(error: &Error, kind: ErrorKind) -> String {
+    assert_eq!(error.kind, kind, "{error}");
+    match &error.data {
+        ErrorData::NotAllowedHere { reason, .. } | ErrorData::Conflict { reason, .. } => {
+            reason.clone()
+        }
+        other => panic!("no reason: {other:?}"),
+    }
+}
+
+/// The children of a parent on a site as `ada` sees them, with up to 200 per page.
+async fn children(app: &TestApp, parent: &str, site: &str) -> Value {
+    tree_list(
+        app,
+        "ada",
+        json!({ "site": site, "parent": parent, "per_page": 200 }),
+    )
+    .await
+    .unwrap_or_else(|error| panic!("the children of {parent} on {site}: {error}"))
+}
+
+/// The total of `audit_list` as `ada`.
+async fn audit_count(app: &TestApp) -> u64 {
+    app.as_user("ada")
+        .read_json("audit_list", json!({}))
+        .await
+        .expect("ada reads the audit log")["total"]
+        .as_u64()
+        .expect("a total")
+}
+
+/// An article under `leaf.news` on `demo-en`, with more input members.
+fn article(more: Value) -> Value {
+    let mut input =
+        json!({ "site": "demo-en", "content_type": "article", "parent": id("leaf.news") });
+    input
+        .as_object_mut()
+        .expect("an object")
+        .extend(more.as_object().expect("an object").clone());
+    input
+}
+
+/// A `page` on a site of `Tree`, under a parent (`None`: the root), with more input members.
+fn tree_page(site: &str, parent: Option<&str>, more: Value) -> Value {
+    let mut input = json!({ "site": site, "content_type": "page", "parent": parent });
+    input
+        .as_object_mut()
+        .expect("an object")
+        .extend(more.as_object().expect("an object").clone());
+    input
+}
+
+/// The id of the leaf an output names.
+fn leaf_of(output: &Value) -> String {
+    output["leaf"].as_str().expect("a leaf id").to_owned()
+}
+
+#[laravel::test]
+async fn ac_ltree_06_a_leaf_without_parent_of_a_non_routable_type_goes_under_data() {
+    let app = tree::build().await;
+
+    let main = created(
+        &app,
+        "root",
+        json!({ "site": "main-en", "content_type": "folder", "fields": { "title": "Docs" } }),
+    )
+    .await;
+    let other = created(
+        &app,
+        "root",
+        json!({ "site": "other-en", "content_type": "folder", "fields": { "title": "Docs" } }),
+    )
+    .await;
+
+    for output in [&main, &other] {
+        assert_eq!(output["slug"], "docs", "{output}");
+        assert_eq!(output["path"], "/_data/docs", "{output}");
+    }
+    assert_ne!(main["leaf"], other["leaf"]);
+}
+
+#[laravel::test]
+async fn ac_ltree_07_a_routable_leaf_without_parent_is_the_home_leaf() {
+    let app = tree::build().await;
+
+    let home = created(
+        &app,
+        "root",
+        tree_page("main-en", None, json!({ "fields": { "title": "Welcome" } })),
+    )
+    .await;
+
+    assert_eq!(home["slug"], "");
+    assert_eq!(home["path"], "/");
+    let top = tree_list(
+        &app,
+        "root",
+        json!({ "site": "main-en", "root": "routable" }),
+    )
+    .await
+    .expect("root lists the tree");
+    let items = top["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1, "{top:#}");
+    assert_eq!(items[0]["leaf"], home["leaf"]);
+}
+
+#[laravel::test]
+async fn ac_ltree_08_the_home_leaf_takes_no_slug() {
+    let app = tree::build().await;
+
+    let error = create(
+        &app,
+        "root",
+        tree_page("main-en", None, json!({ "slug": "home" })),
+    )
+    .await
+    .expect_err("a slug for the home leaf");
+
+    assert_eq!(slug_problem(&error).0, "validation.slug.home");
+    let top = tree_list(
+        &app,
+        "root",
+        json!({ "site": "main-en", "root": "routable" }),
+    )
+    .await
+    .expect("root lists the tree");
+    assert_eq!(top["items"], json!([]), "{top:#}");
+}
+
+#[laravel::test]
+async fn ac_ltree_09_a_second_home_leaf_is_not_allowed() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = create(
+        &app,
+        "ada",
+        json!({ "site": "demo-en", "content_type": "page", "fields": { "title": "Second home" } }),
+    )
+    .await
+    .expect_err("the tree has a home leaf");
+
+    assert_eq!(reason(&error, ErrorKind::NotAllowedHere), "home_exists");
+}
+
+#[laravel::test]
+async fn ac_ltree_10_routable_and_non_routable_leaves_never_mix() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let news = children(&app, &id("leaf.news"), "demo-en").await["total"].clone();
+    let settings = children(&app, &id("leaf.settings"), "demo-nl").await["total"].clone();
+    let audit = audit_count(&app).await;
+
+    let under_news = create(
+        &app,
+        "ada",
+        json!({ "site": "demo-en", "content_type": "settings", "parent": id("leaf.news") }),
+    )
+    .await
+    .expect_err("settings is not routable");
+    let under_settings = create(
+        &app,
+        "ada",
+        json!({ "site": "demo-en", "content_type": "page", "parent": id("leaf.settings") }),
+    )
+    .await
+    .expect_err("settings is not routable");
+
+    for error in [&under_news, &under_settings] {
+        assert_eq!(
+            reason(error, ErrorKind::NotAllowedHere),
+            "mixed_routability"
+        );
+    }
+    assert_eq!(
+        children(&app, &id("leaf.news"), "demo-en").await["total"],
+        news
+    );
+    assert_eq!(
+        children(&app, &id("leaf.settings"), "demo-nl").await["total"],
+        settings
+    );
+    assert_eq!(audit_count(&app).await, audit);
+}
+
+#[laravel::test]
+async fn ac_ltree_11_a_parent_takes_only_its_allowed_child_types() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = create(
+        &app,
+        "ada",
+        json!({
+            "site": "demo-en", "content_type": "page", "parent": id("leaf.helloOxleaf"),
+            "fields": { "title": "Under an article" },
+        }),
+    )
+    .await
+    .expect_err("an article allows no children");
+
+    assert_eq!(
+        reason(&error, ErrorKind::NotAllowedHere),
+        "child_type_not_allowed"
+    );
+}
+
+#[laravel::test]
+async fn ac_ltree_12_paths_follow_the_parents_and_a_post_takes_no_children() {
+    let app = tree::build().await;
+    let home = created(
+        &app,
+        "root",
+        tree_page("main-en", None, json!({ "fields": { "title": "Home" } })),
+    )
+    .await;
+
+    let one = created(
+        &app,
+        "root",
+        tree_page(
+            "main-en",
+            Some(&leaf_of(&home)),
+            json!({ "fields": { "title": "One" } }),
+        ),
+    )
+    .await;
+    let two = created(
+        &app,
+        "root",
+        tree_page(
+            "main-en",
+            Some(&leaf_of(&one)),
+            json!({ "fields": { "title": "Two" } }),
+        ),
+    )
+    .await;
+    let three = created(
+        &app,
+        "root",
+        json!({
+            "site": "main-en", "content_type": "post", "parent": leaf_of(&two),
+            "fields": { "title": "Three" },
+        }),
+    )
+    .await;
+    let four = create(
+        &app,
+        "root",
+        json!({
+            "site": "main-en", "content_type": "post", "parent": leaf_of(&three),
+            "fields": { "title": "Four" },
+        }),
+    )
+    .await
+    .expect_err("a post allows no children");
+
+    assert_eq!(
+        [&one["path"], &two["path"], &three["path"]],
+        [&json!("/one"), &json!("/one/two"), &json!("/one/two/three")]
+    );
+    assert_eq!(
+        reason(&four, ErrorKind::NotAllowedHere),
+        "child_type_not_allowed"
+    );
+}
+
+#[laravel::test]
+async fn ac_ltree_15_a_given_slug_is_normalized() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let output = created(
+        &app,
+        "ada",
+        article(json!({ "fields": { "title": "X" }, "slug": "My Post!" })),
+    )
+    .await;
+
+    assert_eq!(output["slug"], "my-post");
+    assert_eq!(output["path"], "/news/my-post");
+}
+
+#[laravel::test]
+async fn ac_ltree_16_a_slug_that_is_invalid_too_long_or_empty_is_refused() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let mut keys = Vec::new();
+    for slug in ["!!!".to_owned(), "a".repeat(101), String::new()] {
+        let error = create(&app, "ada", article(json!({ "slug": slug })))
+            .await
+            .expect_err("the slug is refused");
+        keys.push(slug_problem(&error));
+    }
+
+    assert_eq!(
+        keys,
+        [
+            ("validation.slug.invalid".to_owned(), json!({})),
+            ("validation.maxLength".to_owned(), json!({ "max": 100 })),
+            ("validation.slug.required".to_owned(), json!({})),
+        ]
+    );
+}
+
+#[laravel::test]
+async fn ac_ltree_17_a_given_slug_a_sibling_uses_is_taken() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let before = children(&app, &id("leaf.news"), "demo-en").await;
+
+    let error = create(
+        &app,
+        "ada",
+        article(json!({ "fields": { "title": "Hello Oxleaf" }, "slug": "hello-oxleaf" })),
+    )
+    .await
+    .expect_err("the slug is taken");
+
+    assert_eq!(slug_problem(&error).0, "validation.slug.taken");
+    let after = children(&app, &id("leaf.news"), "demo-en").await;
+    assert_eq!(after["total"], before["total"]);
+    assert_eq!(after["items"], before["items"]);
+}
+
+#[laravel::test]
+async fn ac_ltree_18_a_slug_is_free_on_another_site_and_under_another_name() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let en = created(&app, "ada", article(json!({ "slug": "product" }))).await;
+    let nl = created(
+        &app,
+        "ada",
+        json!({
+            "site": "demo-nl", "content_type": "article", "parent": id("leaf.news"),
+            "slug": "hello-oxleaf",
+        }),
+    )
+    .await;
+
+    assert_eq!(en["path"], "/news/product");
+    assert_eq!(nl["path"], "/nieuws/hello-oxleaf");
+}
+
+#[laravel::test]
+async fn ac_ltree_21_a_derived_slug_that_is_taken_gets_a_number() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let first = created(
+        &app,
+        "ada",
+        article(json!({ "fields": { "title": "Hello Oxleaf" } })),
+    )
+    .await;
+    let second = created(
+        &app,
+        "ada",
+        article(json!({ "fields": { "title": "Hello Oxleaf" } })),
+    )
+    .await;
+
+    assert_eq!(first["slug"], "hello-oxleaf-2");
+    assert_eq!(second["slug"], "hello-oxleaf-3");
+}
+
+#[laravel::test]
+async fn ac_ltree_22_a_title_without_a_slug_gives_the_content_type_handle() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let empty = created(&app, "ada", article(json!({ "fields": { "title": "" } }))).await;
+    let japanese = created(
+        &app,
+        "ada",
+        article(json!({ "fields": { "title": "日本語" } })),
+    )
+    .await;
+
+    assert_eq!(empty["slug"], "article");
+    assert_eq!(japanese["slug"], "article-2");
+}
+
+#[laravel::test]
+async fn ac_ltree_23_admin_is_reserved_at_the_top_of_the_admin_host_only() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let page = |parent: &str, site: &str| json!({ "site": site, "content_type": "page", "parent": id(parent), "slug": "admin" });
+
+    let home = create(&app, "ada", page("leaf.home", "demo-en"))
+        .await
+        .expect_err("admin is reserved on the admin host");
+    let about = created(&app, "ada", page("leaf.about", "demo-en")).await;
+    let brand = created(&app, "ada", page("leaf.bHome", "brand-b-en")).await;
+
+    assert_eq!(slug_problem(&home).0, "validation.slug.reserved");
+    assert_eq!(about["path"], "/about/admin");
+    assert_eq!(brand["path"], "/admin");
+}
+
+#[laravel::test]
+async fn ac_ltree_24_the_system_segments_are_reserved_on_every_host() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    for slug in ["up", "storage", "vendor", "build"] {
+        let error = create(
+            &app,
+            "ada",
+            json!({
+                "site": "brand-b-en", "content_type": "page", "parent": id("leaf.bHome"),
+                "slug": slug,
+            }),
+        )
+        .await
+        .expect_err("the segment is reserved");
+        assert_eq!(slug_problem(&error).0, "validation.slug.reserved", "{slug}");
+    }
+}
+
+#[laravel::test]
+async fn ac_ltree_25_a_url_path_another_site_captures_is_reserved() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = create(
+        &app,
+        "ada",
+        json!({ "site": "demo-en", "content_type": "page", "parent": id("leaf.home"), "slug": "nl" }),
+    )
+    .await
+    .expect_err("demo-nl captures /nl");
+
+    assert_eq!(slug_problem(&error).0, "validation.slug.reserved");
+}
+
+#[laravel::test]
+async fn ac_ltree_26_a_derived_slug_that_is_reserved_gets_a_number() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let output = created(
+        &app,
+        "ada",
+        json!({
+            "site": "demo-en", "content_type": "page", "parent": id("leaf.home"),
+            "fields": { "title": "Admin" },
+        }),
+    )
+    .await;
+
+    assert_eq!(output["slug"], "admin-2");
+    assert_eq!(output["path"], "/admin-2");
+}
+
+/// The home leaf of `Tree` on `main-en` and below it a chain of pages with the given slugs, each
+/// under the one before; the id of the deepest leaf.
+async fn chain(app: &TestApp, slugs: &[String]) -> String {
+    let home = created(
+        app,
+        "root",
+        tree_page("main-en", None, json!({ "fields": { "title": "Home" } })),
+    )
+    .await;
+    let mut parent = leaf_of(&home);
+    for slug in slugs {
+        let page = created(
+            app,
+            "root",
+            tree_page("main-en", Some(&parent), json!({ "slug": slug })),
+        )
+        .await;
+        parent = leaf_of(&page);
+    }
+    parent
+}
+
+#[laravel::test]
+async fn ac_ltree_32_a_path_has_at_most_1024_characters() {
+    let app = tree::build().await;
+    let deepest = chain(&app, &vec!["a".repeat(100); 10]).await;
+
+    let fits = created(
+        &app,
+        "root",
+        tree_page("main-en", Some(&deepest), json!({ "slug": "b".repeat(13) })),
+    )
+    .await;
+    let error = create(
+        &app,
+        "root",
+        tree_page("main-en", Some(&deepest), json!({ "slug": "c".repeat(14) })),
+    )
+    .await
+    .expect_err("the path is too long");
+
+    assert_eq!(fits["path"].as_str().map(str::len), Some(1024), "{fits}");
+    assert_eq!(
+        slug_problem(&error),
+        (
+            "validation.slug.pathTooLong".to_owned(),
+            json!({ "max": 1024 })
+        )
+    );
+}
+
+#[laravel::test]
+async fn ac_ltree_45_of_two_concurrent_creates_of_one_slug_one_succeeds() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let ada = app.as_user("ada");
+    let input = article(json!({ "slug": "race" }));
+
+    let (first, second) = tokio::join!(
+        ada.dispatch_json("leaf_create", input.clone()),
+        ada.dispatch_json("leaf_create", input.clone())
+    );
+
+    let (succeeded, failed): (Vec<_>, Vec<_>) =
+        [first, second].into_iter().partition(Result::is_ok);
+    assert_eq!(succeeded.len(), 1, "{succeeded:?} {failed:?}");
+    let error = failed
+        .into_iter()
+        .next()
+        .and_then(Result::err)
+        .expect("one failed");
+    assert_eq!(slug_problem(&error).0, "validation.slug.taken");
+    let page = children(&app, &id("leaf.news"), "demo-en").await;
+    let racers = page["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter(|item| item["path"] == "/news/race")
+        .count();
+    assert_eq!(racers, 1, "{page:#}");
+}
+
+#[laravel::test]
+async fn ac_ltree_54_a_leaf_is_at_most_32_levels_deep() {
+    let app = tree::build().await;
+    let slugs: Vec<String> = (1..=31).map(|n| format!("p{n}")).collect();
+    let deepest = chain(&app, &slugs).await;
+
+    let error = create(
+        &app,
+        "root",
+        tree_page(
+            "main-en",
+            Some(&deepest),
+            json!({ "fields": { "title": "P32" } }),
+        ),
+    )
+    .await
+    .expect_err("too deep");
+
+    assert_eq!(reason(&error, ErrorKind::NotAllowedHere), "too_deep");
+    let page = tree_list(
+        &app,
+        "root",
+        json!({ "site": "main-en", "parent": deepest }),
+    )
+    .await
+    .expect("root lists the tree");
+    assert_eq!(page["total"], 0, "{page:#}");
+}
+
+#[laravel::test]
+async fn a_position_places_the_new_leaf_among_its_siblings() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let page = |title: &str, position: Value| {
+        json!({
+            "site": "demo-en", "content_type": "page", "parent": id("leaf.home"),
+            "position": position, "fields": { "title": title },
+        })
+    };
+
+    let first = created(&app, "ada", page("First", json!("first"))).await;
+    let before = created(
+        &app,
+        "ada",
+        page("Before", json!({ "before": id("leaf.services") })),
+    )
+    .await;
+    let after = created(
+        &app,
+        "ada",
+        page("After", json!({ "after": id("leaf.contact") })),
+    )
+    .await;
+    let last = created(&app, "ada", page("Last", json!("last"))).await;
+
+    let order: Vec<String> = children(&app, &id("leaf.home"), "demo-en").await["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["leaf"].as_str().expect("a leaf").to_owned())
+        .collect();
+    let name = |leaf: &str| -> String {
+        for (output, name) in [
+            (&first, "first"),
+            (&before, "before"),
+            (&after, "after"),
+            (&last, "last"),
+        ] {
+            if output["leaf"] == leaf {
+                return name.to_owned();
+            }
+        }
+        HOME_CHILDREN
+            .iter()
+            .find(|child| id(child) == leaf)
+            .map(|child| child.trim_start_matches("leaf.").to_owned())
+            .expect("a child of home")
+    };
+    assert_eq!(
+        order.iter().map(|leaf| name(leaf)).collect::<Vec<_>>(),
+        [
+            "first",
+            "about",
+            "before",
+            "services",
+            "contact",
+            "after",
+            "spring",
+            "longPage",
+            "news",
+            "categories",
+            "last"
+        ]
+    );
+    for (sibling, position) in [
+        ("leaf.team", json!({ "before": id("leaf.team") })),
+        ("leaf.oldPromo", json!({ "after": id("leaf.oldPromo") })),
+    ] {
+        let error = create(&app, "ada", page("Nowhere", position))
+            .await
+            .expect_err("not a sibling");
+        assert_eq!(
+            reason(&error, ErrorKind::NotAllowedHere),
+            "not_a_sibling",
+            "{sibling}"
+        );
+    }
+}
+
+#[laravel::test]
+async fn a_parent_that_is_unknown_trashed_foreign_or_not_enabled_is_refused() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let page = |parent: String, site: &str| json!({ "site": site, "content_type": "page", "parent": parent, "fields": { "title": "X" } });
+    let audit = audit_count(&app).await;
+
+    let unknown = create(
+        &app,
+        "ada",
+        page("00000000-0000-4000-8000-00000000abcd".to_owned(), "demo-en"),
+    )
+    .await
+    .expect_err("no such parent");
+    let trashed = create(
+        &app,
+        "ada",
+        json!({
+            "site": "demo-en", "content_type": "article", "parent": id("leaf.oldPromo"),
+        }),
+    )
+    .await
+    .expect_err("the parent is in the trash");
+    let foreign = create(&app, "ada", page(id("leaf.bHome"), "demo-en"))
+        .await
+        .expect_err("the parent is of another group");
+    let not_enabled = create(&app, "ada", page(id("leaf.longPage"), "demo-nl"))
+        .await
+        .expect_err("the parent has no localization on demo-nl");
+
+    assert_eq!(unknown.kind, ErrorKind::NotFound, "{unknown}");
+    assert_eq!(unknown.to_json()["error"]["resource"], "leaf", "{unknown}");
+    assert_eq!(reason(&trashed, ErrorKind::Conflict), "parent_trashed");
+    let details = &trashed.to_json()["error"]["details"];
+    assert_eq!(details["parent"], id("leaf.oldPromo"), "{details}");
+    assert!(details["label"].is_string(), "{details}");
+    assert_eq!(
+        reason(&foreign, ErrorKind::NotAllowedHere),
+        "other_site_group"
+    );
+    assert_eq!(
+        reason(&not_enabled, ErrorKind::Conflict),
+        "parent_not_enabled"
+    );
+    assert_eq!(
+        not_enabled.to_json()["error"]["details"],
+        json!({ "sites": ["demo-nl"] })
+    );
+    assert_eq!(audit_count(&app).await, audit);
+}
+
+#[laravel::test]
+async fn check_slug_checks_a_slug_for_an_existing_leaf_on_its_site() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let leaf = |name: &str| -> oxleaf::id::LeafId { id(name).parse().expect("a leaf id") };
+    let mut tx = app.storage().begin().await.expect("a transaction");
+
+    let mut checked = Vec::new();
+    for (name, slug) in [
+        ("leaf.contact", "contact"),
+        ("leaf.contact", "Contact Us"),
+        ("leaf.home", ""),
+    ] {
+        checked.push(
+            check_slug(&mut tx, leaf(name), "demo-en", slug)
+                .await
+                .unwrap_or_else(|error| panic!("{name} {slug:?}: {error}")),
+        );
+    }
+    let mut refused = Vec::new();
+    for (name, slug) in [
+        ("leaf.contact", "services"),
+        ("leaf.home", "start"),
+        ("leaf.about", "admin"),
+        ("leaf.about", "!!!"),
+    ] {
+        let error = check_slug(&mut tx, leaf(name), "demo-en", slug)
+            .await
+            .expect_err("the slug is refused");
+        refused.push(slug_problem(&error).0);
+    }
+    let unknown = check_slug(&mut tx, leaf("leaf.oldPromo"), "demo-en", "x")
+        .await
+        .expect_err("a leaf in the trash");
+    tx.rollback().await.expect("rolls back");
+
+    assert_eq!(checked, ["contact", "contact-us", ""]);
+    assert_eq!(
+        refused,
+        [
+            "validation.slug.taken",
+            "validation.slug.home",
+            "validation.slug.reserved",
+            "validation.slug.invalid"
+        ]
+    );
+    assert_eq!(unknown.kind, ErrorKind::NotFound, "{unknown}");
+}
+
+#[laravel::test]
+async fn check_slug_checks_the_paths_of_the_descendants() {
+    let app = tree::build().await;
+    let home = created(
+        &app,
+        "root",
+        tree_page("main-en", None, json!({ "fields": { "title": "Home" } })),
+    )
+    .await;
+    let top = created(
+        &app,
+        "root",
+        tree_page("main-en", Some(&leaf_of(&home)), json!({ "slug": "x" })),
+    )
+    .await;
+    let mut parent = leaf_of(&top);
+    for slug in [&"a".repeat(100); 9].into_iter().chain([&"b".repeat(100)]) {
+        parent = leaf_of(
+            &created(
+                &app,
+                "root",
+                tree_page("main-en", Some(&parent), json!({ "slug": slug })),
+            )
+            .await,
+        );
+    }
+    let deepest = app
+        .as_user("root")
+        .read_json("leaf_get", json!({ "leaf": parent, "site": "main-en" }))
+        .await
+        .expect("root reads the deepest leaf");
+    let top_id: oxleaf::id::LeafId = leaf_of(&top).parse().expect("a leaf id");
+    let mut tx = app.storage().begin().await.expect("a transaction");
+
+    let fits = check_slug(&mut tx, top_id, "main-en", &"x".repeat(13)).await;
+    let too_long = check_slug(&mut tx, top_id, "main-en", &"y".repeat(14))
+        .await
+        .expect_err("a descendant's path gets too long");
+    tx.rollback().await.expect("rolls back");
+
+    assert_eq!(
+        deepest["path"].as_str().map(str::len),
+        Some(1012),
+        "{deepest}"
+    );
+    assert_eq!(fits.expect("1024 characters fit"), "x".repeat(13));
+    assert_eq!(
+        slug_problem(&too_long),
+        (
+            "validation.slug.pathTooLong".to_owned(),
+            json!({ "max": 1024 })
+        )
+    );
+}
+
+/// `UpdateLeaf` of the slug of a leaf of the UX fixture on a site as a user, at the version the
+/// user reads.
+#[allow(
+    clippy::result_large_err,
+    reason = "it hands on the dispatch's result, whose error is oxleaf::Error"
+)]
+async fn save_slug(
+    app: &TestApp,
+    user: &str,
+    leaf: &str,
+    site: &str,
+    slug: &str,
+) -> Result<Value, Error> {
+    let version = leaf_get(app, user, leaf, site)
+        .await
+        .unwrap_or_else(|error| panic!("{user} reads {leaf}: {error}"))["version"]
+        .clone();
+    app.as_user(user)
+        .dispatch_json(
+            "leaf_update",
+            json!({ "leaf": id(leaf), "site": site, "base_version": version, "slug": slug }),
+        )
+        .await
+}
+
+#[laravel::test]
+async fn ac_ltree_27_a_slug_saved_with_a_live_version_leaves_the_paths_as_they_are() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    save_slug(&app, "paula", "leaf.about", "demo-en", "company")
+        .await
+        .expect("paula saves the slug");
+
+    let about = leaf_get(&app, "ada", "leaf.about", "demo-en")
+        .await
+        .expect("ada reads about");
+    assert_eq!(about["slug"], "company", "{about:#}");
+    assert_eq!(about["path"], "/about");
+    assert_eq!(localization(&about, "demo-en")["slug"], "about");
+    let team = leaf_get(&app, "ada", "leaf.team", "demo-en")
+        .await
+        .expect("ada reads team");
+    assert_eq!(team["path"], "/about/team");
+}
+
+#[laravel::test]
+async fn ac_ltree_29_a_saved_slug_a_sibling_uses_is_taken() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let before = leaf_get(&app, "paula", "leaf.contact", "demo-en")
+        .await
+        .expect("paula reads contact")["version"]
+        .clone();
+
+    let error = save_slug(&app, "paula", "leaf.contact", "demo-en", "services")
+        .await
+        .expect_err("services is a sibling's slug");
+
+    assert_eq!(slug_problem(&error).0, "validation.slug.taken");
+    let after = leaf_get(&app, "paula", "leaf.contact", "demo-en")
+        .await
+        .expect("paula reads contact");
+    assert_eq!(after["version"], before);
+}
+
+#[laravel::test]
+async fn ac_ltree_31_the_home_leaf_keeps_its_empty_slug() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = save_slug(&app, "paula", "leaf.home", "demo-en", "start")
+        .await
+        .expect_err("the home leaf has no slug");
+
+    assert_eq!(slug_problem(&error).0, "validation.slug.home");
+}
+
+#[laravel::test]
+async fn a_slug_saved_without_a_live_version_moves_the_paths_below_it() {
+    let app = tree::build().await;
+    let home = created(
+        &app,
+        "root",
+        tree_page("main-en", None, json!({ "fields": { "title": "Home" } })),
+    )
+    .await;
+    let one = created(
+        &app,
+        "root",
+        tree_page(
+            "main-en",
+            Some(&leaf_of(&home)),
+            json!({ "fields": { "title": "One" } }),
+        ),
+    )
+    .await;
+    let two = created(
+        &app,
+        "root",
+        tree_page(
+            "main-en",
+            Some(&leaf_of(&one)),
+            json!({ "fields": { "title": "Two" } }),
+        ),
+    )
+    .await;
+
+    let saved = app
+        .as_user("root")
+        .dispatch_json(
+            "leaf_update",
+            json!({
+                "leaf": leaf_of(&one), "site": "main-en", "base_version": one["version"],
+                "slug": "Uno Más",
+            }),
+        )
+        .await
+        .expect("root saves the slug");
+
+    assert_eq!(saved["slug"], "uno-mas", "{saved:#}");
+    assert_eq!(saved["path"], "/uno-mas");
+    assert_eq!(saved["status"], "draft");
+    let below = app
+        .as_user("root")
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": leaf_of(&two), "site": "main-en" }),
+        )
+        .await
+        .expect("root reads two");
+    assert_eq!(below["path"], "/uno-mas/two", "{below:#}");
+    let entry = &app
+        .as_system()
+        .read_json("audit_list", json!({}))
+        .await
+        .expect("the system actor reads the audit log")["items"][0];
+    assert_eq!(entry["details"]["slug_changed"], true, "{entry:#}");
+    assert_eq!(entry["details"]["changed_fields"], json!([]));
+}
+
+#[laravel::test]
+async fn apply_slug_checks_again_and_changes_nothing_for_the_current_slug() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let leaf = |name: &str| -> oxleaf::id::LeafId { id(name).parse().expect("a leaf id") };
+    let mut tx = app.storage().begin().await.expect("a transaction");
+
+    let same = apply_slug(&mut tx, leaf("leaf.about"), "demo-en", "about").await;
+    let taken = apply_slug(&mut tx, leaf("leaf.about"), "demo-en", "services")
+        .await
+        .expect_err("a sibling uses it");
+    let reserved = apply_slug(&mut tx, leaf("leaf.about"), "demo-en", "nl")
+        .await
+        .expect_err("the prefix of demo-nl");
+    let changes = apply_slug(&mut tx, leaf("leaf.about"), "demo-en", "company")
+        .await
+        .expect("a free slug");
+    tx.rollback().await.expect("rolls back");
+
+    assert!(same.expect("the current slug").is_empty());
+    assert_eq!(slug_problem(&taken).0, "validation.slug.taken");
+    assert_eq!(slug_problem(&reserved).0, "validation.slug.reserved");
+    let moved: Vec<(String, String, String)> = changes
+        .iter()
+        .map(|change| {
+            (
+                change.site.clone(),
+                change.old_path.clone(),
+                change.new_path.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        moved,
+        [
+            (
+                "demo-en".to_owned(),
+                "/about".to_owned(),
+                "/company".to_owned()
+            ),
+            (
+                "demo-en".to_owned(),
+                "/about/team".to_owned(),
+                "/company/team".to_owned()
+            ),
+        ]
+    );
+    let about = leaf_get(&app, "ada", "leaf.about", "demo-en")
+        .await
+        .expect("ada reads about");
+    assert_eq!(about["path"], "/about", "the transaction rolled back");
+}

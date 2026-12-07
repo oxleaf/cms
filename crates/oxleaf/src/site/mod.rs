@@ -9,19 +9,31 @@
 //! Every request then passes [`HostResolver`], which resolves its host and path to a
 //! [`SiteContext`] or answers for an unknown host; [`current`] and [`host_match`] read the result
 //! anywhere in the request.
+//!
+//! [`tree`] holds the rules of a site group's tree: its roots, slugs, paths and where a new leaf
+//! goes. [`localizations`] reads a leaf's state on every site of its group,
+//! [`check_reference_groups`] finds the references of a document into another site group, and
+//! [`shared`] keeps the values of shared fields equal on every site of the group.
 
 mod error;
 mod host;
+mod localization;
 mod origin;
 pub(crate) mod panel_paths;
+mod references;
 mod registry;
+pub mod shared;
+pub mod tree;
 mod validate;
 
 pub use self::error::{SiteConfigError, SiteConfigErrors};
 pub use self::host::{
     AdminOrigin, HostMatch, HostResolution, HostResolver, SiteContext, current, host_match,
 };
+pub(crate) use self::localization::derive as derive_localizations;
+pub use self::localization::{LocalizationInfo, LocalizationState, localizations};
 pub(crate) use self::origin::{PathRule, parse_origin};
+pub use self::references::check_reference_groups;
 pub use self::registry::{Site, SiteGroup, SiteRegistry};
 pub(crate) use self::validate::is_type_handle;
 pub(crate) use self::validate::url_variable;

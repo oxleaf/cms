@@ -65,7 +65,7 @@ async fn agent_tools_list(app: &TestApp) -> McpResponse {
 }
 
 /// The `result` of a JSON-RPC answer.
-fn result(response: &McpResponse) -> &Value {
+pub(crate) fn result(response: &McpResponse) -> &Value {
     let result = &response.message["result"];
     assert!(
         result.is_object(),
@@ -98,7 +98,7 @@ fn tools(response: &McpResponse) -> Vec<Value> {
 }
 
 /// The names of the tools of a `tools/list` result, in the order listed.
-fn names(response: &McpResponse) -> Vec<String> {
+pub(crate) fn names(response: &McpResponse) -> Vec<String> {
     tools(response)
         .iter()
         .map(|tool| tool["name"].as_str().expect("a name").to_owned())
@@ -126,7 +126,12 @@ fn sorted_strings(value: &Value) -> Vec<String> {
 }
 
 /// `tools/call` of `name` with `arguments`, modern, with the token `secret`.
-async fn call_tool(app: &TestApp, secret: &str, name: &str, arguments: Value) -> McpResponse {
+pub(crate) async fn call_tool(
+    app: &TestApp,
+    secret: &str,
+    name: &str,
+    arguments: Value,
+) -> McpResponse {
     app.mcp()
         .token(secret)
         .call(
@@ -137,7 +142,7 @@ async fn call_tool(app: &TestApp, secret: &str, name: &str, arguments: Value) ->
 }
 
 /// The `structuredContent` of a tool result, after checking that `content[0].text` carries it.
-fn structured(response: &McpResponse) -> Value {
+pub(crate) fn structured(response: &McpResponse) -> Value {
     let result = result(response);
     let content = result["content"].as_array().expect("content");
     assert_eq!(content.len(), 1, "{result:#}");
@@ -617,8 +622,7 @@ async fn ac_mcp_26_schema_describe_shows_the_agent_demo_with_view_and_edit() {
 
 /// The oversized body is a write the agent may make: the `leaf_update` of AC-MCP-19 on
 /// `leaf.helloOxleaf` (`demo-en`) with the current version, so a dispatch would show in the write
-/// log. `leaf_update` is not registered yet, so no action an agent token may call exists, and
-/// `a_write_over_the_body_limit_is_never_dispatched` shows the same on `ActionLab`.
+/// log; `a_write_over_the_body_limit_is_never_dispatched` shows the same on `ActionLab`.
 /// It is sent (a) with its `Content-Length`, which the framework's `LimitBody` answers once the
 /// request is routed, and (b) with `Transfer-Encoding: chunked` and no `Content-Length`, which
 /// stage 2 answers while it reads the body.
@@ -969,6 +973,12 @@ async fn a_modern_tools_list_through_the_app_answers_json_with_the_tools_sorted(
     sorted.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
     assert_eq!(listed, sorted);
     assert!(listed.contains(&"schema_describe".to_owned()), "{listed:?}");
+    // The content agent's owner edits on demo, so the token lists the tools that create a leaf and
+    // save its working draft, and the reads of a leaf and of the tree; `leaf_usages` has no tool.
+    for tool in ["leaf_create", "leaf_get", "leaf_update", "tree_list"] {
+        assert!(listed.contains(&tool.to_owned()), "{tool}: {listed:?}");
+    }
+    assert!(!listed.contains(&"leaf_usages".to_owned()), "{listed:?}");
     // No user-only tool for a token.
     for withheld in [
         "token_create",
@@ -987,7 +997,17 @@ async fn a_modern_tools_list_through_the_app_answers_json_with_the_tools_sorted(
         .token(LAB_TOKEN)
         .call("tools/list", json!({}))
         .await;
-    assert_eq!(names(&lab_list), ["note_touch", "schema_describe"]);
+    assert_eq!(
+        names(&lab_list),
+        [
+            "leaf_create",
+            "leaf_get",
+            "leaf_update",
+            "note_touch",
+            "schema_describe",
+            "tree_list"
+        ]
+    );
 }
 
 #[laravel::test]
@@ -1137,7 +1157,7 @@ async fn a_user_only_tool_is_unknown_to_a_token() {
 }
 
 #[laravel::test]
-async fn a_legacy_client_lists_tools_without_a_session_and_without_cache_hints() {
+async fn ac_mcp_07_a_legacy_client_initializes_and_lists_tools_without_a_session() {
     let app = ux().await;
     let client = app.mcp().token(FIXTURE_AGENT_TOKEN).legacy();
 
@@ -1172,6 +1192,7 @@ async fn a_legacy_client_lists_tools_without_a_session_and_without_cache_hints()
     assert_eq!(listed.http_status, Some(200), "{:#}", listed.message);
     assert_no_session(&listed);
     assert!(names(&listed).contains(&"schema_describe".to_owned()));
+    assert!(names(&listed).contains(&"leaf_update".to_owned()));
     assert!(result(&listed).get("cacheScope").is_none());
     assert!(result(&listed).get("ttlMs").is_none());
 }
@@ -1429,16 +1450,37 @@ async fn mcp_answers_carry_no_cors_headers() {
     }
 }
 
-/// The time limit of a tool call (the shape of AC-MCP-33): with
-/// `OXLEAF_MCP_TIMEOUT_MS=100`, `note_touch` in mode `sleep` (a write, then 2000 ms of real time)
-/// answers within 1500 ms with a tool result of kind `unavailable`, and its transaction is rolled
-/// back: once the sleep would have ended, the version and the audit log are unchanged and the
-/// write log is empty.
+/// The version of `lab.note` (`lab-en`) that `lab-editor` reads with `leaf_get`.
+async fn lab_version(app: &TestApp) -> Value {
+    app.as_user("lab-editor")
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": action_lab::note(), "site": action_lab::SITE }),
+        )
+        .await
+        .expect("lab-editor reads the note")["version"]
+        .clone()
+}
+
+/// The `total` of `audit_list` as `lab-editor`, who holds `audit.view`.
+async fn lab_audit_total(app: &TestApp) -> Value {
+    app.as_user("lab-editor")
+        .read_json("audit_list", json!({}))
+        .await
+        .expect("lab-editor reads the audit log")["total"]
+        .clone()
+}
+
+/// With `OXLEAF_MCP_TIMEOUT_MS=100`, `note_touch` in mode `sleep` (a write, then 2000 ms of real
+/// time) answers within 1500 ms with a tool result of kind `unavailable`, and its transaction is
+/// rolled back: once the sleep would have ended, `leaf_get` and `audit_list` answer what they
+/// answered before and the write log is empty.
 #[laravel::test]
-async fn a_call_over_the_time_limit_is_cancelled_rolled_back_and_answers_unavailable() {
+async fn ac_mcp_33_a_call_over_the_time_limit_is_cancelled_rolled_back_and_answers_unavailable() {
     let app = action_lab::app_from(action_lab::builder().env("OXLEAF_MCP_TIMEOUT_MS", "100")).await;
-    let version = action_lab::version(&app).await;
-    let before = audit(&app).await.total;
+    let version = lab_version(&app).await;
+    let before = lab_audit_total(&app).await;
+    assert!(version.is_u64() && before.is_u64(), "{version} {before}");
 
     let started = Instant::now();
     let response = call_tool(
@@ -1463,8 +1505,8 @@ async fn a_call_over_the_time_limit_is_cancelled_rolled_back_and_answers_unavail
     // Past the end of the 2000 ms sleep: a dispatch that kept running would have committed by
     // now, so an unchanged state shows that it was dropped and rolled back.
     tokio::time::sleep(Duration::from_millis(2500)).await;
-    assert_eq!(action_lab::version(&app).await, version);
-    assert_eq!(audit(&app).await.total, before);
+    assert_eq!(lab_version(&app).await, version);
+    assert_eq!(lab_audit_total(&app).await, before);
     assert!(app.write_log().is_empty(), "{:?}", app.write_log());
     // The app serves the next call normally.
     let listed = app
@@ -1475,11 +1517,10 @@ async fn a_call_over_the_time_limit_is_cancelled_rolled_back_and_answers_unavail
     assert_eq!(listed.http_status, Some(200), "{:#}", listed.message);
 }
 
-/// A legacy client over standard input and output (the shape of AC-MCP-43):
-/// `initialize` with `2025-11-25`, the notification `notifications/initialized`, then `tools/list`,
-/// all to one `oxleaf:mcp` process.
+/// A legacy client over standard input and output: `initialize` with `2025-11-25`, the
+/// notification `notifications/initialized`, then `tools/list`, all to one `oxleaf:mcp` process.
 #[laravel::test]
-async fn a_legacy_client_initializes_and_lists_tools_over_stdio() {
+async fn ac_mcp_43_a_legacy_client_initializes_and_lists_tools_over_stdio() {
     let app = ux().await;
     let client = app
         .mcp()
@@ -1509,6 +1550,7 @@ async fn a_legacy_client_initializes_and_lists_tools_over_stdio() {
     assert_eq!(initialize["instructions"], INSTRUCTIONS);
     assert_eq!(notified.message, Value::Null);
     assert!(names(&listed).contains(&"schema_describe".to_owned()));
+    assert!(names(&listed).contains(&"leaf_update".to_owned()));
     let listed = result(&listed);
     assert!(listed.get("cacheScope").is_none(), "{listed:#}");
     assert!(listed.get("ttlMs").is_none(), "{listed:#}");
@@ -1626,4 +1668,346 @@ async fn oxleaf_mcp_help_needs_no_token() {
 
     assert_eq!(output.exit_code, 0, "{output:?}");
     assert!(output.stdout.contains("oxleaf:mcp"), "{output:?}");
+}
+
+// The leaf tools: `leaf_update`, `leaf_get` and `tree_list` over `/mcp` and over standard input
+// and output, as `FIXTURE_AGENT_TOKEN`.
+
+/// The UUID string of a symbolic name of the UX seed.
+fn uid(app: &TestApp, name: &str) -> String {
+    app.id(name).to_string()
+}
+
+/// The `structuredContent` of the tool `leaf_get` of a leaf of the UX fixture on a site, called
+/// with the token `secret`; the call must succeed.
+pub(crate) async fn tool_leaf_get(app: &TestApp, secret: &str, leaf: &str, site: &str) -> Value {
+    let response = call_tool(
+        app,
+        secret,
+        "leaf_get",
+        json!({ "leaf": uid(app, leaf), "site": site }),
+    )
+    .await;
+    assert_eq!(
+        result(&response)["isError"],
+        false,
+        "{:#}",
+        response.message
+    );
+    structured(&response)
+}
+
+/// "The current version" for an agent: the `version` that the tool `leaf_get` returns to the token
+/// `secret`.
+pub(crate) async fn agent_version(app: &TestApp, secret: &str, leaf: &str, site: &str) -> u64 {
+    tool_leaf_get(app, secret, leaf, site).await["version"]
+        .as_u64()
+        .expect("a version")
+}
+
+/// The arguments of `leaf_update` of a leaf of the UX fixture on a site at `v` with `fields`.
+pub(crate) fn update_arguments(
+    app: &TestApp,
+    leaf: &str,
+    site: &str,
+    v: u64,
+    fields: Value,
+) -> Value {
+    json!({ "leaf": uid(app, leaf), "site": site, "base_version": v, "fields": fields })
+}
+
+/// The tool result of a failed call: `isError` true and the `error` of its `structuredContent`,
+/// after checking that the text item is the message and the error's JSON.
+#[track_caller]
+pub(crate) fn tool_error(response: &McpResponse) -> Value {
+    let result = result(response);
+    assert_eq!(result["isError"], true, "{result:#}");
+    let error = structured(response);
+    let message = error["error"]["message"].as_str().expect("a message");
+    assert_eq!(result["content"][0]["text"], format!("{message}\n{error}"));
+    error["error"].clone()
+}
+
+#[laravel::test]
+async fn ac_mcp_19_leaf_update_as_the_agent_is_saved_audited_and_logged_with_the_source_mcp() {
+    let app = ux().await;
+    let v = agent_version(&app, FIXTURE_AGENT_TOKEN, "leaf.helloOxleaf", "demo-en").await;
+
+    let response = call_tool(
+        &app,
+        FIXTURE_AGENT_TOKEN,
+        "leaf_update",
+        update_arguments(
+            &app,
+            "leaf.helloOxleaf",
+            "demo-en",
+            v,
+            json!({ "summary": "Agent edit" }),
+        ),
+    )
+    .await;
+
+    assert_eq!(response.http_status, Some(200), "{:#}", response.message);
+    assert_eq!(
+        result(&response)["isError"],
+        false,
+        "{:#}",
+        response.message
+    );
+    let saved = structured(&response);
+    assert_eq!(saved["version"], v + 1, "{saved:#}");
+    let text = result(&response)["content"][0]["text"]
+        .as_str()
+        .expect("a text item");
+    assert_eq!(
+        serde_json::from_str::<Value>(text).expect("JSON text"),
+        saved
+    );
+    let entries = audit(&app).await;
+    let newest = serde_json::to_value(&entries.items[0]).expect("serializes");
+    assert_eq!(newest["code"], "updated", "{newest:#}");
+    assert_eq!(newest["source"], "mcp");
+    assert_eq!(newest["actor"]["kind"], "token");
+    assert_eq!(newest["actor"]["token"], uid(&app, "token.contentAgent"));
+    assert_eq!(newest["actor"]["user"], uid(&app, "user.paula"));
+    let log = app.write_log();
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert_eq!(log[0].action, "UpdateLeaf");
+    assert_eq!(log[0].source, Source::Mcp);
+}
+
+#[laravel::test]
+async fn ac_mcp_21_a_stale_leaf_update_says_how_to_retry_and_the_retry_succeeds() {
+    let app = ux().await;
+    let v = agent_version(&app, FIXTURE_AGENT_TOKEN, "leaf.helloOxleaf", "demo-en").await;
+    app.as_user("eddie")
+        .dispatch_json(
+            "leaf_update",
+            update_arguments(
+                &app,
+                "leaf.helloOxleaf",
+                "demo-en",
+                v,
+                json!({ "title": "Hello again" }),
+            ),
+        )
+        .await
+        .expect("eddie saves the title");
+    let agent_edit = |base: u64| {
+        update_arguments(
+            &app,
+            "leaf.helloOxleaf",
+            "demo-en",
+            base,
+            json!({ "summary": "Agent edit" }),
+        )
+    };
+
+    let stale = call_tool(&app, FIXTURE_AGENT_TOKEN, "leaf_update", agent_edit(v)).await;
+    let read = agent_version(&app, FIXTURE_AGENT_TOKEN, "leaf.helloOxleaf", "demo-en").await;
+    let retried = call_tool(&app, FIXTURE_AGENT_TOKEN, "leaf_update", agent_edit(read)).await;
+
+    let error = tool_error(&stale);
+    assert_eq!(error["kind"], "stale_version", "{error:#}");
+    assert_eq!(error["current_version"], v + 1, "{error:#}");
+    assert_eq!(error["actor"]["name"], "Eddie Editor", "{error:#}");
+    let text = result(&stale)["content"][0]["text"]
+        .as_str()
+        .expect("a text item");
+    assert!(
+        text.contains(&format!("retry with base_version {}", v + 1)),
+        "{text}"
+    );
+    assert_eq!(read, v + 1);
+    assert_eq!(result(&retried)["isError"], false, "{:#}", retried.message);
+    assert_eq!(structured(&retried)["version"], v + 2);
+}
+
+#[laravel::test]
+async fn ac_mcp_22_a_summary_too_long_is_a_tool_result_with_the_problem() {
+    let app = ux().await;
+    let v = agent_version(&app, FIXTURE_AGENT_TOKEN, "leaf.helloOxleaf", "demo-en").await;
+
+    let response = call_tool(
+        &app,
+        FIXTURE_AGENT_TOKEN,
+        "leaf_update",
+        update_arguments(
+            &app,
+            "leaf.helloOxleaf",
+            "demo-en",
+            v,
+            json!({ "summary": "a".repeat(301) }),
+        ),
+    )
+    .await;
+
+    let error = tool_error(&response);
+    assert_eq!(error["kind"], "validation_failed", "{error:#}");
+    let problems = error["problems"].as_array().expect("problems");
+    assert_eq!(problems.len(), 1, "{error:#}");
+    assert_eq!(problems[0]["path"], "summary");
+    assert_eq!(problems[0]["key"], "validation.maxLength");
+    assert_eq!(problems[0]["args"], json!({ "max": 300 }));
+    assert_eq!(
+        agent_version(&app, FIXTURE_AGENT_TOKEN, "leaf.helloOxleaf", "demo-en").await,
+        v
+    );
+}
+
+#[laravel::test]
+async fn ac_mcp_23_leaf_update_without_a_site_is_invalid_input_at_site() {
+    let app = ux().await;
+
+    let response = call_tool(
+        &app,
+        FIXTURE_AGENT_TOKEN,
+        "leaf_update",
+        json!({ "leaf": uid(&app, "leaf.helloOxleaf"), "base_version": 1 }),
+    )
+    .await;
+
+    let error = tool_error(&response);
+    assert_eq!(error["kind"], "invalid_input", "{error:#}");
+    let issues = error["issues"].as_array().expect("issues");
+    assert!(
+        issues
+            .iter()
+            .any(|issue| issue["pointer"] == "/site" && issue["code"] == "missing"),
+        "{error:#}"
+    );
+}
+
+#[laravel::test]
+async fn ac_mcp_27_leaf_get_returns_the_dutch_document_its_status_version_and_can() {
+    let app = ux().await;
+
+    let detail = tool_leaf_get(&app, FIXTURE_AGENT_TOKEN, "leaf.helloOxleaf", "demo-nl").await;
+
+    assert_eq!(detail["fields"]["title"], "Hallo Oxleaf", "{detail:#}");
+    assert_eq!(detail["status"], "published");
+    assert!(
+        detail["version"]
+            .as_u64()
+            .is_some_and(|version| version >= 1),
+        "{detail:#}"
+    );
+    assert_eq!(sorted_strings(&detail["can"]), ["edit", "view"]);
+}
+
+#[laravel::test]
+async fn ac_mcp_37_an_accept_that_names_an_event_stream_first_still_gets_json() {
+    let app = ux().await;
+
+    let response = app
+        .mcp()
+        .token(FIXTURE_AGENT_TOKEN)
+        .header("accept", "text/event-stream, application/json")
+        .call(
+            "tools/call",
+            json!({
+                "name": "leaf_get",
+                "arguments": { "leaf": uid(&app, "leaf.about"), "site": "demo-en" },
+            }),
+        )
+        .await;
+
+    assert_eq!(response.http_status, Some(200), "{:#}", response.message);
+    assert!(
+        response
+            .header("content-type")
+            .is_some_and(|value| value.starts_with("application/json")),
+        "{:?}",
+        response.headers
+    );
+    assert_eq!(
+        result(&response)["isError"],
+        false,
+        "{:#}",
+        response.message
+    );
+    assert_eq!(structured(&response)["leaf"], uid(&app, "leaf.about"));
+}
+
+#[laravel::test]
+async fn ac_mcp_40_leaf_update_over_stdio_is_saved_as_the_token_with_the_source_mcp() {
+    let app = ux().await;
+    let client = app.mcp().token(FIXTURE_AGENT_TOKEN).stdio("starter");
+    let read = client
+        .call(
+            "tools/call",
+            json!({
+                "name": "leaf_get",
+                "arguments": { "leaf": uid(&app, "leaf.helloOxleaf"), "site": "demo-en" },
+            }),
+        )
+        .await;
+    let v = structured(&read)["version"].as_u64().expect("a version");
+
+    let response = client
+        .call(
+            "tools/call",
+            json!({
+                "name": "leaf_update",
+                "arguments": update_arguments(
+                    &app,
+                    "leaf.helloOxleaf",
+                    "demo-en",
+                    v,
+                    json!({ "summary": "Over stdio" }),
+                ),
+            }),
+        )
+        .await;
+
+    assert_eq!(response.http_status, None);
+    assert_eq!(
+        result(&response)["isError"],
+        false,
+        "{:#}",
+        response.message
+    );
+    assert_eq!(structured(&response)["version"], v + 1);
+    let entries = audit(&app).await;
+    let newest = serde_json::to_value(&entries.items[0]).expect("serializes");
+    assert_eq!(newest["code"], "updated", "{newest:#}");
+    assert_eq!(newest["source"], "mcp");
+    assert_eq!(newest["actor"]["kind"], "token");
+    assert_eq!(newest["actor"]["token"], uid(&app, "token.contentAgent"));
+}
+
+/// The global middleware that trims strings and turns empty strings into null leaves the body of
+/// `/mcp` alone: a `leaf_update` whose `fields` hold `"  x  "` and `""` stores both as sent, and
+/// `leaf_get` returns them unchanged.
+#[laravel::test]
+async fn a_tool_call_body_reaches_the_dispatcher_untouched_by_the_input_middleware() {
+    let app = ux().await;
+    let v = agent_version(&app, FIXTURE_AGENT_TOKEN, "leaf.helloOxleaf", "demo-en").await;
+    let before = tool_leaf_get(&app, FIXTURE_AGENT_TOKEN, "leaf.helloOxleaf", "demo-en").await;
+    assert_eq!(before["fields"]["title"], "Hello Oxleaf", "{before:#}");
+
+    let response = call_tool(
+        &app,
+        FIXTURE_AGENT_TOKEN,
+        "leaf_update",
+        update_arguments(
+            &app,
+            "leaf.helloOxleaf",
+            "demo-en",
+            v,
+            json!({ "summary": "  x  ", "title": "" }),
+        ),
+    )
+    .await;
+
+    assert_eq!(
+        result(&response)["isError"],
+        false,
+        "{:#}",
+        response.message
+    );
+    let after = tool_leaf_get(&app, FIXTURE_AGENT_TOKEN, "leaf.helloOxleaf", "demo-en").await;
+    assert_eq!(after["version"], v + 1);
+    assert_eq!(after["fields"]["summary"], "  x  ");
+    assert_eq!(after["fields"]["title"], "");
 }

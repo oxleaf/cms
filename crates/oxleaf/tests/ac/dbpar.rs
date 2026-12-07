@@ -15,7 +15,7 @@ use oxleaf::storage::{
     ParentRef, RebuildOptions, RefTarget, RevisionMeta, StampActor, StampNames, StampSource,
     StorageError, StorageRead, StorageStats, UsageList, UsageQuery, UsageTarget, Variant, rebuild,
 };
-use oxleaf::testing::{Db, TestApp, fixture_id};
+use oxleaf::testing::{Db, Fixture, TestApp, fixture_id};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 
@@ -1265,4 +1265,76 @@ async fn ac_dbpar_09_a_document_and_its_hash_survive_a_write_and_a_rebuild() {
         rebuilt.document.fields["note"],
         json!("\u{1f642} \u{5e9}\u{5dc}\u{5d5}\u{5dd} \u{e9}")
     );
+}
+
+/// A connection of its own to the app's Postgres database, beside the app's pool.
+async fn second_connection(app: &TestApp) -> laravel::db::sqlx::postgres::PgConnection {
+    use laravel::db::sqlx::Connection as _;
+    let rows = app
+        .database()
+        .query("SELECT current_database()::text AS name", &[])
+        .await;
+    let name = rows[0]["name"].as_str().expect("a database name");
+    let cluster = std::env::var("OXLEAF_TEST_PG_URL").expect("the cluster's URL");
+    let (base, query) = cluster
+        .split_once('?')
+        .map_or((cluster.as_str(), None), |(base, query)| {
+            (base, Some(query))
+        });
+    let authority = base.find("://").map_or(0, |at| at + 3);
+    let server = base[authority..]
+        .find('/')
+        .map_or(base, |slash| &base[..authority + slash]);
+    let url = match query {
+        Some(query) => format!("{server}/{name}?{query}"),
+        None => format!("{server}/{name}"),
+    };
+    laravel::db::sqlx::postgres::PgConnection::connect(&url)
+        .await
+        .unwrap_or_else(|error| panic!("a second connection to {name}: {error}"))
+}
+
+#[laravel::test]
+async fn ac_dbpar_02_a_save_leaves_no_advisory_lock_and_no_temporary_table() {
+    oxleaf::testing::skip_unless_db!(Db::Postgres);
+    use laravel::db::sqlx;
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let about = fixture_id("leaf.about").to_string();
+    let detail = app
+        .as_user("eddie")
+        .read_json("leaf_get", json!({ "leaf": about, "site": "demo-en" }))
+        .await
+        .expect("eddie reads about");
+
+    app.as_user("eddie")
+        .dispatch_json(
+            "leaf_update",
+            json!({
+                "leaf": about,
+                "site": "demo-en",
+                "base_version": detail["version"],
+                "fields": { "title": "About us, changed" },
+            }),
+        )
+        .await
+        .expect("eddie saves about");
+
+    let mut connection = second_connection(&app).await;
+    // Advisory locks of this database; the kit's own lock on the maintenance database, which other
+    // test processes take while they copy a template, is of another database.
+    let advisory: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pg_locks WHERE locktype = 'advisory' \
+         AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .expect("pg_locks");
+    let temporary: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM pg_class WHERE relpersistence = 't'")
+            .fetch_one(&mut connection)
+            .await
+            .expect("pg_class");
+    let _ = sqlx::Connection::close(connection).await;
+    assert_eq!(advisory, 0, "advisory locks");
+    assert_eq!(temporary, 0, "temporary tables");
 }

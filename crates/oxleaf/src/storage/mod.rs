@@ -55,7 +55,7 @@ pub use self::error::StorageError;
 /// handle.
 pub(crate) use self::exec::{Exec, Shared, StoredJson, database_error};
 /// Where stored leaves sit, for permission evaluation.
-pub(crate) use self::places::{StoredPlace, leaves_at, place, subtree, trash_marks};
+pub(crate) use self::places::{StoredPlace, leaves_at, place, subtree, trash_marks, tree_groups};
 pub use self::plan::{INDEX_PLAN_VERSION, IndexPlan, IndexedField};
 pub(crate) use self::reader::Reader;
 pub use self::rebuild::{RebuildOptions, RebuildReport, RebuiltType, rebuild};
@@ -68,7 +68,11 @@ pub use self::shapes::{
 /// The process-wide write lock of a SQLite database, which test mode's reset takes too.
 #[cfg(all(feature = "sqlite", feature = "testing"))]
 pub(crate) use self::sqlite::write_lock as database_write_lock;
+/// The `ActorRef` of a stored actor with its stored names.
+pub(crate) use self::stamp::actor_ref;
 pub use self::stamp::{Stamp, StampActor, StampNames, StampSource};
+/// The row lock of a site group's tree, which the tree rules take before they check a placement.
+pub(crate) use self::tree::lock_tree;
 pub use self::tx::Tx;
 pub use self::version::Version;
 /// The target of a reference.

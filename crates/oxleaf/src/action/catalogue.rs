@@ -5,6 +5,8 @@ use super::{ActionEntry, ReadEntry};
 /// The write actions that exist so far, in catalogue order.
 pub(crate) fn actions() -> Vec<Result<ActionEntry, String>> {
     vec![
+        ActionEntry::of::<crate::editorial::CreateLeaf>(),
+        ActionEntry::of::<crate::editorial::UpdateLeaf>(),
         ActionEntry::of::<crate::auth::InviteUser>(),
         ActionEntry::of::<crate::auth::ResendInvitation>(),
         ActionEntry::of::<crate::auth::UpdateUser>(),
@@ -21,6 +23,9 @@ pub(crate) fn actions() -> Vec<Result<ActionEntry, String>> {
 pub(crate) fn reads() -> Vec<Result<ReadEntry, String>> {
     vec![
         ReadEntry::of::<super::SchemaDescribe>(),
+        ReadEntry::of::<crate::editorial::LeafGet>(),
+        ReadEntry::of::<crate::editorial::TreeList>(),
+        ReadEntry::of::<crate::editorial::LeafUsages>(),
         ReadEntry::of::<crate::auth::UserList>(),
         ReadEntry::of::<crate::auth::UserGet>(),
         ReadEntry::of::<crate::auth::RoleList>(),

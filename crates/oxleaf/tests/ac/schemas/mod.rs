@@ -23,6 +23,7 @@ pub mod recursive;
 pub mod rich;
 pub mod shape;
 pub mod titled;
+pub mod tree;
 pub mod twin;
 
 use std::sync::Arc;

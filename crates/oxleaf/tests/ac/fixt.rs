@@ -1207,3 +1207,40 @@ async fn the_ux_app_knows_every_name_of_the_id_map() {
         fixture_id("redirect.oldContact")
     );
 }
+
+/// The working draft of `leaf.contact` (`demo-en`) as `ada` reads it.
+async fn contact(app: &TestApp) -> Value {
+    app.as_user("ada")
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": fixture_id("leaf.contact"), "site": "demo-en" }),
+        )
+        .await
+        .expect("ada reads contact")
+}
+
+#[laravel::test]
+async fn ac_fixt_29_fixture_reset_undoes_a_save() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let before = contact(&app).await;
+    app.as_user("eddie")
+        .dispatch_json(
+            "leaf_update",
+            json!({
+                "leaf": fixture_id("leaf.contact"),
+                "site": "demo-en",
+                "base_version": before["version"],
+                "fields": { "title": "Contact us" },
+            }),
+        )
+        .await
+        .expect("eddie saves contact");
+    assert_eq!(contact(&app).await["fields"]["title"], "Contact us");
+
+    let reset = app.command(&["oxleaf:fixture:reset"]).await;
+
+    assert_eq!(reset.exit_code, 0, "{reset:?}");
+    let after = contact(&app).await;
+    assert_eq!(after["fields"]["title"], "Contact");
+    assert_eq!(after["version"], before["version"]);
+}

@@ -1,5 +1,6 @@
 //! The `Action` trait and what an action hands the dispatcher.
 
+use std::any::Any;
 use std::future::Future;
 
 use laravel::time::Timestamp;
@@ -84,6 +85,8 @@ pub struct ActionCx<'a> {
     tx: &'a mut Tx,
     /// The signed-in session the transport ran the dispatch in, if any.
     session: Option<CurrentUser>,
+    /// What one step of the action handed the next one (`carry`).
+    carried: Option<Box<dyn Any + Send + Sync>>,
 }
 
 impl std::fmt::Debug for ActionCx<'_> {
@@ -108,6 +111,7 @@ impl<'a> ActionCx<'a> {
             runtime,
             tx,
             session: crate::auth::session::signed_in(),
+            carried: None,
         }
     }
 }
@@ -154,6 +158,22 @@ impl ActionCx<'_> {
     /// context.
     pub(crate) fn session(&self) -> Option<CurrentUser> {
         self.session
+    }
+
+    /// Keeps what a step read or checked for the next step of the same dispatch, so that step need
+    /// not read it again: `authorize` for `validate`, `validate` for `execute`. A second call
+    /// replaces the first.
+    pub(crate) fn carry<T: Any + Send + Sync>(&mut self, value: T) {
+        self.carried = Some(Box::new(value));
+    }
+
+    /// Takes what the step before kept with [`carry`](Self::carry), when it is a `T`.
+    pub(crate) fn carried<T: Any + Send + Sync>(&mut self) -> Option<T> {
+        self.carried
+            .take()?
+            .downcast::<T>()
+            .ok()
+            .map(|value| *value)
     }
 }
 

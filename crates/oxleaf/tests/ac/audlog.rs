@@ -1229,3 +1229,150 @@ async fn ac_audlog_15_an_entry_keeps_the_actor_name_it_was_written_with() {
     assert_eq!(invited["code"], "user_invited");
     assert_eq!(invited["actor"]["name"], "Ada Admin");
 }
+
+/// `ada` saves `fields` on `leaf.contact` (`demo-en`) at the current version: the version
+/// `leaf_get` returns to her.
+async fn ada_saves_contact(app: &TestApp, fields: Value) {
+    let detail = app
+        .as_user("ada")
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": fixture_id("leaf.contact"), "site": "demo-en" }),
+        )
+        .await
+        .expect("ada reads contact");
+    app.as_user("ada")
+        .dispatch_json(
+            "leaf_update",
+            json!({
+                "leaf": fixture_id("leaf.contact"),
+                "site": "demo-en",
+                "base_version": detail["version"],
+                "fields": fields,
+            }),
+        )
+        .await
+        .expect("ada saves contact");
+}
+
+#[laravel::test]
+async fn ac_audlog_06_saves_at_one_time_keep_their_order_across_pages() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    for n in 1..=45 {
+        ada_saves_contact(&app, json!({ "title": format!("Contact {n:02}") })).await;
+    }
+
+    let first = read_list(&app, "ada", json!({ "page": 1 })).await;
+    let second = read_list(&app, "ada", json!({ "page": 2 })).await;
+
+    assert_eq!(first["total"], 55);
+    assert_eq!(second["total"], 55);
+    let first_items = first["items"].as_array().expect("items");
+    let second_items = second["items"].as_array().expect("items");
+    assert_eq!(first_items.len(), 50);
+    assert_eq!(second_items.len(), 5);
+    // Every save carries the app clock's one time; the last one is first.
+    assert_eq!(first_items[0]["at"], oxleaf::testing::FIXTURE_NOW);
+    assert_eq!(first_items[44]["at"], oxleaf::testing::FIXTURE_NOW);
+    assert_eq!(
+        first_items[0]["details"]["revision"], 46,
+        "{:#}",
+        first_items[0]
+    );
+    let last = second_items.last().expect("an item");
+    assert_eq!(last["at"], "2026-11-20T09:00:00Z", "{last:#}");
+    assert_eq!(last["code"], "created");
+    assert_eq!(last["target"]["label"], "Services");
+}
+
+#[laravel::test]
+async fn ac_audlog_08_a_save_is_audited_with_its_target_site_group_and_revisions() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    ada_saves_contact(&app, json!({ "title": "Contact us" })).await;
+
+    let page = read_list(&app, "ada", json!({})).await;
+    assert_eq!(page["total"], 11);
+    let entry = &page["items"][0];
+    assert_eq!(entry["code"], "updated", "{entry:#}");
+    assert_eq!(entry["action"], "UpdateLeaf");
+    assert_eq!(entry["actor"]["kind"], "user");
+    assert_eq!(entry["actor"]["user"], fixture_id("user.ada").to_string());
+    assert_eq!(entry["source"], "admin");
+    assert_eq!(entry["at"], oxleaf::testing::FIXTURE_NOW);
+    assert_eq!(
+        entry["target"],
+        json!({
+            "kind": "leaf",
+            "id": fixture_id("leaf.contact").to_string(),
+            "label": "Contact us",
+            "state": "exists"
+        })
+    );
+    assert_eq!(entry["site"], "demo-en");
+    assert_eq!(entry["site_group"], "demo");
+    assert_eq!(entry["details"]["changed_fields"], json!(["title"]));
+    assert_eq!(entry["details"]["revision"], 2);
+    assert_eq!(entry["details"]["previous_revision"], 1);
+}
+
+#[laravel::test]
+async fn ac_audlog_11_a_save_through_the_cli_is_audited_with_the_source_cli() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = crate::cli::current_version(&app, "ada", "leaf.contact", "demo-en").await;
+    let args = crate::cli::leaf_update_args(
+        &app,
+        Some("ada@oxleaf.test"),
+        "leaf.contact",
+        "demo-en",
+        v,
+        r#"{"title":"Via CLI"}"#,
+    );
+
+    let output = crate::cli::starter(&app, &args, &[]).await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    let entries = list(&app, AuditList::default()).await;
+    let newest = &entries[0];
+    assert_eq!(newest.code, AuditCode::Updated);
+    assert_eq!(newest.actor.kind, ActorKind::User);
+    assert_eq!(newest.actor.user, Some(user("user.ada")));
+    assert_eq!(newest.source, Source::Cli);
+}
+
+#[laravel::test]
+async fn ac_audlog_12_a_save_over_mcp_is_audited_with_the_token_and_its_owner() {
+    use oxleaf::testing::ux::FIXTURE_AGENT_TOKEN;
+
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v =
+        crate::mcp::agent_version(&app, FIXTURE_AGENT_TOKEN, "leaf.helloOxleaf", "demo-en").await;
+
+    let response = crate::mcp::call_tool(
+        &app,
+        FIXTURE_AGENT_TOKEN,
+        "leaf_update",
+        crate::mcp::update_arguments(
+            &app,
+            "leaf.helloOxleaf",
+            "demo-en",
+            v,
+            json!({ "summary": "Agent edit" }),
+        ),
+    )
+    .await;
+
+    assert_eq!(
+        crate::mcp::result(&response)["isError"],
+        false,
+        "{:#}",
+        response.message
+    );
+    let entries = list(&app, AuditList::default()).await;
+    let newest = &entries[0];
+    assert_eq!(newest.code, AuditCode::Updated);
+    assert_eq!(newest.source, Source::Mcp);
+    assert_eq!(newest.actor.kind, ActorKind::Token);
+    assert_eq!(newest.actor.name.as_deref(), Some("Paula Publisher"));
+    assert_eq!(newest.actor.token_name.as_deref(), Some("Content agent"));
+}

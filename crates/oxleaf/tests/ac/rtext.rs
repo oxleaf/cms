@@ -11,6 +11,8 @@ use oxleaf::schema::{
     Applied, ApplyError, AssetFacts, FieldPath, Fields, LeafFacts, Problem, RefLookup, RefTarget,
     RefVia, Reference, SchemaDescription, rich_text_plain,
 };
+use oxleaf::storage::Variant;
+use oxleaf::testing::{Fixture, TestApp};
 use serde_json::{Value, json};
 
 use crate::schemas::describe;
@@ -1708,5 +1710,104 @@ fn plain_text_and_emptiness_follow_section_7_7() {
             json!({ "type": "image", "attrs": { "asset": A_IMAGE } })
         ]))
         .is_empty()
+    );
+}
+
+/// The working draft of `leaf.helloOxleaf` on `demo-en`, as `eddie` reads it.
+async fn hello_draft(app: &TestApp) -> Value {
+    app.as_user("eddie")
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": app.id("leaf.helloOxleaf").to_string(), "site": "demo-en" }),
+        )
+        .await
+        .expect("eddie reads the article")
+}
+
+/// `eddie` saves `body` on `leaf.helloOxleaf` (`demo-en`) at the version he reads.
+#[allow(
+    clippy::result_large_err,
+    reason = "it hands on the dispatch's result, whose error is oxleaf::Error"
+)]
+async fn save_body(app: &TestApp, body: Value) -> Result<Value, oxleaf::Error> {
+    let version = hello_draft(app).await["version"].clone();
+    app.as_user("eddie")
+        .dispatch_json(
+            "leaf_update",
+            json!({
+                "leaf": app.id("leaf.helloOxleaf").to_string(), "site": "demo-en",
+                "base_version": version, "fields": { "body": body },
+            }),
+        )
+        .await
+}
+
+#[laravel::test]
+async fn ac_rtext_27_a_javascript_link_is_refused_by_the_dispatcher() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let before = hello_draft(&app).await;
+
+    let error = save_body(
+        &app,
+        rich(vec![p(vec![marked(
+            "Welcome",
+            json!([link(json!({ "type": "url", "url": "javascript:alert(1)" }))]),
+        )])]),
+    )
+    .await
+    .expect_err("a javascript URL");
+
+    assert_eq!(error.kind, oxleaf::ErrorKind::ValidationFailed, "{error}");
+    let problems = error.to_json()["error"]["problems"].clone();
+    assert!(
+        problems
+            .as_array()
+            .expect("problems")
+            .iter()
+            .any(|problem| problem["path"] == "body" && problem["key"] == "validation.url"),
+        "{problems:#}"
+    );
+    let after = hello_draft(&app).await;
+    assert_eq!(after["fields"]["body"], before["fields"]["body"]);
+    assert_eq!(after["version"], before["version"]);
+}
+
+#[laravel::test]
+async fn ac_rtext_28_a_page_link_in_a_saved_body_is_a_reference() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let contact = app.id("leaf.contact").to_string();
+
+    save_body(
+        &app,
+        rich(vec![p(vec![
+            marked(
+                "Welcome",
+                json!([link(json!({ "type": "page", "leaf": contact }))]),
+            ),
+            t(" to Oxleaf."),
+        ])]),
+    )
+    .await
+    .expect("a page link to a leaf of the group");
+
+    let hello = LeafId::from_uuid(app.id("leaf.helloOxleaf")).expect("never nil");
+    let stored = app
+        .storage()
+        .load(hello, "demo-en", Variant::Draft)
+        .await
+        .expect("a read")
+        .expect("the working draft");
+    let references = app
+        .resolve::<SchemaDescription>()
+        .references("article", &stored.document.fields)
+        .expect("a known content type");
+    let target = RefTarget::Leaf(LeafId::from_uuid(app.id("leaf.contact")).expect("never nil"));
+    assert!(
+        references
+            .iter()
+            .any(|reference| reference.field.as_str() == "body"
+                && reference.target == target
+                && reference.via == RefVia::RichTextLink),
+        "{references:#?}"
     );
 }

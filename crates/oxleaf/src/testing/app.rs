@@ -502,6 +502,18 @@ impl TestApp {
         &self.inner.sites
     }
 
+    /// The user the app knows from its seed or from [`TestAppBuilder::user`] with this identifier.
+    pub(crate) fn known_user(&self, user: UserId) -> Option<users::KnownUser> {
+        self.inner
+            .names
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .users
+            .iter()
+            .find(|known| known.id == user.as_uuid())
+            .cloned()
+    }
+
     /// The app's database, asset directory and stored content, for an app built over them with
     /// [`TestAppBuilder::reuse`]: `TestApp::builder().configure(…).reuse(&app.store())`.
     #[must_use]

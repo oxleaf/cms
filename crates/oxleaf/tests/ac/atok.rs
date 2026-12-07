@@ -1618,3 +1618,293 @@ fn sha256_hex(text: &str) -> String {
         .map(|byte| format!("{byte:02x}"))
         .collect()
 }
+
+/// The working-draft version of a leaf on a site, as a principal reads it with `leaf_get`.
+async fn version_as(app: &TestApp, principal: Principal, name: &str, site: &str) -> Value {
+    app.as_principal(principal)
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": app.id(name).to_string(), "site": site }),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{name} on {site}: {error}"))["version"]
+        .clone()
+}
+
+/// `UpdateLeaf` of a leaf on a site with `fields` as a principal, based on `version`.
+#[allow(
+    clippy::result_large_err,
+    reason = "it hands on the dispatch's result, whose error is oxleaf::Error"
+)]
+async fn update_as(
+    app: &TestApp,
+    principal: Principal,
+    name: &str,
+    site: &str,
+    version: Value,
+    fields: Value,
+) -> Result<Value, Error> {
+    app.as_principal(principal)
+        .dispatch_json(
+            "leaf_update",
+            json!({
+                "leaf": app.id(name).to_string(), "site": site,
+                "base_version": version, "fields": fields,
+            }),
+        )
+        .await
+}
+
+#[laravel::test]
+async fn ac_atok_12_a_token_saves_only_on_its_sites_and_names_itself_on_the_revision() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let eddie = user_id(&app, "eddie");
+    let created = app
+        .as_user("eddie")
+        .dispatch(create("Translator bot", json!({ "demo-nl": ["edit"] })))
+        .await
+        .expect("eddie creates Translator bot");
+    let bot = mcp(&created, eddie);
+    let hello = leaf(&app, "leaf.helloOxleaf");
+    let en_revisions = app
+        .storage()
+        .revisions(hello, "demo-en")
+        .await
+        .expect("revisions")
+        .len();
+    // The token may not read demo-en, so its version there is read as eddie.
+    let en_version = version_as(
+        &app,
+        user_principal(&app, "eddie"),
+        "leaf.helloOxleaf",
+        "demo-en",
+    )
+    .await;
+
+    let on_en = update_as(
+        &app,
+        bot.clone(),
+        "leaf.helloOxleaf",
+        "demo-en",
+        en_version,
+        json!({ "summary": "Bot" }),
+    )
+    .await;
+    let nl_version = version_as(&app, bot.clone(), "leaf.helloOxleaf", "demo-nl").await;
+    let on_nl = update_as(
+        &app,
+        bot,
+        "leaf.helloOxleaf",
+        "demo-nl",
+        nl_version,
+        json!({ "summary": "Bot" }),
+    )
+    .await;
+
+    let denied = on_en.expect_err("the token has no scope on demo-en");
+    assert_eq!(denied.kind, ErrorKind::PermissionDenied, "{denied}");
+    assert_eq!(
+        app.storage()
+            .revisions(hello, "demo-en")
+            .await
+            .expect("revisions")
+            .len(),
+        en_revisions
+    );
+    let saved = on_nl.expect("the token edits demo-nl");
+    let revisions = app
+        .storage()
+        .revisions(hello, "demo-nl")
+        .await
+        .expect("revisions");
+    let newest = &revisions[0];
+    assert_eq!(json!(newest.number), saved["revision"]);
+    assert_eq!(
+        newest.actor,
+        oxleaf::storage::StampActor::Token(created.token)
+    );
+    assert_eq!(newest.actor_names.user, Some(eddie));
+    assert_eq!(newest.actor_names.name.as_deref(), Some("Eddie Editor"));
+    assert_eq!(
+        newest.actor_names.token_name.as_deref(),
+        Some("Translator bot")
+    );
+}
+
+#[laravel::test]
+async fn ac_atok_13_a_token_loses_what_its_owner_loses() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let paula = user_id(&app, "paula");
+    let version: oxleaf::storage::Version = serde_json::from_value(
+        app.as_user("ada")
+            .read_json("user_get", json!({ "user": paula }))
+            .await
+            .expect("ada reads paula")["version"]
+            .clone(),
+    )
+    .expect("a version");
+    app.as_user("ada")
+        .dispatch(oxleaf::auth::UpdateUser {
+            user: paula,
+            base_version: version,
+            name: None,
+            admin_language: None,
+            assignments: Some(vec![AssignmentInput {
+                role: "viewer".to_owned(),
+                scope: Scope::SiteGroup("demo".to_owned()),
+                panels: PanelLimit::All,
+            }]),
+        })
+        .await
+        .expect("ada makes paula a viewer");
+    let agent = Principal::mcp(content_agent(&app), paula);
+
+    let current = version_as(&app, agent.clone(), "leaf.helloOxleaf", "demo-en").await;
+    let write = update_as(
+        &app,
+        agent.clone(),
+        "leaf.helloOxleaf",
+        "demo-en",
+        current,
+        json!({ "summary": "Agent" }),
+    )
+    .await;
+    let read = app
+        .as_principal(agent)
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": app.id("leaf.helloOxleaf").to_string(), "site": "demo-en" }),
+        )
+        .await;
+
+    let denied = write.expect_err("the owner only views");
+    assert_eq!(denied.kind, ErrorKind::PermissionDenied, "{denied}");
+    read.expect("viewing is still held");
+    let list = paulas_tokens(&app).await;
+    assert_eq!(
+        item(&list, "Content agent")["scopes_exceeded"],
+        true,
+        "{list:#}"
+    );
+}
+
+#[laravel::test]
+async fn ac_atok_17_a_token_keeps_its_owners_panel_limit() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let nora = user_id(&app, "nora");
+    let created = app
+        .as_user("nora")
+        .dispatch(create("News bot", json!({ "demo-en": ["view", "edit"] })))
+        .await
+        .expect("nora creates a token");
+    let bot = mcp(&created, nora);
+
+    let hello_version = version_as(&app, bot.clone(), "leaf.helloOxleaf", "demo-en").await;
+    let hello = update_as(
+        &app,
+        bot.clone(),
+        "leaf.helloOxleaf",
+        "demo-en",
+        hello_version,
+        json!({ "title": "Hello from the bot" }),
+    )
+    .await;
+    // The token may not read About us (outside nora's News panel), so its version is read as ada.
+    let about_version =
+        version_as(&app, user_principal(&app, "ada"), "leaf.about", "demo-en").await;
+    let about = update_as(
+        &app,
+        bot,
+        "leaf.about",
+        "demo-en",
+        about_version,
+        json!({ "title": "About the bot" }),
+    )
+    .await;
+
+    hello.expect("News includes the article");
+    let denied = about.expect_err("News does not include About us");
+    assert_eq!(denied.kind, ErrorKind::PermissionDenied, "{denied}");
+}
+
+/// The admin principal of a user of the UX fixture.
+fn user_principal(app: &TestApp, name: &str) -> Principal {
+    Principal::admin(user_id(app, name))
+}
+
+#[laravel::test]
+async fn ac_atok_19_a_read_only_token_reads_its_site_and_is_denied_the_other() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let created = app
+        .as_user("ada")
+        .dispatch(create("Read only", json!({ "demo-en": ["view"] })))
+        .await
+        .expect("ada creates Read only");
+    let about = |site: &str| json!({ "leaf": app.id("leaf.about").to_string(), "site": site });
+
+    let on_en = crate::mcp::call_tool(&app, &created.secret, "leaf_get", about("demo-en")).await;
+    let on_nl = crate::mcp::call_tool(&app, &created.secret, "leaf_get", about("demo-nl")).await;
+
+    assert_eq!(
+        crate::mcp::result(&on_en)["isError"],
+        false,
+        "{:#}",
+        on_en.message
+    );
+    let document = crate::mcp::structured(&on_en);
+    assert_eq!(document["leaf"], app.id("leaf.about").to_string());
+    assert_eq!(document["site"], "demo-en");
+    assert!(document["fields"].is_object(), "{document:#}");
+    let error = crate::mcp::tool_error(&on_nl);
+    assert_eq!(error["kind"], "permission_denied", "{error:#}");
+}
+
+#[laravel::test]
+async fn ac_atok_20_a_save_through_the_cli_with_a_token_names_the_token_on_the_revision() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let hello = leaf(&app, "leaf.helloOxleaf");
+    let token = content_agent(&app);
+    // "At the current version": the token reads it, as the command acts.
+    let v = version_as(
+        &app,
+        Principal::cli_token(token, user_id(&app, "paula")),
+        "leaf.helloOxleaf",
+        "demo-en",
+    )
+    .await
+    .as_u64()
+    .expect("a version");
+    let before = app
+        .storage()
+        .revisions(hello, "demo-en")
+        .await
+        .expect("revisions")
+        .len();
+    let args = crate::cli::leaf_update_args(
+        &app,
+        None,
+        "leaf.helloOxleaf",
+        "demo-en",
+        v,
+        r#"{"summary":"CLI agent edit"}"#,
+    );
+
+    let output = crate::cli::starter(&app, &args, &[("OXLEAF_TOKEN", FIXTURE_AGENT_TOKEN)]).await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    let saved = crate::cli::one_json_line(&output.stdout);
+    let revisions = app
+        .storage()
+        .revisions(hello, "demo-en")
+        .await
+        .expect("revisions");
+    assert_eq!(revisions.len(), before + 1);
+    let newest = &revisions[0];
+    assert_eq!(json!(newest.number), saved["revision"]);
+    assert_eq!(newest.source, oxleaf::storage::StampSource::Cli);
+    assert_eq!(newest.actor, oxleaf::storage::StampActor::Token(token));
+    assert_eq!(
+        newest.actor_names.token_name.as_deref(),
+        Some("Content agent")
+    );
+}

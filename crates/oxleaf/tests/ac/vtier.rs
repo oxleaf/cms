@@ -1,0 +1,316 @@
+//! VTIER: validation in two tiers. A write with a save-tier problem stores nothing; a write whose
+//! only problems are of the publish tier succeeds.
+//!
+//! Every test runs on both databases.
+
+use oxleaf::action::Handle;
+use oxleaf::editorial::{CreateLeaf, LeafSaved, Status, UpdateLeaf};
+use oxleaf::id::LeafId;
+use oxleaf::storage::Version;
+use oxleaf::testing::{Fixture, TestApp, fixture_id};
+use oxleaf::{Error, ErrorKind};
+use serde_json::{Value, json};
+
+fn leaf(name: &str) -> LeafId {
+    fixture_id(name).to_string().parse().expect("a leaf id")
+}
+
+/// The working draft of a leaf of the UX fixture on a site, as `user` reads it.
+async fn draft(app: &TestApp, user: &str, name: &str, site: &str) -> Value {
+    app.as_user(user)
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": fixture_id(name).to_string(), "site": site }),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{user} reads {name} on {site}: {error}"))
+}
+
+fn version_of(detail: &Value) -> Version {
+    Version::new(detail["version"].as_u64().expect("a version")).expect("at least 1")
+}
+
+/// `user` saves `fields` on a leaf of the UX fixture at the version `user` reads.
+#[allow(
+    clippy::result_large_err,
+    reason = "it hands on the dispatch's result, whose error is oxleaf::Error"
+)]
+async fn save(
+    app: &TestApp,
+    user: &str,
+    name: &str,
+    site: &str,
+    fields: Value,
+) -> Result<LeafSaved, Error> {
+    let base = version_of(&draft(app, user, name, site).await);
+    app.as_user(user)
+        .dispatch(UpdateLeaf {
+            leaf: leaf(name),
+            site: Handle::new(site).expect("a handle"),
+            base_version: base,
+            fields: Some(fields.as_object().expect("an object").clone()),
+            slug: None,
+            autosave_run: None,
+        })
+        .await
+}
+
+/// The problems of a `ValidationFailed` error as JSON.
+fn problems(error: &Error) -> Vec<Value> {
+    assert_eq!(error.kind, ErrorKind::ValidationFailed, "{error}");
+    error.to_json()["error"]["problems"]
+        .as_array()
+        .expect("problems")
+        .clone()
+}
+
+/// The total of `audit_list` as `ada`: "the audit count".
+async fn audit_count(app: &TestApp) -> u64 {
+    app.as_user("ada")
+        .read_json("audit_list", json!({}))
+        .await
+        .expect("ada reads the audit log")["total"]
+        .as_u64()
+        .expect("a total")
+}
+
+#[laravel::test]
+async fn ac_vtier_04_a_new_leaf_with_empty_required_fields_is_saved_as_a_draft() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let created = app
+        .as_user("eddie")
+        .dispatch(CreateLeaf {
+            site: Handle::new("demo-en").expect("a handle"),
+            content_type: Handle::new("article").expect("a handle"),
+            parent: Some(
+                fixture_id("leaf.news")
+                    .to_string()
+                    .parse()
+                    .expect("a leaf id"),
+            ),
+            position: None,
+            slug: None,
+            fields: json!({ "title": "No category" })
+                .as_object()
+                .expect("an object")
+                .clone(),
+        })
+        .await
+        .expect("publish-tier problems do not block saving");
+
+    assert_eq!(created.status, Status::Draft);
+    let detail = app
+        .as_user("eddie")
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": created.leaf, "site": "demo-en" }),
+        )
+        .await
+        .expect("eddie reads the new leaf");
+    let keys: Vec<&str> = detail["problems"]
+        .as_array()
+        .expect("problems")
+        .iter()
+        .filter(|problem| problem["tier"] == "publish")
+        .filter_map(|problem| problem["path"].as_str())
+        .collect();
+    assert!(
+        keys.contains(&"category") && keys.contains(&"published_at"),
+        "the required fields are still empty: {detail:#}"
+    );
+}
+
+#[laravel::test]
+async fn ac_vtier_01_a_save_with_an_empty_required_field_succeeds() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    assert_eq!(
+        draft(&app, "eddie", "leaf.releaseNotes", "demo-en").await["fields"]["category"],
+        Value::Null,
+        "the required category is empty"
+    );
+
+    save(
+        &app,
+        "eddie",
+        "leaf.releaseNotes",
+        "demo-en",
+        json!({ "title": "Release notes 0.2" }),
+    )
+    .await
+    .expect("a publish-tier problem does not block saving");
+
+    assert_eq!(
+        draft(&app, "eddie", "leaf.releaseNotes", "demo-en").await["fields"]["title"],
+        "Release notes 0.2"
+    );
+}
+
+#[laravel::test]
+async fn ac_vtier_02_a_save_with_a_save_tier_problem_stores_nothing() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let before = version_of(&draft(&app, "ada", "leaf.helloOxleaf", "demo-en").await);
+    let revisions = app
+        .storage()
+        .revisions(leaf("leaf.helloOxleaf"), "demo-en")
+        .await
+        .expect("revisions")
+        .len();
+    let audit = audit_count(&app).await;
+
+    let error = save(
+        &app,
+        "ada",
+        "leaf.helloOxleaf",
+        "demo-en",
+        json!({ "summary": "a".repeat(301) }),
+    )
+    .await
+    .expect_err("the summary is too long");
+
+    assert_eq!(
+        problems(&error),
+        [
+            json!({ "path": "summary", "key": "validation.maxLength", "args": { "max": 300 }, "tier": "save" })
+        ]
+    );
+    assert_eq!(
+        version_of(&draft(&app, "ada", "leaf.helloOxleaf", "demo-en").await),
+        before
+    );
+    assert_eq!(
+        app.storage()
+            .revisions(leaf("leaf.helloOxleaf"), "demo-en")
+            .await
+            .expect("revisions")
+            .len(),
+        revisions
+    );
+    assert_eq!(audit_count(&app).await, audit);
+}
+
+#[laravel::test]
+async fn ac_vtier_03_a_problem_inside_an_embedded_struct_has_its_path() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let mut seo = draft(&app, "ada", "leaf.helloOxleaf", "demo-en").await["fields"]["seo"].clone();
+    seo["meta_title"] = Value::from("m".repeat(61));
+
+    let error = save(
+        &app,
+        "ada",
+        "leaf.helloOxleaf",
+        "demo-en",
+        json!({ "seo": seo }),
+    )
+    .await
+    .expect_err("the meta title is too long");
+
+    assert_eq!(
+        problems(&error),
+        [
+            json!({ "path": "seo.meta_title", "key": "validation.maxLength", "args": { "max": 60 }, "tier": "save" })
+        ]
+    );
+}
+
+#[laravel::test]
+async fn ac_vtier_09_more_relations_than_the_maximum_block_saving() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let before = version_of(&draft(&app, "ada", "leaf.helloOxleaf", "demo-en").await);
+    let related: Vec<String> = [
+        "leaf.winterSale",
+        "leaf.generated01",
+        "leaf.generated02",
+        "leaf.generated03",
+    ]
+    .iter()
+    .map(|name| fixture_id(name).to_string())
+    .collect();
+
+    let error = save(
+        &app,
+        "ada",
+        "leaf.helloOxleaf",
+        "demo-en",
+        json!({ "related": related }),
+    )
+    .await
+    .expect_err("four related articles, three at most");
+
+    assert_eq!(
+        problems(&error),
+        [
+            json!({ "path": "related", "key": "validation.maxChoices", "args": { "max": 3 }, "tier": "save" })
+        ]
+    );
+    assert_eq!(
+        version_of(&draft(&app, "ada", "leaf.helloOxleaf", "demo-en").await),
+        before
+    );
+}
+
+#[laravel::test]
+async fn ac_vtier_06_a_save_tier_problem_over_mcp_stores_nothing() {
+    use oxleaf::testing::ux::FIXTURE_AGENT_TOKEN;
+
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let before = version_of(&draft(&app, "ada", "leaf.helloOxleaf", "demo-en").await);
+    let v =
+        crate::mcp::agent_version(&app, FIXTURE_AGENT_TOKEN, "leaf.helloOxleaf", "demo-en").await;
+
+    let response = crate::mcp::call_tool(
+        &app,
+        FIXTURE_AGENT_TOKEN,
+        "leaf_update",
+        crate::mcp::update_arguments(
+            &app,
+            "leaf.helloOxleaf",
+            "demo-en",
+            v,
+            json!({ "summary": "a".repeat(301) }),
+        ),
+    )
+    .await;
+
+    let error = crate::mcp::tool_error(&response);
+    assert_eq!(error["kind"], "validation_failed", "{error:#}");
+    let problems = error["problems"].as_array().expect("problems");
+    assert_eq!(problems.len(), 1, "{error:#}");
+    assert_eq!(problems[0]["key"], "validation.maxLength");
+    assert_eq!(
+        version_of(&draft(&app, "ada", "leaf.helloOxleaf", "demo-en").await),
+        before
+    );
+}
+
+#[laravel::test]
+async fn ac_vtier_07_a_save_tier_problem_through_the_cli_exits_7_and_stores_nothing() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = version_of(&draft(&app, "ada", "leaf.helloOxleaf", "demo-en").await);
+    let args = crate::cli::leaf_update_args(
+        &app,
+        Some("ada@oxleaf.test"),
+        "leaf.helloOxleaf",
+        "demo-en",
+        v.get(),
+        r#"{"author_email":"not-an-email"}"#,
+    );
+
+    let output = crate::cli::starter(&app, &args, &[]).await;
+
+    assert_eq!(output.exit_code, 7, "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error = crate::cli::one_json_line(&output.stderr);
+    assert_eq!(error["error"]["kind"], "validation_failed", "{error}");
+    let keys: Vec<&Value> = error["error"]["problems"]
+        .as_array()
+        .expect("problems")
+        .iter()
+        .map(|problem| &problem["key"])
+        .collect();
+    assert!(keys.contains(&&json!("validation.email")), "{error}");
+    assert_eq!(
+        version_of(&draft(&app, "ada", "leaf.helloOxleaf", "demo-en").await),
+        v
+    );
+}

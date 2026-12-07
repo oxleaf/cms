@@ -1,0 +1,1012 @@
+//! The reads of leaves: `leaf_get` (one leaf on one site with its document and lifecycle),
+//! `tree_list` (one level of a site group's tree, or the search of a tree panel) and
+//! `leaf_usages` (where a leaf and its subtree are referenced).
+//!
+//! They read committed state through the storage contract and ask `Access` for every permission.
+//! A target that does not exist, or is in the trash, is `NotFound`; one the principal may not view
+//! is `PermissionDenied`; list rows the principal may not view are left out without a trace, and
+//! totals count only the rows the principal may view. They show working drafts, except
+//! `leaf_get` with `variant: "live"`.
+
+use std::collections::HashSet;
+
+use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
+
+use super::Status;
+use super::lifecycle::{self, DraftInfo, Lifecycle, LiveInfo, ScheduleInfo};
+use super::refs::{self, KnownTargets};
+use crate::action::{Error, ErrorData, ErrorKind, Handle, Permission, Read, ReadCx, ReadMeta};
+use crate::audit::Page;
+use crate::auth::{LeafAction, ViewFilter};
+use crate::id::{AssetId, LeafId};
+use crate::query::{Load, OrderBy, OrderKey, QuerySpec, ReadScope, SystemKey, TreeSet};
+use crate::schema::{ExcludedBranch, Fields, PanelKind, PanelRoot, Problem, RefTarget};
+use crate::search::{LeafSearch, MatchTier};
+use crate::site::tree::{self, TreeRoot};
+use crate::site::{LocalizationState, Site};
+use crate::storage::{
+    LeafSummary as Stored, ParentRef, StorageRead, Usage, UsageQuery, UsageTarget, Variant, Version,
+};
+
+/// What the three reads need to be listed and to run: `view` somewhere.
+const VIEW: &[Permission] = &[Permission::Leaf(LeafAction::View)];
+
+/// The page size of `tree_list` when the input leaves it out.
+const TREE_PER_PAGE: u32 = 100;
+
+/// The largest page size `tree_list` takes.
+const MAX_TREE_PER_PAGE: u32 = 200;
+
+/// How many search hits the search of a tree panel reads per statement.
+const SEARCH_BATCH: u32 = 200;
+
+/// Which document of a localization `leaf_get` returns: `Draft`, the working draft, or `Live`,
+/// the live version. Wire form: `draft`, `live`.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum LeafVariant {
+    #[default]
+    Draft,
+    Live,
+}
+
+/// The input of `leaf_get`: one leaf on one site.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LeafGet {
+    pub leaf: LeafId,
+    pub site: Handle,
+    /// `draft` (the default) returns the working draft, `live` the live version.
+    #[serde(default)]
+    pub variant: LeafVariant,
+}
+
+/// The input of `tree_list`: one level of a site's tree, or the search of a tree panel.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TreeList {
+    pub site: Handle,
+    /// The leaf whose children to list. Without it the top of the tree is listed.
+    #[serde(default)]
+    pub parent: Option<LeafId>,
+    /// Without `parent`: `routable` (the default) lists the home leaf, `data` the leaves directly
+    /// under `/_data`. Not together with `parent`.
+    #[serde(default)]
+    pub root: Option<TreeRoot>,
+    /// A tree panel's handle: its root and exclusions apply. Without `parent` the item is the
+    /// panel's root leaf.
+    #[serde(default)]
+    pub panel: Option<Handle>,
+    /// Searches the titles of the leaves `panel` includes; the matches come with their ancestors
+    /// up to the panel's root. Needs `panel`, not together with `parent`.
+    #[serde(default)]
+    pub q: Option<String>,
+    /// From 1; 1 when absent.
+    #[serde(default)]
+    #[schemars(range(min = 1))]
+    pub page: Option<u32>,
+    /// 100 when absent; at most 200.
+    #[serde(default)]
+    #[schemars(range(min = 1, max = 200))]
+    pub per_page: Option<u32>,
+}
+
+/// The input of `leaf_usages`: one leaf, with its subtree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LeafUsages {
+    pub leaf: LeafId,
+}
+
+/// A leaf on a site as a list row: what `tree_list` returns.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct LeafSummary {
+    pub leaf: LeafId,
+    pub site: String,
+    pub site_group: String,
+    pub content_type: String,
+    /// The parent leaf; `null` under one of the two roots.
+    pub parent: Option<LeafId>,
+    /// The working draft's title on `site`; without a document there, the title on the first site
+    /// of the group where the leaf has one. `""` when empty.
+    pub title: String,
+    /// The site the title comes from.
+    pub title_site: String,
+    /// The current slug; `null` without a document on this site.
+    pub slug: Option<String>,
+    /// The current path; `null` without a document on this site.
+    pub path: Option<String>,
+    /// The absolute URL of a routable leaf that is enabled on the site, else `null`.
+    pub url: Option<String>,
+    pub status: Status,
+    /// A scheduled publish.
+    #[serde(serialize_with = "crate::time::serialize_option")]
+    #[schemars(with = "Option<crate::time::WireTime>")]
+    pub publish_at: Option<Timestamp>,
+    /// A scheduled unpublish.
+    #[serde(serialize_with = "crate::time::serialize_option")]
+    #[schemars(with = "Option<crate::time::WireTime>")]
+    pub unpublish_at: Option<Timestamp>,
+    /// The leaf has a child the reader may view.
+    pub has_children: bool,
+    /// With `panel` only: the list panel the row's children belong to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub children_panel: Option<String>,
+    /// With `q` only: `true` for a match, `false` for an ancestor listed to show the way.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matched: Option<bool>,
+    /// When the working draft was last written; `null` without a document on this site.
+    #[serde(serialize_with = "crate::time::serialize_option")]
+    #[schemars(with = "Option<crate::time::WireTime>")]
+    pub updated_at: Option<Timestamp>,
+}
+
+/// One leaf on one site with its document and lifecycle: what `leaf_get` returns.
+#[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
+pub struct LeafDetail {
+    pub leaf: LeafId,
+    pub site: String,
+    pub site_group: String,
+    pub content_type: String,
+    /// The parent leaf; `null` under one of the two roots.
+    pub parent: Option<LeafId>,
+    /// The working draft's title on `site`; without a document there, the title on the first site
+    /// of the group where the leaf has one.
+    pub title: String,
+    pub title_site: String,
+    /// The working draft's slug; `null` without a document on this site.
+    pub slug: Option<String>,
+    /// The localization's current path; `null` without a document on this site.
+    pub path: Option<String>,
+    /// The absolute URL of a routable leaf that is enabled on the site, else `null`.
+    pub url: Option<String>,
+    pub status: Status,
+    #[serde(serialize_with = "crate::time::serialize_option")]
+    #[schemars(with = "Option<crate::time::WireTime>")]
+    pub publish_at: Option<Timestamp>,
+    #[serde(serialize_with = "crate::time::serialize_option")]
+    #[schemars(with = "Option<crate::time::WireTime>")]
+    pub unpublish_at: Option<Timestamp>,
+    pub has_children: bool,
+    #[serde(serialize_with = "crate::time::serialize_option")]
+    #[schemars(with = "Option<crate::time::WireTime>")]
+    pub updated_at: Option<Timestamp>,
+    pub variant: LeafVariant,
+    /// The read form of the document: exactly the fields of the content type, defaults filled.
+    /// `null` without a document on this site, or for `live` without a live version.
+    pub fields: Option<Fields>,
+    /// The leaf is switched on for the site and no ancestor is switched off there.
+    pub enabled: bool,
+    /// The working draft's version, whichever variant was asked; pass it as `base_version`.
+    pub version: Option<Version>,
+    pub draft: Option<DraftInfo>,
+    pub live: Option<LiveInfo>,
+    pub schedule: Option<ScheduleInfo>,
+    /// One entry per site of the leaf's group, in group order.
+    pub localizations: Vec<LeafLocalization>,
+    /// The problems of both tiers in the working draft: what a publish would meet. `[]` for
+    /// `live` and without a document.
+    pub problems: Vec<Problem>,
+    /// The leaf actions the reader holds on this leaf on this site.
+    pub can: Vec<LeafAction>,
+}
+
+/// One site of a leaf's group in `leaf_get`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct LeafLocalization {
+    pub site: String,
+    pub state: LocalizationState,
+    /// The current slug; `null` when absent.
+    pub slug: Option<String>,
+    /// `null` when absent.
+    pub path: Option<String>,
+    /// `null` when absent or for a non-routable leaf.
+    pub url: Option<String>,
+    /// On a localization disabled through an ancestor: that ancestor.
+    pub disabled_via: Option<LeafId>,
+    pub status: Status,
+}
+
+/// What `leaf_usages` returns.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct UsageItems {
+    /// The usages in leaves the reader may view, sources under `/_data` first, then by title.
+    pub items: Vec<UsageRow>,
+    /// Every usage of the leaf and its subtree.
+    pub total: u64,
+}
+
+/// One usage: a referencing leaf on the site of the referencing document.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct UsageRow {
+    pub leaf: LeafId,
+    pub site: String,
+    pub site_group: String,
+    pub content_type: String,
+    pub title: String,
+    pub path: Option<String>,
+    pub status: Status,
+    /// Each field that refers to the leaf or a leaf of its subtree, once per target.
+    pub paths: Vec<UsageRef>,
+}
+
+/// One reference of a usage: where, to what, and in which variants.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct UsageRef {
+    pub field_path: String,
+    pub target: TargetRef,
+    pub in_draft: bool,
+    pub in_live: bool,
+}
+
+/// The target of a reference: `{ "kind": "leaf", "id": … }` or `{ "kind": "asset", "id": … }`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum TargetRef {
+    Leaf { id: LeafId },
+    Asset { id: AssetId },
+}
+
+/// `leaf_get`: `view` on the leaf on the site.
+impl Read for LeafGet {
+    type Output = LeafDetail;
+    const META: ReadMeta = ReadMeta {
+        name: "leaf_get",
+        struct_name: "LeafGet",
+        title: "Get a leaf",
+        description: "Returns one leaf on one site: its working draft as fields (or, with \
+                      variant live, its live version), its slug, path and URL, its status and \
+                      version, its state on every site of its group, the problems a publish \
+                      would meet, and the leaf actions you hold on it. Pass the version as \
+                      base_version when you write.",
+        needs: VIEW,
+        user_only: false,
+        cli: true,
+        mcp: true,
+    };
+
+    async fn run(self, cx: &ReadCx<'_>) -> Result<LeafDetail, Error> {
+        let site = site_of(cx, &self.site)?;
+        let storage = cx.storage();
+        let head = storage
+            .head(self.leaf, site.handle())
+            .await?
+            .filter(|head| head.trashed_in.is_none())
+            .ok_or_else(|| Error::not_found("leaf", self.leaf.to_string()))?;
+        let principal = cx.principal();
+        cx.access()
+            .leaf(principal, LeafAction::View, self.leaf, site.handle())
+            .await?;
+
+        let schema = cx.schema();
+        let draft = storage
+            .load(self.leaf, site.handle(), Variant::Draft)
+            .await?;
+        let stored_fields = match self.variant {
+            LeafVariant::Draft => draft.as_ref().map(|draft| draft.document.fields.clone()),
+            LeafVariant::Live => live_fields(storage, &head).await?,
+        };
+        let fields =
+            stored_fields.map(|stored| schema.read(&head.content_type, &stored).unwrap_or(stored));
+        let problems = match (self.variant, &draft) {
+            (LeafVariant::Draft, Some(draft)) => {
+                problems_of(
+                    cx,
+                    site.handle(),
+                    &head.content_type,
+                    &draft.document.fields,
+                )
+                .await?
+            }
+            _ => Vec::new(),
+        };
+        let stored_localizations = storage.localizations(self.leaf).await?;
+        let localizations =
+            crate::site::derive_localizations(storage, cx.sites(), schema, &stored_localizations)
+                .await?
+                .into_iter()
+                .zip(&stored_localizations)
+                .map(|(info, stored)| LeafLocalization {
+                    site: info.site,
+                    state: info.state,
+                    slug: info.slug,
+                    path: info.path,
+                    url: info.url,
+                    disabled_via: info.disabled_via,
+                    status: stored.status,
+                })
+                .collect();
+        let visible = Visible::of(cx, site.handle()).await?;
+        let has_children = visible.has_children(cx, site.handle(), &[&head]).await?[0];
+        let can = cx
+            .access()
+            .leaf_actions(principal, self.leaf, site.handle())
+            .await?;
+        let lifecycle = Lifecycle::of(&head);
+        let summary = row(cx, site, &head, has_children);
+        Ok(LeafDetail {
+            leaf: summary.leaf,
+            site: summary.site,
+            site_group: summary.site_group,
+            content_type: summary.content_type,
+            parent: summary.parent,
+            title: summary.title,
+            title_site: summary.title_site,
+            slug: draft.map(|draft| draft.document.slug),
+            path: summary.path,
+            url: summary.url,
+            status: summary.status,
+            publish_at: summary.publish_at,
+            unpublish_at: summary.unpublish_at,
+            has_children,
+            updated_at: summary.updated_at,
+            variant: self.variant,
+            fields,
+            enabled: lifecycle::enabled(&head),
+            version: lifecycle.as_ref().map(|lifecycle| lifecycle.version),
+            draft: lifecycle.as_ref().map(|lifecycle| lifecycle.draft.clone()),
+            live: lifecycle.as_ref().and_then(|lifecycle| lifecycle.live),
+            schedule: lifecycle.and_then(|lifecycle| lifecycle.schedule),
+            localizations,
+            problems,
+            can,
+        })
+    }
+}
+
+/// `tree_list`: the rows the reader may view.
+impl Read for TreeList {
+    type Output = Page<LeafSummary>;
+    const META: ReadMeta = ReadMeta {
+        name: "tree_list",
+        struct_name: "TreeList",
+        title: "List a tree level",
+        description: "Lists one level of a site's tree in sibling order, 100 per page by \
+                      default: the children of parent, or without parent the home leaf (root \
+                      routable, the default) or the leaves under /_data (root data). With panel \
+                      a tree panel's root and exclusions apply; with panel and q, the panel's \
+                      leaves whose title matches q, with their ancestors.",
+        needs: VIEW,
+        user_only: false,
+        cli: true,
+        mcp: true,
+    };
+
+    async fn run(self, cx: &ReadCx<'_>) -> Result<Page<LeafSummary>, Error> {
+        let paging = Paging::of(self.page, self.per_page)?;
+        if self.parent.is_some() && self.root.is_some() {
+            return Err(Error::invalid_input(
+                "/root",
+                "format",
+                "Give parent or root, not both.",
+            ));
+        }
+        if self.q.is_some() {
+            if self.panel.is_none() {
+                return Err(Error::invalid_input(
+                    "/panel",
+                    "missing",
+                    "A search of the tree (q) needs a panel.",
+                ));
+            }
+            if self.parent.is_some() {
+                return Err(Error::invalid_input(
+                    "/parent",
+                    "format",
+                    "A search of the tree (q) covers the whole panel: leave parent out.",
+                ));
+            }
+        }
+        let site = site_of(cx, &self.site)?;
+        let panel = match &self.panel {
+            Some(handle) => Some(TreePanel::of(cx, site.site_group(), handle).await?),
+            None => None,
+        };
+        let principal = cx.principal();
+        if let Some(parent) = self.parent {
+            cx.storage()
+                .head(parent, site.handle())
+                .await?
+                .filter(|head| head.trashed_in.is_none())
+                .ok_or_else(|| Error::not_found("leaf", parent.to_string()))?;
+            cx.access()
+                .leaf(principal, LeafAction::View, parent, site.handle())
+                .await?;
+        }
+        let visible = Visible::of(cx, site.handle()).await?;
+        if self.parent.is_none() && visible.filter == ViewFilter::Nothing {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                format!(
+                    "The principal may not view the leaves of the site {}.",
+                    site.handle()
+                ),
+                ErrorData::PermissionDenied {
+                    permission: Some(LeafAction::View.as_str().to_owned()),
+                    site: Some(site.handle().to_owned()),
+                    reason: None,
+                },
+            ));
+        }
+        let listing = Listing {
+            cx,
+            site,
+            visible: &visible,
+            panel: panel.as_ref(),
+            paging,
+        };
+        match (self.q.as_deref(), self.parent, &panel) {
+            (Some(q), _, Some(panel)) => listing.search(panel, q).await,
+            (None, Some(parent), _) => listing.children(parent).await,
+            (None, None, Some(panel)) => listing.panel_root(panel).await,
+            (_, _, _) => listing.top(self.root.unwrap_or(TreeRoot::Routable)).await,
+        }
+    }
+}
+
+/// `leaf_usages`: `view` on the leaf on any site of its group.
+impl Read for LeafUsages {
+    type Output = UsageItems;
+    const META: ReadMeta = ReadMeta {
+        name: "leaf_usages",
+        struct_name: "LeafUsages",
+        title: "List the usages of a leaf",
+        description: "Lists where a leaf and its subtree are referenced from working drafts and \
+                      live versions outside the subtree: one row per referencing leaf and site, \
+                      with the field paths. total counts every usage; the rows are the ones in \
+                      leaves you may view.",
+        needs: VIEW,
+        user_only: false,
+        cli: true,
+        mcp: false,
+    };
+
+    async fn run(self, cx: &ReadCx<'_>) -> Result<UsageItems, Error> {
+        let storage = cx.storage();
+        let stored = storage.localizations(self.leaf).await?;
+        if stored.is_empty() || stored.iter().any(|row| row.trashed_in.is_some()) {
+            return Err(Error::not_found("leaf", self.leaf.to_string()));
+        }
+        let principal = cx.principal();
+        cx.access()
+            .leaf_anywhere(principal, LeafAction::View, self.leaf)
+            .await?;
+        let usages = storage
+            .usages(&UsageQuery {
+                target: UsageTarget::LeafSubtree(self.leaf),
+                limit: None,
+            })
+            .await?;
+        let pairs: Vec<(LeafId, &str)> = usages
+            .items
+            .iter()
+            .map(|usage| (usage.source.id, usage.source.site.as_str()))
+            .collect();
+        let allowed = cx
+            .access()
+            .allowed_each(principal, LeafAction::View, &pairs)
+            .await?;
+        let items = usages
+            .items
+            .iter()
+            .zip(allowed)
+            .filter(|(_, allowed)| *allowed)
+            .map(|(usage, _)| usage_row(usage))
+            .collect();
+        Ok(UsageItems {
+            items,
+            total: usages.total,
+        })
+    }
+}
+
+/// The registered site with this handle.
+fn site_of<'a>(cx: &'a ReadCx<'_>, handle: &Handle) -> Result<&'a Site, Error> {
+    cx.sites()
+        .site(handle)
+        .ok_or_else(|| Error::not_found("site", handle.as_str()))
+}
+
+/// The stored live version's fields: the live document, or, for a localization that is not
+/// enabled, the revision the live pointer marks, which holds the same content.
+async fn live_fields(storage: &dyn StorageRead, head: &Stored) -> Result<Option<Fields>, Error> {
+    if !head.has_live {
+        return Ok(None);
+    }
+    if let Some(live) = storage.load(head.id, &head.site, Variant::Live).await? {
+        return Ok(Some(live.document.fields));
+    }
+    let Some(number) = head.live_revision else {
+        return Ok(None);
+    };
+    Ok(storage
+        .revision(head.id, &head.site, number)
+        .await?
+        .map(|revision| revision.document.fields))
+}
+
+/// The problems of both tiers in a stored working draft, with its leaf references looked up in
+/// the site's group. A content type the schema no longer knows has none.
+async fn problems_of(
+    cx: &ReadCx<'_>,
+    site: &str,
+    content_type: &str,
+    fields: &Fields,
+) -> Result<Vec<Problem>, Error> {
+    let schema = cx.schema();
+    let Ok(references) = schema.references(content_type, fields) else {
+        return Ok(Vec::new());
+    };
+    let known = KnownTargets::load(cx.storage(), site, &references).await?;
+    Ok(schema
+        .problems(content_type, fields, &known)
+        .unwrap_or_default())
+}
+
+/// A stored summary as a list row.
+fn row(cx: &ReadCx<'_>, site: &Site, stored: &Stored, has_children: bool) -> LeafSummary {
+    let routable = cx
+        .schema()
+        .content_type(&stored.content_type)
+        .is_some_and(|def| def.routable);
+    let url = match &stored.path {
+        Some(path) if lifecycle::enabled(stored) => tree::url_of(site, routable, path),
+        _ => None,
+    };
+    LeafSummary {
+        leaf: stored.id,
+        site: stored.site.clone(),
+        site_group: stored.site_group.clone(),
+        content_type: stored.content_type.clone(),
+        parent: match stored.parent {
+            ParentRef::Leaf(parent) => Some(parent),
+            ParentRef::SiteRoot | ParentRef::DataRoot => None,
+        },
+        title: stored.title.clone(),
+        title_site: stored.title_site.clone(),
+        slug: stored.slug.clone(),
+        path: stored.path.clone(),
+        url,
+        status: stored.status,
+        publish_at: None,
+        unpublish_at: None,
+        has_children,
+        children_panel: None,
+        matched: None,
+        updated_at: stored.draft_updated_at,
+    }
+}
+
+/// A usage of the storage contract as a row of `leaf_usages`.
+fn usage_row(usage: &Usage) -> UsageRow {
+    let source = &usage.source;
+    UsageRow {
+        leaf: source.id,
+        site: source.site.clone(),
+        site_group: source.site_group.clone(),
+        content_type: source.content_type.clone(),
+        title: source.title.clone(),
+        path: source.path.clone(),
+        status: source.status,
+        paths: usage
+            .paths
+            .iter()
+            .map(|path| UsageRef {
+                field_path: path.field_path.clone(),
+                target: match path.target {
+                    RefTarget::Leaf(id) => TargetRef::Leaf { id },
+                    RefTarget::Asset(id) => TargetRef::Asset { id },
+                },
+                in_draft: path.in_draft,
+                in_live: path.in_live,
+            })
+            .collect(),
+    }
+}
+
+/// `page` and `per_page` of `tree_list`, checked.
+#[derive(Clone, Copy, Debug)]
+struct Paging {
+    page: u32,
+    per_page: u32,
+}
+
+impl Paging {
+    fn of(page: Option<u32>, per_page: Option<u32>) -> Result<Paging, Error> {
+        let page = page.unwrap_or(1);
+        if page == 0 {
+            return Err(Error::invalid_input(
+                "/page",
+                "range",
+                "The page starts at 1.",
+            ));
+        }
+        let per_page = per_page.unwrap_or(TREE_PER_PAGE);
+        if per_page == 0 || per_page > MAX_TREE_PER_PAGE {
+            return Err(Error::invalid_input(
+                "/per_page",
+                "range",
+                format!("per_page is from 1 to {MAX_TREE_PER_PAGE}."),
+            ));
+        }
+        Ok(Paging { page, per_page })
+    }
+
+    /// The rows before this page.
+    fn offset(self) -> u32 {
+        (self.page - 1).saturating_mul(self.per_page)
+    }
+
+    fn page<T>(self, items: Vec<T>, total: u64) -> Page<T> {
+        Page {
+            items,
+            total,
+            page: self.page,
+            per_page: self.per_page,
+        }
+    }
+}
+
+/// A tree panel of the site's group, resolved on the committed tree.
+#[derive(Clone, Debug)]
+struct TreePanel {
+    /// `None` when the panel's root path resolves to no leaf: the panel includes nothing.
+    root: Option<LeafId>,
+    excluded: Vec<ExcludedBranch>,
+}
+
+impl TreePanel {
+    /// The tree panel `handle` of `group`: `NotFound` (`panel`) for an unknown handle,
+    /// `InvalidInput` for a list or single panel.
+    async fn of(cx: &ReadCx<'_>, group: &str, handle: &Handle) -> Result<TreePanel, Error> {
+        let schema = cx.schema();
+        let def = schema
+            .panels(group)
+            .iter()
+            .find(|def| def.handle == handle.as_str())
+            .ok_or_else(|| Error::not_found("panel", handle.as_str()))?;
+        if def.kind != PanelKind::Tree {
+            return Err(Error::invalid_input(
+                "/panel",
+                "enum",
+                format!("The panel {handle} is not a tree panel."),
+            ));
+        }
+        let paths = crate::site::panel_paths::load(&mut cx.reader().exec(), group).await?;
+        let resolved = schema.resolve_panel(group, handle, &paths);
+        Ok(match resolved {
+            Some(resolved) => TreePanel {
+                root: match resolved.root {
+                    Some(PanelRoot::Leaf(root)) => Some(root),
+                    Some(PanelRoot::Data) | None => None,
+                },
+                excluded: resolved.excluded,
+            },
+            None => TreePanel {
+                root: None,
+                excluded: Vec::new(),
+            },
+        })
+    }
+
+    fn is_excluded(&self, leaf: LeafId) -> bool {
+        self.excluded.iter().any(|branch| branch.leaf == leaf)
+    }
+
+    /// The list panel the children of `leaf` belong to, when `leaf` is an excluded branch.
+    fn children_panel(&self, leaf: LeafId) -> Option<String> {
+        self.excluded
+            .iter()
+            .find(|branch| branch.leaf == leaf)
+            .and_then(|branch| branch.list_panel.clone())
+    }
+
+    /// Whether the panel includes the children of a leaf whose chain, from the top of the tree
+    /// down to the leaf itself, is `chain`: the root is in the chain, and no leaf from the root
+    /// down is excluded (an excluded leaf is included, its descendants are not).
+    fn includes_children_of(&self, chain: &[LeafId]) -> bool {
+        let Some(root) = self.root else {
+            return false;
+        };
+        chain
+            .iter()
+            .position(|leaf| *leaf == root)
+            .is_some_and(|at| !chain[at..].iter().any(|leaf| self.is_excluded(*leaf)))
+    }
+}
+
+/// Which leaves of a site the reader may view: the view filter and the read scope that storage
+/// applies inside its statements.
+struct Visible {
+    filter: ViewFilter,
+    scope: ReadScope,
+}
+
+impl Visible {
+    async fn of(cx: &ReadCx<'_>, site: &str) -> Result<Visible, Error> {
+        let principal = cx.principal();
+        Ok(Visible {
+            filter: cx.access().view_filter(principal, site).await,
+            scope: cx.access().committed_read_scope(principal, site).await?,
+        })
+    }
+
+    /// For each stored leaf, whether it has a child on the site that the reader may view.
+    async fn has_children(
+        &self,
+        cx: &ReadCx<'_>,
+        site: &str,
+        leaves: &[&Stored],
+    ) -> Result<Vec<bool>, Error> {
+        let storage = cx.storage();
+        match self.filter {
+            ViewFilter::Nothing => Ok(vec![false; leaves.len()]),
+            ViewFilter::All => {
+                if leaves.iter().all(|leaf| leaf.child_count.is_some()) {
+                    return Ok(leaves
+                        .iter()
+                        .map(|leaf| leaf.child_count.unwrap_or(0) > 0)
+                        .collect());
+                }
+                let mut spec =
+                    refs::summaries_of(site, leaves.iter().map(|leaf| leaf.id).collect());
+                spec.child_count = true;
+                let counted = storage.find(&spec).await?.summaries;
+                Ok(leaves
+                    .iter()
+                    .map(|leaf| {
+                        counted
+                            .iter()
+                            .find(|row| row.id == leaf.id)
+                            .and_then(|row| row.child_count)
+                            .is_some_and(|count| count > 0)
+                    })
+                    .collect())
+            }
+            ViewFilter::Panels(_) => {
+                let mut found = Vec::with_capacity(leaves.len());
+                for leaf in leaves {
+                    let mut spec = level(site, ParentRef::Leaf(leaf.id), self.scope.clone());
+                    spec.limit = Some(1);
+                    found.push(!storage.find(&spec).await?.summaries.is_empty());
+                }
+                Ok(found)
+            }
+        }
+    }
+}
+
+/// The working-draft summaries of the children of `parent` on `site` within `scope`,
+/// placeholders included, in sibling order.
+fn level(site: &str, parent: ParentRef, scope: ReadScope) -> QuerySpec {
+    QuerySpec {
+        site: Some(site.to_owned()),
+        variant: Variant::Draft,
+        include_absent: true,
+        content_types: None,
+        ids: None,
+        tree: Some(TreeSet::ChildrenOf(parent)),
+        scope,
+        filters: Vec::new(),
+        statuses: None,
+        matching: None,
+        order: vec![OrderKey {
+            by: OrderBy::System(SystemKey::Position),
+            descending: false,
+        }],
+        limit: None,
+        offset: 0,
+        load: Load::Summaries,
+        child_count: false,
+        values: Vec::new(),
+    }
+}
+
+/// One `tree_list` read after its checks.
+struct Listing<'a> {
+    cx: &'a ReadCx<'a>,
+    site: &'a Site,
+    visible: &'a Visible,
+    panel: Option<&'a TreePanel>,
+    paging: Paging,
+}
+
+impl Listing<'_> {
+    /// The children of a leaf the reader may view, within the panel when there is one.
+    async fn children(&self, parent: LeafId) -> Result<Page<LeafSummary>, Error> {
+        if let Some(panel) = self.panel {
+            let mut chain: Vec<LeafId> = self
+                .cx
+                .storage()
+                .ancestors(parent, self.site.handle())
+                .await?
+                .iter()
+                .map(|ancestor| ancestor.id)
+                .collect();
+            chain.push(parent);
+            if !panel.includes_children_of(&chain) {
+                return Ok(self.paging.page(Vec::new(), 0));
+            }
+        }
+        self.paged(level(
+            self.site.handle(),
+            ParentRef::Leaf(parent),
+            self.visible.scope.clone(),
+        ))
+        .await
+    }
+
+    /// The top of the tree: the home leaf, or the leaves directly under `/_data`.
+    async fn top(&self, root: TreeRoot) -> Result<Page<LeafSummary>, Error> {
+        self.paged(level(
+            self.site.handle(),
+            root.parent_ref(),
+            self.visible.scope.clone(),
+        ))
+        .await
+    }
+
+    /// The panel's root leaf, when the reader may view it.
+    async fn panel_root(&self, panel: &TreePanel) -> Result<Page<LeafSummary>, Error> {
+        let Some(root) = panel.root else {
+            return Ok(self.paging.page(Vec::new(), 0));
+        };
+        let mut spec = refs::summaries_of(self.site.handle(), vec![root]);
+        spec.scope = self.visible.scope.clone();
+        self.paged(spec).await
+    }
+
+    /// One page of the rows of `spec`, with its total.
+    async fn paged(&self, mut spec: QuerySpec) -> Result<Page<LeafSummary>, Error> {
+        let storage = self.cx.storage();
+        let total = storage.count(&spec).await?;
+        spec.limit = Some(self.paging.per_page);
+        spec.offset = self.paging.offset();
+        spec.child_count = self.visible.filter == ViewFilter::All;
+        let rows = storage.find(&spec).await?.summaries;
+        let items = self.rows(&rows, |_| None).await?;
+        Ok(self.paging.page(items, total))
+    }
+
+    /// The rows of stored summaries, with `has_children`, `children_panel` with a panel, and
+    /// `matched` as `matched` gives it.
+    async fn rows(
+        &self,
+        stored: &[Stored],
+        matched: impl Fn(LeafId) -> Option<bool>,
+    ) -> Result<Vec<LeafSummary>, Error> {
+        let refs: Vec<&Stored> = stored.iter().collect();
+        let has_children = self
+            .visible
+            .has_children(self.cx, self.site.handle(), &refs)
+            .await?;
+        Ok(stored
+            .iter()
+            .zip(has_children)
+            .map(|(stored, has_children)| {
+                let mut row = row(self.cx, self.site, stored, has_children);
+                row.children_panel = self.panel.and_then(|panel| panel.children_panel(stored.id));
+                row.matched = matched(stored.id);
+                row
+            })
+            .collect())
+    }
+
+    /// The leaves the panel includes whose title on the site matches `q`, with their ancestors up
+    /// to the panel's root, in tree order. `total` counts the matches; a page holds its matches
+    /// and the ancestors they need.
+    async fn search(&self, panel: &TreePanel, q: &str) -> Result<Page<LeafSummary>, Error> {
+        let storage = self.cx.storage();
+        let site = self.site.handle();
+        let Some(root) = panel.root else {
+            return Ok(self.paging.page(Vec::new(), 0));
+        };
+        if crate::search::tokens(q).is_empty() {
+            return Ok(self.paging.page(Vec::new(), 0));
+        }
+        let mut hits = Vec::new();
+        let mut offset = 0;
+        loop {
+            let found = storage
+                .search_leaves(&LeafSearch {
+                    q: q.to_owned(),
+                    sites: vec![site.to_owned()],
+                    scope: self.visible.scope.clone(),
+                    content_types: None,
+                    include_absent: true,
+                    limit: SEARCH_BATCH,
+                    offset,
+                })
+                .await?;
+            let read = u32::try_from(found.items.len()).unwrap_or(u32::MAX);
+            hits.extend(
+                found
+                    .items
+                    .into_iter()
+                    .filter(|hit| hit.tier != MatchTier::Text)
+                    .map(|hit| hit.leaf),
+            );
+            offset = offset.saturating_add(read);
+            if read < SEARCH_BATCH || u64::from(offset) >= found.total {
+                break;
+            }
+        }
+
+        // Each match with its chain: the ancestors from the panel's root down to its parent.
+        let mut matches: Vec<(Stored, Vec<Stored>)> = Vec::new();
+        for hit in hits {
+            let chain = if hit.id == root {
+                Vec::new()
+            } else {
+                let ancestors = storage.ancestors(hit.id, site).await?;
+                let Some(at) = ancestors.iter().position(|ancestor| ancestor.id == root) else {
+                    continue;
+                };
+                ancestors.into_iter().skip(at).collect::<Vec<Stored>>()
+            };
+            if chain.iter().any(|ancestor| panel.is_excluded(ancestor.id)) {
+                continue;
+            }
+            matches.push((hit, chain));
+        }
+        let key = |chain: &[Stored], leaf: &Stored| -> Vec<u32> {
+            chain
+                .iter()
+                .map(|ancestor| ancestor.position)
+                .chain(std::iter::once(leaf.position))
+                .collect()
+        };
+        matches.sort_by_cached_key(|(leaf, chain)| key(chain, leaf));
+        let total = u64::try_from(matches.len()).unwrap_or(u64::MAX);
+        let matched: HashSet<LeafId> = matches.iter().map(|(leaf, _)| leaf.id).collect();
+        let on_page: Vec<&(Stored, Vec<Stored>)> = matches
+            .iter()
+            .skip(usize::try_from(self.paging.offset()).unwrap_or(usize::MAX))
+            .take(usize::try_from(self.paging.per_page).unwrap_or(usize::MAX))
+            .collect();
+
+        // The ancestors on the page that the reader may view.
+        let ancestors: Vec<LeafId> = on_page
+            .iter()
+            .flat_map(|(_, chain)| chain.iter().map(|ancestor| ancestor.id))
+            .filter(|id| !matched.contains(id))
+            .collect();
+        let viewable: HashSet<LeafId> = if ancestors.is_empty() {
+            HashSet::new()
+        } else {
+            let mut spec = refs::summaries_of(site, ancestors);
+            spec.scope = self.visible.scope.clone();
+            storage
+                .find(&spec)
+                .await?
+                .summaries
+                .into_iter()
+                .map(|summary| summary.id)
+                .collect()
+        };
+
+        let mut listed: Vec<(Vec<u32>, Stored)> = Vec::new();
+        let mut seen: HashSet<LeafId> = HashSet::new();
+        for (leaf, chain) in on_page {
+            for (at, ancestor) in chain.iter().enumerate() {
+                if (matched.contains(&ancestor.id) || viewable.contains(&ancestor.id))
+                    && seen.insert(ancestor.id)
+                {
+                    listed.push((key(&chain[..at], ancestor), ancestor.clone()));
+                }
+            }
+            if seen.insert(leaf.id) {
+                listed.push((key(chain, leaf), leaf.clone()));
+            }
+        }
+        listed.sort_by(|a, b| a.0.cmp(&b.0));
+        let stored: Vec<Stored> = listed.into_iter().map(|(_, stored)| stored).collect();
+        let items = self
+            .rows(&stored, |leaf| Some(matched.contains(&leaf)))
+            .await?;
+        Ok(self.paging.page(items, total))
+    }
+}

@@ -1117,3 +1117,138 @@ async fn ac_schema_64_nothing_is_named_for_forms_or_spam() {
         .collect();
     assert!(forms.is_empty(), "{forms:?}");
 }
+
+/// `user` saves `fields` on a leaf of the UX fixture on a site, at the version `user` reads.
+#[allow(
+    clippy::result_large_err,
+    reason = "it hands on the dispatch's result, whose error is oxleaf::Error"
+)]
+async fn save_on(
+    app: &TestApp,
+    user: &str,
+    name: &str,
+    site: &str,
+    fields: Value,
+) -> Result<Value, oxleaf::Error> {
+    let leaf = oxleaf::testing::fixture_id(name).to_string();
+    let version = app
+        .as_user(user)
+        .read_json("leaf_get", json!({ "leaf": leaf, "site": site }))
+        .await
+        .unwrap_or_else(|error| panic!("{user} reads {name}: {error}"))["version"]
+        .clone();
+    app.as_user(user)
+        .dispatch_json(
+            "leaf_update",
+            json!({ "leaf": leaf, "site": site, "base_version": version, "fields": fields }),
+        )
+        .await
+}
+
+#[laravel::test]
+async fn ac_schema_45_an_app_booted_from_the_description_alone_saves_and_validates() {
+    let json = TestApp::fixture(Fixture::Ux)
+        .await
+        .resolve::<SchemaDescription>()
+        .to_json();
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .configure(move |ox| {
+            ox.load_description(&json);
+            oxleaf::testing::ux::site_groups(ox);
+            oxleaf::testing::ux::roles(ox);
+        })
+        .build()
+        .await;
+
+    save_on(
+        &app,
+        "eddie",
+        "leaf.helloOxleaf",
+        "demo-en",
+        json!({ "summary": "From a description." }),
+    )
+    .await
+    .expect("eddie saves the summary");
+    let read = app
+        .as_user("eddie")
+        .read_json(
+            "leaf_get",
+            json!({
+                "leaf": oxleaf::testing::fixture_id("leaf.helloOxleaf").to_string(),
+                "site": "demo-en",
+            }),
+        )
+        .await
+        .expect("eddie reads the article");
+    let refused = save_on(
+        &app,
+        "eddie",
+        "leaf.helloOxleaf",
+        "demo-en",
+        json!({ "author_email": "not-an-email" }),
+    )
+    .await
+    .expect_err("not an email");
+
+    assert_eq!(read["fields"]["summary"], "From a description.", "{read:#}");
+    assert_eq!(
+        refused.kind,
+        oxleaf::ErrorKind::ValidationFailed,
+        "{refused}"
+    );
+    let problems = refused.to_json()["error"]["problems"].clone();
+    assert!(
+        problems
+            .as_array()
+            .expect("problems")
+            .iter()
+            .any(
+                |problem| problem["path"] == "author_email" && problem["key"] == "validation.email"
+            ),
+        "{problems:#}"
+    );
+}
+
+#[laravel::test]
+async fn ac_schema_47_an_editor_extends_an_option_list_without_a_schema_change() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let before = app.resolve::<SchemaDescription>().to_json();
+
+    let category = app
+        .as_user("eddie")
+        .dispatch_json(
+            "leaf_create",
+            json!({
+                "site": "demo-en", "content_type": "category",
+                "parent": oxleaf::testing::fixture_id("leaf.categories").to_string(),
+                "slug": "design", "fields": { "title": "Design" },
+            }),
+        )
+        .await
+        .expect("eddie creates a category");
+    let id = category["leaf"].clone();
+    save_on(
+        &app,
+        "eddie",
+        "leaf.releaseNotes",
+        "demo-en",
+        json!({ "category": id }),
+    )
+    .await
+    .expect("eddie picks the new category");
+
+    let read = app
+        .as_user("eddie")
+        .read_json(
+            "leaf_get",
+            json!({
+                "leaf": oxleaf::testing::fixture_id("leaf.releaseNotes").to_string(),
+                "site": "demo-en",
+            }),
+        )
+        .await
+        .expect("eddie reads the release notes");
+    assert_eq!(read["fields"]["category"], id, "{read:#}");
+    assert_eq!(app.resolve::<SchemaDescription>().to_json(), before);
+}

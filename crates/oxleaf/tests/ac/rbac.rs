@@ -2035,3 +2035,189 @@ async fn the_system_actor_assigns_anything_without_escalation() {
         Some(Some(output.user.as_uuid()))
     );
 }
+
+#[laravel::test]
+async fn ac_rbac_07_leaf_get_needs_view_on_the_leaf_and_the_site() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let get =
+        |leaf: &str, site: &str| json!({ "leaf": fixture_id(leaf).to_string(), "site": site });
+
+    let tess = read(&app, "tess", "leaf_get", get("leaf.helloOxleaf", "demo-en")).await;
+    let bob = read(&app, "bob", "leaf_get", get("leaf.about", "demo-en")).await;
+    let tess_brand_b = read(&app, "tess", "leaf_get", get("leaf.bHome", "brand-b-en")).await;
+
+    let tess = tess.expect("tess views demo-en");
+    assert_eq!(tess["leaf"], fixture_id("leaf.helloOxleaf").to_string());
+    for (who, result) in [("bob", bob), ("tess on brand-b-en", tess_brand_b)] {
+        let error = result.expect_err(who);
+        assert_eq!(error.kind, ErrorKind::PermissionDenied, "{who}: {error}");
+    }
+}
+
+#[laravel::test]
+async fn ac_rbac_29_an_assignment_of_a_role_no_longer_registered_grants_no_read() {
+    let app = mini_note::build().await;
+    let rebuilt = TestApp::builder()
+        .configure(mini_note::configure_without_edit_only)
+        .reuse(&app.store())
+        .build()
+        .await;
+
+    let ed = read(
+        &rebuilt,
+        "ed",
+        "leaf_get",
+        json!({ "leaf": fixture_id("note.first").to_string(), "site": "g-en" }),
+    )
+    .await;
+    let user = read(
+        &rebuilt,
+        "mia",
+        "user_get",
+        json!({ "user": fixture_id("user.ed").to_string() }),
+    )
+    .await
+    .expect("mia holds users.manage");
+
+    let error = ed.expect_err("edit-only is no longer registered");
+    assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
+    let assignments = user["assignments"].as_array().expect("assignments");
+    assert_eq!(assignments.len(), 1, "{user:#}");
+    assert_eq!(assignments[0]["role"], "edit-only");
+}
+
+/// `CreateLeaf` on `demo-en` as a user: a content type under a parent of the UX fixture.
+#[allow(
+    clippy::result_large_err,
+    reason = "it hands on the dispatch's result, whose error is oxleaf::Error"
+)]
+async fn create_on_demo_en(
+    app: &TestApp,
+    user: &str,
+    content_type: &str,
+    parent: &str,
+) -> Result<serde_json::Value, oxleaf::Error> {
+    app.as_user(user)
+        .dispatch_json(
+            "leaf_create",
+            json!({
+                "site": "demo-en", "content_type": content_type,
+                "parent": fixture_id(parent).to_string(), "fields": { "title": "New" },
+            }),
+        )
+        .await
+}
+
+#[laravel::test]
+async fn ac_rbac_27_a_new_leaf_is_evaluated_at_the_place_it_will_take() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let eddie = create_on_demo_en(&app, "eddie", "article", "leaf.news").await;
+    let nora_news = create_on_demo_en(&app, "nora", "article", "leaf.news").await;
+    let nora_home = create_on_demo_en(&app, "nora", "page", "leaf.home").await;
+
+    eddie.expect("eddie edits on every panel");
+    nora_news.expect("an article under News is inside the News panel");
+    let error = nora_home.expect_err("a page under Home is outside the News panel");
+    assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
+    assert!(
+        matches!(&error.data, ErrorData::PermissionDenied { site: Some(site), .. } if site == "demo-en"),
+        "{error:?}"
+    );
+}
+
+/// `leaf_get` of a leaf of the UX fixture on `demo-en` as a user.
+#[allow(
+    clippy::result_large_err,
+    reason = "it hands on the read's result, whose error is oxleaf::Error"
+)]
+async fn read_on_demo_en(
+    app: &TestApp,
+    user: &str,
+    name: &str,
+) -> Result<serde_json::Value, oxleaf::Error> {
+    app.as_user(user)
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": fixture_id(name).to_string(), "site": "demo-en" }),
+        )
+        .await
+}
+
+/// `UpdateLeaf` of the title of a leaf of the UX fixture on `demo-en` as a user, at the version
+/// the user reads.
+#[allow(
+    clippy::result_large_err,
+    reason = "it hands on the dispatch's result, whose error is oxleaf::Error"
+)]
+async fn title_on_demo_en(
+    app: &TestApp,
+    user: &str,
+    name: &str,
+    title: &str,
+) -> Result<serde_json::Value, oxleaf::Error> {
+    let version = read_on_demo_en(app, user, name)
+        .await
+        .unwrap_or_else(|error| panic!("{user} reads {name}: {error}"))["version"]
+        .clone();
+    app.as_user(user)
+        .dispatch_json(
+            "leaf_update",
+            json!({
+                "leaf": fixture_id(name).to_string(), "site": "demo-en",
+                "base_version": version, "fields": { "title": title },
+            }),
+        )
+        .await
+}
+
+#[laravel::test]
+async fn ac_rbac_09_a_panel_limited_editor_saves_inside_its_panel() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let hello = read_on_demo_en(&app, "nora", "leaf.helloOxleaf").await;
+    let about = read_on_demo_en(&app, "nora", "leaf.about").await;
+    let written = title_on_demo_en(&app, "nora", "leaf.helloOxleaf", "Hello").await;
+
+    hello.expect("News includes the article");
+    let denied = about.expect_err("News does not include About us");
+    assert_eq!(denied.kind, ErrorKind::PermissionDenied, "{denied}");
+    let saved = written.expect("nora edits in News");
+    assert_eq!(saved["leaf"], fixture_id("leaf.helloOxleaf").to_string());
+}
+
+#[laravel::test]
+async fn ac_rbac_10_view_in_one_panel_and_edit_in_another_are_held_apart() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let nora = UserId::from_uuid(fixture_id("user.nora")).expect("never nil");
+    let version: Version = serde_json::from_value(
+        app.as_user("ada")
+            .read_json("user_get", json!({ "user": nora }))
+            .await
+            .expect("ada reads nora")["version"]
+            .clone(),
+    )
+    .expect("a version");
+    app.as_user("ada")
+        .dispatch(UpdateUser {
+            user: nora,
+            base_version: version,
+            name: None,
+            admin_language: None,
+            assignments: Some(vec![
+                grant("editor", on_group("demo"), only(&["news"])),
+                grant("viewer", on_group("demo"), only(&["pages"])),
+            ]),
+        })
+        .await
+        .expect("ada changes nora's assignments");
+
+    let read = read_on_demo_en(&app, "nora", "leaf.about").await;
+    let about = title_on_demo_en(&app, "nora", "leaf.about", "About").await;
+    let hello = title_on_demo_en(&app, "nora", "leaf.helloOxleaf", "Hello").await;
+
+    read.expect("nora views Pages");
+    let denied = about.expect_err("nora only views Pages");
+    assert_eq!(denied.kind, ErrorKind::PermissionDenied, "{denied}");
+    hello.expect("nora edits in News");
+}

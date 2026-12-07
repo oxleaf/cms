@@ -17,6 +17,30 @@ pub(crate) fn wire(at: Timestamp) -> String {
     }
 }
 
+/// `#[serde(serialize_with = "crate::time::serialize")]`: a time in its JSON form.
+pub(crate) fn serialize<S: serde::Serializer>(
+    at: &Timestamp,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&wire(*at))
+}
+
+/// `#[serde(serialize_with = "crate::time::serialize_option")]`: an optional time in its JSON form
+/// or `null`.
+#[allow(
+    clippy::ref_option,
+    reason = "the signature serde's `serialize_with` attribute calls"
+)]
+pub(crate) fn serialize_option<S: serde::Serializer>(
+    at: &Option<Timestamp>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match at {
+        Some(at) => serialize(at, serializer),
+        None => serializer.serialize_none(),
+    }
+}
+
 /// A time read from its JSON form, with any offset, as UTC.
 ///
 /// # Errors
