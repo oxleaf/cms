@@ -831,6 +831,8 @@ async fn the_reads_of_the_slice_are_in_the_registry_with_their_meta() {
             ("leaf_search", false, true, true),
             ("leaf_usages", false, true, false),
             ("presence_poll", false, false, false),
+            ("preview_url", false, false, false),
+            ("refs_resolve", false, false, false),
             ("revision_get", false, true, false),
             ("revision_list", false, true, false),
             ("role_get", true, true, false),
@@ -1194,6 +1196,22 @@ async fn the_outputs_of_the_reads_fit_their_output_schemas() {
         (
             "upload_url",
             json!({ "filename": "notes.pdf", "size": 10, "folder": "documents" }),
+        ),
+        (
+            "preview_url",
+            json!({ "leaf": fixture_id("leaf.about").to_string(), "site": "demo-en" }),
+        ),
+        (
+            "preview_url",
+            json!({ "leaf": fixture_id("leaf.mainMenu").to_string(), "site": "demo-en" }),
+        ),
+        (
+            "refs_resolve",
+            json!({
+                "site": "demo-en",
+                "leaves": [fixture_id("leaf.catEngineering").to_string()],
+                "assets": [fixture_id("asset.teamAda").to_string()],
+            }),
         ),
     ] {
         let output = app

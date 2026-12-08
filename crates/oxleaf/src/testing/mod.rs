@@ -46,6 +46,7 @@ mod mcp;
 pub(crate) mod mode;
 mod outcome;
 mod paths;
+mod props_json;
 mod query;
 mod request;
 pub mod seed;
@@ -64,6 +65,7 @@ pub use self::mcp::{
     McpResponse,
 };
 pub use self::outcome::outcome;
+pub use self::props_json::{PAGE_HEADER, PropsJsonRenderer, Validation, Validations};
 pub use self::query::TestDatabase;
 pub use self::request::{TestRequest, TestResponse};
 pub use self::storage::framework_execute;
@@ -253,7 +255,6 @@ macro_rules! __oxleaf_skip_unless_db {
 ///
 /// ```ignore
 /// oxleaf::testing::skip_unless_outcome!("image-formats", "avif", "on");
-/// oxleaf::testing::skip_unless_outcome!("inertia-dual", "spa");
 /// ```
 #[doc(hidden)]
 #[macro_export]

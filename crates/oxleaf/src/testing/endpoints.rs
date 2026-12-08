@@ -1,12 +1,13 @@
 //! The test-mode endpoints.
 //!
 //! The provider registers them only with the cargo feature `testing` and `OXLEAF_TEST_MODE` exactly
-//! `1` at boot; without them every path under `/__oxleaf/test/` is an ordinary site path. They run
-//! on the admin origin only, behind `oxleaf::site::AdminOrigin`, need no session and no `Origin`
-//! header, and are not actions. Bodies are JSON; a body that is not valid JSON, misses a required
-//! member or has a member of the wrong type is answered 400 with `{ "error": { "kind":
-//! "invalid_input", "message" } }` and changes nothing. Each endpoint does what the matching test
-//! kit method does, through the same code.
+//! `1` at boot; without them a path under `/__oxleaf/test/` answers 404 on the admin's host name
+//! and is an ordinary site path on every other one. They run on the admin origin only: inside the
+//! route domain of the admin's host and behind `oxleaf::site::AdminOrigin`. They need no session
+//! and no `Origin` header, and are not actions. Bodies are JSON; a body that is not valid JSON,
+//! misses a required member or has a member of the wrong type is answered 400 with `{ "error": {
+//! "kind": "invalid_input", "message" } }` and changes nothing. Each endpoint does what the
+//! matching test kit method does, through the same code.
 
 use laravel::axum::body::Bytes;
 use laravel::http::{Response, header};

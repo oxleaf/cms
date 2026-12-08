@@ -327,8 +327,63 @@ async fn ac_host_21_a_site_on_the_admin_origin_is_both() {
     assert_eq!(body["admin_origin"], json!(true));
 }
 
+#[laravel::test]
+async fn ac_host_22_system_routes_sit_in_the_admin_hosts_route_domain() {
+    let app = Hosts::new()
+        .except("OXLEAF_ADMIN_URL", "https://beta.test")
+        .boot()
+        .await;
+    let mcp = |host: &'static str| app.request("POST", "/mcp").host(host).send();
+    let actions = |host: &'static str| {
+        app.request("GET", "/__oxleaf/test/actions")
+            .host(host)
+            .send()
+    };
+    let sets_xsrf = |response: &TestResponse| {
+        response
+            .headers
+            .iter()
+            .any(|(name, value)| name == "set-cookie" && value.starts_with("XSRF-TOKEN="))
+    };
+    let sets_cookie = |response: &TestResponse| {
+        response
+            .headers
+            .iter()
+            .any(|(name, _)| name == "set-cookie")
+    };
+
+    // Another host name: an unrouted path of the site, inside the `web` group.
+    let post = mcp("alpha.test").await;
+    let get = actions("alpha.test").await;
+    assert_eq!(post.status, 419, "{}", post.text());
+    assert_eq!(get.status, 404, "{}", get.text());
+    assert!(sets_xsrf(&get), "{:?}", get.headers);
+
+    // Another origin of the admin's host name: `AdminOrigin` answers, outside every group.
+    let post = mcp("beta.test:8443").await;
+    let get = actions("beta.test:8443").await;
+    assert_eq!(post.status, 404, "{}", post.text());
+    assert_eq!(get.status, 404, "{}", get.text());
+    assert!(!sets_cookie(&post), "{:?}", post.headers);
+    assert!(!sets_cookie(&get), "{:?}", get.headers);
+    let page = app
+        .request("GET", "/shop/xyzzy")
+        .host("beta.test:8443")
+        .send()
+        .await;
+    assert_eq!(page.status, 404, "{}", page.text());
+    assert!(sets_xsrf(&page), "{:?}", page.headers);
+
+    // The admin origin.
+    let post = mcp("beta.test").await;
+    let get = actions("beta.test").await;
+    assert_eq!(post.status, 401, "{}", post.text());
+    assert_eq!(get.status, 200, "{}", get.text());
+}
+
 /// A route behind `AdminOrigin` runs on the admin origin only; on any other known host the client
-/// gets exactly what an unrouted path of that host gets.
+/// gets what an unrouted path of that host gets: on another host name the path is unrouted, and on
+/// another origin of the admin's host name `AdminOrigin` answers the framework's 404.
 #[laravel::test]
 async fn a_route_behind_admin_origin_runs_on_the_admin_origin_only() {
     let app = Hosts::new()

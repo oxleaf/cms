@@ -206,9 +206,40 @@ fn parse_port(digits: &str) -> Result<u16, OriginError> {
     trimmed.parse::<u16>().map_err(|_| OriginError::Port)
 }
 
+/// The route domain of a canonical origin: its host without the port, as the framework's route
+/// domains compare hosts. `None` for a bracketed IPv6 literal, which a route domain cannot hold.
+pub(crate) fn route_domain(origin: &str) -> Option<String> {
+    let authority = origin.split_once("://").map_or(origin, |(_, rest)| rest);
+    if authority.is_empty() || authority.starts_with('[') {
+        return None;
+    }
+    let host = authority
+        .rsplit_once(':')
+        .map_or(authority, |(host, _)| host);
+    Some(host.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_route_domain_is_the_host_without_its_port() {
+        assert_eq!(
+            route_domain("https://alpha.test").as_deref(),
+            Some("alpha.test")
+        );
+        assert_eq!(
+            route_domain("https://beta.test:8443").as_deref(),
+            Some("beta.test")
+        );
+        assert_eq!(
+            route_domain("http://127.0.0.1:8000").as_deref(),
+            Some("127.0.0.1")
+        );
+        assert_eq!(route_domain("http://[::1]:8000"), None);
+        assert_eq!(route_domain(""), None);
+    }
 
     fn origin(value: &str) -> (String, String) {
         let parsed = parse_origin(value, PathRule::Forbidden)

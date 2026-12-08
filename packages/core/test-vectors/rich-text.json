@@ -1,0 +1,2038 @@
+[
+  {
+    "name": "paragraph",
+    "stored": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Welcome to Oxleaf."
+            }
+          ]
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {}
+    },
+    "resolved": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Welcome to Oxleaf."
+            }
+          ]
+        }
+      ]
+    },
+    "image_transform": null,
+    "html": "<p>Welcome to Oxleaf.</p>"
+  },
+  {
+    "name": "all-marks",
+    "stored": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "x",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "type": "url",
+                    "url": "https://example.com",
+                    "new_tab": false
+                  }
+                },
+                {
+                  "type": "bold"
+                },
+                {
+                  "type": "italic"
+                },
+                {
+                  "type": "underline"
+                },
+                {
+                  "type": "strike"
+                },
+                {
+                  "type": "code"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {}
+    },
+    "resolved": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "x",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "href": "https://example.com",
+                    "leaf": null,
+                    "new_tab": false
+                  }
+                },
+                {
+                  "type": "bold"
+                },
+                {
+                  "type": "italic"
+                },
+                {
+                  "type": "underline"
+                },
+                {
+                  "type": "strike"
+                },
+                {
+                  "type": "code"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "image_transform": null,
+    "html": "<p><a href=\"https://example.com\"><strong><em><u><s><code>x</code></s></u></em></strong></a></p>"
+  },
+  {
+    "name": "link-spanning-text-nodes",
+    "stored": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "plain ",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "type": "url",
+                    "url": "/contact"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "bold",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "type": "url",
+                    "url": "/contact"
+                  }
+                },
+                {
+                  "type": "bold"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {}
+    },
+    "resolved": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "plain ",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "href": "/contact",
+                    "leaf": null,
+                    "new_tab": false
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "bold",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "href": "/contact",
+                    "leaf": null,
+                    "new_tab": false
+                  }
+                },
+                {
+                  "type": "bold"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "image_transform": null,
+    "html": "<p><a href=\"/contact\">plain <strong>bold</strong></a></p>"
+  },
+  {
+    "name": "mark-reopened",
+    "stored": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "a",
+              "marks": [
+                {
+                  "type": "bold"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "b",
+              "marks": [
+                {
+                  "type": "bold"
+                },
+                {
+                  "type": "italic"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "c",
+              "marks": [
+                {
+                  "type": "italic"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {}
+    },
+    "resolved": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "a",
+              "marks": [
+                {
+                  "type": "bold"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "b",
+              "marks": [
+                {
+                  "type": "bold"
+                },
+                {
+                  "type": "italic"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "c",
+              "marks": [
+                {
+                  "type": "italic"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "image_transform": null,
+    "html": "<p><strong>a<em>b</em></strong><em>c</em></p>"
+  },
+  {
+    "name": "headings",
+    "stored": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 1
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "One"
+            }
+          ]
+        },
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 2
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "Two"
+            }
+          ]
+        },
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 6
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "Six"
+            }
+          ]
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {}
+    },
+    "resolved": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 1
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "One"
+            }
+          ]
+        },
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 2
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "Two"
+            }
+          ]
+        },
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 6
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "Six"
+            }
+          ]
+        }
+      ]
+    },
+    "image_transform": null,
+    "html": "<h1>One</h1><h2>Two</h2><h6>Six</h6>"
+  },
+  {
+    "name": "lists",
+    "stored": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "bulletList",
+          "content": [
+            {
+              "type": "listItem",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "a"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "listItem",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "b"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "orderedList",
+          "attrs": {
+            "start": 3
+          },
+          "content": [
+            {
+              "type": "listItem",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "c"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "orderedList",
+          "attrs": {
+            "start": 1
+          },
+          "content": [
+            {
+              "type": "listItem",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "d"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {}
+    },
+    "resolved": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "bulletList",
+          "content": [
+            {
+              "type": "listItem",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "a"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "listItem",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "b"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "orderedList",
+          "attrs": {
+            "start": 3
+          },
+          "content": [
+            {
+              "type": "listItem",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "c"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "orderedList",
+          "attrs": {
+            "start": 1
+          },
+          "content": [
+            {
+              "type": "listItem",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "d"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "image_transform": null,
+    "html": "<ul><li><p>a</p></li><li><p>b</p></li></ul><ol start=\"3\"><li><p>c</p></li></ol><ol><li><p>d</p></li></ol>"
+  },
+  {
+    "name": "blockquote",
+    "stored": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "blockquote",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "q"
+                }
+              ]
+            },
+            {
+              "type": "blockquote",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "r"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {}
+    },
+    "resolved": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "blockquote",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "q"
+                }
+              ]
+            },
+            {
+              "type": "blockquote",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "r"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "image_transform": null,
+    "html": "<blockquote><p>q</p><blockquote><p>r</p></blockquote></blockquote>"
+  },
+  {
+    "name": "code-block",
+    "stored": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "codeBlock",
+          "attrs": {
+            "language": "rust"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "a < b",
+              "marks": [
+                {
+                  "type": "bold"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "codeBlock",
+          "content": [
+            {
+              "type": "text",
+              "text": "x"
+            }
+          ]
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {}
+    },
+    "resolved": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "codeBlock",
+          "attrs": {
+            "language": "rust"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "a < b"
+            }
+          ]
+        },
+        {
+          "type": "codeBlock",
+          "attrs": {
+            "language": null
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "x"
+            }
+          ]
+        }
+      ]
+    },
+    "image_transform": null,
+    "html": "<pre><code class=\"language-rust\">a &lt; b</code></pre><pre><code>x</code></pre>"
+  },
+  {
+    "name": "hard-break-and-rule",
+    "stored": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "x"
+            },
+            {
+              "type": "hardBreak"
+            },
+            {
+              "type": "text",
+              "text": "y"
+            }
+          ]
+        },
+        {
+          "type": "horizontalRule"
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {}
+    },
+    "resolved": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "x"
+            },
+            {
+              "type": "hardBreak"
+            },
+            {
+              "type": "text",
+              "text": "y"
+            }
+          ]
+        },
+        {
+          "type": "horizontalRule"
+        }
+      ]
+    },
+    "image_transform": null,
+    "html": "<p>x<br>y</p><hr>"
+  },
+  {
+    "name": "table",
+    "stored": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "table",
+          "content": [
+            {
+              "type": "tableRow",
+              "content": [
+                {
+                  "type": "tableHeader",
+                  "attrs": {
+                    "colspan": 2,
+                    "rowspan": 1
+                  },
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "H"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "tableRow",
+              "content": [
+                {
+                  "type": "tableCell",
+                  "attrs": {
+                    "colspan": 1,
+                    "rowspan": 2
+                  },
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "a"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "tableCell",
+                  "attrs": {
+                    "colspan": 1,
+                    "rowspan": 1
+                  },
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "b"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {}
+    },
+    "resolved": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "table",
+          "content": [
+            {
+              "type": "tableRow",
+              "content": [
+                {
+                  "type": "tableHeader",
+                  "attrs": {
+                    "colspan": 2,
+                    "rowspan": 1
+                  },
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "H"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "tableRow",
+              "content": [
+                {
+                  "type": "tableCell",
+                  "attrs": {
+                    "colspan": 1,
+                    "rowspan": 2
+                  },
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "a"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "tableCell",
+                  "attrs": {
+                    "colspan": 1,
+                    "rowspan": 1
+                  },
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "b"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "image_transform": null,
+    "html": "<table><tbody><tr><th colspan=\"2\"><p>H</p></th></tr><tr><td rowspan=\"2\"><p>a</p></td><td><p>b</p></td></tr></tbody></table>"
+  },
+  {
+    "name": "image-original",
+    "stored": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "image",
+          "attrs": {
+            "asset": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "alt": "ignored"
+          }
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa": {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "kind": "image",
+          "filename": "hero.jpg",
+          "media_type": "image/jpeg",
+          "size": 421888,
+          "url": "https://cdn.example.com/assets/hero.jpg",
+          "width": 2400,
+          "height": 1600,
+          "alt": "Snowy mountains",
+          "title": "",
+          "credit": "",
+          "focal_point": {
+            "x": 50,
+            "y": 40
+          },
+          "transforms": {
+            "card": {
+              "src": "https://cdn.example.com/t/card-600.jpg",
+              "width": 600,
+              "height": 400,
+              "sources": [
+                {
+                  "type": "image/webp",
+                  "srcset": "https://cdn.example.com/t/card-600.webp 600w, https://cdn.example.com/t/card-1200.webp 1200w"
+                },
+                {
+                  "type": "image/jpeg",
+                  "srcset": "https://cdn.example.com/t/card-600.jpg 600w, https://cdn.example.com/t/card-1200.jpg 1200w"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "resolved": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "image",
+          "attrs": {
+            "asset": {
+              "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+              "kind": "image",
+              "filename": "hero.jpg",
+              "media_type": "image/jpeg",
+              "size": 421888,
+              "url": "https://cdn.example.com/assets/hero.jpg",
+              "width": 2400,
+              "height": 1600,
+              "alt": "Snowy mountains",
+              "title": "",
+              "credit": "",
+              "focal_point": {
+                "x": 50,
+                "y": 40
+              },
+              "transforms": {
+                "card": {
+                  "src": "https://cdn.example.com/t/card-600.jpg",
+                  "width": 600,
+                  "height": 400,
+                  "sources": [
+                    {
+                      "type": "image/webp",
+                      "srcset": "https://cdn.example.com/t/card-600.webp 600w, https://cdn.example.com/t/card-1200.webp 1200w"
+                    },
+                    {
+                      "type": "image/jpeg",
+                      "srcset": "https://cdn.example.com/t/card-600.jpg 600w, https://cdn.example.com/t/card-1200.jpg 1200w"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "image_transform": null,
+    "html": "<img src=\"https://cdn.example.com/assets/hero.jpg\" width=\"2400\" height=\"1600\" alt=\"Snowy mountains\" loading=\"lazy\">"
+  },
+  {
+    "name": "image-transform",
+    "stored": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "image",
+          "attrs": {
+            "asset": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "alt": "ignored"
+          }
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa": {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "kind": "image",
+          "filename": "hero.jpg",
+          "media_type": "image/jpeg",
+          "size": 421888,
+          "url": "https://cdn.example.com/assets/hero.jpg",
+          "width": 2400,
+          "height": 1600,
+          "alt": "Snowy mountains",
+          "title": "",
+          "credit": "",
+          "focal_point": {
+            "x": 50,
+            "y": 40
+          },
+          "transforms": {
+            "card": {
+              "src": "https://cdn.example.com/t/card-600.jpg",
+              "width": 600,
+              "height": 400,
+              "sources": [
+                {
+                  "type": "image/webp",
+                  "srcset": "https://cdn.example.com/t/card-600.webp 600w, https://cdn.example.com/t/card-1200.webp 1200w"
+                },
+                {
+                  "type": "image/jpeg",
+                  "srcset": "https://cdn.example.com/t/card-600.jpg 600w, https://cdn.example.com/t/card-1200.jpg 1200w"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "resolved": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "image",
+          "attrs": {
+            "asset": {
+              "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+              "kind": "image",
+              "filename": "hero.jpg",
+              "media_type": "image/jpeg",
+              "size": 421888,
+              "url": "https://cdn.example.com/assets/hero.jpg",
+              "width": 2400,
+              "height": 1600,
+              "alt": "Snowy mountains",
+              "title": "",
+              "credit": "",
+              "focal_point": {
+                "x": 50,
+                "y": 40
+              },
+              "transforms": {
+                "card": {
+                  "src": "https://cdn.example.com/t/card-600.jpg",
+                  "width": 600,
+                  "height": 400,
+                  "sources": [
+                    {
+                      "type": "image/webp",
+                      "srcset": "https://cdn.example.com/t/card-600.webp 600w, https://cdn.example.com/t/card-1200.webp 1200w"
+                    },
+                    {
+                      "type": "image/jpeg",
+                      "srcset": "https://cdn.example.com/t/card-600.jpg 600w, https://cdn.example.com/t/card-1200.jpg 1200w"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "image_transform": "card",
+    "html": "<img src=\"https://cdn.example.com/t/card-600.jpg\" srcset=\"https://cdn.example.com/t/card-600.jpg 600w, https://cdn.example.com/t/card-1200.jpg 1200w\" width=\"600\" height=\"400\" alt=\"Snowy mountains\" loading=\"lazy\">"
+  },
+  {
+    "name": "image-inline-with-link",
+    "stored": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "See "
+            },
+            {
+              "type": "image",
+              "attrs": {
+                "asset": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+              },
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "type": "url",
+                    "url": "https://example.com",
+                    "new_tab": true
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": " it",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "type": "url",
+                    "url": "https://example.com",
+                    "new_tab": true
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "image",
+          "attrs": {
+            "asset": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+          }
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa": {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "kind": "image",
+          "filename": "hero.jpg",
+          "media_type": "image/jpeg",
+          "size": 421888,
+          "url": "https://cdn.example.com/assets/hero.jpg",
+          "width": 2400,
+          "height": 1600,
+          "alt": "Snowy mountains",
+          "title": "",
+          "credit": "",
+          "focal_point": {
+            "x": 50,
+            "y": 40
+          },
+          "transforms": {
+            "card": {
+              "src": "https://cdn.example.com/t/card-600.jpg",
+              "width": 600,
+              "height": 400,
+              "sources": [
+                {
+                  "type": "image/webp",
+                  "srcset": "https://cdn.example.com/t/card-600.webp 600w, https://cdn.example.com/t/card-1200.webp 1200w"
+                },
+                {
+                  "type": "image/jpeg",
+                  "srcset": "https://cdn.example.com/t/card-600.jpg 600w, https://cdn.example.com/t/card-1200.jpg 1200w"
+                }
+              ]
+            }
+          }
+        },
+        "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb": {
+          "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "kind": "document",
+          "filename": "prices.pdf",
+          "media_type": "application/pdf",
+          "size": 1024,
+          "url": "https://cdn.example.com/assets/prices.pdf",
+          "width": null,
+          "height": null,
+          "alt": "",
+          "title": "Price list",
+          "credit": "",
+          "focal_point": null,
+          "transforms": {}
+        }
+      }
+    },
+    "resolved": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "See "
+            },
+            {
+              "type": "image",
+              "attrs": {
+                "asset": {
+                  "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                  "kind": "image",
+                  "filename": "hero.jpg",
+                  "media_type": "image/jpeg",
+                  "size": 421888,
+                  "url": "https://cdn.example.com/assets/hero.jpg",
+                  "width": 2400,
+                  "height": 1600,
+                  "alt": "Snowy mountains",
+                  "title": "",
+                  "credit": "",
+                  "focal_point": {
+                    "x": 50,
+                    "y": 40
+                  },
+                  "transforms": {
+                    "card": {
+                      "src": "https://cdn.example.com/t/card-600.jpg",
+                      "width": 600,
+                      "height": 400,
+                      "sources": [
+                        {
+                          "type": "image/webp",
+                          "srcset": "https://cdn.example.com/t/card-600.webp 600w, https://cdn.example.com/t/card-1200.webp 1200w"
+                        },
+                        {
+                          "type": "image/jpeg",
+                          "srcset": "https://cdn.example.com/t/card-600.jpg 600w, https://cdn.example.com/t/card-1200.jpg 1200w"
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "href": "https://example.com",
+                    "leaf": null,
+                    "new_tab": true
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": " it",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "href": "https://example.com",
+                    "leaf": null,
+                    "new_tab": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "image_transform": null,
+    "html": "<p>See <a href=\"https://example.com\" target=\"_blank\" rel=\"noopener noreferrer\"><img src=\"https://cdn.example.com/assets/hero.jpg\" width=\"2400\" height=\"1600\" alt=\"Snowy mountains\" loading=\"lazy\"> it</a></p>"
+  },
+  {
+    "name": "internal-link-resolved",
+    "stored": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "About",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "type": "page",
+                    "leaf": "44444444-4444-4444-8444-444444444444",
+                    "href": "/stale",
+                    "rel": "nofollow"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {
+        "44444444-4444-4444-8444-444444444444": {
+          "id": "44444444-4444-4444-8444-444444444444",
+          "content_type": "page",
+          "title": "Contact",
+          "href": "/contact",
+          "fields": {
+            "title": "Contact"
+          }
+        }
+      },
+      "assets": {}
+    },
+    "resolved": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "About",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "href": "/contact",
+                    "leaf": "44444444-4444-4444-8444-444444444444",
+                    "new_tab": false
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "image_transform": null,
+    "html": "<p><a href=\"/contact\">About</a></p>"
+  },
+  {
+    "name": "internal-link-missing",
+    "stored": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "See "
+            },
+            {
+              "type": "text",
+              "text": "Contact",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "type": "page",
+                    "leaf": "33333333-3333-4333-8333-333333333333",
+                    "href": "/stale",
+                    "rel": "nofollow"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": " now"
+            }
+          ]
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {
+        "55555555-5555-4555-8555-555555555555": {
+          "id": "55555555-5555-4555-8555-555555555555",
+          "content_type": "menu",
+          "title": "Main menu",
+          "href": null,
+          "fields": {
+            "title": "Main menu"
+          }
+        }
+      },
+      "assets": {}
+    },
+    "resolved": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "See Contact now"
+            }
+          ]
+        }
+      ]
+    },
+    "image_transform": null,
+    "html": "<p>See Contact now</p>"
+  },
+  {
+    "name": "external-link-new-tab",
+    "stored": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "x",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "type": "url",
+                    "url": "https://example.com",
+                    "new_tab": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {}
+    },
+    "resolved": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "x",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "href": "https://example.com",
+                    "leaf": null,
+                    "new_tab": true
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "image_transform": null,
+    "html": "<p><a href=\"https://example.com\" target=\"_blank\" rel=\"noopener noreferrer\">x</a></p>"
+  },
+  {
+    "name": "bad-scheme-link",
+    "stored": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "a",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "type": "url",
+                    "url": "javascript:alert(1)"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "b",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "type": "url",
+                    "url": " JaVa\tScRiPt:alert(1)"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "c",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "type": "url",
+                    "url": "data:text/html,x"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "d",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "type": "url",
+                    "url": "//evil.example"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {}
+    },
+    "resolved": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "abcd"
+            }
+          ]
+        }
+      ]
+    },
+    "image_transform": null,
+    "html": "<p>abcd</p>"
+  },
+  {
+    "name": "unknown-node-unwrapped",
+    "stored": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "iframe",
+          "attrs": {
+            "src": "https://evil.example"
+          },
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "in"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "widget"
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {}
+    },
+    "resolved": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "in"
+            }
+          ]
+        }
+      ]
+    },
+    "image_transform": null,
+    "html": "<p>in</p>"
+  },
+  {
+    "name": "unknown-mark-dropped",
+    "stored": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "t",
+              "marks": [
+                {
+                  "type": "sparkle"
+                },
+                {
+                  "type": "bold"
+                },
+                {
+                  "type": "bold"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {}
+    },
+    "resolved": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "t",
+              "marks": [
+                {
+                  "type": "bold"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "image_transform": null,
+    "html": "<p><strong>t</strong></p>"
+  },
+  {
+    "name": "misplaced-nodes",
+    "stored": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "text",
+          "text": "loose"
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "inner"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "bulletList",
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "p"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {}
+    },
+    "resolved": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "inner"
+            }
+          ]
+        },
+        {
+          "type": "bulletList"
+        }
+      ]
+    },
+    "image_transform": null,
+    "html": "<p>inner</p><ul></ul>"
+  },
+  {
+    "name": "attribute-coercion",
+    "stored": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 9
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "a"
+            }
+          ]
+        },
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 0
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "b"
+            }
+          ]
+        },
+        {
+          "type": "heading",
+          "attrs": {
+            "level": "x"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "c"
+            }
+          ]
+        },
+        {
+          "type": "orderedList",
+          "attrs": {
+            "start": 0
+          },
+          "content": [
+            {
+              "type": "listItem",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "d"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "table",
+          "content": [
+            {
+              "type": "tableRow",
+              "content": [
+                {
+                  "type": "tableCell",
+                  "attrs": {
+                    "colspan": -1,
+                    "rowspan": 5000
+                  },
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "e"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "codeBlock",
+          "attrs": {
+            "language": "\"><script>"
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "f"
+            }
+          ]
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {}
+    },
+    "resolved": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 6
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "a"
+            }
+          ]
+        },
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 1
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "b"
+            }
+          ]
+        },
+        {
+          "type": "heading",
+          "attrs": {
+            "level": 2
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "c"
+            }
+          ]
+        },
+        {
+          "type": "orderedList",
+          "attrs": {
+            "start": 1
+          },
+          "content": [
+            {
+              "type": "listItem",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "d"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "table",
+          "content": [
+            {
+              "type": "tableRow",
+              "content": [
+                {
+                  "type": "tableCell",
+                  "attrs": {
+                    "colspan": 1,
+                    "rowspan": 1
+                  },
+                  "content": [
+                    {
+                      "type": "paragraph",
+                      "content": [
+                        {
+                          "type": "text",
+                          "text": "e"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "codeBlock",
+          "attrs": {
+            "language": null
+          },
+          "content": [
+            {
+              "type": "text",
+              "text": "f"
+            }
+          ]
+        }
+      ]
+    },
+    "image_transform": null,
+    "html": "<h6>a</h6><h1>b</h1><h2>c</h2><ol><li><p>d</p></li></ol><table><tbody><tr><td><p>e</p></td></tr></tbody></table><pre><code>f</code></pre>"
+  },
+  {
+    "name": "escaping",
+    "stored": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "<script>alert(\"x\")</script> & co",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "type": "url",
+                    "url": "/a?b=\"c\"&d"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {}
+    },
+    "resolved": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "<script>alert(\"x\")</script> & co",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "href": "/a?b=\"c\"&d",
+                    "leaf": null,
+                    "new_tab": false
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "image_transform": null,
+    "html": "<p><a href=\"/a?b=&quot;c&quot;&amp;d\">&lt;script&gt;alert(\"x\")&lt;/script&gt; &amp; co</a></p>"
+  },
+  {
+    "name": "empty-doc",
+    "stored": {
+      "type": "doc"
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {}
+    },
+    "resolved": {
+      "type": "doc"
+    },
+    "image_transform": null,
+    "html": ""
+  }
+]

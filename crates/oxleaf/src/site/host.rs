@@ -294,9 +294,11 @@ fn registry() -> Option<Arc<SiteRegistry>> {
 /// The route middleware of every route under a system path: `/admin`, `/mcp` and the test-mode
 /// endpoints are served on the admin origin only.
 ///
-/// On the admin origin it passes the request to the route. On any other host it does not run
-/// the route: it hands the request to the site handler and returns that response, so the client
-/// sees exactly what an unrouted path of that site gives.
+/// The routes sit in the route domain of the admin's host ([`admin_routes`]), so on another host
+/// name a system path matches no route and reaches the site handler like any unrouted path. A
+/// route domain compares hosts without the port, so this middleware keeps the origin exact: on the
+/// admin origin it passes the request to the route; on another origin of the admin's host name it
+/// does not run the route and answers the framework's own not-found response.
 ///
 /// ```ignore
 /// router.get("/admin/login", login).middleware(oxleaf::site::AdminOrigin);
@@ -309,15 +311,46 @@ impl Middleware for AdminOrigin {
         if host_match().is_some_and(|host_match| host_match.admin_origin) {
             Ok(next.run(request).await)
         } else {
-            site_fallback(request).await
+            Err(laravel::abort(404))
         }
     }
 }
 
-/// What an unrouted path of a known host answers. Until `SiteHandler` exists that is the
-/// framework's own answer for an unrouted path: 404, rendered by the framework's error handler as
-/// for any other unrouted path. Asynchronous, as `SiteHandler` is, which takes the request.
-async fn site_fallback(_request: Request) -> laravel::Result<Response> {
+/// Registers routes under a system path inside the route domain of the admin's host: its host
+/// without the port. When the admin's host is one a route domain cannot hold (a bracketed IPv6
+/// literal), the routes are registered without a domain. Each route still carries [`AdminOrigin`].
+pub(crate) fn admin_routes(
+    router: &mut laravel::routing::Router,
+    admin_origin: &str,
+    routes: impl FnOnce(&mut laravel::routing::Router),
+) {
+    match super::route_domain(admin_origin) {
+        Some(domain) => router.domain(&domain).group(routes),
+        None => routes(router),
+    }
+}
+
+/// Reserves the first path segment `__oxleaf` on the admin origin: in the route domain of the
+/// admin's host, a fallback for the prefix `/__oxleaf`, outside every middleware group and behind
+/// [`AdminOrigin`], answers the framework's own not-found response for every method. A path there
+/// that no route serves, such as an endpoint of test mode while test mode is off, never reaches the
+/// site handler of a site on that origin or its CSRF check, and carries no cookie. The framework
+/// consults a fallback only when no route matches, so the routes under the prefix, such as the
+/// asset endpoints on every host, still answer. On another host name the paths stay ordinary site
+/// paths.
+pub(crate) fn reserve_oxleaf_paths(app: &mut laravel::container::Registrar, admin_origin: &str) {
+    let admin_origin = admin_origin.to_owned();
+    app.routing().routes(move |router| {
+        admin_routes(router, &admin_origin, |router| {
+            router.prefix("/__oxleaf").group(|router| {
+                router.fallback(not_found).middleware(AdminOrigin);
+            });
+        });
+    });
+}
+
+/// The framework's own not-found response.
+async fn not_found() -> laravel::Result<Response> {
     Err(laravel::abort(404))
 }
 

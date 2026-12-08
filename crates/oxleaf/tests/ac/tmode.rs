@@ -620,6 +620,8 @@ async fn the_endpoints_exist_only_in_test_mode_and_only_on_the_admin_origin() {
         assert_eq!(response.status, 404, "{method} {path}");
     }
 
+    // On another host name the path is a site path: a cross-site `POST` stops at the CSRF check of
+    // the `web` group, a same-origin one at the site handler, and the clock stays.
     let on = TestApp::fixture(Fixture::Ux).await;
     let response = on
         .request("POST", "/__oxleaf/test/clock")
@@ -627,7 +629,15 @@ async fn the_endpoints_exist_only_in_test_mode_and_only_on_the_admin_origin() {
         .json(json!({ "now": "2027-01-01T00:00:00Z" }))
         .send()
         .await;
-    assert_eq!(response.status, 404);
+    assert_eq!(response.status, 419, "{}", response.text());
+    let same_origin = on
+        .request("POST", "/__oxleaf/test/clock")
+        .host("brand-b.localhost:8000")
+        .header("sec-fetch-site", "same-origin")
+        .json(json!({ "now": "2027-01-01T00:00:00Z" }))
+        .send()
+        .await;
+    assert_eq!(same_origin.status, 405, "{}", same_origin.text());
     assert_eq!(on.clock().now(), at(FIXTURE_NOW));
 }
 

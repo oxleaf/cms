@@ -1,0 +1,596 @@
+//! `SiteHandler`: a site request to a page, a redirect, a not-found or a forbidden answer, and the
+//! fallback route that serves it.
+//!
+//! The provider registers the route only when the app registered a renderer: as the framework's
+//! fallback route of the `web` group, once inside the route domain of every distinct site host and
+//! once at the root, so it runs with the app's session and CSRF middleware, and an app's own root
+//! fallback replaces only the root one. A host that a route domain cannot hold (a bracketed IPv6
+//! literal) is served by the root fallback alone. [`SiteHandler::resolve`] is public and needs no
+//! renderer, so an app with a handler of its own can call it.
+
+use std::sync::Arc;
+
+use laravel::axum::body::Body;
+use laravel::container::Registrar;
+use laravel::http::{Method, Request, Response, header};
+use laravel::routing::Router;
+
+use super::builder::{PageBuild, PropsBuilder};
+use super::preview::PreviewTokens;
+use super::props::{LeafProps, PreviewInfo};
+use super::renderer::{Delivery, PreviewMode, RenderContext, Renderer};
+use crate::action::{Error, ErrorData, ErrorKind};
+use crate::schema::{PreviewTarget, SchemaDescription};
+use crate::site::{Site, SiteContext, SiteRegistry};
+use crate::storage::{Storage, StoredLeaf, Variant};
+
+/// The first path segment that never names a page: the leaves under it are data, read through
+/// layout leaves and references.
+const RESERVED_SEGMENT: &str = "_data";
+
+/// The methods the site handler answers.
+const ALLOWED_METHODS: &str = "GET, HEAD";
+
+/// The fault target that keeps a client-merge preview page from announcing that it is ready.
+#[cfg(feature = "testing")]
+const HANDSHAKE_FAULT: &str = "preview.handshake";
+
+/// The CSP directive that names who may frame a page.
+const FRAME_ANCESTORS: &str = "frame-ancestors";
+
+/// A site request, as the site handler or an app's own handler hands it to
+/// [`SiteHandler::resolve`].
+#[derive(Clone, Copy, Debug)]
+pub struct SiteRequest<'a> {
+    /// The site of the request.
+    pub site: &'a SiteContext,
+    /// The path within the site, as the site context gives it.
+    pub path: &'a str,
+    /// The raw query string, without `?`.
+    pub query: Option<&'a str>,
+    /// The value of the `token` query parameter; `Some("")` when the parameter is present and empty.
+    pub preview_token: Option<&'a str>,
+}
+
+/// What a site request resolves to.
+#[derive(Debug)]
+pub enum Resolution {
+    /// The props of the page to render.
+    Page(Box<LeafProps>),
+    /// A redirect to `location`, a path on the same site or an absolute URL.
+    Redirect {
+        location: String,
+        status: RedirectStatus,
+    },
+    /// Nothing answers the path.
+    NotFound,
+    /// A preview token that is not valid, or valid for another path.
+    Forbidden,
+}
+
+/// The status of a redirect.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RedirectStatus {
+    /// 301.
+    Permanent = 301,
+    /// 302.
+    Temporary = 302,
+}
+
+impl RedirectStatus {
+    /// The HTTP status code.
+    #[must_use]
+    pub fn code(self) -> u16 {
+        self as u16
+    }
+}
+
+/// Resolves site requests to leaves. A container service of every app, with or without a
+/// renderer: `Inject<SiteHandler>`, or `TestApp::resolve`. Like [`PropsBuilder`], call it inside a
+/// request, a command, a job or `Application::scope`.
+pub struct SiteHandler {
+    storage: Arc<dyn Storage>,
+    schema: Arc<SchemaDescription>,
+    sites: Arc<SiteRegistry>,
+    builder: Arc<PropsBuilder>,
+    delivery: Arc<Delivery>,
+    tokens: Arc<PreviewTokens>,
+}
+
+impl std::fmt::Debug for SiteHandler {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SiteHandler").finish_non_exhaustive()
+    }
+}
+
+#[laravel::container::singleton]
+async fn site_handler(
+    storage: Arc<dyn Storage>,
+    schema: Arc<SchemaDescription>,
+    sites: Arc<SiteRegistry>,
+    builder: Arc<PropsBuilder>,
+    delivery: Arc<Delivery>,
+    tokens: Arc<PreviewTokens>,
+) -> laravel::Result<SiteHandler> {
+    Ok(SiteHandler {
+        storage,
+        schema,
+        sites,
+        builder,
+        delivery,
+        tokens,
+    })
+}
+
+impl SiteHandler {
+    /// Resolves a site request.
+    ///
+    /// A path that does not start with `/` or contains `//` is not found. A trailing slash is
+    /// removed and remembered; a path whose first segment is `_data` is not found. A request with a
+    /// preview token is answered by the preview alone. Otherwise a leaf answers the path when it is
+    /// in the tree, its content type is routable, its localization on the site is enabled and has
+    /// this path, and it has a live version there: its live props are the page, or, for a path with
+    /// a trailing slash, a permanent redirect to the leaf's path with the request's query string.
+    /// Without such a leaf the site's redirects decide, else the path is not found. Matching is
+    /// exact and case-sensitive, and the query string plays no part in it.
+    ///
+    /// # Errors
+    ///
+    /// When storage fails, and what a props extension returns.
+    pub async fn resolve(&self, request: SiteRequest<'_>) -> Result<Resolution, Error> {
+        let mut path = request.path;
+        if !path.starts_with('/') || path.contains("//") {
+            return Ok(Resolution::NotFound);
+        }
+        let slash = path != "/" && path.ends_with('/');
+        if slash {
+            path = &path[..path.len() - 1];
+        }
+        if path.split('/').nth(1) == Some(RESERVED_SEGMENT) {
+            return Ok(Resolution::NotFound);
+        }
+        if let Some(token) = request.preview_token {
+            return self.preview(request.site, path, token).await;
+        }
+        let site = &request.site.site;
+        if let Some(stored) = self.answering(site, path).await? {
+            if slash {
+                return Ok(Resolution::Redirect {
+                    location: with_query(&site.url_path(path), request.query),
+                    status: RedirectStatus::Permanent,
+                });
+            }
+            let props = self.builder.live_page(site, stored).await?;
+            return Ok(Resolution::Page(Box::new(props)));
+        }
+        Ok(match self.redirect(site, path).await? {
+            Some((location, status)) => Resolution::Redirect {
+                location: with_query(&location, request.query),
+                status,
+            },
+            None => Resolution::NotFound,
+        })
+    }
+
+    /// The leaf that answers a path on a site, with its live document: the path lookup reads only
+    /// leaves outside the trash whose localization is enabled and reachable and has a live version.
+    async fn answering(&self, site: &Site, path: &str) -> Result<Option<StoredLeaf>, Error> {
+        let stored = self
+            .storage
+            .resolve_path(site.handle(), path, Variant::Live)
+            .await?;
+        Ok(stored.filter(|stored| {
+            self.schema
+                .content_type(&stored.summary.content_type)
+                .is_some_and(|def| def.routable)
+        }))
+    }
+
+    /// The answer to a request with a preview token, never from a live version on its own and never
+    /// a redirect. A token that does not verify for the site is forbidden; a token leaf that is not
+    /// in the tree or not enabled on the site is not found. A routable leaf previews its working
+    /// draft at its own path only. A non-routable leaf previews at its content type's preview
+    /// target only, as the live page that answers there, with every layout leaf that is the token
+    /// leaf built from its working draft. Preview props carry `seo.robots` "noindex" and the
+    /// `preview` member, and extensions see the draft variant.
+    async fn preview(
+        &self,
+        context: &SiteContext,
+        path: &str,
+        token: &str,
+    ) -> Result<Resolution, Error> {
+        let site = &context.site;
+        let Ok(claims) = self.tokens.verify(token, site.handle()) else {
+            return Ok(Resolution::Forbidden);
+        };
+        let Some(draft) = self.builder.load(site, claims.leaf, Variant::Draft).await? else {
+            return Ok(Resolution::NotFound);
+        };
+        let content_type = draft.summary.content_type.clone();
+        let Some(def) = self.schema.content_type(&content_type) else {
+            return Ok(Resolution::NotFound);
+        };
+        let mut props = if def.routable {
+            if draft.summary.path.as_deref() != Some(path) {
+                return Ok(Resolution::Forbidden);
+            }
+            let build = PageBuild {
+                leaf: claims.leaf,
+                variant: Variant::Draft,
+                extension_variant: Variant::Draft,
+                draft_layout_leaf: Some(claims.leaf),
+            };
+            self.builder.build_loaded(site, draft, build).await?
+        } else {
+            match &def.preview {
+                PreviewTarget::Path(target) if target == path => {}
+                _ => return Ok(Resolution::Forbidden),
+            }
+            let Some(answering) = self.answering(site, path).await? else {
+                return Ok(Resolution::NotFound);
+            };
+            let build = PageBuild {
+                leaf: answering.summary.id,
+                variant: Variant::Live,
+                extension_variant: Variant::Draft,
+                draft_layout_leaf: Some(claims.leaf),
+            };
+            self.builder.build_loaded(site, answering, build).await?
+        };
+        props.seo.robots = Some("noindex".to_owned());
+        props.preview = Some(self.preview_info(claims.leaf, site, &content_type));
+        Ok(Resolution::Page(Box::new(props)))
+    }
+
+    /// The `preview` member of a preview page: the token leaf, the site, the renderer's mode (an
+    /// app without a renderer previews in autosave-reload), the admin origin, the token leaf's plan
+    /// in client-merge, and whether the page must not announce that it is ready (a test-mode
+    /// fault).
+    fn preview_info(
+        &self,
+        leaf: crate::id::LeafId,
+        site: &Site,
+        content_type: &str,
+    ) -> PreviewInfo {
+        let mode = self
+            .delivery
+            .renderer()
+            .map_or(PreviewMode::AutosaveReload, |renderer| {
+                renderer.preview_mode()
+            });
+        let client_merge = mode == PreviewMode::ClientMerge;
+        PreviewInfo {
+            leaf_id: leaf,
+            site: site.handle().to_owned(),
+            mode,
+            admin_origin: self.sites.admin_origin().to_owned(),
+            plan: if client_merge {
+                self.builder.plan(content_type).cloned()
+            } else {
+                None
+            },
+            og_image_transform: self.delivery.og_transform().map(str::to_owned),
+            suppress_ready: client_merge && handshake_fault(),
+        }
+    }
+
+    /// The site's redirect from a path, as a location and a status. The site has no redirects yet,
+    /// so no path has one.
+    #[allow(
+        clippy::unused_async,
+        reason = "the lookup reads storage once redirects are stored"
+    )]
+    async fn redirect(
+        &self,
+        _site: &Site,
+        _path: &str,
+    ) -> Result<Option<(String, RedirectStatus)>, Error> {
+        Ok(None)
+    }
+
+    /// The HTTP answer to a request of the fallback route.
+    async fn serve(&self, request: &Request) -> laravel::Result<Response> {
+        let method = request.method().clone();
+        if method != Method::GET && method != Method::HEAD {
+            return Err(laravel::abort(405).with_header(header::ALLOW, ALLOWED_METHODS));
+        }
+        let Some(context) = crate::site::current() else {
+            return Err(laravel::abort(404));
+        };
+        let Some(renderer) = self.delivery.renderer() else {
+            return Err(laravel::abort(404));
+        };
+        let query = request.uri().query();
+        let token = query.and_then(preview_token);
+        let site_request = SiteRequest {
+            site: &context,
+            path: &context.path,
+            query,
+            preview_token: token.as_deref(),
+        };
+        let resolution = self.resolve(site_request).await.map_err(internal)?;
+        let cx = RenderContext {
+            request,
+            site: &context,
+        };
+        let response = match resolution {
+            Resolution::Page(props) => {
+                let mut response = self.render(renderer.as_ref(), &cx, &props).await?;
+                if props.preview.is_some() {
+                    preview_headers(&mut response, self.sites.admin_origin());
+                }
+                response
+            }
+            Resolution::Redirect { location, status } => Response::new("")
+                .with_status(status.code())
+                .with_header(header::LOCATION, location),
+            Resolution::NotFound if token.is_some() => {
+                match self.not_found(renderer.as_ref(), &cx).await {
+                    Ok(response) => response.with_header(header::CACHE_CONTROL, "no-store"),
+                    Err(error) => return Err(error.with_header(header::CACHE_CONTROL, "no-store")),
+                }
+            }
+            Resolution::NotFound => self.not_found(renderer.as_ref(), &cx).await?,
+            Resolution::Forbidden => {
+                return Err(laravel::abort(403).with_header(header::CACHE_CONTROL, "no-store"));
+            }
+        };
+        Ok(if method == Method::HEAD {
+            without_body(response)
+        } else {
+            response
+        })
+    }
+
+    /// A page through the renderer, with the page of its content type.
+    async fn render(
+        &self,
+        renderer: &dyn Renderer,
+        cx: &RenderContext<'_>,
+        props: &LeafProps,
+    ) -> laravel::Result<Response> {
+        let content_type = &props.leaf.content_type;
+        let Some(def) = self.schema.content_type(content_type) else {
+            return Err(internal(Error::new(
+                ErrorKind::Internal,
+                format!("the content type `{content_type}` of a page is not registered"),
+                ErrorData::None,
+            )));
+        };
+        let page = Delivery::page_of(renderer, def);
+        renderer.render(cx, &page, props).await.map_err(internal)
+    }
+
+    /// The registered not-found page with the site and its live layout leaves, else the
+    /// framework's own not-found answer; also the framework's when the renderer fails.
+    async fn not_found(
+        &self,
+        renderer: &dyn Renderer,
+        cx: &RenderContext<'_>,
+    ) -> laravel::Result<Response> {
+        let Some(page) = self.delivery.not_found_page_name(renderer) else {
+            return Err(laravel::abort(404));
+        };
+        let props = self
+            .builder
+            .not_found(&cx.site.site)
+            .await
+            .map_err(internal)?;
+        match renderer.render_not_found(cx, &page, &props).await {
+            Ok(response) => Ok(response.with_status(404)),
+            Err(error) => {
+                as_internal(error).report_cause();
+                Err(laravel::abort(404))
+            }
+        }
+    }
+}
+
+/// Whether a test-mode fault keeps a client-merge preview page from announcing that it is ready:
+/// an armed fault for `preview.handshake` is used up by this page. Its status and delay are
+/// ignored.
+fn handshake_fault() -> bool {
+    #[cfg(feature = "testing")]
+    if crate::testing::faults::take(HANDSHAKE_FAULT).is_some() {
+        return true;
+    }
+    false
+}
+
+/// The headers of a preview page, set after the renderer returned: a CSP whose one
+/// `frame-ancestors` directive allows the site itself and the admin origin, `Cache-Control:
+/// private, no-store`, `X-Robots-Tag: noindex` and `Referrer-Policy: no-referrer`.
+/// `X-Frame-Options` is left to the framework, which adds `SAMEORIGIN` to every response that has
+/// none; browsers follow `frame-ancestors` over it.
+fn preview_headers(response: &mut Response, admin_origin: &str) {
+    let headers = response.headers_mut();
+    let policies: Vec<String> = headers
+        .get_all(header::CONTENT_SECURITY_POLICY)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .map(str::to_owned)
+        .collect();
+    let frame_ancestors = format!("{FRAME_ANCESTORS} 'self' {admin_origin}");
+    let policies = with_frame_ancestors(&policies, &frame_ancestors);
+    headers.remove(header::CONTENT_SECURITY_POLICY);
+    for policy in policies {
+        if let Ok(value) = header::HeaderValue::from_str(&policy) {
+            headers.append(header::CONTENT_SECURITY_POLICY, value);
+        }
+    }
+    for (name, value) in [
+        (header::CACHE_CONTROL, "private, no-store"),
+        (header::REFERRER_POLICY, "no-referrer"),
+    ] {
+        headers.insert(name, header::HeaderValue::from_static(value));
+    }
+    headers.insert(
+        header::HeaderName::from_static("x-robots-tag"),
+        header::HeaderValue::from_static("noindex"),
+    );
+}
+
+/// The policies with exactly one `frame-ancestors` directive, `directive`: it replaces the first
+/// existing directive of that name in place, every other one is dropped, and without one it is
+/// appended to the first policy; no policy at all gives a policy of the directive alone.
+fn with_frame_ancestors(policies: &[String], directive: &str) -> Vec<String> {
+    if policies.is_empty() {
+        return vec![directive.to_owned()];
+    }
+    let mut placed = false;
+    let mut out = Vec::with_capacity(policies.len());
+    for policy in policies {
+        let mut directives: Vec<&str> = Vec::new();
+        for part in policy
+            .split(';')
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+        {
+            let name = part.split_ascii_whitespace().next().unwrap_or("");
+            if name.eq_ignore_ascii_case(FRAME_ANCESTORS) {
+                if !placed {
+                    directives.push(directive);
+                    placed = true;
+                }
+            } else {
+                directives.push(part);
+            }
+        }
+        out.push(directives);
+    }
+    if !placed {
+        out[0].push(directive);
+    }
+    out.into_iter()
+        .filter(|directives| !directives.is_empty())
+        .map(|directives| directives.join("; "))
+        .collect()
+}
+
+/// The handler of the fallback route.
+async fn site_fallback(request: Request) -> laravel::Result<Response> {
+    let handler = laravel::resolve::<SiteHandler>().await?;
+    handler.serve(&request).await
+}
+
+/// Registers the site handler as the fallback route of the `web` group: inside the route domain of
+/// every distinct site host, and at the root. The `register` phase calls it only when a renderer is
+/// registered.
+pub(crate) fn register(app: &mut Registrar, sites: &SiteRegistry) {
+    let mut domains: Vec<String> = sites
+        .sites()
+        .filter_map(|site| crate::site::route_domain(site.origin()))
+        .collect();
+    domains.sort();
+    domains.dedup();
+    app.routing().web(move |router: &mut Router| {
+        for domain in &domains {
+            router.domain(domain).group(|router| {
+                router.fallback(site_fallback);
+            });
+        }
+        router.fallback(site_fallback);
+    });
+}
+
+/// The value of the `token` parameter of a query string, percent-decoded; the first one when the
+/// parameter repeats.
+fn preview_token(query: &str) -> Option<String> {
+    url::form_urlencoded::parse(query.as_bytes())
+        .find(|(name, _)| name == "token")
+        .map(|(_, value)| value.into_owned())
+}
+
+/// A location with the request's query string, when it has one and the location has none.
+fn with_query(location: &str, query: Option<&str>) -> String {
+    match query {
+        Some(query) if !query.is_empty() && !location.contains('?') => {
+            match location.split_once('#') {
+                Some((before, fragment)) => format!("{before}?{query}#{fragment}"),
+                None => format!("{location}?{query}"),
+            }
+        }
+        _ => location.to_owned(),
+    }
+}
+
+/// An error of the props, an extension or the renderer: an `internal` error, status 500, whose
+/// cause goes to the log.
+fn internal(error: Error) -> laravel::Error {
+    as_internal(error).into_http()
+}
+
+/// The error as an `internal` one, its message kept as the cause.
+fn as_internal(error: Error) -> Error {
+    if error.kind == ErrorKind::Internal {
+        error
+    } else {
+        Error::new(
+            ErrorKind::Internal,
+            format!("the site handler failed: {}", error.message),
+            ErrorData::None,
+        )
+    }
+}
+
+/// The response with its status and headers and an empty body: the answer to `HEAD`.
+fn without_body(mut response: Response) -> Response {
+    *response.body_mut() = Body::empty();
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_query_goes_before_a_fragment_and_never_twice() {
+        assert_eq!(with_query("/about", Some("utm=1")), "/about?utm=1");
+        assert_eq!(with_query("/about", Some("")), "/about");
+        assert_eq!(with_query("/about", None), "/about");
+        assert_eq!(with_query("/a#top", Some("x=1")), "/a?x=1#top");
+        assert_eq!(with_query("/a?y=2", Some("x=1")), "/a?y=2");
+    }
+
+    #[test]
+    fn a_preview_policy_has_exactly_one_frame_ancestors_directive() {
+        let ours = "frame-ancestors 'self' https://admin.test";
+        let cases: [(&[&str], &[&str]); 5] = [
+            (&[], &[ours]),
+            (
+                &["default-src 'self'; frame-ancestors 'none'"],
+                &["default-src 'self'; frame-ancestors 'self' https://admin.test"],
+            ),
+            (
+                &["default-src 'self'"],
+                &["default-src 'self'; frame-ancestors 'self' https://admin.test"],
+            ),
+            (
+                &["Frame-Ancestors 'none'; img-src *; frame-ancestors x;"],
+                &["frame-ancestors 'self' https://admin.test; img-src *"],
+            ),
+            (
+                &["img-src *", "frame-ancestors 'none'"],
+                &["img-src *", "frame-ancestors 'self' https://admin.test"],
+            ),
+        ];
+        for (policies, expected) in cases {
+            let policies: Vec<String> = policies.iter().map(|p| (*p).to_owned()).collect();
+            assert_eq!(
+                with_frame_ancestors(&policies, ours),
+                expected,
+                "{policies:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_token_is_the_decoded_value_of_its_parameter() {
+        assert_eq!(preview_token("token=v1.a"), Some("v1.a".to_owned()));
+        assert_eq!(preview_token("x=1&token="), Some(String::new()));
+        assert_eq!(preview_token("x=1&token"), Some(String::new()));
+        assert_eq!(preview_token("token=a%2Eb"), Some("a.b".to_owned()));
+        assert_eq!(preview_token("tokens=1"), None);
+        assert_eq!(preview_token(""), None);
+    }
+}

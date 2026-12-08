@@ -1,0 +1,112 @@
+[
+  {
+    "url": "https://example.com/a",
+    "policy": "link",
+    "expected": "https://example.com/a"
+  },
+  {
+    "url": "https://example.com/a",
+    "policy": "web",
+    "expected": "https://example.com/a"
+  },
+  {
+    "url": "mailto:a@example.com",
+    "policy": "link",
+    "expected": "mailto:a@example.com"
+  },
+  {
+    "url": "mailto:a@example.com",
+    "policy": "web",
+    "expected": null
+  },
+  {
+    "url": "tel:+31201234567",
+    "policy": "link",
+    "expected": "tel:+31201234567"
+  },
+  {
+    "url": "tel:+31201234567",
+    "policy": "web",
+    "expected": null
+  },
+  {
+    "url": "/about/team",
+    "policy": "link",
+    "expected": "/about/team"
+  },
+  {
+    "url": "/about/team",
+    "policy": "web",
+    "expected": null
+  },
+  {
+    "url": "#top",
+    "policy": "link",
+    "expected": "#top"
+  },
+  {
+    "url": "#top",
+    "policy": "web",
+    "expected": null
+  },
+  {
+    "url": "//evil.example",
+    "policy": "link",
+    "expected": null
+  },
+  {
+    "url": "/\\evil.example",
+    "policy": "link",
+    "expected": null
+  },
+  {
+    "url": "JaVaScRiPt:alert(1)",
+    "policy": "link",
+    "expected": null
+  },
+  {
+    "url": "java\tscript:alert(1)",
+    "policy": "link",
+    "expected": null
+  },
+  {
+    "url": " javascript:alert(1)",
+    "policy": "link",
+    "expected": null
+  },
+  {
+    "url": "  https://example.com/b\n",
+    "policy": "web",
+    "expected": "https://example.com/b"
+  },
+  {
+    "url": "data:text/html,x",
+    "policy": "link",
+    "expected": null
+  },
+  {
+    "url": "vbscript:msgbox(1)",
+    "policy": "link",
+    "expected": null
+  },
+  {
+    "url": "about/team",
+    "policy": "link",
+    "expected": null
+  },
+  {
+    "url": "",
+    "policy": "link",
+    "expected": null
+  },
+  {
+    "url": "https://exa\u0001mple.com",
+    "policy": "link",
+    "expected": null
+  },
+  {
+    "url": "HTTPS://EXAMPLE.COM",
+    "policy": "web",
+    "expected": "HTTPS://EXAMPLE.COM"
+  }
+]

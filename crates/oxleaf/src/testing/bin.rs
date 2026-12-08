@@ -47,7 +47,7 @@ const TEST_FALLBACKS: [(&str, &str); 11] = [
     ("BROADCAST_CONNECTION", "discard"),
     ("CACHE_STORE", "memory"),
     ("FEATURE_STORE", "memory"),
-    ("INERTIA_SSR", "false"),
+    crate::render::SSR_TEST_FALLBACK,
     ("MAIL_MAILER", "log"),
     ("OTEL_SDK_DISABLED", "true"),
     ("QUEUE_CONNECTION", "sync"),

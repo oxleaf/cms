@@ -222,6 +222,25 @@ async fn ac_harn_30_outside_test_mode_the_container_holds_the_system_clock() {
 }
 
 #[laravel::test]
+async fn ac_harn_33_a_site_request_reaches_the_default_renderer() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let dutch = app.request("GET", "/over-ons").site("demo-nl").send().await;
+    let english = app.request("GET", "/about").site("demo-en").send().await;
+
+    assert_eq!(dutch.status, 200, "{}", dutch.text());
+    assert_eq!(english.status, 200, "{}", english.text());
+    let dutch = dutch.json();
+    assert_eq!(
+        dutch["leaf"]["id"],
+        json!(fixture_id("leaf.about").to_string())
+    );
+    assert_eq!(dutch["site"]["handle"], json!("demo-nl"));
+    assert_eq!(english.json()["site"]["handle"], json!("demo-en"));
+    assert_eq!(english.header(oxleaf::testing::PAGE_HEADER), Some("page"));
+}
+
+#[laravel::test]
 async fn ac_harn_67_the_kit_clock_moves_the_framework_clock_with_oxleafs() {
     let app = TestApp::builder()
         .fixture(Fixture::Ux)

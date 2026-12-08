@@ -164,7 +164,14 @@ pub(crate) fn register(app: &mut Registrar, kit: &Kit) {
         start: section.now,
         hooks: kit.reset_hooks.clone(),
     }));
-    app.routing().routes(super::endpoints::routes);
+    let admin_origin = app
+        .config()
+        .section::<crate::install::OxleafConfig>()
+        .admin_origin()
+        .to_owned();
+    app.routing().routes(move |router| {
+        crate::site::admin_routes(router, &admin_origin, super::endpoints::routes);
+    });
 }
 
 /// A service of the running app's container.

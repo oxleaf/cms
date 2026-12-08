@@ -36,12 +36,15 @@ pub(crate) use self::enable::{
 };
 pub use self::enable::{StartFrom, document_sites_of_subtree, enabled_sites_of_subtree};
 pub use self::error::{SiteConfigError, SiteConfigErrors};
+#[cfg(any(feature = "mcp", feature = "testing"))]
+pub(crate) use self::host::admin_routes;
+pub(crate) use self::host::reserve_oxleaf_paths;
 pub use self::host::{
     AdminOrigin, HostMatch, HostResolution, HostResolver, SiteContext, current, host_match,
 };
 pub(crate) use self::localization::derive as derive_localizations;
 pub use self::localization::{LocalizationInfo, LocalizationState, localizations};
-pub(crate) use self::origin::{PathRule, parse_origin};
+pub(crate) use self::origin::{PathRule, parse_origin, route_domain};
 pub use self::references::check_reference_groups;
 pub use self::registry::{Site, SiteGroup, SiteRegistry};
 pub(crate) use self::validate::is_type_handle;

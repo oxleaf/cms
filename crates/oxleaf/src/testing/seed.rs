@@ -67,6 +67,8 @@ use crate::storage::{
 pub enum By {
     User(&'static str),
     Token(&'static str),
+    /// The `system` actor.
+    System,
 }
 
 /// Who a write is made by, as a symbolic name of any lifetime: what [`By`] names, and the actor
@@ -75,6 +77,7 @@ pub enum By {
 enum Who<'n> {
     User(&'n str),
     Token(&'n str),
+    System,
 }
 
 impl From<By> for Who<'static> {
@@ -82,6 +85,7 @@ impl From<By> for Who<'static> {
         match by {
             By::User(user) => Who::User(user),
             By::Token(token) => Who::Token(token),
+            By::System => Who::System,
         }
     }
 }
@@ -790,6 +794,7 @@ impl<'a> SeedWriter<'a> {
                     owner: UserId::from_uuid(fixture_id(owner)).expect("never nil"),
                 }
             }
+            By::System => crate::action::Actor::System,
         };
         let file_type_is_image = matches!(
             filename
@@ -1032,6 +1037,7 @@ impl<'a> SeedWriter<'a> {
                     self.remember(owner);
                 }
             }
+            Who::System => {}
         }
     }
 
@@ -1109,6 +1115,7 @@ impl<'a> SeedWriter<'a> {
                 };
                 (StampActor::Token(id), names)
             }
+            Who::System => (StampActor::System, StampNames::default()),
         };
         let at = match &self.target {
             Some(target) => crate::clock::Clock::now(target.clock),

@@ -7,7 +7,7 @@ use laravel::Application;
 use laravel::container::Inject;
 use laravel::foundation::StartupError;
 use laravel::http::{Method, Request, Response, header};
-use laravel::routing::Routing;
+use laravel::routing::{Router, Routing};
 use laravel::testing::{MakesConsoleRequests, RunsJobs};
 use serde_json::Value;
 
@@ -68,6 +68,10 @@ type AppEvents = Arc<dyn Fn(&mut laravel::event::Dispatcher) + Send + Sync>;
 /// The error handler configuration of [`TestAppBuilder::errors`], registered as the app's
 /// `with_errors` registers it.
 type AppErrors = Arc<dyn Fn(&mut laravel::errors::Errors) + Send + Sync>;
+
+/// The options of [`TestAppBuilder::delivery`], run on the app's `Delivery` after the renderer is
+/// registered.
+type DeliveryOptions = Arc<dyn Fn(&mut crate::delivery::Delivery) + Send + Sync>;
 
 /// A further framework service provider of the app, added as the app's `with_providers` adds a
 /// package's provider.
@@ -280,6 +284,12 @@ pub struct TestAppBuilder {
     fake_asset_disk: bool,
     /// The app's further service providers, added after Oxleaf's.
     providers: Vec<AppProvider>,
+    /// The renderer when `configure` registers none; `None` gives the default.
+    renderer: Option<Arc<dyn crate::delivery::Renderer>>,
+    /// The app registers no renderer at all.
+    without_renderer: bool,
+    /// Further delivery options, in order.
+    delivery: Vec<DeliveryOptions>,
 }
 
 #[derive(Clone)]
@@ -358,6 +368,9 @@ impl TestApp {
             asset_disk: AssetDisk::Default,
             fake_asset_disk: false,
             providers: Vec::new(),
+            renderer: None,
+            without_renderer: false,
+            delivery: Vec::new(),
         }
     }
 
@@ -948,10 +961,10 @@ impl TestAppBuilder {
         self.add_route(method, path, Answer::Json(Arc::new(compute)), false)
     }
 
-    /// A route like [`route`](Self::route), registered with `oxleaf::site::AdminOrigin` as every
-    /// route under a system path is: it runs on the admin origin only, and every other host gets
-    /// what an unrouted path of that host gets. It stands in until Oxleaf's own system routes
-    /// exist.
+    /// A route like [`route`](Self::route), registered as every route under a system path is:
+    /// inside the route domain of the admin's host and with `oxleaf::site::AdminOrigin`. It runs on
+    /// the admin origin only; on another host name the path is unrouted, and on another origin of
+    /// the admin's host name it answers 404. It stands in until Oxleaf's own system routes exist.
     ///
     /// # Panics
     ///
@@ -1043,6 +1056,33 @@ impl TestAppBuilder {
         self
     }
 
+    /// The renderer of the app when `configure` registers none. Without this call the app gets
+    /// [`PropsJsonRenderer`](super::PropsJsonRenderer); an app built from `Fixture::Ux` or
+    /// `Fixture::Bench10k` also gets the layout leaves `main_menu` (`/_data/main-menu`) and
+    /// `settings` (`/_data/settings`) and the not-found page `NotFound`.
+    pub fn renderer(mut self, r: impl crate::delivery::Renderer + 'static) -> Self {
+        self.renderer = Some(Arc::new(r));
+        self
+    }
+
+    /// No renderer at all, unless `configure` registers one: the app serves no site pages, as an
+    /// app that never calls `Oxleaf::renderer`.
+    pub fn without_renderer(mut self) -> Self {
+        self.without_renderer = true;
+        self
+    }
+
+    /// Further options on the `Delivery` value that `Oxleaf::renderer` returned: layout leaves,
+    /// props extensions, the not-found page, the transform of the sharing image, the sitemap page
+    /// size. They run after the renderer is registered, in the order of the calls.
+    pub fn delivery(
+        mut self,
+        f: impl Fn(&mut crate::delivery::Delivery) + Send + Sync + 'static,
+    ) -> Self {
+        self.delivery.push(Arc::new(f));
+        self
+    }
+
     fn add_route(mut self, method: &str, path: &str, answer: Answer, admin_origin: bool) -> Self {
         let method = Method::from_bytes(method.as_bytes())
             .unwrap_or_else(|_| panic!("{method:?} is not an HTTP method"));
@@ -1123,6 +1163,13 @@ impl TestAppBuilder {
         if let Some(configure) = &self.configure {
             configure(&mut registration);
         }
+        add_delivery(
+            &mut registration,
+            self.renderer.clone(),
+            self.without_renderer,
+            self.registration_of,
+            &self.delivery,
+        );
 
         // With `OXLEAF_FIXTURE` the provider registers the fixture's sites instead of the
         // registration's, and they get the fixture's default origins.
@@ -1283,6 +1330,33 @@ impl TestAppBuilder {
                 jobs,
             }),
         })
+    }
+}
+
+/// The kit's delivery registration: the test's renderer, or `PropsJsonRenderer`, when `configure`
+/// registered none and the test did not opt out; for a fixture's registration also the fixture's
+/// layout leaves and not-found page; then the test's own options.
+fn add_delivery(
+    registration: &mut Oxleaf,
+    renderer: Option<Arc<dyn crate::delivery::Renderer>>,
+    without_renderer: bool,
+    fixture: Option<Fixture>,
+    options: &[DeliveryOptions],
+) {
+    if registration.delivery.renderer().is_none() && !without_renderer {
+        registration
+            .delivery
+            .set_renderer(renderer.unwrap_or_else(|| Arc::new(super::PropsJsonRenderer::new())));
+        if fixture.is_some() {
+            registration
+                .delivery
+                .layout_leaf("main_menu", "/_data/main-menu")
+                .layout_leaf("settings", "/_data/settings")
+                .not_found_page("NotFound");
+        }
+    }
+    for option in options {
+        option(&mut registration.delivery);
     }
 }
 
@@ -1493,30 +1567,42 @@ fn create(
                 configure(errors);
             }
         })
-        .with_routing(move |routing, _| {
+        .with_routing(move |routing, config| {
             routing.health(HEALTH_PATH);
+            // The routes of `admin_route` sit where the system routes sit: in the route domain of
+            // the admin's host, behind `AdminOrigin`.
+            let admin_origin = config.section::<OxleafConfig>().admin_origin().to_owned();
+            let (system, own): (Vec<Route>, Vec<Route>) =
+                routes.into_iter().partition(|route| route.admin_origin);
             routing.routes(move |router| {
-                for route in routes {
-                    let Route {
-                        method,
-                        path,
-                        answer,
-                        admin_origin,
-                    } = route;
-                    let registered = router.on(&[method], &path, move |request: Request| {
-                        let answer = answer.clone();
-                        async move { respond(&answer, &request) }
-                    });
-                    if admin_origin {
-                        registered.middleware(AdminOrigin);
-                    }
+                for route in own {
+                    register_route(router, route);
                 }
+                crate::site::admin_routes(router, &admin_origin, |router| {
+                    for route in system {
+                        register_route(router, route).middleware(AdminOrigin);
+                    }
+                });
             });
             for routes in &app_routing {
                 routes(routing);
             }
         })
         .try_create()
+}
+
+/// Registers a route of the kit.
+fn register_route(router: &mut Router, route: Route) -> &mut laravel::routing::Route {
+    let Route {
+        method,
+        path,
+        answer,
+        admin_origin: _,
+    } = route;
+    router.on(&[method], &path, move |request: Request| {
+        let answer = answer.clone();
+        async move { respond(&answer, &request) }
+    })
 }
 
 /// The response of a kit route, with the app clock and the URL as the handler saw them.

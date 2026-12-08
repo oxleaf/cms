@@ -63,16 +63,24 @@ mod msite;
 mod panel;
 #[path = "ac/publish.rs"]
 mod publish;
+#[path = "ac/pvw.rs"]
+mod pvw;
 #[path = "ac/query.rs"]
 mod query;
 #[path = "ac/rbac.rs"]
 mod rbac;
 #[path = "ac/relidx.rs"]
 mod relidx;
+#[path = "ac/render.rs"]
+mod render;
 #[path = "ac/revision.rs"]
 mod revision;
+#[path = "ac/route.rs"]
+mod route;
 #[path = "ac/rtext.rs"]
 mod rtext;
+#[path = "ac/rtr.rs"]
+mod rtr;
 #[path = "ac/sched.rs"]
 mod sched;
 #[path = "ac/schema.rs"]

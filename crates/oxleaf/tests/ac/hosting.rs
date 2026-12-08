@@ -242,6 +242,30 @@ fn the_variable_of_a_site_that_is_not_registered_and_the_kits_own_are_unknown() 
 }
 
 #[laravel::test]
+async fn ac_hosting_09_a_site_host_comes_from_the_environment() {
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .env("OXLEAF_SITE_DEMO_EN_URL", "https://www.example.test")
+        .env("OXLEAF_SITE_DEMO_NL_URL", "https://www.example.test")
+        .env("APP_ENV", "production")
+        .build()
+        .await;
+
+    let response = app
+        .request("GET", "/about")
+        .host("www.example.test")
+        .send()
+        .await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    let url = response.json()["site"]["url"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_default();
+    assert!(url.starts_with("https://www.example.test"), "{url}");
+}
+
+#[laravel::test]
 async fn ac_hosting_21_schedule_list_lists_one_oxleaf_task_per_job_of_the_runner() {
     let app = TestApp::fixture(Fixture::Ux).await;
 

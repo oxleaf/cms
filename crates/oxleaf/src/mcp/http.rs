@@ -92,8 +92,8 @@ async fn mcp_http(
 }
 
 /// Registers the route `/mcp`: only with the cargo feature `mcp`, from the `register` phase of a
-/// configured provider. Its stages read the app's configuration and, like stage 1, the site
-/// registry's admin origin.
+/// configured provider, inside the route domain of the admin's host. Its stages read the app's
+/// configuration and, like stage 1, the site registry's admin origin.
 pub(crate) fn register(app: &mut Registrar, admin_origin: &str) {
     let config = app.config().section::<OxleafConfig>();
     let time_limit = limits::time_limit(config);
@@ -102,7 +102,10 @@ pub(crate) fn register(app: &mut Registrar, admin_origin: &str) {
         rate: RateLimit::per_minute(config.mcp_rate_limit),
         timeout: Timeout::after(limits::backstop(time_limit)),
     };
-    app.routing().routes(move |router| routes(router, stages));
+    let admin_origin = admin_origin.to_owned();
+    app.routing().routes(move |router| {
+        crate::site::admin_routes(router, &admin_origin, |router| routes(router, stages));
+    });
 }
 
 /// The stages of the route that depend on the app's configuration.

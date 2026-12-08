@@ -36,6 +36,7 @@ pub mod audit;
 pub mod auth;
 pub mod cli;
 pub mod clock;
+pub mod delivery;
 pub mod editorial;
 pub mod id;
 pub mod install;
@@ -44,6 +45,7 @@ pub mod mcp;
 pub mod migrate;
 pub mod prelude;
 pub mod query;
+mod render;
 pub mod schema;
 pub mod search;
 mod seo;
@@ -76,8 +78,7 @@ use crate::site::SiteGroupBuilder;
 /// What a site registers: the value `configure` in `src/oxleaf.rs` receives.
 ///
 /// Everything registered on it is fixed at boot; nothing in the admin, the CLI or MCP changes it at
-/// runtime. The registration methods of the other modules (`transform`, `renderer`, …) arrive with
-/// those modules.
+/// runtime.
 #[derive(Debug)]
 pub struct Oxleaf {
     /// The registered content types, in registration order, each once.
@@ -94,6 +95,8 @@ pub struct Oxleaf {
     pub(crate) assets: crate::asset::AssetConfig,
     /// The extensions in registration order, each Rust type once.
     pub(crate) extensions: Vec<crate::action::RegisteredExtension>,
+    /// The renderer and the delivery options registered on it.
+    pub(crate) delivery: crate::delivery::Delivery,
     /// The canonical JSON of `load_description`, which replaces the registered types.
     #[cfg(feature = "testing")]
     pub(crate) description: Option<String>,
@@ -119,6 +122,7 @@ impl Oxleaf {
             transforms: Vec::new(),
             assets: crate::asset::AssetConfig::default(),
             extensions: Vec::new(),
+            delivery: crate::delivery::Delivery::default(),
             #[cfg(feature = "testing")]
             description: None,
             #[cfg(feature = "testing")]
@@ -193,6 +197,18 @@ impl Oxleaf {
             self.extensions.push(registration);
         }
         self
+    }
+
+    /// Registers the one renderer of all the app's sites, and returns the delivery options to
+    /// register on it: layout leaves, props extensions, the not-found page, the transform of the
+    /// sharing image and the sitemap page size. Without a renderer the app serves no site pages. A
+    /// second call stops the boot with "oxleaf: a renderer is already registered".
+    pub fn renderer(
+        &mut self,
+        renderer: impl crate::delivery::Renderer,
+    ) -> &mut crate::delivery::Delivery {
+        self.delivery.set_renderer(std::sync::Arc::new(renderer));
+        &mut self.delivery
     }
 
     /// The site groups in declaration order, as registered.

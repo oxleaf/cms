@@ -56,6 +56,9 @@ type Configure = Box<dyn Fn(&mut Oxleaf) + Send + Sync>;
 ///   milliseconds.
 /// - Check 7: the storage disk `oxleaf-assets` is configured and has a public URL, and the asset
 ///   settings are valid. Only the disk configuration is read; no disk is resolved.
+/// - Check 8: the renderer and its delivery options are registered without error (one renderer,
+///   valid layout leaves, extensions of routable content types), and a registered renderer's own
+///   validation of the pages passes.
 /// - Check 9: with the cargo feature `mcp` and `OXLEAF_MCP_RATE_LIMIT` above 0, the default cache
 ///   store keeps values.
 ///
@@ -190,14 +193,15 @@ impl ServiceProvider for OxleafServiceProvider {
         config.discover(env!("CARGO_CRATE_NAME"), env);
         // Test mode's `config` hook: the mailbox becomes the default mailer, and
         // `OXLEAF_FIXTURE=ux` or `bench-10k` replaces the registration with the UX fixture's. Of the
-        // app's own `configure` only the delivery registration is kept; Oxleaf has none yet, so
-        // `configure` runs, once, and nothing of it is kept.
+        // app's own `configure`, which runs once, the delivery registration is kept: the renderer
+        // and its options.
         #[cfg(feature = "testing")]
         if let Some(fixture) = crate::testing::mode::configure(config) {
-            let _own = self.own_registration();
+            let own = self.own_registration();
             self.kit.fixture_registration.get_or_init(|| {
                 let mut registration = Oxleaf::new();
                 fixture.configure(&mut registration);
+                registration.delivery = own.delivery.clone();
                 registration
             });
         }
@@ -323,6 +327,17 @@ impl ServiceProvider for OxleafServiceProvider {
             None
         });
 
+        // The renderer and its delivery options, as a finished instance: `PropsBuilder` and the site
+        // handler read them. Their registration errors are reported by `boot` (check 8). With a
+        // renderer, the site handler is the fallback route of the `web` group, per site host and at
+        // the root; without one no site page is served.
+        app.instance(registration.delivery.clone());
+        if registration.delivery.renderer().is_some()
+            && let Ok(registry) = sites
+        {
+            crate::delivery::register_routes(app, registry);
+        }
+
         // The admin's request guard, a container service that
         // `Authenticate::via::<AdminSessions>()` resolves. The app's own auth configuration and its
         // session guard stay as they are.
@@ -420,6 +435,13 @@ impl ServiceProvider for OxleafServiceProvider {
 
         #[cfg(feature = "testing")]
         crate::testing::mode::register(app, &self.kit);
+
+        // On the admin origin a path under `/__oxleaf` that no route serves answers 404, whatever
+        // the method, also where a site shares that origin; without test mode that includes the
+        // paths of its endpoints.
+        if let Ok(registry) = sites {
+            crate::site::reserve_oxleaf_paths(app, registry.admin_origin());
+        }
     }
 
     async fn boot(&self, app: &Container) -> laravel::Result<()> {
@@ -505,6 +527,9 @@ impl ServiceProvider for OxleafServiceProvider {
             app.resolve::<crate::action::Dispatcher>().await?;
             app.resolve::<crate::action::ReadRegistry>().await?;
             app.resolve::<crate::editorial::SchedulerRunner>().await?;
+            app.resolve::<crate::delivery::PropsBuilder>().await?;
+            app.resolve::<crate::delivery::PreviewTokens>().await?;
+            app.resolve::<crate::delivery::SiteHandler>().await?;
             #[cfg(feature = "mcp")]
             app.resolve::<crate::mcp::McpHttp>().await?;
         }
@@ -517,6 +542,11 @@ impl ServiceProvider for OxleafServiceProvider {
         }
         if !asset_errors.is_empty() {
             return Err(laravel::Error::msg(asset_errors.join("\n")));
+        }
+
+        // Check 8: the renderer's registration and its own validation of the pages.
+        if let Some(Ok(schema)) = self.schema.get() {
+            crate::delivery::boot_check(&self.registration().delivery, schema)?;
         }
 
         // Check 9: the `/mcp` rate limit counts in the default cache store, so with the limit on

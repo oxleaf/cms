@@ -15,8 +15,8 @@ const EXPERIMENTS_DIRECTORY: &str = "docs/experiments";
 
 /// A recorded experiment outcome, read from `<workspace root>/docs/experiments/`.
 ///
-/// Without a key: the outcome itself when it is a string (`inertia-dual`), else the outcome
-/// object as compact JSON (`image-formats`). With a key: that key's value. `None` when the
+/// Without a key: the outcome itself when it is a string, else the outcome object as compact JSON
+/// (`image-formats`). With a key: that key's value. `None` when the
 /// experiment is not recorded or its outcome has no such key.
 ///
 /// # Panics
@@ -86,31 +86,31 @@ mod tests {
         "steps": [{ "ac": "AC-IMGFMT-01", "pass": true, "measurements": {} }]
     }"#;
 
-    const INERTIA_DUAL: &str = r#"{
-        "experiment": "inertia-dual",
+    const STRING_OUTCOME: &str = r#"{
+        "experiment": "image-formats",
         "recorded_at": "2026-12-04T03:10:00Z",
         "outcome": "spa",
-        "steps": [{ "ac": "AC-DUAL-01", "pass": true, "measurements": {} }]
+        "steps": [{ "ac": "AC-IMGFMT-01", "pass": true, "measurements": {} }]
     }"#;
 
     #[test]
     fn a_missing_file_is_not_recorded() {
-        let experiments = Experiments::new(&[("image-formats.json", IMAGE_FORMATS)]);
+        let experiments = Experiments::new(&[("other.json", IMAGE_FORMATS)]);
 
-        assert_eq!(read(&experiments.0, "inertia-dual", None), None);
-        assert_eq!(read(&experiments.0, "inertia-dual", Some("avif")), None);
+        assert_eq!(read(&experiments.0, "image-formats", None), None);
+        assert_eq!(read(&experiments.0, "image-formats", Some("avif")), None);
     }
 
     #[test]
     fn a_string_outcome_is_returned_as_it_is() {
-        let experiments = Experiments::new(&[("inertia-dual.json", INERTIA_DUAL)]);
+        let experiments = Experiments::new(&[("image-formats.json", STRING_OUTCOME)]);
 
         assert_eq!(
-            read(&experiments.0, "inertia-dual", None).as_deref(),
+            read(&experiments.0, "image-formats", None).as_deref(),
             Some("spa")
         );
         // A string has no keys.
-        assert_eq!(read(&experiments.0, "inertia-dual", Some("avif")), None);
+        assert_eq!(read(&experiments.0, "image-formats", Some("avif")), None);
     }
 
     #[test]
@@ -135,19 +135,19 @@ mod tests {
     #[test]
     fn a_file_without_an_outcome_is_not_recorded() {
         let experiments = Experiments::new(&[
-            ("inertia-dual.json", r#"{ "experiment": "inertia-dual" }"#),
+            ("other.json", r#"{ "experiment": "other" }"#),
             ("image-formats.json", "[]"),
         ]);
 
-        assert_eq!(read(&experiments.0, "inertia-dual", None), None);
+        assert_eq!(read(&experiments.0, "other", None), None);
         assert_eq!(read(&experiments.0, "image-formats", None), None);
     }
 
     #[test]
     #[should_panic(expected = "is not JSON")]
     fn a_file_that_is_not_json_panics() {
-        let experiments = Experiments::new(&[("inertia-dual.json", "spa")]);
+        let experiments = Experiments::new(&[("image-formats.json", "spa")]);
 
-        let _ = read(&experiments.0, "inertia-dual", None);
+        let _ = read(&experiments.0, "image-formats", None);
     }
 }

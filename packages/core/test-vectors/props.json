@@ -1,0 +1,1688 @@
+[
+  {
+    "name": "plain-values",
+    "plan": {
+      "content_type": "thing",
+      "title_field": "title",
+      "seo_field": null,
+      "root": [
+        {
+          "handle": "title",
+          "type": "text"
+        },
+        {
+          "handle": "count",
+          "type": "number"
+        },
+        {
+          "handle": "flag",
+          "type": "boolean"
+        },
+        {
+          "handle": "at",
+          "type": "date-time"
+        },
+        {
+          "handle": "mail",
+          "type": "email"
+        },
+        {
+          "handle": "choice",
+          "type": "select"
+        },
+        {
+          "handle": "many",
+          "type": "multi-select"
+        }
+      ],
+      "blocks": {},
+      "structs": {}
+    },
+    "fields": {
+      "title": "Hello",
+      "count": 3,
+      "flag": true,
+      "at": "2026-11-21T08:30:00Z",
+      "mail": "ada@oxleaf.test",
+      "choice": "standard",
+      "many": ["news", "guide"]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {}
+    },
+    "expected": {
+      "title": "Hello",
+      "count": 3,
+      "flag": true,
+      "at": "2026-11-21T08:30:00Z",
+      "mail": "ada@oxleaf.test",
+      "choice": "standard",
+      "many": ["news", "guide"]
+    }
+  },
+  {
+    "name": "empty-values",
+    "plan": {
+      "content_type": "thing",
+      "title_field": "title",
+      "seo_field": null,
+      "root": [
+        {
+          "handle": "title",
+          "type": "text"
+        },
+        {
+          "handle": "count",
+          "type": "number"
+        },
+        {
+          "handle": "flag",
+          "type": "boolean"
+        },
+        {
+          "handle": "choice",
+          "type": "select"
+        },
+        {
+          "handle": "many",
+          "type": "multi-select"
+        },
+        {
+          "handle": "one",
+          "type": "relation"
+        },
+        {
+          "handle": "some",
+          "type": "relation",
+          "multiple": true
+        },
+        {
+          "handle": "image",
+          "type": "asset"
+        },
+        {
+          "handle": "images",
+          "type": "asset",
+          "multiple": true
+        },
+        {
+          "handle": "cta",
+          "type": "link"
+        },
+        {
+          "handle": "body",
+          "type": "rich-text"
+        },
+        {
+          "handle": "blocks",
+          "type": "blocks",
+          "allow": ["quote"]
+        },
+        {
+          "handle": "box",
+          "type": "struct",
+          "of": "box"
+        },
+        {
+          "handle": "rows",
+          "type": "list",
+          "of": "row"
+        }
+      ],
+      "blocks": {
+        "quote": [
+          {
+            "handle": "quote",
+            "type": "text"
+          }
+        ]
+      },
+      "structs": {
+        "box": [
+          {
+            "handle": "label",
+            "type": "text"
+          },
+          {
+            "handle": "tags",
+            "type": "multi-select"
+          }
+        ],
+        "row": [
+          {
+            "handle": "label",
+            "type": "text"
+          }
+        ]
+      }
+    },
+    "fields": {},
+    "refs": {
+      "leaves": {},
+      "assets": {}
+    },
+    "expected": {
+      "title": null,
+      "count": null,
+      "flag": null,
+      "choice": null,
+      "many": [],
+      "one": null,
+      "some": [],
+      "image": null,
+      "images": [],
+      "cta": null,
+      "body": null,
+      "blocks": [],
+      "box": {
+        "label": null,
+        "tags": []
+      },
+      "rows": []
+    }
+  },
+  {
+    "name": "relation-single-resolved",
+    "plan": {
+      "content_type": "article",
+      "title_field": "title",
+      "seo_field": null,
+      "root": [
+        {
+          "handle": "title",
+          "type": "text"
+        },
+        {
+          "handle": "category",
+          "type": "relation"
+        },
+        {
+          "handle": "related",
+          "type": "relation",
+          "multiple": true
+        }
+      ],
+      "blocks": {},
+      "structs": {}
+    },
+    "fields": {
+      "title": "Hello",
+      "category": "11111111-1111-4111-8111-111111111111",
+      "related": []
+    },
+    "refs": {
+      "leaves": {
+        "11111111-1111-4111-8111-111111111111": {
+          "id": "11111111-1111-4111-8111-111111111111",
+          "content_type": "category",
+          "title": "Product",
+          "href": "/categories/product",
+          "fields": {
+            "title": "Product",
+            "description": null
+          }
+        }
+      },
+      "assets": {}
+    },
+    "expected": {
+      "title": "Hello",
+      "category": {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "content_type": "category",
+        "title": "Product",
+        "href": "/categories/product",
+        "fields": {
+          "title": "Product",
+          "description": null
+        }
+      },
+      "related": []
+    }
+  },
+  {
+    "name": "relation-single-missing",
+    "plan": {
+      "content_type": "article",
+      "title_field": "title",
+      "seo_field": null,
+      "root": [
+        {
+          "handle": "title",
+          "type": "text"
+        },
+        {
+          "handle": "category",
+          "type": "relation"
+        },
+        {
+          "handle": "related",
+          "type": "relation",
+          "multiple": true
+        }
+      ],
+      "blocks": {},
+      "structs": {}
+    },
+    "fields": {
+      "title": "Hello",
+      "category": "33333333-3333-4333-8333-333333333333",
+      "related": []
+    },
+    "refs": {
+      "leaves": {
+        "11111111-1111-4111-8111-111111111111": {
+          "id": "11111111-1111-4111-8111-111111111111",
+          "content_type": "category",
+          "title": "Product",
+          "href": "/categories/product",
+          "fields": {
+            "title": "Product",
+            "description": null
+          }
+        }
+      },
+      "assets": {}
+    },
+    "expected": {
+      "title": "Hello",
+      "category": null,
+      "related": []
+    }
+  },
+  {
+    "name": "relation-multiple-drops-missing",
+    "plan": {
+      "content_type": "article",
+      "title_field": "title",
+      "seo_field": null,
+      "root": [
+        {
+          "handle": "title",
+          "type": "text"
+        },
+        {
+          "handle": "category",
+          "type": "relation"
+        },
+        {
+          "handle": "related",
+          "type": "relation",
+          "multiple": true
+        }
+      ],
+      "blocks": {},
+      "structs": {}
+    },
+    "fields": {
+      "title": "Hello",
+      "category": null,
+      "related": [
+        "22222222-2222-4222-8222-222222222222",
+        "33333333-3333-4333-8333-333333333333",
+        "11111111-1111-4111-8111-111111111111"
+      ]
+    },
+    "refs": {
+      "leaves": {
+        "22222222-2222-4222-8222-222222222222": {
+          "id": "22222222-2222-4222-8222-222222222222",
+          "content_type": "article",
+          "title": "Winter sale",
+          "href": "/news/winter-sale",
+          "fields": {
+            "title": "Winter sale",
+            "category": {
+              "id": "11111111-1111-4111-8111-111111111111",
+              "content_type": "category",
+              "title": "Product",
+              "href": "/categories/product",
+              "fields": null
+            }
+          }
+        },
+        "11111111-1111-4111-8111-111111111111": {
+          "id": "11111111-1111-4111-8111-111111111111",
+          "content_type": "category",
+          "title": "Product",
+          "href": "/categories/product",
+          "fields": {
+            "title": "Product",
+            "description": null
+          }
+        }
+      },
+      "assets": {}
+    },
+    "expected": {
+      "title": "Hello",
+      "category": null,
+      "related": [
+        {
+          "id": "22222222-2222-4222-8222-222222222222",
+          "content_type": "article",
+          "title": "Winter sale",
+          "href": "/news/winter-sale",
+          "fields": {
+            "title": "Winter sale",
+            "category": {
+              "id": "11111111-1111-4111-8111-111111111111",
+              "content_type": "category",
+              "title": "Product",
+              "href": "/categories/product",
+              "fields": null
+            }
+          }
+        },
+        {
+          "id": "11111111-1111-4111-8111-111111111111",
+          "content_type": "category",
+          "title": "Product",
+          "href": "/categories/product",
+          "fields": {
+            "title": "Product",
+            "description": null
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "relation-second-level-has-null-fields",
+    "plan": {
+      "content_type": "article",
+      "title_field": "title",
+      "seo_field": null,
+      "root": [
+        {
+          "handle": "title",
+          "type": "text"
+        },
+        {
+          "handle": "category",
+          "type": "relation"
+        },
+        {
+          "handle": "related",
+          "type": "relation",
+          "multiple": true
+        }
+      ],
+      "blocks": {},
+      "structs": {}
+    },
+    "fields": {
+      "title": "Hello",
+      "category": "11111111-1111-4111-8111-111111111111",
+      "related": ["22222222-2222-4222-8222-222222222222"]
+    },
+    "refs": {
+      "leaves": {
+        "22222222-2222-4222-8222-222222222222": {
+          "id": "22222222-2222-4222-8222-222222222222",
+          "content_type": "article",
+          "title": "Winter sale",
+          "href": "/news/winter-sale",
+          "fields": {
+            "title": "Winter sale",
+            "category": {
+              "id": "11111111-1111-4111-8111-111111111111",
+              "content_type": "category",
+              "title": "Product",
+              "href": "/categories/product",
+              "fields": null
+            }
+          }
+        },
+        "11111111-1111-4111-8111-111111111111": {
+          "id": "11111111-1111-4111-8111-111111111111",
+          "content_type": "category",
+          "title": "Product",
+          "href": "/categories/product",
+          "fields": {
+            "title": "Product",
+            "description": null
+          }
+        }
+      },
+      "assets": {}
+    },
+    "expected": {
+      "title": "Hello",
+      "category": {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "content_type": "category",
+        "title": "Product",
+        "href": "/categories/product",
+        "fields": {
+          "title": "Product",
+          "description": null
+        }
+      },
+      "related": [
+        {
+          "id": "22222222-2222-4222-8222-222222222222",
+          "content_type": "article",
+          "title": "Winter sale",
+          "href": "/news/winter-sale",
+          "fields": {
+            "title": "Winter sale",
+            "category": {
+              "id": "11111111-1111-4111-8111-111111111111",
+              "content_type": "category",
+              "title": "Product",
+              "href": "/categories/product",
+              "fields": null
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "asset-single-and-multiple",
+    "plan": {
+      "content_type": "thing",
+      "title_field": null,
+      "seo_field": null,
+      "root": [
+        {
+          "handle": "hero",
+          "type": "asset"
+        },
+        {
+          "handle": "gallery",
+          "type": "asset",
+          "multiple": true
+        }
+      ],
+      "blocks": {},
+      "structs": {}
+    },
+    "fields": {
+      "hero": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "gallery": ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa": {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "kind": "image",
+          "filename": "hero.jpg",
+          "media_type": "image/jpeg",
+          "size": 421888,
+          "url": "https://cdn.example.com/assets/hero.jpg",
+          "width": 2400,
+          "height": 1600,
+          "alt": "Snowy mountains",
+          "title": "",
+          "credit": "",
+          "focal_point": {
+            "x": 50,
+            "y": 40
+          },
+          "transforms": {
+            "card": {
+              "src": "https://cdn.example.com/t/card-600.jpg",
+              "width": 600,
+              "height": 400,
+              "sources": [
+                {
+                  "type": "image/webp",
+                  "srcset": "https://cdn.example.com/t/card-600.webp 600w, https://cdn.example.com/t/card-1200.webp 1200w"
+                },
+                {
+                  "type": "image/jpeg",
+                  "srcset": "https://cdn.example.com/t/card-600.jpg 600w, https://cdn.example.com/t/card-1200.jpg 1200w"
+                }
+              ]
+            }
+          }
+        },
+        "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb": {
+          "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "kind": "document",
+          "filename": "prices.pdf",
+          "media_type": "application/pdf",
+          "size": 1024,
+          "url": "https://cdn.example.com/assets/prices.pdf",
+          "width": null,
+          "height": null,
+          "alt": "",
+          "title": "Price list",
+          "credit": "",
+          "focal_point": null,
+          "transforms": {}
+        }
+      }
+    },
+    "expected": {
+      "hero": {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "kind": "image",
+        "filename": "hero.jpg",
+        "media_type": "image/jpeg",
+        "size": 421888,
+        "url": "https://cdn.example.com/assets/hero.jpg",
+        "width": 2400,
+        "height": 1600,
+        "alt": "Snowy mountains",
+        "title": "",
+        "credit": "",
+        "focal_point": {
+          "x": 50,
+          "y": 40
+        },
+        "transforms": {
+          "card": {
+            "src": "https://cdn.example.com/t/card-600.jpg",
+            "width": 600,
+            "height": 400,
+            "sources": [
+              {
+                "type": "image/webp",
+                "srcset": "https://cdn.example.com/t/card-600.webp 600w, https://cdn.example.com/t/card-1200.webp 1200w"
+              },
+              {
+                "type": "image/jpeg",
+                "srcset": "https://cdn.example.com/t/card-600.jpg 600w, https://cdn.example.com/t/card-1200.jpg 1200w"
+              }
+            ]
+          }
+        }
+      },
+      "gallery": [
+        {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "kind": "image",
+          "filename": "hero.jpg",
+          "media_type": "image/jpeg",
+          "size": 421888,
+          "url": "https://cdn.example.com/assets/hero.jpg",
+          "width": 2400,
+          "height": 1600,
+          "alt": "Snowy mountains",
+          "title": "",
+          "credit": "",
+          "focal_point": {
+            "x": 50,
+            "y": 40
+          },
+          "transforms": {
+            "card": {
+              "src": "https://cdn.example.com/t/card-600.jpg",
+              "width": 600,
+              "height": 400,
+              "sources": [
+                {
+                  "type": "image/webp",
+                  "srcset": "https://cdn.example.com/t/card-600.webp 600w, https://cdn.example.com/t/card-1200.webp 1200w"
+                },
+                {
+                  "type": "image/jpeg",
+                  "srcset": "https://cdn.example.com/t/card-600.jpg 600w, https://cdn.example.com/t/card-1200.jpg 1200w"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "kind": "document",
+          "filename": "prices.pdf",
+          "media_type": "application/pdf",
+          "size": 1024,
+          "url": "https://cdn.example.com/assets/prices.pdf",
+          "width": null,
+          "height": null,
+          "alt": "",
+          "title": "Price list",
+          "credit": "",
+          "focal_point": null,
+          "transforms": {}
+        }
+      ]
+    }
+  },
+  {
+    "name": "asset-missing",
+    "plan": {
+      "content_type": "thing",
+      "title_field": null,
+      "seo_field": null,
+      "root": [
+        {
+          "handle": "hero",
+          "type": "asset"
+        },
+        {
+          "handle": "gallery",
+          "type": "asset",
+          "multiple": true
+        }
+      ],
+      "blocks": {},
+      "structs": {}
+    },
+    "fields": {
+      "hero": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      "gallery": ["cccccccc-cccc-4ccc-8ccc-cccccccccccc", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {
+        "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb": {
+          "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "kind": "document",
+          "filename": "prices.pdf",
+          "media_type": "application/pdf",
+          "size": 1024,
+          "url": "https://cdn.example.com/assets/prices.pdf",
+          "width": null,
+          "height": null,
+          "alt": "",
+          "title": "Price list",
+          "credit": "",
+          "focal_point": null,
+          "transforms": {}
+        }
+      }
+    },
+    "expected": {
+      "hero": null,
+      "gallery": [
+        {
+          "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "kind": "document",
+          "filename": "prices.pdf",
+          "media_type": "application/pdf",
+          "size": 1024,
+          "url": "https://cdn.example.com/assets/prices.pdf",
+          "width": null,
+          "height": null,
+          "alt": "",
+          "title": "Price list",
+          "credit": "",
+          "focal_point": null,
+          "transforms": {}
+        }
+      ]
+    }
+  },
+  {
+    "name": "link-page-resolved",
+    "plan": {
+      "content_type": "thing",
+      "title_field": null,
+      "seo_field": null,
+      "root": [
+        {
+          "handle": "cta",
+          "type": "link"
+        },
+        {
+          "handle": "more",
+          "type": "link"
+        }
+      ],
+      "blocks": {},
+      "structs": {}
+    },
+    "fields": {
+      "cta": {
+        "type": "page",
+        "leaf": "44444444-4444-4444-8444-444444444444",
+        "text": "Contact us"
+      },
+      "more": null
+    },
+    "refs": {
+      "leaves": {
+        "44444444-4444-4444-8444-444444444444": {
+          "id": "44444444-4444-4444-8444-444444444444",
+          "content_type": "page",
+          "title": "Contact",
+          "href": "/contact",
+          "fields": {
+            "title": "Contact"
+          }
+        }
+      },
+      "assets": {}
+    },
+    "expected": {
+      "cta": {
+        "type": "page",
+        "href": "/contact",
+        "text": "Contact us",
+        "new_tab": false,
+        "leaf": {
+          "id": "44444444-4444-4444-8444-444444444444",
+          "content_type": "page",
+          "title": "Contact"
+        }
+      },
+      "more": null
+    }
+  },
+  {
+    "name": "link-page-missing",
+    "plan": {
+      "content_type": "thing",
+      "title_field": null,
+      "seo_field": null,
+      "root": [
+        {
+          "handle": "cta",
+          "type": "link"
+        },
+        {
+          "handle": "more",
+          "type": "link"
+        }
+      ],
+      "blocks": {},
+      "structs": {}
+    },
+    "fields": {
+      "cta": {
+        "type": "page",
+        "leaf": "33333333-3333-4333-8333-333333333333",
+        "text": null
+      },
+      "more": {
+        "type": "page",
+        "leaf": "55555555-5555-4555-8555-555555555555",
+        "text": null
+      }
+    },
+    "refs": {
+      "leaves": {
+        "55555555-5555-4555-8555-555555555555": {
+          "id": "55555555-5555-4555-8555-555555555555",
+          "content_type": "menu",
+          "title": "Main menu",
+          "href": null,
+          "fields": {
+            "title": "Main menu"
+          }
+        }
+      },
+      "assets": {}
+    },
+    "expected": {
+      "cta": null,
+      "more": null
+    }
+  },
+  {
+    "name": "link-url-new-tab",
+    "plan": {
+      "content_type": "thing",
+      "title_field": null,
+      "seo_field": null,
+      "root": [
+        {
+          "handle": "cta",
+          "type": "link"
+        },
+        {
+          "handle": "more",
+          "type": "link"
+        }
+      ],
+      "blocks": {},
+      "structs": {}
+    },
+    "fields": {
+      "cta": {
+        "type": "url",
+        "url": "https://example.com",
+        "new_tab": true,
+        "text": null
+      },
+      "more": {
+        "type": "url",
+        "url": "https://example.com/a",
+        "new_tab": false,
+        "text": "Read"
+      }
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {}
+    },
+    "expected": {
+      "cta": {
+        "type": "url",
+        "href": "https://example.com",
+        "text": null,
+        "new_tab": true
+      },
+      "more": {
+        "type": "url",
+        "href": "https://example.com/a",
+        "text": "Read",
+        "new_tab": false
+      }
+    }
+  },
+  {
+    "name": "link-url-bad-scheme",
+    "plan": {
+      "content_type": "thing",
+      "title_field": null,
+      "seo_field": null,
+      "root": [
+        {
+          "handle": "cta",
+          "type": "link"
+        },
+        {
+          "handle": "more",
+          "type": "link"
+        }
+      ],
+      "blocks": {},
+      "structs": {}
+    },
+    "fields": {
+      "cta": {
+        "type": "url",
+        "url": "javascript:alert(1)",
+        "new_tab": false,
+        "text": null
+      },
+      "more": {
+        "type": "url",
+        "url": "mailto:a@example.com",
+        "new_tab": false,
+        "text": null
+      }
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {}
+    },
+    "expected": {
+      "cta": null,
+      "more": null
+    }
+  },
+  {
+    "name": "link-email-and-phone",
+    "plan": {
+      "content_type": "thing",
+      "title_field": null,
+      "seo_field": null,
+      "root": [
+        {
+          "handle": "cta",
+          "type": "link"
+        },
+        {
+          "handle": "more",
+          "type": "link"
+        }
+      ],
+      "blocks": {},
+      "structs": {}
+    },
+    "fields": {
+      "cta": {
+        "type": "email",
+        "email": "hi@example.com",
+        "text": null
+      },
+      "more": {
+        "type": "phone",
+        "phone": "+31 20 123 4567",
+        "text": "Call"
+      }
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {}
+    },
+    "expected": {
+      "cta": {
+        "type": "email",
+        "href": "mailto:hi@example.com",
+        "text": null,
+        "new_tab": false,
+        "email": "hi@example.com"
+      },
+      "more": {
+        "type": "phone",
+        "href": "tel:+31201234567",
+        "text": "Call",
+        "new_tab": false,
+        "phone": "+31 20 123 4567"
+      }
+    }
+  },
+  {
+    "name": "rich-text-field",
+    "plan": {
+      "content_type": "thing",
+      "title_field": "title",
+      "seo_field": null,
+      "root": [
+        {
+          "handle": "title",
+          "type": "text"
+        },
+        {
+          "handle": "body",
+          "type": "rich-text"
+        }
+      ],
+      "blocks": {},
+      "structs": {}
+    },
+    "fields": {
+      "title": "T",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "See "
+              },
+              {
+                "type": "text",
+                "text": "Contact",
+                "marks": [
+                  {
+                    "type": "link",
+                    "attrs": {
+                      "type": "page",
+                      "leaf": "44444444-4444-4444-8444-444444444444"
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": " now",
+                "marks": [
+                  {
+                    "type": "bold"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "refs": {
+      "leaves": {
+        "44444444-4444-4444-8444-444444444444": {
+          "id": "44444444-4444-4444-8444-444444444444",
+          "content_type": "page",
+          "title": "Contact",
+          "href": "/contact",
+          "fields": {
+            "title": "Contact"
+          }
+        }
+      },
+      "assets": {}
+    },
+    "expected": {
+      "title": "T",
+      "body": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "See "
+              },
+              {
+                "type": "text",
+                "text": "Contact",
+                "marks": [
+                  {
+                    "type": "link",
+                    "attrs": {
+                      "href": "/contact",
+                      "leaf": "44444444-4444-4444-8444-444444444444",
+                      "new_tab": false
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": " now",
+                "marks": [
+                  {
+                    "type": "bold"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "blocks-nested-two-deep",
+    "plan": {
+      "content_type": "page",
+      "title_field": "title",
+      "seo_field": null,
+      "root": [
+        {
+          "handle": "title",
+          "type": "text"
+        },
+        {
+          "handle": "blocks",
+          "type": "blocks",
+          "allow": ["columns", "text"]
+        }
+      ],
+      "blocks": {
+        "columns": [
+          {
+            "handle": "columns",
+            "type": "blocks",
+            "allow": ["column"]
+          }
+        ],
+        "column": [
+          {
+            "handle": "content",
+            "type": "blocks",
+            "allow": ["text", "image"]
+          }
+        ],
+        "text": [
+          {
+            "handle": "body",
+            "type": "rich-text"
+          }
+        ],
+        "image": [
+          {
+            "handle": "image",
+            "type": "asset"
+          },
+          {
+            "handle": "caption",
+            "type": "text"
+          }
+        ]
+      },
+      "structs": {}
+    },
+    "fields": {
+      "title": "About",
+      "blocks": [
+        {
+          "_uid": "00000000-0000-4000-8000-000000000001",
+          "_type": "columns",
+          "columns": [
+            {
+              "_uid": "00000000-0000-4000-8000-000000000002",
+              "_type": "column",
+              "content": [
+                {
+                  "_uid": "00000000-0000-4000-8000-000000000003",
+                  "_type": "text",
+                  "body": {
+                    "type": "doc",
+                    "content": [
+                      {
+                        "type": "paragraph",
+                        "content": [
+                          {
+                            "type": "text",
+                            "text": "Left"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "_uid": "00000000-0000-4000-8000-000000000004",
+              "_type": "column",
+              "content": [
+                {
+                  "_uid": "00000000-0000-4000-8000-000000000005",
+                  "_type": "image",
+                  "image": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                  "caption": "Hi"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "_uid": "00000000-0000-4000-8000-000000000006",
+          "_type": "text",
+          "body": null
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa": {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "kind": "image",
+          "filename": "hero.jpg",
+          "media_type": "image/jpeg",
+          "size": 421888,
+          "url": "https://cdn.example.com/assets/hero.jpg",
+          "width": 2400,
+          "height": 1600,
+          "alt": "Snowy mountains",
+          "title": "",
+          "credit": "",
+          "focal_point": {
+            "x": 50,
+            "y": 40
+          },
+          "transforms": {
+            "card": {
+              "src": "https://cdn.example.com/t/card-600.jpg",
+              "width": 600,
+              "height": 400,
+              "sources": [
+                {
+                  "type": "image/webp",
+                  "srcset": "https://cdn.example.com/t/card-600.webp 600w, https://cdn.example.com/t/card-1200.webp 1200w"
+                },
+                {
+                  "type": "image/jpeg",
+                  "srcset": "https://cdn.example.com/t/card-600.jpg 600w, https://cdn.example.com/t/card-1200.jpg 1200w"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "expected": {
+      "title": "About",
+      "blocks": [
+        {
+          "_uid": "00000000-0000-4000-8000-000000000001",
+          "_type": "columns",
+          "columns": [
+            {
+              "_uid": "00000000-0000-4000-8000-000000000002",
+              "_type": "column",
+              "content": [
+                {
+                  "_uid": "00000000-0000-4000-8000-000000000003",
+                  "_type": "text",
+                  "body": {
+                    "type": "doc",
+                    "content": [
+                      {
+                        "type": "paragraph",
+                        "content": [
+                          {
+                            "type": "text",
+                            "text": "Left"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "_uid": "00000000-0000-4000-8000-000000000004",
+              "_type": "column",
+              "content": [
+                {
+                  "_uid": "00000000-0000-4000-8000-000000000005",
+                  "_type": "image",
+                  "image": {
+                    "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                    "kind": "image",
+                    "filename": "hero.jpg",
+                    "media_type": "image/jpeg",
+                    "size": 421888,
+                    "url": "https://cdn.example.com/assets/hero.jpg",
+                    "width": 2400,
+                    "height": 1600,
+                    "alt": "Snowy mountains",
+                    "title": "",
+                    "credit": "",
+                    "focal_point": {
+                      "x": 50,
+                      "y": 40
+                    },
+                    "transforms": {
+                      "card": {
+                        "src": "https://cdn.example.com/t/card-600.jpg",
+                        "width": 600,
+                        "height": 400,
+                        "sources": [
+                          {
+                            "type": "image/webp",
+                            "srcset": "https://cdn.example.com/t/card-600.webp 600w, https://cdn.example.com/t/card-1200.webp 1200w"
+                          },
+                          {
+                            "type": "image/jpeg",
+                            "srcset": "https://cdn.example.com/t/card-600.jpg 600w, https://cdn.example.com/t/card-1200.jpg 1200w"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "caption": "Hi"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "_uid": "00000000-0000-4000-8000-000000000006",
+          "_type": "text",
+          "body": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "blocks-unknown-type-dropped",
+    "plan": {
+      "content_type": "page",
+      "title_field": "title",
+      "seo_field": null,
+      "root": [
+        {
+          "handle": "title",
+          "type": "text"
+        },
+        {
+          "handle": "blocks",
+          "type": "blocks",
+          "allow": ["columns", "text"]
+        }
+      ],
+      "blocks": {
+        "columns": [
+          {
+            "handle": "columns",
+            "type": "blocks",
+            "allow": ["column"]
+          }
+        ],
+        "column": [
+          {
+            "handle": "content",
+            "type": "blocks",
+            "allow": ["text", "image"]
+          }
+        ],
+        "text": [
+          {
+            "handle": "body",
+            "type": "rich-text"
+          }
+        ],
+        "image": [
+          {
+            "handle": "image",
+            "type": "asset"
+          },
+          {
+            "handle": "caption",
+            "type": "text"
+          }
+        ]
+      },
+      "structs": {}
+    },
+    "fields": {
+      "title": "About",
+      "blocks": [
+        {
+          "_uid": "00000000-0000-4000-8000-000000000001",
+          "_type": "widget",
+          "x": 1
+        },
+        {
+          "_uid": "00000000-0000-4000-8000-000000000002",
+          "_type": "image",
+          "image": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "caption": "Not allowed here"
+        },
+        {
+          "_type": "text",
+          "body": null
+        },
+        {
+          "_uid": "00000000-0000-4000-8000-000000000003",
+          "_type": "text",
+          "body": {
+            "type": "doc",
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Kept"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa": {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "kind": "image",
+          "filename": "hero.jpg",
+          "media_type": "image/jpeg",
+          "size": 421888,
+          "url": "https://cdn.example.com/assets/hero.jpg",
+          "width": 2400,
+          "height": 1600,
+          "alt": "Snowy mountains",
+          "title": "",
+          "credit": "",
+          "focal_point": {
+            "x": 50,
+            "y": 40
+          },
+          "transforms": {
+            "card": {
+              "src": "https://cdn.example.com/t/card-600.jpg",
+              "width": 600,
+              "height": 400,
+              "sources": [
+                {
+                  "type": "image/webp",
+                  "srcset": "https://cdn.example.com/t/card-600.webp 600w, https://cdn.example.com/t/card-1200.webp 1200w"
+                },
+                {
+                  "type": "image/jpeg",
+                  "srcset": "https://cdn.example.com/t/card-600.jpg 600w, https://cdn.example.com/t/card-1200.jpg 1200w"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "expected": {
+      "title": "About",
+      "blocks": [
+        {
+          "_uid": "00000000-0000-4000-8000-000000000003",
+          "_type": "text",
+          "body": {
+            "type": "doc",
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Kept"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "struct-and-list",
+    "plan": {
+      "content_type": "menu",
+      "title_field": "title",
+      "seo_field": "seo",
+      "root": [
+        {
+          "handle": "title",
+          "type": "text"
+        },
+        {
+          "handle": "seo",
+          "type": "struct",
+          "of": "seo"
+        },
+        {
+          "handle": "items",
+          "type": "list",
+          "of": "menu-item"
+        }
+      ],
+      "blocks": {},
+      "structs": {
+        "seo": [
+          {
+            "handle": "meta_title",
+            "type": "text"
+          },
+          {
+            "handle": "meta_description",
+            "type": "text"
+          },
+          {
+            "handle": "og_image",
+            "type": "asset"
+          },
+          {
+            "handle": "no_index",
+            "type": "boolean"
+          }
+        ],
+        "menu-item": [
+          {
+            "handle": "label",
+            "type": "text"
+          },
+          {
+            "handle": "link",
+            "type": "link"
+          }
+        ]
+      }
+    },
+    "fields": {
+      "title": "Main menu",
+      "seo": {
+        "meta_title": "Menu",
+        "meta_description": "",
+        "og_image": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "no_index": false,
+        "extra": 1
+      },
+      "items": [
+        {
+          "_uid": "00000000-0000-4000-8000-000000000007",
+          "label": "Contact",
+          "link": {
+            "type": "page",
+            "leaf": "44444444-4444-4444-8444-444444444444",
+            "text": null
+          }
+        },
+        {
+          "label": "No uid"
+        },
+        {
+          "_uid": "00000000-0000-4000-8000-000000000008",
+          "label": "Gone",
+          "link": {
+            "type": "page",
+            "leaf": "33333333-3333-4333-8333-333333333333",
+            "text": null
+          }
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {
+        "44444444-4444-4444-8444-444444444444": {
+          "id": "44444444-4444-4444-8444-444444444444",
+          "content_type": "page",
+          "title": "Contact",
+          "href": "/contact",
+          "fields": {
+            "title": "Contact"
+          }
+        }
+      },
+      "assets": {
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa": {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "kind": "image",
+          "filename": "hero.jpg",
+          "media_type": "image/jpeg",
+          "size": 421888,
+          "url": "https://cdn.example.com/assets/hero.jpg",
+          "width": 2400,
+          "height": 1600,
+          "alt": "Snowy mountains",
+          "title": "",
+          "credit": "",
+          "focal_point": {
+            "x": 50,
+            "y": 40
+          },
+          "transforms": {
+            "card": {
+              "src": "https://cdn.example.com/t/card-600.jpg",
+              "width": 600,
+              "height": 400,
+              "sources": [
+                {
+                  "type": "image/webp",
+                  "srcset": "https://cdn.example.com/t/card-600.webp 600w, https://cdn.example.com/t/card-1200.webp 1200w"
+                },
+                {
+                  "type": "image/jpeg",
+                  "srcset": "https://cdn.example.com/t/card-600.jpg 600w, https://cdn.example.com/t/card-1200.jpg 1200w"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "expected": {
+      "title": "Main menu",
+      "seo": {
+        "meta_title": "Menu",
+        "meta_description": "",
+        "og_image": {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "kind": "image",
+          "filename": "hero.jpg",
+          "media_type": "image/jpeg",
+          "size": 421888,
+          "url": "https://cdn.example.com/assets/hero.jpg",
+          "width": 2400,
+          "height": 1600,
+          "alt": "Snowy mountains",
+          "title": "",
+          "credit": "",
+          "focal_point": {
+            "x": 50,
+            "y": 40
+          },
+          "transforms": {
+            "card": {
+              "src": "https://cdn.example.com/t/card-600.jpg",
+              "width": 600,
+              "height": 400,
+              "sources": [
+                {
+                  "type": "image/webp",
+                  "srcset": "https://cdn.example.com/t/card-600.webp 600w, https://cdn.example.com/t/card-1200.webp 1200w"
+                },
+                {
+                  "type": "image/jpeg",
+                  "srcset": "https://cdn.example.com/t/card-600.jpg 600w, https://cdn.example.com/t/card-1200.jpg 1200w"
+                }
+              ]
+            }
+          }
+        },
+        "no_index": false
+      },
+      "items": [
+        {
+          "_uid": "00000000-0000-4000-8000-000000000007",
+          "label": "Contact",
+          "link": {
+            "type": "page",
+            "href": "/contact",
+            "text": null,
+            "new_tab": false,
+            "leaf": {
+              "id": "44444444-4444-4444-8444-444444444444",
+              "content_type": "page",
+              "title": "Contact"
+            }
+          }
+        },
+        {
+          "_uid": "00000000-0000-4000-8000-000000000008",
+          "label": "Gone",
+          "link": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "undeclared-key-dropped",
+    "plan": {
+      "content_type": "thing",
+      "title_field": "title",
+      "seo_field": null,
+      "root": [
+        {
+          "handle": "title",
+          "type": "text"
+        }
+      ],
+      "blocks": {},
+      "structs": {}
+    },
+    "fields": {
+      "secret": "x",
+      "title": "Kept",
+      "_type": "thing"
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {}
+    },
+    "expected": {
+      "title": "Kept"
+    }
+  }
+]

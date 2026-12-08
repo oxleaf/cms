@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use laravel::db::col;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::adhoc::transform_url;
 use super::config::AssetSettings;
@@ -25,7 +25,7 @@ use crate::site::Site;
 use crate::storage::Exec;
 
 /// An asset as leaf props carry it, for one site. Its JSON form is `AssetRef`.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ResolvedAsset {
     pub id: AssetId,
     pub kind: AssetKind,
@@ -53,7 +53,7 @@ pub struct ResolvedAsset {
 }
 
 /// One transform of a resolved image.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResolvedTransform {
     /// The fallback: the smallest size in the last format of the list.
     pub src: String,
@@ -65,7 +65,7 @@ pub struct ResolvedTransform {
 }
 
 /// The sizes of a transform in one format.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImageSource {
     /// The media type of the format.
     #[serde(rename = "type")]
