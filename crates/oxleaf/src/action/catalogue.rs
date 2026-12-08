@@ -31,6 +31,9 @@ pub(crate) fn actions() -> Vec<Result<ActionEntry, String>> {
         ActionEntry::of::<crate::asset::MoveAsset>(),
         ActionEntry::of::<crate::asset::CreateFolder>(),
         ActionEntry::of::<crate::asset::DeleteFolder>(),
+        ActionEntry::of::<crate::delivery::redirects::CreateRedirect>(),
+        ActionEntry::of::<crate::delivery::redirects::UpdateRedirect>(),
+        ActionEntry::of::<crate::delivery::redirects::DeleteRedirect>(),
     ]
 }
 
@@ -43,6 +46,7 @@ pub(crate) fn reads() -> Vec<Result<ReadEntry, String>> {
         ReadEntry::of::<crate::editorial::TreeList>(),
         ReadEntry::of::<crate::editorial::LeafList>(),
         ReadEntry::of::<crate::editorial::LeafUsages>(),
+        ReadEntry::of::<crate::editorial::MovePreview>(),
         ReadEntry::of::<crate::editorial::RevisionList>(),
         ReadEntry::of::<crate::editorial::RevisionGet>(),
         ReadEntry::of::<crate::editorial::PresencePoll>(),
@@ -62,5 +66,6 @@ pub(crate) fn reads() -> Vec<Result<ReadEntry, String>> {
         ReadEntry::of::<super::ExtensionList>(),
         ReadEntry::of::<crate::delivery::RefsResolve>(),
         ReadEntry::of::<crate::delivery::PreviewUrl>(),
+        ReadEntry::of::<crate::delivery::redirects::RedirectList>(),
     ]
 }

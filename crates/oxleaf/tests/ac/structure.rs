@@ -2,10 +2,9 @@
 //! and events, and what `EnableLeaf` and `DisableLeaf` keep of a localization's lifecycle.
 //!
 //! The tests whose names start with `ac_` are the checks of their ACs. The others test what the ACs
-//! stand on: the paths, statuses, versions, order, audit entry and event of a move apart from its
-//! automatic redirects, a move and a reorder that change nothing, the order of the checks, a leaf
-//! and a parent in the trash, and the registry entries, commands and tools of the two actions; they
-//! carry no AC ID. Every test runs on both databases.
+//! stand on: a move and a reorder that change nothing, the order of the checks, a leaf and a parent
+//! in the trash, the errors and redirect count of `move_preview`, and the registry entries,
+//! commands and tools of the two actions; they carry no AC ID. Every test runs on both databases.
 
 use oxleaf::action::{ActionRegistry, ErrorData, Principal};
 use oxleaf::auth::{AssignmentInput, CreateToken, PanelLimit, Scope, UpdateUser};
@@ -397,8 +396,7 @@ async fn ac_struct_13_a_move_uses_the_current_slug_and_keeps_a_pending_slug_pend
 }
 
 #[laravel::test]
-async fn a_move_changes_paths_and_order_only_and_is_audited_and_emitted() {
-    // AC-STRUCT-01 and AC-STRUCT-14 without the automatic redirect, which the redirect store adds.
+async fn ac_struct_01_a_move_changes_the_path_and_order_only_and_redirects_the_old_path() {
     let app = TestApp::fixture(Fixture::Ux).await;
     let before = get(&app, "leaf.team", "demo-en").await;
     let revisions = revision_count(&app, "leaf.team", "demo-en").await;
@@ -407,6 +405,7 @@ async fn a_move_changes_paths_and_order_only_and_is_audited_and_emitted() {
         .await
         .expect("paula moves team");
 
+    assert_eq!(output["redirects_created"], 1, "{output:#}");
     assert_eq!(
         output["changes"],
         json!([{ "site": "demo-en", "leaf": id("leaf.team"), "from": "/about/team", "to": "/team" }])
@@ -423,9 +422,19 @@ async fn a_move_changes_paths_and_order_only_and_is_audited_and_emitted() {
     );
     let order = home_children(&app, "demo-en").await;
     assert_eq!(order[order.len() - 2..], ["leaf.categories", "leaf.team"]);
+}
 
-    assert_eq!(audit_count(&app).await, 11);
+#[laravel::test]
+async fn ac_struct_14_a_move_is_audited_group_wide_and_emits_leaf_moved() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let output = move_as(&app, "paula", "leaf.team", Some("leaf.home"), json!({}))
+        .await
+        .expect("paula moves team");
+
+    let total = audit_count(&app).await;
     let entry = newest_entry(&app).await;
+
+    assert_eq!(total, 11);
     assert_eq!(entry["code"], "moved", "{entry:#}");
     assert_eq!(entry["action"], "MoveLeaf");
     assert_eq!(entry["actor"]["user"], id("user.paula"));
@@ -434,6 +443,7 @@ async fn a_move_changes_paths_and_order_only_and_is_audited_and_emitted() {
     assert_eq!(entry["site"], Value::Null);
     assert_eq!(entry["site_group"], "demo");
     let details = &entry["details"];
+    assert_eq!(details["redirects_created"], 1, "{details:#}");
     let mut keys: Vec<&str> = details
         .as_object()
         .expect("details")
@@ -455,19 +465,28 @@ async fn a_move_changes_paths_and_order_only_and_is_audited_and_emitted() {
     assert_eq!(details["to_parent"], id("leaf.home"));
     assert_eq!(details["position"], "last");
     assert_eq!(details["changes"], output["changes"]);
-    assert_eq!(details["redirects_created"], output["redirects_created"]);
     let events = events_named(&app, "LeafMoved");
     assert_eq!(events.len(), 1, "{events:?}");
     assert_eq!(events[0]["leaf"], id("leaf.team"));
     assert_eq!(events[0]["from_parent"], id("leaf.about"));
     assert_eq!(events[0]["to_parent"], id("leaf.home"));
-    assert_eq!(events[0]["redirects_created"], output["redirects_created"]);
+    assert_eq!(events[0]["redirects_created"], 1);
     assert_eq!(app.write_log().len(), 1);
 }
 
+/// The three public changes of a move of `leaf.about` under `leaf.services`.
+fn about_under_services() -> Value {
+    let about = id("leaf.about");
+    let team = id("leaf.team");
+    json!([
+        { "site": "demo-en", "leaf": about, "from": "/about", "to": "/services/about" },
+        { "site": "demo-en", "leaf": team, "from": "/about/team", "to": "/services/about/team" },
+        { "site": "demo-nl", "leaf": about, "from": "/over-ons", "to": "/diensten/over-ons" },
+    ])
+}
+
 #[laravel::test]
-async fn a_move_lists_the_public_changes_by_site_then_depth_first_and_keeps_the_statuses() {
-    // AC-STRUCT-02 without the automatic redirects, which the redirect store adds.
+async fn ac_struct_02_a_moved_subtree_lists_its_public_changes_by_site_then_depth_first() {
     let app = TestApp::fixture(Fixture::Ux).await;
 
     let output = move_as(
@@ -480,20 +499,84 @@ async fn a_move_lists_the_public_changes_by_site_then_depth_first_and_keeps_the_
     .await
     .expect("paula moves about");
 
-    let about = id("leaf.about");
-    let team = id("leaf.team");
-    assert_eq!(
-        output["changes"],
-        json!([
-            { "site": "demo-en", "leaf": about, "from": "/about", "to": "/services/about" },
-            { "site": "demo-en", "leaf": team, "from": "/about/team", "to": "/services/about/team" },
-            { "site": "demo-nl", "leaf": about, "from": "/over-ons", "to": "/diensten/over-ons" },
-        ])
-    );
+    assert_eq!(output["redirects_created"], 3, "{output:#}");
+    assert_eq!(output["changes"], about_under_services());
     assert_eq!(
         get(&app, "leaf.about", "demo-nl").await["status"],
         "changed"
     );
+}
+
+#[laravel::test]
+async fn ac_struct_15_move_preview_shows_the_changes_and_writes_nothing() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let input = json!({ "leaf": id("leaf.about"), "parent": id("leaf.services") });
+
+    let paula = app
+        .as_user("paula")
+        .read_json("move_preview", input.clone())
+        .await
+        .expect("paula previews the move");
+    let eddie = app
+        .as_user("eddie")
+        .read_json("move_preview", input)
+        .await
+        .expect_err("eddie holds no move");
+
+    assert_eq!(paula["changes"], about_under_services(), "{paula:#}");
+    assert_eq!(eddie.kind, ErrorKind::PermissionDenied, "{eddie}");
+    assert!(app.write_log().is_empty());
+    assert_eq!(get(&app, "leaf.about", "demo-en").await["path"], "/about");
+}
+
+#[laravel::test]
+async fn move_preview_answers_with_the_error_and_the_redirects_of_the_move() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let preview = async |leaf: &str, parent: &str| {
+        app.as_user("paula")
+            .read_json(
+                "move_preview",
+                json!({ "leaf": id(leaf), "parent": id(parent) }),
+            )
+            .await
+    };
+
+    let about = preview("leaf.about", "leaf.services")
+        .await
+        .expect("a move paula may do");
+    let contact = preview("leaf.contact", "leaf.services")
+        .await
+        .expect("a move without public paths");
+    let own = preview("leaf.about", "leaf.team")
+        .await
+        .expect_err("a leaf never moves into its own subtree");
+    let unknown = app
+        .as_user("paula")
+        .read_json(
+            "move_preview",
+            json!({ "leaf": oxleaf::id::LeafId::new(), "parent": id("leaf.home") }),
+        )
+        .await
+        .expect_err("an unknown leaf");
+
+    assert_eq!(about["redirects"], 3, "{about:#}");
+    assert_eq!(contact, json!({ "changes": [], "redirects": 0 }));
+    assert_eq!(reason(&own, ErrorKind::NotAllowedHere), "own_subtree");
+    assert_eq!(unknown.kind, ErrorKind::NotFound, "{unknown}");
+    assert_eq!(app.database().count("oxleaf_redirects").await, 2);
+    assert!(events_named(&app, "LeafMoved").is_empty());
+    assert!(app.write_log().is_empty());
+    let moved = move_as(
+        &app,
+        "paula",
+        "leaf.about",
+        Some("leaf.services"),
+        json!({}),
+    )
+    .await
+    .expect("the move itself");
+    assert_eq!(moved["changes"], about["changes"]);
+    assert_eq!(moved["redirects_created"], about["redirects"]);
 }
 
 #[laravel::test]

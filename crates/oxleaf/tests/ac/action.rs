@@ -771,6 +771,74 @@ async fn ac_action_62_capability_gated_reads_name_the_missing_capability() {
 }
 
 #[laravel::test]
+async fn ac_action_64_move_preview_returns_the_changes_and_redirects_of_the_move() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let team = fixture_id("leaf.team").to_string();
+
+    let preview = app
+        .as_user("paula")
+        .read_json(
+            "move_preview",
+            json!({ "leaf": team, "parent": fixture_id("leaf.services").to_string() }),
+        )
+        .await
+        .expect("paula previews the move");
+
+    assert_eq!(
+        preview,
+        json!({
+            "changes": [
+                { "site": "demo-en", "leaf": team, "from": "/about/team", "to": "/services/team" }
+            ],
+            "redirects": 1
+        })
+    );
+    let read = app
+        .as_user("ada")
+        .read_json("leaf_get", json!({ "leaf": team, "site": "demo-en" }))
+        .await
+        .expect("ada reads team");
+    assert_eq!(read["path"], "/about/team");
+}
+
+#[laravel::test]
+async fn ac_action_69_the_automatic_redirect_event_follows_the_action_event() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let seen = app.events().len();
+
+    app.as_user("paula")
+        .dispatch_json(
+            "leaf_move",
+            json!({
+                "leaf": fixture_id("leaf.team").to_string(),
+                "parent": fixture_id("leaf.services").to_string(),
+            }),
+        )
+        .await
+        .expect("paula moves team");
+
+    let emitted: Vec<Value> = app.events()[seen..]
+        .iter()
+        .map(ContentEvent::to_json)
+        .collect();
+    let names: Vec<&str> = emitted
+        .iter()
+        .map(|event| event["event"].as_str().expect("a name"))
+        .collect();
+    assert_eq!(names, ["LeafMoved", "RedirectCreated"], "{emitted:#?}");
+    assert_eq!(emitted[1]["site"], "demo-en");
+    assert_eq!(emitted[1]["from"], "/about/team");
+    assert_eq!(emitted[1]["origin"], "automatic");
+    let audit = app
+        .as_user("ada")
+        .read_json("audit_list", json!({}))
+        .await
+        .expect("ada reads the audit log");
+    assert_eq!(audit["total"], 11, "{audit:#}");
+    assert_eq!(audit["items"][0]["code"], "moved");
+}
+
+#[laravel::test]
 async fn ac_action_65_a_token_may_not_read_token_list_or_session_get() {
     let app = TestApp::fixture(Fixture::Ux).await;
     let agent = app.as_token("token.contentAgent");
@@ -830,8 +898,10 @@ async fn the_reads_of_the_slice_are_in_the_registry_with_their_meta() {
             ("leaf_list", false, true, false),
             ("leaf_search", false, true, true),
             ("leaf_usages", false, true, false),
+            ("move_preview", false, true, false),
             ("presence_poll", false, false, false),
             ("preview_url", false, false, false),
+            ("redirect_list", false, true, false),
             ("refs_resolve", false, false, false),
             ("revision_get", false, true, false),
             ("revision_list", false, true, false),
@@ -1194,6 +1264,18 @@ async fn the_outputs_of_the_reads_fit_their_output_schemas() {
         ("folder_list", json!({})),
         ("extension_list", json!({})),
         (
+            "move_preview",
+            json!({
+                "leaf": fixture_id("leaf.about").to_string(),
+                "parent": fixture_id("leaf.services").to_string(),
+            }),
+        ),
+        ("redirect_list", json!({ "site": "demo-en" })),
+        (
+            "redirect_list",
+            json!({ "site": "demo-en", "q": "about", "origin": "automatic" }),
+        ),
+        (
             "upload_url",
             json!({ "filename": "notes.pdf", "size": 10, "folder": "documents" }),
         ),
@@ -1425,6 +1507,9 @@ const ASSET_ACTIONS: [&str; 5] = [
     "folder_delete",
 ];
 
+/// The redirect actions.
+const REDIRECT_ACTIONS: [&str; 3] = ["redirect_create", "redirect_delete", "redirect_update"];
+
 /// The nine user-only actions so far in wire-name order.
 const USER_ACTIONS: [Expected; 9] = [
     Expected {
@@ -1536,6 +1621,7 @@ async fn the_user_account_and_token_actions_are_in_the_registry_with_the_meta_an
         .map(|row| row.wire)
         .chain(LEAF_ACTIONS)
         .chain(ASSET_ACTIONS)
+        .chain(REDIRECT_ACTIONS)
         .collect();
     expected.sort_unstable();
     assert_eq!(wire_names, expected, "the registry is sorted by wire name");
@@ -1769,6 +1855,18 @@ async fn the_outputs_of_the_user_account_and_token_actions_fit_their_output_sche
         ),
         ("folder_create", json!({ "folder": "press" })),
         ("folder_delete", json!({ "folder": "press" })),
+        (
+            "redirect_create",
+            json!({ "site": "demo-en", "from": "/schema", "to": { "leaf": uid("leaf.about") } }),
+        ),
+        (
+            "redirect_update",
+            json!({ "redirect": uid("redirect.oldContact"), "type": 302 }),
+        ),
+        (
+            "redirect_delete",
+            json!({ "redirect": uid("redirect.aboutUs") }),
+        ),
     ] {
         let output = ada
             .dispatch_json(wire, input)
@@ -1781,9 +1879,19 @@ async fn the_outputs_of_the_user_account_and_token_actions_fit_their_output_sche
         checked.push(wire);
     }
     assert_eq!(checked.len(), actions.all().len());
-    // Every change wrote one audit entry, emitted one event and recorded one write.
-    assert_eq!(app.events().len(), 26);
-    assert_eq!(app.write_log().len(), 26);
+    // Every change wrote one audit entry, emitted its own event and recorded one write; the move
+    // also emitted one `RedirectCreated` for the automatic redirect it wrote.
+    let events = app.events();
+    assert_eq!(events.len(), 30);
+    let automatic: Vec<Value> = events
+        .iter()
+        .map(ContentEvent::to_json)
+        .filter(|event| event["event"] == "RedirectCreated" && event["origin"] == "automatic")
+        .collect();
+    assert_eq!(automatic.len(), 1, "{automatic:#?}");
+    assert_eq!(automatic[0]["action"], "MoveLeaf");
+    assert_eq!(automatic[0]["from"], "/about/team");
+    assert_eq!(app.write_log().len(), 29);
 }
 
 #[laravel::test]

@@ -69,6 +69,8 @@ mod pvw;
 mod query;
 #[path = "ac/rbac.rs"]
 mod rbac;
+#[path = "ac/redirect.rs"]
+mod redirect;
 #[path = "ac/relidx.rs"]
 mod relidx;
 #[path = "ac/render.rs"]
@@ -90,8 +92,12 @@ mod schema;
 mod schemas;
 #[path = "ac/sdiff.rs"]
 mod sdiff;
+#[path = "ac/seo.rs"]
+mod seo;
 #[path = "ac/shared.rs"]
 mod shared;
+#[path = "ac/sitemap.rs"]
+mod sitemap;
 #[path = "ac/store.rs"]
 mod store;
 #[path = "ac/structure.rs"]

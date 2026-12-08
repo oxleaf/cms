@@ -5,16 +5,17 @@
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::publish::record_path_changes;
 use crate::action::events;
 use crate::action::{
-    Action, ActionCx, ActionMeta, AuditDraft, Error, EventMeta, Outcome, Permission,
+    Action, ActionCx, ActionMeta, AuditDraft, ContentEvent, Error, EventMeta, Outcome, Permission,
+    Read, ReadCx, ReadMeta,
 };
 use crate::audit::{AuditTargetDraft, TargetKind};
 use crate::auth::LeafAction;
+use crate::delivery::redirects::{self, RedirectChange};
 use crate::id::LeafId;
 use crate::site::tree::{self, Parent, PlannedMove, Position, Reordering};
-use crate::storage::{LocalizationState, PathChange, StorageRead as _};
+use crate::storage::{LeafSummary, LocalizationState, PathChange, StorageRead as _};
 
 /// One public path that a move changed: the leaf is enabled on the site and has a live version
 /// there. Not storage's `PathChange`, which lists every changed path.
@@ -110,15 +111,12 @@ impl Action for MoveLeaf {
     /// sites. A parent of another site group is no place in this tree: the permission is evaluated
     /// as for the root, and the tree rules then refuse the parent.
     async fn authorize(&self, cx: &mut ActionCx<'_>) -> Result<(), Error> {
-        let group = site_group(cx, self.leaf).await?;
-        let new_parent = match self.parent {
+        let leaf = cx.tx().localizations(self.leaf).await?;
+        let parent = match self.parent {
+            Some(parent) => Some(cx.tx().localizations(parent).await?),
             None => None,
-            Some(parent) => match cx.tx().localizations(parent).await?.first() {
-                None => return Err(Error::not_found("leaf", parent.to_string())),
-                Some(row) if row.site_group == group => Some(parent),
-                Some(_) => None,
-            },
         };
+        let new_parent = new_parent(self.leaf, &leaf, self.parent, parent.as_deref())?;
         cx.access()
             .subtree_move(cx.principal(), self.leaf, Some(new_parent))
             .await
@@ -147,17 +145,20 @@ impl Action for MoveLeaf {
         }
         let now = cx.now();
         tree::write_move(cx.tx(), leaf, &mut planned, now).await?;
-        let redirects_created = record_path_changes(cx.tx(), &planned.public);
+        let recorded = redirects::record_at(cx.tx(), &redirect_changes(&planned), now).await?;
+        let redirects_created = recorded.count();
         let changes: Vec<UrlChange> = planned.public.iter().map(UrlChange::from).collect();
         let position = self.position.unwrap_or_default();
 
-        let event = events::LeafMoved {
-            meta: EventMeta::new(Self::META.name, cx.principal(), now),
+        let meta = EventMeta::new(Self::META.name, cx.principal(), now);
+        let mut emitted: Vec<Box<dyn ContentEvent>> = vec![Box::new(events::LeafMoved {
+            meta: meta.clone(),
             leaf,
             from_parent: planned.from_parent,
             to_parent: planned.to_parent,
             redirects_created,
-        };
+        })];
+        emitted.extend(recorded.events(&meta));
         let audit = AuditDraft {
             target: Some(target(cx, leaf).await?),
             site: None,
@@ -176,7 +177,7 @@ impl Action for MoveLeaf {
             changes,
             redirects_created,
         };
-        Ok(Outcome::changed(output, audit, vec![Box::new(event)]))
+        Ok(Outcome::changed(output, audit, emitted))
     }
 }
 
@@ -270,8 +271,128 @@ impl Action for ReorderLeaf {
     }
 }
 
-/// What the two structural actions need to be listed: `move` somewhere.
+/// What the two structural actions and `move_preview` need to be listed: `move` somewhere.
 const MOVE: &[Permission] = &[Permission::Leaf(LeafAction::Move)];
+
+/// The automatic redirects a planned move records: one per public path that changes, in the order
+/// of the move's changes. Paths of non-routable leaves answer nothing, so they get none.
+fn redirect_changes(planned: &PlannedMove) -> Vec<RedirectChange> {
+    if !planned.routable {
+        return Vec::new();
+    }
+    planned
+        .public
+        .iter()
+        .map(|change| RedirectChange {
+            site: change.site.clone(),
+            leaf: change.leaf,
+            old_path: Some(change.old_path.clone()),
+            new_path: change.new_path.clone(),
+        })
+        .collect()
+}
+
+/// The new parent as the permission check of a move sees it, from the localizations of the leaf
+/// and of the parent: `None` for the root, and also for a parent of another site group, which is no
+/// place in this tree (the tree rules refuse it later).
+///
+/// # Errors
+///
+/// `NotFound` for a leaf or a parent that does not exist.
+fn new_parent(
+    leaf: LeafId,
+    rows: &[LeafSummary],
+    parent: Option<LeafId>,
+    parent_rows: Option<&[LeafSummary]>,
+) -> Result<Option<LeafId>, Error> {
+    let Some(group) = rows.first().map(|row| row.site_group.as_str()) else {
+        return Err(Error::not_found("leaf", leaf.to_string()));
+    };
+    let Some(parent) = parent else {
+        return Ok(None);
+    };
+    match parent_rows.and_then(<[LeafSummary]>::first) {
+        None => Err(Error::not_found("leaf", parent.to_string())),
+        Some(row) if row.site_group == group => Ok(Some(parent)),
+        Some(_) => Ok(None),
+    }
+}
+
+/// The input of `move_preview`: the impact of a `MoveLeaf` with the same input, before it runs.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MovePreview {
+    /// The leaf to move, with its subtree.
+    pub leaf: LeafId,
+    /// The new parent leaf. Left out or `null`: the root that fits the content type.
+    #[serde(default)]
+    #[schemars(extend("x-oxleaf-nullable" = true))]
+    pub parent: Option<LeafId>,
+    /// The place among the new siblings: `"first"`, `"last"` (the default), `{ "before": <leaf
+    /// id> }` or `{ "after": <leaf id> }`.
+    #[serde(default)]
+    #[schemars(extend("default" = "last"))]
+    pub position: Option<Position>,
+}
+
+/// What `move_preview` returns.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct MoveImpact {
+    /// The public paths the move would change, as `MoveLeaf` would return them.
+    pub changes: Vec<UrlChange>,
+    /// The number of automatic redirects the move would create.
+    pub redirects: u32,
+}
+
+/// `move_preview`: the URL changes and the number of automatic redirects of a move, or the error
+/// the move would fail with. It needs what `MoveLeaf` needs and writes nothing.
+impl Read for MovePreview {
+    type Output = MoveImpact;
+    const META: ReadMeta = ReadMeta {
+        name: "move_preview",
+        struct_name: "MovePreview",
+        title: "Preview a move",
+        description: "Shows which public URLs a move of a leaf would change and how many \
+                      automatic redirects it would create, or the error the move would fail with. \
+                      Nothing is moved.",
+        needs: MOVE,
+        user_only: false,
+        cli: true,
+        mcp: false,
+    };
+
+    async fn run(self, cx: &ReadCx<'_>) -> Result<MoveImpact, Error> {
+        let storage = cx.storage();
+        let rows = storage.localizations(self.leaf).await?;
+        let parent_rows = match self.parent {
+            Some(parent) => Some(storage.localizations(parent).await?),
+            None => None,
+        };
+        let new_parent = new_parent(self.leaf, &rows, self.parent, parent_rows.as_deref())?;
+        cx.access()
+            .subtree_move(cx.principal(), self.leaf, Some(new_parent))
+            .await?;
+        // The checks of the move run in a transaction that is always rolled back.
+        let mut tx = cx.source().begin().await?;
+        let planned = tree::plan_checked_move(
+            &mut tx,
+            self.leaf,
+            Parent::from(self.parent),
+            self.position.unwrap_or_default(),
+        )
+        .await;
+        tx.rollback().await?;
+        let planned = planned?;
+        let redirects = redirect_changes(&planned)
+            .iter()
+            .filter(|change| change.old_path.as_deref() != Some(change.new_path.as_str()))
+            .count();
+        Ok(MoveImpact {
+            changes: planned.public.iter().map(UrlChange::from).collect(),
+            redirects: u32::try_from(redirects).unwrap_or(u32::MAX),
+        })
+    }
+}
 
 /// The site group of a leaf in the tree or in the trash.
 ///

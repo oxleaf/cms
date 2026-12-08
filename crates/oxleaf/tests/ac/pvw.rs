@@ -455,6 +455,21 @@ async fn ac_pvw_18_autosave_reload_shows_each_saved_draft() {
 }
 
 #[laravel::test]
+async fn ac_pvw_19_a_token_request_with_a_trailing_slash_is_a_preview_not_a_redirect() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let url = url_of(&app, "leaf.about", "demo-en").await;
+    let token = token_of(&url);
+
+    let response = get_on(&app, "demo-en", &format!("/about/?token={token}")).await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    assert_eq!(response.header("location"), None);
+    let props = response.json();
+    assert_eq!(props["leaf"]["id"], id("leaf.about"));
+    assert_eq!(props["preview"]["leaf_id"], id("leaf.about"), "{props:#}");
+}
+
+#[laravel::test]
 async fn ac_pvw_20_a_handshake_fault_suppresses_the_ready_message_once() {
     let app = TestApp::fixture(Fixture::Ux).await;
     app.faults()

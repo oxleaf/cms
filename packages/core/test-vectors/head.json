@@ -1,0 +1,295 @@
+[
+  {
+    "name": "title-fallback",
+    "input": {
+      "title": "Hello Oxleaf",
+      "canonical": "http://localhost:8000/news/hello-oxleaf",
+      "preview": false,
+      "seo": {
+        "meta_title": "",
+        "meta_description": "",
+        "og_image": null,
+        "no_index": false
+      },
+      "og_image_transform": null
+    },
+    "seo": {
+      "title": "Hello Oxleaf",
+      "description": null,
+      "canonical": "http://localhost:8000/news/hello-oxleaf",
+      "robots": null,
+      "og_image": null
+    }
+  },
+  {
+    "name": "meta-title-and-description",
+    "input": {
+      "title": "About us",
+      "canonical": "http://localhost:8000/about",
+      "preview": false,
+      "seo": {
+        "meta_title": "  Team Oxleaf ",
+        "meta_description": "\tWe build a CMS.\n",
+        "og_image": null,
+        "no_index": false
+      },
+      "og_image_transform": null
+    },
+    "seo": {
+      "title": "Team Oxleaf",
+      "description": "We build a CMS.",
+      "canonical": "http://localhost:8000/about",
+      "robots": null,
+      "og_image": null
+    }
+  },
+  {
+    "name": "whitespace-only-meta-title",
+    "input": {
+      "title": "About us",
+      "canonical": "http://localhost:8000/about",
+      "preview": false,
+      "seo": {
+        "meta_title": "   ",
+        "meta_description": "\n \t",
+        "og_image": null,
+        "no_index": false
+      },
+      "og_image_transform": null
+    },
+    "seo": {
+      "title": "About us",
+      "description": null,
+      "canonical": "http://localhost:8000/about",
+      "robots": null,
+      "og_image": null
+    }
+  },
+  {
+    "name": "no-index",
+    "input": {
+      "title": "About us",
+      "canonical": "http://localhost:8000/about",
+      "preview": false,
+      "seo": {
+        "meta_title": "",
+        "meta_description": "",
+        "og_image": null,
+        "no_index": true
+      },
+      "og_image_transform": null
+    },
+    "seo": {
+      "title": "About us",
+      "description": null,
+      "canonical": "http://localhost:8000/about",
+      "robots": "noindex",
+      "og_image": null
+    }
+  },
+  {
+    "name": "preview",
+    "input": {
+      "title": "Product",
+      "canonical": "http://localhost:8000/categories/product",
+      "preview": true,
+      "seo": null,
+      "og_image_transform": null
+    },
+    "seo": {
+      "title": "Product",
+      "description": null,
+      "canonical": "http://localhost:8000/categories/product",
+      "robots": "noindex",
+      "og_image": null
+    }
+  },
+  {
+    "name": "og-image-original",
+    "input": {
+      "title": "About us",
+      "canonical": "http://localhost:8000/about",
+      "preview": false,
+      "seo": {
+        "meta_title": "",
+        "meta_description": "",
+        "og_image": {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "kind": "image",
+          "filename": "hero.jpg",
+          "media_type": "image/jpeg",
+          "size": 421888,
+          "url": "https://cdn.example.com/assets/hero.jpg",
+          "width": 2400,
+          "height": 1600,
+          "alt": "Snowy mountains at sunrise",
+          "title": "",
+          "credit": "",
+          "focal_point": null,
+          "transforms": {
+            "wide": {
+              "src": "https://cdn.example.com/t/wide-1200.jpg",
+              "width": 1200,
+              "height": 500,
+              "sources": [
+                {
+                  "type": "image/webp",
+                  "srcset": "https://cdn.example.com/t/wide-1200.webp 1200w"
+                },
+                {
+                  "type": "image/jpeg",
+                  "srcset": "https://cdn.example.com/t/wide-1200.jpg 1200w"
+                }
+              ]
+            }
+          }
+        },
+        "no_index": false
+      },
+      "og_image_transform": null
+    },
+    "seo": {
+      "title": "About us",
+      "description": null,
+      "canonical": "http://localhost:8000/about",
+      "robots": null,
+      "og_image": {
+        "url": "https://cdn.example.com/assets/hero.jpg",
+        "width": 2400,
+        "height": 1600,
+        "alt": "Snowy mountains at sunrise"
+      }
+    }
+  },
+  {
+    "name": "og-image-transform",
+    "input": {
+      "title": "About us",
+      "canonical": "http://localhost:8000/about",
+      "preview": false,
+      "seo": {
+        "meta_title": "",
+        "meta_description": "",
+        "og_image": {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "kind": "image",
+          "filename": "hero.jpg",
+          "media_type": "image/jpeg",
+          "size": 421888,
+          "url": "https://cdn.example.com/assets/hero.jpg",
+          "width": 2400,
+          "height": 1600,
+          "alt": "Snowy mountains at sunrise",
+          "title": "",
+          "credit": "",
+          "focal_point": null,
+          "transforms": {
+            "wide": {
+              "src": "https://cdn.example.com/t/wide-1200.jpg",
+              "width": 1200,
+              "height": 500,
+              "sources": [
+                {
+                  "type": "image/webp",
+                  "srcset": "https://cdn.example.com/t/wide-1200.webp 1200w"
+                },
+                {
+                  "type": "image/jpeg",
+                  "srcset": "https://cdn.example.com/t/wide-1200.jpg 1200w"
+                }
+              ]
+            }
+          }
+        },
+        "no_index": false
+      },
+      "og_image_transform": "wide"
+    },
+    "seo": {
+      "title": "About us",
+      "description": null,
+      "canonical": "http://localhost:8000/about",
+      "robots": null,
+      "og_image": {
+        "url": "https://cdn.example.com/t/wide-1200.jpg",
+        "width": 1200,
+        "height": 500,
+        "alt": "Snowy mountains at sunrise"
+      }
+    }
+  },
+  {
+    "name": "og-image-relative-url",
+    "input": {
+      "title": "About us",
+      "canonical": "http://localhost:8000/about",
+      "preview": false,
+      "seo": {
+        "meta_title": "",
+        "meta_description": "",
+        "og_image": {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "kind": "image",
+          "filename": "hero.jpg",
+          "media_type": "image/jpeg",
+          "size": 421888,
+          "url": "/storage/assets/hero.jpg",
+          "width": 2400,
+          "height": 1600,
+          "alt": "",
+          "title": "",
+          "credit": "",
+          "focal_point": null,
+          "transforms": {
+            "card": {
+              "src": "/t/card-600.jpg",
+              "width": 600,
+              "height": 400,
+              "sources": [
+                {
+                  "type": "image/webp",
+                  "srcset": "/t/card-600.webp 600w"
+                },
+                {
+                  "type": "image/jpeg",
+                  "srcset": "/t/card-600.jpg 600w"
+                }
+              ]
+            }
+          }
+        },
+        "no_index": false
+      },
+      "og_image_transform": "wide"
+    },
+    "seo": {
+      "title": "About us",
+      "description": null,
+      "canonical": "http://localhost:8000/about",
+      "robots": null,
+      "og_image": {
+        "url": "http://localhost:8000/storage/assets/hero.jpg",
+        "width": 2400,
+        "height": 1600,
+        "alt": ""
+      }
+    }
+  },
+  {
+    "name": "non-routable",
+    "input": {
+      "title": "Main menu",
+      "canonical": null,
+      "preview": false,
+      "seo": null,
+      "og_image_transform": null
+    },
+    "seo": {
+      "title": "Main menu",
+      "description": null,
+      "canonical": null,
+      "robots": null,
+      "og_image": null
+    }
+  }
+]

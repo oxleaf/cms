@@ -13,10 +13,11 @@ use serde_json::{Map, Value};
 use super::BoxFuture;
 use super::plan::{FieldPlan, PropsPlan, ResolvedRefs, map_fields, props_plan};
 use super::props::{
-    Alternate, AssetRef, LeafData, LeafMeta, LeafProps, LeafRef, NotFoundProps, OgImage, PropMap,
-    PropValue, SeoProps, SiteProps,
+    Alternate, AssetRef, LeafData, LeafMeta, LeafProps, LeafRef, NotFoundProps, PropMap, PropValue,
+    SeoProps, SiteProps,
 };
 use super::renderer::Delivery;
+use super::seo::{SeoInput, derive_seo};
 use crate::action::{Error, ErrorData, ErrorKind};
 use crate::id::{AssetId, LeafId};
 use crate::schema::{FieldType, Fields, RefTarget, SchemaDescription};
@@ -135,6 +136,8 @@ pub(crate) struct PageBuild {
     pub(crate) variant: Variant,
     pub(crate) extension_variant: Variant,
     pub(crate) draft_layout_leaf: Option<LeafId>,
+    /// Preview props: their `seo.robots` is "noindex".
+    pub(crate) preview: bool,
 }
 
 impl PropsBuilder {
@@ -184,6 +187,7 @@ impl PropsBuilder {
                 variant,
                 extension_variant: variant,
                 draft_layout_leaf: (variant == Variant::Draft).then_some(leaf),
+                preview: false,
             },
         )
         .await
@@ -295,6 +299,7 @@ impl PropsBuilder {
             variant: Variant::Live,
             extension_variant: Variant::Live,
             draft_layout_leaf: None,
+            preview: false,
         };
         self.build_loaded(site, stored, build).await
     }
@@ -326,7 +331,7 @@ impl PropsBuilder {
         let data = self.leaf_data_of(site, &stored, &refs)?;
         let alternates = self.alternates(site, &stored.summary).await?;
         let ancestors = self.ancestors(site, build.leaf).await?;
-        let seo = self.seo(site, &data);
+        let seo = self.seo(site, &data, build.preview);
         let mut props = LeafProps {
             leaf: data.leaf,
             fields: data.fields,
@@ -654,7 +659,7 @@ impl PropsBuilder {
     }
 
     /// The SEO members of a page from its first `Seo` field, with the fallbacks.
-    fn seo(&self, site: &Site, data: &LeafData) -> SeoProps {
+    fn seo(&self, site: &Site, data: &LeafData, preview: bool) -> SeoProps {
         let seo = self
             .plans
             .get(&data.leaf.content_type)
@@ -663,58 +668,14 @@ impl PropsBuilder {
                 Some(PropValue::Struct(fields)) => Some(fields),
                 _ => None,
             });
-        let text = |key: &str| {
-            seo.and_then(|fields| match fields.get(key) {
-                Some(PropValue::Plain(Value::String(text))) => {
-                    Some(text.trim()).filter(|text| !text.is_empty())
-                }
-                _ => None,
-            })
-        };
-        let no_index = seo.is_some_and(|fields| {
-            matches!(
-                fields.get("no_index"),
-                Some(PropValue::Plain(Value::Bool(true)))
-            )
-        });
-        let og_image = seo
-            .and_then(|fields| match fields.get("og_image") {
-                Some(PropValue::Asset(Some(asset))) => Some(asset),
-                _ => None,
-            })
-            .filter(|asset| asset.kind == crate::asset::AssetKind::Image)
-            .map(|asset| {
-                let transform = self
-                    .delivery
-                    .og_transform()
-                    .and_then(|handle| asset.transforms.get(handle));
-                let (url, width, height) = match transform {
-                    Some(transform) => (
-                        transform.src.clone(),
-                        Some(transform.width),
-                        Some(transform.height),
-                    ),
-                    None => (asset.url.clone(), asset.width, asset.height),
-                };
-                let url = if url.starts_with('/') {
-                    format!("{}{url}", site.origin())
-                } else {
-                    url
-                };
-                OgImage {
-                    url,
-                    width,
-                    height,
-                    alt: asset.alt.clone(),
-                }
-            });
-        SeoProps {
-            title: text("meta_title").map_or_else(|| data.leaf.title.clone(), str::to_owned),
-            description: text("meta_description").map(str::to_owned),
-            canonical: data.leaf.url.clone(),
-            robots: no_index.then(|| "noindex".to_owned()),
-            og_image,
-        }
+        derive_seo(SeoInput {
+            title: &data.leaf.title,
+            canonical: data.leaf.url.as_deref(),
+            preview,
+            seo,
+            og_image_transform: self.delivery.og_transform(),
+            site_origin: site.origin(),
+        })
     }
 }
 

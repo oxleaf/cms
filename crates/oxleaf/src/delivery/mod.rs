@@ -20,6 +20,12 @@
 //! A request with a valid [`PreviewTokens`] token renders a leaf's working draft for the admin's
 //! preview frame; the reads `preview_url` ([`PreviewUrl`]) and `refs_resolve` ([`RefsResolve`])
 //! give the admin the frame's URL and the resolved forms of unsaved references.
+//!
+//! [`derive_seo`] gives the SEO members of a page and [`SeoProps::head`] its head tags; every site
+//! serves its sitemap at `{prefix}/sitemap.xml`, with or without a renderer.
+//!
+//! [`redirects`] stores the redirects of each site, manages the manual ones through actions and
+//! answers a path that no leaf answers.
 
 #![allow(
     clippy::result_large_err,
@@ -32,8 +38,11 @@ mod plan;
 mod preview;
 mod props;
 mod reads;
+pub mod redirects;
 mod renderer;
 pub mod richtext;
+mod seo;
+mod sitemap;
 mod url;
 
 use std::future::Future;
@@ -57,6 +66,8 @@ pub use self::renderer::{
     Delivery, PageBinding, PreviewMode, RenderContext, Renderer, SITEMAP_PAGE_SIZE,
 };
 pub use self::richtext::{RICH_TEXT_MAX_DEPTH, RenderOptions, RichText};
+pub use self::seo::{SeoInput, derive_seo};
+pub(crate) use self::sitemap::register as register_sitemap;
 pub use self::url::{UrlPolicy, sanitize_url};
 
 /// A boxed future that can move between threads: what the methods of [`Renderer`] and

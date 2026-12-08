@@ -27,8 +27,8 @@
 //! snapshot. `user`, `invitation` and `ui_state` write through `oxleaf::auth::provision` and
 //! the auth module's store, `audit` through `AuditLog::append`, and `token` through
 //! `oxleaf::auth::provision::token`, `folder` and `asset` through the asset library
-//! (`oxleaf::asset::import`), and `schedule` through the schedule store. Redirects arrive with
-//! their store.
+//! (`oxleaf::asset::import`), `schedule` through the schedule store, and `redirect` through the
+//! redirect store.
 //!
 //! A stamp names its actor with the name `oxleaf_users` holds for the user; a token actor with the
 //! name the token store holds for the token and the name of its owner. A user without a row (a
@@ -51,10 +51,12 @@ use crate::audit::{
 use crate::auth::provision::{self, ProvisionToken};
 use crate::auth::{TokenScopes, UserStatus};
 use crate::clock::TestClock;
+use crate::delivery::redirects::store as redirect_store;
+use crate::delivery::redirects::{Redirect, RedirectOrigin, RedirectStatus, RedirectTarget};
 use crate::editorial::RevisionEvent;
 use crate::editorial::revision::{self, Pointers, Record};
 use crate::editorial::schedule::store::{self as schedule_store, NewSchedule};
-use crate::id::{AssetId, LeafId, RevisionId, TokenId, UserId};
+use crate::id::{AssetId, LeafId, RedirectId, RevisionId, TokenId, UserId};
 use crate::schema::{ApplyError, AssetFacts, Fields, LeafFacts, RefLookup, SchemaDescription};
 use crate::site::SiteRegistry;
 use crate::storage::{
@@ -840,6 +842,51 @@ impl<'a> SeedWriter<'a> {
             None => crate::asset::import(&mut tx, asset).await,
         };
         imported.unwrap_or_else(|error| panic!("seed: the asset {name}: {error}"));
+        close(&mut self.pending, self.batching, tx, name).await;
+    }
+
+    /// A redirect under a symbolic name, through the redirect store, created and last changed at
+    /// the app clock's time: `to` is `{ "leaf": "@id:<name>" }` (or a leaf's UUID) or
+    /// `{ "url": "<path or URL>" }`, `redirect_type` 301 or 302, `origin` `automatic` or
+    /// `manual`. It writes no audit entry and emits no event.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a target, type or origin of another form, and when the redirect cannot be stored.
+    pub async fn redirect(
+        &mut self,
+        name: &str,
+        site: &str,
+        from: &str,
+        to: Value,
+        redirect_type: u16,
+        origin: &str,
+    ) {
+        let id = RedirectId::from_uuid(self.remember(name)).expect("a fixture id is never nil");
+        let to: RedirectTarget = serde_json::from_value(self.substitute(to))
+            .unwrap_or_else(|error| panic!("seed: the target of {name}: {error}"));
+        let status = RedirectStatus::from_code(i64::from(redirect_type))
+            .unwrap_or_else(|| panic!("seed: the type of {name} is {redirect_type}"));
+        let origin = RedirectOrigin::from_stored(origin)
+            .unwrap_or_else(|| panic!("seed: the origin of {name} is {origin:?}"));
+        let Some(target) = &self.target else {
+            return;
+        };
+        let at = crate::clock::truncate_to_millis(crate::clock::Clock::now(target.clock));
+        let redirect = Redirect {
+            id,
+            site: site.to_owned(),
+            from: from.to_owned(),
+            to,
+            status,
+            origin,
+            created_at: at,
+            updated_at: at,
+        };
+        let mut tx = open(&mut self.pending, target, name).await;
+        tx.scope(async |tx| redirect_store::insert(&tx.framework(), &redirect).await)
+            .await
+            .unwrap_or_else(|error| panic!("seed: the redirect {name}: {error}"));
         close(&mut self.pending, self.batching, tx, name).await;
     }
 

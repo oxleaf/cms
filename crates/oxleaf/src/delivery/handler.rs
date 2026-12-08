@@ -18,11 +18,12 @@ use laravel::routing::Router;
 use super::builder::{PageBuild, PropsBuilder};
 use super::preview::PreviewTokens;
 use super::props::{LeafProps, PreviewInfo};
+use super::redirects::{Lookup, lookup};
 use super::renderer::{Delivery, PreviewMode, RenderContext, Renderer};
 use crate::action::{Error, ErrorData, ErrorKind};
 use crate::schema::{PreviewTarget, SchemaDescription};
 use crate::site::{Site, SiteContext, SiteRegistry};
-use crate::storage::{Storage, StoredLeaf, Variant};
+use crate::storage::{Reader, Storage, StoredLeaf, Variant};
 
 /// The first path segment that never names a page: the leaves under it are data, read through
 /// layout leaves and references.
@@ -95,6 +96,8 @@ pub struct SiteHandler {
     builder: Arc<PropsBuilder>,
     delivery: Arc<Delivery>,
     tokens: Arc<PreviewTokens>,
+    /// Reads the site's redirects on the default connection.
+    reader: Reader,
 }
 
 impl std::fmt::Debug for SiteHandler {
@@ -111,7 +114,9 @@ async fn site_handler(
     builder: Arc<PropsBuilder>,
     delivery: Arc<Delivery>,
     tokens: Arc<PreviewTokens>,
+    container: laravel::container::Container,
 ) -> laravel::Result<SiteHandler> {
+    let reader = crate::install::storage_reader(&container).await?;
     Ok(SiteHandler {
         storage,
         schema,
@@ -119,6 +124,7 @@ async fn site_handler(
         builder,
         delivery,
         tokens,
+        reader,
     })
 }
 
@@ -164,11 +170,11 @@ impl SiteHandler {
             return Ok(Resolution::Page(Box::new(props)));
         }
         Ok(match self.redirect(site, path).await? {
-            Some((location, status)) => Resolution::Redirect {
+            Lookup::Location(location, status) => Resolution::Redirect {
                 location: with_query(&location, request.query),
                 status,
             },
-            None => Resolution::NotFound,
+            Lookup::NotFound | Lookup::Nothing => Resolution::NotFound,
         })
     }
 
@@ -219,6 +225,7 @@ impl SiteHandler {
                 variant: Variant::Draft,
                 extension_variant: Variant::Draft,
                 draft_layout_leaf: Some(claims.leaf),
+                preview: true,
             };
             self.builder.build_loaded(site, draft, build).await?
         } else {
@@ -234,10 +241,10 @@ impl SiteHandler {
                 variant: Variant::Live,
                 extension_variant: Variant::Draft,
                 draft_layout_leaf: Some(claims.leaf),
+                preview: true,
             };
             self.builder.build_loaded(site, answering, build).await?
         };
-        props.seo.robots = Some("noindex".to_owned());
         props.preview = Some(self.preview_info(claims.leaf, site, &content_type));
         Ok(Resolution::Page(Box::new(props)))
     }
@@ -274,18 +281,17 @@ impl SiteHandler {
         }
     }
 
-    /// The site's redirect from a path, as a location and a status. The site has no redirects yet,
-    /// so no path has one.
-    #[allow(
-        clippy::unused_async,
-        reason = "the lookup reads storage once redirects are stored"
-    )]
-    async fn redirect(
-        &self,
-        _site: &Site,
-        _path: &str,
-    ) -> Result<Option<(String, RedirectStatus)>, Error> {
-        Ok(None)
+    /// What the site's redirects answer for a path: a location with a status, not found (a leaf
+    /// target that cannot be reached, a loop, too many hops), or nothing.
+    async fn redirect(&self, site: &Site, path: &str) -> Result<Lookup, Error> {
+        lookup(
+            &self.reader.exec(),
+            self.storage.as_ref(),
+            &self.schema,
+            site,
+            path,
+        )
+        .await
     }
 
     /// The HTTP answer to a request of the fallback route.
@@ -315,6 +321,7 @@ impl SiteHandler {
         };
         let response = match resolution {
             Resolution::Page(props) => {
+                laravel::head::merge(props.seo.head(&props.alternates));
                 let mut response = self.render(renderer.as_ref(), &cx, &props).await?;
                 if props.preview.is_some() {
                     preview_headers(&mut response, self.sites.admin_origin());

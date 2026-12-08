@@ -17,20 +17,20 @@ use serde_json::{Value, json};
 use super::store::{self, Schedule, Time};
 use crate::action::events::{LeafPublished, LeafUnpublished, LeafUnscheduled};
 use crate::action::{
-    Action, ActionCx, ActionMeta, Actor, AuditDraft, Dispatcher, Error, ErrorData, ErrorKind,
-    EventMeta, Outcome, Principal,
+    Action, ActionCx, ActionMeta, Actor, AuditDraft, ContentEvent, Dispatcher, Error, ErrorData,
+    ErrorKind, EventMeta, Outcome, Principal,
 };
 use crate::audit::{ActorKind, ActorRef};
-use crate::editorial::publish::{head, publish_problems, record_path_changes, target_of};
+use crate::editorial::publish::{
+    head, publish_problems, record_descendants, record_publish, target_of,
+};
 use crate::editorial::revision::{self, Pointers, Record};
 use crate::editorial::save;
 use crate::editorial::{ExecutedJob, JobOutcome, RevisionEvent, ScheduledJob};
 use crate::id::RevisionId;
 use crate::schema::Problem;
 use crate::site::tree;
-use crate::storage::{
-    DocKind, LeafSummary, NewRevision, PathChange, PublishFrom, StorageRead as _, Variant,
-};
+use crate::storage::{DocKind, LeafSummary, NewRevision, PublishFrom, StorageRead as _, Variant};
 
 /// The job's name, and the `job` of its executed operations.
 pub(crate) const NAME: &str = "schedule.run_due";
@@ -144,7 +144,8 @@ impl Action for PublishScheduled {
             ));
         }
 
-        let redirects_created = record_path_changes(cx.tx(), &changes);
+        let recorded = record_publish(cx, &summary, &changes).await?;
+        let redirects_created = recorded.count();
         cx.tx()
             .publish(leaf, &site, PublishFrom::Scheduled, stamp.clone())
             .await?;
@@ -174,14 +175,16 @@ impl Action for PublishScheduled {
         store::finish(cx.tx(), id).await?;
         let after = head(cx.tx(), leaf, &site).await?;
 
-        let event = LeafPublished {
-            meta: EventMeta::new(Self::META.name, cx.principal(), now),
+        let meta = EventMeta::new(Self::META.name, cx.principal(), now);
+        let mut events: Vec<Box<dyn ContentEvent>> = vec![Box::new(LeafPublished {
+            meta: meta.clone(),
             leaf,
             site: site.clone(),
             revision,
             redirects_created,
             scheduled: true,
-        };
+        })];
+        events.extend(recorded.events(&meta));
         let audit = AuditDraft {
             target: Some(target_of(leaf, &after)),
             site: Some(site),
@@ -193,11 +196,7 @@ impl Action for PublishScheduled {
                 "redirects_created": redirects_created,
             }),
         };
-        Ok(Outcome::changed(
-            Some(JobOutcome::Done),
-            audit,
-            vec![Box::new(event)],
-        ))
+        Ok(Outcome::changed(Some(JobOutcome::Done), audit, events))
     }
 }
 
@@ -285,11 +284,8 @@ impl Action for UnpublishScheduled {
             }
             _ => Vec::new(),
         };
-        let descendants: Vec<PathChange> = changes
-            .into_iter()
-            .filter(|change| change.leaf != leaf)
-            .collect();
-        let redirects_created = record_path_changes(cx.tx(), &descendants);
+        let recorded = record_descendants(cx, leaf, &changes).await?;
+        let redirects_created = recorded.count();
         store::finish(cx.tx(), id).await?;
         let revision = revision::record(
             cx.tx(),
@@ -308,13 +304,15 @@ impl Action for UnpublishScheduled {
         .number;
         let after = head(cx.tx(), leaf, &site).await?;
 
-        let event = LeafUnpublished {
-            meta: EventMeta::new(Self::META.name, cx.principal(), now),
+        let meta = EventMeta::new(Self::META.name, cx.principal(), now);
+        let mut events: Vec<Box<dyn ContentEvent>> = vec![Box::new(LeafUnpublished {
+            meta: meta.clone(),
             leaf,
             site: site.clone(),
             revision,
             scheduled: true,
-        };
+        })];
+        events.extend(recorded.events(&meta));
         let audit = AuditDraft {
             target: Some(target_of(leaf, &after)),
             site: Some(site),
@@ -324,11 +322,7 @@ impl Action for UnpublishScheduled {
                 "redirects_created": redirects_created,
             }),
         };
-        Ok(Outcome::changed(
-            Some(JobOutcome::Done),
-            audit,
-            vec![Box::new(event)],
-        ))
+        Ok(Outcome::changed(Some(JobOutcome::Done), audit, events))
     }
 }
 

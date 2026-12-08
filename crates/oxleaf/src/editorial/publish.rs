@@ -12,11 +12,12 @@ use super::schedule::store::{self, Time};
 use super::{KnownTargets, RevisionEvent, Status};
 use crate::action::events::{LeafPublished, LeafUnpublished};
 use crate::action::{
-    Action, ActionCx, ActionMeta, AuditDraft, Error, ErrorData, ErrorKind, EventMeta, Handle,
-    Outcome, Permission,
+    Action, ActionCx, ActionMeta, AuditDraft, ContentEvent, Error, ErrorData, ErrorKind, EventMeta,
+    Handle, Outcome, Permission,
 };
 use crate::audit::{AuditTargetDraft, TargetKind};
 use crate::auth::LeafAction;
+use crate::delivery::redirects::{self, Recorded, RedirectChange};
 use crate::id::{LeafId, RevisionId};
 use crate::schema::{Fields, Problem};
 use crate::site::tree;
@@ -137,7 +138,8 @@ impl Action for PublishLeaf {
             }
             _ => Vec::new(),
         };
-        let redirects_created = record_path_changes(cx.tx(), &changes);
+        let recorded = record_publish(cx, &summary, &changes).await?;
+        let redirects_created = recorded.count();
         cx.tx()
             .publish(leaf, &site, PublishFrom::Draft, stamp.clone())
             .await?;
@@ -173,14 +175,16 @@ impl Action for PublishLeaf {
             .await?;
         let after = head(cx.tx(), leaf, &site).await?;
 
-        let event = LeafPublished {
-            meta: EventMeta::new(Self::META.name, cx.principal(), now),
+        let meta = EventMeta::new(Self::META.name, cx.principal(), now);
+        let mut events: Vec<Box<dyn ContentEvent>> = vec![Box::new(LeafPublished {
+            meta: meta.clone(),
             leaf,
             site: site.clone(),
             revision,
             redirects_created,
             scheduled: false,
-        };
+        })];
+        events.extend(recorded.events(&meta));
         let audit = AuditDraft {
             target: Some(target_of(leaf, &after)),
             site: Some(site.clone()),
@@ -202,7 +206,7 @@ impl Action for PublishLeaf {
             published_at: Some(now),
             redirects_created,
         };
-        Ok(Outcome::changed(output, audit, vec![Box::new(event)]))
+        Ok(Outcome::changed(output, audit, events))
     }
 }
 
@@ -289,11 +293,8 @@ impl Action for UnpublishLeaf {
             }
             _ => Vec::new(),
         };
-        let descendants: Vec<PathChange> = changes
-            .into_iter()
-            .filter(|change| change.leaf != leaf)
-            .collect();
-        let redirects_created = record_path_changes(cx.tx(), &descendants);
+        let recorded = record_descendants(cx, leaf, &changes).await?;
+        let redirects_created = recorded.count();
         store::clear(cx.tx(), leaf, &site, Time::Unpublish).await?;
         let revision = revision::record(
             cx.tx(),
@@ -312,13 +313,15 @@ impl Action for UnpublishLeaf {
         .number;
         let after = head(cx.tx(), leaf, &site).await?;
 
-        let event = LeafUnpublished {
-            meta: EventMeta::new(Self::META.name, cx.principal(), now),
+        let meta = EventMeta::new(Self::META.name, cx.principal(), now);
+        let mut events: Vec<Box<dyn ContentEvent>> = vec![Box::new(LeafUnpublished {
+            meta: meta.clone(),
             leaf,
             site: site.clone(),
             revision,
             scheduled: false,
-        };
+        })];
+        events.extend(recorded.events(&meta));
         let audit = AuditDraft {
             target: Some(target_of(leaf, &after)),
             site: Some(site.clone()),
@@ -338,7 +341,7 @@ impl Action for UnpublishLeaf {
             published_at: None,
             redirects_created,
         };
-        Ok(Outcome::changed(output, audit, vec![Box::new(event)]))
+        Ok(Outcome::changed(output, audit, events))
     }
 }
 
@@ -438,11 +441,41 @@ fn missing_items(references: &[crate::schema::Reference]) -> Vec<Problem> {
     Vec::new()
 }
 
-/// Records the automatic redirects of the public paths that a slug taking effect changed, and
-/// returns how many it created. No redirect store exists yet, so it creates none.
-pub(crate) fn record_path_changes(tx: &mut Tx, changes: &[PathChange]) -> u32 {
-    let _ = (tx, changes);
-    0
+/// Records the automatic redirects of a publish of a leaf on its site: one change for the leaf,
+/// from the path it answered before (none without a live version) to the path it answers now, and
+/// one per descendant that answers its path when a slug took effect. `before` is the localization
+/// before the action, `changes` the path changes of the slug.
+///
+/// # Errors
+///
+/// The storage and database errors of the reads and writes.
+pub(crate) async fn record_publish(
+    cx: &mut ActionCx<'_>,
+    before: &LeafSummary,
+    changes: &[PathChange],
+) -> Result<Recorded, Error> {
+    let mut list: Vec<RedirectChange> = redirects::published(cx.schema(), before, changes)
+        .into_iter()
+        .collect();
+    list.extend(redirects::descendants(cx.tx(), before.id, changes).await?);
+    let now = cx.now();
+    redirects::record_at(cx.tx(), &list, now).await
+}
+
+/// Records the automatic redirects of a slug of `leaf` that took effect while the leaf itself
+/// answers no path: one per descendant that answers its path on the site.
+///
+/// # Errors
+///
+/// The storage and database errors of the reads and writes.
+pub(crate) async fn record_descendants(
+    cx: &mut ActionCx<'_>,
+    leaf: LeafId,
+    changes: &[PathChange],
+) -> Result<Recorded, Error> {
+    let list = redirects::descendants(cx.tx(), leaf, changes).await?;
+    let now = cx.now();
+    redirects::record_at(cx.tx(), &list, now).await
 }
 
 /// The localization of `leaf` on `site` as the transaction sees it now.

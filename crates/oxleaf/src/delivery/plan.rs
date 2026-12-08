@@ -12,7 +12,7 @@ use super::props::{
 use super::richtext;
 use super::url::{UrlPolicy, sanitize_url};
 use crate::id::{AssetId, LeafId};
-use crate::schema::{FieldDef, FieldKind, FieldType, SchemaDescription};
+use crate::schema::{ContentTypeDef, FieldDef, FieldKind, FieldType, SchemaDescription};
 
 /// The part of the schema description the mapping of fields to props values needs, for one
 /// content type. Both mapping functions, this crate's and the browser's, read only this.
@@ -113,6 +113,14 @@ impl schemars::JsonSchema for ResolvedRefs {
     }
 }
 
+/// The handle of a content type's first `Seo` field, if it has one.
+pub(crate) fn seo_field(def: &ContentTypeDef) -> Option<&str> {
+    def.fields
+        .iter()
+        .find(|field| matches!(&field.kind, FieldKind::Struct { group } if group == "seo"))
+        .map(|field| field.handle.as_str())
+}
+
 /// The plan of a content type, or `None` for a handle the description does not know.
 #[must_use]
 pub fn props_plan(schema: &SchemaDescription, content_type: &str) -> Option<PropsPlan> {
@@ -120,11 +128,7 @@ pub fn props_plan(schema: &SchemaDescription, content_type: &str) -> Option<Prop
     let mut plan = PropsPlan {
         content_type: def.handle.clone(),
         title_field: Some(def.title.clone()),
-        seo_field: def
-            .fields
-            .iter()
-            .find(|field| matches!(&field.kind, FieldKind::Struct { group } if group == "seo"))
-            .map(|field| field.handle.clone()),
+        seo_field: seo_field(def).map(str::to_owned),
         root: field_plans(&def.fields),
         blocks: BTreeMap::new(),
         structs: BTreeMap::new(),

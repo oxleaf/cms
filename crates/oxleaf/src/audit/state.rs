@@ -25,8 +25,9 @@ enum Lookup {
     Tokens,
     /// Assets: `trashed` in the trash, `gone` once purged.
     Assets,
-    /// No lookup is registered yet: the kind's table does not exist yet (redirects arrive with
-    /// delivery). A folder target has no identifier, so it always reads as `exists`.
+    /// Redirects: `exists` while the redirect's row exists, `gone` once it is deleted.
+    Redirects,
+    /// A folder target has no identifier, so it always reads as `exists`.
     Unregistered,
 }
 
@@ -37,7 +38,8 @@ fn lookup(kind: &TargetKind) -> Lookup {
         TargetKind::User | TargetKind::Extension(_) => Lookup::AlwaysExists,
         TargetKind::Token => Lookup::Tokens,
         TargetKind::Asset => Lookup::Assets,
-        TargetKind::Folder | TargetKind::Redirect => Lookup::Unregistered,
+        TargetKind::Redirect => Lookup::Redirects,
+        TargetKind::Folder => Lookup::Unregistered,
     }
 }
 
@@ -88,6 +90,17 @@ pub(super) async fn states(
             }
             Lookup::Assets => {
                 for (id, state) in crate::asset::target_states(exec, &ids).await? {
+                    states.insert((kind.clone(), id), state);
+                }
+            }
+            Lookup::Redirects => {
+                let existing = crate::delivery::redirects::store::existing_in(exec, &ids).await?;
+                for id in ids {
+                    let state = if existing.contains(&id) {
+                        TargetState::Exists
+                    } else {
+                        TargetState::Gone
+                    };
                     states.insert((kind.clone(), id), state);
                 }
             }

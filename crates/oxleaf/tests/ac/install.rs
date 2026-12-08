@@ -1,6 +1,7 @@
 //! INSTALL: the service provider and its boot checks.
 //!
-//! The tests whose names start with `ac_` are the checks of their ACs. AC-INSTALL-06 is a static
+//! The tests whose names start with `ac_` are the checks of their ACs. AC-INSTALL-05 runs on an
+//! empty database of the run's database, which it creates and removes. AC-INSTALL-06 is a static
 //! check (`tests/harness/checks/starter.checks.ts`). The checks of `oxleaf:user` run the `starter`
 //! binary, which the gate `build` builds.
 
@@ -110,6 +111,149 @@ async fn ac_install_04_check_3_stops_the_boot_before_check_4() {
         "{}",
         failure.message
     );
+}
+
+/// An empty database of the database the run tests on: a new SQLite file under
+/// `target/harness/db`, or a new Postgres database of the harness cluster. Dropping it removes it.
+struct EmptyDatabase {
+    connection: &'static str,
+    url: String,
+    place: EmptyPlace,
+}
+
+enum EmptyPlace {
+    Sqlite(std::path::PathBuf),
+    Postgres { maintenance: String, name: String },
+}
+
+impl EmptyDatabase {
+    async fn create() -> EmptyDatabase {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        match oxleaf::testing::current_db() {
+            oxleaf::testing::Db::Sqlite => {
+                let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../target/harness/db");
+                std::fs::create_dir_all(&directory).expect("the database directory");
+                let path = directory.join(format!("t_empty_{id}.sqlite"));
+                EmptyDatabase {
+                    connection: "sqlite",
+                    url: format!("sqlite://{}?mode=rwc", path.display()),
+                    place: EmptyPlace::Sqlite(path),
+                }
+            }
+            oxleaf::testing::Db::Postgres => {
+                use laravel::db::sqlx::{self, AssertSqlSafe, Connection as _};
+                let maintenance = std::env::var("OXLEAF_TEST_PG_URL")
+                    .expect("OXLEAF_TEST_PG_URL is not set; run: pnpm harness pg start");
+                let name = format!("oxleaf_t_empty_{id}");
+                let mut connection = sqlx::postgres::PgConnection::connect(&maintenance)
+                    .await
+                    .expect("the harness cluster");
+                sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE \"{name}\"")))
+                    .execute(&mut connection)
+                    .await
+                    .expect("an empty database");
+                let _ = connection.close().await;
+                let (server, _) = maintenance
+                    .split_once('?')
+                    .map_or((maintenance.as_str(), ""), |(server, query)| {
+                        (server, query)
+                    });
+                let base = server.rsplit_once('/').map_or(server, |(base, _)| base);
+                EmptyDatabase {
+                    connection: "postgres",
+                    url: format!("{base}/{name}"),
+                    place: EmptyPlace::Postgres { maintenance, name },
+                }
+            }
+        }
+    }
+
+    async fn remove(self) {
+        match self.place {
+            EmptyPlace::Sqlite(path) => {
+                for suffix in ["", "-wal", "-shm", "-journal"] {
+                    let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+                }
+            }
+            EmptyPlace::Postgres { maintenance, name } => {
+                use laravel::db::sqlx::{self, AssertSqlSafe, Connection as _};
+                if let Ok(mut connection) =
+                    sqlx::postgres::PgConnection::connect(&maintenance).await
+                {
+                    let _ = sqlx::raw_sql(AssertSqlSafe(format!(
+                        "DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"
+                    )))
+                    .execute(&mut connection)
+                    .await;
+                    let _ = connection.close().await;
+                }
+            }
+        }
+    }
+}
+
+#[laravel::test]
+async fn ac_install_05_the_app_boots_on_an_empty_database_and_migrate_creates_the_tables() {
+    let database = EmptyDatabase::create().await;
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_envs([
+            ("APP_URL", "http://localhost:8000"),
+            ("OXLEAF_SITE_LAB_EN_URL", "http://localhost:8000"),
+            ("OXLEAF_SITE_LAB_NL_URL", "http://localhost:8000"),
+            ("DB_CONNECTION", database.connection),
+            ("DATABASE_URL", database.url.as_str()),
+        ])
+        .with_providers(|providers| {
+            providers.add(OxleafServiceProvider::new(harness_mini::configure));
+        })
+        .create();
+
+    let booted = app.boot().await;
+    let migrated = app.command_args(["migrate", "--force"]).await;
+    let mut counts = Vec::new();
+    for table in [
+        "oxleaf_leaves",
+        "oxleaf_users",
+        "oxleaf_assets",
+        "oxleaf_redirects",
+    ] {
+        let count = app
+            .scope(async || laravel::db::table(table).count().await)
+            .await
+            .map_err(|error| format!("{error:#}"));
+        counts.push((table, count));
+    }
+    // Only the audit module names the audit log's table: an empty page of the log reads it.
+    let audit = app.resolve::<AuditLog>().await;
+    let audit_total = app
+        .scope(async || {
+            audit
+                .list(AuditList::default())
+                .await
+                .map(|page| page.total)
+        })
+        .await
+        .map_err(|error| error.to_string());
+    counts.push(("the audit log", audit_total));
+    app.resolve::<laravel::db::DatabaseManager>()
+        .await
+        .shutdown()
+        .await;
+    database.remove().await;
+
+    assert!(booted.is_ok(), "{booted:?}");
+    assert_eq!(
+        migrated.exit_code(),
+        0,
+        "{}\n{}",
+        migrated.output(),
+        migrated.error_output()
+    );
+    for (table, count) in counts {
+        assert_eq!(count, Ok(0), "{table}");
+    }
 }
 
 /// A valid password of 12 to 128 characters.

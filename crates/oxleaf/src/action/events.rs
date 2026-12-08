@@ -22,12 +22,14 @@
 //! disabling it on a site, of copying content into it from another site, the events of the
 //! user and account actions, each with the user it is about, of the token actions, each with the
 //! token and its owner, of finalizing an upload into the asset library, of changing and moving an
-//! asset, and of creating and deleting an asset folder.
+//! asset, of creating and deleting an asset folder, and of creating, changing and deleting a
+//! redirect.
 
 use laravel::time::Timestamp;
 
 use crate::asset::AssetKind;
-use crate::id::{AssetId, LeafId, TokenId, UserId};
+use crate::delivery::redirects::RedirectOrigin;
+use crate::id::{AssetId, LeafId, RedirectId, TokenId, UserId};
 use crate::site::StartFrom;
 use crate::site::translate::TranslateMode;
 use crate::storage::Version;
@@ -408,5 +410,48 @@ event! {
     FolderDeleted {
         /// The folder's path as stored.
         folder: String,
+    }
+}
+
+event! {
+    /// `CreateRedirect` created a manual redirect, or an action that changed a published path
+    /// wrote an automatic one.
+    RedirectCreated {
+        /// The redirect.
+        redirect: RedirectId,
+        /// Its site.
+        site: String,
+        /// Its path within the site.
+        from: String,
+        /// `manual` or `automatic`.
+        origin: RedirectOrigin,
+    }
+}
+
+event! {
+    /// `UpdateRedirect` changed the path, the target or the type of a manual redirect.
+    RedirectUpdated {
+        /// The redirect.
+        redirect: RedirectId,
+        /// Its site.
+        site: String,
+        /// Its path within the site, after the change.
+        from: String,
+        /// Its origin: `manual`.
+        origin: RedirectOrigin,
+    }
+}
+
+event! {
+    /// `DeleteRedirect` deleted a redirect.
+    RedirectDeleted {
+        /// The deleted redirect.
+        redirect: RedirectId,
+        /// Its site.
+        site: String,
+        /// Its path within the site.
+        from: String,
+        /// `manual` or `automatic`.
+        origin: RedirectOrigin,
     }
 }

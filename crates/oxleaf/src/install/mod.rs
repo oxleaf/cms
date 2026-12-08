@@ -338,6 +338,12 @@ impl ServiceProvider for OxleafServiceProvider {
             crate::delivery::register_routes(app, registry);
         }
 
+        // Every site's sitemap, with or without a renderer: system routes outside every middleware
+        // group, per site host and at the root.
+        if let Ok(registry) = sites {
+            crate::delivery::register_sitemap(app, registry);
+        }
+
         // The admin's request guard, a container service that
         // `Authenticate::via::<AdminSessions>()` resolves. The app's own auth configuration and its
         // session guard stay as they are.

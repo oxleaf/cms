@@ -11,7 +11,9 @@
 //! [`UnscheduleLeaf`] ([`LeafScheduleState`]), each with its own permission `publish` and both
 //! validation tiers before a document goes live; structural changes to the tree, with
 //! [`MoveLeaf`] ([`LeafMoved`], whose changed public paths are [`UrlChange`]s) and
-//! [`ReorderLeaf`] ([`LeafReordered`]), each with the permission `move` on the whole subtree, and
+//! [`ReorderLeaf`] ([`LeafReordered`]), each with the permission `move` on the whole subtree,
+//! the read [`MovePreview`] (`move_preview`, a [`MoveImpact`]) that shows a move's URL changes and
+//! automatic redirects before it runs, and
 //! switching a leaf on and off per site with [`EnableLeaf`] ([`LeafEnabled`]) and
 //! [`DisableLeaf`] ([`LeafDisabled`]), each with the permission `publish`; copying content
 //! from one site's document of a leaf into another's with [`TranslateLeaf`] ([`LeafTranslated`]),
@@ -71,7 +73,9 @@ pub use self::schedule::{LeafScheduleState, ScheduleLeaf, UnscheduleLeaf};
 pub(crate) use self::scheduler::OXLEAF_JOBS;
 pub use self::scheduler::{ExecutedJob, JobOutcome, ScheduledJob, SchedulerRunner};
 pub use self::search::{LeafSearch, SearchScope, SearchSort};
-pub use self::structure::{LeafMoved, LeafReordered, MoveLeaf, ReorderLeaf, UrlChange};
+pub use self::structure::{
+    LeafMoved, LeafReordered, MoveImpact, MoveLeaf, MovePreview, ReorderLeaf, UrlChange,
+};
 pub use self::translate::{LeafTranslated, TranslateLeaf};
 pub use self::update::UpdateLeaf;
 /// The one type of the `start_from` input of `EnableLeaf`: `oxleaf::site::StartFrom`.

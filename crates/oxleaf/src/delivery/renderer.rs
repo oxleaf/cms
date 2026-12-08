@@ -191,7 +191,7 @@ impl Delivery {
             self.sitemap_page_size = n;
         } else {
             self.errors.push(format!(
-                "the sitemap page size must be 1 to {SITEMAP_PAGE_SIZE}, not {n}"
+                "sitemap_page_size must be 1 to {SITEMAP_PAGE_SIZE}, not {n}"
             ));
         }
         self
@@ -234,7 +234,6 @@ impl Delivery {
     }
 
     /// The sitemap page size.
-    #[allow(dead_code, reason = "the sitemap reads it")]
     pub(crate) fn sitemap_size(&self) -> usize {
         self.sitemap_page_size
     }

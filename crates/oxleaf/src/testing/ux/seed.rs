@@ -10,7 +10,8 @@
 //! `oxleaf::auth::provision::token` at the time of its audit entry; from then on the stamps and the
 //! audit actor by the content agent take its names from the token store. The library's folders and
 //! five assets go in through `oxleaf::asset::import`, and the two schedules through the schedule
-//! store. The redirects, the trash items and `asset.oldBanner` arrive with their modules.
+//! store, and the two redirects of `demo-en` through the redirect store. The trash item
+//! `asset.oldBanner` arrives with its module.
 //!
 //! The writes follow the history the fixture describes, oldest first, with the app clock at each
 //! recorded time; the clock ends at `FIXTURE_NOW`. The users come before the leaves they wrote, so
@@ -24,6 +25,8 @@
 //! | 2026-11-10 09:05 | `ada`, CLI | the publish of each of them that has a live version; the scheduled unpublish of `leaf.winterSale` (`demo-en`) |
 //! | 2026-11-10 09:10 | `ada`, CLI | the save of `leaf.about` (`demo-nl`): its quote |
 //! | 2026-11-12 10:00 | `paula`, Admin | `leaf.oldPromo` to the trash |
+//! | 2026-11-15 10:00 | | the automatic redirect `/about-us` to `leaf.about` (301, `demo-en`) |
+//! | 2026-11-16 10:00 | | the manual redirect `/old-contact` to the URL `/contact` (301, `demo-en`) |
 //! | 2026-11-20 to 11-29 | as the history has it | `leaf.services`, `leaf.helloOxleaf` and `leaf.spring` on `demo-en`, each change with its audit entry (entries 1 to 4 and 7 to 9) |
 //! | 2026-11-25 10:00 | `ada`, Admin | the audit entry of the upload of `asset.heroMountains` (entry 5); the folders `images`, `images/team`, `documents` and `archive`, and the five assets of the library, from the files under `tests/fixtures/ux/assets/` |
 //! | 2026-11-26 12:00 | `paula`, Admin | the audit entry of the creation of `token.contentAgent` (entry 6), and the token: view and edit on `demo-en` and `demo-nl`, expires 2026-12-26 12:00, last used 2026-11-27 07:15 |
@@ -549,6 +552,28 @@ pub(crate) async fn load(seed: &mut SeedWriter<'_>) {
     // `leaf.oldPromo`, published, to the trash.
     seed.source(Source::Admin).at("2026-11-12T10:00:00Z");
     seed.trash_leaf("leaf.oldPromo", PAULA).await;
+
+    // The two redirects of `demo-en`.
+    seed.at("2026-11-15T10:00:00Z");
+    seed.redirect(
+        "redirect.aboutUs",
+        "demo-en",
+        "/about-us",
+        json!({ "leaf": "@id:leaf.about" }),
+        301,
+        "automatic",
+    )
+    .await;
+    seed.at("2026-11-16T10:00:00Z");
+    seed.redirect(
+        "redirect.oldContact",
+        "demo-en",
+        "/old-contact",
+        json!({ "url": "/contact" }),
+        301,
+        "manual",
+    )
+    .await;
 
     // The history, with its audit entries (each moves the clock to its own time).
     let [e1, e2, e3, e4, e5, e6, e7, e8, e9, e10] = audit_entries();

@@ -461,6 +461,30 @@ async fn ac_publish_10_publishing_a_draft_makes_revision_2_live() {
 }
 
 #[laravel::test]
+async fn ac_publish_11_publishing_a_pending_slug_moves_the_path_and_redirects_the_old_one() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let base = version(&app, "leaf.services", "demo-en").await;
+    app.as_user("paula")
+        .dispatch(UpdateLeaf {
+            slug: Some("what-we-do".to_owned()),
+            fields: None,
+            ..update("leaf.services", "demo-en", base, json!({}))
+        })
+        .await
+        .expect("paula saves the slug");
+
+    let published = publish_now(&app, "paula", "leaf.services", "demo-en")
+        .await
+        .expect("paula publishes services");
+
+    assert_eq!(published.path, "/what-we-do", "{published:?}");
+    assert_eq!(published.redirects_created, 1, "{published:?}");
+    let entry = newest_entry(&app).await;
+    assert_eq!(entry["code"], "published", "{entry:#}");
+    assert_eq!(entry["details"]["redirects_created"], 1, "{entry:#}");
+}
+
+#[laravel::test]
 async fn ac_publish_12_a_publish_supersedes_the_scheduled_publish_of_spring() {
     let app = TestApp::fixture(Fixture::Ux).await;
 

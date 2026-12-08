@@ -52,6 +52,8 @@ pub(crate) struct Planned {
     /// The changes of paths that are public before the move (the leaf is enabled there and has a
     /// live version): sites in the group's order, then depth-first in sibling order.
     pub(crate) public: Vec<PathChange>,
+    /// The leaf's content type is routable, and so is every leaf of its subtree.
+    pub(crate) routable: bool,
 }
 
 impl Planned {
@@ -293,6 +295,7 @@ pub(crate) async fn plan(
         current_index,
         index,
         public: Vec::new(),
+        routable,
     };
     if same_parent {
         return Ok(planned);

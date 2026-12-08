@@ -5,15 +5,17 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::RevisionEvent;
+use super::publish::record_descendants;
 use super::revision::{self, Pointers, Record};
 use super::save::{self, Draft, LeafSaved};
 use crate::action::events::LeafUpdated;
 use crate::action::{
-    Action, ActionCx, ActionMeta, AuditDraft, Error, ErrorData, ErrorKind, EventMeta, Handle,
-    Outcome, Permission,
+    Action, ActionCx, ActionMeta, AuditDraft, ContentEvent, Error, ErrorData, ErrorKind, EventMeta,
+    Handle, Outcome, Permission,
 };
 use crate::audit::{AuditTargetDraft, TargetKind};
 use crate::auth::LeafAction;
+use crate::delivery::redirects::Recorded;
 use crate::id::{LeafId, RevisionId};
 use crate::schema::{Applied, Fields, SchemaDescription};
 use crate::site::shared::{WriteContext, changed_shared_paths, sync_shared};
@@ -136,10 +138,16 @@ impl Action for UpdateLeaf {
             )
             .await
             .map_err(|error| save::refused(error, self.base_version))?;
-        if !summary.has_live && summary.slug.as_deref() != Some(draft_slug.as_str()) {
+        // A slug saved on a localization without a live version takes effect at once; the leaf
+        // answers no path, so only its descendants' public paths become redirects.
+        let redirects = if !summary.has_live && summary.slug.as_deref() != Some(draft_slug.as_str())
+        {
             let now = cx.now();
-            tree::apply_slug_at(cx.tx(), leaf, &site, &draft_slug, now).await?;
-        }
+            let changes = tree::apply_slug_at(cx.tx(), leaf, &site, &draft_slug, now).await?;
+            record_descendants(cx, leaf, &changes).await?
+        } else {
+            Recorded::default()
+        };
         let recorded = revision::record(
             cx.tx(),
             leaf,
@@ -182,8 +190,9 @@ impl Action for UpdateLeaf {
             )
         })?;
 
+        let meta = EventMeta::new(Self::META.name, cx.principal(), cx.now());
         let event = LeafUpdated {
-            meta: EventMeta::new(Self::META.name, cx.principal(), cx.now()),
+            meta: meta.clone(),
             leaf,
             site: site.clone(),
             version,
@@ -218,7 +227,9 @@ impl Action for UpdateLeaf {
             path: saved.path.unwrap_or_default(),
             synced_sites,
         };
-        let mut outcome = Outcome::changed(output, audit, vec![Box::new(event)]);
+        let mut events: Vec<Box<dyn ContentEvent>> = vec![Box::new(event)];
+        events.extend(redirects.events(&meta));
+        let mut outcome = Outcome::changed(output, audit, events);
         outcome.audit_entry = !recorded.coalesced;
         Ok(outcome)
     }
