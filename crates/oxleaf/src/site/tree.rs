@@ -7,13 +7,17 @@
 //!
 //! Other modules call the tree inside the transaction of their action: [`place_new`] checks where
 //! a new leaf goes and gives its slug and path, [`check_slug`] checks a slug for an existing leaf,
-//! and [`apply_slug`] makes a saved slug the current one and recomputes the paths below it.
+//! [`apply_slug`] makes a saved slug the current one and recomputes the paths below it,
+//! [`plan_move`] and [`move_leaf`] check and write a move of a leaf with its subtree, and
+//! [`reorder`] places a leaf among its siblings. [`panel_paths`] resolves the paths of a site
+//! group's panels to leaves.
 
 #![allow(
     clippy::result_large_err,
     reason = "the operations return oxleaf::Error, whose fields are part of the public API"
 )]
 
+mod moves;
 mod place;
 mod slug;
 
@@ -21,9 +25,16 @@ use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization as _;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory as _};
 
-pub(crate) use self::place::unknown_content_type;
+pub(crate) use self::moves::depth_first;
+pub use self::moves::{MovePlan, move_leaf, plan_move, reorder};
+pub(crate) use self::moves::{
+    Planned as PlannedMove, Reordering, plan as plan_checked_move, plan_reorder,
+    write as write_move, write_reorder,
+};
 pub use self::place::{NewLeafPlace, Parent, Placement, Position, place_new};
+pub(crate) use self::place::{first_slug, unknown_content_type};
 pub(crate) use self::slug::apply_at as apply_slug_at;
+pub(crate) use self::slug::descendants as descendants_on;
 pub(crate) use self::slug::taken as slug_taken;
 pub use self::slug::{apply_slug, check_slug};
 use super::Site;
@@ -178,6 +189,21 @@ pub(crate) fn path_of(parent: ParentRef, parent_path: &str, slug: &str) -> Strin
         ParentRef::Leaf(_) if parent_path == "/" => format!("/{slug}"),
         ParentRef::Leaf(_) => format!("{parent_path}/{slug}"),
     }
+}
+
+/// The leaves at the paths of a site group's panels, from the state the `Tx` sees: `leaf_at`
+/// answers the leaf, not in the trash, whose current path on the first site of the group (in group
+/// order) is the path. Every path the group's panels name is resolved at once, so the answer stays
+/// as it was read when the `Tx` writes afterwards.
+///
+/// # Errors
+///
+/// The storage errors of the read.
+pub async fn panel_paths(
+    tx: &mut crate::storage::Tx,
+    site_group: &str,
+) -> Result<impl crate::schema::PanelPaths + use<>, crate::action::Error> {
+    Ok(super::panel_paths::load(&mut tx.exec(), site_group).await?)
 }
 
 /// The absolute URL of a leaf at `path` on `site` (`Site::url`), or `None` for a non-routable leaf,

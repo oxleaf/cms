@@ -938,3 +938,34 @@ async fn a_scheduled_unpublish_without_a_live_version_only_removes_the_schedule(
     );
     assert!(events_named(&app, "LeafUnpublished").is_empty());
 }
+
+#[laravel::test]
+async fn ac_sched_25_a_scheduled_publish_runs_on_a_disabled_localization() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    app.as_user("paula")
+        .dispatch_json(
+            "leaf_disable",
+            json!({ "leaf": id("leaf.spring"), "site": "demo-en" }),
+        )
+        .await
+        .expect("paula disables spring on demo-en");
+
+    let executed = run_at(&app, "2026-12-08T09:00:01Z").await;
+    let between = get(&app, "leaf.spring", "demo-en").await;
+    app.as_user("paula")
+        .dispatch_json(
+            "leaf_enable",
+            json!({ "leaf": id("leaf.spring"), "site": "demo-en" }),
+        )
+        .await
+        .expect("paula enables spring again");
+
+    assert_eq!(
+        jobs_for(&executed, "leaf.spring"),
+        [("PublishScheduled".to_owned(), JobOutcome::Done)]
+    );
+    assert_eq!(between["status"], "disabled", "{between:#}");
+    let after = get(&app, "leaf.spring", "demo-en").await;
+    assert_eq!(after["status"], "published", "{after:#}");
+    assert_eq!(after["schedule"], Value::Null, "{after:#}");
+}

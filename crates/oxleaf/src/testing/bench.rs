@@ -168,6 +168,15 @@ pub async fn app(db: Db) -> TestApp {
     app
 }
 
+/// The words of the seed's generated texts as an endless stream: entries of the seed's fixed list
+/// of 64 lower-case words, drawn with the generator SplitMix64 seeded with `seed`. The seed draws
+/// its texts this way; a benchmark draws the texts of its writes from the same list, seeded with
+/// the sample number.
+pub fn words(seed: u64) -> impl Iterator<Item = &'static str> {
+    let mut generator = super::ux::bench::SplitMix64::new(seed);
+    std::iter::repeat_with(move || generator.word())
+}
+
 /// A duration in milliseconds with three decimals.
 fn milliseconds(duration: std::time::Duration) -> f64 {
     (duration.as_secs_f64() * 1_000_000.0).round() / 1_000.0
@@ -351,6 +360,17 @@ mod tests {
     }
 
     const BOTH: &[Db] = &[Db::Sqlite, Db::Postgres];
+
+    #[test]
+    fn the_word_stream_is_the_seed_generator_and_the_same_for_the_same_seed() {
+        let expected = crate::testing::ux::bench::SplitMix64::new(1_021).words(40);
+        let first: Vec<&str> = words(1_021).take(40).collect();
+        let again: Vec<&str> = words(1_021).take(40).collect();
+        let other: Vec<&str> = words(1_022).take(40).collect();
+        assert_eq!(first, expected);
+        assert_eq!(again, first);
+        assert_ne!(other, first);
+    }
 
     #[test]
     fn the_command_line_selects_a_database_and_one_ac() {

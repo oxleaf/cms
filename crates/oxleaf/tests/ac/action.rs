@@ -1383,10 +1383,15 @@ const REVOKE_NEEDS: &[oxleaf::action::Permission] = &[
 
 /// The leaf actions so far; [`the_leaf_actions_are_in_the_registry_with_the_meta_and_inputs`]
 /// checks their entries.
-const LEAF_ACTIONS: [&str; 7] = [
+const LEAF_ACTIONS: [&str; 12] = [
     "leaf_create",
+    "leaf_disable",
+    "leaf_enable",
+    "leaf_move",
     "leaf_publish",
+    "leaf_reorder",
     "leaf_schedule",
+    "leaf_translate",
     "leaf_unpublish",
     "leaf_unschedule",
     "leaf_update",
@@ -1601,6 +1606,14 @@ async fn the_outputs_of_the_user_account_and_token_actions_fit_their_output_sche
         .await
         .expect("ada reads leaf.services")["version"]
         .clone();
+    let about_nl_version = ada
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": uid("leaf.about"), "site": "demo-nl" }),
+        )
+        .await
+        .expect("ada reads leaf.about on demo-nl")["version"]
+        .clone();
     let mut versions = std::collections::HashMap::new();
     for name in ["leaf.home", "leaf.winterSale", "leaf.about", "leaf.spring"] {
         let version = ada
@@ -1704,6 +1717,29 @@ async fn the_outputs_of_the_user_account_and_token_actions_fit_their_output_sche
                 "base_version": versions["leaf.spring"],
             }),
         ),
+        (
+            "leaf_move",
+            json!({ "leaf": uid("leaf.team"), "parent": uid("leaf.home") }),
+        ),
+        (
+            "leaf_reorder",
+            json!({ "leaf": uid("leaf.contact"), "position": "first" }),
+        ),
+        (
+            "leaf_enable",
+            json!({ "leaf": uid("leaf.team"), "site": "demo-nl" }),
+        ),
+        (
+            "leaf_disable",
+            json!({ "leaf": uid("leaf.services"), "site": "demo-nl" }),
+        ),
+        (
+            "leaf_translate",
+            json!({
+                "leaf": uid("leaf.about"), "site": "demo-nl", "source": "demo-en",
+                "mode": "replace", "base_version": about_nl_version,
+            }),
+        ),
         ("asset_create", json!({ "upload": staged })),
         (
             "asset_update",
@@ -1728,8 +1764,8 @@ async fn the_outputs_of_the_user_account_and_token_actions_fit_their_output_sche
     }
     assert_eq!(checked.len(), actions.all().len());
     // Every change wrote one audit entry, emitted one event and recorded one write.
-    assert_eq!(app.events().len(), 21);
-    assert_eq!(app.write_log().len(), 21);
+    assert_eq!(app.events().len(), 26);
+    assert_eq!(app.write_log().len(), 26);
 }
 
 #[laravel::test]

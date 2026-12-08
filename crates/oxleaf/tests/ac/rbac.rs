@@ -2459,3 +2459,42 @@ async fn ac_rbac_35_the_default_administrator_holds_every_extension_capability()
     on_g_nl.expect("the administrator holds gate.pages.publish on g-nl");
     secrets.expect("the administrator holds gate.secrets");
 }
+
+#[laravel::test]
+async fn ac_rbac_24_translate_allows_a_copy_into_its_site_and_not_into_a_viewed_one() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let about = fixture_id("leaf.about").to_string();
+    let mut versions = Vec::new();
+    for site in ["demo-nl", "demo-en"] {
+        let detail = app
+            .as_user("tess")
+            .read_json("leaf_get", json!({ "leaf": about, "site": site }))
+            .await
+            .unwrap_or_else(|error| panic!("tess reads about on {site}: {error}"));
+        versions.push(detail["version"].clone());
+    }
+
+    let into_nl = app
+        .as_user("tess")
+        .dispatch_json(
+            "leaf_translate",
+            json!({
+                "leaf": about, "site": "demo-nl", "source": "demo-en", "base_version": versions[0],
+            }),
+        )
+        .await;
+    let into_en = app
+        .as_user("tess")
+        .dispatch_json(
+            "leaf_translate",
+            json!({
+                "leaf": about, "site": "demo-en", "source": "demo-nl", "base_version": versions[1],
+            }),
+        )
+        .await;
+
+    let into_nl = into_nl.expect("tess holds translate on demo-nl");
+    assert_eq!(into_nl["site"], "demo-nl", "{into_nl:#}");
+    let error = into_en.expect_err("tess only views demo-en");
+    assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
+}

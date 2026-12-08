@@ -12,7 +12,7 @@ use crate::site::Site;
 use crate::storage::{LeafSummary, LocalizationState, ParentRef, StorageRead as _, Tx};
 
 /// The most levels deep a leaf is: the home leaf and a child of `/_data` are level 1.
-const MAX_DEPTH: u32 = 32;
+pub(super) const MAX_DEPTH: u32 = 32;
 
 /// The parent of a leaf as an input names it: `Root` is the root that fits the leaf's content type
 /// (the routable root for a routable type, `/_data` for a non-routable one), so an input never
@@ -235,6 +235,68 @@ pub async fn place_new(tx: &mut Tx, new: NewLeafPlace<'_>) -> Result<Placement, 
     })
 }
 
+/// The slug and the path of the first localization of an existing leaf on a site, which `row`, the
+/// leaf's placeholder on that site, names: for the home leaf the empty string (a given slug other
+/// than `""` fails check 1); a given slug normalized and checked (checks 2 to 7); else one derived
+/// from `base`, the leaf's current slug on another site, with a numeric suffix where checks 5 and
+/// 7 need one. It first takes the row lock of the group's tree.
+///
+/// # Errors
+///
+/// `ValidationFailed` with one problem on `@slug`; `NotFound` for an unknown site; the storage
+/// errors of the reads.
+pub(crate) async fn first_slug(
+    tx: &mut Tx,
+    row: &LeafSummary,
+    given: Option<&str>,
+    base: &str,
+) -> Result<(String, String), Error> {
+    let shared = tx.shared();
+    let Some(site) = shared.sites.site(&row.site) else {
+        return Err(Error::not_found("site", row.site.as_str()));
+    };
+    crate::storage::lock_tree(&mut tx.exec(), site.site_group()).await?;
+    let parent_path = match row.parent {
+        ParentRef::Leaf(parent) => tx
+            .head(parent, site.handle())
+            .await?
+            .and_then(|parent| parent.path)
+            .unwrap_or_default(),
+        ParentRef::SiteRoot | ParentRef::DataRoot => String::new(),
+    };
+    let slug = if row.parent == ParentRef::SiteRoot {
+        slug::home(given)
+    } else {
+        let routable = match shared.schema.content_type(&row.content_type) {
+            Some(def) => def.routable,
+            None => row.parent != ParentRef::DataRoot && !parent_path.starts_with("/_data/"),
+        };
+        let place = SlugPlace {
+            sites: &shared.sites,
+            site,
+            routable,
+            parent: row.parent,
+            parent_path: &parent_path,
+            taken: tx
+                .find(&slug::children(site.handle(), row.parent, false))
+                .await?
+                .summaries
+                .into_iter()
+                .filter(|sibling| sibling.id != row.id)
+                .filter_map(|sibling| sibling.slug)
+                .collect(),
+            below: Vec::new(),
+        };
+        match given {
+            Some(given) => place.given(given),
+            None => place.derived_from(base, &row.content_type),
+        }
+    }
+    .map_err(|problem| Error::validation_failed(vec![problem]))?;
+    let path = path_of(row.parent, &parent_path, &slug);
+    Ok((slug, path))
+}
+
 /// The `InvalidInput` of a content type the schema description does not know.
 pub(crate) fn unknown_content_type(content_type: &str) -> Error {
     Error::invalid_input(
@@ -273,7 +335,7 @@ async fn parent_on(tx: &mut Tx, leaf: LeafId, site: &Site) -> Result<LeafSummary
 }
 
 /// The index of a sibling in the order, or `NotAllowedHere` with reason `not_a_sibling`.
-fn sibling_index(siblings: &[LeafSummary], sibling: LeafId) -> Result<usize, Error> {
+pub(super) fn sibling_index(siblings: &[LeafSummary], sibling: LeafId) -> Result<usize, Error> {
     siblings
         .iter()
         .position(|row| row.id == sibling)

@@ -4,7 +4,7 @@
 //! ACs stand on; they carry no AC ID. Every test runs on both databases.
 //!
 //! The ACs that read the UX fixture use "the UX anchors": a `PanelPaths` for the group `demo` built
-//! from the fixture's ids (`app.id(…)`).
+//! from the fixture's ids (`app.id(…)`); AC-PANEL-20 uses the `PanelPaths` the app provides.
 
 use std::sync::Arc;
 
@@ -463,6 +463,65 @@ async fn ac_panel_19_the_pages_tree_resolves_its_root_and_its_excluded_branches(
             },
         ]
     );
+}
+
+/// The ancestors of a leaf of the UX fixture as the stored tree has them now, the parent first.
+async fn stored_ancestors(ux: &Ux, leaf: LeafId) -> Vec<LeafId> {
+    let mut ancestors: Vec<LeafId> = ux
+        .app
+        .storage()
+        .ancestors(leaf, "demo-en")
+        .await
+        .expect("a read")
+        .into_iter()
+        .map(|summary| summary.id)
+        .collect();
+    ancestors.reverse();
+    ancestors
+}
+
+/// The handles of the panels of group `demo` that include a leaf of the UX fixture, with the
+/// `PanelPaths` the app provides, read in a transaction of the app's storage.
+async fn including_now(ux: &Ux, leaf: LeafId, content_type: &str) -> Vec<String> {
+    let ancestors = stored_ancestors(ux, leaf).await;
+    let place = LeafPlace {
+        id: leaf,
+        content_type,
+        ancestors: &ancestors,
+        under_data: false,
+    };
+    let mut tx = ux.app.storage().begin().await.expect("a transaction");
+    let paths = oxleaf::site::tree::panel_paths(&mut tx, "demo")
+        .await
+        .expect("the panel paths");
+    tx.rollback().await.expect("rolls back");
+    handles(&ux.description.panels_including("demo", &place, &paths))
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+#[laravel::test]
+async fn ac_panel_20_the_panel_paths_of_the_app_resolve_on_the_first_site_when_read() {
+    let ux = Ux::new().await;
+
+    let hello = including_now(&ux, ux.leaf("leaf.helloOxleaf"), "article").await;
+    ux.app
+        .as_user("paula")
+        .dispatch_json(
+            "leaf_move",
+            json!({ "leaf": ux.leaf("leaf.team"), "parent": ux.leaf("leaf.home") }),
+        )
+        .await
+        .expect("paula moves team under home");
+    let team = including_now(&ux, ux.leaf("leaf.team"), "page").await;
+
+    assert_eq!(hello, ["news"]);
+    assert_eq!(
+        stored_ancestors(&ux, ux.leaf("leaf.team")).await,
+        [ux.leaf("leaf.home")]
+    );
+    assert_eq!(team, ["pages"]);
 }
 
 #[laravel::test]

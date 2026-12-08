@@ -1893,3 +1893,60 @@ async fn ac_revision_21_a_save_and_a_publish_leave_earlier_revisions_unchanged()
         }
     }
 }
+
+#[laravel::test]
+async fn ac_revision_23_a_first_enable_records_revision_1_copied_or_created() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let ada = app.as_user("ada");
+
+    ada.dispatch_json(
+        "leaf_enable",
+        json!({
+            "leaf": id("leaf.team"), "site": "demo-nl",
+            "start_from": "copy", "source": "demo-en",
+        }),
+    )
+    .await
+    .expect("ada enables team as a copy");
+    ada.dispatch_json(
+        "leaf_enable",
+        json!({ "leaf": id("leaf.longPage"), "site": "demo-nl", "start_from": "empty" }),
+    )
+    .await
+    .expect("ada enables the long page empty");
+
+    let team = revision_list(&app, "ada", "leaf.team", "demo-nl").await;
+    assert_eq!(team.len(), 1, "{team:#?}");
+    assert_eq!(team[0]["number"], 1, "{team:#?}");
+    assert_eq!(team[0]["event"], "copied", "{team:#?}");
+    assert_eq!(team[0]["detail"], json!({ "from_site": "demo-en" }));
+    let long = revision_list(&app, "ada", "leaf.longPage", "demo-nl").await;
+    assert_eq!(long.len(), 1, "{long:#?}");
+    assert_eq!(long[0]["number"], 1, "{long:#?}");
+    assert_eq!(long[0]["event"], "created", "{long:#?}");
+}
+
+#[laravel::test]
+async fn ac_revision_22_a_copy_from_another_site_appends_a_revision_copied() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let base = current(&app, "tess", "leaf.about", "demo-nl").await;
+
+    app.as_user("tess")
+        .dispatch_json(
+            "leaf_translate",
+            json!({
+                "leaf": id("leaf.about"), "site": "demo-nl", "source": "demo-en",
+                "mode": "replace", "base_version": base.get(),
+            }),
+        )
+        .await
+        .expect("tess copies from demo-en");
+
+    let items = revision_list(&app, "ada", "leaf.about", "demo-nl").await;
+    let newest = &items[0];
+    assert_eq!(newest["number"], 4, "{newest:#}");
+    assert_eq!(newest["event"], "copied", "{newest:#}");
+    assert_eq!(newest["detail"], json!({ "from_site": "demo-en" }));
+    assert_eq!(newest["actor"]["kind"], "user", "{newest:#}");
+    assert_eq!(newest["actor"]["user"], id("user.tess"), "{newest:#}");
+}

@@ -49,6 +49,8 @@ mod imgfmt;
 mod index;
 #[path = "ac/install.rs"]
 mod install;
+#[path = "ac/l10n.rs"]
+mod l10n;
 #[path = "ac/ltree.rs"]
 mod ltree;
 #[path = "ac/mcp.rs"]
@@ -80,10 +82,16 @@ mod schema;
 mod schemas;
 #[path = "ac/sdiff.rs"]
 mod sdiff;
+#[path = "ac/shared.rs"]
+mod shared;
 #[path = "ac/store.rs"]
 mod store;
+#[path = "ac/structure.rs"]
+mod structure;
 #[path = "ac/tmode.rs"]
 mod tmode;
+#[path = "ac/transl.rs"]
+mod transl;
 #[path = "ac/tsgen.rs"]
 mod tsgen;
 #[path = "ac/upload.rs"]

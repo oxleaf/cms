@@ -1709,3 +1709,637 @@ async fn a_pending_slug_takes_effect_when_the_live_version_is_removed() {
         .expect("ada reads team");
     assert_eq!(team["path"], "/company/team");
 }
+
+/// `MoveLeaf` as a user: a leaf of the UX fixture under a parent (`None`: no `parent`), with more
+/// input members.
+#[allow(
+    clippy::result_large_err,
+    reason = "it hands on the dispatch's result, whose error is oxleaf::Error"
+)]
+async fn move_leaf(
+    app: &TestApp,
+    user: &str,
+    leaf: &str,
+    parent: Option<&str>,
+    more: Value,
+) -> Result<Value, Error> {
+    let mut input = json!({ "leaf": leaf });
+    if let Some(parent) = parent {
+        input["parent"] = Value::from(parent);
+    }
+    input
+        .as_object_mut()
+        .expect("an object")
+        .extend(more.as_object().expect("an object").clone());
+    app.as_user(user).dispatch_json("leaf_move", input).await
+}
+
+/// `ReorderLeaf` as a user: a leaf of the UX fixture to a position.
+#[allow(
+    clippy::result_large_err,
+    reason = "it hands on the dispatch's result, whose error is oxleaf::Error"
+)]
+async fn reorder(app: &TestApp, user: &str, leaf: &str, position: Value) -> Result<Value, Error> {
+    app.as_user(user)
+        .dispatch_json(
+            "leaf_reorder",
+            json!({ "leaf": id(leaf), "position": position }),
+        )
+        .await
+}
+
+/// The children of a leaf of the UX fixture on a site as (symbolic name, path), in order; a child
+/// that is none of `names` is named by its id.
+async fn ordered(app: &TestApp, parent: &str, site: &str, names: &[&str]) -> Vec<(String, Value)> {
+    children(app, &id(parent), site).await["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| {
+            let leaf = item["leaf"].as_str().expect("a leaf id");
+            let name = names
+                .iter()
+                .find(|name| id(name) == leaf)
+                .map_or_else(|| leaf.to_owned(), |name| (*name).to_owned());
+            (name, item["path"].clone())
+        })
+        .collect()
+}
+
+/// The names of `ordered`.
+fn names_of(children: &[(String, Value)]) -> Vec<&str> {
+    children.iter().map(|(name, _)| name.as_str()).collect()
+}
+
+/// The `path` of a leaf of the UX fixture on a site, as `ada` reads it.
+async fn path_of(app: &TestApp, leaf: &str, site: &str) -> Value {
+    leaf_get(app, "ada", leaf, site)
+        .await
+        .unwrap_or_else(|error| panic!("ada reads {leaf} on {site}: {error}"))["path"]
+        .clone()
+}
+
+#[laravel::test]
+async fn ac_ltree_33_a_reorder_changes_the_order_on_every_site_and_no_path() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let before_en = ordered(&app, "leaf.home", "demo-en", &HOME_CHILDREN).await;
+    let before_nl = ordered(&app, "leaf.home", "demo-nl", &HOME_CHILDREN).await;
+
+    reorder(
+        &app,
+        "paula",
+        "leaf.contact",
+        json!({ "before": id("leaf.services") }),
+    )
+    .await
+    .expect("paula reorders contact");
+
+    let expected = [
+        "leaf.about",
+        "leaf.contact",
+        "leaf.services",
+        "leaf.spring",
+        "leaf.longPage",
+        "leaf.news",
+        "leaf.categories",
+    ];
+    for (site, before) in [("demo-nl", before_nl), ("demo-en", before_en)] {
+        let after = ordered(&app, "leaf.home", site, &HOME_CHILDREN).await;
+        assert_eq!(names_of(&after), expected, "{site}");
+        for (name, path) in &after {
+            let old = before
+                .iter()
+                .find(|(old, _)| old == name)
+                .map(|(_, path)| path)
+                .expect("the same children");
+            assert_eq!(path, old, "{name} on {site}");
+        }
+    }
+}
+
+#[laravel::test]
+async fn ac_ltree_34_reorders_place_first_last_and_after_and_a_new_leaf_goes_last() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    reorder(&app, "paula", "leaf.news", json!("first"))
+        .await
+        .expect("news first");
+    reorder(&app, "paula", "leaf.about", json!("last"))
+        .await
+        .expect("about last");
+    reorder(
+        &app,
+        "paula",
+        "leaf.contact",
+        json!({ "after": id("leaf.news") }),
+    )
+    .await
+    .expect("contact after news");
+    let extra = created(
+        &app,
+        "ada",
+        tree_page(
+            "demo-en",
+            Some(id("leaf.home").as_str()),
+            json!({ "fields": { "title": "Extra" } }),
+        ),
+    )
+    .await;
+
+    let after = ordered(&app, "leaf.home", "demo-en", &HOME_CHILDREN).await;
+    let extra = leaf_of(&extra);
+    assert_eq!(
+        names_of(&after),
+        [
+            "leaf.news",
+            "leaf.contact",
+            "leaf.services",
+            "leaf.spring",
+            "leaf.longPage",
+            "leaf.categories",
+            "leaf.about",
+            extra.as_str(),
+        ]
+    );
+}
+
+#[laravel::test]
+async fn ac_ltree_37_a_leaf_never_moves_into_its_own_subtree() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let under_child = move_leaf(
+        &app,
+        "paula",
+        &id("leaf.about"),
+        Some(id("leaf.team").as_str()),
+        json!({}),
+    )
+    .await
+    .expect_err("team is below about");
+    let under_itself = move_leaf(
+        &app,
+        "paula",
+        &id("leaf.about"),
+        Some(id("leaf.about").as_str()),
+        json!({}),
+    )
+    .await
+    .expect_err("about itself");
+
+    assert_eq!(
+        reason(&under_child, ErrorKind::NotAllowedHere),
+        "own_subtree"
+    );
+    assert_eq!(
+        reason(&under_itself, ErrorKind::NotAllowedHere),
+        "own_subtree"
+    );
+    assert_eq!(path_of(&app, "leaf.about", "demo-en").await, "/about");
+}
+
+#[laravel::test]
+async fn ac_ltree_38_the_home_leaf_stays_and_no_leaf_moves_to_the_routable_root() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let home = move_leaf(
+        &app,
+        "paula",
+        &id("leaf.home"),
+        Some(id("leaf.about").as_str()),
+        json!({}),
+    )
+    .await
+    .expect_err("the home leaf is fixed");
+    let to_root = move_leaf(&app, "paula", &id("leaf.about"), None, json!({}))
+        .await
+        .expect_err("the routable root holds the home leaf");
+
+    assert_eq!(reason(&home, ErrorKind::NotAllowedHere), "home_fixed");
+    assert_eq!(reason(&to_root, ErrorKind::NotAllowedHere), "home_exists");
+}
+
+#[laravel::test]
+async fn ac_ltree_39_a_parent_of_another_site_group_is_refused() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let before = children(&app, &id("leaf.bHome"), "brand-b-en").await;
+
+    let moved = move_leaf(
+        &app,
+        "ada",
+        &id("leaf.about"),
+        Some(id("leaf.bHome").as_str()),
+        json!({}),
+    )
+    .await
+    .expect_err("bHome is in brand-b");
+    let made = create(
+        &app,
+        "ada",
+        tree_page(
+            "demo-en",
+            Some(id("leaf.bHome").as_str()),
+            json!({ "fields": { "title": "Across" } }),
+        ),
+    )
+    .await
+    .expect_err("bHome is in brand-b");
+
+    assert_eq!(
+        reason(&moved, ErrorKind::NotAllowedHere),
+        "other_site_group"
+    );
+    assert_eq!(reason(&made, ErrorKind::NotAllowedHere), "other_site_group");
+    assert_eq!(
+        children(&app, &id("leaf.bHome"), "brand-b-en").await,
+        before
+    );
+}
+
+#[laravel::test]
+async fn ac_ltree_40_a_move_keeps_to_the_allowed_child_types_and_the_routability() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let under_article = move_leaf(
+        &app,
+        "paula",
+        &id("leaf.about"),
+        Some(id("leaf.helloOxleaf").as_str()),
+        json!({}),
+    )
+    .await
+    .expect_err("an article takes no page");
+    let settings = move_leaf(
+        &app,
+        "paula",
+        &id("leaf.settings"),
+        Some(id("leaf.home").as_str()),
+        json!({}),
+    )
+    .await
+    .expect_err("settings is not routable");
+
+    assert_eq!(
+        reason(&under_article, ErrorKind::NotAllowedHere),
+        "child_type_not_allowed"
+    );
+    assert_eq!(
+        reason(&settings, ErrorKind::NotAllowedHere),
+        "mixed_routability"
+    );
+}
+
+#[laravel::test]
+async fn ac_ltree_41_a_move_recomputes_the_paths_of_the_subtree_on_every_site() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let slugs = async |leaf: &str| -> Vec<(String, Value)> {
+        let detail = leaf_get(&app, "ada", leaf, "demo-en")
+            .await
+            .expect("ada reads it");
+        let mut slugs = vec![("draft".to_owned(), detail["slug"].clone())];
+        for entry in detail["localizations"].as_array().expect("localizations") {
+            slugs.push((
+                entry["site"].as_str().expect("a site").to_owned(),
+                entry["slug"].clone(),
+            ));
+        }
+        slugs
+    };
+    let about_slugs = slugs("leaf.about").await;
+    let team_slugs = slugs("leaf.team").await;
+
+    move_leaf(
+        &app,
+        "paula",
+        &id("leaf.about"),
+        Some(id("leaf.services").as_str()),
+        json!({}),
+    )
+    .await
+    .expect("paula moves about");
+
+    assert_eq!(
+        path_of(&app, "leaf.about", "demo-en").await,
+        "/services/about"
+    );
+    assert_eq!(
+        path_of(&app, "leaf.about", "demo-nl").await,
+        "/diensten/over-ons"
+    );
+    assert_eq!(
+        path_of(&app, "leaf.team", "demo-en").await,
+        "/services/about/team"
+    );
+    assert_eq!(slugs("leaf.about").await, about_slugs);
+    assert_eq!(slugs("leaf.team").await, team_slugs);
+    let under = ordered(&app, "leaf.services", "demo-en", &["leaf.about"]).await;
+    assert_eq!(
+        under.last().map(|(name, _)| name.as_str()),
+        Some("leaf.about")
+    );
+}
+
+#[laravel::test]
+async fn ac_ltree_42_a_slug_a_sibling_under_the_new_parent_uses_rejects_the_move() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let taker = created(
+        &app,
+        "ada",
+        tree_page(
+            "demo-en",
+            Some(id("leaf.home").as_str()),
+            json!({ "slug": "team" }),
+        ),
+    )
+    .await;
+
+    let error = move_leaf(
+        &app,
+        "paula",
+        &id("leaf.team"),
+        Some(id("leaf.home").as_str()),
+        json!({}),
+    )
+    .await
+    .expect_err("team is taken under home");
+
+    assert_eq!(reason(&error, ErrorKind::Conflict), "slug_taken");
+    assert_eq!(
+        error.to_json()["error"]["details"]["clashes"],
+        json!([{ "site": "demo-en", "slug": "team", "path": "/team", "taken_by": leaf_of(&taker) }])
+    );
+    assert_eq!(path_of(&app, "leaf.team", "demo-en").await, "/about/team");
+}
+
+#[laravel::test]
+async fn ac_ltree_43_the_new_parent_must_be_enabled_where_the_leaf_is() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let about = move_leaf(
+        &app,
+        "paula",
+        &id("leaf.about"),
+        Some(id("leaf.longPage").as_str()),
+        json!({}),
+    )
+    .await
+    .expect_err("longPage has no localization on demo-nl");
+    let about_en = path_of(&app, "leaf.about", "demo-en").await;
+    let about_nl = path_of(&app, "leaf.about", "demo-nl").await;
+    let team = move_leaf(
+        &app,
+        "paula",
+        &id("leaf.team"),
+        Some(id("leaf.longPage").as_str()),
+        json!({}),
+    )
+    .await;
+
+    assert_eq!(reason(&about, ErrorKind::Conflict), "parent_not_enabled");
+    assert_eq!(
+        about.to_json()["error"]["details"]["sites"],
+        json!(["demo-nl"])
+    );
+    assert_eq!((about_en, about_nl), (json!("/about"), json!("/over-ons")));
+    team.expect("team is localized on demo-en only");
+    assert_eq!(
+        path_of(&app, "leaf.team", "demo-en").await,
+        "/long-page/team"
+    );
+}
+
+#[laravel::test]
+async fn ac_ltree_44_plan_move_lists_every_changed_path_and_writes_nothing() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let leaf = |name: &str| -> oxleaf::id::LeafId { id(name).parse().expect("a leaf id") };
+    let mut tx = app.storage().begin().await.expect("a transaction");
+
+    let plan = oxleaf::site::tree::plan_move(
+        &mut tx,
+        leaf("leaf.about"),
+        oxleaf::site::tree::Parent::Leaf(leaf("leaf.services")),
+        oxleaf::site::tree::Position::Last,
+    )
+    .await
+    .expect("the move is allowed");
+    let seen = oxleaf::storage::StorageRead::head(&tx, leaf("leaf.about"), "demo-en")
+        .await
+        .expect("a read")
+        .and_then(|summary| summary.path);
+    tx.rollback().await.expect("rolls back");
+
+    let changes: Vec<(oxleaf::id::LeafId, &str, &str, &str)> = plan
+        .changes
+        .iter()
+        .map(|change| {
+            (
+                change.leaf,
+                change.site.as_str(),
+                change.old_path.as_str(),
+                change.new_path.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            (leaf("leaf.about"), "demo-en", "/about", "/services/about"),
+            (
+                leaf("leaf.team"),
+                "demo-en",
+                "/about/team",
+                "/services/about/team"
+            ),
+            (
+                leaf("leaf.about"),
+                "demo-nl",
+                "/over-ons",
+                "/diensten/over-ons"
+            ),
+        ]
+    );
+    assert_eq!(seen.as_deref(), Some("/about"));
+    assert_eq!(path_of(&app, "leaf.about", "demo-en").await, "/about");
+}
+
+#[laravel::test]
+async fn ac_ltree_48_a_move_to_a_reserved_url_is_refused() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let nl = created(
+        &app,
+        "ada",
+        tree_page(
+            "demo-en",
+            Some(id("leaf.about").as_str()),
+            json!({ "slug": "nl" }),
+        ),
+    )
+    .await;
+    assert_eq!(nl["path"], "/about/nl");
+
+    let error = move_leaf(
+        &app,
+        "paula",
+        &leaf_of(&nl),
+        Some(id("leaf.home").as_str()),
+        json!({}),
+    )
+    .await
+    .expect_err("/nl is the prefix of demo-nl");
+
+    assert_eq!(reason(&error, ErrorKind::Conflict), "path_reserved");
+    let after = app
+        .as_user("ada")
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": leaf_of(&nl), "site": "demo-en" }),
+        )
+        .await
+        .expect("ada reads the leaf");
+    assert_eq!(after["path"], "/about/nl");
+}
+
+#[laravel::test]
+async fn ac_ltree_49_a_move_to_the_current_parent_only_changes_the_place() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let leaf = |name: &str| -> oxleaf::id::LeafId { id(name).parse().expect("a leaf id") };
+    let before_en = path_of(&app, "leaf.contact", "demo-en").await;
+    let before_nl = path_of(&app, "leaf.contact", "demo-nl").await;
+    let mut tx = app.storage().begin().await.expect("a transaction");
+    let plan = oxleaf::site::tree::plan_move(
+        &mut tx,
+        leaf("leaf.contact"),
+        oxleaf::site::tree::Parent::Leaf(leaf("leaf.home")),
+        oxleaf::site::tree::Position::First,
+    )
+    .await
+    .expect("the move is allowed");
+    tx.rollback().await.expect("rolls back");
+
+    move_leaf(
+        &app,
+        "paula",
+        &id("leaf.contact"),
+        Some(id("leaf.home").as_str()),
+        json!({ "position": "first" }),
+    )
+    .await
+    .expect("paula moves contact first");
+
+    let order = ordered(&app, "leaf.home", "demo-en", &HOME_CHILDREN).await;
+    assert_eq!(names_of(&order).first(), Some(&"leaf.contact"));
+    assert_eq!(path_of(&app, "leaf.contact", "demo-en").await, before_en);
+    assert_eq!(path_of(&app, "leaf.contact", "demo-nl").await, before_nl);
+    assert!(plan.changes.is_empty(), "{:?}", plan.changes);
+}
+
+#[laravel::test]
+async fn ac_ltree_50_a_non_routable_leaf_moves_to_data_without_a_parent() {
+    let app = tree::build().await;
+    let lists = created(
+        &app,
+        "root",
+        json!({ "site": "main-en", "content_type": "folder", "fields": { "title": "Lists" } }),
+    )
+    .await;
+    let colours = created(
+        &app,
+        "root",
+        json!({
+            "site": "main-en", "content_type": "item", "parent": leaf_of(&lists),
+            "fields": { "title": "Colours" },
+        }),
+    )
+    .await;
+    assert_eq!(colours["path"], "/_data/lists/colours");
+
+    move_leaf(&app, "root", &leaf_of(&colours), None, json!({}))
+        .await
+        .expect("root moves colours under /_data");
+
+    let detail = app
+        .as_user("root")
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": leaf_of(&colours), "site": "main-en" }),
+        )
+        .await
+        .expect("root reads colours");
+    assert_eq!(detail["path"], "/_data/colours");
+}
+
+#[laravel::test]
+async fn ac_ltree_55_a_move_that_makes_a_path_too_long_is_refused() {
+    let app = tree::build().await;
+    let deepest = chain(&app, &vec!["a".repeat(100); 10]).await;
+    let home = tree_list(
+        &app,
+        "root",
+        json!({ "site": "main-en", "root": "routable" }),
+    )
+    .await
+    .expect("root lists the root")["items"][0]["leaf"]
+        .as_str()
+        .expect("the home leaf")
+        .to_owned();
+    let short = created(
+        &app,
+        "root",
+        tree_page(
+            "main-en",
+            Some(home.as_str()),
+            json!({ "slug": "c".repeat(14) }),
+        ),
+    )
+    .await;
+
+    let error = move_leaf(
+        &app,
+        "root",
+        &leaf_of(&short),
+        Some(deepest.as_str()),
+        json!({}),
+    )
+    .await
+    .expect_err("the path would have 1025 characters");
+
+    assert_eq!(reason(&error, ErrorKind::Conflict), "path_too_long");
+    let paths = error.to_json()["error"]["details"]["paths"].clone();
+    let paths = paths.as_array().expect("paths");
+    assert_eq!(paths.len(), 1, "{paths:?}");
+    assert_eq!(paths[0]["leaf"], leaf_of(&short));
+    assert_eq!(paths[0]["site"], "main-en");
+    let detail = app
+        .as_user("root")
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": leaf_of(&short), "site": "main-en" }),
+        )
+        .await
+        .expect("root reads the leaf");
+    assert_eq!(detail["path"], "/cccccccccccccc");
+}
+
+#[laravel::test]
+async fn ac_ltree_20_a_disabled_leaf_keeps_its_slug_reserved() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    app.as_user("paula")
+        .dispatch_json(
+            "leaf_disable",
+            json!({ "leaf": id("leaf.services"), "site": "demo-nl" }),
+        )
+        .await
+        .expect("paula disables services on demo-nl");
+
+    let error = create(
+        &app,
+        "ada",
+        json!({
+            "site": "demo-nl", "content_type": "page", "parent": id("leaf.home"),
+            "slug": "diensten",
+        }),
+    )
+    .await
+    .expect_err("the disabled services keeps diensten");
+
+    assert_eq!(slug_problem(&error).0, "validation.slug.taken");
+}

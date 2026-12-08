@@ -12,9 +12,13 @@
 //!
 //! [`tree`] holds the rules of a site group's tree: its roots, slugs, paths and where a new leaf
 //! goes. [`localizations`] reads a leaf's state on every site of its group,
-//! [`check_reference_groups`] finds the references of a document into another site group, and
-//! [`shared`] keeps the values of shared fields equal on every site of the group.
+//! [`enabled_sites_of_subtree`] and [`document_sites_of_subtree`] the sites of a subtree, and
+//! `EnableLeaf` and `DisableLeaf` switch a leaf on and off per site (with [`StartFrom`] for a first
+//! localization); [`check_reference_groups`] finds the references of a document into another site group, and
+//! [`shared`] keeps the values of shared fields equal on every site of the group;
+//! [`translate`] merges one site's document of a leaf into another's for `TranslateLeaf`.
 
+mod enable;
 mod error;
 mod host;
 mod localization;
@@ -23,9 +27,14 @@ pub(crate) mod panel_paths;
 mod references;
 mod registry;
 pub mod shared;
+pub mod translate;
 pub mod tree;
 mod validate;
 
+pub(crate) use self::enable::{
+    Enabling, StartOptions, check_disable, plan_enable, reference_site, write_disable, write_enable,
+};
+pub use self::enable::{StartFrom, document_sites_of_subtree, enabled_sites_of_subtree};
 pub use self::error::{SiteConfigError, SiteConfigErrors};
 pub use self::host::{
     AdminOrigin, HostMatch, HostResolution, HostResolver, SiteContext, current, host_match,

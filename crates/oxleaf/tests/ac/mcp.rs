@@ -370,6 +370,67 @@ fn has_unauthenticated_line(stderr: &str) -> bool {
 }
 
 #[laravel::test]
+async fn ac_mcp_03_the_agent_token_lists_its_tools_sorted_with_leaf_translate_and_no_withheld_tool()
+{
+    let app = ux().await;
+
+    let response = agent_tools_list(&app).await;
+
+    assert_eq!(response.http_status, Some(200), "{:#}", response.message);
+    assert!(
+        response
+            .header("content-type")
+            .is_some_and(|value| value.starts_with("application/json")),
+        "{:?}",
+        response.headers
+    );
+    let result = result(&response);
+    assert_eq!(result["cacheScope"], "private", "{result:#}");
+    assert_eq!(result["ttlMs"], 0, "{result:#}");
+    assert!(result.get("nextCursor").is_none(), "{result:#}");
+    let listed = names(&response);
+    let mut sorted = listed.clone();
+    sorted.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+    assert_eq!(listed, sorted, "sorted ascending in byte order");
+    for included in [
+        "asset_get",
+        "asset_list",
+        "leaf_create",
+        "leaf_get",
+        "leaf_search",
+        "leaf_translate",
+        "leaf_update",
+        "revision_restore",
+        "schema_describe",
+        "tree_list",
+    ] {
+        assert!(
+            listed.contains(&included.to_owned()),
+            "{included}: {listed:?}"
+        );
+    }
+    for withheld in [
+        "leaf_publish",
+        "leaf_unpublish",
+        "leaf_schedule",
+        "leaf_delete",
+        "leaf_restore",
+        "trash_empty",
+        "asset_create",
+        "user_invite",
+        "token_create",
+        "token_revoke",
+        "account_update",
+        "password_change",
+    ] {
+        assert!(
+            !listed.contains(&withheld.to_owned()),
+            "{withheld}: {listed:?}"
+        );
+    }
+}
+
+#[laravel::test]
 async fn ac_mcp_04_a_token_with_view_only_lists_the_reads_of_leaves_and_no_leaf_write() {
     let app = ux().await;
     let secret = eddies_view_token(&app).await;
@@ -1053,6 +1114,7 @@ async fn a_modern_tools_list_through_the_app_answers_json_with_the_tools_sorted(
             "leaf_create",
             "leaf_get",
             "leaf_search",
+            "leaf_translate",
             "leaf_update",
             "note_touch",
             "revision_restore",

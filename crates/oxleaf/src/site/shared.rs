@@ -198,6 +198,38 @@ pub async fn sync_shared(
         .collect())
 }
 
+/// `document` with the value of every shared field path of the content type taken from `from`, a
+/// stored document of the same leaf on another site (read tolerantly): how a new document joins
+/// the shared values of its group.
+///
+/// # Errors
+///
+/// `InvalidInput` (`unknown_content_type`) for a content type the schema description does not
+/// know.
+pub(crate) fn with_shared_values(
+    schema: &SchemaDescription,
+    content_type: &str,
+    mut document: Fields,
+    from: &Fields,
+) -> Result<Fields, Error> {
+    let from = schema
+        .read(content_type, from)
+        .map_err(|_| unknown_content_type(content_type))?;
+    for key in schema.shared_keys(content_type) {
+        let mut segments = key.key.split('.');
+        let Some(top) = segments.next() else {
+            continue;
+        };
+        let value = schema
+            .value_at(&from, &key.key)
+            .cloned()
+            .unwrap_or(Value::Null);
+        let field = document.entry(top.to_owned()).or_insert(Value::Null);
+        put(field, segments.collect::<Vec<_>>().as_slice(), value);
+    }
+    Ok(document)
+}
+
 /// The input that sets the values of `after` at `paths` in `theirs` (a read form): each top-level
 /// field that holds such a path, as `theirs` has it, with the values of `after` put in.
 fn with_values(

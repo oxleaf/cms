@@ -9,7 +9,13 @@
 //! every write of the working draft, one per autosave run; publishing, with [`PublishLeaf`] and
 //! [`UnpublishLeaf`] ([`LeafPublishState`]), and scheduling, with [`ScheduleLeaf`] and
 //! [`UnscheduleLeaf`] ([`LeafScheduleState`]), each with its own permission `publish` and both
-//! validation tiers before a document goes live; revisions, recorded through
+//! validation tiers before a document goes live; structural changes to the tree, with
+//! [`MoveLeaf`] ([`LeafMoved`], whose changed public paths are [`UrlChange`]s) and
+//! [`ReorderLeaf`] ([`LeafReordered`]), each with the permission `move` on the whole subtree, and
+//! switching a leaf on and off per site with [`EnableLeaf`] ([`LeafEnabled`]) and
+//! [`DisableLeaf`] ([`LeafDisabled`]), each with the permission `publish`; copying content
+//! from one site's document of a leaf into another's with [`TranslateLeaf`] ([`LeafTranslated`]),
+//! with `edit` or `translate` on the target site; revisions, recorded through
 //! [`record_revision`] with a [`RevisionEvent`] and read with [`RevisionList`] (`revision_list`)
 //! and [`RevisionGet`] (`revision_get`); presence, read with [`PresencePoll`] (`presence_poll`),
 //! which records a user as present and lists the other users who have the leaf open; and the
@@ -27,6 +33,7 @@
 mod create;
 mod lifecycle;
 mod list;
+mod localize;
 pub(crate) mod presence;
 pub(crate) mod publish;
 mod read;
@@ -37,6 +44,8 @@ mod save;
 pub(crate) mod schedule;
 mod scheduler;
 mod search;
+mod structure;
+mod translate;
 mod update;
 
 use serde::{Deserialize, Serialize};
@@ -44,6 +53,7 @@ use serde::{Deserialize, Serialize};
 pub use self::create::CreateLeaf;
 pub use self::lifecycle::{DraftInfo, Lifecycle, LiveInfo, ScheduleInfo};
 pub use self::list::{LeafList, LeafListRow};
+pub use self::localize::{DisableLeaf, EnableLeaf, LeafDisabled, LeafEnabled};
 pub use self::presence::{PresencePoll, PresenceState, PresentUser, TrashedInfo};
 pub use self::publish::{LeafPublishState, PublishLeaf, UnpublishLeaf};
 pub use self::read::{
@@ -61,7 +71,13 @@ pub use self::schedule::{LeafScheduleState, ScheduleLeaf, UnscheduleLeaf};
 pub(crate) use self::scheduler::OXLEAF_JOBS;
 pub use self::scheduler::{ExecutedJob, JobOutcome, ScheduledJob, SchedulerRunner};
 pub use self::search::{LeafSearch, SearchScope, SearchSort};
+pub use self::structure::{LeafMoved, LeafReordered, MoveLeaf, ReorderLeaf, UrlChange};
+pub use self::translate::{LeafTranslated, TranslateLeaf};
 pub use self::update::UpdateLeaf;
+/// The one type of the `start_from` input of `EnableLeaf`: `oxleaf::site::StartFrom`.
+pub use crate::site::StartFrom;
+/// The one type of the `mode` input of `TranslateLeaf`: `oxleaf::site::translate::TranslateMode`.
+pub use crate::site::translate::TranslateMode;
 /// The one type of the `position` input: `oxleaf::site::tree::Position`.
 pub use crate::site::tree::Position;
 

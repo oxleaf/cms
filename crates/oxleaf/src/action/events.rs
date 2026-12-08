@@ -18,15 +18,18 @@
 //!
 //! An event arrives with its action. So far: the events of creating a leaf, of saving its working
 //! draft and of restoring a revision into it, of publishing and unpublishing it on a site and of
-//! scheduling and unscheduling that, the events of the user and account actions, each
-//! with the user it is about, of the token actions, each with the token and its owner, of
-//! finalizing an upload into the asset library, of changing and moving an asset, and of creating
-//! and deleting an asset folder.
+//! scheduling and unscheduling that, of moving and reordering it in its tree, of enabling and
+//! disabling it on a site, of copying content into it from another site, the events of the
+//! user and account actions, each with the user it is about, of the token actions, each with the
+//! token and its owner, of finalizing an upload into the asset library, of changing and moving an
+//! asset, and of creating and deleting an asset folder.
 
 use laravel::time::Timestamp;
 
 use crate::asset::AssetKind;
 use crate::id::{AssetId, LeafId, TokenId, UserId};
+use crate::site::StartFrom;
+use crate::site::translate::TranslateMode;
 use crate::storage::Version;
 
 /// Declares an event: a public struct with `meta` and the payload fields that derives the
@@ -190,6 +193,92 @@ event! {
         site: String,
         /// `cancelled` for `UnscheduleLeaf`, `validation_failed` for the scheduler.
         reason: String,
+    }
+}
+
+event! {
+    /// `MoveLeaf` moved a leaf with its subtree under another parent, or to another place under
+    /// its parent, on every site of its group.
+    LeafMoved {
+        /// The moved leaf.
+        leaf: LeafId,
+        /// The parent before the move; `null` for the root that fits the content type.
+        from_parent: Option<LeafId>,
+        /// The parent after the move; `null` for the root that fits the content type.
+        to_parent: Option<LeafId>,
+        /// The automatic redirects the move created.
+        redirects_created: u32,
+    }
+}
+
+event! {
+    /// `ReorderLeaf` placed a leaf elsewhere among its siblings, on every site of its group.
+    LeafReordered {
+        /// The leaf.
+        leaf: LeafId,
+        /// Its parent; `null` for the root that fits the content type.
+        parent: Option<LeafId>,
+    }
+}
+
+event! {
+    /// `EnableLeaf` switched a leaf on for a site; the payload is the action's result.
+    LeafEnabled {
+        /// The leaf.
+        leaf: LeafId,
+        /// The site it was enabled on.
+        site: String,
+        /// A localization was created: the leaf had none on the site.
+        created_document: bool,
+        /// What a created localization started from; `null` when a kept one came back.
+        start_from: Option<StartFrom>,
+        /// The site a created localization was copied from; `null` otherwise.
+        source: Option<String>,
+        /// The localization's current slug.
+        slug: String,
+        /// The localization's current path.
+        path: String,
+        /// The working draft's version.
+        version: Version,
+        /// The descendants switched on again with the leaf, depth-first in sibling order.
+        cascaded: Vec<LeafId>,
+    }
+}
+
+event! {
+    /// `DisableLeaf` switched a leaf off for a site, with its enabled descendants.
+    LeafDisabled {
+        /// The leaf.
+        leaf: LeafId,
+        /// The site it was disabled on.
+        site: String,
+        /// The descendants switched off with the leaf, depth-first in sibling order.
+        cascaded: Vec<LeafId>,
+    }
+}
+
+event! {
+    /// `TranslateLeaf` copied content from one site's document of a leaf into another site's
+    /// working draft; the payload is the action's result.
+    LeafTranslated {
+        /// The leaf.
+        leaf: LeafId,
+        /// The target site, whose working draft was written.
+        site: String,
+        /// The site the content was copied from.
+        source: String,
+        /// `fill_empty` or `replace`.
+        mode: TranslateMode,
+        /// Always true: a translation that changes nothing emits no event.
+        changed: bool,
+        /// The target's working draft's version after the write.
+        version: Version,
+        /// The value fields that took the source's value.
+        fields_copied: u32,
+        /// The blocks and list items copied from the source.
+        blocks_added: u32,
+        /// The blocks and list items of the target that were dropped.
+        blocks_removed: u32,
     }
 }
 

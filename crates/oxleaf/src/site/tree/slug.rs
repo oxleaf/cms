@@ -302,7 +302,14 @@ impl SlugPlace<'_> {
     /// checks 5 and 7, else the first of `base-2`, `base-3`, … that does, with `base` cut so that
     /// the result has at most 100 characters. Check 6 then applies to the result.
     pub(super) fn derived(&self, title: &str, content_type: &str) -> Result<String, Problem> {
-        let mut base = slugify(title);
+        self.derived_from(&slugify(title), content_type)
+    }
+
+    /// The slug Oxleaf derives from `base`, a slug: `base`, or the content type's handle when
+    /// `base` is empty, when it passes checks 5 and 7, else the first of `base-2`, `base-3`, …
+    /// that does. Check 6 then applies to the result.
+    pub(super) fn derived_from(&self, base: &str, content_type: &str) -> Result<String, Problem> {
+        let mut base = base.to_owned();
         if base.is_empty() {
             base = content_type.to_owned();
         }
@@ -359,34 +366,37 @@ impl SlugPlace<'_> {
             .chain(self.below.iter().map(move |rest| format!("{path}{rest}")))
     }
 
-    /// Whether a URL path on the site is blocked: its first segment is reserved on the site's host,
-    /// or another site on the same host with a longer prefix would capture it.
+    /// Whether a URL path on the site is blocked.
     fn is_blocked(&self, url_path: &str) -> bool {
-        let first = url_path
-            .trim_start_matches('/')
-            .split('/')
-            .next()
-            .unwrap_or_default();
-        if RESERVED.contains(&first) {
-            return true;
-        }
-        let host = self.site.host_key();
-        if host == self.sites.admin_host_key() && ADMIN_RESERVED.contains(&first) {
-            return true;
-        }
-        self.sites
-            .sites()
-            .filter(|other| {
-                other.host_key() == host && other.prefix().len() > self.site.prefix().len()
-            })
-            .any(|other| {
-                let prefix = other.prefix();
-                url_path == prefix
-                    || url_path
-                        .strip_prefix(prefix)
-                        .is_some_and(|rest| rest.starts_with('/'))
-            })
+        blocked(self.sites, self.site, url_path)
     }
+}
+
+/// Whether a URL path on `site` is blocked: its first segment is reserved on the site's host, or
+/// another site on the same host with a longer prefix would capture it.
+pub(super) fn blocked(sites: &SiteRegistry, site: &Site, url_path: &str) -> bool {
+    let first = url_path
+        .trim_start_matches('/')
+        .split('/')
+        .next()
+        .unwrap_or_default();
+    if RESERVED.contains(&first) {
+        return true;
+    }
+    let host = site.host_key();
+    if host == sites.admin_host_key() && ADMIN_RESERVED.contains(&first) {
+        return true;
+    }
+    sites
+        .sites()
+        .filter(|other| other.host_key() == host && other.prefix().len() > site.prefix().len())
+        .any(|other| {
+            let prefix = other.prefix();
+            url_path == prefix
+                || url_path
+                    .strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
 }
 
 /// `base-n`, with `base` cut so that the result has at most 100 characters.
@@ -414,7 +424,7 @@ pub(super) fn children(site: &str, parent: ParentRef, include_absent: bool) -> Q
 }
 
 /// The working-draft summaries of the descendants of `leaf` with a localization on `site`.
-fn descendants(site: &str, leaf: LeafId) -> QuerySpec {
+pub(crate) fn descendants(site: &str, leaf: LeafId) -> QuerySpec {
     summaries(site, TreeSet::DescendantsOf(leaf), false)
 }
 

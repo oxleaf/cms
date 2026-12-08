@@ -1157,3 +1157,38 @@ async fn the_content_problems_of_a_save_come_before_its_slug_problem() {
         base
     );
 }
+
+#[laravel::test]
+async fn ac_draft_16_a_save_on_a_disabled_localization_is_not_enabled() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let before = crate::publish::version(&app, "leaf.services", "demo-nl").await;
+    app.as_user("paula")
+        .dispatch_json(
+            "leaf_disable",
+            json!({ "leaf": id("leaf.services"), "site": "demo-nl" }),
+        )
+        .await
+        .expect("paula disables services on demo-nl");
+
+    let error = app
+        .as_user("ada")
+        .dispatch(UpdateLeaf {
+            leaf: leaf("leaf.services"),
+            site: handle("demo-nl"),
+            base_version: before,
+            fields: Some(fields(json!({ "title": "X" }))),
+            slug: None,
+            autosave_run: None,
+        })
+        .await
+        .expect_err("services is disabled on demo-nl");
+
+    assert_eq!(error.kind, ErrorKind::Conflict, "{error}");
+    match &error.data {
+        ErrorData::Conflict { reason, details } => {
+            assert_eq!(reason, "not_enabled");
+            assert_eq!(details, &json!({ "site": "demo-nl" }));
+        }
+        other => panic!("not a conflict payload: {other:?}"),
+    }
+}
