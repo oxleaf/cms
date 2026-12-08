@@ -168,6 +168,7 @@ async fn the_app_has_one_command_per_entry_with_cli_and_the_commands_of_this_sli
             "oxleaf:asset:move",
             "oxleaf:asset:update",
             "oxleaf:asset:usages",
+            "oxleaf:assets:transforms",
             "oxleaf:audit:get",
             "oxleaf:audit:list",
             "oxleaf:content:migrate",

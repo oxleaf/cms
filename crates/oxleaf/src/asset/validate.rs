@@ -6,15 +6,15 @@
 //! the HTML sniff, the signature, the SVG check, the raster header with its pixel limit (read from
 //! the header before any pixel data is decoded), the full decode and the checksum.
 
-use std::io::Cursor;
-
-use image::metadata::Orientation;
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits};
+use image::ImageFormat;
 use laravel::storage::Bytes;
 use sha2::{Digest, Sha256};
 
 use super::config::{AssetSettings, FileClass, FileType, Signature};
-use super::keys;
+use super::engine::{DecodeFailure, Decoded, Rendered, TransformEngine};
+use super::plan::ImageFacts;
+use super::transform::Transform;
+use super::{FocalPoint, keys};
 use crate::action::{Error, ErrorData, ErrorKind};
 use crate::schema::{FieldPath, Problem, Tier};
 
@@ -65,16 +65,57 @@ pub(crate) async fn validate_file(
     bytes: Bytes,
     announced: u64,
 ) -> Result<FileFacts, Error> {
+    validate_and_render(settings, file_type, bytes, announced, None)
+        .await
+        .map(|(facts, _)| facts)
+}
+
+/// What [`validate_and_render`] renders for a file that passes: the planned derivatives of the
+/// registered transforms, for a new image whose focal point is `focal_point`.
+pub(crate) struct RenderRequest {
+    pub(crate) transforms: Vec<Transform>,
+    pub(crate) focal_point: FocalPoint,
+}
+
+/// [`validate_file`], and for a transformable image with a `render` request every planned
+/// derivative encoded from the same decode, in plan order.
+///
+/// # Errors
+///
+/// As [`validate_file`].
+///
+/// # Panics
+///
+/// Panics outside an app context.
+pub(crate) async fn validate_and_render(
+    settings: &AssetSettings,
+    file_type: FileType,
+    bytes: Bytes,
+    announced: u64,
+    render: Option<RenderRequest>,
+) -> Result<(FileFacts, Vec<Rendered>), Error> {
     let max_upload_bytes = settings.max_upload_bytes;
     let max_image_pixels = settings.max_image_pixels;
     let outcome = laravel::task::spawn_blocking(move || {
-        check(
+        let (facts, decoded) = check(
             file_type,
             &bytes,
             announced,
             max_upload_bytes,
             max_image_pixels,
-        )
+        )?;
+        let rendered = match (render, decoded, image_facts(&facts)) {
+            (Some(request), Some(decoded), Some(image)) if facts.transformable => {
+                let image = ImageFacts {
+                    focal_point: request.focal_point,
+                    ..image
+                };
+                let planned = super::plan::plan(&request.transforms, &image);
+                TransformEngine::render(decoded, planned)
+            }
+            _ => Vec::new(),
+        };
+        Ok((facts, rendered))
     })
     .await
     .map_err(|error| {
@@ -84,7 +125,7 @@ pub(crate) async fn validate_file(
             ErrorData::None,
         )
     })?;
-    outcome.map_err(|failure| {
+    outcome.map_err(|failure: Failure| {
         let mut problem = Problem::new(FieldPath::root().child("upload"), failure.key, Tier::Save);
         if let Some(max) = failure.max {
             problem = problem.with("max", max);
@@ -93,14 +134,28 @@ pub(crate) async fn validate_file(
     })
 }
 
-/// The steps of the validation, in their order.
+/// What the plan needs from the facts of a transformable image, with the focal point 50 / 50.
+pub(crate) fn image_facts(facts: &FileFacts) -> Option<ImageFacts> {
+    if !facts.transformable {
+        return None;
+    }
+    Some(ImageFacts {
+        width: facts.width?,
+        height: facts.height?,
+        focal_point: FocalPoint::CENTER,
+        lossless: facts.source_class? == "lossless",
+        has_alpha: facts.has_alpha?,
+    })
+}
+
+/// The steps of the validation, in their order, and the decoded image of a raster file.
 fn check(
     file_type: FileType,
     bytes: &[u8],
     announced: u64,
     max_upload_bytes: u64,
     max_image_pixels: u64,
-) -> Result<FileFacts, Failure> {
+) -> Result<(FileFacts, Option<Decoded>), Failure> {
     let size = bytes.len() as u64;
     if size != announced || size > max_upload_bytes {
         return Err(Failure::of(keys::SIZE_MISMATCH));
@@ -129,16 +184,19 @@ fn check(
             }
             Err(super::svg::SvgFailure::Unsafe) => return Err(Failure::of(keys::UNSAFE_SVG)),
         }
-        return Ok(facts);
+        return Ok((facts, None));
     }
     if !matches_signature(file_type, bytes) {
         return Err(Failure::of(keys::CONTENT_MISMATCH));
     }
     if file_type.custom {
-        return Ok(facts);
+        return Ok((facts, None));
     }
     match file_type.class {
-        FileClass::Raster => raster(file_type, bytes, max_image_pixels, &mut facts)?,
+        FileClass::Raster => {
+            let decoded = raster(file_type, bytes, max_image_pixels, &mut facts)?;
+            return Ok((facts, Some(decoded)));
+        }
         FileClass::PlainImage if file_type.handle == FileType::GIF.handle => {
             if let (Some(width), Some(height)) = (le_u16(bytes, 6), le_u16(bytes, 8)) {
                 facts.width = Some(u32::from(width));
@@ -147,51 +205,28 @@ fn check(
         }
         FileClass::PlainImage | FileClass::File => {}
     }
-    Ok(facts)
+    Ok((facts, None))
 }
 
-/// Step 6 for JPEG, PNG and WebP: the header, the pixel limit before any decoding, a full decode
-/// with limits, the EXIF orientation, and the values of a transformable image.
+/// Step 6 for JPEG, PNG and WebP: the header, the pixel limit before any decoding, a full decode,
+/// the EXIF orientation, and the values of a transformable image.
 fn raster(
     file_type: FileType,
     bytes: &[u8],
     max_image_pixels: u64,
     facts: &mut FileFacts,
-) -> Result<(), Failure> {
-    let (format, header) = match file_type.handle {
-        "jpeg" => (ImageFormat::Jpeg, jpeg_dimensions(bytes)),
-        "png" => (ImageFormat::Png, png_dimensions(bytes)),
-        _ => (ImageFormat::WebP, webp_dimensions(bytes)),
-    };
-    let Some((width, height)) = header else {
-        return Err(Failure::of(keys::UNREADABLE_IMAGE));
-    };
-    if u64::from(width) * u64::from(height) > max_image_pixels {
-        return Err(Failure {
-            key: keys::TOO_MANY_PIXELS,
-            max: Some(max_image_pixels / 1_000_000),
-        });
-    }
-    let unreadable = |_| Failure::of(keys::UNREADABLE_IMAGE);
-    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
-    let mut limits = Limits::default();
-    limits.max_alloc = Some(max_image_pixels.saturating_mul(8).max(64 * 1024 * 1024));
-    reader.limits(limits);
-    let mut decoder = reader.into_decoder().map_err(unreadable)?;
-    let orientation = decoder.orientation().map_err(unreadable)?;
-    let image = DynamicImage::from_decoder(decoder).map_err(unreadable)?;
-    let swapped = matches!(
-        orientation,
-        Orientation::Rotate90
-            | Orientation::Rotate270
-            | Orientation::Rotate90FlipH
-            | Orientation::Rotate270FlipH
-    );
-    let (width, height) = if swapped {
-        (image.height(), image.width())
-    } else {
-        (image.width(), image.height())
-    };
+) -> Result<Decoded, Failure> {
+    let decoded =
+        TransformEngine::decode(bytes, file_type.handle, max_image_pixels).map_err(|failure| {
+            match failure {
+                DecodeFailure::TooManyPixels => Failure {
+                    key: keys::TOO_MANY_PIXELS,
+                    max: Some(max_image_pixels / 1_000_000),
+                },
+                DecodeFailure::Unreadable => Failure::of(keys::UNREADABLE_IMAGE),
+            }
+        })?;
+    let (width, height) = decoded.display_size();
     facts.width = Some(width);
     facts.height = Some(height);
     let (transformable, source_class) = match file_type.handle {
@@ -206,9 +241,19 @@ fn raster(
     if transformable {
         facts.transformable = true;
         facts.source_class = Some(source_class);
-        facts.has_alpha = Some(image.color().has_alpha());
+        facts.has_alpha = Some(decoded.has_alpha());
     }
-    Ok(())
+    Ok(decoded)
+}
+
+/// The image format and the pixel dimensions in the header of a JPEG, PNG or WebP file, read
+/// without decoding any pixel data.
+pub(crate) fn header(handle: &str, bytes: &[u8]) -> (ImageFormat, Option<(u32, u32)>) {
+    match handle {
+        "jpeg" => (ImageFormat::Jpeg, jpeg_dimensions(bytes)),
+        "png" => (ImageFormat::Png, png_dimensions(bytes)),
+        _ => (ImageFormat::WebP, webp_dimensions(bytes)),
+    }
 }
 
 /// Whether the bytes start, after an optional UTF-8 byte order mark and leading ASCII white space,
@@ -287,13 +332,7 @@ fn matches_signature(file_type: FileType, bytes: &[u8]) -> bool {
 
 /// The lowercase hex SHA-256 of the bytes.
 fn checksum(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    Sha256::digest(bytes)
-        .iter()
-        .fold(String::with_capacity(64), |mut hex, byte| {
-            let _ = write!(hex, "{byte:02x}");
-            hex
-        })
+    super::hex(&Sha256::digest(bytes))
 }
 
 fn le_u16(bytes: &[u8], at: usize) -> Option<u16> {
@@ -429,7 +468,7 @@ mod tests {
     use super::*;
 
     fn checked(file_type: FileType, bytes: &[u8]) -> Result<FileFacts, Failure> {
-        check(file_type, bytes, bytes.len() as u64, 52_428_800, 50_000_000)
+        check(file_type, bytes, bytes.len() as u64, 52_428_800, 50_000_000).map(|(facts, _)| facts)
     }
 
     #[test]
@@ -444,9 +483,13 @@ mod tests {
 
     #[test]
     fn the_size_must_be_the_announced_one() {
-        let failure = check(FileType::PDF, b"%PDF-1.4", 9, 100, 100).expect_err("refused");
+        let failure = check(FileType::PDF, b"%PDF-1.4", 9, 100, 100)
+            .map(|_| ())
+            .expect_err("refused");
         assert_eq!(failure.key, keys::SIZE_MISMATCH);
-        let failure = check(FileType::PDF, b"%PDF-1.4", 8, 7, 100).expect_err("refused");
+        let failure = check(FileType::PDF, b"%PDF-1.4", 8, 7, 100)
+            .map(|_| ())
+            .expect_err("refused");
         assert_eq!(failure.key, keys::SIZE_MISMATCH);
     }
 

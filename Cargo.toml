@@ -69,6 +69,9 @@ argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "p
 getrandom = "=0.4.3"
 # Unpadded base64url of the auth secrets; argon2 already depends on it.
 base64ct = { version = "=1.7.3", features = ["alloc"] }
+# HMAC-SHA256 of the signed ad-hoc transform URLs; the version the lockfile already holds next to
+# laravel-rust, on the same `digest` as `sha2`.
+hmac = "=0.13.0"
 # The input and output schemas of every action and read: JSON Schema draft 2020-12, generated at
 # boot. The 1.x version `rmcp` 3.12.1 resolves to (its requirement is `1.0`), so the schemas do not
 # depend on the cargo feature `mcp`. `uuid1` gives identifiers `format: uuid`; times
@@ -88,10 +91,6 @@ http-body-util = { version = "=0.1.5", default-features = false }
 # A JSON Schema 2020-12 validator for the tests that compile the generated schemas. It has no
 # features and no HTTP client.
 boon = "=0.6.1"
-# The asset library's image checks: header dimensions, a full decode with limits and the EXIF
-# orientation of an uploaded JPEG, PNG or WebP. Pure Rust; no default features, so no encoder or
-# format beyond these three is compiled.
-image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 # The XML parser of the SVG check: it reports a document type declaration with its internal
 # subset, so entity declarations are seen and never expanded. Pure Rust, MIT, no default features.
 quick-xml = "=0.42.0"
@@ -125,6 +124,14 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.image-webp]
+opt-level = 3
+
+# The image transforms: the test kit generates the UX fixture's derivatives (up to 2400 × 1000
+# pixels) whenever it builds a seed's template. Only the dev profile changes.
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.fast_image_resize]
 opt-level = 3
 
 [profile.release]

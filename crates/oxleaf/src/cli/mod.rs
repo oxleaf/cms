@@ -1,8 +1,8 @@
 //! The `oxleaf:` command surface: the commands generated from the action and read registries, and
 //! the commands of the other owners that this crate builds so far: `oxleaf:user`,
 //! `oxleaf:index:rebuild`, `oxleaf:storage:stats`, `oxleaf:content:migrate`, `oxleaf:schema:diff`,
-//! `oxleaf:schema:snapshot` and `oxleaf:types`, and, with the cargo feature `testing`, the fixture
-//! commands.
+//! `oxleaf:schema:snapshot`, `oxleaf:types` and `oxleaf:assets:transforms`, and, with the cargo
+//! feature `testing`, the fixture commands.
 //!
 //! This module is the place for console and argument types: the action layer names none. The one
 //! other command, `oxleaf:mcp`, lives with the MCP server behind the cargo feature `mcp`
@@ -26,6 +26,7 @@
 
 mod args;
 mod asset_file;
+mod assets;
 mod content;
 #[cfg(feature = "testing")]
 mod fixture;
@@ -113,6 +114,7 @@ pub(crate) fn register(
     }
     let commands = app.commands();
     commands.add::<user::UserCommand>();
+    commands.add::<assets::AssetsTransforms>();
     commands.add::<storage::IndexRebuild>();
     commands.add::<storage::StorageStats>();
     commands.add::<content::ContentMigrate>();

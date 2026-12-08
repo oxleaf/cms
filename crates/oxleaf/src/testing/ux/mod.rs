@@ -10,9 +10,9 @@
 //! `http://brand-b.localhost:8000`); a test that registers [`configure`] itself sets that site's
 //! variable. The registration has no renderer. The registration and the seed hold the parts whose
 //! modules exist: the leaves, the roles, the eight users, the invitation of `ivy`, the stored last
-//! used sites, the ten audit entries, `token.contentAgent`, the asset settings, and the library's
-//! folders and five assets. The transforms and the later parts of the seed arrive with their
-//! modules. [`fixture_ids`] is the one list of
+//! used sites, the ten audit entries, `token.contentAgent`, the asset settings, the transforms, and
+//! the library's folders and five assets with their derivatives. The later parts of the seed arrive
+//! with their modules. [`fixture_ids`] is the one list of
 //! the seed's symbolic names, the parts that load later included.
 //!
 //! The `bench-10k` seed (`Fixture::Bench10k`) has the same registration: it is this seed plus the
@@ -51,13 +51,22 @@ pub const FIXTURE_AGENT_TOKEN: &str = "oxl_fixtureAgentTokenFixtureAgentTokenFix
 /// The token of `ivy`'s pending invitation: 43 characters.
 pub const FIXTURE_IVY_INVITATION_TOKEN: &str = "fixtureInvitationTokenFixtureInvitationToke";
 
-/// The registration of the UX fixture: [`content_types`], [`site_groups`], [`roles`] and
-/// [`asset_settings`].
+/// The registration of the UX fixture: [`content_types`], [`site_groups`], [`roles`],
+/// [`asset_settings`] and [`transforms`].
 pub fn configure(ox: &mut Oxleaf) {
     content_types(ox);
     site_groups(ox);
     roles(ox);
     asset_settings(ox);
+    transforms(ox);
+}
+
+/// The image transforms of the UX fixture, each a crop: `card` 600 × 400, `square` 400 × 400 and
+/// `wide` 1200 × 500.
+pub fn transforms(ox: &mut Oxleaf) {
+    ox.transform(Transform::new("card").width(600).height(400));
+    ox.transform(Transform::new("square").width(400).height(400));
+    ox.transform(Transform::new("wide").width(1200).height(500));
 }
 
 /// The asset settings of the UX fixture: the default upload types (JPEG, PNG, WebP, GIF, SVG, PDF

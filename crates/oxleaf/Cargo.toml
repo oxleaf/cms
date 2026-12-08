@@ -7,8 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-# The UX fixture's asset files are test data of the kit, not part of the published crate.
-exclude = ["tests/fixtures/ux/assets"]
+# The UX fixture's asset files and the asset tests' committed files are test data, not part of the
+# published crate.
+exclude = ["tests/fixtures/ux/assets", "tests/fixtures/files"]
 keywords = ["cms", "laravel", "content", "inertia", "mcp"]
 
 [lib]
@@ -46,8 +47,16 @@ async-trait = { workspace = true }
 base64ct = { workspace = true }
 # The random bytes of the auth secrets and the password salts.
 getrandom = { workspace = true }
-# The image checks of an upload: header dimensions, a full decode and the EXIF orientation.
-image = { workspace = true }
+# Resizing for the image transforms: crop and Lanczos3 on 8-bit RGB and RGBA. Default features
+# only (`std`); its `image` feature would pull `image` with other formats.
+fast_image_resize = "=6.2.0"
+# The signature of the ad-hoc transform URLs: HMAC-SHA256 keyed with `APP_KEY`.
+hmac = { workspace = true }
+# Decoding and encoding images: the checks of an upload (a full decode and the EXIF orientation) and
+# the transforms (JPEG, PNG and lossless WebP). Pure Rust; no default features, so no other format
+# is compiled. Declared here rather than in the workspace, with its exact requirement and features,
+# because a static check of the harness reads this line.
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 laravel-rust = { workspace = true }
 # The exact requirement keeps the two crates in step; the path is for the monorepo.
 oxleaf-macros = { version = "=0.1.0", path = "../oxleaf-macros" }

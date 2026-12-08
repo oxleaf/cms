@@ -35,11 +35,17 @@ pub(crate) const PATH: &str = "/__oxleaf/assets/upload/{upload}";
 
 /// Registers the endpoint's route from the `register` phase: without a middleware group, with the
 /// body limit and the timeout that the upload limit gives.
+///
+/// The transform endpoint `GET /__oxleaf/assets/i/{signature}/{asset_id}/{spec}.{ext}` is
+/// registered beside it, also without a middleware group, with its per-app count of running
+/// generations.
 pub(crate) fn register(app: &mut Registrar, max_upload_bytes: u64) {
     let body = LimitBody::bytes(usize::try_from(max_upload_bytes).unwrap_or(usize::MAX));
     let timeout = Timeout::after(time_limit(max_upload_bytes));
+    app.instance(super::on_demand::Generations::default());
     app.routing().routes(move |router: &mut Router| {
         router.put(PATH, upload).middleware((body, timeout));
+        router.get(super::on_demand::PATH, super::on_demand::transform);
     });
 }
 

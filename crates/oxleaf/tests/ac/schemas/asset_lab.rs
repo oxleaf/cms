@@ -16,7 +16,9 @@
 //! - Users: `uma` (`manager` on `lab`), `wim` (`writer` on `lab`), `lib` (`librarian` on the site
 //!   `lab-en`), `vic` (`outsider` on `lab`).
 //!
-//! The transforms of the schema arrive with the transform API; until then it registers none.
+//! - Transforms, in this order: `cover` (300 × 200), `w300` (width 300), `h200` (height 200), `box`
+//!   (300 × 300, contain), `big` (width 2000), `banner` (1200 × 600), `strip` (100 × 300, density
+//!   1), `png-only`, `jpeg-flat` and `webp-only` (width 200, density 1, PNG, JPEG and WebP).
 
 use oxleaf::prelude::*;
 use oxleaf::testing::{SeedUser, TestApp, TestAppBuilder};
@@ -70,6 +72,45 @@ pub fn configure(ox: &mut Oxleaf) {
     ox.assets(|assets| {
         assets.allow(allowed());
     });
+    transforms(ox);
+}
+
+/// The ten transforms of `AssetLab`, in their order.
+pub fn transforms(ox: &mut Oxleaf) {
+    for transform in transform_list() {
+        ox.transform(transform);
+    }
+}
+
+/// The transforms of `AssetLab` as values, in their order.
+pub fn transform_list() -> Vec<Transform> {
+    vec![
+        Transform::new("cover").width(300).height(200),
+        Transform::new("w300").width(300),
+        Transform::new("h200").height(200),
+        Transform::new("box")
+            .width(300)
+            .height(300)
+            .fit(Fit::Contain),
+        Transform::new("big").width(2000),
+        Transform::new("banner").width(1200).height(600),
+        Transform::new("strip")
+            .width(100)
+            .height(300)
+            .densities([1]),
+        Transform::new("png-only")
+            .width(200)
+            .format(OutputFormat::Png)
+            .densities([1]),
+        Transform::new("jpeg-flat")
+            .width(200)
+            .format(OutputFormat::Jpeg)
+            .densities([1]),
+        Transform::new("webp-only")
+            .width(200)
+            .format(OutputFormat::Webp)
+            .densities([1]),
+    ]
 }
 
 /// The registration of `AssetLab` without its asset settings, for a variant that sets its own.

@@ -43,6 +43,8 @@ mod host;
 mod hosting;
 #[path = "ac/ident.rs"]
 mod ident;
+#[path = "ac/imgfmt.rs"]
+mod imgfmt;
 #[path = "ac/index.rs"]
 mod index;
 #[path = "ac/install.rs"]
@@ -84,6 +86,8 @@ mod tsgen;
 mod upload;
 #[path = "ac/vtier.rs"]
 mod vtier;
+#[path = "ac/xform.rs"]
+mod xform;
 
 /// Runs the crate's compile-fail cases: every `tests/compile-fail/ac_*.rs` must fail to compile
 /// with the output of its `.stderr` snapshot, and the snapshot must contain every `// expect: `

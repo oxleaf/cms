@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 
 use super::config::{FileClass, FileType};
 use super::rows::{self, AssetRow, MetaRow};
-use super::{AssetKind, AssetMeta, AssetStore, FocalPoint, original_key};
+use super::{AssetKind, AssetMeta, AssetStore, AssetTransform, FocalPoint, original_key};
 use crate::action::{Error, Principal};
 use crate::audit::ActorRef;
 use crate::auth::{Access, ViewFilter};
@@ -35,8 +35,8 @@ pub struct AssetView {
     pub credit: String,
     /// The public URL of the original.
     pub url: String,
-    /// The URL of the asset's thumbnail: the original's for a GIF, SVG or AVIF; `null` for a file
-    /// that is no image.
+    /// The URL of the asset's thumbnail: the built-in thumbnail of a transformable image, the
+    /// original's for a GIF, SVG or AVIF, `null` for a file that is no image.
     pub thumbnail_url: Option<String>,
     /// One member per site the principal may view, in registration order, with empty strings where
     /// nothing is stored.
@@ -62,7 +62,7 @@ pub struct AssetDetail {
     pub asset: AssetView,
     /// One entry per registered transform for a transformable asset, in registration order; empty
     /// for every other asset.
-    pub transforms: Vec<Value>,
+    pub transforms: Vec<AssetTransform>,
 }
 
 /// What a principal may see and change of every asset: computed once per read.
@@ -123,6 +123,7 @@ pub(crate) async fn views(
         meta.entry(row.asset_id).or_default().push(row);
     }
     let store = AssetStore::current().await;
+    let thumbnails = super::derivatives::thumbnail_keys(exec, &rows).await?;
     let mut actors = HashMap::new();
     let mut views = Vec::with_capacity(rows.len());
     for row in rows {
@@ -133,9 +134,10 @@ pub(crate) async fn views(
         let thumbnail_url = if plain_image {
             Some(url.clone())
         } else {
-            // shortcut: a transformable image has no thumbnail until its built-in thumbnail
-            // derivative exists; it gets that derivative's URL then.
-            None
+            match thumbnails.get(&row.id) {
+                Some(key) => Some(store.url(key).await?),
+                None => on_demand_thumbnail(&row)?,
+            }
         };
         let stored = meta.remove(&row.id).unwrap_or_default();
         let mut by_site = Map::new();
@@ -186,6 +188,22 @@ pub(crate) async fn views(
         });
     }
     Ok(views)
+}
+
+/// The on-demand URL of the built-in thumbnail of a transformable image whose thumbnail is not
+/// `ready`; `None` for any other asset.
+fn on_demand_thumbnail(row: &AssetRow) -> Result<Option<String>, Error> {
+    let Some(thumbnail) =
+        super::derivatives::image_facts(row).and_then(|facts| super::plan::thumbnail(&facts))
+    else {
+        return Ok(None);
+    };
+    super::adhoc::transform_url(
+        row.id,
+        &format!("t-{}-{}", thumbnail.transform, thumbnail.width),
+        thumbnail.encoding.extension(),
+    )
+    .map(Some)
 }
 
 /// The version of a stored number; 1 for a number the module never writes.

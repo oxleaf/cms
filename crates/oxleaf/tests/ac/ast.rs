@@ -468,7 +468,7 @@ async fn ac_ast_76_the_other_rules_of_the_asset_settings_stop_the_boot() {
 }
 
 #[laravel::test]
-async fn schema_describe_carries_the_asset_settings_of_the_ux_fixture() {
+async fn ac_ast_05_schema_describe_carries_the_asset_settings_and_the_transforms() {
     let app = ux().await;
 
     let view = read(&app, "ada", "schema_describe", json!({})).await;
@@ -492,47 +492,173 @@ async fn schema_describe_carries_the_asset_settings_of_the_ux_fixture() {
             "kind": "image",
         })
     );
-    assert_eq!(assets["transforms"], json!([]));
+    let transforms: Vec<&str> = assets["transforms"]
+        .as_array()
+        .expect("transforms")
+        .iter()
+        .map(|transform| transform["handle"].as_str().expect("a handle"))
+        .collect();
+    assert_eq!(transforms, ["card", "square", "wide"]);
+    assert_eq!(
+        assets["transforms"][0],
+        json!({
+            "handle": "card", "width": 600, "height": 400, "fit": "cover",
+            "densities": [1, 2], "format": "auto", "quality": null,
+        })
+    );
 }
 
 #[laravel::test]
-async fn asset_get_reads_the_url_from_the_disk_and_lists_no_transform_yet() {
+async fn ac_ast_11_the_urls_come_from_the_disk_and_the_rows_hold_keys_only() {
     let app = ux().await;
     let office = app.id("asset.office");
-
-    let asset = read(&app, "ada", "asset_get", json!({ "asset": office })).await;
-    let expected = app
-        .scope(async || {
-            AssetStore::current()
-                .await
-                .url(&format!("assets/{office}/office.png"))
-                .await
-        })
-        .await
-        .expect("a URL");
-
-    assert_eq!(asset["url"], expected, "{asset:#}");
-    assert!(
-        expected.starts_with(&format!(
-            "http://localhost:8000/storage/oxleaf-assets/assets/{office}/"
-        )),
-        "{expected}"
-    );
-    assert_eq!(asset["transforms"], json!([]));
-    assert_eq!(asset["thumbnail_url"], Value::Null);
-    assert_eq!(asset["version"], 1);
-    assert_eq!(asset["created_at"], "2026-11-25T10:00:00Z");
-    assert_eq!(asset["uploaded_by"]["name"], "Ada Admin");
     let rows = app
         .database()
         .query(
-            "SELECT filename, folder, storage_name, checksum FROM oxleaf_assets WHERE id = $1",
+            "SELECT storage_key FROM oxleaf_asset_derivatives \
+             WHERE asset_id = $1 AND transform = 'oxleaf-thumb'",
             &[json!(office.to_string())],
         )
         .await;
-    for value in rows[0].values() {
-        assert!(!value.to_string().contains("://"), "{value}");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let thumb_key = format!(
+        "assets/{office}/{}",
+        rows[0]["storage_key"].as_str().expect("a key")
+    );
+
+    let (asset, url, thumbnail_url) = app
+        .scope(async || {
+            let asset = app
+                .as_user("ada")
+                .read_json("asset_get", json!({ "asset": office }))
+                .await
+                .expect("ada reads the office photo");
+            let disk = laravel::storage::disk(AssetStore::DISK).expect("the asset disk");
+            let url = disk.url(&format!("assets/{office}/office.png")).await;
+            let thumbnail_url = disk.url(&thumb_key).await;
+            (asset, url, thumbnail_url)
+        })
+        .await;
+    let url = url.expect("a URL");
+    let thumbnail_url = thumbnail_url.expect("a URL");
+
+    assert_eq!(asset["url"], url, "{asset:#}");
+    assert_eq!(asset["thumbnail_url"], thumbnail_url, "{asset:#}");
+    let prefix = format!("http://localhost:8000/storage/oxleaf-assets/assets/{office}/");
+    assert!(url.starts_with(&prefix), "{url}");
+    assert!(thumbnail_url.starts_with(&prefix), "{thumbnail_url}");
+    assert_eq!(asset["version"], 1);
+    assert_eq!(asset["created_at"], "2026-11-25T10:00:00Z");
+    assert_eq!(asset["uploaded_by"]["name"], "Ada Admin");
+    let assets = app
+        .database()
+        .query(
+            "SELECT * FROM oxleaf_assets WHERE id = $1",
+            &[json!(office.to_string())],
+        )
+        .await;
+    let derivatives = app
+        .database()
+        .query(
+            "SELECT * FROM oxleaf_asset_derivatives WHERE asset_id = $1",
+            &[json!(office.to_string())],
+        )
+        .await;
+    assert_eq!(assets.len(), 1);
+    assert!(!derivatives.is_empty());
+    for row in assets.iter().chain(&derivatives) {
+        for value in row.values() {
+            assert!(!value.to_string().contains("://"), "{value}");
+        }
     }
+}
+
+#[laravel::test]
+async fn ac_ast_26_asset_get_lists_the_three_fixture_transforms_and_not_the_thumbnail() {
+    let app = ux().await;
+    let hero = app.id("asset.heroMountains");
+
+    let asset = read(&app, "ada", "asset_get", json!({ "asset": hero })).await;
+
+    let transforms = asset["transforms"].as_array().expect("transforms");
+    let found: Vec<(&str, u64, u64, &str)> = transforms
+        .iter()
+        .map(|entry| {
+            let declared = &entry["declared"];
+            (
+                entry["transform"].as_str().expect("a handle"),
+                declared["width"].as_u64().expect("a width"),
+                declared["height"].as_u64().expect("a height"),
+                declared["fit"].as_str().expect("a fit"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("card", 600, 400, "cover"),
+            ("square", 400, 400, "cover"),
+            ("wide", 1200, 500, "cover")
+        ]
+    );
+    assert!(
+        transforms
+            .iter()
+            .all(|entry| entry["transform"] != "oxleaf-thumb")
+    );
+}
+
+#[laravel::test]
+async fn ac_ast_71_a_video_is_a_plain_asset_without_derivatives() {
+    let app = ux().await;
+
+    let uploaded =
+        crate::assets_support::uploads(&app, &app.as_user("ada"), "clip.mp4", "documents")
+            .await
+            .expect("ada uploads clip.mp4");
+
+    let asset = uploaded.asset();
+    assert_eq!(asset["kind"], "video", "{asset:#}");
+    assert_eq!(asset["media_type"], "video/mp4");
+    for member in ["width", "height", "focal_point", "thumbnail_url"] {
+        assert_eq!(asset[member], Value::Null, "{member}");
+    }
+    assert_eq!(asset["transformable"], false);
+    assert_eq!(asset["transforms"], json!([]));
+    let read_back = read(&app, "ada", "asset_get", json!({ "asset": uploaded.id() })).await;
+    assert_eq!(read_back["transforms"], json!([]));
+    assert!(
+        crate::assets_support::derivative_rows(&app, uploaded.id())
+            .await
+            .is_empty()
+    );
+}
+
+#[laravel::test]
+async fn ac_ast_72_a_resolved_video_has_its_url_and_no_transforms() {
+    use crate::assets_support::{bytes_of, file, resolved, uploads, url_of};
+    let app = ux().await;
+    let uploaded = uploads(&app, &app.as_user("ada"), "clip.mp4", "")
+        .await
+        .expect("ada uploads clip.mp4");
+    let id = uploaded.id();
+
+    let asset = resolved(&app, id, "demo-en").await;
+    let videos = read(&app, "ada", "asset_list", json!({ "type": "video" })).await;
+
+    assert_eq!(asset.kind, AssetKind::Video);
+    let base = url_of(&app, "assets")
+        .await
+        .strip_suffix("assets")
+        .expect("the URL ends with its key")
+        .to_owned();
+    let key = asset
+        .url
+        .strip_prefix(&base)
+        .unwrap_or_else(|| panic!("{} is a URL of the asset disk ({base})", asset.url));
+    assert_eq!(bytes_of(&app, key).await, Some(file("clip.mp4")));
+    assert!(asset.transforms.is_empty());
+    assert_eq!(videos["total"], 1, "{videos:#}");
 }
 
 #[laravel::test]

@@ -5,10 +5,13 @@ use std::collections::BTreeMap;
 use laravel::storage::Bytes;
 use laravel::time::Timestamp;
 
+use super::derivatives::{self, RowState};
+use super::plan::ImageFacts;
 use super::rows::{self, NewAsset};
+use super::validate::{RenderRequest, image_facts, validate_and_render};
 use super::{
     Asset, AssetKind, AssetMeta, AssetSettings, AssetStore, FocalPoint, keys, normalize_filename,
-    original_key, path_key, validate_file, validate_path,
+    original_key, path_key, validate_path,
 };
 use crate::action::{Actor, Error, ErrorData, ErrorKind};
 use crate::id::AssetId;
@@ -63,7 +66,8 @@ pub struct ImportTrashed {
 /// Creates an asset below the dispatcher, inside the caller's transaction: no audit entry, no
 /// event, no write-log entry. The file is validated as an upload is, the metadata against its
 /// limits; missing folders on its path are created; the original is written to
-/// `assets/{id}/{filename}`; the rows are inserted (an image gets the focal point 50 / 50 unless one
+/// `assets/{id}/{filename}`; a transformable image's planned derivatives are generated and written
+/// next to it (`ImportDerivatives::All`) or recorded as pending (`Skip`); the rows are inserted (an image gets the focal point 50 / 50 unless one
 /// is given, and a site gets a meta row only for a non-empty alt text or title); and the asset's
 /// search fields go to the search index.
 ///
@@ -151,7 +155,16 @@ pub async fn import(tx: &mut Tx, asset: ImportAsset) -> Result<Asset, Error> {
     }
 
     let size = asset.bytes.len() as u64;
-    let facts = validate_file(&settings, file_type, asset.bytes.clone(), size).await?;
+    let focal_point = match file_type.kind {
+        AssetKind::Image => Some(asset.focal_point.unwrap_or(FocalPoint::CENTER)),
+        _ => None,
+    };
+    let render = (asset.derivatives == ImportDerivatives::All).then(|| RenderRequest {
+        transforms: settings.transforms.clone(),
+        focal_point: focal_point.unwrap_or(FocalPoint::CENTER),
+    });
+    let (facts, rendered) =
+        validate_and_render(&settings, file_type, asset.bytes.clone(), size, render).await?;
     let taken = tx
         .scope(async |tx| {
             rows::name_taken(&tx.framework(), &path_key(&asset.folder), &filename).await
@@ -165,13 +178,31 @@ pub async fn import(tx: &mut Tx, asset: ImportAsset) -> Result<Asset, Error> {
         )]));
     }
     let folder = super::recreate_path(tx, &asset.folder, asset.created_at).await?;
-    AssetStore::current()
-        .await
+    let store = AssetStore::current().await;
+    store
         .put(&original_key(asset.id, &filename), asset.bytes.clone())
         .await?;
-    let focal_point = match file_type.kind {
-        AssetKind::Image => Some(asset.focal_point.unwrap_or(FocalPoint::CENTER)),
-        _ => None,
+    let derivative_rows = match asset.derivatives {
+        ImportDerivatives::All => {
+            let (states, disk_error) =
+                derivatives::store_rendered(&store, asset.id, rendered).await;
+            if let Some(error) = disk_error {
+                return Err(error);
+            }
+            states
+        }
+        ImportDerivatives::Skip => image_facts(&facts)
+            .map(|image| {
+                let image = ImageFacts {
+                    focal_point: focal_point.unwrap_or(FocalPoint::CENTER),
+                    ..image
+                };
+                super::plan::plan(&settings.transforms, &image)
+                    .into_iter()
+                    .map(|planned| (planned, RowState::Pending))
+                    .collect()
+            })
+            .unwrap_or_default(),
     };
     let new = NewAsset {
         id: asset.id,
@@ -190,6 +221,7 @@ pub async fn import(tx: &mut Tx, asset: ImportAsset) -> Result<Asset, Error> {
     tx.scope(async |tx| -> Result<(), Error> {
         let exec = tx.framework();
         rows::insert(&exec, &new).await?;
+        derivatives::insert_rows(&exec, asset.id, &derivative_rows, asset.created_at).await?;
         for (site, meta) in &meta {
             if !meta.alt.is_empty() || !meta.title.is_empty() {
                 rows::insert_meta(&exec, asset.id, site, meta).await?;
@@ -199,9 +231,6 @@ pub async fn import(tx: &mut Tx, asset: ImportAsset) -> Result<Asset, Error> {
     })
     .await?;
     super::hand_off_search(tx, asset.id).await?;
-    // Derivatives are planned from the registered transforms; with none registered there is
-    // nothing to generate for `ImportDerivatives::All` or to record for `Skip`.
-    let _ = asset.derivatives;
 
     let at = crate::clock::truncate_to_millis(asset.created_at);
     Ok(Asset {

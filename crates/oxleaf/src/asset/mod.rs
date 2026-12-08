@@ -20,6 +20,13 @@
 //!   [`AssetGet`], [`AssetUsages`], [`FolderList`]).
 //! - Changing the library: [`UpdateAsset`] (filename, credit, focal point, alt text and title per
 //!   site), [`MoveAsset`], [`CreateFolder`] and [`DeleteFolder`].
+//! - Image transforms: [`Transform`] and `Oxleaf::transform` name the sizes an image is wanted
+//!   in; every transformable image (JPEG, PNG and still WebP) gets its derivatives, in JPEG, PNG or
+//!   lossless WebP, when it is uploaded, and `asset_get` lists them. [`transforms`] lists the
+//!   registered ones. A derivative that is missing is generated on its first request through
+//!   the transform endpoint `GET /__oxleaf/assets/i/{signature}/{asset_id}/{spec}.{ext}`, which
+//!   also serves the signed ad-hoc sizes of [`adhoc_url`] and [`AdHoc`].
+//! - [`resolve`]: the data of assets as leaf props carry it ([`ResolvedAsset`]), for one site.
 //! - [`lookup`]: the kind and trash state of assets, for the modules that reference them.
 //!
 //! The free functions act on the current app, like the framework's own facades: they run inside a
@@ -30,19 +37,27 @@
     reason = "the operations return oxleaf::Error, whose fields are part of the public API"
 )]
 
+mod adhoc;
 mod config;
 mod create;
+mod derivatives;
 pub(crate) mod endpoint;
+mod engine;
 mod filename;
 mod folder;
+mod generate;
 mod import;
+mod on_demand;
+mod plan;
 mod read;
+mod resolve;
 mod rows;
 mod store;
 mod svg;
 mod sweep;
 #[cfg(feature = "testing")]
 pub mod testing;
+mod transform;
 mod update;
 mod upload;
 mod usages;
@@ -51,17 +66,23 @@ mod view;
 
 use serde::{Deserialize, Serialize};
 
+pub use self::adhoc::{AdHoc, adhoc_url};
 pub use self::config::{AssetConfig, AssetsConfigJson, FileType, FileTypeJson};
 pub(crate) use self::config::{AssetSettings, AssetSettingsError};
 pub use self::create::{CreateAsset, CreatedAsset};
+pub use self::derivatives::{AssetTransform, DeclaredTransform, DerivativeView, TransformCrop};
 pub use self::folder::{
     CreateFolder, CreatedFolder, DeleteFolder, DeletedFolder, FolderItem, FolderList, FolderListing,
 };
+pub use self::generate::GenerateTransforms;
+pub(crate) use self::generate::{TransformsReport, TransformsRun, run_transforms};
 pub use self::import::{ImportAsset, ImportDerivatives, ImportTrashed, import};
 pub use self::read::{AssetGet, AssetList, AssetPage};
+pub use self::resolve::{ImageSource, ResolvedAsset, ResolvedTransform, resolve};
 pub use self::rows::{AssetState, lookup};
 pub use self::store::AssetStore;
 pub(crate) use self::sweep::UploadsSweep;
+pub use self::transform::{Fit, OutputFormat, Transform, TransformJson, transforms};
 pub use self::update::{
     FocalPointInput, MetaInput, MoveAsset, MovedAsset, UpdateAsset, UpdatedAsset,
 };
@@ -186,4 +207,15 @@ pub(crate) mod keys {
 #[must_use]
 pub(crate) fn original_key(asset: AssetId, storage_name: &str) -> String {
     format!("assets/{asset}/{storage_name}")
+}
+
+/// Lowercase hex, two characters per byte.
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
 }

@@ -1,6 +1,7 @@
 //! `uploads.sweep`: the housekeeping job of the asset disk.
 //!
-//! Each run removes the uploads that were never finalized (their object, then their row) and the
+//! Each run removes the uploads that were never finalized (their object and the derivatives a
+//! failed finalize may have left, then their row) and the
 //! objects waiting in the garbage table (the object, then the row). Each step takes at most 500
 //! rows, oldest first. A disk error on one row leaves that row for the next run and does not stop
 //! the run. It writes no audit entry, emits no event and is not in the write log.
@@ -13,14 +14,18 @@ use laravel::time::Timestamp;
 use uuid::Uuid;
 
 use super::AssetStore;
+use super::config::{AssetSettings, FileClass};
+use super::derivatives::derivative_key;
 use super::rows::query_error;
+use super::store::Fetched;
 use super::upload::{UPLOADS, UploadRow};
+use super::validate::{image_facts, validate_file};
 use crate::action::Error;
 use crate::editorial::{ExecutedJob, ScheduledJob};
 use crate::storage::Storage;
 
 /// The table of the objects that wait to be deleted.
-const GARBAGE: &str = "oxleaf_asset_garbage";
+pub(crate) const GARBAGE: &str = "oxleaf_asset_garbage";
 
 /// The most rows one step of a run handles.
 const BATCH: u64 = 500;
@@ -51,8 +56,8 @@ impl UploadsSweep {
         let now = crate::clock::truncate_to_millis(now);
         let store = AssetStore::current().await;
 
-        // Step 1: the uploads whose `expires_at` is not after now. A failed finalize leaves no
-        // derivative object yet: no transform exists, so the plan of an upload is empty.
+        // Step 1: the uploads whose `expires_at` is not after now, with the derivatives a failed
+        // finalize may have left next to the original.
         let expired: Vec<UploadRow> = self
             .read(async |exec| {
                 exec.table(UPLOADS)
@@ -68,7 +73,7 @@ impl UploadsSweep {
             .await?;
         let mut gone_uploads = Vec::new();
         for row in &expired {
-            if store.delete(&row.key()).await.is_ok() {
+            if self.delete_upload(&store, row).await.is_ok() {
                 gone_uploads.push(row.id.as_uuid());
             }
         }
@@ -98,6 +103,28 @@ impl UploadsSweep {
         // shortcut: step 3, finishing the moves of trashed assets' objects that did not complete,
         // arrives with the trash for assets; until then no asset's objects are ever moved.
         Ok((gone_uploads.len(), gone_garbage.len()))
+    }
+
+    /// Deletes an upload's object and every derivative object its finalize would have written: the
+    /// keys of the plan of the current transforms, which only a file that passes validation has.
+    async fn delete_upload(&self, store: &AssetStore, row: &UploadRow) -> Result<(), Error> {
+        let settings = laravel::resolve::<AssetSettings>()
+            .await
+            .map_err(|error| Error::from(crate::storage::database_error(error)))?;
+        let key = row.key();
+        let file_type = settings.type_by_handle(&row.file_type);
+        if let Some(file_type) = file_type.filter(|file_type| file_type.class == FileClass::Raster)
+            && let Fetched::Found(bytes) = store.fetch(&key, settings.max_upload_bytes).await?
+            && let Ok(facts) = validate_file(&settings, file_type, bytes, row.announced()).await
+            && let Some(image) = image_facts(&facts)
+        {
+            for planned in super::plan::plan(&settings.transforms, &image) {
+                store
+                    .delete(&derivative_key(row.asset_id(), &planned.storage_key))
+                    .await?;
+            }
+        }
+        store.delete(&key).await
     }
 
     /// Runs a read in a transaction of its own.

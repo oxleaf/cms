@@ -33,6 +33,10 @@ pub(crate) struct AssetRow {
     pub(crate) width: Option<i64>,
     pub(crate) height: Option<i64>,
     pub(crate) transformable: bool,
+    /// `lossy` or `lossless` for a transformable image.
+    pub(crate) source_class: Option<String>,
+    /// For a transformable image.
+    pub(crate) has_alpha: Option<bool>,
     pub(crate) focal_x: Option<i64>,
     pub(crate) focal_y: Option<i64>,
     pub(crate) credit: String,

@@ -5,18 +5,14 @@
 //! (`TestModeConfig`, [`is_on`]), which no app can change. Test mode's registrations sit behind one
 //! entry point, [`register`], which the provider calls once with the cargo feature `testing`: the
 //! fixture commands in every such app, and in test mode the test clock, the mailbox, the
-//! [`FaultRegistry`], the asset disk's `Faults`, the held queue jobs ([`HeldJobs`]), [`TestMode`]
-//! and the endpoints of
-//! `endpoints.rs`. Each is an explicit registration, never a discovered `#[singleton]`,
-//! `#[command]` or `#[listener]`: `app.discover` would register those whatever `OXLEAF_TEST_MODE`
-//! says. Its one other hook is [`configure`], in the provider's `config` phase, for what only that
-//! phase can change. None of the operations is an action: no audit entry, no write-log entry, no
-//! event.
+//! [`FaultRegistry`], the asset disk's `Faults`, the recorded queue jobs ([`QueuedJobs`]),
+//! [`TestMode`] and the endpoints of `endpoints.rs`. Each is an explicit registration, never a
+//! discovered `#[singleton]`, `#[command]` or `#[listener]`: `app.discover` would register those
+//! whatever `OXLEAF_TEST_MODE` says. Its one other hook is [`configure`], in the provider's `config`
+//! phase, for what only that phase can change. None of the operations is an action: no audit
+//! entry, no write-log entry, no event.
 
-use std::collections::VecDeque;
-use std::future::Future;
 use std::path::PathBuf;
-use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use laravel::config::Config;
@@ -29,6 +25,7 @@ use super::faults::FaultRegistry;
 use super::mail::Mailbox;
 use crate::Oxleaf;
 use crate::action::{CatchUnwind, Observer, WriteLog};
+use crate::asset::GenerateTransforms;
 use crate::auth::{SessionStarted, UserStatus};
 use crate::clock::{Clock, TestClock};
 use crate::install::TestModeConfig;
@@ -76,37 +73,51 @@ impl TestMode {
     }
 }
 
-/// A job held in test mode until `TestApp::run_queue` runs it.
-pub(crate) type HeldJob = Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send>;
-
-/// The queue jobs of test mode, held in dispatch order until the test runs them.
+/// The queue jobs an app the test kit built records instead of pushing them: the framework's queue
+/// fake for `GenerateTransforms`, installed once the app has booted, and how many of its recorded
+/// jobs the test has run. `TestApp::run_queue` runs the others; a test-mode reset forgets them.
 #[derive(Default)]
-pub(crate) struct HeldJobs {
-    jobs: Mutex<VecDeque<(&'static str, HeldJob)>>,
+pub(crate) struct QueuedJobs {
+    state: Mutex<Recorded>,
 }
 
-impl HeldJobs {
-    /// Holds a job named `name` until the queue runs.
-    #[allow(
-        dead_code,
-        reason = "the queued job transforms.generate of the asset library is held here"
-    )]
-    pub(crate) fn hold(&self, name: &'static str, job: HeldJob) {
-        self.lock().push_back((name, job));
+#[derive(Default)]
+struct Recorded {
+    /// The fake; `None` until the kit installs it (never in a served binary).
+    fake: Option<laravel::queue::QueueFake>,
+    /// The recorded jobs, oldest first, that ran or were forgotten.
+    done: usize,
+}
+
+impl QueuedJobs {
+    /// Keeps the app's queue fake, which stays active while this value lives.
+    pub(crate) fn install(&self, fake: laravel::queue::QueueFake) {
+        let mut state = self.lock();
+        state.fake = Some(fake);
+        state.done = 0;
     }
 
-    /// The oldest held job, taken off the queue.
-    pub(crate) fn next(&self) -> Option<HeldJob> {
-        self.lock().pop_front().map(|(_, job)| job)
+    /// The oldest recorded job that has not run yet, now counted as run.
+    pub(crate) fn next(&self) -> Option<GenerateTransforms> {
+        let mut state = self.lock();
+        let recorded = state.fake.as_ref()?.pushed::<GenerateTransforms>();
+        let job = *recorded.get(state.done)?.job();
+        state.done += 1;
+        Some(job)
     }
 
-    /// Drops every held job.
-    pub(crate) fn clear(&self) {
-        self.lock().clear();
+    /// Forgets every job recorded so far: the queue holds none afterwards.
+    pub(crate) fn forget(&self) {
+        let mut state = self.lock();
+        let recorded = state
+            .fake
+            .as_ref()
+            .map_or(0, |fake| fake.pushed::<GenerateTransforms>().len());
+        state.done = recorded;
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<(&'static str, HeldJob)>> {
-        self.jobs.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock(&self) -> std::sync::MutexGuard<'_, Recorded> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -133,8 +144,8 @@ pub(crate) fn configure(config: &mut Config) -> Option<Fixture> {
 /// The one entry point of test mode's registrations: the fixture commands; and in test mode one
 /// `TestClock` under its own type and as `Arc<dyn Clock>`, replacing the system clock, so the test
 /// kit and the endpoints move the clock every module reads; the mailbox; the fault registry, the
-/// held jobs, the asset disk's `Faults` and [`TestMode`] as finished instances, one of each per app;
-/// and the test-mode endpoints.
+/// recorded queue jobs, the asset disk's `Faults` and [`TestMode`] as finished instances, one of
+/// each per app; and the test-mode endpoints.
 pub(crate) fn register(app: &mut Registrar, kit: &Kit) {
     crate::cli::register_fixture_commands(app.commands());
     let section = app.config().section::<TestModeConfig>().clone();
@@ -147,7 +158,7 @@ pub(crate) fn register(app: &mut Registrar, kit: &Kit) {
     super::mail::register(app);
     app.instance_as::<FaultRegistry>(Arc::new(FaultRegistry::default()));
     app.instance(crate::asset::testing::Faults::default());
-    app.instance_as::<HeldJobs>(Arc::new(HeldJobs::default()));
+    app.instance_as::<QueuedJobs>(Arc::new(QueuedJobs::default()));
     app.instance_as::<TestMode>(Arc::new(TestMode {
         seed: kit.seed.or(section.fixture),
         start: section.now,
@@ -194,9 +205,9 @@ pub(crate) enum ResetFailure {
 }
 
 /// Restores the app to its fixture snapshot: every table, in one transaction; the asset disk; then
-/// the mailbox, the faults, the write log, the held jobs and what the reset hooks hold are emptied,
-/// the default cache store is flushed (which empties the `/mcp` rate-limit buckets), and the clock
-/// goes to the seed's now.
+/// the mailbox, the faults, the write log, the recorded queue jobs and what the reset hooks hold
+/// are emptied, the default cache store is flushed (which empties the `/mcp` rate-limit buckets),
+/// and the clock goes to the seed's now.
 pub(crate) async fn reset() -> Result<(), ResetFailure> {
     match restore().await {
         Ok(true) => Ok(()),
@@ -219,7 +230,7 @@ async fn restore() -> Result<bool, laravel::Error> {
     service::<Mailbox>().await?.clear();
     service::<FaultRegistry>().await?.clear();
     service::<WriteLog>().await?.clear();
-    service::<HeldJobs>().await?.clear();
+    service::<QueuedJobs>().await?.forget();
     let mode = service::<TestMode>().await?;
     for hook in &mode.hooks {
         hook();
@@ -377,57 +388,14 @@ async fn stored(storage: &dyn Storage) -> Result<Loaded, crate::storage::Storage
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
     use super::*;
     use crate::testing::TestApp;
-
-    /// A job that counts its run, and holds `then` more jobs of its kind when it runs.
-    fn counting(held: Arc<HeldJobs>, ran: Arc<AtomicUsize>, then: usize) -> HeldJob {
-        Box::new(move || {
-            Box::pin(async move {
-                ran.fetch_add(1, Ordering::SeqCst);
-                for _ in 0..then {
-                    held.hold(
-                        "transforms.generate",
-                        counting(Arc::clone(&held), Arc::clone(&ran), 0),
-                    );
-                }
-            })
-        })
-    }
 
     fn one_site(ox: &mut crate::Oxleaf) {
         ox.site_group("unit", |group| {
             group.site("unit-en", |site| site.locale("en"));
         });
         ox.role(crate::auth::Role::test_admin());
-    }
-
-    #[laravel::test]
-    async fn run_queue_runs_the_held_jobs_until_none_is_left_and_a_reset_drops_them() {
-        let app = TestApp::builder().configure(one_site).build().await;
-        let held = app.resolve::<HeldJobs>();
-        let ran = Arc::new(AtomicUsize::new(0));
-        held.hold(
-            "transforms.generate",
-            counting(Arc::clone(&held), Arc::clone(&ran), 2),
-        );
-        held.hold(
-            "transforms.generate",
-            counting(Arc::clone(&held), Arc::clone(&ran), 0),
-        );
-
-        assert_eq!(app.run_queue().await, 4);
-        assert_eq!(ran.load(Ordering::SeqCst), 4);
-        assert_eq!(app.run_queue().await, 0);
-
-        held.hold(
-            "transforms.generate",
-            counting(Arc::clone(&held), Arc::clone(&ran), 0),
-        );
-        held.clear();
-        assert_eq!(app.run_queue().await, 0);
     }
 
     #[laravel::test]

@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::assets_support::{
-    bytes_of, file, host_and_path, put, put_with, size_of, ticket, uploads, uploads_as,
-    write_on_disk,
+    bytes_of, derivative_rows, file, host_and_path, put, put_with, size_of, ticket, uploads,
+    uploads_as, write_on_disk,
 };
 use crate::schemas::asset_lab;
 
@@ -528,6 +528,46 @@ async fn ac_upload_26_html_written_behind_the_endpoint_is_refused_and_deleted() 
 }
 
 #[laravel::test]
+async fn ac_upload_27_a_jpeg_written_as_png_behind_the_endpoint_leaves_no_derivative() {
+    let app = ux_with_fake_disk().await;
+    let answer = ticket_of(&app, "ada", "fake.png", "").await;
+    let key = answer["key"].as_str().expect("a key").to_owned();
+    let upload = answer["upload"].as_str().expect("an upload").to_owned();
+    write_on_disk(&app, &key, file("fake.png")).await;
+
+    let error = create_fails(&app, "ada", &answer["upload"]).await;
+
+    let (_, problem, _) = only_problem(&error);
+    assert_eq!(problem, "asset.upload.contentMismatch");
+    assert_eq!(size_of(&app, &key).await, None);
+    assert!(derivative_rows(&app, &upload).await.is_empty());
+    let puts: Vec<_> = app
+        .asset_faults()
+        .operations()
+        .into_iter()
+        .filter(|(op, _)| *op == oxleaf::asset::testing::DiskOp::Put)
+        .collect();
+    assert!(puts.is_empty(), "{puts:?}");
+}
+
+#[laravel::test]
+async fn ac_upload_28_an_svg_is_a_plain_image_without_derivatives() {
+    let app = ux().await;
+
+    let uploaded = uploads(&app, &app.as_user("ada"), "plain.svg", "")
+        .await
+        .expect("ada uploads plain.svg");
+
+    let asset = uploaded.asset();
+    assert_eq!(asset["kind"], "image", "{asset:#}");
+    assert_eq!(asset["file_type"], "svg");
+    assert_eq!(asset["transformable"], false);
+    assert_eq!(asset["width"], 120);
+    assert_eq!(asset["height"], 80);
+    assert!(derivative_rows(&app, uploaded.id()).await.is_empty());
+}
+
+#[laravel::test]
 async fn ac_upload_29_svgs_with_active_content_are_refused_by_the_endpoint() {
     let app = ux().await;
 
@@ -546,6 +586,24 @@ async fn ac_upload_29_svgs_with_active_content_are_refused_by_the_endpoint() {
         );
     }
     assert_eq!(asset_list(&app, json!({})).await["total"], 5);
+}
+
+#[laravel::test]
+async fn ac_upload_30_a_gif_is_its_own_thumbnail_and_never_transformed() {
+    let app = ux().await;
+
+    let uploaded = uploads(&app, &app.as_user("ada"), "anim.gif", "")
+        .await
+        .expect("ada uploads anim.gif");
+
+    let asset = uploaded.asset();
+    assert_eq!(asset["kind"], "image", "{asset:#}");
+    assert_eq!(asset["transformable"], false);
+    assert_eq!(asset["width"], 100);
+    assert_eq!(asset["height"], 100);
+    assert!(asset["url"].is_string());
+    assert_eq!(asset["thumbnail_url"], asset["url"]);
+    assert!(derivative_rows(&app, uploaded.id()).await.is_empty());
 }
 
 #[laravel::test]
@@ -708,6 +766,23 @@ async fn ac_upload_40_avif_is_not_allowed_by_default() {
 
     let (_, key, _) = only_problem(&error);
     assert_eq!(key, "asset.upload.typeNotAllowed");
+}
+
+#[laravel::test]
+async fn ac_upload_41_an_allowed_avif_is_a_plain_image_without_derivatives() {
+    let app = asset_lab::builder().build().await;
+
+    let uploaded = uploads(&app, &app.as_user("uma"), "tiny.avif", "")
+        .await
+        .expect("uma uploads tiny.avif");
+
+    let asset = uploaded.asset();
+    assert_eq!(asset["kind"], "image", "{asset:#}");
+    assert_eq!(asset["file_type"], "avif");
+    assert_eq!(asset["transformable"], false);
+    assert_eq!(asset["width"], Value::Null);
+    assert_eq!(asset["height"], Value::Null);
+    assert!(derivative_rows(&app, uploaded.id()).await.is_empty());
 }
 
 /// The JSON of the one line a command wrote.

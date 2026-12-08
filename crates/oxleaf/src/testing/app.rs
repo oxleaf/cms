@@ -8,7 +8,7 @@ use laravel::container::Inject;
 use laravel::foundation::StartupError;
 use laravel::http::{Method, Request, Response, header};
 use laravel::routing::Routing;
-use laravel::testing::MakesConsoleRequests;
+use laravel::testing::{MakesConsoleRequests, RunsJobs};
 use serde_json::Value;
 
 use super::bin::BinCommand;
@@ -17,7 +17,7 @@ use super::events::CapturedEvent;
 use super::faults::FaultRegistry;
 use super::mail::{CapturedMail, Mailbox};
 use super::mcp::McpClient;
-use super::mode::HeldJobs;
+use super::mode::QueuedJobs;
 use super::query::TestDatabase;
 use super::request::TestRequest;
 use super::seed::{Known, Names, SeedWriter, Target};
@@ -114,6 +114,9 @@ struct Inner {
     environment: Vec<(String, String)>,
     /// The contract check, once its query listener is installed in the app.
     contract: Mutex<Option<Arc<super::contract::Contract>>>,
+    /// The jobs of `GenerateTransforms` the app's queue fake recorded: in test mode the
+    /// container's, which a reset forgets, else the app's own.
+    jobs: Arc<QueuedJobs>,
 }
 
 /// The clock handle of a test-mode app: it moves the app's `TestClock` and the framework clock of
@@ -487,27 +490,26 @@ impl TestApp {
 
     /// Runs every scheduled job once at the app clock's now: `SchedulerRunner::run`, as `POST
     /// /__oxleaf/test/scheduler/run` does. Returns one entry per system operation it ran. Queued
-    /// jobs the run produced stay held.
+    /// jobs the run produced stay recorded until [`run_queue`](Self::run_queue).
     pub async fn run_scheduler(&self) -> Vec<ExecutedJob> {
         let runner = self.resolve::<SchedulerRunner>();
         self.scope(async move || runner.run().await).await
     }
 
-    /// Runs the held queue jobs, in dispatch order, until none is left, also those the jobs
-    /// dispatch themselves; returns how many ran. In test mode jobs are held until this runs.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the test built the app with test mode off: its jobs are not held.
+    /// Runs the queued jobs the app recorded, oldest first, until none is left, also those the jobs
+    /// dispatch themselves; returns how many ran. Every app the kit builds records
+    /// `GenerateTransforms` with the framework's queue fake instead of pushing it, and each
+    /// recorded job runs once, as one attempt of `app.job`. A job that fails is not tried again:
+    /// its rows say how it ended.
     pub async fn run_queue(&self) -> usize {
-        assert!(
-            self.inner.faults.is_some(),
-            "the app holds no queue jobs: it was built with OXLEAF_TEST_MODE other than 1"
-        );
-        let held = self.resolve::<HeldJobs>();
+        let jobs = Arc::clone(&self.inner.jobs);
         let mut ran = 0;
-        while let Some(job) = held.next() {
-            self.scope(async move || job().await).await;
+        loop {
+            let next = Arc::clone(&jobs);
+            let Some(job) = self.scope(async move || next.next()).await else {
+                break;
+            };
+            let _ = self.inner.app.job(job).await;
             ran += 1;
         }
         ran
@@ -862,8 +864,8 @@ impl TestApp {
 }
 
 impl TestAppBuilder {
-    /// The schema, sites, panels and roles of a seed that lives in the crate, and its content. The
-    /// transforms and later parts of the seed arrive with their modules.
+    /// The schema, sites, panels, roles and transforms of a seed that lives in the crate, and its
+    /// content. The later parts of the seed arrive with their modules.
     pub fn fixture(mut self, f: Fixture) -> Self {
         self.configure = Some(Arc::new(move |ox: &mut Oxleaf| f.configure(ox)));
         self.registration_of = Some(f);
@@ -1213,6 +1215,17 @@ impl TestAppBuilder {
                 Box::pin(install_fake_asset_disk(&app, &assets.0, test_mode));
             install.await;
         }
+        // Every app the kit builds records `GenerateTransforms` instead of pushing it; the fake is
+        // active while the app lives.
+        let jobs: Arc<QueuedJobs> = if test_mode {
+            app.resolve::<QueuedJobs>().await.into()
+        } else {
+            Arc::new(QueuedJobs::default())
+        };
+        let fake = app
+            .scope(async || laravel::queue::fake().only::<crate::asset::GenerateTransforms>())
+            .await;
+        jobs.install(fake);
         let (clock, mailbox, faults) = if test_mode {
             let clock = TestAppClock {
                 clock: app.resolve::<TestClock>().await,
@@ -1267,6 +1280,7 @@ impl TestAppBuilder {
                 registration_of: self.registration_of,
                 environment: built_with,
                 contract: Mutex::new(None),
+                jobs,
             }),
         })
     }

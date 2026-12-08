@@ -88,8 +88,8 @@ pub struct Oxleaf {
     pub(crate) roles: Vec<Role>,
     /// The content migrations in registration order, each Rust type once.
     pub(crate) migrations: Vec<crate::migrate::Registered>,
-    /// The transform handles in registration order, which `oxleaf:types` reads.
-    pub(crate) transforms: Vec<String>,
+    /// The image transforms in registration order.
+    pub(crate) transforms: Vec<crate::asset::Transform>,
     /// The asset settings of `assets`.
     pub(crate) assets: crate::asset::AssetConfig,
     /// The extensions in registration order, each Rust type once.

@@ -95,6 +95,86 @@ fn empty_directory(app: &TestApp) -> std::path::PathBuf {
     work
 }
 
+/// The member lines of a declaration, between its first line and its closing `}`.
+fn members<'a>(file: &'a str, first: &str) -> Vec<&'a str> {
+    let block = declaration(file, first);
+    let lines: Vec<&str> = block.lines().collect();
+    lines[1..lines.len() - 1].to_vec()
+}
+
+#[laravel::test]
+async fn ac_tsgen_01_kitchen_fields_have_one_member_per_field_in_order() {
+    let file = kitchen_file().await;
+
+    assert_eq!(
+        members(&file, "export interface KitchenFields {"),
+        [
+            "  title: string;",
+            "  notes: string;",
+            "  minutes: number | null;",
+            "  stars: number;",
+            "  ratio: number | null;",
+            "  flag: boolean;",
+            "  starts_at: string | null;",
+            "  day: string | null;",
+            "  contact: string | null;",
+            "  mode: \"fast\" | \"slow\";",
+            "  level: \"low\" | \"high\" | null;",
+            "  tags: Array<\"red\" | \"green\" | \"blue\">;",
+            "  owner: LeafRef<\"person\"> | null;",
+            "  friends: Array<LeafRef<\"person\">>;",
+            "  any: LeafRef<\"kitchen\" | \"person\"> | null;",
+            "  cover: AssetRef | null;",
+            "  gallery: Array<AssetRef>;",
+            "  cta: LinkValue | null;",
+            "  link: LinkValue | null;",
+            "  body: RichTextDoc | null;",
+            "  blocks: Array<BlockOf<\"note\"> | BlockOf<\"box\">>;",
+            "  meta: MetaGroup;",
+            "  rows: Array<{ _uid: string } & RowGroup>;",
+        ],
+        "{file}"
+    );
+}
+
+#[laravel::test]
+async fn ac_tsgen_02_the_other_declarations_carry_their_members() {
+    let file = kitchen_file().await;
+
+    let cases: [(&str, &[&str]); 5] = [
+        (
+            "export interface PersonFields {",
+            &["  title: string;", "  bio: string;"],
+        ),
+        (
+            "export interface BoxBlock {",
+            &["  items: Array<BlockOf<\"note\">>;"],
+        ),
+        (
+            "export interface NoteBlock {",
+            &["  text: string;", "  see: LeafRef<\"kitchen\"> | null;"],
+        ),
+        (
+            "export interface MetaGroup {",
+            &["  keywords: string;", "  score: number | null;"],
+        ),
+        (
+            "export interface RowGroup {",
+            &[
+                "  name: string;",
+                "  amount: number | null;",
+                "  doc: AssetRef | null;",
+            ],
+        ),
+    ];
+    for (first, expected) in cases {
+        let found = members(&file, first);
+        for member in expected {
+            assert!(found.contains(member), "{first} lacks {member}:\n{file}");
+        }
+    }
+}
+
 #[laravel::test]
 async fn ac_tsgen_03_the_file_ends_with_the_register_augmentation() {
     let file = kitchen_file().await;
@@ -217,6 +297,37 @@ async fn ac_tsgen_08_a_handle_with_a_dash_is_pascal_cased_and_quoted_as_a_key() 
     assert!(
         lines.contains(&"    contentTypes: { \"audio-book\": AudioBookFields; book: BookFields };"),
         "{file}"
+    );
+}
+
+#[laravel::test]
+async fn ac_tsgen_09_the_ux_fixture_file_names_its_models_sites_and_transforms() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let file = generate_for_app(&app);
+
+    let lines: Vec<&str> = file.lines().collect();
+    for expected in [
+        "  category: LeafRef<\"category\"> | null;",
+        "  format: \"standard\" | \"longread\" | \"video\";",
+        "  related: Array<LeafRef<\"article\">>;",
+        "  blocks: Array<BlockOf<\"hero\"> | BlockOf<\"columns\"> | BlockOf<\"text\"> | \
+         BlockOf<\"quote\"> | BlockOf<\"cta\"> | BlockOf<\"image\"> | BlockOf<\"gallery\">>;",
+        "  items: Array<{ _uid: string } & MenuItemGroup>;",
+        "    sites: \"demo-en\" | \"demo-nl\" | \"brand-b-en\";",
+        "    transforms: \"card\" | \"square\" | \"wide\";",
+    ] {
+        assert!(
+            lines.contains(&expected),
+            "no line {expected:?} in:\n{file}"
+        );
+    }
+    let menu = members(&file, "export interface MenuFields {");
+    let title = menu.iter().position(|line| *line == "  title: string;");
+    let items = menu.iter().position(|line| line.starts_with("  items: "));
+    assert!(
+        title.is_some() && items.is_some() && title < items,
+        "{menu:?}"
     );
 }
 

@@ -9,6 +9,7 @@ use std::fmt;
 use serde::Serialize;
 
 use super::AssetKind;
+use super::transform::{Transform, TransformJson, transform_problems};
 
 /// The default largest upload: 52,428,800 bytes (50 MiB).
 const DEFAULT_MAX_UPLOAD_BYTES: u64 = 52_428_800;
@@ -332,6 +333,8 @@ pub(crate) struct AssetSettings {
     pub(crate) max_image_pixels: u64,
     /// In registration order.
     pub(crate) file_types: Vec<FileType>,
+    /// The registered image transforms, in registration order, without the built-in thumbnail.
+    pub(crate) transforms: Vec<Transform>,
 }
 
 impl Default for AssetSettings {
@@ -340,13 +343,17 @@ impl Default for AssetSettings {
             max_upload_bytes: DEFAULT_MAX_UPLOAD_BYTES,
             max_image_pixels: DEFAULT_MAX_IMAGE_PIXELS,
             file_types: FileType::defaults(),
+            transforms: Vec::new(),
         }
     }
 }
 
 impl AssetSettings {
-    /// The settings of a registration, or every rule it breaks.
-    pub(crate) fn build(config: &AssetConfig) -> Result<AssetSettings, AssetSettingsError> {
+    /// The settings of a registration and its transforms, or every rule they break.
+    pub(crate) fn build(
+        config: &AssetConfig,
+        transforms: &[Transform],
+    ) -> Result<AssetSettings, AssetSettingsError> {
         let mut errors = Vec::new();
         if !MAX_UPLOAD_BYTES_RANGE.contains(&config.max_upload_bytes) {
             errors.push("max_upload_bytes is out of range".to_owned());
@@ -389,14 +396,16 @@ impl AssetSettings {
                 }
             }
         }
-        if errors.is_empty() {
+        let transform_errors = transform_problems(transforms);
+        if errors.is_empty() && transform_errors.is_empty() {
             Ok(AssetSettings {
                 max_upload_bytes: config.max_upload_bytes,
                 max_image_pixels: config.max_image_pixels,
                 file_types,
+                transforms: transforms.to_vec(),
             })
         } else {
-            Err(AssetSettingsError(errors))
+            Err(AssetSettingsError(errors, transform_errors))
         }
     }
 
@@ -429,17 +438,16 @@ impl AssetSettings {
             max_upload_bytes: self.max_upload_bytes,
             max_image_pixels: self.max_image_pixels,
             file_types: self.file_types.iter().map(FileType::json).collect(),
-            // shortcut: no app can register a transform yet, so the list is always empty; it
-            // becomes the registered transforms in registration order with the transform API.
-            transforms: Vec::new(),
+            transforms: self.transforms.iter().map(Transform::json).collect(),
         }
     }
 }
 
-/// Why the asset settings of a registration are refused: one line per rule broken, each starting
-/// with `oxleaf: assets:`.
+/// Why the asset settings or the transforms of a registration are refused: one line per rule
+/// broken, those of the settings starting with `oxleaf: assets:`, those of a transform with
+/// `oxleaf: transform "{handle}":`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct AssetSettingsError(pub(crate) Vec<String>);
+pub(crate) struct AssetSettingsError(pub(crate) Vec<String>, pub(crate) Vec<String>);
 
 impl fmt::Display for AssetSettingsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -447,6 +455,7 @@ impl fmt::Display for AssetSettingsError {
             .0
             .iter()
             .map(|error| format!("oxleaf: assets: {error}"))
+            .chain(self.1.iter().map(|error| format!("oxleaf: {error}")))
             .collect();
         f.write_str(&lines.join("\n"))
     }
@@ -460,8 +469,8 @@ pub struct AssetsConfigJson {
     pub max_upload_bytes: u64,
     pub max_image_pixels: u64,
     pub file_types: Vec<FileTypeJson>,
-    /// The registered image transforms.
-    pub transforms: Vec<serde_json::Value>,
+    /// The registered image transforms, without the built-in thumbnail.
+    pub transforms: Vec<TransformJson>,
 }
 
 /// One allowed file type in [`AssetsConfigJson`].
@@ -480,14 +489,14 @@ mod tests {
     fn refused(configure: impl FnOnce(&mut AssetConfig)) -> Vec<String> {
         let mut config = AssetConfig::default();
         configure(&mut config);
-        AssetSettings::build(&config)
+        AssetSettings::build(&config, &[])
             .expect_err("the settings are refused")
             .0
     }
 
     #[test]
     fn the_defaults_allow_seven_types_and_the_registry_limits() {
-        let settings = AssetSettings::build(&AssetConfig::default()).expect("valid");
+        let settings = AssetSettings::build(&AssetConfig::default(), &[]).expect("valid");
 
         let handles: Vec<&str> = settings.file_types.iter().map(FileType::handle).collect();
         assert_eq!(handles, ["jpeg", "png", "webp", "gif", "svg", "pdf", "mp4"]);

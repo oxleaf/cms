@@ -2,10 +2,13 @@
 //!
 //! The steps that read the object and validate it run in `validate`, before anything is written;
 //! a file that fails is deleted from the disk at once, which stays deleted when the dispatch rolls
-//! back, and the upload row stays until the sweep removes it. The writes run in `execute`: the
+//! back, and the upload row stays until the sweep removes it. A transformable image's derivatives
+//! are generated there too, from the same decode, and written next to the original. The writes run
+//! in `execute`: the
 //! folder is recreated when it no longer exists, the filename gets a suffix when the name is taken
 //! in the folder, the asset is inserted with the upload's identifier, the upload row goes, and the
-//! asset's search fields go to the search index.
+//! asset's search fields go to the search index. A derivative that could not be written stays
+//! `pending`, and one `GenerateTransforms` is dispatched for the asset after the commit.
 
 use std::collections::HashSet;
 
@@ -13,14 +16,18 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::config::FileType;
+use super::derivatives::{self, RowState};
+use super::generate::dispatch_after_commit;
+use super::plan::Planned;
 use super::read::detail;
 use super::rows::{self, NewAsset};
 use super::store::Fetched;
 use super::upload::{UploadRow, delete_upload_row, upload_row};
+use super::validate::{RenderRequest, validate_and_render};
 use super::view::Viewer;
 use super::{
     AssetDetail, AssetKind, AssetStore, FileFacts, FocalPoint, hand_off_search, keys, path_key,
-    recreate_path, validate_file, with_suffix,
+    recreate_path, with_suffix,
 };
 use crate::action::events::AssetCreated;
 use crate::action::{
@@ -50,11 +57,13 @@ pub struct CreatedAsset {
     pub renamed_from: Option<String>,
 }
 
-/// What `validate` hands `execute`: the upload and what its validation took from the file.
+/// What `validate` hands `execute`: the upload, what its validation took from the file, and the
+/// planned derivatives with the state they were generated in.
 struct Validated {
     row: UploadRow,
     file_type: FileType,
     facts: FileFacts,
+    derivatives: Vec<(Planned, RowState)>,
 }
 
 impl Action for CreateAsset {
@@ -113,12 +122,26 @@ impl Action for CreateAsset {
                 return Err(failed(keys::SIZE_MISMATCH));
             }
         };
-        match validate_file(settings, file_type, bytes, row.announced()).await {
-            Ok(facts) => {
+        let render = RenderRequest {
+            transforms: settings.transforms.clone(),
+            focal_point: FocalPoint::CENTER,
+        };
+        match validate_and_render(settings, file_type, bytes, row.announced(), Some(render)).await {
+            Ok((facts, rendered)) => {
+                let (derivatives, disk_error) =
+                    derivatives::store_rendered(&store, row.asset_id(), rendered).await;
+                if let Some(error) = disk_error {
+                    tracing::warn!(
+                        target: "oxleaf",
+                        "oxleaf: derivatives of the upload {} stay pending: {error}",
+                        row.id
+                    );
+                }
                 cx.carry(Validated {
                     row,
                     file_type,
                     facts,
+                    derivatives,
                 });
                 Ok(())
             }
@@ -134,6 +157,7 @@ impl Action for CreateAsset {
             row,
             file_type,
             facts,
+            derivatives,
         } = cx.carried::<Validated>().ok_or_else(Error::internal)?;
         let now = cx.now();
         let actor = *cx.principal().actor();
@@ -169,13 +193,18 @@ impl Action for CreateAsset {
                     },
                 )
                 .await?;
+                derivatives::insert_rows(&exec, id, &derivatives, now).await?;
                 delete_upload_row(&exec, row.id).await?;
                 Ok(filename)
             })
             .await?;
+        if derivatives
+            .iter()
+            .any(|(_, state)| *state == RowState::Pending)
+        {
+            dispatch_after_commit(cx.tx(), id).await?;
+        }
         hand_off_search(cx.tx(), id).await?;
-        // The derivatives of a transformable image are generated after the commit; no transform
-        // exists yet, so there is nothing to dispatch.
 
         let viewer = Viewer::of(cx.access(), cx.principal(), cx.sites()).await?;
         let asset = cx

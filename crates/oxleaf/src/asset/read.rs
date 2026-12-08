@@ -9,10 +9,11 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+use super::derivatives;
 use super::folder::stored_path;
 use super::rows::{self, AssetRow};
 use super::view::{self, AssetDetail, AssetView, Viewer};
-use super::{AssetKind, path_key};
+use super::{AssetKind, AssetSettings, AssetStore, path_key};
 use crate::action::{Error, ErrorData, ErrorKind, Permission, Read, ReadCx, ReadMeta};
 use crate::auth::{Capability, LeafAction};
 use crate::id::AssetId;
@@ -242,15 +243,19 @@ pub(crate) async fn detail(
     viewer: &Viewer,
     row: AssetRow,
 ) -> Result<AssetDetail, Error> {
-    let asset = view::views(exec, viewer, vec![row])
+    let settings = laravel::resolve::<AssetSettings>()
+        .await
+        .map_err(|error| Error::from(crate::storage::database_error(error)))?;
+    let derivative_rows = derivatives::rows_of(exec, &[row.id]).await?;
+    let store = AssetStore::current().await;
+    let asset = view::views(exec, viewer, vec![row.clone()])
         .await?
         .pop()
         .ok_or_else(Error::internal)?;
-    Ok(AssetDetail {
-        asset,
-        // shortcut: no transform is registered in any app yet, so every asset has none.
-        transforms: Vec::new(),
-    })
+    let transforms =
+        derivatives::transform_entries(&store, &row, &settings.transforms, &derivative_rows)
+            .await?;
+    Ok(AssetDetail { asset, transforms })
 }
 
 /// The sort key and its direction; `-created_at` when absent.

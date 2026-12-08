@@ -261,9 +261,10 @@ impl ServiceProvider for OxleafServiceProvider {
         // The asset settings, as a finished instance, validated now and reported by `boot`
         // (check 7). Invalid settings leave the defaults in their place, so the services that read
         // them resolve until the boot stops.
-        let assets = self
-            .assets
-            .get_or_init(|| crate::asset::AssetSettings::build(&registration.assets).map(Arc::new));
+        let assets = self.assets.get_or_init(|| {
+            crate::asset::AssetSettings::build(&registration.assets, &registration.transforms)
+                .map(Arc::new)
+        });
         app.instance_as::<crate::asset::AssetSettings>(match assets {
             Ok(settings) => Arc::clone(settings),
             Err(_) => Arc::new(crate::asset::AssetSettings::default()),
@@ -271,7 +272,11 @@ impl ServiceProvider for OxleafServiceProvider {
 
         // The transform handles, which `oxleaf:types` reads without a database.
         app.instance(crate::typegen::TransformHandles::new(
-            registration.transforms.clone(),
+            registration
+                .transforms
+                .iter()
+                .map(|transform| transform.handle().to_owned())
+                .collect(),
         ));
 
         // The extensions, checked now and reported by `boot` before the roles: the roles resolve
