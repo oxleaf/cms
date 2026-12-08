@@ -1,5 +1,23 @@
 <p align="center">
-  <img src=".github/assets/readme-banner.png" alt="Oxleaf: a lightweight, agent-first CMS for Laravel Rust" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/oxleaf-logo-dark.svg">
+    <img src="docs/brand/oxleaf-logo.svg" alt="Oxleaf" width="260">
+  </picture>
+</p>
+
+<h3 align="center">The agent-first CMS for Laravel Rust.</h3>
+
+<p align="center">
+  <a href="https://oxleaf.dev">Website</a> ·
+  <a href="ROADMAP.md">Roadmap</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="https://github.com/oxleaf/cms/issues/new">Report an issue</a>
+</p>
+
+<p align="center">
+  <a href="https://crates.io/crates/oxleaf"><img src="https://img.shields.io/crates/v/oxleaf?label=crates.io&color=A9481E" alt="crates.io version"></a>
+  <a href="https://www.npmjs.com/package/oxleaf"><img src="https://img.shields.io/npm/v/oxleaf?color=A9481E" alt="npm version"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-4A2416" alt="MIT license"></a>
 </p>
 
 > [!WARNING]
