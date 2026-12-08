@@ -87,6 +87,8 @@ pub struct ActionCx<'a> {
     session: Option<CurrentUser>,
     /// What one step of the action handed the next one (`carry`).
     carried: Option<Box<dyn Any + Send + Sync>>,
+    /// The audit code of this dispatch's entry when it is not `META.audit_code` (`audit_as`).
+    audit_code: Option<&'static str>,
 }
 
 impl std::fmt::Debug for ActionCx<'_> {
@@ -112,6 +114,7 @@ impl<'a> ActionCx<'a> {
             tx,
             session: crate::auth::session::signed_in(),
             carried: None,
+            audit_code: None,
         }
     }
 }
@@ -170,6 +173,17 @@ impl ActionCx<'_> {
     /// replaces the first.
     pub(crate) fn carry<T: Any + Send + Sync>(&mut self, value: T) {
         self.carried = Some(Box::new(value));
+    }
+
+    /// Audits this dispatch under `code` instead of `META.audit_code`: a scheduled publish that is
+    /// cancelled because its snapshot became invalid is audited as a cancelled schedule.
+    pub(crate) fn audit_as(&mut self, code: &'static str) {
+        self.audit_code = Some(code);
+    }
+
+    /// The audit code [`audit_as`](Self::audit_as) set, if any.
+    pub(crate) fn audit_code(&self) -> Option<&'static str> {
+        self.audit_code
     }
 
     /// Takes what the step before kept with [`carry`](Self::carry), when it is a `T`.

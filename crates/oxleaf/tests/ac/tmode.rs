@@ -637,3 +637,36 @@ async fn run_queue_runs_nothing_while_no_job_is_held() {
 
     assert_eq!(app.run_queue().await, 0);
 }
+
+#[laravel::test]
+async fn ac_tmode_16_the_scheduler_endpoint_runs_the_scheduled_publish_once_its_time_has_come() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let early = post(&app, "/__oxleaf/test/scheduler/run", json!({})).await;
+    let moved = post(
+        &app,
+        "/__oxleaf/test/clock",
+        json!({ "now": "2026-12-08T09:00:01Z" }),
+    )
+    .await;
+    let due = post(&app, "/__oxleaf/test/scheduler/run", json!({})).await;
+    let actions = app.request("GET", "/__oxleaf/test/actions").send().await;
+
+    assert_eq!(early.status, 200, "{}", early.text());
+    assert_eq!(early.json(), json!([]));
+    assert_eq!(moved.status, 204, "{}", moved.text());
+    assert_eq!(due.status, 200, "{}", due.text());
+    let executed = due.json();
+    let items = executed.as_array().expect("an array");
+    assert_eq!(items.len(), 1, "{executed:#}");
+    assert_eq!(items[0]["operation"], "PublishScheduled");
+    assert_eq!(items[0]["leaf"], app.id("leaf.spring").to_string());
+    assert_eq!(items[0]["site"], "demo-en");
+    assert_eq!(items[0]["outcome"], "done");
+    assert_eq!(actions.status, 200, "{}", actions.text());
+    let entries = actions.json();
+    let entries = entries.as_array().expect("an array");
+    assert_eq!(entries.len(), 1, "{entries:#?}");
+    assert_eq!(entries[0]["action"], "PublishScheduled");
+    assert_eq!(entries[0]["source"], "scheduler");
+}

@@ -5,6 +5,7 @@ use laravel::time::Timestamp;
 use serde::Serialize;
 
 use super::Status;
+use super::schedule::store::Schedule;
 use crate::audit::ActorRef;
 use crate::storage::{self, LeafSummary, Version};
 
@@ -64,10 +65,27 @@ pub struct ScheduleInfo {
     pub snapshot_is_current: Option<bool>,
 }
 
+impl ScheduleInfo {
+    /// The schedule of a stored localization: its row, and the snapshot's revision from the
+    /// localization's pointers, which is set only with a pending publish.
+    pub(crate) fn of(schedule: &Schedule, summary: &LeafSummary) -> ScheduleInfo {
+        let snapshot_revision = schedule.publish_at.and(summary.scheduled_revision);
+        ScheduleInfo {
+            publish_at: schedule.publish_at,
+            unpublish_at: schedule.unpublish_at,
+            scheduled_at: schedule.scheduled_at,
+            scheduled_by: schedule.by.clone(),
+            snapshot_revision,
+            snapshot_is_current: snapshot_revision
+                .map(|revision| Some(revision) == summary.draft_revision),
+        }
+    }
+}
+
 impl Lifecycle {
-    /// The lifecycle of a stored localization; `None` for a placeholder, which has no document.
-    /// No schedule is stored yet, so `schedule` is `None`.
-    pub(crate) fn of(summary: &LeafSummary) -> Option<Lifecycle> {
+    /// The lifecycle of a stored localization with its schedule row, if it has one; `None` for a
+    /// placeholder, which has no document.
+    pub(crate) fn of(summary: &LeafSummary, schedule: Option<&Schedule>) -> Option<Lifecycle> {
         let version = summary.version?;
         let updated_at = summary.draft_updated_at?;
         let actor = summary.draft_actor?;
@@ -91,7 +109,7 @@ impl Lifecycle {
                 }),
                 _ => None,
             },
-            schedule: None,
+            schedule: schedule.map(|schedule| ScheduleInfo::of(schedule, summary)),
         })
     }
 }

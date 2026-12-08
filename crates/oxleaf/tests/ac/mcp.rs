@@ -2416,3 +2416,85 @@ async fn ac_mcp_52_extension_list_is_a_read_tool_of_every_token() {
     assert_eq!(items[0]["namespace"], "kit");
     assert_eq!(items[0]["tables"], json!(["kit_stamps"]));
 }
+
+#[laravel::test]
+async fn ac_mcp_11_a_token_without_publish_does_not_know_the_tool_leaf_publish() {
+    let app = ux().await;
+    let v = agent_version(&app, FIXTURE_AGENT_TOKEN, "leaf.contact", "demo-en").await;
+
+    let response = call_tool(
+        &app,
+        FIXTURE_AGENT_TOKEN,
+        "leaf_publish",
+        json!({
+            "leaf": app.id("leaf.contact").to_string(),
+            "site": "demo-en",
+            "base_version": v,
+        }),
+    )
+    .await;
+
+    let error = rpc_error(&response);
+    assert_eq!(error["code"], -32602, "{error:#}");
+    assert_eq!(error["message"], "Unknown tool: leaf_publish");
+    assert!(app.write_log().is_empty(), "{:?}", app.write_log());
+    let contact = app
+        .as_user("ada")
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": app.id("leaf.contact").to_string(), "site": "demo-en" }),
+        )
+        .await
+        .expect("ada reads contact");
+    assert_eq!(contact["status"], "draft", "{contact:#}");
+}
+
+#[laravel::test]
+async fn the_content_agent_lists_no_publishing_tool_and_a_publisher_lists_all_four() {
+    let app = ux().await;
+    let publisher = app
+        .as_user("paula")
+        .dispatch(oxleaf::auth::CreateToken {
+            name: "Publisher".to_owned(),
+            expires_in_days: Some(30),
+            scopes: serde_json::from_value(json!({ "demo-en": ["view", "edit", "publish"] }))
+                .expect("scopes"),
+        })
+        .await
+        .expect("paula creates a publishing token");
+
+    let agent = names(&agent_tools_list(&app).await);
+    let listed = names(
+        &app.mcp()
+            .token(&publisher.secret)
+            .call("tools/list", json!({}))
+            .await,
+    );
+
+    for tool in [
+        "leaf_publish",
+        "leaf_unpublish",
+        "leaf_schedule",
+        "leaf_unschedule",
+    ] {
+        assert!(!agent.contains(&tool.to_owned()), "{tool}: {agent:?}");
+        assert!(listed.contains(&tool.to_owned()), "{tool}: {listed:?}");
+    }
+    let response = app
+        .mcp()
+        .token(&publisher.secret)
+        .call("tools/list", json!({}))
+        .await;
+    assert_eq!(
+        tool(&response, "leaf_unpublish")["annotations"]["destructiveHint"],
+        true
+    );
+    assert_eq!(
+        tool(&response, "leaf_publish")["annotations"]["destructiveHint"],
+        false
+    );
+    assert_eq!(
+        tool(&response, "leaf_schedule")["_meta"][META_ACTION],
+        "ScheduleLeaf"
+    );
+}

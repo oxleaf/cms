@@ -1383,7 +1383,15 @@ const REVOKE_NEEDS: &[oxleaf::action::Permission] = &[
 
 /// The leaf actions so far; [`the_leaf_actions_are_in_the_registry_with_the_meta_and_inputs`]
 /// checks their entries.
-const LEAF_ACTIONS: [&str; 3] = ["leaf_create", "leaf_update", "revision_restore"];
+const LEAF_ACTIONS: [&str; 7] = [
+    "leaf_create",
+    "leaf_publish",
+    "leaf_schedule",
+    "leaf_unpublish",
+    "leaf_unschedule",
+    "leaf_update",
+    "revision_restore",
+];
 
 /// The asset actions so far.
 const ASSET_ACTIONS: [&str; 5] = [
@@ -1593,6 +1601,15 @@ async fn the_outputs_of_the_user_account_and_token_actions_fit_their_output_sche
         .await
         .expect("ada reads leaf.services")["version"]
         .clone();
+    let mut versions = std::collections::HashMap::new();
+    for name in ["leaf.home", "leaf.winterSale", "leaf.about", "leaf.spring"] {
+        let version = ada
+            .read_json("leaf_get", json!({ "leaf": uid(name), "site": "demo-en" }))
+            .await
+            .unwrap_or_else(|error| panic!("ada reads {name}: {error}"))["version"]
+            .clone();
+        versions.insert(name, version);
+    }
     let staged = app
         .scope(async || {
             oxleaf::asset::stage_upload(
@@ -1659,6 +1676,34 @@ async fn the_outputs_of_the_user_account_and_token_actions_fit_their_output_sche
                 "base_version": services_version, "revision": 2,
             }),
         ),
+        (
+            "leaf_publish",
+            json!({
+                "leaf": uid("leaf.home"), "site": "demo-en",
+                "base_version": versions["leaf.home"],
+            }),
+        ),
+        (
+            "leaf_unpublish",
+            json!({
+                "leaf": uid("leaf.winterSale"), "site": "demo-en",
+                "base_version": versions["leaf.winterSale"],
+            }),
+        ),
+        (
+            "leaf_schedule",
+            json!({
+                "leaf": uid("leaf.about"), "site": "demo-en",
+                "base_version": versions["leaf.about"], "publish_at": "2026-12-10T09:00:00Z",
+            }),
+        ),
+        (
+            "leaf_unschedule",
+            json!({
+                "leaf": uid("leaf.spring"), "site": "demo-en",
+                "base_version": versions["leaf.spring"],
+            }),
+        ),
         ("asset_create", json!({ "upload": staged })),
         (
             "asset_update",
@@ -1683,8 +1728,8 @@ async fn the_outputs_of_the_user_account_and_token_actions_fit_their_output_sche
     }
     assert_eq!(checked.len(), actions.all().len());
     // Every change wrote one audit entry, emitted one event and recorded one write.
-    assert_eq!(app.events().len(), 17);
-    assert_eq!(app.write_log().len(), 17);
+    assert_eq!(app.events().len(), 21);
+    assert_eq!(app.write_log().len(), 21);
 }
 
 #[laravel::test]
@@ -4950,4 +4995,222 @@ async fn ac_action_93_extension_list_shows_what_each_extension_registers_to_any_
     assert_eq!(wire_names, ["kit_stamp_create", "kit_stamp_refund"]);
     assert_eq!(item["actions"][1]["user_only"], true);
     assert_eq!(empty, json!({ "items": [] }));
+}
+
+/// The `PublishLeaf` of AC-ACTION-17 on `leaf.contact` (`demo-en`) at `v`.
+fn publish_contact(v: u64) -> oxleaf::editorial::PublishLeaf {
+    crate::publish::publish(
+        "leaf.contact",
+        "demo-en",
+        oxleaf::storage::Version::new(v).expect("at least 1"),
+    )
+}
+
+#[laravel::test]
+async fn ac_action_17_publish_is_denied_alike_on_the_admin_the_cli_and_mcp() {
+    let apps = [
+        TestApp::fixture(Fixture::Ux).await,
+        TestApp::fixture(Fixture::Ux).await,
+        TestApp::fixture(Fixture::Ux).await,
+    ];
+    let v = current_version(&apps[0], "ada", "leaf.contact", "demo-en").await;
+
+    let errors = [
+        apps[0]
+            .as_user("eddie")
+            .source(Source::Admin)
+            .dispatch(publish_contact(v))
+            .await
+            .expect_err("eddie has no publish"),
+        apps[1]
+            .as_user("eddie")
+            .source(Source::Cli)
+            .dispatch(publish_contact(v))
+            .await
+            .expect_err("eddie has no publish through the CLI either"),
+        apps[2]
+            .as_token("token.contentAgent")
+            .source(Source::Mcp)
+            .dispatch(publish_contact(v))
+            .await
+            .expect_err("the content agent has no publish"),
+    ];
+
+    for (error, app) in errors.iter().zip(&apps) {
+        assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
+        match &error.data {
+            ErrorData::PermissionDenied {
+                permission, site, ..
+            } => {
+                assert_eq!(permission.as_deref(), Some("publish"), "{error}");
+                assert_eq!(site.as_deref(), Some("demo-en"), "{error}");
+            }
+            other => panic!("not a permission_denied payload: {other:?}"),
+        }
+        assert_eq!(
+            crate::publish::get(app, "leaf.contact", "demo-en").await["status"],
+            "draft"
+        );
+    }
+}
+
+#[laravel::test]
+async fn ac_action_25_a_publish_of_a_document_with_an_empty_required_field_is_refused() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "ada", "leaf.releaseNotes", "demo-en").await;
+
+    let error = app
+        .as_user("ada")
+        .dispatch(crate::publish::publish(
+            "leaf.releaseNotes",
+            "demo-en",
+            oxleaf::storage::Version::new(v).expect("at least 1"),
+        ))
+        .await
+        .expect_err("category is required to publish");
+
+    let problems = crate::publish::problems(&error);
+    assert!(
+        problems.iter().any(|problem| problem["path"] == "category"
+            && problem["key"] == "validation.required"
+            && problem["tier"] == "publish"),
+        "{problems:#?}"
+    );
+    assert_eq!(
+        crate::publish::get(&app, "leaf.releaseNotes", "demo-en").await["status"],
+        "draft"
+    );
+}
+
+#[laravel::test]
+async fn ac_action_38_a_publish_at_the_version_a_save_returned_goes_live() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "paula", "leaf.contact", "demo-en").await;
+    let saved = app
+        .as_user("paula")
+        .dispatch(contact_us(v))
+        .await
+        .expect("paula saves contact");
+
+    let published = app
+        .as_user("paula")
+        .dispatch(crate::publish::publish(
+            "leaf.contact",
+            "demo-en",
+            saved.version,
+        ))
+        .await
+        .expect("paula publishes contact");
+
+    let output = serde_json::to_value(&published).expect("serializes");
+    assert_eq!(output["status"], "published", "{output:#}");
+    let live = crate::publish::get_live(&app, "leaf.contact", "demo-en").await;
+    assert_eq!(live["fields"]["title"], "Contact us", "{live:#}");
+}
+
+#[laravel::test]
+async fn ac_action_39_leaf_publish_without_base_version_is_invalid_input() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = app
+        .as_user("paula")
+        .dispatch_json(
+            "leaf_publish",
+            json!({ "leaf": uid("leaf.contact"), "site": "demo-en" }),
+        )
+        .await
+        .expect_err("base_version is required");
+
+    assert_eq!(error.kind, ErrorKind::InvalidInput, "{error}");
+    let issues = error.to_json()["error"]["issues"].clone();
+    assert!(
+        issues
+            .as_array()
+            .expect("issues")
+            .iter()
+            .any(|issue| issue["pointer"] == "/base_version" && issue["code"] == "missing"),
+        "{issues:#}"
+    );
+    assert_eq!(
+        crate::publish::get(&app, "leaf.contact", "demo-en").await["status"],
+        "draft"
+    );
+}
+
+#[laravel::test]
+async fn ac_action_71_failed_dispatches_record_nothing_in_the_write_log() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "eddie", "leaf.contact", "demo-en").await;
+
+    let denied = app
+        .as_user("eddie")
+        .dispatch(publish_contact(v))
+        .await
+        .expect_err("eddie has no publish");
+    let stale = app
+        .as_user("eddie")
+        .dispatch(contact_us(v + 1))
+        .await
+        .expect_err("the version is one above the current one");
+    let invalid = app
+        .as_user("eddie")
+        .dispatch(update_leaf(
+            "leaf.contact",
+            "demo-en",
+            v,
+            &json!({ "title": "a".repeat(121) }),
+        ))
+        .await
+        .expect_err("the title is too long");
+
+    assert_eq!(denied.kind, ErrorKind::PermissionDenied, "{denied}");
+    assert_eq!(stale.kind, ErrorKind::StaleVersion, "{stale}");
+    assert_eq!(invalid.kind, ErrorKind::ValidationFailed, "{invalid}");
+    assert!(app.write_log().is_empty(), "{:?}", app.write_log());
+    let response = app.request("GET", "/__oxleaf/test/actions").send().await;
+    assert_eq!(response.status, 200, "{}", response.text());
+    assert_eq!(response.json(), json!([]));
+}
+
+#[laravel::test]
+async fn ac_action_02_a_scheduled_publish_is_audited_as_the_user_who_scheduled_it() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    app.clock()
+        .set("2026-12-08T09:00:01Z".parse().expect("a time"));
+
+    app.run_scheduler().await;
+
+    let entry = newest(&app).await;
+    let entry = serde_json::to_value(&entry).expect("an entry as JSON");
+    assert_eq!(entry["code"], "published", "{entry:#}");
+    assert_eq!(entry["target"]["kind"], "leaf");
+    assert_eq!(entry["target"]["id"], uid("leaf.spring"));
+    assert_eq!(entry["site"], "demo-en");
+    assert_eq!(entry["source"], "scheduler");
+    assert_eq!(entry["actor"]["kind"], "user");
+    assert_eq!(entry["actor"]["user"], uid("user.paula"));
+}
+
+#[laravel::test]
+async fn ac_action_72_a_scheduled_publish_is_recorded_in_the_write_log() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    app.clock()
+        .set("2026-12-08T09:00:01Z".parse().expect("a time"));
+
+    app.run_scheduler().await;
+
+    let response = app.request("GET", "/__oxleaf/test/actions").send().await;
+    assert_eq!(response.status, 200, "{}", response.text());
+    assert_eq!(
+        response.json(),
+        json!([{
+            "action": "PublishScheduled",
+            "actor": { "kind": "user", "user": uid("user.paula") },
+            "source": "scheduler",
+            "leafId": uid("leaf.spring"),
+            "site": "demo-en",
+            "at": "2026-12-08T09:00:01Z"
+        }])
+    );
+    assert_eq!(app.write_log().len(), 1, "{:?}", app.write_log());
 }

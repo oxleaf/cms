@@ -41,6 +41,22 @@ pub(crate) fn serialize_option<S: serde::Serializer>(
     }
 }
 
+/// `#[serde(default, deserialize_with = "crate::time::deserialize_option")]`: an optional time
+/// read from its JSON form with [`parse`], or `null`.
+///
+/// # Errors
+///
+/// A value that is neither `null` nor such a time.
+pub(crate) fn deserialize_option<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Timestamp>, D::Error> {
+    use serde::Deserialize as _;
+    use serde::de::Error as _;
+    Option::<String>::deserialize(deserializer)?
+        .map(|text| parse(&text).map_err(D::Error::custom))
+        .transpose()
+}
+
 /// A time read from its JSON form, with any offset, as UTC.
 ///
 /// # Errors

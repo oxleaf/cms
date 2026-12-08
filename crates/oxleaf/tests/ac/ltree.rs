@@ -1632,3 +1632,80 @@ async fn apply_slug_checks_again_and_changes_nothing_for_the_current_slug() {
         .expect("ada reads about");
     assert_eq!(about["path"], "/about", "the transaction rolled back");
 }
+
+#[laravel::test]
+async fn ac_ltree_28_a_pending_slug_takes_effect_on_publish() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    save_slug(&app, "paula", "leaf.about", "demo-en", "company")
+        .await
+        .expect("paula saves the slug");
+
+    crate::publish::publish_now(&app, "paula", "leaf.about", "demo-en")
+        .await
+        .expect("paula publishes about");
+
+    let about = leaf_get(&app, "ada", "leaf.about", "demo-en")
+        .await
+        .expect("ada reads about");
+    assert_eq!(about["path"], "/company", "{about:#}");
+    assert_eq!(localization(&about, "demo-en")["slug"], "company");
+    let team = leaf_get(&app, "ada", "leaf.team", "demo-en")
+        .await
+        .expect("ada reads team");
+    assert_eq!(team["path"], "/company/team");
+    let dutch = leaf_get(&app, "ada", "leaf.about", "demo-nl")
+        .await
+        .expect("ada reads about on demo-nl");
+    assert_eq!(dutch["path"], "/over-ons");
+}
+
+#[laravel::test]
+async fn ac_ltree_30_the_second_publish_of_one_pending_slug_is_refused() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    save_slug(&app, "paula", "leaf.about", "demo-en", "offers")
+        .await
+        .expect("paula saves the slug of about");
+    save_slug(&app, "paula", "leaf.services", "demo-en", "offers")
+        .await
+        .expect("paula saves the slug of services");
+    crate::publish::publish_now(&app, "paula", "leaf.services", "demo-en")
+        .await
+        .expect("paula publishes services");
+
+    let error = crate::publish::publish_now(&app, "paula", "leaf.about", "demo-en")
+        .await
+        .expect_err("services took offers first");
+
+    let services = leaf_get(&app, "ada", "leaf.services", "demo-en")
+        .await
+        .expect("ada reads services");
+    assert_eq!(services["path"], "/offers", "{services:#}");
+    assert_eq!(slug_problem(&error).0, "validation.slug.taken");
+    let about = leaf_get(&app, "ada", "leaf.about", "demo-en")
+        .await
+        .expect("ada reads about");
+    assert_eq!(about["path"], "/about", "{about:#}");
+    assert_eq!(about["status"], "changed");
+}
+
+#[laravel::test]
+async fn a_pending_slug_takes_effect_when_the_live_version_is_removed() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    save_slug(&app, "paula", "leaf.about", "demo-en", "company")
+        .await
+        .expect("paula saves the slug");
+
+    crate::publish::unpublish_now(&app, "paula", "leaf.about", "demo-en")
+        .await
+        .expect("paula unpublishes about");
+
+    let about = leaf_get(&app, "ada", "leaf.about", "demo-en")
+        .await
+        .expect("ada reads about");
+    assert_eq!(about["path"], "/company", "{about:#}");
+    assert_eq!(about["status"], "draft");
+    let team = leaf_get(&app, "ada", "leaf.team", "demo-en")
+        .await
+        .expect("ada reads team");
+    assert_eq!(team["path"], "/company/team");
+}

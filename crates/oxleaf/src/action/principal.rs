@@ -253,10 +253,6 @@ impl Principal {
     }
 
     /// The scheduler running a job for the actor of the write that caused it: (actor, Scheduler).
-    #[cfg_attr(
-        not(feature = "testing"),
-        allow(dead_code, reason = "the scheduler runner builds it")
-    )]
     pub(crate) const fn scheduler(actor: Actor) -> Principal {
         Principal {
             actor,

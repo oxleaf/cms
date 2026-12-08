@@ -4138,15 +4138,22 @@ async fn auth_prune_ends_sessions_that_are_no_longer_valid_and_drops_old_invitat
     app.run_scheduler().await;
     assert_eq!(app.database().count("oxleaf_sessions").await, 0);
 
-    // ivy's invitation expires at 2026-12-07T16:00:00Z and is kept for 30 days after.
+    // ivy's invitation expires at 2026-12-07T16:00:00Z and is kept for 30 days after. The first
+    // run this late also executes the fixture's two schedules (spring's publish, winterSale's
+    // unpublish), each with its audit entry; pruning adds none.
     app.clock().set(at("2027-01-06T16:00:00Z"));
-    app.run_scheduler().await;
+    let scheduled = app.run_scheduler().await;
     assert_eq!(app.database().count("oxleaf_invitations").await, 1);
+    assert_eq!(scheduled.len(), 2, "{scheduled:?}");
+    assert!(
+        scheduled.iter().all(|job| job.job == "schedule.run_due"),
+        "{scheduled:?}"
+    );
     app.clock().set(at("2027-01-06T16:00:01Z"));
     let executed = app.run_scheduler().await;
     assert_eq!(app.database().count("oxleaf_invitations").await, 0);
     assert!(executed.is_empty(), "{executed:?}");
-    assert_eq!(audit_count(&app).await, 10);
+    assert_eq!(audit_count(&app).await, 12);
 }
 
 #[laravel::test]
@@ -4290,5 +4297,30 @@ async fn ac_ident_59_provisioning_and_change_password_store_an_argon2id_hash() {
     assert!(
         provisioned != changed,
         "the change kept the provisioned hash"
+    );
+}
+
+#[laravel::test]
+async fn ac_ident_33_a_changed_assignment_applies_to_the_running_session() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let s = session_of(&app, "paula").await;
+    let paula = user_id(&app, "paula");
+    let v = version_of(&app, paula).await;
+    app.as_user("ada")
+        .dispatch(reassign(paula, v, vec![on_demo("editor")]))
+        .await
+        .expect("ada makes paula an editor");
+    let base = crate::publish::version(&app, "leaf.services", "demo-en").await;
+
+    let denied = app
+        .with_session(&s)
+        .dispatch(crate::publish::publish("leaf.services", "demo-en", base))
+        .await
+        .expect_err("an editor may not publish");
+
+    assert_eq!(denied.kind, ErrorKind::PermissionDenied, "{denied}");
+    assert_eq!(
+        crate::publish::get(&app, "leaf.services", "demo-en").await["status"],
+        "changed"
     );
 }

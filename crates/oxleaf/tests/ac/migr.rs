@@ -12,7 +12,9 @@ use oxleaf::ErrorKind;
 use oxleaf::Oxleaf;
 use oxleaf::action::{Handle, Source};
 use oxleaf::audit::{ActorKind, ActorRef};
-use oxleaf::editorial::{CreateLeaf, LeafSaved, RevisionEvent, UpdateLeaf, record_revision};
+use oxleaf::editorial::{
+    CreateLeaf, LeafSaved, RevisionEvent, ScheduleLeaf, UpdateLeaf, record_revision,
+};
 use oxleaf::id::{LeafId, UserId};
 use oxleaf::migrate::{
     AppliedMigration, ContentMigration, DocProblem, DocVariant, MigrationFailure, MigrationPlan,
@@ -452,6 +454,34 @@ async fn ac_migr_05_a_migration_rewrites_drafts_live_versions_and_revisions() {
         assert_eq!(fields["intro"], intro, "revision {number}: {fields:#}");
         assert_eq!(fields["summary"], "", "revision {number}: {fields:#}");
     }
+}
+
+#[laravel::test]
+async fn ac_migr_06_a_migration_rewrites_the_scheduled_snapshot_that_goes_live() {
+    let app = app_with(mig_with::<M1>).await;
+    let leaf = create(&app, None, json!({ "title": "One", "summary": "S" }))
+        .await
+        .leaf;
+    let base = version(&app, leaf).await;
+    app.as_user("root")
+        .dispatch(ScheduleLeaf {
+            leaf,
+            site: handle(SITE),
+            base_version: base,
+            publish_at: Some("2026-12-08T09:00:00Z".parse().expect("a time")),
+            unpublish_at: None,
+        })
+        .await
+        .expect("root schedules the leaf");
+
+    run(&app, false).await.expect("the run succeeds");
+    app.clock()
+        .set("2026-12-08T09:00:00Z".parse().expect("a time"));
+    app.run_scheduler().await;
+
+    let live = leaf_get(&app, leaf, "live").await;
+    assert_eq!(live["fields"]["intro"], "S", "{live:#}");
+    assert_eq!(live["fields"]["summary"], "", "{live:#}");
 }
 
 #[laravel::test]

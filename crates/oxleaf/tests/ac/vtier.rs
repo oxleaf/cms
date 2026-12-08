@@ -314,3 +314,96 @@ async fn ac_vtier_07_a_save_tier_problem_through_the_cli_exits_7_and_stores_noth
         v
     );
 }
+
+#[laravel::test]
+async fn ac_vtier_05_an_empty_required_field_blocks_publishing() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let revisions = crate::revision::revision_count(&app, "leaf.releaseNotes", "demo-en").await;
+
+    let error = crate::publish::publish_now(&app, "paula", "leaf.releaseNotes", "demo-en")
+        .await
+        .expect_err("category is empty");
+
+    assert_eq!(
+        problems(&error),
+        [
+            json!({ "path": "category", "key": "validation.required", "args": {}, "tier": "publish" })
+        ]
+    );
+    let release = draft(&app, "ada", "leaf.releaseNotes", "demo-en").await;
+    assert_eq!(release["status"], "draft", "{release:#}");
+    assert_eq!(release["live"], Value::Null);
+    assert_eq!(
+        crate::revision::revision_count(&app, "leaf.releaseNotes", "demo-en").await,
+        revisions
+    );
+}
+
+#[laravel::test]
+async fn ac_vtier_08_fewer_columns_than_the_minimum_save_but_do_not_publish() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let about = draft(&app, "paula", "leaf.about", "demo-en").await;
+    let mut blocks = about["fields"]["blocks"].clone();
+    let columns = fixture_id("uid.aboutColumns").to_string();
+    let block = blocks
+        .as_array_mut()
+        .expect("blocks")
+        .iter_mut()
+        .find(|block| block["_uid"] == columns)
+        .expect("the Columns block");
+    let kept = block["columns"][0].clone();
+    block["columns"] = json!([kept]);
+
+    let saved = save(
+        &app,
+        "paula",
+        "leaf.about",
+        "demo-en",
+        json!({ "blocks": blocks }),
+    )
+    .await
+    .expect("a save with one column succeeds");
+    let error = app
+        .as_user("paula")
+        .dispatch(crate::publish::publish(
+            "leaf.about",
+            "demo-en",
+            saved.version,
+        ))
+        .await
+        .expect_err("the Columns block needs two columns to publish");
+
+    let found = problems(&error);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0]["path"], format!("blocks.{columns}.columns"));
+    assert_eq!(found[0]["key"], "blocks.min");
+    assert_eq!(found[0]["tier"], "publish");
+}
+
+#[laravel::test]
+async fn ac_vtier_13_an_empty_required_field_blocks_a_scheduled_publish() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = crate::publish::schedule_now(
+        &app,
+        "paula",
+        "leaf.releaseNotes",
+        "demo-en",
+        Some("2026-12-10T09:00:00Z"),
+        None,
+    )
+    .await
+    .expect_err("category is empty");
+
+    let found = problems(&error);
+    assert!(
+        found.iter().any(|problem| problem["path"] == "category"
+            && problem["key"] == "validation.required"
+            && problem["tier"] == "publish"),
+        "{found:#?}"
+    );
+    assert_eq!(
+        draft(&app, "ada", "leaf.releaseNotes", "demo-en").await["schedule"],
+        Value::Null
+    );
+}

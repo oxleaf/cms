@@ -6,13 +6,18 @@
 //! search of the command palette, the pickers and agents) and [`LeafList`] (`leaf_list`, the rows
 //! of a list panel); the actions [`CreateLeaf`],
 //! [`UpdateLeaf`] and [`RestoreRevision`], which return a [`LeafSaved`] and record a revision for
-//! every write of the working draft, one per autosave run; revisions, recorded through
+//! every write of the working draft, one per autosave run; publishing, with [`PublishLeaf`] and
+//! [`UnpublishLeaf`] ([`LeafPublishState`]), and scheduling, with [`ScheduleLeaf`] and
+//! [`UnscheduleLeaf`] ([`LeafScheduleState`]), each with its own permission `publish` and both
+//! validation tiers before a document goes live; revisions, recorded through
 //! [`record_revision`] with a [`RevisionEvent`] and read with [`RevisionList`] (`revision_list`)
 //! and [`RevisionGet`] (`revision_get`); presence, read with [`PresencePoll`] (`presence_poll`),
 //! which records a user as present and lists the other users who have the leaf open; and the
-//! [`SchedulerRunner`] with its list of jobs. There are no locks: every write of a working draft
-//! carries the version it was based on and is refused as stale when another write came first, and
-//! presence is information only. Publishing, scheduling and the trash arrive later.
+//! [`SchedulerRunner`] with its list of jobs, among them `schedule.run_due`, which publishes and
+//! unpublishes what was scheduled once its time has come, as the user who scheduled it. There are
+//! no locks: every write of a working draft carries the version it was based on and is refused as
+//! stale when another write came first, a scheduled time is claimed by the one run that executes
+//! it, and presence is information only. The trash arrives later.
 
 #![allow(
     clippy::result_large_err,
@@ -23,11 +28,13 @@ mod create;
 mod lifecycle;
 mod list;
 pub(crate) mod presence;
+pub(crate) mod publish;
 mod read;
 mod refs;
 mod restore;
 pub(crate) mod revision;
 mod save;
+pub(crate) mod schedule;
 mod scheduler;
 mod search;
 mod update;
@@ -38,6 +45,7 @@ pub use self::create::CreateLeaf;
 pub use self::lifecycle::{DraftInfo, Lifecycle, LiveInfo, ScheduleInfo};
 pub use self::list::{LeafList, LeafListRow};
 pub use self::presence::{PresencePoll, PresenceState, PresentUser, TrashedInfo};
+pub use self::publish::{LeafPublishState, PublishLeaf, UnpublishLeaf};
 pub use self::read::{
     LeafDetail, LeafGet, LeafLocalization, LeafSummary, LeafUsages, LeafVariant, TargetRef,
     TreeList, UsageItems, UsageRef, UsageRow,
@@ -49,6 +57,7 @@ pub use self::revision::{
     record_revision,
 };
 pub use self::save::LeafSaved;
+pub use self::schedule::{LeafScheduleState, ScheduleLeaf, UnscheduleLeaf};
 pub(crate) use self::scheduler::OXLEAF_JOBS;
 pub use self::scheduler::{ExecutedJob, JobOutcome, ScheduledJob, SchedulerRunner};
 pub use self::search::{LeafSearch, SearchScope, SearchSort};

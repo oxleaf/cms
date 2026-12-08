@@ -16,6 +16,7 @@ use async_trait::async_trait;
 use laravel::time::Timestamp;
 use serde::Serialize;
 
+use crate::action::Dispatcher;
 use crate::clock::Clock;
 use crate::id::{AssetId, LeafId};
 use crate::storage::Storage;
@@ -30,13 +31,25 @@ pub(crate) struct OxleafJob {
     /// framework's default lock lasts 24 hours, so a killed run would hold scheduled publishing
     /// that long, and claiming a due item already runs it once.
     pub(crate) without_overlapping: bool,
-    build: fn(Arc<dyn Storage>) -> Box<dyn ScheduledJob>,
+    build: fn(&JobParts) -> Box<dyn ScheduledJob>,
+}
+
+/// What a job of [`OXLEAF_JOBS`] is built from: the app's storage, for a housekeeping job, and its
+/// dispatcher, for a job that runs system operations.
+pub(crate) struct JobParts {
+    pub(crate) storage: Arc<dyn Storage>,
+    pub(crate) dispatcher: Arc<Dispatcher>,
 }
 
 /// Every job of Oxleaf's modules that exists so far. A module adds its job here, which gives it its
 /// framework task `oxleaf:<name>` too; the runner puts the jobs of [`FIXED_ORDER`] at their place
 /// and runs the others after them, in the order of this list.
 pub(crate) const OXLEAF_JOBS: &[OxleafJob] = &[
+    OxleafJob {
+        name: super::schedule::due::NAME,
+        without_overlapping: false,
+        build: schedule_run_due,
+    },
     OxleafJob {
         name: "auth.prune",
         without_overlapping: true,
@@ -49,12 +62,20 @@ pub(crate) const OXLEAF_JOBS: &[OxleafJob] = &[
     },
 ];
 
-fn auth_prune(storage: Arc<dyn Storage>) -> Box<dyn ScheduledJob> {
-    Box::new(crate::auth::prune::AuthPrune::new(storage))
+fn schedule_run_due(parts: &JobParts) -> Box<dyn ScheduledJob> {
+    Box::new(super::schedule::due::ScheduleRunDue::new(Arc::clone(
+        &parts.dispatcher,
+    )))
 }
 
-fn uploads_sweep(storage: Arc<dyn Storage>) -> Box<dyn ScheduledJob> {
-    Box::new(crate::asset::UploadsSweep::new(storage))
+fn auth_prune(parts: &JobParts) -> Box<dyn ScheduledJob> {
+    Box::new(crate::auth::prune::AuthPrune::new(Arc::clone(
+        &parts.storage,
+    )))
+}
+
+fn uploads_sweep(parts: &JobParts) -> Box<dyn ScheduledJob> {
+    Box::new(crate::asset::UploadsSweep::new(Arc::clone(&parts.storage)))
 }
 
 /// The app's runner with the jobs of [`OXLEAF_JOBS`].
@@ -62,10 +83,15 @@ fn uploads_sweep(storage: Arc<dyn Storage>) -> Box<dyn ScheduledJob> {
 async fn scheduler_runner(
     clock: Arc<dyn Clock>,
     storage: Arc<dyn Storage>,
+    dispatcher: Arc<Dispatcher>,
 ) -> laravel::Result<SchedulerRunner> {
+    let parts = JobParts {
+        storage,
+        dispatcher,
+    };
     let mut runner = SchedulerRunner::new(clock);
     for job in OXLEAF_JOBS {
-        runner.add((job.build)(Arc::clone(&storage)));
+        runner.add((job.build)(&parts));
     }
     Ok(runner)
 }
@@ -105,7 +131,7 @@ pub struct ExecutedJob {
 }
 
 /// How one system operation of a run ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum JobOutcome {
     Done,

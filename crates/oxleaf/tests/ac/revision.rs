@@ -1854,3 +1854,42 @@ async fn revision_restore_over_mcp_restores_once_as_the_token() {
     assert_eq!(log[0].action, "RestoreRevision");
     assert_eq!(log[0].source, Source::Mcp);
 }
+
+#[laravel::test]
+async fn ac_revision_21_a_save_and_a_publish_leave_earlier_revisions_unchanged() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let mut recorded = Vec::new();
+    for number in 1..=3 {
+        recorded.push(
+            revision_get(&app, "ada", "leaf.services", "demo-en", number)
+                .await
+                .unwrap_or_else(|error| panic!("revision {number}: {error}")),
+        );
+    }
+
+    save(
+        &app,
+        "eddie",
+        "leaf.services",
+        "demo-en",
+        json!({ "title": "Services 2" }),
+        None,
+    )
+    .await;
+    crate::publish::publish_now(&app, "paula", "leaf.services", "demo-en")
+        .await
+        .expect("paula publishes services");
+
+    assert_eq!(revision_count(&app, "leaf.services", "demo-en").await, 5);
+    for (number, before) in (1..=3).zip(&recorded) {
+        let after = revision_get(&app, "ada", "leaf.services", "demo-en", number)
+            .await
+            .unwrap_or_else(|error| panic!("revision {number}: {error}"));
+        for member in ["at", "actor", "event", "fields", "slug"] {
+            assert_eq!(
+                after[member], before[member],
+                "{number} {member}: {after:#}"
+            );
+        }
+    }
+}

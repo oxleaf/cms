@@ -1638,3 +1638,31 @@ async fn ac_audlog_24_an_extensions_own_actor_is_audited_and_matches_no_actor_ty
     assert_eq!(row["actor_user_id"], Value::Null, "{row:?}");
     assert_eq!(row["actor_token_id"], Value::Null, "{row:?}");
 }
+
+#[laravel::test]
+async fn ac_audlog_09_a_denied_an_invalid_and_a_stale_dispatch_are_not_audited() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let denied = crate::publish::publish_now(&app, "eddie", "leaf.services", "demo-en")
+        .await
+        .expect_err("eddie has no publish");
+    let invalid = crate::publish::publish_now(&app, "paula", "leaf.releaseNotes", "demo-en")
+        .await
+        .expect_err("category is empty");
+    let current = crate::publish::version(&app, "leaf.contact", "demo-en").await;
+    let stale = app
+        .as_user("paula")
+        .dispatch(crate::publish::update(
+            "leaf.contact",
+            "demo-en",
+            oxleaf::storage::Version::new(current.get() + 5).expect("at least 1"),
+            json!({ "title": "X" }),
+        ))
+        .await
+        .expect_err("the version is stale");
+
+    assert_eq!(denied.kind, ErrorKind::PermissionDenied, "{denied}");
+    assert_eq!(invalid.kind, ErrorKind::ValidationFailed, "{invalid}");
+    assert_eq!(stale.kind, ErrorKind::StaleVersion, "{stale}");
+    assert_eq!(crate::publish::audit_count(&app).await, 10);
+}

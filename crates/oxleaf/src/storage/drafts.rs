@@ -16,7 +16,7 @@ use laravel::db::{FromRow, Value};
 use super::exec::Exec;
 use super::rows::{self, DocJoin, StampColumns, read_rows, status_case};
 use super::tree::refresh_placeholders;
-use super::{DraftWrite, PublishFrom, Stamp, StorageError, Version};
+use super::{Document, DraftWrite, PublishFrom, Stamp, StorageError, Version};
 use crate::id::LeafId;
 
 /// One checked draft write, ready to go.
@@ -443,6 +443,26 @@ pub(crate) async fn snapshot_scheduled(
     )
     .await?;
     Ok(())
+}
+
+/// The document of the scheduled snapshot of (`leaf`, `site`), or `None` without one.
+pub(crate) async fn scheduled_snapshot(
+    exec: &mut Exec<'_>,
+    leaf: LeafId,
+    site: &str,
+) -> Result<Option<Document>, StorageError> {
+    let shared = exec.shared();
+    let doc = DocJoin {
+        site,
+        variant: "scheduled",
+        body: true,
+    };
+    let rows = read_rows(exec, leaf, Some(doc), false).await?;
+    let row = rows::pick(shared, leaf, site, &rows)?;
+    let Some(body) = row.doc_body.clone() else {
+        return Ok(None);
+    };
+    Ok(Some(Document::from_value(body)?))
 }
 
 /// Deletes the scheduled snapshot; returns whether there was one.

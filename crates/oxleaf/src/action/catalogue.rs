@@ -7,6 +7,10 @@ pub(crate) fn actions() -> Vec<Result<ActionEntry, String>> {
     vec![
         ActionEntry::of::<crate::editorial::CreateLeaf>(),
         ActionEntry::of::<crate::editorial::UpdateLeaf>(),
+        ActionEntry::of::<crate::editorial::PublishLeaf>(),
+        ActionEntry::of::<crate::editorial::UnpublishLeaf>(),
+        ActionEntry::of::<crate::editorial::ScheduleLeaf>(),
+        ActionEntry::of::<crate::editorial::UnscheduleLeaf>(),
         ActionEntry::of::<crate::editorial::RestoreRevision>(),
         ActionEntry::of::<crate::auth::InviteUser>(),
         ActionEntry::of::<crate::auth::ResendInvitation>(),

@@ -59,6 +59,8 @@ mod migr;
 mod msite;
 #[path = "ac/panel.rs"]
 mod panel;
+#[path = "ac/publish.rs"]
+mod publish;
 #[path = "ac/query.rs"]
 mod query;
 #[path = "ac/rbac.rs"]
@@ -69,6 +71,8 @@ mod relidx;
 mod revision;
 #[path = "ac/rtext.rs"]
 mod rtext;
+#[path = "ac/sched.rs"]
+mod sched;
 #[path = "ac/schema.rs"]
 mod schema;
 /// The test schemas, shared by the modules of every prefix.

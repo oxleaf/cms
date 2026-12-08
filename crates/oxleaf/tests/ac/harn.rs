@@ -22,9 +22,9 @@ use crate::schemas::harness_mini;
 const CHILD_ROLE: &str = "OXLEAF_KIT_CHILD";
 
 /// The migrations every app's database has run: the six of storage, the one of block 20 (the applied
-/// content migrations), the seven of block 30 (the four user tables, the audit log, the agent tokens
-/// and presence) and the six of block 40, the asset library's.
-const OXLEAF_MIGRATIONS: u64 = 20;
+/// content migrations), the eight of block 30 (the four user tables, the audit log, the agent
+/// tokens, presence and the schedules) and the six of block 40, the asset library's.
+const OXLEAF_MIGRATIONS: u64 = 21;
 
 /// The repository root: two directories above this crate.
 fn workspace_root() -> PathBuf {
@@ -829,7 +829,7 @@ async fn an_app_runs_on_the_database_of_the_process_with_the_defaults_of_the_kit
 
     // Every migration ran on the template the database was copied from: the six storage migrations,
     // the applied content migrations, the four user migrations, the audit log, the agent tokens,
-    // presence and the six of the asset library.
+    // presence, the schedules and the six of the asset library.
     assert_eq!(app.database().count("migrations").await, OXLEAF_MIGRATIONS);
 }
 
@@ -1046,8 +1046,9 @@ async fn a_console_command_runs_in_the_test_process() {
     assert!(ran[11].starts_with("2026_12_02_300005_"), "{status:?}");
     assert!(ran[12].starts_with("2026_12_02_300006_"), "{status:?}");
     assert_eq!(ran[13], "2026_12_02_300007_oxleaf_presence", "{status:?}");
+    assert_eq!(ran[14], "2026_12_02_300008_oxleaf_schedules", "{status:?}");
     assert_eq!(
-        ran[14..],
+        ran[15..],
         [
             "2026_12_02_400001_oxleaf_assets",
             "2026_12_02_400002_oxleaf_asset_meta",
@@ -2014,4 +2015,31 @@ async fn ac_harn_73_a_write_outside_a_dispatch_fails_the_contract_check() {
     );
     // The route did write: the check reports the write, it does not prevent it.
     assert_eq!(app.database().count("kit_stamps").await, 1);
+}
+
+#[laravel::test]
+async fn ac_harn_40_run_scheduler_runs_the_scheduled_publish_of_spring() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    app.clock().set(at("2026-12-08T09:00:01Z"));
+
+    let executed = app.run_scheduler().await;
+
+    let spring = app.id("leaf.spring");
+    assert!(
+        executed.iter().any(|job| {
+            job.operation.as_deref() == Some("PublishScheduled")
+                && job.leaf.map(|leaf| leaf.as_uuid()) == Some(spring)
+                && job.site.as_deref() == Some("demo-en")
+        }),
+        "{executed:?}"
+    );
+    let detail = app
+        .as_user("ada")
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": spring.to_string(), "site": "demo-en" }),
+        )
+        .await
+        .expect("ada reads spring");
+    assert_eq!(detail["status"], "published", "{detail:#}");
 }

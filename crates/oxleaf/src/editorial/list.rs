@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::Status;
-use super::read::{LeafSummary, Paging, VIEW, Visible, row, site_of};
+use super::read::{LeafSummary, Paging, VIEW, Visible, row, site_of, with_schedules};
 use crate::action::{Error, ErrorData, ErrorKind, Handle, Read, ReadCx, ReadMeta};
 use crate::auth::{LeafAction, ViewFilter};
 use crate::id::LeafId;
@@ -189,7 +189,7 @@ impl Read for LeafList {
         let mut columns = columns_of(cx, site, panel, content_type, &page.items).await?;
         let leaves: Vec<_> = page.items.iter().collect();
         let has_children = visible.has_children(cx, site.handle(), &leaves).await?;
-        let items = page
+        let mut items: Vec<LeafListRow> = page
             .items
             .iter()
             .zip(has_children)
@@ -198,6 +198,7 @@ impl Read for LeafList {
                 columns: columns.remove(&stored.id).unwrap_or_default(),
             })
             .collect();
+        with_schedules(cx, items.iter_mut().map(|item| &mut item.summary)).await?;
         Ok(paging.page(items, page.total))
     }
 }

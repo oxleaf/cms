@@ -431,6 +431,20 @@ impl Tx {
         drafts::snapshot_scheduled(&mut self.exec(), leaf, site, stamp).await
     }
 
+    /// The document of the scheduled snapshot, or `None` without one: what a scheduled publish
+    /// validates before it goes live.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` for an unknown leaf or a site outside its group.
+    pub(crate) async fn scheduled_snapshot(
+        &mut self,
+        leaf: LeafId,
+        site: &str,
+    ) -> Result<Option<Document>, StorageError> {
+        drafts::scheduled_snapshot(&mut self.exec(), leaf, site).await
+    }
+
     /// Deletes the scheduled snapshot; returns whether there was one.
     ///
     /// # Errors

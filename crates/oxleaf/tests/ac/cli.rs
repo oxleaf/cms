@@ -185,7 +185,11 @@ async fn the_app_has_one_command_per_entry_with_cli_and_the_commands_of_this_sli
             "oxleaf:leaf:create",
             "oxleaf:leaf:get",
             "oxleaf:leaf:list",
+            "oxleaf:leaf:publish",
+            "oxleaf:leaf:schedule",
             "oxleaf:leaf:search",
+            "oxleaf:leaf:unpublish",
+            "oxleaf:leaf:unschedule",
             "oxleaf:leaf:update",
             "oxleaf:leaf:usages",
             "oxleaf:mcp",
@@ -1676,4 +1680,71 @@ async fn ac_cli_30_extension_list_has_its_command() {
     assert_eq!(items.len(), 1, "{printed:#}");
     assert_eq!(items[0]["namespace"], "kit");
     assert_eq!(items[0]["tables"], json!(["kit_stamps"]));
+}
+
+#[laravel::test]
+async fn ac_cli_09_leaf_publish_by_an_editor_exits_4_with_the_permission() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "eddie", "leaf.contact", "demo-en").await;
+    let args = [
+        "oxleaf:leaf:publish".to_owned(),
+        "--as".to_owned(),
+        "eddie@oxleaf.test".to_owned(),
+        "--leaf".to_owned(),
+        id(&app, "leaf.contact"),
+        "--site".to_owned(),
+        "demo-en".to_owned(),
+        "--base-version".to_owned(),
+        v.to_string(),
+    ];
+
+    let output = starter(&app, &args, &[]).await;
+
+    assert_eq!(output.exit_code, 4, "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error = one_json_line(&output.stderr);
+    assert_eq!(error["error"]["kind"], "permission_denied", "{error}");
+    assert_eq!(error["error"]["permission"], "publish", "{error}");
+    assert_eq!(
+        leaf_get(&app, "ada", "leaf.contact", "demo-en").await["status"],
+        "draft"
+    );
+}
+
+#[laravel::test]
+async fn leaf_publish_and_leaf_schedule_run_through_the_cli_as_a_publisher() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let v = current_version(&app, "paula", "leaf.contact", "demo-en").await;
+    let contact = id(&app, "leaf.contact");
+    let common = |command: &str| {
+        vec![
+            command.to_owned(),
+            "--as".to_owned(),
+            "paula@oxleaf.test".to_owned(),
+            "--leaf".to_owned(),
+            contact.clone(),
+            "--site".to_owned(),
+            "demo-en".to_owned(),
+            "--base-version".to_owned(),
+            v.to_string(),
+        ]
+    };
+    let mut schedule = common("oxleaf:leaf:schedule");
+    schedule.extend(["--publish-at".to_owned(), "2026-12-10T09:00:00Z".to_owned()]);
+
+    let scheduled = starter(&app, &schedule, &[]).await;
+    let published = starter(&app, &common("oxleaf:leaf:publish"), &[]).await;
+
+    assert_eq!(scheduled.exit_code, 0, "{scheduled:?}");
+    let state = one_json_line(&scheduled.stdout);
+    assert_eq!(state["status"], "scheduled", "{state}");
+    assert_eq!(state["schedule"]["publish_at"], "2026-12-10T09:00:00Z");
+    assert_eq!(published.exit_code, 0, "{published:?}");
+    let state = one_json_line(&published.stdout);
+    assert_eq!(state["status"], "published", "{state}");
+    assert_eq!(state["revision"], 3);
+    let entry = newest_audit(&app).await;
+    assert_eq!(entry["code"], "published", "{entry:#}");
+    assert_eq!(entry["source"], "cli");
+    assert_eq!(entry["details"]["superseded_schedule"], true);
 }

@@ -140,6 +140,12 @@ impl Dispatcher {
         &self.runtime.access
     }
 
+    /// Reads on the app's default connection outside any transaction: what the scheduler selects
+    /// the due items with before it dispatches each in a transaction of its own.
+    pub(crate) fn reader(&self) -> &crate::storage::Reader {
+        &self.runtime.reader
+    }
+
     /// The typed path: Rust callers and tests. It starts at step 3.
     ///
     /// # Errors
@@ -201,10 +207,6 @@ impl Dispatcher {
     /// # Errors
     ///
     /// `RateLimited` or `Unavailable` of a counted attempt, then the errors of steps 5 to 9.
-    #[allow(
-        dead_code,
-        reason = "scheduled publishing and the trash run their system operations through it"
-    )]
     pub(crate) async fn dispatch_system<A: Action>(
         &self,
         principal: &Principal,
@@ -349,7 +351,8 @@ impl Dispatcher {
             at: now,
         };
         if outcome.audit_entry {
-            let code = AuditCode::from_str(A::META.audit_code).map_err(|error| {
+            let code = cx.audit_code().unwrap_or(A::META.audit_code);
+            let code = AuditCode::from_str(code).map_err(|error| {
                 Error::new(ErrorKind::Internal, error.to_string(), ErrorData::None)
             })?;
             let tx = cx.tx();

@@ -1,15 +1,16 @@
 //! The content of the UX fixture, loaded through the seed writer.
 //!
 //! The seed holds all 44 leaves in the tree, their localizations, working drafts and live versions,
-//! the scheduled snapshot of `leaf.spring` (`demo-en`), every revision of the fixture's history and
+//! the schedules of `leaf.spring` (`demo-en`, with its scheduled snapshot) and `leaf.winterSale`
+//! (`demo-en`), every revision of the fixture's history and
 //! the default revisions, and `leaf.oldPromo` in the trash at the storage level. It provisions the
 //! eight users through `oxleaf::auth::provision`, appends the ten audit entries through
 //! `AuditLog::append`, each written at its own time (their targets name the asset by its fixture id
 //! before the asset exists), and provisions `token.contentAgent` through
 //! `oxleaf::auth::provision::token` at the time of its audit entry; from then on the stamps and the
 //! audit actor by the content agent take its names from the token store. The library's folders and
-//! five assets go in through `oxleaf::asset::import`. The schedule rows, the redirects, the trash
-//! items and `asset.oldBanner` arrive with their modules.
+//! five assets go in through `oxleaf::asset::import`, and the two schedules through the schedule
+//! store. The redirects, the trash items and `asset.oldBanner` arrive with their modules.
 //!
 //! The writes follow the history the fixture describes, oldest first, with the app clock at each
 //! recorded time; the clock ends at `FIXTURE_NOW`. The users come before the leaves they wrote, so
@@ -20,7 +21,7 @@
 //! |---|---|---|
 //! | 2026-11-10 08:00 | | every user but `ivy`, and the stored last used sites of `ada`, `tess` and `nora` |
 //! | 2026-11-10 09:00 | `ada`, CLI | every localization without a later history, in tree order (a leaf on the first of those sites, then the others) |
-//! | 2026-11-10 09:05 | `ada`, CLI | the publish of each of them that has a live version |
+//! | 2026-11-10 09:05 | `ada`, CLI | the publish of each of them that has a live version; the scheduled unpublish of `leaf.winterSale` (`demo-en`) |
 //! | 2026-11-10 09:10 | `ada`, CLI | the save of `leaf.about` (`demo-nl`): its quote |
 //! | 2026-11-12 10:00 | `paula`, Admin | `leaf.oldPromo` to the trash |
 //! | 2026-11-20 to 11-29 | as the history has it | `leaf.services`, `leaf.helloOxleaf` and `leaf.spring` on `demo-en`, each change with its audit entry (entries 1 to 4 and 7 to 9) |
@@ -526,6 +527,16 @@ pub(crate) async fn load(seed: &mut SeedWriter<'_>) {
             }
         }
     }
+    // `ada` schedules the unpublish of the winter sale, without a snapshot.
+    seed.schedule(
+        "leaf.winterSale",
+        "demo-en",
+        None,
+        Some("2026-12-31T23:00:00Z"),
+        ADA,
+        false,
+    )
+    .await;
     seed.at("2026-11-10T09:10:00Z");
     seed.save(
         "leaf.about",
@@ -618,12 +629,13 @@ pub(crate) async fn load(seed: &mut SeedWriter<'_>) {
     )
     .await;
     seed.at("2026-11-29T09:00:00Z");
-    seed.scheduled_snapshot(
+    seed.schedule(
         "leaf.spring",
         "demo-en",
         Some("2026-12-08T09:00:00Z"),
         None,
         PAULA,
+        true,
     )
     .await;
     seed.audit(e9).await;

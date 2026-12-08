@@ -27,7 +27,8 @@
 //! snapshot. `user`, `invitation` and `ui_state` write through `oxleaf::auth::provision` and
 //! the auth module's store, `audit` through `AuditLog::append`, and `token` through
 //! `oxleaf::auth::provision::token`, `folder` and `asset` through the asset library
-//! (`oxleaf::asset::import`). Schedules and redirects arrive with their stores.
+//! (`oxleaf::asset::import`), and `schedule` through the schedule store. Redirects arrive with
+//! their store.
 //!
 //! A stamp names its actor with the name `oxleaf_users` holds for the user; a token actor with the
 //! name the token store holds for the token and the name of its owner. A user without a row (a
@@ -52,6 +53,7 @@ use crate::auth::{TokenScopes, UserStatus};
 use crate::clock::TestClock;
 use crate::editorial::RevisionEvent;
 use crate::editorial::revision::{self, Pointers, Record};
+use crate::editorial::schedule::store::{self as schedule_store, NewSchedule};
 use crate::id::{AssetId, LeafId, RevisionId, TokenId, UserId};
 use crate::schema::{ApplyError, AssetFacts, Fields, LeafFacts, RefLookup, SchemaDescription};
 use crate::site::SiteRegistry;
@@ -497,23 +499,24 @@ impl<'a> SeedWriter<'a> {
         close(&mut self.pending, self.batching, tx, name).await;
     }
 
-    /// The scheduled snapshot of a localization and its revision "scheduled", as `ScheduleLeaf`
-    /// with `publish_at` stores them: the snapshot is a copy of the working draft, the revision
-    /// carries `{ "publish_at", "unpublish_at" }`, and the working draft and the snapshot both
-    /// point to it. The schedule row is the schedule store's, which builds `SeedWriter::schedule`
-    /// on this step.
+    /// A schedule row of a localization through the schedule store, set now by `by`, as
+    /// `ScheduleLeaf` stores it. With `revision`, also the scheduled snapshot and its revision
+    /// "scheduled": the snapshot is a copy of the working draft, the revision carries
+    /// `{ "publish_at", "unpublish_at" }`, and the working draft and the snapshot both point to it.
+    /// Times are RFC 3339; at least one of them is given.
     ///
     /// # Panics
     ///
-    /// When a time is not RFC 3339, when the leaf has no localization on the site, and when
-    /// storage refuses the write.
-    pub(crate) async fn scheduled_snapshot(
+    /// When a time is not RFC 3339, when neither time is given, when the leaf has no localization
+    /// on the site, and when storage refuses the write.
+    pub async fn schedule(
         &mut self,
         leaf: &str,
         site: &str,
         publish_at: Option<&str>,
         unpublish_at: Option<&str>,
         by: By,
+        revision: bool,
     ) {
         let name = leaf;
         let leaf = self.leaf_id(name);
@@ -522,34 +525,52 @@ impl<'a> SeedWriter<'a> {
             "publish_at": publish_at.map(wire_time),
             "unpublish_at": unpublish_at.map(wire_time),
         });
-        let counted = self.count(leaf, site);
+        let counted = revision.then(|| self.count(leaf, site));
         let Some(target) = &self.target else {
-            self.remember_revision(name, site, counted);
+            if let Some(counted) = counted {
+                self.remember_revision(name, site, counted);
+            }
             return;
         };
 
         let mut tx = open(&mut self.pending, target, name).await;
         let stamp = self.stamp(&mut tx, by).await;
-        let number = next_revision(&mut tx, leaf, site, name).await;
-        tx.snapshot_scheduled(leaf, site, stamp.clone())
-            .await
-            .unwrap_or_else(|error| panic!("seed: scheduling {name} on {site}: {error}"));
-        self.append(
+        if revision {
+            let number = next_revision(&mut tx, leaf, site, name).await;
+            tx.snapshot_scheduled(leaf, site, stamp.clone())
+                .await
+                .unwrap_or_else(|error| panic!("seed: scheduling {name} on {site}: {error}"));
+            self.append(
+                &mut tx,
+                leaf,
+                name,
+                site,
+                number,
+                RevisionEvent::Scheduled,
+                details,
+                &stamp,
+            )
+            .await;
+            tx.set_revision_pointer(leaf, site, DocKind::Scheduled, Some(number))
+                .await
+                .unwrap_or_else(|error| {
+                    panic!("seed: pointing the scheduled snapshot of {name}: {error}")
+                });
+        }
+        let actor = crate::storage::actor_ref(stamp.actor, &stamp.names);
+        schedule_store::replace(
             &mut tx,
             leaf,
-            name,
             site,
-            number,
-            RevisionEvent::Scheduled,
-            details,
-            &stamp,
+            &NewSchedule {
+                publish_at: publish_at.map(parse_time),
+                unpublish_at: unpublish_at.map(parse_time),
+                scheduled_at: stamp.at,
+                by: &actor,
+            },
         )
-        .await;
-        tx.set_revision_pointer(leaf, site, DocKind::Scheduled, Some(number))
-            .await
-            .unwrap_or_else(|error| {
-                panic!("seed: pointing the scheduled snapshot of {name}: {error}")
-            });
+        .await
+        .unwrap_or_else(|error| panic!("seed: the schedule of {name} on {site}: {error}"));
         close(&mut self.pending, self.batching, tx, name).await;
     }
 

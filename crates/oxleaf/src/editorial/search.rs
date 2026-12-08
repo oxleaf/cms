@@ -13,7 +13,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::Status;
-use super::read::{LeafSummary, Paging, VIEW, Visible, row, site_of};
+use super::read::{LeafSummary, Paging, VIEW, Visible, row, site_of, with_schedules};
 use crate::action::{Error, ErrorData, ErrorKind, Handle, Read, ReadCx, ReadMeta};
 use crate::auth::{LeafAction, ViewFilter};
 use crate::query::{LeafQuery, Page, ReadScope, ScopeRule, SystemKey, TreeSet, leaves};
@@ -413,7 +413,7 @@ impl Search<'_> {
                 has_children[at] = found;
             }
         }
-        Ok(stored
+        let mut rows: Vec<LeafSummary> = stored
             .iter()
             .zip(has_children)
             .filter_map(|(leaf, has_children)| {
@@ -422,6 +422,8 @@ impl Search<'_> {
                     .find(|searched| searched.site.handle() == leaf.site)
                     .map(|searched| row(self.cx, searched.site, leaf, has_children))
             })
-            .collect())
+            .collect();
+        with_schedules(self.cx, rows.iter_mut()).await?;
+        Ok(rows)
     }
 }

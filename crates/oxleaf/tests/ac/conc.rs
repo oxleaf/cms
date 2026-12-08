@@ -754,3 +754,97 @@ async fn the_reset_of_test_mode_leaves_no_presence_row() {
         Some(json!({ "site": "demo-en", "beat": 1, "observed": {} }))
     );
 }
+
+#[laravel::test]
+async fn ac_conc_06_the_publishing_actions_and_a_restore_check_the_version() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let services = version(&app, "paula", "leaf.services", "demo-en").await;
+    let winter = version(&app, "paula", "leaf.winterSale", "demo-en").await;
+    let spring = version(&app, "paula", "leaf.spring", "demo-en").await;
+    for (name, base) in [
+        ("leaf.services", services),
+        ("leaf.winterSale", winter),
+        ("leaf.spring", spring),
+    ] {
+        app.as_user("eddie")
+            .dispatch(update(
+                name,
+                "demo-en",
+                base,
+                json!({ "title": "By Eddie" }),
+            ))
+            .await
+            .unwrap_or_else(|error| panic!("eddie saves {name}: {error}"));
+    }
+    let paula = app.as_user("paula");
+
+    let errors = [
+        paula
+            .dispatch(crate::publish::publish(
+                "leaf.services",
+                "demo-en",
+                services,
+            ))
+            .await
+            .expect_err("stale"),
+        paula
+            .dispatch(crate::publish::unpublish(
+                "leaf.winterSale",
+                "demo-en",
+                winter,
+            ))
+            .await
+            .expect_err("stale"),
+        paula
+            .dispatch(crate::publish::schedule(
+                "leaf.services",
+                "demo-en",
+                services,
+                Some("2026-12-10T09:00:00Z"),
+                None,
+            ))
+            .await
+            .expect_err("stale"),
+        paula
+            .dispatch(crate::publish::unschedule("leaf.spring", "demo-en", spring))
+            .await
+            .expect_err("stale"),
+        paula
+            .dispatch(oxleaf::editorial::RestoreRevision {
+                leaf: crate::publish::leaf("leaf.services"),
+                site: oxleaf::action::Handle::new("demo-en").expect("a handle"),
+                base_version: services,
+                revision: 1,
+            })
+            .await
+            .expect_err("stale"),
+    ];
+
+    for error in &errors {
+        assert_eq!(error.kind, ErrorKind::StaleVersion, "{error}");
+    }
+    let mut statuses = Vec::new();
+    for name in ["leaf.services", "leaf.winterSale", "leaf.spring"] {
+        statuses.push(leaf_get(&app, "ada", name, "demo-en").await["status"].clone());
+    }
+    assert_eq!(statuses, ["changed", "changed", "scheduled"]);
+}
+
+#[laravel::test]
+async fn ac_conc_09_a_stale_version_wins_over_a_publish_validation_problem() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let current = version(&app, "paula", "leaf.releaseNotes", "demo-en").await;
+    let base = Version::new(current.get() + 5).expect("at least 1");
+
+    let error = app
+        .as_user("paula")
+        .dispatch(crate::publish::publish(
+            "leaf.releaseNotes",
+            "demo-en",
+            base,
+        ))
+        .await
+        .expect_err("the version is stale");
+
+    assert_eq!(error.kind, ErrorKind::StaleVersion, "{error}");
+}

@@ -17,10 +17,13 @@
 //! `#[serde(default)]`, and a renamed one keeps its old name with `#[serde(alias = "…")]`.
 //!
 //! An event arrives with its action. So far: the events of creating a leaf, of saving its working
-//! draft and of restoring a revision into it, the events of the user and account actions, each
+//! draft and of restoring a revision into it, of publishing and unpublishing it on a site and of
+//! scheduling and unscheduling that, the events of the user and account actions, each
 //! with the user it is about, of the token actions, each with the token and its owner, of
 //! finalizing an upload into the asset library, of changing and moving an asset, and of creating
 //! and deleting an asset folder.
+
+use laravel::time::Timestamp;
 
 use crate::asset::AssetKind;
 use crate::id::{AssetId, LeafId, TokenId, UserId};
@@ -129,6 +132,64 @@ event! {
         /// The other sites whose working draft the restore changed through a shared field, in
         /// group order.
         synced_sites: Vec<String>,
+    }
+}
+
+event! {
+    /// `PublishLeaf` or the scheduler made the working draft or the scheduled snapshot of a leaf on
+    /// a site its live version.
+    LeafPublished {
+        /// The leaf.
+        leaf: LeafId,
+        /// The site of the new live version.
+        site: String,
+        /// The revision the publish appended.
+        revision: u32,
+        /// The automatic redirects the publish created.
+        redirects_created: u32,
+        /// The scheduler published it at its scheduled time.
+        scheduled: bool,
+    }
+}
+
+event! {
+    /// `UnpublishLeaf` or the scheduler removed the live version of a leaf on a site.
+    LeafUnpublished {
+        /// The leaf.
+        leaf: LeafId,
+        /// The site whose live version was removed.
+        site: String,
+        /// The revision the unpublish appended.
+        revision: u32,
+        /// The scheduler unpublished it at its scheduled time.
+        scheduled: bool,
+    }
+}
+
+event! {
+    /// `ScheduleLeaf` set the schedule of a leaf on a site.
+    LeafScheduled {
+        /// The leaf.
+        leaf: LeafId,
+        /// The site of the schedule.
+        site: String,
+        /// When the scheduled snapshot goes live; `null` without a scheduled publish.
+        publish_at: Option<Timestamp>,
+        /// When the live version is removed; `null` without a scheduled unpublish.
+        unpublish_at: Option<Timestamp>,
+    }
+}
+
+event! {
+    /// `UnscheduleLeaf` cancelled the schedule of a leaf on a site, or the scheduler cancelled a
+    /// scheduled publish that no longer passed validation.
+    LeafUnscheduled {
+        /// The leaf.
+        leaf: LeafId,
+        /// The site of the cancelled schedule.
+        site: String,
+        /// `cancelled` for `UnscheduleLeaf`, `validation_failed` for the scheduler.
+        reason: String,
     }
 }
 

@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use super::Status;
 use super::lifecycle::{self, DraftInfo, Lifecycle, LiveInfo, ScheduleInfo};
 use super::refs::{self, KnownTargets};
+use super::schedule::store::{self, Schedule};
 use crate::action::{Error, ErrorData, ErrorKind, Handle, Permission, Read, ReadCx, ReadMeta};
 use crate::auth::{LeafAction, ViewFilter};
 use crate::id::{AssetId, LeafId};
@@ -324,8 +325,10 @@ impl Read for LeafGet {
             .access()
             .leaf_actions(principal, self.leaf, site.handle())
             .await?;
-        let lifecycle = Lifecycle::of(&head);
-        let summary = row(cx, site, &head, has_children);
+        let schedule = schedule_of(cx, self.leaf, site.handle()).await?;
+        let lifecycle = Lifecycle::of(&head, schedule.as_ref());
+        let mut summary = row(cx, site, &head, has_children);
+        with_schedule(&mut summary, schedule.as_ref());
         Ok(LeafDetail {
             leaf: summary.leaf,
             site: summary.site,
@@ -585,6 +588,51 @@ pub(super) fn row(
         matched: None,
         updated_at: stored.draft_updated_at,
     }
+}
+
+/// The schedule of `leaf` on `site`, if it has one.
+///
+/// # Errors
+///
+/// The errors of the read.
+async fn schedule_of(cx: &ReadCx<'_>, leaf: LeafId, site: &str) -> Result<Option<Schedule>, Error> {
+    Ok(store::of_many(&cx.reader().exec(), &[(leaf, site)])
+        .await?
+        .remove(&(leaf, site.to_owned())))
+}
+
+/// Sets the scheduled times of a row from its schedule.
+fn with_schedule(row: &mut LeafSummary, schedule: Option<&Schedule>) {
+    row.publish_at = schedule.and_then(|schedule| schedule.publish_at);
+    row.unpublish_at = schedule.and_then(|schedule| schedule.unpublish_at);
+}
+
+/// Sets the scheduled times of list rows from their schedules, read in one batch.
+///
+/// # Errors
+///
+/// The errors of the read.
+pub(super) async fn with_schedules<'r>(
+    cx: &ReadCx<'_>,
+    rows: impl IntoIterator<Item = &'r mut LeafSummary>,
+) -> Result<(), Error> {
+    let mut rows: Vec<&mut LeafSummary> = rows.into_iter().collect();
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let owned: Vec<(LeafId, String)> = rows
+        .iter()
+        .map(|row| (row.leaf, row.site.clone()))
+        .collect();
+    let keys: Vec<(LeafId, &str)> = owned
+        .iter()
+        .map(|(leaf, site)| (*leaf, site.as_str()))
+        .collect();
+    let schedules = store::of_many(&cx.reader().exec(), &keys).await?;
+    for row in &mut rows {
+        with_schedule(row, schedules.get(&(row.leaf, row.site.clone())));
+    }
+    Ok(())
 }
 
 /// A usage of the storage contract as a row of `leaf_usages`.
@@ -910,7 +958,7 @@ impl Listing<'_> {
             .visible
             .has_children(self.cx, self.site.handle(), &refs)
             .await?;
-        Ok(stored
+        let mut rows: Vec<LeafSummary> = stored
             .iter()
             .zip(has_children)
             .map(|(stored, has_children)| {
@@ -919,7 +967,9 @@ impl Listing<'_> {
                 row.matched = matched(stored.id);
                 row
             })
-            .collect())
+            .collect();
+        with_schedules(self.cx, rows.iter_mut()).await?;
+        Ok(rows)
     }
 
     /// The leaves the panel includes whose title on the site matches `q`, with their ancestors up
