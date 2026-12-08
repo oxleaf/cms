@@ -20,9 +20,9 @@ which it is built. It describes the plan, not dates.
   audit entries and admin screens. Admin screens are described in Rust and drawn by the admin
   itself, so no extension code runs in the browser.
 
-**After the beta:** forms with spam protection, approval workflows beyond draft and publish, a public
-headless read API, private assets, extension field types, video transcoding and a global `oxleaf`
-binary.
+**After the beta:** developer guides and a documentation site, forms with spam protection,
+approval workflows beyond draft and publish, a public headless read API, private assets, extension
+field types, video transcoding and a global `oxleaf` binary.
 
 ## Build order
 
