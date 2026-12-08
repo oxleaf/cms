@@ -16,9 +16,12 @@ which it is built. It describes the plan, not dates.
   site, redirects and admin search.
 - A CLI and an MCP server that use the same actions, validation, permissions and audit log as the
   admin.
+- Extensions: Rust crates you add and compile in, which bring their own actions, permissions,
+  audit entries and admin screens. Admin screens are described in Rust and drawn by the admin
+  itself, so no extension code runs in the browser.
 
 **After the beta:** forms with spam protection, approval workflows beyond draft and publish, a public
-headless read API, private assets, third-party field types, video transcoding and a global `oxleaf`
+headless read API, private assets, extension field types, video transcoding and a global `oxleaf`
 binary.
 
 ## Build order
@@ -30,9 +33,9 @@ screen for it.
 | --- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | ✅  | **Foundations**           | Workspace, test harness, and the experiment that settled how Inertia renders                                                                                                                                                                                                                                                                                                                            |
 | ✅  | **Content core**          | ✅ Sites and content types declared in code · ✅ documents with validated field values and rich text · ✅ storage on Postgres and SQLite · ✅ users, roles and permissions · ✅ the action layer with audit log, CLI and test mode · ✅ agent tokens and MCP · ✅ leaves and their place in the tree · ✅ revisions and concurrency · ✅ query API and search · ✅ schema evolution and generated types |
-|     | **Assets and publishing** | Asset library, image transforms and formats, publishing and scheduling, localizations, shared fields and translation                                                                                                                                                                                                                                                                                    |
+|     | **Assets and publishing** | Asset library, image transforms and formats, the extension API (actions, reads, permissions and audit entries of other crates), publishing and scheduling, localizations, shared fields and translation                                                                                                                                                                                                 |
 |     | **Site delivery**         | Delivery core; redirects, SEO and sitemaps; Inertia Vue, the frontend packages and the starter kit; deploy and hosting; trash; benchmarks                                                                                                                                                                                                                                                               |
-|     | **Admin**                 | Sign-in, panels and navigation, the edit screen and field types, blocks and relations, publishing and revisions, the asset library, live preview, users and tokens, search and the command palette                                                                                                                                                                                                      |
+|     | **Admin**                 | Sign-in, panels and navigation, the edit screen and field types, blocks and relations, publishing and revisions, the asset library, live preview, admin screens described in Rust (for extensions, and the users, tokens, audit log, redirects and trash screens), search and the command palette                                                                                                       |
 |     | **Renderers and quality** | Inertia React, minijinja views, and the admin's accessibility, responsive layout and performance budgets                                                                                                                                                                                                                                                                                                |
 |     | **Beta**                  | The final checks before the first release                                                                                                                                                                                                                                                                                                                                                               |
 
