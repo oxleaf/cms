@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::action::Reports;
 use crate::schemas::action_lab::{self, LabFlagClash};
+use crate::schemas::action_lab_ext;
 use crate::schemas::harness_mini;
 
 #[laravel::test]
@@ -170,6 +171,7 @@ async fn the_app_has_one_command_per_entry_with_cli_and_the_commands_of_this_sli
             "oxleaf:audit:get",
             "oxleaf:audit:list",
             "oxleaf:content:migrate",
+            "oxleaf:extension:list",
             "oxleaf:fixture:ids",
             "oxleaf:fixture:load",
             "oxleaf:fixture:reset",
@@ -1607,4 +1609,70 @@ async fn leaf_search_and_leaf_list_print_what_their_reads_answer() {
         one_json_line(&refused.stderr)["error"]["kind"],
         "permission_denied"
     );
+}
+
+#[laravel::test]
+async fn ac_cli_29_an_extensions_actions_and_reads_get_generated_commands() {
+    let app = action_lab_ext::app().await;
+
+    let created = app
+        .command(&[
+            "oxleaf:kit-stamp:create",
+            "--as",
+            "lab-editor@oxleaf.test",
+            "--label",
+            "First",
+        ])
+        .await;
+    assert_eq!(created.exit_code, 0, "{created:?}");
+    assert_eq!(created.stderr, "", "{created:?}");
+    let stamp = one_json_line(&created.stdout);
+    assert_eq!(stamp["label"], "First", "{stamp}");
+    let id = stamp["stamp"].as_str().expect("the stamp's id").to_owned();
+
+    let listed = app
+        .command(&["oxleaf:kit-stamp:list", "--as", "lab-editor@oxleaf.test"])
+        .await;
+    assert_eq!(listed.exit_code, 0, "{listed:?}");
+    let page = one_json_line(&listed.stdout);
+    assert_eq!(page["total"], 1, "{page}");
+
+    let refunded = app
+        .command(&[
+            "oxleaf:kit-stamp:refund",
+            "--as",
+            "lab-editor@oxleaf.test",
+            "--stamp",
+            &id,
+        ])
+        .await;
+    assert_eq!(refunded.exit_code, 0, "{refunded:?}");
+    assert_eq!(one_json_line(&refunded.stdout)["stamp"], id.as_str());
+
+    let entry = newest_audit(&app).await;
+    assert_eq!(entry["code"], "kit.stamp_refunded", "{entry:#}");
+    assert_eq!(entry["source"], "cli", "{entry:#}");
+}
+
+#[laravel::test]
+async fn ac_cli_30_extension_list_has_its_command() {
+    let app = action_lab_ext::app().await;
+
+    let output = app
+        .command(&["oxleaf:extension:list", "--as", "lab-nobody@oxleaf.test"])
+        .await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    assert_eq!(output.stderr, "", "{output:?}");
+    let printed = one_json_line(&output.stdout);
+    let read = app
+        .as_user("lab-nobody")
+        .read_json("extension_list", json!({}))
+        .await
+        .expect("lab-nobody lists the extensions");
+    assert_eq!(printed["items"], read["items"], "{printed:#}");
+    let items = printed["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1, "{printed:#}");
+    assert_eq!(items[0]["namespace"], "kit");
+    assert_eq!(items[0]["tables"], json!(["kit_stamps"]));
 }

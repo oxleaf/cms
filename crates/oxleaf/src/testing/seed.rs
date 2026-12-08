@@ -952,6 +952,7 @@ impl<'a> SeedWriter<'a> {
     async fn actor_ref(&self, tx: &mut Tx, actor: &str) -> ActorRef {
         if actor == "system" {
             return ActorRef {
+                namespace: None,
                 kind: ActorKind::System,
                 user: None,
                 name: None,
@@ -962,6 +963,7 @@ impl<'a> SeedWriter<'a> {
         let stamp = self.stamp_of(tx, Who::of(actor)).await;
         match stamp.actor {
             StampActor::User(user) => ActorRef {
+                namespace: None,
                 kind: ActorKind::User,
                 user: Some(user),
                 name: stamp.names.name,
@@ -969,6 +971,7 @@ impl<'a> SeedWriter<'a> {
                 token_name: None,
             },
             StampActor::Token(token) => ActorRef {
+                namespace: None,
                 kind: ActorKind::Token,
                 user: stamp.names.user,
                 name: stamp.names.name,

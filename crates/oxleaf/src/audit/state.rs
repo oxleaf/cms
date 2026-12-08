@@ -30,11 +30,11 @@ enum Lookup {
     Unregistered,
 }
 
-/// The registered lookup of a kind.
-fn lookup(kind: TargetKind) -> Lookup {
+/// The registered lookup of a kind. An extension registers no lookup: its targets always exist.
+fn lookup(kind: &TargetKind) -> Lookup {
     match kind {
         TargetKind::Leaf => Lookup::Leaves,
-        TargetKind::User => Lookup::AlwaysExists,
+        TargetKind::User | TargetKind::Extension(_) => Lookup::AlwaysExists,
         TargetKind::Token => Lookup::Tokens,
         TargetKind::Asset => Lookup::Assets,
         TargetKind::Folder | TargetKind::Redirect => Lookup::Unregistered,
@@ -49,11 +49,11 @@ pub(super) async fn states(
 ) -> Result<HashMap<(TargetKind, Uuid), TargetState>, Error> {
     let mut states = HashMap::new();
     for kind in TargetKind::ALL {
-        let ids = store::target_ids(entries, kind);
+        let ids = store::target_ids(entries, &kind);
         if ids.is_empty() {
             continue;
         }
-        match lookup(kind) {
+        match lookup(&kind) {
             Lookup::Leaves => {
                 let leaves: Vec<LeafId> = ids
                     .iter()
@@ -72,7 +72,7 @@ pub(super) async fn states(
                         Some(Some(_)) => TargetState::Trashed,
                         Some(None) => TargetState::Exists,
                     };
-                    states.insert((kind, id), state);
+                    states.insert((kind.clone(), id), state);
                 }
             }
             Lookup::Tokens => {
@@ -83,12 +83,12 @@ pub(super) async fn states(
                     } else {
                         TargetState::Gone
                     };
-                    states.insert((kind, id), state);
+                    states.insert((kind.clone(), id), state);
                 }
             }
             Lookup::Assets => {
                 for (id, state) in crate::asset::target_states(exec, &ids).await? {
-                    states.insert((kind, id), state);
+                    states.insert((kind.clone(), id), state);
                 }
             }
             Lookup::AlwaysExists | Lookup::Unregistered => {}

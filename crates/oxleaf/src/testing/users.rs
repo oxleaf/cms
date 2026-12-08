@@ -226,6 +226,7 @@ impl<'a> Acting<'a> {
                 Principal::scheduler(actor)
             }
             (Actor::System, Source::Cli) => Principal::system_cli(),
+            (Actor::Extension { .. }, Source::Extension) => self.principal().clone(),
             (actor, source) => panic!("no principal is {actor:?} through {}", source.wire()),
         };
         Acting::new(self.app, principal)

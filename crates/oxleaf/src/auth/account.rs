@@ -273,7 +273,7 @@ async fn current_password_matches(user: &UserRecord, password: &Password) -> boo
 pub(super) fn acting_user<A: Action>(cx: &ActionCx<'_>) -> Result<UserId, Error> {
     match *cx.principal().actor() {
         Actor::User { user } => Ok(user),
-        Actor::Token { .. } | Actor::System => Err(Error::new(
+        Actor::Token { .. } | Actor::System | Actor::Extension { .. } => Err(Error::new(
             ErrorKind::PermissionDenied,
             format!(
                 "{} acts for the acting user; a user actor only.",

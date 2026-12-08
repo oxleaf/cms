@@ -15,9 +15,10 @@
 pub use crate::Oxleaf;
 pub use crate::Panel;
 pub use crate::Seo;
+pub use crate::action::{Extension, ExtensionBuilder};
 pub use crate::asset::{AssetConfig, AssetKind, FileType};
 pub use crate::auth::LeafAction::{Delete, Edit, Move, Publish, Translate, View};
-pub use crate::auth::{Capability, LeafAction, Role};
+pub use crate::auth::{Capability, ExtensionCapability, LeafAction, Role};
 pub use crate::id::{AssetId, LeafId};
 pub use crate::schema::{
     AnyLeaf, Block, BlockSet, Blocks, ContentType, Email, FieldGroup, Item, Label, Link, List,

@@ -198,6 +198,7 @@ pub(super) async fn create(
 /// The `system` actor as a record names it: the actor of a provisioned user's first version.
 fn system() -> ActorRef {
     ActorRef {
+        namespace: None,
         kind: ActorKind::System,
         user: None,
         name: None,

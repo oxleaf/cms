@@ -614,6 +614,7 @@ pub(crate) async fn updated_by_in(
         return Ok(None);
     };
     Ok(Some(ActorRef {
+        namespace: None,
         kind: ActorKind::from_wire(&row.updated_by_kind).ok_or_else(|| {
             corrupt(format!(
                 "oxleaf_users.updated_by_kind holds an unknown value {:?}",

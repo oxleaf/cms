@@ -42,6 +42,7 @@ fn leaf(name: &str) -> LeafId {
 /// `ada` as an audit actor.
 fn ada() -> ActorRef {
     ActorRef {
+        namespace: None,
         kind: ActorKind::User,
         user: Some(user("user.ada")),
         name: Some("Ada Admin".to_owned()),
@@ -87,7 +88,7 @@ async fn list(app: &TestApp, filter: AuditList) -> Vec<AuditEntry> {
     log(app).list(filter).await.expect("a page").items
 }
 
-fn codes(entries: &[AuditEntry]) -> Vec<&'static str> {
+fn codes(entries: &[AuditEntry]) -> Vec<&str> {
     entries.iter().map(|entry| entry.code.as_str()).collect()
 }
 
@@ -546,6 +547,7 @@ async fn a_committed_append_reads_back_with_every_member() {
     let entry = NewAuditEntry {
         at: at("2026-12-01T12:00:00Z"),
         actor: ActorRef {
+            namespace: None,
             kind: ActorKind::Token,
             user: Some(user("user.paula")),
             name: Some("Paula Publisher".to_owned()),
@@ -575,6 +577,7 @@ async fn a_committed_append_reads_back_with_every_member() {
                 &mut tx,
                 NewAuditEntry {
                     actor: ActorRef {
+                        namespace: None,
                         kind: ActorKind::System,
                         user: None,
                         name: None,
@@ -1432,4 +1435,206 @@ async fn ac_audlog_12_a_save_over_mcp_is_audited_with_the_token_and_its_owner() 
     assert_eq!(newest.actor.kind, ActorKind::Token);
     assert_eq!(newest.actor.name.as_deref(), Some("Paula Publisher"));
     assert_eq!(newest.actor.token_name.as_deref(), Some("Content agent"));
+}
+
+/// `audit_list` as `reader` with `input`.
+#[allow(
+    clippy::result_large_err,
+    reason = "the error of a read, as the registry returns it"
+)]
+async fn audit_list_as(app: &TestApp, reader: &str, input: Value) -> Result<Value, Error> {
+    app.as_user(reader).read_json("audit_list", input).await
+}
+
+/// `mia` files the report "Q4" in a `MiniNoteExt` app and returns its identifier.
+async fn file_q4(app: &TestApp) -> String {
+    app.as_user("mia")
+        .dispatch(crate::schemas::mini_note_ext::FileReport {
+            title: "Q4".to_owned(),
+        })
+        .await
+        .expect("mia holds gate.reports.manage")
+        .report
+}
+
+#[laravel::test]
+async fn ac_audlog_20_an_extension_action_writes_its_code_and_target_kind() {
+    let app = crate::schemas::mini_note_ext::build().await;
+
+    let report = file_q4(&app).await;
+    let page = audit_list_as(&app, "mia", json!({}))
+        .await
+        .expect("mia holds audit.view");
+
+    let newest = &page["items"][0];
+    assert_eq!(newest["code"], "gate.report_filed", "{newest:#}");
+    assert_eq!(newest["action"], "FileReport");
+    assert_eq!(newest["actor"]["kind"], "user");
+    assert_eq!(
+        newest["actor"]["user"],
+        json!(fixture_id("user.mia").hyphenated().to_string())
+    );
+    assert_eq!(
+        newest["target"],
+        json!({ "kind": "gate.report", "id": report, "label": "Q4", "state": "exists" })
+    );
+    assert_eq!(newest["site"], Value::Null);
+    assert_eq!(newest["site_group"], Value::Null);
+}
+
+#[laravel::test]
+async fn ac_audlog_21_the_action_filter_knows_the_registered_extension_codes() {
+    let app = crate::schemas::mini_note_ext::build().await;
+    file_q4(&app).await;
+
+    let filed = audit_list_as(&app, "mia", json!({ "action": "gate.report_filed" }))
+        .await
+        .expect("a registered code");
+    let nope = audit_list_as(&app, "mia", json!({ "action": "gate.nope" }))
+        .await
+        .expect_err("no extension declares gate.nope");
+
+    assert_eq!(filed["total"], 1, "{filed:#}");
+    assert_eq!(filed["items"][0]["code"], "gate.report_filed");
+    assert_eq!(nope.kind, ErrorKind::InvalidInput, "{nope}");
+}
+
+#[laravel::test]
+async fn ac_audlog_22_audit_codes_and_target_kinds_carry_the_namespace_once() {
+    use crate::schemas::mini_note_ext::{
+        self, GATE_AUDIT_CODE_WITHOUT_NAMESPACE, GATE_TARGET_KIND_TWICE,
+        GATE_TARGET_KIND_UPPER_CASE, GateWith,
+    };
+
+    let failure = async |configure: fn(&mut oxleaf::Oxleaf)| {
+        mini_note_ext::builder_with(configure)
+            .try_build()
+            .await
+            .err()
+            .expect("the app does not boot")
+            .message
+    };
+
+    let code = failure(|ox| {
+        mini_note_ext::configure_with::<GateWith<GATE_AUDIT_CODE_WITHOUT_NAMESPACE>>(
+            ox,
+            mini_note_ext::roles(),
+        );
+    })
+    .await;
+    assert!(
+        code.contains("audit code report_filed of extension gate is invalid"),
+        "{code}"
+    );
+
+    let twice = failure(|ox| {
+        mini_note_ext::configure_with::<GateWith<GATE_TARGET_KIND_TWICE>>(
+            ox,
+            mini_note_ext::roles(),
+        );
+    })
+    .await;
+    assert!(
+        twice.contains("duplicate target kind: gate.report"),
+        "{twice}"
+    );
+
+    let upper = failure(|ox| {
+        mini_note_ext::configure_with::<GateWith<GATE_TARGET_KIND_UPPER_CASE>>(
+            ox,
+            mini_note_ext::roles(),
+        );
+    })
+    .await;
+    assert!(
+        upper.contains("target kind gate.Report of extension gate is invalid"),
+        "{upper}"
+    );
+}
+
+#[laravel::test]
+async fn ac_audlog_23_entries_of_a_removed_extension_read_back_with_their_keys() {
+    let app = crate::schemas::mini_note_ext::build().await;
+    file_q4(&app).await;
+    let store = app.store();
+
+    let rebuilt = TestApp::builder()
+        .configure(crate::schemas::mini_note::configure)
+        .reuse(&store)
+        .build()
+        .await;
+    let page = audit_list_as(&rebuilt, "mia", json!({}))
+        .await
+        .expect("mia still holds audit.view");
+    let filtered = audit_list_as(&rebuilt, "mia", json!({ "action": "gate.report_filed" }))
+        .await
+        .expect_err("no registered extension declares the code any more");
+
+    let newest = &page["items"][0];
+    assert_eq!(newest["code"], "gate.report_filed", "{newest:#}");
+    assert_eq!(newest["target"]["kind"], "gate.report");
+    assert_eq!(newest["target"]["state"], "exists");
+    assert_eq!(filtered.kind, ErrorKind::InvalidInput, "{filtered}");
+    // The typed read gives the stored keys back as well.
+    let entry = log(&rebuilt)
+        .list(AuditList::default())
+        .await
+        .expect("a page")
+        .items
+        .remove(0);
+    assert_eq!(entry.code.as_str(), "gate.report_filed");
+    assert!(!entry.code.is_core());
+    let target = entry.target.expect("a target");
+    assert_eq!(target.kind, TargetKind::extension("gate.report"));
+    assert_eq!(target.state, TargetState::Exists);
+}
+
+#[laravel::test]
+async fn ac_audlog_24_an_extensions_own_actor_is_audited_and_matches_no_actor_type() {
+    use crate::schemas::mini_note_ext::{FileReport, Gate};
+    let app = crate::schemas::mini_note_ext::build().await;
+
+    app.as_principal(oxleaf::action::Principal::extension::<Gate>())
+        .dispatch(FileReport {
+            title: "Auto".to_owned(),
+        })
+        .await
+        .expect("the extension's own principal files a report");
+    let all = audit_list_as(&app, "mia", json!({}))
+        .await
+        .expect("mia holds audit.view");
+    let people = audit_list_as(&app, "mia", json!({ "actor_type": "person" }))
+        .await
+        .expect("a known actor type");
+    let agents = audit_list_as(&app, "mia", json!({ "actor_type": "agent" }))
+        .await
+        .expect("a known actor type");
+
+    let newest = &all["items"][0];
+    assert_eq!(newest["code"], "gate.report_filed", "{newest:#}");
+    assert_eq!(newest["source"], "extension", "{newest:#}");
+    assert_eq!(
+        newest["actor"],
+        json!({ "kind": "extension", "namespace": "gate" })
+    );
+    let seq = newest["seq"].clone();
+    for filtered in [&people, &agents] {
+        let items = filtered["items"].as_array().expect("items");
+        assert!(
+            items
+                .iter()
+                .all(|item| item["seq"] != seq && item["actor"]["kind"] != "extension"),
+            "{filtered:#}"
+        );
+    }
+    let row = app
+        .database()
+        .audit_row(seq.as_u64().expect("a sequence number"))
+        .await
+        .expect("the entry's stored row");
+    assert_eq!(row["code"], "gate.report_filed", "{row:?}");
+    assert_eq!(row["actor_kind"], "extension", "{row:?}");
+    assert_eq!(row["actor_name"], "gate", "{row:?}");
+    assert_eq!(row["actor_user_id"], Value::Null, "{row:?}");
+    assert_eq!(row["actor_token_id"], Value::Null, "{row:?}");
 }

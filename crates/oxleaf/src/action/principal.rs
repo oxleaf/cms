@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::id::{TokenId, UserId};
 
-/// The channel of a write. Wire form: `admin`, `cli`, `mcp`, `scheduler`.
+/// The channel of a write. Wire form: `admin`, `cli`, `mcp`, `scheduler`, `extension`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
@@ -12,10 +12,13 @@ pub enum Source {
     Cli,
     Mcp,
     Scheduler,
+    /// The code of a registered extension where no person acts: a webhook handler, a queued job,
+    /// a scheduled task, a route or console command of its own.
+    Extension,
 }
 
 impl Source {
-    /// The wire form: `"admin"`, `"cli"`, `"mcp"` or `"scheduler"`.
+    /// The wire form: `"admin"`, `"cli"`, `"mcp"`, `"scheduler"` or `"extension"`.
     #[must_use]
     pub const fn wire(self) -> &'static str {
         match self {
@@ -23,15 +26,22 @@ impl Source {
             Source::Cli => "cli",
             Source::Mcp => "mcp",
             Source::Scheduler => "scheduler",
+            Source::Extension => "extension",
         }
     }
 
     /// The source of a wire form; `None` for any other text.
     #[must_use]
     pub fn from_wire(text: &str) -> Option<Source> {
-        [Source::Admin, Source::Cli, Source::Mcp, Source::Scheduler]
-            .into_iter()
-            .find(|source| source.wire() == text)
+        [
+            Source::Admin,
+            Source::Cli,
+            Source::Mcp,
+            Source::Scheduler,
+            Source::Extension,
+        ]
+        .into_iter()
+        .find(|source| source.wire() == text)
     }
 }
 
@@ -42,6 +52,7 @@ impl From<Source> for crate::storage::StampSource {
             Source::Cli => Self::Cli,
             Source::Mcp => Self::Mcp,
             Source::Scheduler => Self::Scheduler,
+            Source::Extension => Self::Extension,
         }
     }
 }
@@ -54,15 +65,18 @@ impl From<crate::storage::StampSource> for Source {
             StampSource::Cli => Self::Cli,
             StampSource::Mcp => Self::Mcp,
             StampSource::Scheduler => Self::Scheduler,
+            StampSource::Extension => Self::Extension,
         }
     }
 }
 
-/// Who acts: a user, an agent token with its owner, or the `system` actor.
+/// Who acts: a user, an agent token with its owner, the `system` actor, or the code of an
+/// extension.
 ///
 /// The bare JSON form, which the write log and events use: `{ "kind": "user", "user": id }`, `{
-/// "kind": "token", "token": id, "user": owner }` or `{ "kind": "system" }`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+/// "kind": "token", "token": id, "user": owner }`, `{ "kind": "system" }` or `{ "kind":
+/// "extension", "namespace": "shop" }`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Actor {
     User {
@@ -75,25 +89,85 @@ pub enum Actor {
         owner: UserId,
     },
     System,
+    /// An extension's own code: it holds exactly the capabilities the extension registered and
+    /// runs only the actions and reads of its namespace.
+    Extension {
+        namespace: &'static str,
+    },
+}
+
+/// The JSON form of an [`Actor`] as it is read back: the namespace of an extension actor owns its
+/// text until [`Actor::from`] keeps it.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum ActorForm {
+    User {
+        user: UserId,
+    },
+    Token {
+        token: TokenId,
+        #[serde(rename = "user")]
+        owner: UserId,
+    },
+    System,
+    Extension {
+        namespace: String,
+    },
+}
+
+impl<'de> Deserialize<'de> for Actor {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Actor, D::Error> {
+        ActorForm::deserialize(deserializer).map(Actor::from)
+    }
+}
+
+impl From<ActorForm> for Actor {
+    fn from(form: ActorForm) -> Actor {
+        match form {
+            ActorForm::User { user } => Actor::User { user },
+            ActorForm::Token { token, owner } => Actor::Token { token, owner },
+            ActorForm::System => Actor::System,
+            ActorForm::Extension { namespace } => Actor::Extension {
+                namespace: kept(namespace),
+            },
+        }
+    }
 }
 
 impl Actor {
-    /// The user behind the actor: the user, or a token's owner; `None` for the system actor.
+    /// The user behind the actor: the user, or a token's owner; `None` for the system actor and
+    /// an extension.
     #[must_use]
     pub const fn user(&self) -> Option<UserId> {
         match self {
             Actor::User { user } | Actor::Token { owner: user, .. } => Some(*user),
-            Actor::System => None,
+            Actor::System | Actor::Extension { .. } => None,
         }
     }
+}
+
+/// The namespace of an extension actor read back from its JSON form (a queued listener's job
+/// stores the event with its actor): each distinct text is kept once for the life of the process,
+/// so reading the same namespace again allocates nothing.
+fn kept(text: String) -> &'static str {
+    static KNOWN: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let mut known = KNOWN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(kept) = known.iter().find(|kept| **kept == text) {
+        return kept;
+    }
+    let kept: &'static str = Box::leak(text.into_boxed_str());
+    known.push(kept);
+    kept
 }
 
 /// Who an operation runs as: an actor plus a source.
 ///
 /// The fields are private and the constructors are the only way to build one, so only the valid
-/// combinations exist: `admin` with a user, `mcp` with a token, `cli` with a user or a token, and,
-/// inside the crate, `cli` with the system actor and `scheduler` with the actor of the write that
-/// caused the job. A principal holds identifiers only and carries no permissions:
+/// combinations exist: `admin` with a user, `mcp` with a token, `cli` with a user or a token,
+/// `extension` with an extension's own actor, and, inside the crate, `cli` with the system actor
+/// and `scheduler` with the actor of the write that caused the job. A principal holds identifiers only and carries no permissions:
 /// `oxleaf::auth::Access` evaluates them at each authorization.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Principal {
@@ -135,6 +209,20 @@ impl Principal {
         Principal {
             actor: Actor::Token { token, owner },
             source: Source::Mcp,
+        }
+    }
+
+    /// The code of the extension `E` where no person acts (a webhook handler, a queued job, a
+    /// scheduled task, a route or console command of its own): (Extension, Extension). It holds
+    /// exactly the capabilities `E` registered and may run only the actions and reads of `E`'s
+    /// namespace; what bounds it is what it may do, not who builds it.
+    #[must_use]
+    pub const fn extension<E: super::Extension>() -> Principal {
+        Principal {
+            actor: Actor::Extension {
+                namespace: E::NAMESPACE,
+            },
+            source: Source::Extension,
         }
     }
 
@@ -253,6 +341,10 @@ mod tests {
                 json!({ "kind": "token", "token": token().to_string(), "user": user().to_string() }),
             ),
             (Actor::System, json!({ "kind": "system" })),
+            (
+                Actor::Extension { namespace: "shop" },
+                json!({ "kind": "extension", "namespace": "shop" }),
+            ),
         ];
 
         for (actor, form) in forms {
@@ -260,6 +352,9 @@ mod tests {
             assert_eq!(serde_json::from_value::<Actor>(form).expect("reads"), actor);
         }
         assert_eq!(Actor::System.user(), None);
+        assert_eq!(Actor::Extension { namespace: "shop" }.user(), None);
+        assert_eq!(Source::from_wire("extension"), Some(Source::Extension));
+        assert_eq!(Source::Extension.wire(), "extension");
         assert_eq!(
             Actor::Token {
                 token: token(),

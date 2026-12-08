@@ -8,6 +8,7 @@ use std::str::FromStr;
 use serde_json::Value;
 
 use super::dispatcher::Prelude;
+use super::extension::Extensions;
 use super::{Action, ActionMeta, Dispatcher, Error, Principal, decode, schema};
 use crate::audit::AuditCode;
 
@@ -27,6 +28,9 @@ type RunAction = for<'a> fn(
 /// One action of the registry.
 pub struct ActionEntry {
     pub meta: ActionMeta,
+    /// `None` for Oxleaf's own actions and the test actions; the extension's namespace for an
+    /// extension's action.
+    pub namespace: Option<&'static str>,
     /// JSON Schema 2020-12 of the input struct.
     pub input_schema: Value,
     /// JSON Schema 2020-12 of `Action::Output`.
@@ -42,6 +46,7 @@ impl std::fmt::Debug for ActionEntry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ActionEntry")
             .field("meta", &self.meta)
+            .field("namespace", &self.namespace)
             .field("input_schema", &self.input_schema)
             .field("output_schema", &self.output_schema)
             .finish_non_exhaustive()
@@ -59,6 +64,7 @@ impl ActionEntry {
         let input = schema::input_schema::<A>(A::META.name, A::META.description)?;
         Ok(ActionEntry {
             meta: A::META,
+            namespace: None,
             input_schema: input.schema,
             output_schema: schema::output_schema::<A::Output>(),
             run: run::<A>,
@@ -135,17 +141,20 @@ impl ActionRegistry {
         self.entries.iter().find(|entry| entry.meta.name == name)
     }
 
-    /// The registry of these entries, in registration order (Oxleaf's own, then the ones
-    /// `Oxleaf::action` registered).
+    /// The registry of these entries, in registration order (Oxleaf's own, the ones
+    /// `Oxleaf::action` registered, then those of the extensions).
     ///
     /// # Errors
     ///
     /// The first problem, as the boot error's text after `oxleaf: `: an entry whose schema could
     /// not be built; `duplicate action wire name: <wire_name>` when two actions share a struct name
     /// or a wire name (naming the later one's wire name); a wire name that does not follow the
-    /// struct name; an audit code that is none of the 30.
+    /// struct name and, for an extension's action, the namespace; an audit code that is none of
+    /// the 30 core codes, or for an extension's action neither a core code nor one that extension
+    /// registers.
     pub(crate) fn build(
         entries: impl IntoIterator<Item = Result<ActionEntry, String>>,
+        extensions: &Extensions,
     ) -> Result<ActionRegistry, String> {
         let mut built: Vec<ActionEntry> = Vec::new();
         for entry in entries {
@@ -157,29 +166,72 @@ impl ActionRegistry {
             {
                 return Err(format!("duplicate action wire name: {}", meta.wire_name));
             }
-            match expected_wire_name(meta.name) {
-                Some(expected) if expected == meta.wire_name => {}
-                expected => {
-                    return Err(format!(
-                        "the wire name of action {} is {}, but its struct name gives {}",
-                        meta.name,
-                        meta.wire_name,
-                        expected
-                            .as_deref()
-                            .unwrap_or("none (it needs a verb and a resource)"),
-                    ));
-                }
+            if let Some(problem) = wire_name_problem(meta, entry.namespace) {
+                return Err(problem);
             }
-            if AuditCode::from_str(meta.audit_code).is_err() {
-                return Err(format!(
-                    "action {} has the audit code {}, which is none of the 30 audit codes",
-                    meta.name, meta.audit_code
-                ));
+            let registered = |code: &str| {
+                entry
+                    .namespace
+                    .is_some_and(|namespace| extensions.has_audit_code(namespace, code))
+            };
+            if let Some(problem) = audit_code_problem(meta, entry.namespace, &registered) {
+                return Err(problem);
             }
             built.push(entry);
         }
         built.sort_by(|a, b| a.meta.wire_name.cmp(b.meta.wire_name));
         Ok(ActionRegistry { entries: built })
+    }
+}
+
+/// The boot error of an action whose wire name does not follow its struct name and, for an
+/// extension's action, its namespace; `None` when it does.
+pub(super) fn wire_name_problem(meta: &ActionMeta, namespace: Option<&str>) -> Option<String> {
+    let expected = expected_wire_name(meta.name).map(|wire_name| match namespace {
+        Some(namespace) => format!("{namespace}_{wire_name}"),
+        None => wire_name,
+    });
+    if expected.as_deref() == Some(meta.wire_name) {
+        return None;
+    }
+    let gives = if namespace.is_some() {
+        "its struct name and namespace give"
+    } else {
+        "its struct name gives"
+    };
+    Some(format!(
+        "the wire name of action {} is {}, but {gives} {}",
+        meta.name,
+        meta.wire_name,
+        expected
+            .as_deref()
+            .unwrap_or("none (it needs a verb and a resource)"),
+    ))
+}
+
+/// The boot error of an action whose audit code is not one it may name: a core code for every
+/// action, or for an extension's action a code that `registered` says its extension registers;
+/// `None` when it may.
+pub(super) fn audit_code_problem(
+    meta: &ActionMeta,
+    namespace: Option<&str>,
+    registered: &dyn Fn(&str) -> bool,
+) -> Option<String> {
+    let core = AuditCode::from_str(meta.audit_code).is_ok_and(|code| code.is_core());
+    if core {
+        return None;
+    }
+    match namespace {
+        Some(namespace) if !registered(meta.audit_code) => Some(format!(
+            "action {} has the audit code {}, which is neither a core audit code nor one of \
+             extension {namespace}",
+            meta.name, meta.audit_code
+        )),
+        Some(_) => None,
+        None => Some(format!(
+            "action {} has the audit code {}, which is none of the 30 audit codes",
+            meta.name, meta.audit_code
+        )),
     }
 }
 

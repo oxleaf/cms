@@ -27,10 +27,12 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 pub use self::entry::{
-    ActorType, AuditCode, AuditEntry, AuditList, AuditTarget, AuditTargetDraft, NewAuditEntry,
-    TargetKind, TargetState, UnknownAuditCode,
+    ActorType, AuditCode, AuditEntry, AuditList, AuditTarget, AuditTargetDraft, ExtensionKey,
+    NewAuditEntry, TargetKind, TargetState, UnknownAuditCode,
 };
 pub use self::read::AuditGet;
+#[cfg(feature = "testing")]
+pub(crate) use self::store::STORED_ROW;
 use self::store::StoredEntry;
 use crate::action::Error;
 use crate::id::{TokenId, UserId};
@@ -48,6 +50,8 @@ pub const PER_PAGE: u32 = 50;
 /// state, or the state of the framework transaction their task runs in.
 pub struct AuditLog {
     reader: Reader,
+    /// The registered extensions, whose audit codes the `action` filter knows.
+    extensions: Arc<crate::action::Extensions>,
 }
 
 impl std::fmt::Debug for AuditLog {
@@ -56,16 +60,19 @@ impl std::fmt::Debug for AuditLog {
     }
 }
 
-/// The audit log over a reader of the app's default connection.
-pub(crate) fn open(reader: Reader) -> AuditLog {
-    AuditLog { reader }
+/// The audit log over a reader of the app's default connection, with the registered extensions.
+pub(crate) fn open(reader: Reader, extensions: Arc<crate::action::Extensions>) -> AuditLog {
+    AuditLog { reader, extensions }
 }
 
 /// The app's one `AuditLog`, which appends inside the caller's transaction and reads on the default
 /// connection.
 #[laravel::container::singleton]
 async fn audit_log(container: laravel::container::Container) -> laravel::Result<AuditLog> {
-    Ok(open(crate::install::storage_reader(&container).await?))
+    Ok(open(
+        crate::install::storage_reader(&container).await?,
+        container.resolve::<crate::action::Extensions>().await?,
+    ))
 }
 
 impl AuditLog {
@@ -86,10 +93,11 @@ impl AuditLog {
     ///
     /// # Errors
     ///
-    /// `InvalidInput` for a site handle the app does not know or a page below 1; the storage
-    /// errors of the reads.
+    /// `InvalidInput` for an audit code that is neither a core code nor one a registered
+    /// extension declares, for a site handle the app does not know or for a page below 1; the
+    /// storage errors of the reads.
     pub async fn list(&self, filter: AuditList) -> Result<Page<AuditEntry>, Error> {
-        check_filter(&filter, &self.reader.shared().sites)?;
+        check_filter(&filter, &self.reader.shared().sites, &self.extensions)?;
         let page = filter.page.unwrap_or(1);
         let mut exec = self.reader.exec();
         let matching = store::matching(&exec, &filter)?;
@@ -130,8 +138,22 @@ impl AuditLog {
     }
 }
 
-/// The values of a filter that the types do not check: a known site handle and a page from 1.
-fn check_filter(filter: &AuditList, sites: &Arc<SiteRegistry>) -> Result<(), Error> {
+/// The values of a filter that the types do not check: an audit code that is a core code or a
+/// registered extension's, a known site handle and a page from 1.
+fn check_filter(
+    filter: &AuditList,
+    sites: &Arc<SiteRegistry>,
+    extensions: &crate::action::Extensions,
+) -> Result<(), Error> {
+    if let Some(AuditCode::Extension(key)) = &filter.action
+        && !extensions.knows_audit_code(key.as_str())
+    {
+        return Err(store::invalid(
+            "/action",
+            "enum",
+            &format!("Unknown audit code {:?}.", key.as_str()),
+        ));
+    }
     if let Some(site) = &filter.site
         && sites.site(site).is_none()
     {
@@ -163,7 +185,7 @@ fn with_state(
         target: entry.target.map(|target| AuditTarget {
             state: target
                 .id
-                .and_then(|id| states.get(&(target.kind, id)).copied())
+                .and_then(|id| states.get(&(target.kind.clone(), id)).copied())
                 .unwrap_or(TargetState::Exists),
             kind: target.kind,
             id: target.id,
@@ -182,25 +204,33 @@ pub enum ActorKind {
     User,
     Token,
     System,
+    /// An extension's own code.
+    Extension,
 }
 
 impl ActorKind {
-    /// The wire form: `"user"`, `"token"` or `"system"`.
+    /// The wire form: `"user"`, `"token"`, `"system"` or `"extension"`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             ActorKind::User => "user",
             ActorKind::Token => "token",
             ActorKind::System => "system",
+            ActorKind::Extension => "extension",
         }
     }
 
     /// The kind of a wire form; `None` for any other text.
     #[must_use]
     pub fn from_wire(text: &str) -> Option<ActorKind> {
-        [ActorKind::User, ActorKind::Token, ActorKind::System]
-            .into_iter()
-            .find(|kind| kind.as_str() == text)
+        [
+            ActorKind::User,
+            ActorKind::Token,
+            ActorKind::System,
+            ActorKind::Extension,
+        ]
+        .into_iter()
+        .find(|kind| kind.as_str() == text)
     }
 }
 
@@ -209,13 +239,13 @@ impl ActorKind {
 /// token is revoked or a user is renamed.
 ///
 /// The JSON form leaves out the members that are `None`: `{ "kind": "user", "user": id, "name": "…"
-/// }`, `{ "kind": "token", "token": id, "user": owner id, "name": "…", "token_name": "…" }` or `{
-/// "kind": "system" }`.
+/// }`, `{ "kind": "token", "token": id, "user": owner id, "name": "…", "token_name": "…" }`, `{
+/// "kind": "system" }` or `{ "kind": "extension", "namespace": "shop" }`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ActorRef {
-    /// `user`, `token` or `system`.
+    /// `user`, `token`, `system` or `extension`.
     pub kind: ActorKind,
-    /// The user; for a token, its owner; `None` for the system actor.
+    /// The user; for a token, its owner; `None` for the system actor and an extension.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<UserId>,
     /// The user's name when the record was written.
@@ -227,6 +257,9 @@ pub struct ActorRef {
     /// The token's name when the record was written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_name: Option<String>,
+    /// Only for kind `extension`: the extension's namespace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub namespace: Option<String>,
 }
 
 #[cfg(test)]
@@ -245,6 +278,7 @@ mod tests {
             .expect("an id");
 
         let person = ActorRef {
+            namespace: None,
             kind: ActorKind::User,
             user: Some(user),
             name: Some("Eddie Editor".to_owned()),
@@ -257,6 +291,7 @@ mod tests {
         );
 
         let agent = ActorRef {
+            namespace: None,
             kind: ActorKind::Token,
             user: Some(user),
             name: Some("Paula Publisher".to_owned()),
@@ -280,6 +315,7 @@ mod tests {
         );
 
         let system = ActorRef {
+            namespace: None,
             kind: ActorKind::System,
             user: None,
             name: None,
@@ -289,6 +325,21 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&system).expect("serializes"),
             json!({ "kind": "system" })
+        );
+
+        let extension = ActorRef {
+            kind: ActorKind::Extension,
+            user: None,
+            name: None,
+            token: None,
+            token_name: None,
+            namespace: Some("shop".to_owned()),
+        };
+        let json = serde_json::to_value(&extension).expect("serializes");
+        assert_eq!(json, json!({ "kind": "extension", "namespace": "shop" }));
+        assert_eq!(
+            serde_json::from_value::<ActorRef>(json).expect("reads"),
+            extension
         );
     }
 }

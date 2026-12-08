@@ -60,7 +60,8 @@ impl fmt::Debug for Access {
 pub struct AccessSummary {
     /// The sites the principal may access, in group order, then site order.
     pub sites: Vec<SiteAccess>,
-    /// The install-wide capabilities held, in declaration order.
+    /// The install-wide capabilities held: the core ones in declaration order, then the extension
+    /// ones in registration order.
     pub capabilities: Vec<Capability>,
 }
 
@@ -71,7 +72,7 @@ pub struct SiteAccess {
     pub site_group: String,
     /// The union over the assignments that cover the site, `view` included, in declaration order.
     pub leaf_actions: Vec<LeafAction>,
-    /// The scoped capabilities held on the site, in declaration order.
+    /// The scoped capabilities held on the site: the core ones, then the extension ones.
     pub capabilities: Vec<Capability>,
     /// The panels the principal may view on the site, in declared order.
     pub panels: Vec<PanelAccess>,
@@ -448,7 +449,9 @@ impl Access {
         p: &Principal,
         assignment: &AssignmentInput,
     ) -> Result<(), Error> {
-        if matches!(p.actor(), Actor::Token { .. }) && p.source() != Source::Scheduler {
+        if matches!(p.actor(), Actor::Token { .. } | Actor::Extension { .. })
+            && p.source() != Source::Scheduler
+        {
             return Err(denied_capability(Capability::UsersManage, None));
         }
         let grants = match self.holder(p).await? {
@@ -498,13 +501,14 @@ impl Access {
 
     /// Whether the principal may list the leaves of a site group through the picker reads: it may
     /// access at least one site of the group. An agent token needs `view` on a site of the group,
-    /// whose owner may then access the group.
+    /// whose owner may then access the group; an extension's own actor, which holds no leaf action,
+    /// never may.
     pub async fn can_reference(&self, p: &Principal, site_group: &str) -> bool {
         let shared = self.shared();
         let Some(group) = shared.sites.group(site_group) else {
             return false;
         };
-        let token = matches!(p.actor(), Actor::Token { .. });
+        let token = !matches!(p.actor(), Actor::User { .. });
         match self.holder(p).await {
             Ok(Holder::Everything) => true,
             Ok(Holder::Grants(grants)) => group.sites().iter().any(|site| {
@@ -800,8 +804,11 @@ impl Access {
                     site: handle.to_owned(),
                     site_group: group.handle().to_owned(),
                     leaf_actions: actions_of(&covering),
-                    capabilities: Capability::ALL
-                        .into_iter()
+                    capabilities: shared
+                        .roles
+                        .capabilities()
+                        .iter()
+                        .copied()
                         .filter(|capability| capability.is_scoped())
                         .filter(|capability| {
                             grants.is_none()
@@ -812,8 +819,11 @@ impl Access {
                 });
             }
         }
-        let capabilities = Capability::ALL
-            .into_iter()
+        let capabilities = shared
+            .roles
+            .capabilities()
+            .iter()
+            .copied()
             .filter(|capability| !capability.is_scoped())
             .filter(|capability| *capability != Capability::TrashEmpty || user_actor)
             .filter(|capability| {
@@ -973,10 +983,50 @@ async fn holder(
     principal: &Principal,
 ) -> Result<Holder, Error> {
     match (*principal.actor(), principal.source()) {
+        (Actor::Extension { namespace }, _) => Ok(extension_holder(shared, namespace)),
         (Actor::System, _) | (_, Source::Scheduler) => Ok(Holder::Everything),
         (Actor::Token { token, owner }, _) => token_holder(exec, shared, token, owner).await,
         (Actor::User { user }, _) => user_holder(exec, &shared.roles, user).await,
     }
+}
+
+/// What an extension's own actor holds: the capabilities its extension registered (their keys
+/// start with `<namespace>.`), the install-wide ones on a grant that covers no site and the scoped
+/// ones on a grant per site group, so on every site; no leaf action.
+fn extension_holder(shared: &Shared, namespace: &str) -> Holder {
+    let own: Vec<Capability> = shared
+        .roles
+        .capabilities()
+        .iter()
+        .copied()
+        .filter(|capability| match capability {
+            Capability::Extension(extension) => extension
+                .key()
+                .strip_prefix(namespace)
+                .is_some_and(|rest| rest.starts_with('.')),
+            _ => false,
+        })
+        .collect();
+    let grant = |scope: Option<Scope>, capabilities: Vec<Capability>| Grant {
+        scope,
+        panels: PanelLimit::All,
+        leaf_actions: Vec::new(),
+        capabilities,
+        alt_text: false,
+    };
+    let (scoped, install_wide): (Vec<Capability>, Vec<Capability>) = own
+        .into_iter()
+        .partition(|capability| capability.is_scoped());
+    let mut grants = vec![grant(None, install_wide)];
+    if !scoped.is_empty() {
+        grants.extend(shared.sites.groups().iter().map(|group| {
+            grant(
+                Some(Scope::SiteGroup(group.handle().to_owned())),
+                scoped.clone(),
+            )
+        }));
+    }
+    Holder::Grants(grants)
 }
 
 /// What a user holds: nothing unless the user is `active`; otherwise the assignments whose roles
@@ -1029,6 +1079,7 @@ async fn token_holder(
         &grants,
         &record.scopes,
         &shared.sites,
+        shared.roles.capabilities(),
     )))
 }
 
@@ -1039,8 +1090,15 @@ async fn token_holder(
 /// on the site, `redirects.manage` with `publish`); and one grant that covers no site with the
 /// install-wide capabilities the owner holds and the scopes justify (`assets.view` with `view` on
 /// some site, `assets.upload` and `assets.edit` with `edit`, `assets.delete` with `delete`).
-/// `users.manage`, `audit.view`, `tokens.manage_all` and `trash.empty` are never carried.
-fn token_grants(owner: &[Grant], scopes: &TokenScopes, sites: &SiteRegistry) -> Vec<Grant> {
+/// `users.manage`, `audit.view`, `tokens.manage_all` and `trash.empty` are never carried. An
+/// extension capability is carried as it was declared: with the leaf action of its `token_with` on
+/// the site (scoped) or on some site (install-wide), and never without one.
+fn token_grants(
+    owner: &[Grant],
+    scopes: &TokenScopes,
+    sites: &SiteRegistry,
+    capabilities: &[Capability],
+) -> Vec<Grant> {
     let registered = || scopes.iter().filter(|(site, _)| sites.site(site).is_some());
     let mut grants = Vec::new();
     for (site, actions) in registered() {
@@ -1057,6 +1115,9 @@ fn token_grants(owner: &[Grant], scopes: &TokenScopes, sites: &SiteRegistry) -> 
                 .filter(|capability| match capability {
                     Capability::RedirectsView => listed(LeafAction::View),
                     Capability::RedirectsManage => listed(LeafAction::Publish),
+                    Capability::Extension(extension) if extension.is_scoped() => {
+                        extension.token_scope().is_some_and(listed)
+                    }
                     _ => false,
                 })
                 .collect();
@@ -1074,13 +1135,17 @@ fn token_grants(owner: &[Grant], scopes: &TokenScopes, sites: &SiteRegistry) -> 
         }
     }
     let somewhere = |action: LeafAction| registered().any(|(_, actions)| actions.contains(&action));
-    let install_wide: Vec<Capability> = Capability::ALL
-        .into_iter()
+    let install_wide: Vec<Capability> = capabilities
+        .iter()
+        .copied()
         .filter(|capability| owner.iter().any(|grant| grant.holds(*capability)))
         .filter(|capability| match capability {
             Capability::AssetsView => somewhere(LeafAction::View),
             Capability::AssetsUpload | Capability::AssetsEdit => somewhere(LeafAction::Edit),
             Capability::AssetsDelete => somewhere(LeafAction::Delete),
+            Capability::Extension(extension) if !extension.is_scoped() => {
+                extension.token_scope().is_some_and(somewhere)
+            }
             _ => false,
         })
         .collect();

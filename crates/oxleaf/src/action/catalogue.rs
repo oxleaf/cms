@@ -50,5 +50,6 @@ pub(crate) fn reads() -> Vec<Result<ReadEntry, String>> {
         ReadEntry::of::<crate::asset::AssetUsages>(),
         ReadEntry::of::<crate::asset::FolderList>(),
         ReadEntry::of::<crate::asset::UploadUrl>(),
+        ReadEntry::of::<super::ExtensionList>(),
     ]
 }

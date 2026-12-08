@@ -30,6 +30,7 @@ extern crate self as oxleaf;
 compile_error!("oxleaf needs the feature postgres or sqlite");
 
 pub mod action;
+pub mod admin;
 pub mod asset;
 pub mod audit;
 pub mod auth;
@@ -59,7 +60,7 @@ pub mod __private;
 
 use std::any::TypeId;
 
-pub use action::{Error, ErrorKind};
+pub use action::{Error, ErrorKind, Extension};
 pub use install::OxleafServiceProvider;
 pub use query::Leaf;
 // The macros of `oxleaf-macros`; sites never depend on that crate directly.
@@ -91,6 +92,8 @@ pub struct Oxleaf {
     pub(crate) transforms: Vec<String>,
     /// The asset settings of `assets`.
     pub(crate) assets: crate::asset::AssetConfig,
+    /// The extensions in registration order, each Rust type once.
+    pub(crate) extensions: Vec<crate::action::RegisteredExtension>,
     /// The canonical JSON of `load_description`, which replaces the registered types.
     #[cfg(feature = "testing")]
     pub(crate) description: Option<String>,
@@ -115,6 +118,7 @@ impl Oxleaf {
             migrations: Vec::new(),
             transforms: Vec::new(),
             assets: crate::asset::AssetConfig::default(),
+            extensions: Vec::new(),
             #[cfg(feature = "testing")]
             description: None,
             #[cfg(feature = "testing")]
@@ -171,6 +175,22 @@ impl Oxleaf {
             .any(|registered| registered.same_type(&registration))
         {
             self.migrations.push(registration);
+        }
+        self
+    }
+
+    /// Registers an extension: the actions, reads, capabilities, audit codes, target kinds, message
+    /// keys, admin resources, leaf slots and tables its `register` adds, all under its namespace.
+    /// Extensions keep their registration order; registering the same Rust type twice is a no-op.
+    /// The boot checks the namespace and every key.
+    pub fn extension<E: crate::action::Extension>(&mut self) -> &mut Self {
+        let registration = crate::action::RegisteredExtension::of::<E>();
+        if !self
+            .extensions
+            .iter()
+            .any(|registered| registered.same_type(&registration))
+        {
+            self.extensions.push(registration);
         }
         self
     }

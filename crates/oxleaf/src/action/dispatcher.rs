@@ -44,6 +44,30 @@ pub struct Dispatcher {
     runtime: Arc<Runtime>,
     emitter: Arc<Emitter>,
     write_log: Arc<WriteLog>,
+    /// The dispatches of this app between step 4 and the end of step 9: what the kit's contract
+    /// check reads (`TestApp::assert_writes_in_actions`).
+    #[cfg(feature = "testing")]
+    in_flight: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// One dispatch in flight: counted from step 4 until it is dropped, on every exit path (an error, a
+/// rollback, a dropped future, the end of step 9).
+#[cfg(feature = "testing")]
+struct InFlight(Arc<std::sync::atomic::AtomicUsize>);
+
+#[cfg(feature = "testing")]
+impl InFlight {
+    fn enter(count: &Arc<std::sync::atomic::AtomicUsize>) -> InFlight {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        InFlight(Arc::clone(count))
+    }
+}
+
+#[cfg(feature = "testing")]
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 impl std::fmt::Debug for Dispatcher {
@@ -95,7 +119,16 @@ impl Dispatcher {
             runtime,
             emitter,
             write_log,
+            #[cfg(feature = "testing")]
+            in_flight: Arc::default(),
         }
+    }
+
+    /// The number of this app's dispatches between step 4 and the end of step 9, shared with the
+    /// kit's contract check.
+    #[cfg(feature = "testing")]
+    pub(crate) fn in_flight(&self) -> Arc<std::sync::atomic::AtomicUsize> {
+        Arc::clone(&self.in_flight)
     }
 
     /// The app's permission evaluation: what the MCP server computes a principal's tool set with.
@@ -207,8 +240,13 @@ impl Dispatcher {
     ) -> Result<A::Output, Error> {
         let Prelude { now, attempt } = match prelude {
             Some(prelude) => {
-                // Step 3: the user-only check; the counted attempt's answer follows it.
-                user_only(A::META.user_only, A::META.wire_name, principal)?;
+                // Step 3: the user-only check and an extension's scope; the counted attempt's
+                // answer follows them.
+                let namespace = self
+                    .registry
+                    .by_name(A::META.name)
+                    .and_then(|entry| entry.namespace);
+                user_only(A::META.user_only, A::META.wire_name, namespace, principal)?;
                 prelude
             }
             None => {
@@ -217,6 +255,9 @@ impl Dispatcher {
             }
         };
         attempt?;
+        // Steps 4 to 9 count as in flight for the kit's contract check.
+        #[cfg(feature = "testing")]
+        let _in_flight = InFlight::enter(&self.in_flight);
         // Step 4: one transaction, a savepoint inside a caller's transaction.
         let mut tx = self.runtime.storage.begin().await.map_err(storage)?;
         // Steps 5 to 8 inside the transaction's scope. Dropping `tx` on an error rolls it back.
@@ -272,6 +313,22 @@ impl Dispatcher {
             return Ok(Done::Unchanged(outcome.output));
         }
         let draft = outcome.audit;
+        // An extension's target kind must be one a registered extension declares; anything else is
+        // a defect of the action, and the dispatch rolls back.
+        if let Some(target) = &draft.target
+            && matches!(target.kind, TargetKind::Extension(_))
+            && !self.runtime.extensions.knows_target_kind(&target.kind)
+        {
+            return Err(Error::new(
+                ErrorKind::Internal,
+                format!(
+                    "{} named the audit target kind {}, which no registered extension declares",
+                    A::META.name,
+                    target.kind.as_str()
+                ),
+                ErrorData::None,
+            ));
+        }
         let entry = WriteLogEntry {
             action: A::META.name,
             actor: *principal.actor(),

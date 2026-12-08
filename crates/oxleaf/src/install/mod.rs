@@ -59,7 +59,8 @@ type Configure = Box<dyn Fn(&mut Oxleaf) + Send + Sync>;
 /// - Check 9: with the cargo feature `mcp` and `OXLEAF_MCP_RATE_LIMIT` above 0, the default cache
 ///   store keeps values.
 ///
-/// The action registry and the generated commands are checked between checks 4 and 6.
+/// The registered extensions (their namespaces and keys) are checked between checks 3 and 4; the
+/// action registry and the generated commands between checks 4 and 6.
 pub struct OxleafServiceProvider {
     /// `None` when the provider was handed a finished registration (the test kit).
     configure: Option<Configure>,
@@ -82,6 +83,9 @@ pub struct OxleafServiceProvider {
     /// The roles built from the registration, or why they are invalid (boot check 4). Built
     /// once, in the `register` phase.
     roles: OnceLock<Result<Arc<Roles>, RoleErrors>>,
+    /// The registered extensions, or the first problem of their namespaces and keys. Built once,
+    /// in the `register` phase.
+    extensions: OnceLock<Result<Arc<crate::action::Extensions>, String>>,
     /// The action registry built from Oxleaf's actions and the registration's, or why it does not
     /// build. Built once, in the `register` phase.
     actions: OnceLock<Result<Arc<ActionRegistry>, String>>,
@@ -123,6 +127,7 @@ impl OxleafServiceProvider {
             schema: OnceLock::new(),
             sites: OnceLock::new(),
             roles: OnceLock::new(),
+            extensions: OnceLock::new(),
             actions: OnceLock::new(),
             reads: OnceLock::new(),
             assets: OnceLock::new(),
@@ -269,10 +274,22 @@ impl ServiceProvider for OxleafServiceProvider {
             registration.transforms.clone(),
         ));
 
+        // The extensions, checked now and reported by `boot` before the roles: the roles resolve
+        // their extension capabilities against them. Without valid extensions the instance is empty
+        // until the boot stops.
+        let extensions = self.extensions.get_or_init(|| {
+            crate::action::Extensions::build(&registration.extensions).map(Arc::new)
+        });
+        let known = match extensions {
+            Ok(extensions) => Arc::clone(extensions),
+            Err(_) => Arc::new(crate::action::Extensions::default()),
+        };
+        app.instance_as::<crate::action::Extensions>(Arc::clone(&known));
+
         // The roles, as a finished instance too, validated now and reported by `boot` (check 4).
-        let roles = self
-            .roles
-            .get_or_init(|| crate::auth::validate_roles(&registration.roles).map(Arc::new));
+        let roles = self.roles.get_or_init(|| {
+            crate::auth::validate_roles(&registration.roles, &known.capabilities()).map(Arc::new)
+        });
         if let Ok(roles) = roles {
             app.instance_as::<Roles>(Arc::clone(roles));
         }
@@ -336,14 +353,21 @@ impl ServiceProvider for OxleafServiceProvider {
             let mut entries = crate::action::catalogue_actions();
             #[cfg(feature = "testing")]
             entries.extend(registration.actions.iter().map(|entry| entry()));
-            ActionRegistry::build(entries).map(Arc::new)
+            for extension in &registration.extensions {
+                entries.extend(extension.action_entries());
+            }
+            ActionRegistry::build(entries, &known).map(Arc::new)
         });
         if let Ok(registry) = actions {
             app.instance_as::<ActionRegistry>(Arc::clone(registry));
         }
-        let reads = self
-            .reads
-            .get_or_init(|| crate::action::catalogue_reads().into_iter().collect());
+        let reads = self.reads.get_or_init(|| {
+            let mut entries = crate::action::catalogue_reads();
+            for extension in &registration.extensions {
+                entries.extend(extension.read_entries());
+            }
+            crate::action::read_entries(entries)
+        });
         if let Ok(reads) = reads {
             app.instance(crate::action::ReadEntries(reads.clone()));
         }
@@ -429,6 +453,13 @@ impl ServiceProvider for OxleafServiceProvider {
         // line per error.
         if let Some(Err(errors)) = self.sites.get() {
             return Err(laravel::Error::from(errors.clone()));
+        }
+
+        // The extensions: an invalid, reserved or duplicate namespace, a wire name, read name or
+        // audit code that does not follow the namespace, a key of the wrong form or a key
+        // registered twice.
+        if let Some(Err(problem)) = self.extensions.get() {
+            return Err(laravel::Error::msg(format!("oxleaf: {problem}")));
         }
 
         // Check 4: the roles. The error carries the typed `RoleErrors`; its message starts with

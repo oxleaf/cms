@@ -29,6 +29,8 @@ pub(crate) struct Runtime {
     pub(crate) presence: PresenceStore,
     /// The asset settings the app booted with.
     pub(crate) assets: Arc<AssetSettings>,
+    /// The registered extensions.
+    pub(crate) extensions: Arc<super::Extensions>,
 }
 
 impl std::fmt::Debug for Runtime {
@@ -53,6 +55,7 @@ async fn runtime(
     sites: Arc<SiteRegistry>,
     clock: Arc<dyn Clock>,
     assets: Arc<AssetSettings>,
+    extensions: Arc<super::Extensions>,
     container: laravel::container::Container,
 ) -> laravel::Result<Runtime> {
     let reader = crate::install::storage_reader(&container).await?;
@@ -71,6 +74,7 @@ async fn runtime(
         reader,
         presence,
         assets,
+        extensions,
     })
 }
 
@@ -78,7 +82,8 @@ impl Runtime {
     /// Whether the principal may run anything at all: a user actor, and the owner of a token actor,
     /// must be `active`, and a token actor's token must still exist and not be expired at the app
     /// clock's now. The `system` actor passes, and so does a principal with the source `scheduler`,
-    /// which is not authorized again when its job runs.
+    /// which is not authorized again when its job runs. An extension's own actor is code, not a
+    /// person: it passes, and what it may do is bounded by step 3 and `Access`.
     ///
     /// Returns the token row of a token actor, which the dispatch or read then runs with
     /// (`oxleaf::auth::with_loaded_token`), so the token is read once per dispatch.
@@ -93,7 +98,9 @@ impl Runtime {
         principal: &Principal,
     ) -> Result<Option<TokenRecord>, Error> {
         let (user, token) = match (*principal.actor(), principal.source()) {
-            (Actor::System, _) | (_, Source::Scheduler) => return Ok(None),
+            (Actor::System | Actor::Extension { .. }, _) | (_, Source::Scheduler) => {
+                return Ok(None);
+            }
             (Actor::User { user }, _) => (user, None),
             (Actor::Token { token, owner }, _) => (owner, Some(token)),
         };
@@ -124,29 +131,49 @@ fn not_authenticated() -> Error {
     )
 }
 
-/// The user-only check: an operation marked user only is refused for every agent token, on every
-/// source, before `Access` is asked.
+/// Step 3, before `Access` is asked: an operation marked user only is refused for every agent token
+/// and every extension's own actor, on every source; and an extension's own actor runs only the
+/// operations of its namespace (`namespace` is `None` for Oxleaf's own operations and the test
+/// actions).
 ///
 /// # Errors
 ///
-/// `PermissionDenied` with `reason: "user_only"`.
+/// `PermissionDenied` with `reason: "user_only"`, then with `reason: "extension_scope"`.
 pub(crate) fn user_only(
     user_only: bool,
     operation: &str,
+    namespace: Option<&str>,
     principal: &Principal,
 ) -> Result<(), Error> {
-    if user_only && matches!(principal.actor(), Actor::Token { .. }) {
-        return Err(Error::new(
+    let denied = |message: String, reason: &str| {
+        Error::new(
             ErrorKind::PermissionDenied,
-            format!("{operation} is for users only; an agent token may not run it."),
+            message,
             ErrorData::PermissionDenied {
                 permission: None,
                 site: None,
-                reason: Some("user_only".to_owned()),
+                reason: Some(reason.to_owned()),
             },
-        ));
+        )
+    };
+    match principal.actor() {
+        Actor::Token { .. } if user_only => Err(denied(
+            format!("{operation} is for users only; an agent token may not run it."),
+            "user_only",
+        )),
+        Actor::Extension { namespace: own } if user_only => Err(denied(
+            format!("{operation} is for users only; the extension {own} may not run it."),
+            "user_only",
+        )),
+        Actor::Extension { namespace: own } if namespace != Some(*own) => Err(denied(
+            format!(
+                "{operation} is not an operation of the extension {own}; it runs only its own \
+                 actions and reads."
+            ),
+            "extension_scope",
+        )),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// The error a client sees: an `internal` error carries the message `Internal error.` and no
@@ -164,6 +191,7 @@ pub(crate) fn conceal(error: Error) -> Error {
 pub(crate) async fn actor_ref(tx: &mut Tx, actor: Actor) -> Result<ActorRef, Error> {
     Ok(match actor {
         Actor::User { user } => ActorRef {
+            namespace: None,
             kind: ActorKind::User,
             user: Some(user),
             name: crate::auth::store::user_name(tx, user).await?,
@@ -172,6 +200,7 @@ pub(crate) async fn actor_ref(tx: &mut Tx, actor: Actor) -> Result<ActorRef, Err
         },
         // The token's name comes from the token store; a token that is gone has none left.
         Actor::Token { token, owner } => ActorRef {
+            namespace: None,
             kind: ActorKind::Token,
             user: Some(owner),
             name: crate::auth::store::user_name(tx, owner).await?,
@@ -181,7 +210,16 @@ pub(crate) async fn actor_ref(tx: &mut Tx, actor: Actor) -> Result<ActorRef, Err
                 .map(|record| record.name),
         },
         Actor::System => ActorRef {
+            namespace: None,
             kind: ActorKind::System,
+            user: None,
+            name: None,
+            token: None,
+            token_name: None,
+        },
+        Actor::Extension { namespace } => ActorRef {
+            namespace: Some(namespace.to_owned()),
+            kind: ActorKind::Extension,
             user: None,
             name: None,
             token: None,

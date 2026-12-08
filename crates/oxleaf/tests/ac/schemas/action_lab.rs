@@ -336,6 +336,13 @@ async fn touch_note(
             Actor::User { user } => StampActor::User(user),
             Actor::Token { token, .. } => StampActor::Token(token),
             Actor::System => StampActor::System,
+            Actor::Extension { namespace } => {
+                return Err(Error::new(
+                    ErrorKind::Internal,
+                    format!("the extension {namespace} holds no leaf action"),
+                    ErrorData::None,
+                ));
+            }
         },
         source: cx.principal().source().into(),
         at: cx.now(),

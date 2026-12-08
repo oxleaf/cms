@@ -28,6 +28,7 @@ use crate::schemas::action_lab::{
     self, LabClash, LabNoteJob, LateNote, LeafState, NoteTouched, ProbeNote, QueueNote, TouchMode,
     touch,
 };
+use crate::schemas::action_lab_ext::{self, Kit, RefundStamp, StampMode};
 
 /// The number of audit entries `audit_list` returns to `lab-editor`, who holds `audit.view`.
 async fn audit_total(app: &TestApp) -> u64 {
@@ -823,6 +824,7 @@ async fn the_reads_of_the_slice_are_in_the_registry_with_their_meta() {
             ("asset_usages", false, true, false),
             ("audit_get", false, true, false),
             ("audit_list", false, true, false),
+            ("extension_list", false, true, true),
             ("folder_list", false, true, false),
             ("leaf_get", false, true, true),
             ("leaf_list", false, true, false),
@@ -1188,6 +1190,7 @@ async fn the_outputs_of_the_reads_fit_their_output_schemas() {
             json!({ "asset": fixture_id("asset.heroMountains").to_string() }),
         ),
         ("folder_list", json!({})),
+        ("extension_list", json!({})),
         (
             "upload_url",
             json!({ "filename": "notes.pdf", "size": 10, "folder": "documents" }),
@@ -1865,6 +1868,7 @@ fn stale_by_eddie() -> Error {
         ErrorData::StaleVersion {
             current_version: oxleaf::storage::Version::new(8).expect("a version"),
             actor: oxleaf::audit::ActorRef {
+                namespace: None,
                 kind: oxleaf::audit::ActorKind::User,
                 user: Some(oxleaf::id::UserId::from_uuid(fixture_id("user.eddie")).expect("an id")),
                 name: Some("Eddie Editor".to_owned()),
@@ -4440,4 +4444,510 @@ async fn ac_action_16_a_save_tier_problem_is_the_same_on_the_admin_the_cli_and_m
             v
         );
     }
+}
+
+/// The message of the boot failure of an app of `ActionLabExt` built with `configure`.
+async fn kit_boot_failure(configure: fn(&mut oxleaf::Oxleaf)) -> String {
+    action_lab_ext::builder_with(configure)
+        .try_build()
+        .await
+        .err()
+        .expect("the boot fails")
+        .message
+}
+
+/// The `PermissionDenied` payload of an error, as (permission, reason).
+fn denial(error: &Error) -> (Option<String>, Option<String>) {
+    assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
+    match &error.data {
+        ErrorData::PermissionDenied {
+            permission, reason, ..
+        } => (permission.clone(), reason.clone()),
+        other => panic!("not a permission_denied payload: {other:?}"),
+    }
+}
+
+#[laravel::test]
+async fn ac_action_81_extension_entries_carry_their_namespace_and_oxleafs_carry_none() {
+    let app = action_lab_ext::app().await;
+    let actions = app.resolve::<ActionRegistry>();
+    let reads = app.resolve::<ReadRegistry>();
+
+    for wire_name in ["kit_stamp_create", "kit_stamp_refund"] {
+        let entry = actions.get(wire_name).expect("an extension action");
+        assert_eq!(entry.namespace, Some("kit"), "{wire_name}");
+    }
+    assert_eq!(
+        actions.get("note_touch").expect("TouchNote").namespace,
+        None
+    );
+    let mut catalogue = 0;
+    for entry in actions.all() {
+        if !entry.meta.wire_name.starts_with("kit_") {
+            assert_eq!(entry.namespace, None, "{}", entry.meta.wire_name);
+            catalogue += 1;
+        }
+    }
+    // Oxleaf's catalogue so far and `TouchNote`.
+    assert!(catalogue > 1, "{catalogue}");
+    assert_eq!(
+        reads
+            .get("kit_stamp_list")
+            .expect("the extension read")
+            .namespace,
+        Some("kit")
+    );
+    for entry in reads.all() {
+        if entry.meta.name != "kit_stamp_list" {
+            assert_eq!(entry.namespace, None, "{}", entry.meta.name);
+        }
+    }
+    // Both registries stay sorted with the extension's entries among Oxleaf's.
+    let wire_names: Vec<&str> = actions.all().iter().map(|e| e.meta.wire_name).collect();
+    assert!(wire_names.is_sorted(), "{wire_names:?}");
+    let read_names: Vec<&str> = reads.all().iter().map(|e| e.meta.name).collect();
+    assert!(read_names.is_sorted(), "{read_names:?}");
+}
+
+#[laravel::test]
+async fn ac_action_82_namespaces_are_unique_valid_and_not_reserved() {
+    use action_lab_ext::{KIT_AGAIN, KIT_BAD_NAMESPACE, KIT_USERS_NAMESPACE, KitWith};
+
+    let duplicate = kit_boot_failure(|ox| {
+        action_lab_ext::configure(ox);
+        ox.extension::<KitWith<KIT_AGAIN>>();
+    })
+    .await;
+    assert!(
+        duplicate.contains("duplicate extension namespace: kit"),
+        "{duplicate}"
+    );
+
+    let twice = action_lab_ext::builder_with(|ox| {
+        action_lab_ext::configure(ox);
+        ox.extension::<Kit>();
+    })
+    .build()
+    .await;
+    let registry = twice.resolve::<ActionRegistry>();
+    let creates = registry
+        .all()
+        .iter()
+        .filter(|entry| entry.meta.wire_name == "kit_stamp_create")
+        .count();
+    assert_eq!(creates, 1);
+
+    let invalid =
+        kit_boot_failure(action_lab_ext::configure_with::<KitWith<KIT_BAD_NAMESPACE>>).await;
+    assert!(
+        invalid.contains("invalid extension namespace: Kit"),
+        "{invalid}"
+    );
+
+    let reserved =
+        kit_boot_failure(action_lab_ext::configure_with::<KitWith<KIT_USERS_NAMESPACE>>).await;
+    assert!(
+        reserved.contains("reserved extension namespace: users"),
+        "{reserved}"
+    );
+}
+
+#[laravel::test]
+async fn ac_action_83_wire_names_read_names_and_audit_codes_follow_the_namespace() {
+    use action_lab_ext::{KIT_AUDIT_CODE, KIT_READ_NAME, KIT_WIRE_NAME, KitWith};
+
+    let wire = kit_boot_failure(action_lab_ext::configure_with::<KitWith<KIT_WIRE_NAME>>).await;
+    assert!(
+        wire.contains(
+            "the wire name of action CreateStamp is stamp_create, but its struct name and \
+             namespace give kit_stamp_create"
+        ),
+        "{wire}"
+    );
+
+    let read = kit_boot_failure(action_lab_ext::configure_with::<KitWith<KIT_READ_NAME>>).await;
+    assert!(
+        read.contains("read stamp_list of extension kit does not start with kit_"),
+        "{read}"
+    );
+
+    let code = kit_boot_failure(action_lab_ext::configure_with::<KitWith<KIT_AUDIT_CODE>>).await;
+    assert!(
+        code.contains(
+            "action CreateStamp has the audit code stamp_created, which is neither a core audit \
+             code nor one of extension kit"
+        ),
+        "{code}"
+    );
+}
+
+#[laravel::test]
+async fn ac_action_84_an_extension_action_writes_its_table_in_the_dispatch_transaction() {
+    let app = action_lab_ext::app().await;
+    let audit_before = audit_total(&app).await;
+    let log_before = app.write_log().len();
+
+    let error = app
+        .as_user("lab-editor")
+        .dispatch(action_lab_ext::create("First", StampMode::FailAfterWrite))
+        .await
+        .expect_err("it fails after the write");
+
+    assert_eq!(error.kind, ErrorKind::Internal, "{error}");
+    assert_eq!(app.database().count("kit_stamps").await, 0);
+    assert_eq!(audit_total(&app).await, audit_before);
+    assert!(app.events().is_empty(), "{:?}", names(&app.events()));
+    assert_eq!(app.write_log().len(), log_before);
+
+    let output = app
+        .as_user("lab-editor")
+        .dispatch(action_lab_ext::create("First", StampMode::Ok))
+        .await
+        .expect("lab-editor creates a stamp");
+
+    assert_eq!(output.label, "First");
+    assert_eq!(action_lab_ext::stamp_labels(&app).await, ["First"]);
+    let entry = newest(&app).await;
+    assert_eq!(entry.code.as_str(), "kit.stamp_created");
+    assert_eq!(entry.action, "CreateStamp");
+    assert_eq!(entry.source, Source::Admin);
+    let target = serde_json::to_value(entry.target.expect("a target")).expect("serializes");
+    assert_eq!(target["kind"], "kit.stamp");
+    assert_eq!(target["label"], "First");
+    assert_eq!(target["state"], "exists");
+    assert_eq!(target["id"], output.stamp.as_str());
+    assert_eq!(names(&app.events()), ["StampCreated"]);
+    let log = app.write_log();
+    assert_eq!(log.len(), log_before + 1);
+    assert_eq!(log.last().expect("an entry").action, "CreateStamp");
+}
+
+#[laravel::test]
+async fn ac_action_85_an_extension_action_is_authorized_and_validated_with_its_own_keys() {
+    let app = action_lab_ext::app().await;
+
+    let denied = app
+        .as_user("lab-reader")
+        .dispatch(action_lab_ext::create("X", StampMode::Ok))
+        .await
+        .expect_err("lab-reader may only view stamps");
+    let invalid = app
+        .as_user("lab-editor")
+        .dispatch(action_lab_ext::create("", StampMode::Ok))
+        .await
+        .expect_err("an empty label");
+
+    assert_eq!(
+        denial(&denied).0.as_deref(),
+        Some("kit.stamps.manage"),
+        "{denied}"
+    );
+    assert_eq!(invalid.kind, ErrorKind::ValidationFailed, "{invalid}");
+    let json = invalid.to_json();
+    let problems = json["error"]["problems"].as_array().expect("problems");
+    assert_eq!(problems.len(), 1, "{json:#}");
+    assert_eq!(problems[0]["path"], "label");
+    assert_eq!(problems[0]["key"], "kit.label.required");
+    assert_eq!(app.database().count("kit_stamps").await, 0);
+}
+
+#[laravel::test]
+async fn ac_action_86_a_user_only_extension_action_refuses_a_token() {
+    let app = action_lab_ext::app().await;
+    let s1 = app
+        .as_user("lab-editor")
+        .dispatch(action_lab_ext::create("S1", StampMode::Ok))
+        .await
+        .expect("lab-editor creates a stamp");
+    let refund = || RefundStamp {
+        stamp: s1.stamp.clone(),
+    };
+
+    let by_token = app
+        .as_token("lab.token")
+        .source(Source::Mcp)
+        .dispatch(refund())
+        .await
+        .expect_err("the action is for users only");
+    app.as_user("lab-editor")
+        .source(Source::Admin)
+        .dispatch(refund())
+        .await
+        .expect("lab-editor refunds the stamp");
+
+    assert_eq!(
+        denial(&by_token).1.as_deref(),
+        Some("user_only"),
+        "{by_token}"
+    );
+    assert_eq!(newest(&app).await.code.as_str(), "kit.stamp_refunded");
+    let rows = app
+        .database()
+        .query("SELECT refunded FROM kit_stamps", &[])
+        .await;
+    assert_eq!(rows.len(), 1);
+    assert!(
+        matches!(&rows[0]["refunded"], Value::Bool(true)) || rows[0]["refunded"] == 1,
+        "{rows:?}"
+    );
+}
+
+#[laravel::test]
+async fn ac_action_87_message_and_capability_keys_carry_the_namespace() {
+    use action_lab_ext::{KIT_CAPABILITY_KEY, KIT_MESSAGE_KEY, KitWith};
+
+    let message =
+        kit_boot_failure(action_lab_ext::configure_with::<KitWith<KIT_MESSAGE_KEY>>).await;
+    assert!(
+        message.contains("message key label.required of extension kit is invalid"),
+        "{message}"
+    );
+
+    let capability =
+        kit_boot_failure(action_lab_ext::configure_with::<KitWith<KIT_CAPABILITY_KEY>>).await;
+    assert!(
+        capability.contains("capability key stamps.view of extension kit is invalid"),
+        "{capability}"
+    );
+}
+
+#[laravel::test]
+async fn ac_action_88_an_extension_read_runs_through_the_read_registry_with_its_capability() {
+    let app = action_lab_ext::app().await;
+    for label in ["One", "Two"] {
+        app.as_user("lab-editor")
+            .dispatch(action_lab_ext::create(label, StampMode::Ok))
+            .await
+            .expect("lab-editor creates a stamp");
+    }
+    let reads = app.resolve::<ReadRegistry>();
+    let reader = Principal::admin(
+        oxleaf::id::UserId::from_uuid(app.id("user.lab-reader")).expect("never nil"),
+    );
+    let nobody = Principal::admin(
+        oxleaf::id::UserId::from_uuid(app.id("user.lab-nobody")).expect("never nil"),
+    );
+
+    let page = app
+        .scope(async || reads.run_json(&reader, "kit_stamp_list", json!({})).await)
+        .await
+        .expect("lab-reader may view stamps");
+    let error = app
+        .scope(async || reads.run_json(&nobody, "kit_stamp_list", json!({})).await)
+        .await
+        .expect_err("lab-nobody holds no kit capability");
+
+    assert_eq!(page["total"], 2, "{page:#}");
+    let labels: Vec<&str> = page["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["label"].as_str().expect("a label"))
+        .collect();
+    assert_eq!(labels.len(), 2);
+    assert!(
+        labels.contains(&"One") && labels.contains(&"Two"),
+        "{labels:?}"
+    );
+    assert_eq!(
+        denial(&error).0.as_deref(),
+        Some("kit.stamps.view"),
+        "{error}"
+    );
+}
+
+#[laravel::test]
+async fn ac_action_89_an_unregistered_extension_target_kind_fails_the_dispatch_at_the_audit() {
+    use action_lab_ext::{CreateStampTargetKind, KIT_TARGET_KIND, KitWith};
+
+    let app = action_lab_ext::app_with::<KitWith<KIT_TARGET_KIND>>().await;
+    let audit_before = audit_total(&app).await;
+
+    let error = app
+        .as_user("lab-editor")
+        .dispatch(CreateStampTargetKind {
+            label: "Lost".to_owned(),
+            mode: StampMode::Ok,
+        })
+        .await
+        .expect_err("the target kind kit.unregistered is not registered");
+
+    assert_eq!(error.kind, ErrorKind::Internal, "{error}");
+    assert_eq!(app.database().count("kit_stamps").await, 0);
+    assert_eq!(audit_total(&app).await, audit_before);
+}
+
+#[laravel::test]
+async fn ac_action_92_tables_carry_the_namespace_and_the_key_form() {
+    use action_lab_ext::{KIT_TABLE_UPPER_CASE, KIT_TABLE_WITHOUT_NAMESPACE, KitWith};
+
+    let without =
+        kit_boot_failure(action_lab_ext::configure_with::<KitWith<KIT_TABLE_WITHOUT_NAMESPACE>>)
+            .await;
+    assert!(
+        without.contains("table stamps of extension kit is invalid"),
+        "{without}"
+    );
+
+    let upper =
+        kit_boot_failure(action_lab_ext::configure_with::<KitWith<KIT_TABLE_UPPER_CASE>>).await;
+    assert!(
+        upper.contains("table kit_Stamps of extension kit is invalid"),
+        "{upper}"
+    );
+}
+
+#[laravel::test]
+async fn ac_action_90_an_extensions_own_principal_dispatches_its_action_audited_as_the_extension() {
+    let app = action_lab_ext::app().await;
+
+    let output = app
+        .as_principal(Principal::extension::<Kit>())
+        .dispatch(action_lab_ext::create("Webhook", StampMode::Ok))
+        .await
+        .expect("the extension's own principal creates a stamp");
+
+    assert_eq!(output.label, "Webhook");
+    assert_eq!(action_lab_ext::stamp_labels(&app).await, ["Webhook"]);
+    let entry = newest(&app).await;
+    assert_eq!(entry.code.as_str(), "kit.stamp_created");
+    assert_eq!(entry.source, Source::Extension);
+    assert_eq!(
+        serde_json::to_value(&entry.actor).expect("serializes"),
+        json!({ "kind": "extension", "namespace": "kit" })
+    );
+    let json = serde_json::to_value(&entry).expect("serializes");
+    assert_eq!(json["source"], "extension");
+    assert_eq!(
+        json["actor"],
+        json!({ "kind": "extension", "namespace": "kit" })
+    );
+}
+
+#[laravel::test]
+async fn ac_action_91_an_extensions_own_principal_runs_only_its_own_actions_and_reads() {
+    let app = action_lab_ext::app().await;
+    let s1 = app
+        .as_user("lab-editor")
+        .dispatch(action_lab_ext::create("S1", StampMode::Ok))
+        .await
+        .expect("lab-editor creates a stamp");
+    let audit_before = audit_total(&app).await;
+    let kit = Principal::extension::<Kit>();
+    let reads = app.resolve::<ReadRegistry>();
+
+    let touched = app
+        .as_principal(kit.clone())
+        .dispatch(touch(TouchMode::Ok))
+        .await
+        .expect_err("TouchNote is not an action of kit");
+    let refunded = app
+        .as_principal(kit.clone())
+        .dispatch(RefundStamp {
+            stamp: s1.stamp.clone(),
+        })
+        .await
+        .expect_err("RefundStamp is for users only");
+    let searched = app
+        .scope(async || reads.run_json(&kit, "leaf_search", json!({})).await)
+        .await
+        .expect_err("leaf_search is not a read of kit");
+    let listed = app
+        .scope(async || reads.run_json(&kit, "kit_stamp_list", json!({})).await)
+        .await
+        .expect("kit lists its own stamps with its own capability");
+
+    assert_eq!(
+        denial(&touched),
+        (None, Some("extension_scope".to_owned())),
+        "{touched}"
+    );
+    assert_eq!(
+        denial(&refunded),
+        (None, Some("user_only".to_owned())),
+        "{refunded}"
+    );
+    assert_eq!(
+        denial(&searched),
+        (None, Some("extension_scope".to_owned())),
+        "{searched}"
+    );
+    assert_eq!(listed["total"], 1, "{listed:#}");
+    assert_eq!(audit_total(&app).await, audit_before);
+    // Nothing of the refused dispatches was written: the note keeps its version, the stamp is not
+    // refunded.
+    assert_eq!(listed["items"][0]["refunded"], false, "{listed:#}");
+}
+
+/// The item `extension_list` gives for `Kit`.
+fn kit_item() -> Value {
+    json!({
+        "namespace": "kit",
+        "label": { "en": "Kit", "nl": "Kit" },
+        "version": "1.2.3",
+        "actions": [
+            {
+                "wire_name": "kit_stamp_create",
+                "name": "CreateStamp",
+                "needs": ["kit.stamps.manage"],
+                "user_only": false,
+                "cli": true,
+                "mcp": true,
+                "destructive": false,
+                "audit_code": "kit.stamp_created"
+            },
+            {
+                "wire_name": "kit_stamp_refund",
+                "name": "RefundStamp",
+                "needs": ["kit.stamps.manage"],
+                "user_only": true,
+                "cli": true,
+                "mcp": true,
+                "destructive": true,
+                "audit_code": "kit.stamp_refunded"
+            }
+        ],
+        "reads": [
+            { "name": "kit_stamp_list", "needs": ["kit.stamps.view"], "cli": true, "mcp": true }
+        ],
+        "capabilities": [
+            { "key": "kit.stamps.manage", "scope": "install", "token_with": "edit" },
+            { "key": "kit.stamps.view", "scope": "install", "token_with": "view" }
+        ],
+        "audit_codes": ["kit.stamp_created", "kit.stamp_refunded"],
+        "target_kinds": ["kit.stamp"],
+        "messages": ["kit.label.required"],
+        "resources": [],
+        "slots": [],
+        "tables": ["kit_stamps"]
+    })
+}
+
+#[laravel::test]
+async fn ac_action_93_extension_list_shows_what_each_extension_registers_to_any_principal() {
+    let lab = action_lab_ext::app().await;
+    let ux = TestApp::fixture(Fixture::Ux).await;
+
+    let listed = lab
+        .as_user("lab-nobody")
+        .read_json("extension_list", json!({}))
+        .await
+        .expect("any principal may list the extensions");
+    let empty = ux
+        .as_user("ada")
+        .read_json("extension_list", json!({}))
+        .await
+        .expect("any principal may list the extensions");
+
+    assert_eq!(listed, json!({ "items": [kit_item()] }), "{listed:#}");
+    let item = &listed["items"][0];
+    let wire_names: Vec<&str> = item["actions"]
+        .as_array()
+        .expect("actions")
+        .iter()
+        .map(|action| action["wire_name"].as_str().expect("a wire name"))
+        .collect();
+    assert_eq!(wire_names, ["kit_stamp_create", "kit_stamp_refund"]);
+    assert_eq!(item["actions"][1]["user_only"], true);
+    assert_eq!(empty, json!({ "items": [] }));
 }

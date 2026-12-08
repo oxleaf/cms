@@ -80,7 +80,8 @@ pub use self::read::{
 pub use self::reset::{password_forgot, password_reset, password_reset_check};
 pub(crate) use self::role::validate as validate_roles;
 pub use self::role::{
-    Capability, LeafAction, RegisteredRole, Role, RoleError, RoleErrors, Roles, UnknownWireForm,
+    Capability, ExtensionCapability, LeafAction, RegisteredRole, Role, RoleError, RoleErrors,
+    Roles, UnknownWireForm,
 };
 pub use self::session::{
     AdminSessions, CurrentUser, SessionId, SessionStarted, SignIn, authenticate, check_origin,

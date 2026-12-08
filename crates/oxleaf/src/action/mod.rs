@@ -14,6 +14,9 @@
 //! - [`ContentEvent`] and [`events`]: emitted on the framework's event bus after the commit; each
 //!   event derives the framework's `Event` and `Queueable`, so a listener may be queued.
 //! - [`WriteLog`]: the writes of test mode, behind its endpoint `actions`.
+//! - [`Extension`] and [`ExtensionBuilder`]: another crate adds actions, reads, capabilities,
+//!   audit codes and target kinds under a namespace of its own; [`ExtensionList`] lists what each
+//!   registered extension registers.
 //!
 //! The registries and the dispatcher are singletons of the app's container. Their public
 //! signatures name no type of a transport: the CLI, the MCP server and the admin's transport
@@ -31,6 +34,8 @@ mod dispatcher;
 mod error;
 mod event;
 pub mod events;
+mod extension;
+mod extension_list;
 mod meta;
 mod principal;
 mod read;
@@ -45,6 +50,14 @@ pub use self::error::{Error, ErrorData, ErrorKind, InputIssue};
 #[doc(hidden)]
 pub use self::event::BusEvent;
 pub use self::event::{ContentEvent, EventMeta};
+pub use self::extension::{Extension, ExtensionBuilder};
+pub(crate) use self::extension::{
+    Extensions, RegisteredExtension, is_key_segment, is_namespace_form,
+};
+pub use self::extension_list::{
+    CapabilityScope, ExtensionActionView, ExtensionCapabilityView, ExtensionList,
+    ExtensionListView, ExtensionReadView, ExtensionView,
+};
 pub use self::meta::{Action, ActionCx, ActionMeta, AuditDraft, Outcome, Permission};
 pub use self::principal::{Actor, Principal, Source};
 pub(crate) use self::read::ReadEntries;
@@ -68,6 +81,22 @@ pub(crate) use self::runtime::actor_ref;
 /// Oxleaf's own entries of the action registry.
 pub(crate) fn catalogue_actions() -> Vec<Result<ActionEntry, String>> {
     catalogue::actions()
+}
+
+/// The entries of the read registry, in registration order, or the first problem: an entry whose
+/// schema could not be built, or `duplicate read name: <name>`.
+pub(crate) fn read_entries(
+    entries: impl IntoIterator<Item = Result<ReadEntry, String>>,
+) -> Result<Vec<ReadEntry>, String> {
+    let mut built: Vec<ReadEntry> = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        if built.iter().any(|other| other.meta.name == entry.meta.name) {
+            return Err(format!("duplicate read name: {}", entry.meta.name));
+        }
+        built.push(entry);
+    }
+    Ok(built)
 }
 
 /// Oxleaf's own entries of the read registry.

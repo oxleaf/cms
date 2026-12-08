@@ -1908,3 +1908,53 @@ async fn ac_atok_20_a_save_through_the_cli_with_a_token_names_the_token_on_the_r
         Some("Content agent")
     );
 }
+
+#[laravel::test]
+async fn ac_atok_22_a_token_carries_an_extension_capability_only_by_its_declared_scope() {
+    use crate::schemas::mini_note_ext::{
+        self, PAGES_PUBLISH, REPORTS_MANAGE, REPORTS_VIEW, SECRETS,
+    };
+
+    let app = mini_note_ext::build().await;
+    let access = app.resolve::<Access>();
+    let mint = async |owner: &str, name: &str, value: Value| {
+        let created = app
+            .as_user(owner)
+            .dispatch(create(name, value))
+            .await
+            .unwrap_or_else(|error| panic!("{owner} creates {name}: {error}"));
+        mcp(&created, user_id(&app, owner))
+    };
+    let first = mint("mia", "View", json!({ "g-en": ["view"] })).await;
+    let second = mint("mia", "Edit", json!({ "g-en": ["view", "edit"] })).await;
+    let pats = mint(
+        "pat",
+        "Publish",
+        json!({ "g-en": ["view", "edit", "publish"] }),
+    )
+    .await;
+
+    let answers = [
+        allowed(access.capability(&first, REPORTS_VIEW.into(), None).await),
+        allowed(access.capability(&first, REPORTS_MANAGE.into(), None).await),
+        allowed(access.capability(&first, SECRETS.into(), None).await),
+        allowed(
+            access
+                .capability(&second, REPORTS_MANAGE.into(), None)
+                .await,
+        ),
+        allowed(access.capability(&second, SECRETS.into(), None).await),
+        allowed(
+            access
+                .capability(&pats, PAGES_PUBLISH.into(), Some("g-en"))
+                .await,
+        ),
+        allowed(
+            access
+                .capability(&pats, PAGES_PUBLISH.into(), Some("g-nl"))
+                .await,
+        ),
+    ];
+
+    assert_eq!(answers, [true, false, false, true, false, true, false]);
+}

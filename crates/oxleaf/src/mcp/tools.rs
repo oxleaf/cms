@@ -7,8 +7,9 @@
 //! 1. every action entry with `meta.mcp`, without `meta.user_only`, for which `Access` says the
 //!    principal holds at least one permission of `meta.needs` on at least one site;
 //! 2. every read entry with `meta.mcp` (and without `meta.user_only`) whose `meta.needs` is empty
-//!    (`schema_describe`: always) or holds a permission the principal has somewhere: `view` for
-//!    `leaf_get`, `leaf_search` and `tree_list`, `assets.view` for `asset_list` and `asset_get`.
+//!    (`schema_describe` and `extension_list`: always) or holds a permission the principal has
+//!    somewhere: `view` for `leaf_get`, `leaf_search` and `tree_list`, `assets.view` for
+//!    `asset_list` and `asset_get`, and an extension's read by its own `meta.needs`, as an action.
 //!    Only the reads that are registered appear.
 //!
 //! What the principal holds is read once per computation, from `Access::summary`: the sites it

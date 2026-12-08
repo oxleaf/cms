@@ -543,7 +543,7 @@ async fn users_manage(cx: &ReadCx<'_>) -> Result<(), Error> {
 async fn reader_language(cx: &ReadCx<'_>) -> Result<&'static str, Error> {
     let user = match *cx.principal().actor() {
         Actor::User { user } | Actor::Token { owner: user, .. } => user,
-        Actor::System => return Ok(AdminLanguage::En.as_str()),
+        Actor::System | Actor::Extension { .. } => return Ok(AdminLanguage::En.as_str()),
     };
     Ok(store::find_user_in(&mut cx.reader().exec(), user)
         .await?

@@ -388,6 +388,7 @@ mod tests {
 
     fn eddie() -> ActorRef {
         ActorRef {
+            namespace: None,
             kind: ActorKind::User,
             user: Some(
                 "0b7c0000-0000-4000-8000-000000000001"

@@ -10,7 +10,7 @@ use oxleaf::action::{ErrorData, Principal, Source};
 use oxleaf::auth::provision::{self, ProvisionUser};
 use oxleaf::auth::{
     Access, AccessSummary, AdminLanguage, AssignmentInput, Capability, DeactivateUser, InviteUser,
-    LeafAction, PanelAccess, PanelLimit, Roles, Scope, SiteAccess, UpdateUser, UserStatus,
+    LeafAction, PanelAccess, PanelLimit, Role, Roles, Scope, SiteAccess, UpdateUser, UserStatus,
     ViewFilter,
 };
 use oxleaf::id::{LeafId, TokenId, UserId};
@@ -18,11 +18,11 @@ use oxleaf::query::{Load, QuerySpec, ReadScope};
 use oxleaf::storage::Version;
 use oxleaf::storage::{StorageRead, Variant};
 use oxleaf::testing::{
-    BootFailure, FIXTURE_PASSWORD, Fixture, TestApp, fixture_id, framework_execute,
+    BootFailure, FIXTURE_PASSWORD, Fixture, SeedUser, TestApp, fixture_id, framework_execute,
 };
 use serde_json::json;
 
-use crate::schemas::mini_note;
+use crate::schemas::{mini_note, mini_note_ext};
 
 use LeafAction::{Delete, Edit, Move, Publish, Translate, View};
 
@@ -2258,4 +2258,204 @@ async fn ac_rbac_10_view_in_one_panel_and_edit_in_another_are_held_apart() {
     let denied = about.expect_err("nora only views Pages");
     assert_eq!(denied.kind, ErrorKind::PermissionDenied, "{denied}");
     hello.expect("nora edits in News");
+}
+
+/// Whether an answer of `Access` allows.
+fn allows(result: &Result<(), oxleaf::Error>) -> bool {
+    result.is_ok()
+}
+
+#[laravel::test]
+async fn ac_rbac_31_extension_capabilities_are_held_as_core_ones_are() {
+    use crate::schemas::mini_note_ext::{PAGES_PUBLISH, REPORTS_MANAGE, SECRETS};
+
+    let app = mini_note_ext::build().await;
+    let access = access(&app);
+    let (mia, pat, ed) = (user(&app, "mia"), user(&app, "pat"), user(&app, "ed"));
+
+    let answers = [
+        access.capability(&mia, REPORTS_MANAGE.into(), None).await,
+        access.capability(&mia, SECRETS.into(), None).await,
+        access.capability(&pat, REPORTS_MANAGE.into(), None).await,
+        access
+            .capability(&pat, PAGES_PUBLISH.into(), Some("g-en"))
+            .await,
+        access
+            .capability(&pat, PAGES_PUBLISH.into(), Some("g-nl"))
+            .await,
+        access
+            .capability(&ed, PAGES_PUBLISH.into(), Some("g-en"))
+            .await,
+    ];
+
+    assert_eq!(
+        answers.iter().map(allows).collect::<Vec<_>>(),
+        [true, true, false, true, true, false]
+    );
+    assert_denied(answers[2].clone(), "gate.reports.manage", None);
+}
+
+#[laravel::test]
+async fn ac_rbac_32_a_role_with_an_extension_capability_is_assignable_only_by_its_holder() {
+    let app = mini_note_ext::build().await;
+    let mia = app.as_user("mia");
+    let users = async || {
+        read(&app, "mia", "user_list", json!({}))
+            .await
+            .expect("mia lists the users")["total"]
+            .as_u64()
+            .expect("a total")
+    };
+    let before = users().await;
+
+    let admin_all = mia
+        .dispatch(invite_x(grant("admin-all", on_group("g"), PanelLimit::All)))
+        .await
+        .expect_err("admin-all holds gate.pages.publish, which mia does not");
+    assert_escalation(&admin_all);
+    assert!(
+        matches!(&admin_all.data, ErrorData::PermissionDenied { permission: Some(p), .. } if p == "gate.pages.publish"),
+        "{admin_all:?}"
+    );
+    assert_eq!(users().await, before);
+
+    mia.dispatch(invite_x(grant("manager", on_group("g"), PanelLimit::All)))
+        .await
+        .expect("mia holds everything manager holds");
+    assert_eq!(users().await, before + 1);
+}
+
+#[laravel::test]
+async fn ac_rbac_33_capability_lists_have_the_core_ones_then_the_extension_ones() {
+    let app = mini_note_ext::build().await;
+
+    let manager = read(&app, "mia", "role_get", json!({ "role": "manager" }))
+        .await
+        .expect("mia holds users.manage");
+    let mia = session_view(&app, "mia").await;
+    let pat = session_view(&app, "pat").await;
+
+    let mut expected: Vec<&str> = Capability::ALL.iter().map(|c| c.as_str()).collect();
+    expected.extend(["gate.reports.view", "gate.reports.manage", "gate.secrets"]);
+    assert_eq!(manager["capabilities"], json!(expected));
+    let held: Vec<&str> = mia["access"]["capabilities"]
+        .as_array()
+        .expect("capabilities")
+        .iter()
+        .map(|c| c.as_str().expect("a key"))
+        .collect();
+    assert!(
+        held.ends_with(&["gate.reports.view", "gate.reports.manage", "gate.secrets"]),
+        "{held:?}"
+    );
+    let sites: Vec<(serde_json::Value, serde_json::Value)> = pat["access"]["sites"]
+        .as_array()
+        .expect("sites")
+        .iter()
+        .map(|site| (site["site"].clone(), site["capabilities"].clone()))
+        .collect();
+    assert_eq!(
+        sites,
+        [
+            (json!("g-en"), json!(["gate.pages.publish"])),
+            (json!("g-nl"), json!(["gate.pages.publish"])),
+        ]
+    );
+}
+
+#[laravel::test]
+async fn ac_rbac_34_unknown_and_malformed_extension_capabilities_stop_the_boot() {
+    use crate::schemas::mini_note_ext::{
+        GATE_CAPABILITY_UPPER_CASE, GATE_CAPABILITY_WITHOUT_NAMESPACE, Gate, GateWith,
+    };
+
+    let failure = async |configure: fn(&mut oxleaf::Oxleaf)| {
+        mini_note_ext::builder_with(configure)
+            .try_build()
+            .await
+            .err()
+            .expect("the app does not boot")
+            .message
+    };
+
+    let unknown = failure(|ox| {
+        mini_note_ext::configure_with::<Gate>(ox, mini_note_ext::roles_with_unknown_capability());
+    })
+    .await;
+    assert!(
+        unknown
+            .lines()
+            .any(|line| line.contains("unknown capability gate.nope") && line.contains("pub-only")),
+        "{unknown}"
+    );
+
+    let without = failure(|ox| {
+        mini_note_ext::configure_with::<GateWith<GATE_CAPABILITY_WITHOUT_NAMESPACE>>(
+            ox,
+            mini_note_ext::roles(),
+        );
+    })
+    .await;
+    assert!(
+        without.contains("capability key reports.view of extension gate is invalid"),
+        "{without}"
+    );
+
+    let upper = failure(|ox| {
+        mini_note_ext::configure_with::<GateWith<GATE_CAPABILITY_UPPER_CASE>>(
+            ox,
+            mini_note_ext::roles(),
+        );
+    })
+    .await;
+    assert!(
+        upper.contains("capability key gate.Reports of extension gate is invalid"),
+        "{upper}"
+    );
+}
+
+#[laravel::test]
+async fn ac_rbac_35_the_default_administrator_holds_every_extension_capability() {
+    use crate::schemas::mini_note_ext::{PAGES_PUBLISH, SECRETS};
+
+    let app = mini_note_ext::builder_with(|ox| {
+        let mut roles = mini_note_ext::roles();
+        roles.extend(Role::defaults());
+        mini_note_ext::configure_with::<mini_note_ext::Gate>(ox, roles);
+    })
+    .user(SeedUser {
+        name: "Al Admin",
+        email: "al@oxleaf.test",
+        admin_language: "en",
+        assignments: vec![("administrator", "g", None)],
+    })
+    .build()
+    .await;
+    mini_note::content(&app).await;
+    let al = user(&app, "al");
+
+    let administrator = read(&app, "al", "role_get", json!({ "role": "administrator" }))
+        .await
+        .expect("the administrator holds users.manage");
+    let on_g_nl = access(&app)
+        .capability(&al, PAGES_PUBLISH.into(), Some("g-nl"))
+        .await;
+    let secrets = access(&app).capability(&al, SECRETS.into(), None).await;
+
+    let capabilities = administrator["capabilities"]
+        .as_array()
+        .expect("capabilities");
+    for key in [
+        "gate.reports.view",
+        "gate.reports.manage",
+        "gate.pages.publish",
+        "gate.secrets",
+    ] {
+        assert!(
+            capabilities.contains(&json!(key)),
+            "{key}: {capabilities:?}"
+        );
+    }
+    on_g_nl.expect("the administrator holds gate.pages.publish on g-nl");
+    secrets.expect("the administrator holds gate.secrets");
 }

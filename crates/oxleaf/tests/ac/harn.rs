@@ -1956,3 +1956,62 @@ async fn ac_harn_44_the_mcp_client_lists_tools_over_http_and_over_stdio() {
     assert_eq!(over_http.http_status, Some(200));
     assert_eq!(over_stdio.http_status, None);
 }
+
+#[laravel::test]
+async fn ac_harn_72_writes_inside_a_dispatch_pass_the_contract_check() {
+    use crate::schemas::action_lab_ext::{self, Kit, StampMode};
+    let app = action_lab_ext::app().await;
+
+    let created = app
+        .assert_writes_in_actions::<Kit, _>(
+            app.as_user("lab-editor")
+                .dispatch(action_lab_ext::create("Direct", StampMode::Ok)),
+        )
+        .await
+        .expect("lab-editor creates a stamp");
+    let webhook = app
+        .assert_writes_in_actions::<Kit, _>(
+            app.request("POST", "/__kit/webhook")
+                .json(json!({ "label": "Paid" }))
+                .send(),
+        )
+        .await;
+
+    assert_eq!(created.label, "Direct");
+    assert_eq!(webhook.status, 200, "{}", webhook.text());
+    assert_eq!(webhook.json()["label"], "Paid");
+    assert_eq!(app.database().count("kit_stamps").await, 2);
+}
+
+#[laravel::test]
+async fn ac_harn_73_a_write_outside_a_dispatch_fails_the_contract_check() {
+    use crate::schemas::action_lab_ext::{self, Kit};
+    let app = action_lab_ext::app().await;
+
+    let checked = app.clone();
+    let outcome = tokio::spawn(async move {
+        checked
+            .assert_writes_in_actions::<Kit, _>(
+                checked
+                    .request("POST", "/__kit/raw-stamp")
+                    .json(json!({ "label": "Raw" }))
+                    .send(),
+            )
+            .await
+            .status
+    })
+    .await;
+
+    let panic = outcome.expect_err("the helper panics").into_panic();
+    let message = panic
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).to_owned()))
+        .expect("a panic message");
+    assert!(
+        message.contains("oxleaf-contract: INSERT on kit_stamps outside an action of kit"),
+        "{message}"
+    );
+    // The route did write: the check reports the write, it does not prevent it.
+    assert_eq!(app.database().count("kit_stamps").await, 1);
+}

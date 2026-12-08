@@ -94,6 +94,7 @@ pub(crate) fn actor_columns(actor: Actor) -> (&'static str, Option<Uuid>) {
         Actor::User { user } => ("user", Some(user.as_uuid())),
         Actor::Token { token, .. } => ("token", Some(token.as_uuid())),
         Actor::System => ("system", None),
+        Actor::Extension { .. } => ("extension", None),
     }
 }
 
@@ -447,6 +448,7 @@ pub(crate) async fn actor_ref(
     }
     let reference = match (kind, id.map(UserId::from_uuid), id.map(TokenId::from_uuid)) {
         ("user", Some(Ok(user)), _) => ActorRef {
+            namespace: None,
             kind: ActorKind::User,
             user: Some(user),
             name: crate::auth::store::find_user_in(exec, user)
@@ -457,6 +459,7 @@ pub(crate) async fn actor_ref(
         },
         ("token", _, Some(Ok(token))) => match crate::auth::token::get_in(exec, token).await? {
             Some(record) => ActorRef {
+                namespace: None,
                 kind: ActorKind::Token,
                 user: Some(record.owner),
                 name: crate::auth::store::find_user_in(exec, record.owner)
@@ -466,6 +469,7 @@ pub(crate) async fn actor_ref(
                 token_name: Some(record.name),
             },
             None => ActorRef {
+                namespace: None,
                 kind: ActorKind::Token,
                 user: None,
                 name: None,
@@ -474,6 +478,7 @@ pub(crate) async fn actor_ref(
             },
         },
         _ => ActorRef {
+            namespace: None,
             kind: ActorKind::System,
             user: None,
             name: None,

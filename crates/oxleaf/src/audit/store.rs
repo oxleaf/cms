@@ -19,6 +19,12 @@ use crate::storage::{Exec, StoredJson, Tx, database_error};
 /// The audit log's table.
 const TABLE: &str = "oxleaf_audit_log";
 
+/// The statement that reads the stored row of the entry whose sequence number is `$1`, every
+/// column as the table holds it. Only the test kit runs it, for checks of the storage form itself
+/// (`TestDatabase::audit_row`); the log's reads stay `AuditLog::list` and `AuditLog::get`.
+#[cfg(feature = "testing")]
+pub(crate) const STORED_ROW: &str = "SELECT * FROM oxleaf_audit_log WHERE id = $1";
+
 /// An entry as it is stored: the target without its state.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct StoredEntry {
@@ -40,7 +46,12 @@ pub(super) async fn insert(tx: &mut Tx, entry: &NewAuditEntry) -> Result<u64, Er
         actor_kind: entry.actor.kind.as_str(),
         actor_user_id: entry.actor.user,
         actor_token_id: entry.actor.token,
-        actor_name: entry.actor.name.as_deref(),
+        // An extension's actor keeps its namespace in the name column: it has no name and no
+        // identifiers.
+        actor_name: match entry.actor.kind {
+            ActorKind::Extension => entry.actor.namespace.as_deref(),
+            _ => entry.actor.name.as_deref(),
+        },
         actor_token_name: entry.actor.token_name.as_deref(),
         source: entry.source.wire(),
         code: entry.code.as_str(),
@@ -82,8 +93,8 @@ pub(super) fn matching(exec: &Exec<'_>, filter: &AuditList) -> Result<Builder, E
         .when_some(filter.actor_type, |query, actor_type| {
             query.filter(col("actor_kind").eq(kind_of(actor_type).as_str()))
         })
-        .when_some(filter.action, |query, code| {
-            query.filter(col("code").eq(code.as_str()))
+        .when_some(filter.action.as_ref(), |query, code| {
+            query.filter(col("code").eq(code.as_str().to_owned()))
         })
         .when_some(filter.site.as_deref(), |query, site| {
             query.filter(col("site").eq(site))
@@ -187,12 +198,23 @@ fn stored(row: EntryRow) -> Result<StoredEntry, Error> {
         seq: seq(row.id)?,
         entry: NewAuditEntry {
             at: row.at,
-            actor: ActorRef {
-                kind,
-                user: row.actor_user_id,
-                name: row.actor_name,
-                token: row.actor_token_id,
-                token_name: row.actor_token_name,
+            actor: match kind {
+                ActorKind::Extension => ActorRef {
+                    kind,
+                    user: None,
+                    name: None,
+                    token: None,
+                    token_name: None,
+                    namespace: row.actor_name,
+                },
+                _ => ActorRef {
+                    kind,
+                    user: row.actor_user_id,
+                    name: row.actor_name,
+                    token: row.actor_token_id,
+                    token_name: row.actor_token_name,
+                    namespace: None,
+                },
             },
             source,
             code,
@@ -262,7 +284,7 @@ pub(super) fn not_found(seq: u64) -> Error {
 }
 
 /// The identifiers of the targets of `kind` among the entries, each once.
-pub(super) fn target_ids(entries: &[StoredEntry], kind: super::TargetKind) -> Vec<Uuid> {
+pub(super) fn target_ids(entries: &[StoredEntry], kind: &super::TargetKind) -> Vec<Uuid> {
     let mut ids: Vec<Uuid> = Vec::new();
     for entry in entries {
         if let Some(AuditTargetDraft {
@@ -270,7 +292,7 @@ pub(super) fn target_ids(entries: &[StoredEntry], kind: super::TargetKind) -> Ve
             id: Some(id),
             ..
         }) = &entry.entry.target
-            && *k == kind
+            && k == kind
             && !ids.contains(id)
         {
             ids.push(*id);

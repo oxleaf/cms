@@ -35,6 +35,7 @@ mod app;
 pub mod bench;
 mod bin;
 pub mod compile_fail;
+mod contract;
 mod database;
 pub(crate) mod endpoints;
 mod events;

@@ -144,6 +144,7 @@ mod tests {
             ErrorData::StaleVersion {
                 current_version: Version::new(current).expect("a version"),
                 actor: ActorRef {
+                    namespace: None,
                     kind: ActorKind::User,
                     user: Some(UserId::new()),
                     token: None,

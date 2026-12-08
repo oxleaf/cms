@@ -134,7 +134,7 @@ impl Read for PresencePoll {
                     .poll(*user, self.leaf, site.handle(), cx.now())
                     .await?
             }
-            Actor::Token { .. } | Actor::System => Vec::new(),
+            Actor::Token { .. } | Actor::System | Actor::Extension { .. } => Vec::new(),
         };
         let documented = head.version.is_some();
         Ok(PresenceState {

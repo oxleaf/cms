@@ -69,6 +69,10 @@ type AppEvents = Arc<dyn Fn(&mut laravel::event::Dispatcher) + Send + Sync>;
 /// `with_errors` registers it.
 type AppErrors = Arc<dyn Fn(&mut laravel::errors::Errors) + Send + Sync>;
 
+/// A further framework service provider of the app, added as the app's `with_providers` adds a
+/// package's provider.
+type AppProvider = Box<dyn FnOnce(&mut laravel::foundation::Providers) + Send>;
+
 /// An app built for one test: a shared handle. The app ends when the last clone is dropped;
 /// its database is removed then.
 #[derive(Clone)]
@@ -108,6 +112,8 @@ struct Inner {
     /// The environment the app was built with, in order (a later value wins): what a fixture
     /// app's binary gets to run against the same database and asset disk.
     environment: Vec<(String, String)>,
+    /// The contract check, once its query listener is installed in the app.
+    contract: Mutex<Option<Arc<super::contract::Contract>>>,
 }
 
 /// The clock handle of a test-mode app: it moves the app's `TestClock` and the framework clock of
@@ -269,6 +275,8 @@ pub struct TestAppBuilder {
     asset_disk: AssetDisk,
     /// Whether the framework's storage fake replaces the asset disk.
     fake_asset_disk: bool,
+    /// The app's further service providers, added after Oxleaf's.
+    providers: Vec<AppProvider>,
 }
 
 #[derive(Clone)]
@@ -346,6 +354,7 @@ impl TestApp {
             errors: Vec::new(),
             asset_disk: AssetDisk::Default,
             fake_asset_disk: false,
+            providers: Vec::new(),
         }
     }
 
@@ -704,6 +713,77 @@ impl TestApp {
         self.inner.app.scope(f).await
     }
 
+    /// The contract check of an extension's rule "state changes only through actions": runs `f`
+    /// and panics when, while `f` ran, a statement wrote (`INSERT`, `UPDATE` or `DELETE`) a table
+    /// that `E` declared with `table` while no dispatch of this app was in flight. The panic message
+    /// is `oxleaf-contract: <verb> on <table> outside an action of <namespace> (at <location>)`, for
+    /// the first such statement, with the location where it was built. Otherwise it returns `f`'s
+    /// output. Run no unrelated dispatch concurrently inside `f`.
+    ///
+    /// # Panics
+    ///
+    /// Panics on a violation, and when `E` is not registered in this app.
+    pub async fn assert_writes_in_actions<E: crate::Extension, F: std::future::Future>(
+        &self,
+        f: F,
+    ) -> F::Output {
+        let tables: Vec<&'static str> = self
+            .resolve::<crate::action::Extensions>()
+            .iter()
+            .find(|extension| extension.namespace == E::NAMESPACE)
+            .unwrap_or_else(|| {
+                panic!(
+                    "the extension {} is not registered in this app",
+                    E::NAMESPACE
+                )
+            })
+            .tables
+            .clone();
+        let contract = self.contract().await;
+        contract.start(E::NAMESPACE, tables);
+        let output = f.await;
+        if let Some(violation) = contract.finish() {
+            panic!("{violation}");
+        }
+        output
+    }
+
+    /// The app's contract check: its query listener is installed with the first call, once per
+    /// app (a listener cannot be removed).
+    async fn contract(&self) -> Arc<super::contract::Contract> {
+        if let Some(contract) = self.lock_contract().as_ref() {
+            return Arc::clone(contract);
+        }
+        let dispatcher: Arc<crate::action::Dispatcher> = self
+            .inner
+            .app
+            .resolve::<crate::action::Dispatcher>()
+            .await
+            .into();
+        let mut slot = self.lock_contract();
+        if let Some(contract) = slot.as_ref() {
+            return Arc::clone(contract);
+        }
+        let contract = Arc::new(super::contract::Contract::new(dispatcher.in_flight()));
+        let listening = Arc::clone(&contract);
+        let installed = self.inner.app.scope(async move || {
+            laravel::db::listen(move |query| listening.observe(query));
+        });
+        assert!(
+            crate::install::poll_once(installed).is_ready(),
+            "installing the contract check's query listener did not complete at once"
+        );
+        *slot = Some(Arc::clone(&contract));
+        contract
+    }
+
+    fn lock_contract(&self) -> std::sync::MutexGuard<'_, Option<Arc<super::contract::Contract>>> {
+        self.inner
+            .contract
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// A request to the app. It goes through the app's whole HTTP layer, global middleware
     /// included, without a socket. `path` is the path and query, such as `/about?page=2`.
     pub fn request(&self, method: &str, path: &str) -> TestRequest<'_> {
@@ -949,6 +1029,18 @@ impl TestAppBuilder {
         self
     }
 
+    /// A further framework service provider of the app, added after `OxleafServiceProvider`, as an
+    /// app adds a package's provider with `with_providers`: an extension's migrations, commands
+    /// and routes. Its migrations run on the app's database (`migrate --force`) once the app has
+    /// booted, before the builder provisions its users and returns it; with
+    /// [`reuse`](Self::reuse) only the migrations that have not run yet do.
+    pub fn provider(mut self, p: impl laravel::foundation::ServiceProvider + 'static) -> Self {
+        self.providers.push(Box::new(move |providers| {
+            providers.add(p);
+        }));
+        self
+    }
+
     fn add_route(mut self, method: &str, path: &str, answer: Answer, admin_origin: bool) -> Self {
         let method = Method::from_bytes(method.as_bytes())
             .unwrap_or_else(|_| panic!("{method:?} is not an HTTP method"));
@@ -1079,6 +1171,7 @@ impl TestAppBuilder {
         for listener in self.listeners {
             provider = provider.observe(listener);
         }
+        let migrates = !self.providers.is_empty();
         let app = create(
             &directory,
             environment,
@@ -1089,6 +1182,7 @@ impl TestAppBuilder {
                 events: self.events,
                 errors: self.errors,
                 asset_disk: self.asset_disk,
+                providers: self.providers,
             },
         )
         // Boot check 1 is the framework's: a refused variable stops the app's creation with its
@@ -1097,6 +1191,23 @@ impl TestAppBuilder {
         app.boot()
             .await
             .map_err(|error| BootFailure::new(boot_message(&error), Some(&error)))?;
+        // The database came from a template that only Oxleaf's migrations built, so the further
+        // providers' migrations run now; those that already ran are skipped.
+        if migrates {
+            let result = app.command_args(["migrate", "--force"]).await;
+            if result.exit_code() != 0 {
+                return Err(BootFailure::new(
+                    format!(
+                        "the migrations of the app's providers failed: `migrate --force` exited \
+                         with {}\n{}\n{}",
+                        result.exit_code(),
+                        result.output(),
+                        result.error_output()
+                    ),
+                    None,
+                ));
+            }
+        }
         if self.fake_asset_disk {
             let install: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> =
                 Box::pin(install_fake_asset_disk(&app, &assets.0, test_mode));
@@ -1155,6 +1266,7 @@ impl TestAppBuilder {
                 seed,
                 registration_of: self.registration_of,
                 environment: built_with,
+                contract: Mutex::new(None),
             }),
         })
     }
@@ -1257,6 +1369,7 @@ struct AppParts {
     events: Vec<AppEvents>,
     errors: Vec<AppErrors>,
     asset_disk: AssetDisk,
+    providers: Vec<AppProvider>,
 }
 
 impl AppParts {
@@ -1267,6 +1380,7 @@ impl AppParts {
             events: Vec::new(),
             errors: Vec::new(),
             asset_disk: AssetDisk::Default,
+            providers: Vec::new(),
         }
     }
 }
@@ -1330,12 +1444,16 @@ fn create(
         events: app_events,
         errors: app_errors,
         asset_disk,
+        providers: app_providers,
     } = parts;
     Application::configure()
         .for_testing(&directory.0)
         .with_envs(environment)
         .with_providers(move |providers| {
             providers.add(provider);
+            for add in app_providers {
+                add(providers);
+            }
         })
         .with_config(move |config, _| match &asset_disk {
             AssetDisk::Default => {}

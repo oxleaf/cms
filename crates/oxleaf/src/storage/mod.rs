@@ -78,6 +78,7 @@ pub use self::shapes::{
 pub(crate) use self::sqlite::write_lock as database_write_lock;
 /// The `ActorRef` of a stored actor with its stored names.
 pub(crate) use self::stamp::actor_ref;
+pub(crate) use self::stamp::stamp_actor;
 pub use self::stamp::{Stamp, StampActor, StampNames, StampSource};
 /// The row lock of a site group's tree, which the tree rules take before they check a placement.
 pub(crate) use self::tree::lock_tree;

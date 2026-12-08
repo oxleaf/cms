@@ -166,7 +166,8 @@ pub fn roles() -> Vec<Role> {
     ]
 }
 
-fn manager() -> Role {
+/// The role `manager` of `MiniNote`.
+pub fn manager() -> Role {
     Role::new("manager")
         .label("en", "Manager")
         .allow([View, Edit, Publish, Delete, Move])
@@ -174,7 +175,7 @@ fn manager() -> Role {
 }
 
 /// The content type, the site group and its panel of `MiniNote`, and the given roles.
-fn with_roles(ox: &mut Oxleaf, roles: Vec<Role>) {
+pub fn with_roles(ox: &mut Oxleaf, roles: Vec<Role>) {
     ox.content_type::<Note>();
     ox.site_group("g", |group| {
         group.name("G");

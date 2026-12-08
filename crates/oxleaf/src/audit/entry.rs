@@ -1,5 +1,6 @@
 //! The audit entry and the shapes around it.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::str::FromStr;
 
@@ -92,21 +93,9 @@ pub struct AuditTargetDraft {
     pub label: String,
 }
 
-/// What an entry is about. Wire form: lowercase.
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    Hash,
-    PartialOrd,
-    Ord,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-)]
-#[serde(rename_all = "lowercase")]
+/// What an entry is about. Wire form: lowercase for the core kinds, the key for an extension's
+/// kind (`shop.variant`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum TargetKind {
     Leaf,
     Asset,
@@ -114,10 +103,12 @@ pub enum TargetKind {
     Redirect,
     User,
     Token,
+    /// A kind an extension declares, or the key of one read back from an entry.
+    Extension(ExtensionKey),
 }
 
 impl TargetKind {
-    /// Every kind, in a stable order.
+    /// Every core kind, in a stable order.
     pub const ALL: [TargetKind; 6] = [
         TargetKind::Leaf,
         TargetKind::Asset,
@@ -127,9 +118,16 @@ impl TargetKind {
         TargetKind::Token,
     ];
 
-    /// The wire form: `"leaf"`, `"asset"`, …
+    /// An extension's kind, for its `AuditDraft`: `TargetKind::extension("shop.variant")`. The
+    /// dispatcher refuses a draft whose kind no registered extension declares.
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
+    pub const fn extension(key: &'static str) -> TargetKind {
+        TargetKind::Extension(ExtensionKey::new(key))
+    }
+
+    /// The wire form: `"leaf"`, `"asset"`, …, or an extension kind's key.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
         match self {
             TargetKind::Leaf => "leaf",
             TargetKind::Asset => "asset",
@@ -137,16 +135,100 @@ impl TargetKind {
             TargetKind::Redirect => "redirect",
             TargetKind::User => "user",
             TargetKind::Token => "token",
+            TargetKind::Extension(key) => key.as_str(),
         }
     }
 
-    /// The kind of a wire form; `None` for any other text.
+    /// The kind of a wire form: a core kind, or a text of the form of an extension key (whether or
+    /// not an extension declares it); `None` for any other text.
     #[must_use]
     pub fn from_wire(text: &str) -> Option<TargetKind> {
         TargetKind::ALL
             .into_iter()
             .find(|kind| kind.as_str() == text)
+            .or_else(|| ExtensionKey::parse(text).map(TargetKind::Extension))
     }
+}
+
+impl Serialize for TargetKind {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for TargetKind {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        TargetKind::from_wire(&text)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown target kind {text:?}")))
+    }
+}
+
+impl schemars::JsonSchema for TargetKind {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "TargetKind".into()
+    }
+
+    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let core: Vec<&str> = TargetKind::ALL.iter().map(TargetKind::as_str).collect();
+        schemars::json_schema!({
+            "description": "A core target kind, or the key of an extension's target kind.",
+            "anyOf": [
+                { "type": "string", "enum": core },
+                { "type": "string", "pattern": EXTENSION_KEY_PATTERN }
+            ]
+        })
+    }
+}
+
+/// The form of an extension's audit code or target kind in the JSON Schemas.
+const EXTENSION_KEY_PATTERN: &str = "^[a-z][a-z0-9]{1,23}\\.[a-z][a-z0-9_]*$";
+
+/// The key of an extension's audit code or target kind: `<namespace>.<name>`, as an extension
+/// registered it or as it was read back from an entry (also when no registered extension declares
+/// it any more).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ExtensionKey(Cow<'static, str>);
+
+impl ExtensionKey {
+    pub(crate) const fn new(key: &'static str) -> ExtensionKey {
+        ExtensionKey(Cow::Borrowed(key))
+    }
+
+    /// The key of a text of the form `<namespace>.<name>`: a namespace of 2 to 24 lowercase letters
+    /// and digits that starts with a letter, a name of lowercase letters, digits and `_` that
+    /// starts with a letter.
+    pub(crate) fn parse(text: &str) -> Option<ExtensionKey> {
+        is_extension_key(text).then(|| ExtensionKey(Cow::Owned(text.to_owned())))
+    }
+
+    /// The key: `shop.variant_created`.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The namespace the key starts with: `shop`.
+    #[must_use]
+    pub fn namespace(&self) -> &str {
+        self.0
+            .split_once('.')
+            .map_or(&*self.0, |(namespace, _)| namespace)
+    }
+}
+
+impl fmt::Display for ExtensionKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Whether a text has the form of an extension's audit code or target kind.
+pub(crate) fn is_extension_key(text: &str) -> bool {
+    let Some((namespace, name)) = text.split_once('.') else {
+        return false;
+    };
+    crate::action::is_namespace_form(namespace) && crate::action::is_key_segment(name)
 }
 
 /// Whether an entry's target still exists, computed when the entry is read: `trashed` for a leaf
@@ -293,34 +375,26 @@ mod opt_wire_time {
 /// Declares [`AuditCode`] with its wire forms.
 macro_rules! audit_codes {
     ($($variant:ident => $wire:literal,)*) => {
-        /// The audit codes: exactly these 30 stable values. Wire form: snake case.
-        #[derive(
-            Clone,
-            Copy,
-            Debug,
-            PartialEq,
-            Eq,
-            Hash,
-            PartialOrd,
-            Ord,
-            Serialize,
-            Deserialize,
-            schemars::JsonSchema,
-        )]
-        #[serde(rename_all = "snake_case")]
+        /// The audit codes: the 30 stable core values, and the codes registered extensions declare.
+        /// Wire form: snake case for a core code, the key for an extension's
+        /// (`shop.variant_created`).
+        #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
         pub enum AuditCode {
             $($variant,)*
+            /// A code an extension declares, or the key of one read back from an entry.
+            Extension(ExtensionKey),
         }
 
         impl AuditCode {
-            /// Every code, in a stable order.
+            /// Every core code, in a stable order.
             pub const ALL: [AuditCode; 30] = [$(AuditCode::$variant,)*];
 
-            /// The wire form: `"scheduled_publish"`.
+            /// The wire form: `"scheduled_publish"`, or an extension code's key.
             #[must_use]
-            pub const fn as_str(self) -> &'static str {
+            pub fn as_str(&self) -> &str {
                 match self {
                     $(AuditCode::$variant => $wire,)*
+                    AuditCode::Extension(key) => key.as_str(),
                 }
             }
         }
@@ -360,7 +434,7 @@ audit_codes! {
     TokenRevoked => "token_revoked",
 }
 
-/// A text that is none of the 30 audit codes.
+/// A text that is none of the 30 core audit codes and has not the form of an extension's code.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnknownAuditCode(pub String);
 
@@ -375,11 +449,52 @@ impl std::error::Error for UnknownAuditCode {}
 impl FromStr for AuditCode {
     type Err = UnknownAuditCode;
 
+    /// A core code, or a text of the form of an extension key (whether or not an extension
+    /// declares it).
     fn from_str(text: &str) -> Result<AuditCode, UnknownAuditCode> {
         AuditCode::ALL
             .into_iter()
             .find(|code| code.as_str() == text)
+            .or_else(|| ExtensionKey::parse(text).map(AuditCode::Extension))
             .ok_or_else(|| UnknownAuditCode(text.to_owned()))
+    }
+}
+
+impl AuditCode {
+    /// Whether the code is one of the 30 core codes.
+    #[must_use]
+    pub fn is_core(&self) -> bool {
+        !matches!(self, AuditCode::Extension(_))
+    }
+}
+
+impl Serialize for AuditCode {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for AuditCode {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        text.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+impl schemars::JsonSchema for AuditCode {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "AuditCode".into()
+    }
+
+    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let core: Vec<&str> = AuditCode::ALL.iter().map(AuditCode::as_str).collect();
+        schemars::json_schema!({
+            "description": "A core audit code, or the key of an extension's audit code.",
+            "anyOf": [
+                { "type": "string", "enum": core },
+                { "type": "string", "pattern": EXTENSION_KEY_PATTERN }
+            ]
+        })
     }
 }
 
@@ -437,10 +552,10 @@ mod tests {
         for code in AuditCode::ALL {
             // serde and the wire form agree, both ways.
             assert_eq!(
-                serde_json::to_value(code).expect("serializes"),
+                serde_json::to_value(&code).expect("serializes"),
                 json!(code.as_str())
             );
-            assert_eq!(code.as_str().parse::<AuditCode>(), Ok(code));
+            assert_eq!(code.as_str().parse::<AuditCode>(), Ok(code.clone()));
         }
         assert_eq!(
             "no_such_code".parse::<AuditCode>(),
@@ -469,13 +584,46 @@ mod tests {
     }
 
     #[test]
+    fn an_extension_key_reads_back_whether_or_not_it_is_registered() {
+        let code: AuditCode = "shop.variant_created".parse().expect("an extension code");
+        assert!(!code.is_core());
+        assert_eq!(code.as_str(), "shop.variant_created");
+        assert_eq!(
+            serde_json::to_value(&code).expect("serializes"),
+            json!("shop.variant_created")
+        );
+        let AuditCode::Extension(key) = &code else {
+            panic!("an extension code: {code:?}");
+        };
+        assert_eq!(key.namespace(), "shop");
+        assert!(AuditCode::Created.is_core());
+        for invalid in [
+            "shop",
+            "Shop.created",
+            "shop.Created",
+            "s.created",
+            "shop.a.b",
+        ] {
+            assert!(invalid.parse::<AuditCode>().is_err(), "{invalid}");
+        }
+        assert_eq!(
+            TargetKind::from_wire("shop.variant"),
+            Some(TargetKind::extension("shop.variant"))
+        );
+        assert_eq!(
+            serde_json::from_value::<TargetKind>(json!("shop.variant")).expect("reads"),
+            TargetKind::extension("shop.variant")
+        );
+    }
+
+    #[test]
     fn the_kinds_and_states_have_lowercase_wire_forms() {
         for kind in TargetKind::ALL {
             assert_eq!(
-                serde_json::to_value(kind).expect("serializes"),
+                serde_json::to_value(&kind).expect("serializes"),
                 json!(kind.as_str())
             );
-            assert_eq!(TargetKind::from_wire(kind.as_str()), Some(kind));
+            assert_eq!(TargetKind::from_wire(kind.as_str()), Some(kind.clone()));
         }
         assert_eq!(TargetKind::from_wire("page"), None);
         assert_eq!(

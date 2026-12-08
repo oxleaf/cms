@@ -8,14 +8,13 @@ use serde_json::json;
 use super::Status;
 use super::lifecycle;
 use super::refs::KnownTargets;
-use crate::action::{ActionCx, Actor, Error, ErrorData, ErrorKind, Handle};
+use crate::action::{ActionCx, Error, ErrorData, ErrorKind, Handle};
 use crate::audit::ActorRef;
 use crate::id::LeafId;
 use crate::schema::{Applied, ApplyError, ContentTypeDef, Fields, Problem};
 use crate::site::tree::unknown_content_type;
 use crate::storage::{
-    Document, LeafSummary, Stamp, StampActor, StampNames, StorageError, StorageRead as _, Tx,
-    Variant, Version,
+    Document, LeafSummary, Stamp, StampNames, StorageError, StorageRead as _, Tx, Variant, Version,
 };
 
 /// What a write of a working draft returns: the localization's state after the write.
@@ -184,13 +183,10 @@ pub(crate) async fn stamp(cx: &mut ActionCx<'_>) -> Result<Stamp, Error> {
     let actor = *cx.principal().actor();
     let source = cx.principal().source().into();
     let at = cx.now();
+    let stamped = crate::storage::stamp_actor(actor)?;
     let by = crate::action::actor_ref(cx.tx(), actor).await?;
     Ok(Stamp {
-        actor: match actor {
-            Actor::User { user } => StampActor::User(user),
-            Actor::Token { token, .. } => StampActor::Token(token),
-            Actor::System => StampActor::System,
-        },
+        actor: stamped,
         source,
         at,
         names: StampNames {

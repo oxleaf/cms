@@ -20,6 +20,7 @@ use oxleaf::testing::{
 use serde_json::{Value, json};
 
 use crate::schemas::action_lab::{self, LAB_TOKEN, TouchNote};
+use crate::schemas::action_lab_ext;
 use crate::schemas::harness_mini;
 
 /// The server's instructions, verbatim.
@@ -1048,6 +1049,7 @@ async fn a_modern_tools_list_through_the_app_answers_json_with_the_tools_sorted(
     assert_eq!(
         names(&lab_list),
         [
+            "extension_list",
             "leaf_create",
             "leaf_get",
             "leaf_search",
@@ -2273,4 +2275,144 @@ async fn the_library_actions_are_tools_for_a_token_with_edit_scopes_only() {
     }
     assert_eq!(result(&created)["isError"], false, "{:#}", created.message);
     assert_eq!(structured(&created)["folder"]["path"], "press");
+}
+
+/// "Given `ActionLabExt`, and `lab-editor` dispatched `CreateToken` named "Reader" with the scopes
+/// `{ "lab-en": ["view"] }`": the app and the secret of "Reader".
+async fn lab_ext_with_reader() -> (TestApp, String) {
+    let app = action_lab_ext::app().await;
+    let secret = app
+        .as_user("lab-editor")
+        .dispatch(CreateToken {
+            name: "Reader".to_owned(),
+            expires_in_days: None,
+            scopes: serde_json::from_value(json!({ "lab-en": ["view"] })).expect("scopes"),
+        })
+        .await
+        .expect("lab-editor creates a token")
+        .secret;
+    (app, secret)
+}
+
+#[laravel::test]
+async fn ac_mcp_50_an_extensions_actions_and_reads_are_tools_listed_by_needs() {
+    let (app, reader) = lab_ext_with_reader().await;
+
+    let lab = app
+        .mcp()
+        .token(LAB_TOKEN)
+        .call("tools/list", json!({}))
+        .await;
+    let read_only = app.mcp().token(&reader).call("tools/list", json!({})).await;
+
+    let lab_names = names(&lab);
+    assert!(
+        lab_names.contains(&"kit_stamp_create".to_owned()),
+        "{lab_names:?}"
+    );
+    assert!(
+        lab_names.contains(&"kit_stamp_list".to_owned()),
+        "{lab_names:?}"
+    );
+    assert!(
+        !lab_names.contains(&"kit_stamp_refund".to_owned()),
+        "{lab_names:?}"
+    );
+    let create = tool(&lab, "kit_stamp_create");
+    assert_eq!(
+        create["_meta"]["oxleaf/action"], "CreateStamp",
+        "{create:#}"
+    );
+    let list = tool(&lab, "kit_stamp_list");
+    assert_eq!(list["_meta"]["oxleaf/read"], "kit_stamp_list", "{list:#}");
+    assert_eq!(list["annotations"]["readOnlyHint"], true, "{list:#}");
+
+    let reader_names = names(&read_only);
+    assert!(
+        reader_names.contains(&"kit_stamp_list".to_owned()),
+        "{reader_names:?}"
+    );
+    assert!(
+        !reader_names.contains(&"kit_stamp_create".to_owned()),
+        "{reader_names:?}"
+    );
+    assert!(
+        !reader_names.contains(&"kit_stamp_refund".to_owned()),
+        "{reader_names:?}"
+    );
+}
+
+#[laravel::test]
+async fn ac_mcp_51_an_extension_action_tool_dispatches_and_a_user_only_one_is_unknown() {
+    let app = action_lab_ext::app().await;
+
+    let created = call_tool(
+        &app,
+        LAB_TOKEN,
+        "kit_stamp_create",
+        json!({ "label": "Via MCP" }),
+    )
+    .await;
+    assert_eq!(result(&created)["isError"], false, "{:#}", created.message);
+    let stamp = structured(&created)["stamp"]
+        .as_str()
+        .expect("the stamp's id")
+        .to_owned();
+    let entries = audit(&app).await;
+    let newest = serde_json::to_value(&entries.items[0]).expect("serializes");
+    assert_eq!(newest["code"], "kit.stamp_created", "{newest:#}");
+    assert_eq!(newest["source"], "mcp", "{newest:#}");
+    assert_eq!(newest["actor"]["kind"], "token", "{newest:#}");
+    let log_before = app.write_log().len();
+
+    let refund = call_tool(
+        &app,
+        LAB_TOKEN,
+        "kit_stamp_refund",
+        json!({ "stamp": stamp }),
+    )
+    .await;
+
+    let error = rpc_error(&refund);
+    assert_eq!(error["code"], -32602, "{error:#}");
+    assert_eq!(
+        error["message"], "Unknown tool: kit_stamp_refund",
+        "{error:#}"
+    );
+    // Nothing was dispatched: no audit entry, no write log entry, the stamp is not refunded.
+    assert_eq!(audit(&app).await.total, entries.total);
+    assert_eq!(app.write_log().len(), log_before);
+    let rows = app
+        .database()
+        .query("SELECT refunded FROM kit_stamps", &[])
+        .await;
+    assert_eq!(rows.len(), 1);
+    assert!(
+        matches!(&rows[0]["refunded"], Value::Bool(false)) || rows[0]["refunded"] == 0,
+        "{rows:?}"
+    );
+}
+
+#[laravel::test]
+async fn ac_mcp_52_extension_list_is_a_read_tool_of_every_token() {
+    let (app, reader) = lab_ext_with_reader().await;
+
+    let listed = app.mcp().token(&reader).call("tools/list", json!({})).await;
+    let called = call_tool(&app, &reader, "extension_list", json!({})).await;
+
+    let definition = tool(&listed, "extension_list");
+    assert_eq!(
+        definition["annotations"]["readOnlyHint"], true,
+        "{definition:#}"
+    );
+    assert_eq!(
+        definition["_meta"]["oxleaf/read"], "extension_list",
+        "{definition:#}"
+    );
+    assert_eq!(result(&called)["isError"], false, "{:#}", called.message);
+    let items = structured(&called)["items"].clone();
+    let items = items.as_array().expect("items");
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["namespace"], "kit");
+    assert_eq!(items[0]["tables"], json!(["kit_stamps"]));
 }

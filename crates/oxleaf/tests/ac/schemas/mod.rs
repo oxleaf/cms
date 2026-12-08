@@ -10,6 +10,7 @@
 //! [`main_group_with`] do, and the schemas with other site groups call it themselves.
 
 pub mod action_lab;
+pub mod action_lab_ext;
 pub mod asset_lab;
 pub mod bare;
 pub mod diff_base;
@@ -20,6 +21,7 @@ pub mod kitchen_shelf;
 pub mod lab;
 pub mod mig;
 pub mod mini_note;
+pub mod mini_note_ext;
 pub mod note_memo;
 pub mod page_landing;
 pub mod recursive;

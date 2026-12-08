@@ -130,6 +130,7 @@ async fn publish(app: &TestApp, leaf: LeafId) {
         },
     };
     let actor = ActorRef {
+        namespace: None,
         kind: ActorKind::User,
         user: Some(root),
         name: Some("Root".to_owned()),

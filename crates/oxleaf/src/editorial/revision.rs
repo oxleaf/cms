@@ -527,6 +527,7 @@ mod tests {
     #[test]
     fn an_actor_without_its_identifier_writes_no_revision() {
         let user = ActorRef {
+            namespace: None,
             kind: ActorKind::User,
             user: None,
             name: Some("Nobody".to_owned()),
@@ -534,6 +535,7 @@ mod tests {
             token_name: None,
         };
         let token = ActorRef {
+            namespace: None,
             kind: ActorKind::Token,
             ..user.clone()
         };
@@ -542,6 +544,7 @@ mod tests {
             assert_eq!(error.kind, ErrorKind::Internal);
         }
         let system = ActorRef {
+            namespace: None,
             kind: ActorKind::System,
             user: None,
             name: None,

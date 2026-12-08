@@ -3,6 +3,7 @@
 use laravel::time::Timestamp;
 use uuid::Uuid;
 
+use crate::action::{Actor, Error, ErrorData, ErrorKind};
 use crate::audit::{ActorKind, ActorRef};
 use crate::id::{TokenId, UserId};
 
@@ -38,13 +39,14 @@ pub enum StampActor {
     System,
 }
 
-/// The source of a write: stored as `admin`, `cli`, `mcp` or `scheduler`.
+/// The source of a write: stored as `admin`, `cli`, `mcp`, `scheduler` or `extension`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StampSource {
     Admin,
     Cli,
     Mcp,
     Scheduler,
+    Extension,
 }
 
 #[allow(dead_code, reason = "the storage primitives and reads use them")]
@@ -80,13 +82,14 @@ impl StampActor {
 
 #[allow(dead_code, reason = "the storage primitives and reads use them")]
 impl StampSource {
-    /// The stored form: `admin`, `cli`, `mcp` or `scheduler`.
+    /// The stored form: `admin`, `cli`, `mcp`, `scheduler` or `extension`.
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
             StampSource::Admin => "admin",
             StampSource::Cli => "cli",
             StampSource::Mcp => "mcp",
             StampSource::Scheduler => "scheduler",
+            StampSource::Extension => "extension",
         }
     }
 
@@ -97,9 +100,36 @@ impl StampSource {
             StampSource::Cli,
             StampSource::Mcp,
             StampSource::Scheduler,
+            StampSource::Extension,
         ]
         .into_iter()
         .find(|source| source.as_str() == text)
+    }
+}
+
+/// The stored actor of a content write. An extension's own actor holds no leaf action, so it never
+/// writes content; reaching here with it is a defect.
+///
+/// # Errors
+///
+/// `Internal` for an extension's own actor.
+#[allow(
+    clippy::result_large_err,
+    reason = "the error of an action's step, as `Action` returns it"
+)]
+pub(crate) fn stamp_actor(actor: Actor) -> Result<StampActor, Error> {
+    match actor {
+        Actor::User { user } => Ok(StampActor::User(user)),
+        Actor::Token { token, .. } => Ok(StampActor::Token(token)),
+        Actor::System => Ok(StampActor::System),
+        Actor::Extension { namespace } => Err(Error::new(
+            ErrorKind::Internal,
+            format!(
+                "the extension {namespace} wrote content as its own actor, which holds no leaf \
+                 action"
+            ),
+            ErrorData::None,
+        )),
     }
 }
 
@@ -108,6 +138,7 @@ impl StampSource {
 pub(crate) fn actor_ref(actor: StampActor, names: &StampNames) -> ActorRef {
     match actor {
         StampActor::User(user) => ActorRef {
+            namespace: None,
             kind: ActorKind::User,
             user: Some(user),
             name: names.name.clone(),
@@ -115,6 +146,7 @@ pub(crate) fn actor_ref(actor: StampActor, names: &StampNames) -> ActorRef {
             token_name: None,
         },
         StampActor::Token(token) => ActorRef {
+            namespace: None,
             kind: ActorKind::Token,
             user: names.user,
             name: names.name.clone(),
@@ -122,6 +154,7 @@ pub(crate) fn actor_ref(actor: StampActor, names: &StampNames) -> ActorRef {
             token_name: names.token_name.clone(),
         },
         StampActor::System => ActorRef {
+            namespace: None,
             kind: ActorKind::System,
             user: None,
             name: None,
@@ -164,6 +197,7 @@ mod tests {
             StampSource::Cli,
             StampSource::Mcp,
             StampSource::Scheduler,
+            StampSource::Extension,
         ] {
             assert_eq!(StampSource::from_stored(source.as_str()), Some(source));
         }
@@ -188,6 +222,7 @@ mod tests {
         assert_eq!(
             actor_ref(StampActor::System, &names),
             ActorRef {
+                namespace: None,
                 kind: ActorKind::System,
                 user: None,
                 name: None,

@@ -638,6 +638,7 @@ fn source_json(source: StampSource) -> Value {
         StampSource::Cli => "cli",
         StampSource::Mcp => "mcp",
         StampSource::Scheduler => "scheduler",
+        StampSource::Extension => "extension",
     })
 }
 

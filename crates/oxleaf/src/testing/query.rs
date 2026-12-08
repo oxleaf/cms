@@ -56,6 +56,22 @@ impl TestDatabase {
         result.unwrap_or_else(|error| panic!("TestDatabase::query failed: {error}\n\n{sql}"))
     }
 
+    /// The stored row of the audit entry with sequence number `seq`, column name to value as
+    /// [`query`](Self::query) returns them, or `None` when no entry has that number. The audit
+    /// log's reads return an entry in its wire shape; this is the row behind it, for a check of
+    /// what an append stored. Only the audit module names the log's table, so a test reads the
+    /// row here instead of naming it in a statement of its own.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the statement fails.
+    pub async fn audit_row(&self, seq: u64) -> Option<Map<String, Value>> {
+        self.query(crate::audit::STORED_ROW, &[Value::from(seq)])
+            .await
+            .into_iter()
+            .next()
+    }
+
     /// The number of rows of a table.
     ///
     /// # Panics

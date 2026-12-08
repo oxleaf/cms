@@ -41,7 +41,8 @@ pub struct ReadMeta {
     pub description: &'static str,
     /// Any one of these, somewhere: used to list tools and commands.
     pub needs: &'static [Permission],
-    /// `true`: `PermissionDenied` (reason `user_only`) for every `Actor::Token`.
+    /// `true`: `PermissionDenied` (reason `user_only`) for every `Actor::Token` and
+    /// `Actor::Extension`.
     pub user_only: bool,
     pub cli: bool,
     pub mcp: bool,
@@ -114,6 +115,11 @@ impl ReadCx<'_> {
         &self.runtime.assets
     }
 
+    /// The registered extensions, for `extension_list`.
+    pub(crate) fn extensions(&self) -> &super::Extensions {
+        &self.runtime.extensions
+    }
+
     /// The audit log, for `audit_list` and `audit_get`.
     pub(crate) fn audit(&self) -> &AuditLog {
         &self.runtime.audit
@@ -148,6 +154,8 @@ type RunRead = for<'a> fn(
 #[derive(Clone)]
 pub struct ReadEntry {
     pub meta: ReadMeta,
+    /// `None` for Oxleaf's own reads; the extension's namespace for an extension's read.
+    pub namespace: Option<&'static str>,
     /// JSON Schema 2020-12 of the input struct.
     pub input_schema: Value,
     /// JSON Schema 2020-12 of `Read::Output`.
@@ -163,6 +171,7 @@ impl std::fmt::Debug for ReadEntry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ReadEntry")
             .field("meta", &self.meta)
+            .field("namespace", &self.namespace)
             .field("input_schema", &self.input_schema)
             .field("output_schema", &self.output_schema)
             .finish_non_exhaustive()
@@ -179,6 +188,7 @@ impl ReadEntry {
         let input = schema::input_schema::<R>(R::META.struct_name, R::META.description)?;
         Ok(ReadEntry {
             meta: R::META,
+            namespace: None,
             input_schema: input.schema,
             output_schema: schema::output_schema::<R::Output>(),
             run: run::<R>,
@@ -266,7 +276,9 @@ impl ReadRegistry {
     /// # Errors
     ///
     /// `Unauthenticated` for a principal whose user is not active; `PermissionDenied` with
-    /// `reason: "user_only"` for a token on a user-only read; the read's own errors.
+    /// `reason: "user_only"` for a token or an extension's own actor on a user-only read, and with
+    /// `reason: "extension_scope"` for an extension's own actor on a read outside its namespace;
+    /// the read's own errors.
     pub async fn run<R: Read>(&self, principal: &Principal, read: R) -> Result<R::Output, Error> {
         let outcome = async {
             let token = self.runtime.authenticate(principal).await?;
@@ -301,9 +313,10 @@ impl ReadRegistry {
         outcome.await.map_err(conceal)
     }
 
-    /// The user-only check, then the read.
+    /// The user-only check and an extension's scope, then the read.
     async fn execute<R: Read>(&self, principal: &Principal, read: R) -> Result<R::Output, Error> {
-        user_only(R::META.user_only, R::META.name, principal)?;
+        let namespace = self.get(R::META.name).and_then(|entry| entry.namespace);
+        user_only(R::META.user_only, R::META.name, namespace, principal)?;
         let cx = ReadCx {
             principal,
             now: self.runtime.clock.now(),

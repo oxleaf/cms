@@ -1066,6 +1066,7 @@ async fn the_public_record_revision_appends_at_the_app_clocks_now_and_points_the
         .set("2026-12-02T08:00:00Z".parse().expect("a time"));
     let eddie = UserId::from_uuid(fixture_id("user.eddie")).expect("never nil");
     let actor = ActorRef {
+        namespace: None,
         kind: ActorKind::User,
         user: Some(eddie),
         name: Some("Eddie Editor".to_owned()),
@@ -1130,6 +1131,7 @@ async fn the_public_record_revision_appends_at_the_app_clocks_now_and_points_the
 async fn record_revision_stores_a_token_actor_with_its_names() {
     let app = TestApp::fixture(Fixture::Ux).await;
     let agent = ActorRef {
+        namespace: None,
         kind: ActorKind::Token,
         user: Some(UserId::from_uuid(fixture_id("user.paula")).expect("never nil")),
         name: Some("Paula Publisher".to_owned()),

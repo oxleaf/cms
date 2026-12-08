@@ -23,7 +23,7 @@
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::action::{Actor, Error, Principal};
+use crate::action::{Error, Principal};
 use crate::editorial::RevisionEvent;
 use crate::editorial::revision::{self, Pointers, Record};
 use crate::id::{AssetId, LeafId, RevisionId};
@@ -32,8 +32,8 @@ use crate::schema::{
 };
 use crate::site::tree::unknown_content_type;
 use crate::storage::{
-    Document, DraftWrite, LeafSummary, LocalizationState, Stamp, StampActor, StampNames,
-    StorageRead as _, Tx, Variant,
+    Document, DraftWrite, LeafSummary, LocalizationState, Stamp, StampNames, StorageRead as _, Tx,
+    Variant,
 };
 
 /// Who writes the working draft of the site whose values are synced, and as what.
@@ -251,11 +251,7 @@ async fn stamp_of(
     write: &WriteContext<'_>,
 ) -> Result<Stamp, Error> {
     let by = *write.principal.actor();
-    let actor = match by {
-        Actor::User { user } => StampActor::User(user),
-        Actor::Token { token, .. } => StampActor::Token(token),
-        Actor::System => StampActor::System,
-    };
+    let actor = crate::storage::stamp_actor(by)?;
     let source = write.principal.source().into();
     if own.draft_actor == Some(actor)
         && let Some(at) = own.draft_updated_at

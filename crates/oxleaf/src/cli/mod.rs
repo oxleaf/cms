@@ -171,6 +171,8 @@ mod tests {
             ("move_preview", "oxleaf:move:preview"),
             ("leaf_delete_check", "oxleaf:leaf-delete:check"),
             ("note_touch", "oxleaf:note:touch"),
+            ("extension_list", "oxleaf:extension:list"),
+            ("kit_stamp_create", "oxleaf:kit-stamp:create"),
         ];
         for (wire_name, command) in cases {
             assert_eq!(command_name(wire_name), command, "{wire_name}");

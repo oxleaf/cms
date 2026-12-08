@@ -79,56 +79,40 @@ impl FromStr for LeafAction {
 }
 
 /// A permission that is not a leaf action. A scoped capability is held on the sites an assignment
-/// covers; an install-wide one is held through any assignment. Lists of capabilities use the order
-/// of the variants.
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    Hash,
-    PartialOrd,
-    Ord,
-    Serialize,
-    Deserialize,
-    schemars::JsonSchema,
-)]
+/// covers; an install-wide one is held through any assignment. Lists of capabilities have the core
+/// ones in the order of the variants, then the extension ones in registration order.
+///
+/// The wire form of a core capability is its key (`users.manage`); that of an extension capability
+/// is the key it was declared with (`shop.variants.manage`). Reading a key back needs the
+/// registered set, so the JSON form reads only the core keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Capability {
     /// `redirects.view`, scoped.
-    #[serde(rename = "redirects.view")]
     RedirectsView,
     /// `redirects.manage`, scoped.
-    #[serde(rename = "redirects.manage")]
     RedirectsManage,
     /// `assets.view`, install-wide.
-    #[serde(rename = "assets.view")]
     AssetsView,
     /// `assets.upload`, install-wide.
-    #[serde(rename = "assets.upload")]
     AssetsUpload,
     /// `assets.edit`, install-wide.
-    #[serde(rename = "assets.edit")]
     AssetsEdit,
     /// `assets.delete`, install-wide.
-    #[serde(rename = "assets.delete")]
     AssetsDelete,
     /// `users.manage`, install-wide.
-    #[serde(rename = "users.manage")]
     UsersManage,
     /// `audit.view`, install-wide.
-    #[serde(rename = "audit.view")]
     AuditView,
     /// `tokens.manage_all`, install-wide.
-    #[serde(rename = "tokens.manage_all")]
     TokensManageAll,
     /// `trash.empty`, install-wide; a user actor only.
-    #[serde(rename = "trash.empty")]
     TrashEmpty,
+    /// A capability an extension declares: its key, scoped or install-wide as declared.
+    Extension(ExtensionCapability),
 }
 
 impl Capability {
-    /// Every capability, in declaration order.
+    /// Every core capability, in declaration order. Extension capabilities are not among them.
     pub const ALL: [Capability; 10] = [
         Capability::RedirectsView,
         Capability::RedirectsManage,
@@ -142,7 +126,7 @@ impl Capability {
         Capability::TrashEmpty,
     ];
 
-    /// The wire form, such as `users.manage`.
+    /// The wire form, such as `users.manage`, or an extension capability's key.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -156,16 +140,33 @@ impl Capability {
             Capability::AuditView => "audit.view",
             Capability::TokensManageAll => "tokens.manage_all",
             Capability::TrashEmpty => "trash.empty",
+            Capability::Extension(capability) => capability.key,
         }
     }
 
-    /// Whether the capability is held per site (`redirects.*`); the others are install-wide.
+    /// Whether the capability is held per site: `redirects.*`, and an extension capability declared
+    /// with [`ExtensionCapability::scoped`]. The others are install-wide.
     #[must_use]
     pub const fn is_scoped(self) -> bool {
-        matches!(
-            self,
-            Capability::RedirectsView | Capability::RedirectsManage
-        )
+        match self {
+            Capability::RedirectsView | Capability::RedirectsManage => true,
+            Capability::Extension(capability) => capability.scoped,
+            _ => false,
+        }
+    }
+
+    /// The core capability with this key; `None` for any other text, an extension key included.
+    #[must_use]
+    pub fn core(key: &str) -> Option<Capability> {
+        Capability::ALL
+            .into_iter()
+            .find(|capability| capability.as_str() == key)
+    }
+}
+
+impl From<ExtensionCapability> for Capability {
+    fn from(capability: ExtensionCapability) -> Capability {
+        Capability::Extension(capability)
     }
 }
 
@@ -178,11 +179,139 @@ impl fmt::Display for Capability {
 impl FromStr for Capability {
     type Err = UnknownWireForm;
 
+    /// A core capability; an extension key is not one without the registered set.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        Capability::ALL
-            .into_iter()
-            .find(|capability| capability.as_str() == text)
-            .ok_or_else(|| UnknownWireForm(text.to_owned()))
+        Capability::core(text).ok_or_else(|| UnknownWireForm(text.to_owned()))
+    }
+}
+
+impl Serialize for Capability {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for Capability {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let key = String::deserialize(deserializer)?;
+        Capability::core(&key).ok_or_else(|| serde::de::Error::custom(UnknownWireForm(key.clone())))
+    }
+}
+
+impl schemars::JsonSchema for Capability {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Capability".into()
+    }
+
+    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let core: Vec<&str> = Capability::ALL.iter().map(|c| c.as_str()).collect();
+        schemars::json_schema!({
+            "description": "A core capability, or the key of an extension capability.",
+            "anyOf": [
+                { "type": "string", "enum": core },
+                { "type": "string", "pattern": EXTENSION_CAPABILITY_PATTERN }
+            ]
+        })
+    }
+}
+
+/// The form of an extension capability's key in the JSON Schemas: a namespace, then one or more
+/// segments.
+const EXTENSION_CAPABILITY_PATTERN: &str = "^[a-z][a-z0-9]{1,23}(\\.[a-z][a-z0-9_]*)+$";
+
+/// A capability an extension declares, with its scope and the token scope that carries it. Built
+/// in `const` context, so it can be named in `ActionMeta::needs`:
+///
+/// ```ignore
+/// const MANAGE: ExtensionCapability = ExtensionCapability::install("shop.variants.manage")
+///     .token_with(LeafAction::Edit);
+/// ```
+///
+/// Two values are the same capability when their keys are equal; the declaration an extension
+/// registers decides its scope and its token rule.
+#[derive(Clone, Copy, Debug)]
+pub struct ExtensionCapability {
+    key: &'static str,
+    scoped: bool,
+    token: Option<LeafAction>,
+}
+
+impl ExtensionCapability {
+    /// An install-wide capability: held through any assignment whose role has it. No token
+    /// carries it unless [`token_with`](Self::token_with) says so.
+    #[must_use]
+    pub const fn install(key: &'static str) -> ExtensionCapability {
+        ExtensionCapability {
+            key,
+            scoped: false,
+            token: None,
+        }
+    }
+
+    /// A scoped capability: held on the sites an assignment whose role has it covers, whatever its
+    /// panel limit. No token carries it unless [`token_with`](Self::token_with) says so.
+    #[must_use]
+    pub const fn scoped(key: &'static str) -> ExtensionCapability {
+        ExtensionCapability {
+            key,
+            scoped: true,
+            token: None,
+        }
+    }
+
+    /// An agent token carries the capability when its owner holds it and the token's scopes have
+    /// this leaf action (`view`, `edit`, `publish` or `delete`): on at least one site for an
+    /// install-wide capability, on the site for a scoped one.
+    #[must_use]
+    pub const fn token_with(self, scope: LeafAction) -> ExtensionCapability {
+        ExtensionCapability {
+            token: Some(scope),
+            ..self
+        }
+    }
+
+    /// The key, such as `shop.variants.manage`.
+    #[must_use]
+    pub const fn key(&self) -> &'static str {
+        self.key
+    }
+
+    /// Whether the capability is held per site.
+    #[must_use]
+    pub const fn is_scoped(&self) -> bool {
+        self.scoped
+    }
+
+    /// The token scope that carries the capability; `None` when no token carries it.
+    #[must_use]
+    pub const fn token_scope(&self) -> Option<LeafAction> {
+        self.token
+    }
+}
+
+impl PartialEq for ExtensionCapability {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
+impl Eq for ExtensionCapability {}
+
+impl std::hash::Hash for ExtensionCapability {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.key.hash(state);
+    }
+}
+
+impl PartialOrd for ExtensionCapability {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ExtensionCapability {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.key.cmp(other.key)
     }
 }
 
@@ -217,6 +346,8 @@ pub struct Role {
     /// As declared, without `view` implied.
     actions: Vec<LeafAction>,
     capabilities: Vec<Capability>,
+    /// Declared with `all_capabilities`: every capability registered at boot.
+    all: bool,
 }
 
 impl Role {
@@ -230,6 +361,7 @@ impl Role {
             descriptions: Vec::new(),
             actions: Vec::new(),
             capabilities: Vec::new(),
+            all: false,
         }
     }
 
@@ -264,7 +396,17 @@ impl Role {
         self
     }
 
+    /// Every capability registered at boot: the ten core ones and every capability a registered
+    /// extension declares.
+    #[must_use]
+    pub fn all_capabilities(mut self) -> Role {
+        self.all = true;
+        self
+    }
+
     /// The five default roles, in this order: administrator, publisher, editor, translator, viewer.
+    /// The administrator holds every capability registered at boot, those of the extensions
+    /// included; the other four hold no extension capability.
     #[must_use]
     pub fn defaults() -> Vec<Role> {
         use Capability::{
@@ -276,7 +418,7 @@ impl Role {
             Role::new("administrator")
                 .label("en", "Administrator")
                 .allow([View, Edit, Publish, Delete, Move])
-                .capabilities(Capability::ALL),
+                .all_capabilities(),
             Role::new("publisher")
                 .label("en", "Publisher")
                 .allow([View, Edit, Publish, Delete, Move])
@@ -321,6 +463,8 @@ pub enum RoleError {
     Duplicate { role: String },
     /// A label or description names a language other than `en` or `nl`.
     UnknownLanguage { role: String, language: String },
+    /// The role names an extension capability that no registered extension declares.
+    UnknownCapability { role: String, key: String },
     /// No registered role holds `users.manage`, so nobody could manage users.
     NoUsersManage,
 }
@@ -341,6 +485,10 @@ impl fmt::Display for RoleError {
             RoleError::UnknownLanguage { role, language } => write!(
                 f,
                 "unknown admin language \"{language}\" in role \"{role}\": labels and descriptions take en or nl"
+            ),
+            RoleError::UnknownCapability { role, key } => write!(
+                f,
+                "unknown capability {key} in role \"{role}\": no registered extension declares it"
             ),
             RoleError::NoUsersManage => f.write_str(
                 "no role holds users.manage: register a role with Capability::UsersManage",
@@ -375,6 +523,9 @@ impl std::error::Error for RoleErrors {}
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Roles {
     roles: Vec<RegisteredRole>,
+    /// Every capability registered at boot: the core ones, then the extension ones in
+    /// registration order.
+    registered: Vec<Capability>,
 }
 
 impl Roles {
@@ -400,6 +551,17 @@ impl Roles {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.roles.is_empty()
+    }
+
+    /// Every capability registered at boot, in the order lists of capabilities use: the ten core
+    /// ones, then the extension ones in registration order, each as its extension declared it.
+    #[must_use]
+    pub fn capabilities(&self) -> &[Capability] {
+        if self.registered.is_empty() {
+            &Capability::ALL
+        } else {
+            &self.registered
+        }
     }
 }
 
@@ -472,14 +634,19 @@ fn text_in<'a>(texts: &'a [(String, String)], language: &str) -> Option<&'a str>
     find(language).or_else(|| find("en"))
 }
 
-/// Boot check 4: the registered roles as they apply, or every error. Reads no table.
+/// Boot check 4: the registered roles as they apply, or every error. Reads no table. `extensions`
+/// are the capabilities the registered extensions declare, in registration order: a role's
+/// extension capabilities and `all_capabilities` resolve against them.
 ///
 /// # Errors
 ///
-/// [`RoleErrors`]: per role in registration order an invalid handle, a duplicate handle and each
-/// label or description in another language than `en` or `nl`; then, when no role holds
-/// `users.manage`, that error.
-pub(crate) fn validate(declared: &[Role]) -> Result<Roles, RoleErrors> {
+/// [`RoleErrors`]: per role in registration order an invalid handle, a duplicate handle, each
+/// label or description in another language than `en` or `nl` and each extension capability no
+/// registered extension declares; then, when no role holds `users.manage`, that error.
+pub(crate) fn validate(
+    declared: &[Role],
+    extensions: &[ExtensionCapability],
+) -> Result<Roles, RoleErrors> {
     let mut errors = Vec::new();
     for (index, role) in declared.iter().enumerate() {
         let handle = role.handle.to_owned();
@@ -508,10 +675,23 @@ pub(crate) fn validate(declared: &[Role]) -> Result<Roles, RoleErrors> {
                 });
             }
         }
+        let mut unknown: Vec<&str> = Vec::new();
+        for capability in &role.capabilities {
+            if let Capability::Extension(capability) = capability
+                && !extensions.contains(capability)
+                && !unknown.contains(&capability.key())
+            {
+                unknown.push(capability.key());
+                errors.push(RoleError::UnknownCapability {
+                    role: handle.clone(),
+                    key: capability.key().to_owned(),
+                });
+            }
+        }
     }
     if !declared
         .iter()
-        .any(|role| role.capabilities.contains(&Capability::UsersManage))
+        .any(|role| role.all || role.capabilities.contains(&Capability::UsersManage))
     {
         errors.push(RoleError::NoUsersManage);
     }
@@ -519,6 +699,10 @@ pub(crate) fn validate(declared: &[Role]) -> Result<Roles, RoleErrors> {
         return Err(RoleErrors(errors));
     }
 
+    let registered: Vec<Capability> = Capability::ALL
+        .into_iter()
+        .chain(extensions.iter().copied().map(Capability::Extension))
+        .collect();
     let roles = declared
         .iter()
         .map(|role| {
@@ -533,14 +717,15 @@ pub(crate) fn validate(declared: &[Role]) -> Result<Roles, RoleErrors> {
                         role.actions.contains(action) || (implied && *action == LeafAction::View)
                     })
                     .collect(),
-                capabilities: Capability::ALL
-                    .into_iter()
-                    .filter(|capability| role.capabilities.contains(capability))
+                capabilities: registered
+                    .iter()
+                    .copied()
+                    .filter(|capability| role.all || role.capabilities.contains(capability))
                     .collect(),
             }
         })
         .collect();
-    Ok(Roles { roles })
+    Ok(Roles { roles, registered })
 }
 
 fn owned(texts: &[(&'static str, &'static str)]) -> Vec<(String, String)> {
@@ -615,17 +800,20 @@ mod tests {
 
     #[test]
     fn any_leaf_action_implies_view_and_lists_follow_12_1() {
-        let roles = validate(&[
-            manager(),
-            Role::new("edit-only").allow([Edit]),
-            Role::new("mixed").allow([Move, Edit, Move]).capabilities([
-                UsersManage,
-                RedirectsView,
-                AssetsView,
-                RedirectsView,
-            ]),
-            Role::new("nothing"),
-        ])
+        let roles = validate(
+            &[
+                manager(),
+                Role::new("edit-only").allow([Edit]),
+                Role::new("mixed").allow([Move, Edit, Move]).capabilities([
+                    UsersManage,
+                    RedirectsView,
+                    AssetsView,
+                    RedirectsView,
+                ]),
+                Role::new("nothing"),
+            ],
+            &[],
+        )
         .expect("valid roles");
 
         assert_eq!(roles.get("edit-only").unwrap().leaf_actions(), [View, Edit]);
@@ -645,13 +833,16 @@ mod tests {
 
     #[test]
     fn labels_fall_back_to_english_then_to_the_humanized_handle() {
-        let roles = validate(&[
-            manager().label("en", "Manager").label("nl", "Beheerder"),
-            Role::new("edit-only").description("en", "Edits"),
-            Role::new("renamed")
-                .label("en", "First")
-                .label("en", "Second"),
-        ])
+        let roles = validate(
+            &[
+                manager().label("en", "Manager").label("nl", "Beheerder"),
+                Role::new("edit-only").description("en", "Edits"),
+                Role::new("renamed")
+                    .label("en", "First")
+                    .label("en", "Second"),
+            ],
+            &[],
+        )
         .expect("valid roles");
 
         let manager = roles.get("manager").unwrap();
@@ -667,12 +858,15 @@ mod tests {
 
     #[test]
     fn every_role_error_is_reported_in_registration_order() {
-        let errors = validate(&[
-            Role::new("Manager").label("de", "Leiter"),
-            Role::new("twin"),
-            Role::new("twin").description("fr", "x").label("fr", "y"),
-            Role::new("twin"),
-        ])
+        let errors = validate(
+            &[
+                Role::new("Manager").label("de", "Leiter"),
+                Role::new("twin"),
+                Role::new("twin").description("fr", "x").label("fr", "y"),
+                Role::new("twin"),
+            ],
+            &[],
+        )
         .expect_err("invalid roles");
 
         assert_eq!(
@@ -708,14 +902,14 @@ mod tests {
     #[test]
     fn no_roles_at_all_is_the_missing_users_manage() {
         assert_eq!(
-            validate(&[]).expect_err("no roles").0,
+            validate(&[], &[]).expect_err("no roles").0,
             [RoleError::NoUsersManage]
         );
     }
 
     #[test]
     fn the_defaults_are_the_five_roles_of_admin_ux_4_7() {
-        let roles = validate(&Role::defaults()).expect("valid roles");
+        let roles = validate(&Role::defaults(), &[]).expect("valid roles");
         let summary: Vec<(String, String, Vec<&str>, Vec<&str>)> = roles
             .iter()
             .map(|role| {
@@ -774,7 +968,7 @@ mod tests {
 
     #[test]
     fn the_test_admin_holds_everything() {
-        let roles = validate(&[Role::test_admin()]).expect("valid roles");
+        let roles = validate(&[Role::test_admin()], &[]).expect("valid roles");
         let admin = roles.get("admin").unwrap();
         assert_eq!(admin.leaf_actions(), LeafAction::ALL);
         assert_eq!(admin.capabilities(), Capability::ALL);
