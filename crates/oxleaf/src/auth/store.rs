@@ -11,7 +11,7 @@
 //! These functions check nothing: the operations that call them (`provision`, sign-in, the
 //! invitation and reset flows, the actions) own the rules.
 
-use laravel::db::{AnyRow, Builder, FromRow, Value, col, values};
+use laravel::db::{Builder, FromRow, Row, Value, col, values};
 use laravel::hash::PasswordHash;
 use laravel::model::Model;
 use laravel::time::Timestamp;
@@ -678,7 +678,7 @@ impl std::fmt::Debug for TokenRecord {
 
 /// A row with the columns `user_id`, `expires_at`, `status`, `name`, `email` and `email_key`.
 impl FromRow for TokenRecord {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         Ok(TokenRecord {
             user: row.try_get("user_id")?,
             expires_at: row.try_get("expires_at")?,
@@ -691,7 +691,7 @@ impl FromRow for TokenRecord {
 }
 
 /// The `status` column of a row that joins `oxleaf_users`.
-fn status_of(row: &AnyRow) -> laravel::Result<UserStatus> {
+fn status_of(row: &Row) -> laravel::Result<UserStatus> {
     let status = row.try_get::<String>("status")?;
     status.parse().map_err(|_| {
         laravel::Error::msg(format!(
@@ -817,7 +817,7 @@ pub(crate) struct SessionRecord {
 
 /// A row with the columns `id`, `user_id`, `created_at`, `last_active_at` and `status`.
 impl FromRow for SessionRecord {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         Ok(SessionRecord {
             id: row.try_get("id")?,
             user: row.try_get("user_id")?,

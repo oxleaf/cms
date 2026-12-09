@@ -1706,7 +1706,8 @@ pub(crate) async fn load_seed(db: Db, url: &str, seed: Fixture, assets: &Path) {
         let connection = manager
             .default_connection()
             .unwrap_or_else(|error| panic!("the {} seed's database: {error:#}", seed.name()));
-        super::snapshot::write_database(crate::storage::Backend::Postgres, &connection)
+        let base_path = app.config().app.base_path.clone();
+        super::snapshot::write_database(crate::storage::Backend::Postgres, &connection, &base_path)
             .await
             .unwrap_or_else(|error| {
                 panic!(

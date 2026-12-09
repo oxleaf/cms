@@ -1,11 +1,11 @@
 //! `oxleaf_relations`, the relation index, built with the framework's schema builder. `target_id`
 //! is not a foreign key: a target may be in the trash, purged, or in another site group.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::storage::migration::Columns;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let relations = Columns::new(tx)?;
     tx.schema()
         .create("oxleaf_relations", |table| {

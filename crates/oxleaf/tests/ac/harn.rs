@@ -95,10 +95,20 @@ async fn ac_harn_16_an_app_runs_on_the_database_of_the_process_at_a_supported_ve
                 &[],
             )
             .await;
-            let inserted = framework_execute(
+            framework_execute(
                 &mut tx,
                 "INSERT INTO harn_scratch (body) VALUES ($1)",
                 &[json!("scratch")],
+            )
+            .await;
+            // The change count of an FTS5 insert includes the rows of the table's shadow tables
+            // (the driver reads `sqlite3_total_changes`), so the rows are counted by copying
+            // them into a plain table.
+            framework_execute(&mut tx, "CREATE TABLE harn_scratch_rows (body text)", &[]).await;
+            let inserted = framework_execute(
+                &mut tx,
+                "INSERT INTO harn_scratch_rows (body) SELECT body FROM harn_scratch",
+                &[],
             )
             .await;
             assert_eq!(inserted, 1);
@@ -131,7 +141,6 @@ async fn ac_harn_16_an_app_runs_on_the_database_of_the_process_at_a_supported_ve
 #[laravel::test]
 async fn ac_harn_18_a_postgres_database_is_dropped_with_the_last_handle() {
     oxleaf::testing::skip_unless_db!(Db::Postgres);
-    use laravel::db::sqlx::{self, Connection as _};
 
     let app = harness_mini::builder().build().await;
     let name = database_name(&app).await;
@@ -140,16 +149,15 @@ async fn ac_harn_18_a_postgres_database_is_dropped_with_the_last_handle() {
     drop(app);
 
     let maintenance = std::env::var("OXLEAF_TEST_PG_URL").expect("the cluster's URL");
-    let mut connection = sqlx::postgres::PgConnection::connect(&maintenance)
-        .await
-        .expect("the maintenance database answers");
-    let found: Option<i32> = sqlx::query_scalar("SELECT 1 FROM pg_database WHERE datname = $1")
-        .bind(&name)
-        .fetch_optional(&mut connection)
+    let connection = oxleaf::testing::database_connection(&maintenance);
+    let found = connection
+        .query("SELECT 1 AS found FROM pg_database WHERE datname = $1")
+        .bind(name.as_str())
+        .select_one()
         .await
         .expect("the databases are listed");
-    let _ = connection.close().await;
-    assert_eq!(found, None, "{name} is still there");
+    connection.close().await;
+    assert!(found.is_none(), "{name} is still there");
 }
 
 #[laravel::test]
@@ -1189,16 +1197,21 @@ async fn the_database_is_read_as_json_rows() {
             &[json!(1)],
         )
         .await;
+    // A SQLite row has no declared column type, so a boolean reads as its integer there.
+    let (yes, no) = match app.db() {
+        Db::Sqlite => (json!(1), json!(0)),
+        Db::Postgres => (json!(true), json!(false)),
+    };
     assert_eq!(
         rows.iter().cloned().map(Value::Object).collect::<Vec<_>>(),
         [
             json!({
                 "id": "0b9f4a6e-1c2d-4e3f-8a9b-0c1d2e3f4a5b", "title": "One", "position": 1, "weight": 2.5,
-                "done": true, "created_at": "2026-12-01T12:00:00.000Z", "note": null
+                "done": yes, "created_at": "2026-12-01T12:00:00.000Z", "note": null
             }),
             json!({
                 "id": "7c1e2d3f-4a5b-4c6d-9e8f-0a1b2c3d4e5f", "title": "Two", "position": 2, "weight": null,
-                "done": false, "created_at": "2026-12-01T12:00:01.500Z", "note": "second"
+                "done": no, "created_at": "2026-12-01T12:00:01.500Z", "note": "second"
             }),
         ]
     );
@@ -1243,6 +1256,22 @@ async fn the_database_is_read_as_json_rows() {
         Db::Postgres => assert_eq!(documents[0]["document"], stored),
     }
     assert_eq!(documents[1]["document"], Value::Null);
+
+    // On Postgres the kit tells `json` and `jsonb` from text by the type name in the error of a
+    // typed read that fails; text that holds JSON stays a string.
+    if app.db() == Db::Postgres {
+        let typed = database
+            .query(
+                "SELECT CAST('{\"a\":1}' AS text) AS text, CAST('{\"a\":1}' AS json) AS json, \
+                 CAST('{\"a\":1}' AS jsonb) AS jsonb, CAST(1.5 AS numeric) AS fraction",
+                &[],
+            )
+            .await;
+        assert_eq!(
+            Value::Object(typed[0].clone()),
+            json!({ "text": "{\"a\":1}", "json": { "a": 1 }, "jsonb": { "a": 1 }, "fraction": 1.5 })
+        );
+    }
 }
 
 #[laravel::test]

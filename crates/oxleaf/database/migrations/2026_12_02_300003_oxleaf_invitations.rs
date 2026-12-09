@@ -1,11 +1,11 @@
 //! `oxleaf_invitations` and `oxleaf_password_resets`, built with the framework's schema builder. A
 //! token is stored only as its hash; a user has at most one pending invitation.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::storage::migration::Columns;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let mut invitations = Columns::new(tx)?;
     tx.schema()
         .create("oxleaf_invitations", |table| {

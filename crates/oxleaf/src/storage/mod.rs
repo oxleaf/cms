@@ -50,6 +50,9 @@ pub use self::backend::Backend;
 pub use self::contract::{Storage, StorageRead};
 pub use self::document::{DocKind, Document, ENVELOPE_FORMAT, Fields, Variant};
 pub use self::error::StorageError;
+/// The test kit's own statements, through storage's statement wrapper.
+#[cfg(feature = "testing")]
+pub(crate) use self::exec::KitStatement;
 /// How the other modules run their statements inside a `Tx` (`Tx::framework`) or on committed
 /// state (`Reader`), how they read a `json` column, and what a `Tx` shares with its storage
 /// handle.
@@ -103,7 +106,7 @@ pub use crate::search::AssetSearchDoc;
 /// cargo feature (`postgres`, `sqlite`) is off, and for a connection whose `time_precision` is
 /// below 3.
 pub fn open(
-    connection: laravel::db::AnyConnection,
+    connection: laravel::db::Connection,
     schema: std::sync::Arc<crate::schema::SchemaDescription>,
     sites: std::sync::Arc<crate::site::SiteRegistry>,
     clock: std::sync::Arc<dyn crate::clock::Clock>,
@@ -119,7 +122,7 @@ pub fn open(
 ///
 /// As [`open`].
 pub(crate) fn open_with_roles(
-    connection: laravel::db::AnyConnection,
+    connection: laravel::db::Connection,
     schema: std::sync::Arc<crate::schema::SchemaDescription>,
     sites: std::sync::Arc<crate::site::SiteRegistry>,
     clock: std::sync::Arc<dyn crate::clock::Clock>,
@@ -140,7 +143,7 @@ const MIN_TIME_PRECISION: u8 = 3;
 ///
 /// `StorageError::UnsupportedDatabase` for a driver other than Postgres and SQLite, and for a
 /// connection whose `time_precision` is below 3.
-fn backend_of(connection: &laravel::db::AnyConnection) -> Result<Backend, StorageError> {
+fn backend_of(connection: &laravel::db::Connection) -> Result<Backend, StorageError> {
     let driver = connection.driver();
     let backend = Backend::try_from(driver)?;
     let precision = connection.configuration().time_precision;

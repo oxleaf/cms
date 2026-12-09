@@ -2,11 +2,11 @@
 //! asset on one site, keyed by both. A row exists only while one of the two is not empty; a row for
 //! a site the code no longer defines is kept and ignored.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::storage::migration::Columns;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let meta = Columns::new(tx)?;
     tx.schema()
         .create("oxleaf_asset_meta", |table| {

@@ -5,11 +5,11 @@
 //! foreign key to a column without one. The root rule is a partial unique index, which the
 //! builder has no form for.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::storage::migration::Columns;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let trees = Columns::new(tx)?;
     tx.schema()
         .create("oxleaf_trees", |table| {

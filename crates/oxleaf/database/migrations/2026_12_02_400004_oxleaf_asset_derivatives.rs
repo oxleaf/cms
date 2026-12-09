@@ -3,11 +3,11 @@
 //! ad-hoc derivative; `storage_key` is the key after the asset's prefix; `size` is null until the
 //! derivative is `ready`. No time column has a default.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::storage::migration::Columns;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let mut derivatives = Columns::new(tx)?;
     tx.schema()
         .create("oxleaf_asset_derivatives", |table| {

@@ -1,11 +1,11 @@
 //! `oxleaf_localizations`, built with the framework's schema builder. A row with `state = 'absent'`
 //! is a placeholder. The path rule is a partial unique index, which the builder has no form for.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::storage::migration::Columns;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let mut localizations = Columns::new(tx)?;
     tx.schema()
         .create("oxleaf_localizations", |table| {

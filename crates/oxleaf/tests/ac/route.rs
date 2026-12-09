@@ -155,25 +155,33 @@ async fn ac_route_11_head_has_the_status_of_get_and_no_body() {
 }
 
 #[laravel::test]
-async fn ac_route_12_another_method_is_refused_after_the_csrf_check() {
+async fn ac_route_12_another_method_gets_the_frameworks_not_found_without_a_session() {
     let app = TestApp::fixture(Fixture::Ux).await;
+    let request = |method: &'static str, fetch_site: &'static str| {
+        app.request(method, "/about")
+            .site("demo-en")
+            .header("sec-fetch-site", fetch_site)
+            .send()
+    };
 
-    let cross_site = app
-        .request("POST", "/about")
-        .site("demo-en")
-        .header("sec-fetch-site", "cross-site")
-        .send()
-        .await;
-    let same_origin = app
-        .request("POST", "/about")
-        .site("demo-en")
-        .header("sec-fetch-site", "same-origin")
-        .send()
-        .await;
+    let responses = [
+        request("POST", "cross-site").await,
+        request("POST", "same-origin").await,
+        request("PUT", "same-origin").await,
+        request("DELETE", "same-origin").await,
+    ];
 
-    assert_eq!(cross_site.status, 419, "{}", cross_site.text());
-    assert_eq!(same_origin.status, 405, "{}", same_origin.text());
-    assert_eq!(same_origin.header("allow"), Some("GET, HEAD"));
+    for response in &responses {
+        assert_eq!(response.status, 404, "{}", response.text());
+        assert!(
+            !response
+                .headers
+                .iter()
+                .any(|(name, _)| name == "set-cookie"),
+            "{:?}",
+            response.headers
+        );
+    }
 }
 
 #[laravel::test]

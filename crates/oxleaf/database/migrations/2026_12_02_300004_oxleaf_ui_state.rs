@@ -1,11 +1,11 @@
 //! `oxleaf_ui_state`, built with the framework's schema builder: one row per user, `recent_leaves`
 //! a JSON array of `{ leaf, site }`, newest first, at most 5.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::storage::migration::Columns;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let state = Columns::new(tx)?;
     tx.schema()
         .create("oxleaf_ui_state", |table| {

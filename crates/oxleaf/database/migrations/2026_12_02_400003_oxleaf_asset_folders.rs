@@ -2,11 +2,11 @@
 //! as entered and its key, the path in ASCII lowercase, which is unique. The identifier is internal
 //! and never leaves the module. No time column has a default.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::storage::migration::Columns;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let mut folders = Columns::new(tx)?;
     tx.schema()
         .create("oxleaf_asset_folders", |table| {

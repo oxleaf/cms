@@ -3,7 +3,7 @@
 //! reasons a write cannot happen, the stored status as a SQL expression, stored titles and their
 //! sort keys, and the stamp's columns.
 
-use laravel::db::{AnyRow, FromRow};
+use laravel::db::{FromRow, Row};
 use laravel::time::Timestamp;
 use uuid::Uuid;
 
@@ -23,10 +23,7 @@ pub(crate) fn corrupt(what: &str) -> laravel::Error {
 
 /// The stored actor of a write and its names, from the columns `<prefix>kind`, `<prefix>id`,
 /// `<prefix>user_id`, `<prefix>name` and `<prefix>token_name`.
-pub(crate) fn actor(
-    row: &AnyRow,
-    prefix: &str,
-) -> laravel::Result<(Option<StampActor>, StampNames)> {
+pub(crate) fn actor(row: &Row, prefix: &str) -> laravel::Result<(Option<StampActor>, StampNames)> {
     let actor = match row.try_get::<Option<String>>(format!("{prefix}kind"))? {
         None => None,
         Some(kind) => Some(
@@ -43,7 +40,7 @@ pub(crate) fn actor(
 }
 
 /// The state of a localization row, from its column `state`.
-fn state(row: &AnyRow) -> laravel::Result<LocalizationState> {
+fn state(row: &Row) -> laravel::Result<LocalizationState> {
     LocalizationState::from_stored(&row.try_get::<String>("state")?)
         .ok_or_else(|| corrupt("an unknown state"))
 }
@@ -79,7 +76,7 @@ pub(crate) const SUMMARY_COLUMNS: &str = "l.id, l.site_group, l.content_type, l.
      ds.revision AS scheduled_revision";
 
 /// A summary from a row with the columns of [`SUMMARY_COLUMNS`].
-pub(crate) fn summary(row: &AnyRow) -> laravel::Result<LeafSummary> {
+pub(crate) fn summary(row: &Row) -> laravel::Result<LeafSummary> {
     let (draft_actor, draft_actor_names) = actor(row, "draft_actor_")?;
     let status = Status::from_wire(&row.try_get::<String>("status")?)
         .ok_or_else(|| corrupt("an unknown status"))?;
@@ -122,7 +119,7 @@ pub(crate) fn summary(row: &AnyRow) -> laravel::Result<LeafSummary> {
 pub(crate) struct SummaryRow(pub(crate) LeafSummary);
 
 impl FromRow for SummaryRow {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         summary(row).map(SummaryRow)
     }
 }
@@ -158,7 +155,7 @@ pub(crate) struct LocRow {
 /// A row of [`read_rows`]: `doc_hash` and `body` are `NULL` when the read joined no stored copy
 /// or did not ask for its envelope.
 impl FromRow for LocRow {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         let (draft_actor, draft_actor_names) = actor(row, "draft_actor_")?;
         Ok(LocRow {
             content_type: row.try_get("content_type")?,
@@ -299,12 +296,14 @@ pub(crate) fn in_group(shared: &Shared, group: &str, site: &str) -> bool {
 
 /// The stored status as a SQL expression over a localization row, the first match top down. Each
 /// argument is the expression of an input after the write: `reachable`, the working draft's hash,
-/// the live version's hash and the scheduled snapshot's hash (`NULL` when there is none).
+/// the live version's hash and the scheduled snapshot's hash (`NULL` when there is none). The two
+/// `NULL` tests cast their expression to text: a hash can be a text parameter, which the framework
+/// sends to Postgres without a type, and `IS NULL` gives it none.
 pub(crate) fn status_case(reachable: &str, draft: &str, live: &str, scheduled: &str) -> String {
     format!(
         "CASE WHEN state <> 'enabled' OR NOT {reachable} THEN 'disabled' \
-         WHEN {scheduled} IS NOT NULL THEN 'scheduled' \
-         WHEN {live} IS NULL THEN 'draft' \
+         WHEN CAST({scheduled} AS text) IS NOT NULL THEN 'scheduled' \
+         WHEN CAST({live} AS text) IS NULL THEN 'draft' \
          WHEN {live} = {draft} THEN 'published' \
          ELSE 'changed' END"
     )

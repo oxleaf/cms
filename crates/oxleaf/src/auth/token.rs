@@ -19,7 +19,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use laravel::db::{AnyRow, Builder, FromRow, Value, col, values};
+use laravel::db::{Builder, FromRow, Row, Value, col, values};
 use laravel::model::Model;
 use laravel::time::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -345,7 +345,7 @@ impl From<models::Token> for TokenRecord {
 
 /// A row of the token columns of a join with the owner's `owner_name` and `owner_status`.
 impl FromRow for FoundToken {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         let scopes = row.try_get::<StoredJson>("scopes")?.0;
         let status = row.try_get::<String>("owner_status")?;
         Ok(FoundToken {

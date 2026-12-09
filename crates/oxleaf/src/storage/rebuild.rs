@@ -21,7 +21,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use laravel::time::Timestamp;
 
 use super::derived::{self, Derived, LeafDoc};
-use laravel::db::{AnyRow, FromRow, Value};
+use laravel::db::{FromRow, Row, Value};
 
 use super::exec::{Exec, Shared};
 use super::index_state::{self, LAYOUT_SCOPE};
@@ -155,7 +155,7 @@ struct LeafRec {
 }
 
 impl FromRow for LeafRec {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         Ok(LeafRec {
             id: row.try_get("id")?,
             seq: row.try_get("seq")?,
@@ -294,7 +294,7 @@ const LOC_COLUMNS: &str = "c.leaf_id, c.site, c.state, c.reachable, c.status, c.
      c.scheduled_hash, c.draft_derived, c.live_derived, c.draft_updated_at";
 
 impl FromRow for LocRec {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         let corrupt =
             |what: &str| laravel::Error::msg(format!("a stored localization holds {what}"));
         Ok(LocRec {

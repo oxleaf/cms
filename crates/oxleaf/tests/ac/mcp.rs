@@ -1313,8 +1313,8 @@ async fn ac_mcp_07_a_legacy_client_initializes_and_lists_tools_without_a_session
 
 /// `/mcp` sits in the route domain of the admin's host: on another host name it is an unrouted
 /// path of the site, so the request never reaches `AgentTokenAuth` and even without a token there
-/// is no 401. A cross-site `POST` stops at the CSRF check of the `web` group (419); a same-origin
-/// one reaches the site handler, which answers only `GET` and `HEAD` (405).
+/// is no 401. A fallback route receives only `GET` and `HEAD`, so the framework answers a `POST`,
+/// cross-site or same-origin, with its 404 before the `web` group runs.
 #[laravel::test]
 async fn on_another_host_mcp_answers_before_the_token_is_checked() {
     let app = ux().await;
@@ -1331,15 +1331,14 @@ async fn on_another_host_mcp_answers_before_the_token_is_checked() {
         .call("tools/list", json!({}))
         .await;
 
-    assert_eq!(response.http_status, Some(419), "{:#}", response.message);
+    assert_eq!(response.http_status, Some(404), "{:#}", response.message);
     assert_eq!(response.header("www-authenticate"), None);
     assert_eq!(
         same_origin.http_status,
-        Some(405),
+        Some(404),
         "{:#}",
         same_origin.message
     );
-    assert_eq!(same_origin.header("allow"), Some("GET, HEAD"));
     assert_eq!(same_origin.header("www-authenticate"), None);
 }
 

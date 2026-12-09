@@ -8,11 +8,11 @@
 //!
 //! The leaf has no foreign key: removing a leaf removes its schedules in the same transaction.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::storage::migration::Columns;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let mut schedules = Columns::new(tx)?;
     tx.schema()
         .create("oxleaf_schedules", |table| {

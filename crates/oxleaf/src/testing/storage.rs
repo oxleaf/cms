@@ -31,7 +31,7 @@ pub async fn framework_execute(tx: &mut Tx, sql: &str, params: &[Value]) -> u64 
     }
 }
 
-fn bound(param: &Value) -> Bound<'static> {
+pub(super) fn bound(param: &Value) -> Bound<'static> {
     match param {
         Value::Null => Bound::Text(None),
         Value::Bool(value) => Bound::Boolean(Some(*value)),

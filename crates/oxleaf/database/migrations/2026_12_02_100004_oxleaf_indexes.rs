@@ -1,6 +1,6 @@
 //! The four typed index tables and `oxleaf_index_state`, built with the framework's schema builder.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 use laravel::db::schema::Blueprint;
 
 use crate::storage::migration::Columns;
@@ -18,7 +18,7 @@ fn key_columns(columns: &Columns, table: &mut Blueprint) {
 const PRIMARY_KEY: [&str; 5] = ["leaf_id", "site", "variant", "field", "ord"];
 const VALUE_INDEX: [&str; 5] = ["site", "variant", "content_type", "field", "value"];
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let text = Columns::new(tx)?;
     tx.schema()
         .create("oxleaf_index_text", |table| {

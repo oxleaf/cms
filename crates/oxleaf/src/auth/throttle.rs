@@ -65,7 +65,7 @@ pub(crate) enum Attempt {
 
 /// The connection the throttle counts on: the default connection opted out of any transaction its
 /// task has open, so a count commits at once and a caller's rollback cannot undo it.
-pub(crate) fn connection(reader: &Reader) -> laravel::db::AnyConnection {
+pub(crate) fn connection(reader: &Reader) -> laravel::db::Connection {
     reader.connection().clone().outside_transaction()
 }
 

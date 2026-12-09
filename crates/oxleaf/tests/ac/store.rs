@@ -3600,37 +3600,27 @@ async fn a_checked_write_waits_for_the_row_and_then_sees_the_committed_version()
 
 #[laravel::test]
 async fn busy_is_reported_when_another_connection_holds_the_sqlite_write_lock() {
-    use laravel::db::sqlx::{self, Sqlite};
-
     let app = TestApp::fixture(Fixture::Ux).await;
     if app.db() != Db::Sqlite {
         return;
     }
     let storage = app.storage();
     // Another writer of the database that is not this process's storage (a CLI command beside the
-    // server): a connection of its own in a write transaction.
-    let manager = app.resolve::<laravel::db::DatabaseManager>();
-    let mut other = manager
-        .default_connection()
-        .expect("the default connection")
-        .typed::<Sqlite>()
-        .expect("a SQLite connection")
-        .acquire()
-        .await
-        .expect("a connection");
-    sqlx::query("BEGIN IMMEDIATE")
-        .execute(&mut *other)
+    // server): a connection of its own in a write transaction. The framework begins with a plain
+    // `BEGIN`, so the transaction takes the database's write lock with its first write.
+    let connection = app.database().connection().await;
+    let mut other = connection.begin().await.expect("a transaction");
+    other
+        .query("UPDATE oxleaf_trees SET tree_version = tree_version WHERE 0")
+        .statement()
         .await
         .expect("the other writer holds the lock");
 
     let started = std::time::Instant::now();
     let refused = storage.begin().await.map(drop);
     let waited = started.elapsed();
-    sqlx::query("ROLLBACK")
-        .execute(&mut *other)
-        .await
-        .expect("the other writer lets go");
-    drop(other);
+    other.rollback().await.expect("the other writer lets go");
+    connection.close().await;
 
     // The database lock is waited for up to 5 seconds, then reported as Busy.
     assert_eq!(refused, Err(StorageError::Busy));
@@ -6026,5 +6016,45 @@ async fn ac_store_94_a_callers_rollback_undoes_a_dispatch_its_audit_entry_and_it
     assert_eq!(
         serde_json::to_value(&log[0]).expect("serializes")["action"],
         "UpdateAccount"
+    );
+}
+
+#[laravel::test]
+async fn ac_store_96_placeholders_bind_by_their_number_on_both_databases() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let storage = app.storage();
+    let mut tx = storage.begin().await.expect("a transaction");
+
+    // Out of text order: on SQLite a `$n` would take the value of its first appearance.
+    let inserted = framework_execute(
+        &mut tx,
+        "INSERT INTO oxleaf_index_state (scope, fingerprint, rebuilt_at) VALUES ($3, $1, $2)",
+        &[
+            json!("f"),
+            json!("2026-12-01T12:00:05.250Z"),
+            json!("probe"),
+        ],
+    )
+    .await;
+    tx.commit().await.expect("committed");
+
+    assert_eq!(inserted, 1);
+    let rows = app
+        .database()
+        .query(
+            "SELECT scope, fingerprint, rebuilt_at FROM oxleaf_index_state WHERE scope = $1",
+            &[json!("probe")],
+        )
+        .await;
+    assert_eq!(
+        rows,
+        [json!({
+            "scope": "probe",
+            "fingerprint": "f",
+            "rebuilt_at": "2026-12-01T12:00:05.250Z",
+        })
+        .as_object()
+        .expect("an object")
+        .clone()]
     );
 }

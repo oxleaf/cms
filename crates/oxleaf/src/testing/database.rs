@@ -21,11 +21,11 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use laravel::db::sqlx::postgres::PgConnection;
-use laravel::db::sqlx::sqlite::SqliteConnection;
-use laravel::db::sqlx::{self, AssertSqlSafe, Connection as _};
+use laravel::config::database::{ConnectionConfig, Database as DatabaseConfig};
+use laravel::db::{Connection, DatabaseError, DatabaseManager};
 
 use super::{Db, Fixture, paths};
+use crate::storage::KitStatement;
 
 /// The variable that holds the URL of the harness's Postgres cluster.
 pub(super) const PG_URL_VARIABLE: &str = "OXLEAF_TEST_PG_URL";
@@ -82,7 +82,7 @@ pub(crate) struct TestDb {
 }
 
 enum Place {
-    Sqlite { path: PathBuf },
+    Sqlite { path: PathBuf, purpose: Purpose },
     Postgres { name: String, maintenance: String },
 }
 
@@ -107,7 +107,7 @@ impl TestDb {
                 Self {
                     db,
                     id,
-                    place: Place::Sqlite { path },
+                    place: Place::Sqlite { path, purpose },
                     assets,
                 }
             }
@@ -115,13 +115,13 @@ impl TestDb {
                 let maintenance = std::env::var(PG_URL_VARIABLE).unwrap_or_else(|_| {
                     panic!("OXLEAF_TEST_PG_URL is not set; run: pnpm harness pg start")
                 });
-                let mut connection = connect(&maintenance).await;
-                report_version(db, async || postgres_version(&mut connection).await).await;
+                let connection = database_connection(&maintenance);
+                report_version(db, async || postgres_version(&connection).await).await;
                 let id = paths::random_hex();
                 let database = format!("{}{id}", purpose.database_prefix());
-                copy_postgres_template(&mut connection, &maintenance, (name, seed), key, &database)
+                copy_postgres_template(&connection, &maintenance, (name, seed), key, &database)
                     .await;
-                let _ = connection.close().await;
+                connection.close().await;
                 Self {
                     db,
                     id,
@@ -153,7 +153,7 @@ impl TestDb {
     /// The value of `DATABASE_URL` for the app.
     pub(crate) fn url(&self) -> String {
         match &self.place {
-            Place::Sqlite { path } => sqlite_url(path),
+            Place::Sqlite { path, purpose } => database_url_of(path, *purpose),
             Place::Postgres { name, maintenance } => database_url(maintenance, name),
         }
     }
@@ -162,7 +162,7 @@ impl TestDb {
 impl Drop for TestDb {
     fn drop(&mut self) {
         match &self.place {
-            Place::Sqlite { path } => {
+            Place::Sqlite { path, .. } => {
                 remove_sqlite_files(path);
                 remove_sqlite_files(&super::snapshot::beside(path));
             }
@@ -179,10 +179,9 @@ impl Drop for TestDb {
                         return;
                     };
                     runtime.block_on(async {
-                        if let Ok(mut connection) = PgConnection::connect(&maintenance).await {
-                            let _ = drop_database(&mut connection, &name).await;
-                            let _ = connection.close().await;
-                        }
+                        let connection = database_connection(&maintenance);
+                        let _ = drop_database(&connection, &name).await;
+                        connection.close().await;
                     });
                 })
                 .join();
@@ -213,23 +212,71 @@ async fn report_version(db: Db, version: impl AsyncFnOnce() -> String) {
     let _ = std::fs::remove_file(&scratch);
 }
 
+/// A connection of the kit's own to the database `config` describes, with `base_path` for a
+/// relative SQLite path. It sits on a `DatabaseManager` of its own, so no listener the app
+/// registered with `db::listen` sees its statements; it has no reader, so a read never goes to a
+/// replica; and it has one physical connection, which the pool hands out again for every
+/// statement, so its statements run on one session (the framework has no public handle for one
+/// session outside a transaction). It connects on its first statement.
+///
+/// # Panics
+///
+/// Panics when the configuration names a driver this build does not have.
+pub(crate) fn kit_connection(mut config: ConnectionConfig, base_path: &Path) -> Connection {
+    config.read = None;
+    config.max_connections = 1;
+    DatabaseManager::new(&DatabaseConfig::default(), base_path)
+        .connect(config)
+        .unwrap_or_else(|error| panic!("the test kit cannot open a database connection: {error:#}"))
+}
+
+/// A connection of the test kit's own to the database at `url`, such as the maintenance database
+/// of the harness's Postgres cluster (`OXLEAF_TEST_PG_URL`). It sits on a `DatabaseManager` of its
+/// own, so no listener an app registered with `db::listen` sees its statements, and has one
+/// physical connection, so its statements share one session. It connects on its first statement;
+/// close it (`close().await`) when done.
+///
+/// # Panics
+///
+/// Panics when the URL names a driver this build does not have.
+#[must_use]
+pub fn database_connection(url: &str) -> Connection {
+    kit_connection(ConnectionConfig::new(url), &paths::harness_dir())
+}
+
+/// A kit connection (see [`kit_connection`]) to the database of an app's connection.
+pub(crate) fn connection_beside(app: &Connection, base_path: &Path) -> Connection {
+    kit_connection(app.configuration().clone(), base_path)
+}
+
+/// The first column of the first row a statement of the kit returns, as text.
+async fn text_of(connection: &Connection, sql: &str) -> laravel::Result<String> {
+    let rows = KitStatement::Connection(connection)
+        .rows(sql, Vec::new())
+        .await?;
+    match rows.first() {
+        Some(row) => row.try_get::<String>(0),
+        None => Err(laravel::Error::msg(format!("{sql} returned no row"))),
+    }
+}
+
 async fn sqlite_version() -> String {
-    let mut connection = SqliteConnection::connect("sqlite::memory:")
+    let connection = database_connection("sqlite::memory:");
+    let version = text_of(&connection, "SELECT sqlite_version()")
         .await
-        .unwrap_or_else(|error| panic!("cannot open an in-memory SQLite database: {error}"));
-    let version: String = sqlx::query_scalar("SELECT sqlite_version()")
-        .fetch_one(&mut connection)
-        .await
-        .unwrap_or_else(|error| panic!("cannot read the SQLite version: {error}"));
-    let _ = connection.close().await;
+        .unwrap_or_else(|error| panic!("cannot read the SQLite version: {error:#}"));
+    connection.close().await;
     version
 }
 
-async fn postgres_version(connection: &mut PgConnection) -> String {
-    sqlx::query_scalar("SHOW server_version")
-        .fetch_one(connection)
+async fn postgres_version(connection: &Connection) -> String {
+    text_of(connection, "SHOW server_version")
         .await
-        .unwrap_or_else(|error| panic!("cannot read the Postgres version: {error}"))
+        .unwrap_or_else(|error| {
+            panic!(
+                "cannot read the Postgres version of the cluster of {PG_URL_VARIABLE}: {error:#}; run: pnpm harness pg start"
+            )
+        })
 }
 
 /// The exclusive file lock that guards building a template:
@@ -342,18 +389,18 @@ fn remove_stale_files(templates: &Path, seed: &str, own: &str) {
 }
 
 /// Drops the template databases of `seed` with another key than `own`, unless they are in use.
-async fn remove_stale_databases(
-    connection: &mut PgConnection,
-    templates: &Path,
-    seed: &str,
-    own: &str,
-) {
+async fn remove_stale_databases(connection: &Connection, templates: &Path, seed: &str, own: &str) {
     let prefix = format!("{TEMPLATE_PREFIX}{seed}_");
-    let names: Vec<String> =
-        sqlx::query_scalar("SELECT datname::text FROM pg_database ORDER BY datname")
-            .fetch_all(&mut *connection)
-            .await
-            .unwrap_or_default();
+    let names: Vec<String> = KitStatement::Connection(connection)
+        .rows(
+            "SELECT datname::text AS name FROM pg_database ORDER BY datname",
+            Vec::new(),
+        )
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|row| row.try_get::<String>("name").ok())
+        .collect();
     for name in names {
         let Some(other) = name
             .strip_prefix(&prefix)
@@ -399,6 +446,16 @@ async fn build_template(db: Db, url: &str, seed: Option<Fixture>, name: &str, ke
     }
 }
 
+/// `sqlite://<absolute path>?mode=rwc`, the form the framework's `DATABASE_URL` takes. A
+/// benchmark's database also sets `synchronous=full`, the setting of a production database, which
+/// the benchmarks measure; the framework's default is `NORMAL`.
+fn database_url_of(path: &Path, purpose: Purpose) -> String {
+    match purpose {
+        Purpose::Test => sqlite_url(path),
+        Purpose::Bench => format!("{}&synchronous=full", sqlite_url(path)),
+    }
+}
+
 /// `sqlite://<absolute path>?mode=rwc`, the form the framework's `DATABASE_URL` takes.
 fn sqlite_url(path: &Path) -> String {
     let mut encoded = String::new();
@@ -417,11 +474,37 @@ fn sqlite_url(path: &Path) -> String {
 /// Removes a SQLite database file and what SQLite may have left beside it.
 fn remove_sqlite_files(path: &Path) {
     let _ = std::fs::remove_file(path);
+    remove_sidecars(path);
+}
+
+/// The file SQLite keeps beside the database at `path` with `suffix` (`-wal`, `-shm`, `-journal`).
+fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+    let mut beside = path.as_os_str().to_owned();
+    beside.push(suffix);
+    PathBuf::from(beside)
+}
+
+/// Removes the files SQLite may have left beside the database at `path`: before a file is
+/// renamed, copied or linked to `path`, a stale `-wal` of an earlier file there would otherwise be
+/// read as part of the new one.
+fn remove_sidecars(path: &Path) {
     for suffix in ["-journal", "-wal", "-shm"] {
-        let mut beside = path.as_os_str().to_owned();
-        beside.push(suffix);
-        let _ = std::fs::remove_file(beside);
+        let _ = std::fs::remove_file(sidecar(path, suffix));
     }
+}
+
+/// Panics when committed rows of the SQLite file at `path` may still sit in its `-wal` file. The
+/// framework opens SQLite files in WAL mode, and the last connection that closes moves the
+/// `-wal` file into the database and removes it; a `-wal` file with content means a connection to
+/// the file is still open, and a rename or copy of the file alone would lose those rows.
+fn assert_closed(path: &Path) {
+    let wal = sidecar(path, "-wal");
+    let pending = std::fs::metadata(&wal).is_ok_and(|metadata| metadata.len() > 0);
+    assert!(
+        !pending,
+        "{} still has a connection open: its -wal file holds rows the file does not",
+        path.display()
+    );
 }
 
 /// Builds the SQLite template `<seed>_<key>` of this test binary when it is missing, and returns
@@ -442,7 +525,10 @@ async fn sqlite_template(seed: &str, fixture: Option<Fixture>, key: &str) -> Pat
     // Built under another name and renamed, so a template that exists is always complete.
     let building = templates.join(format!("{seed}_{key}.sqlite.build"));
     remove_sqlite_files(&building);
+    // Every connection of the apps that build it is closed when this returns.
     build_template(Db::Sqlite, &sqlite_url(&building), fixture, seed, key).await;
+    assert_closed(&building);
+    remove_sidecars(&template);
     std::fs::rename(&building, &template).unwrap_or_else(|error| {
         panic!(
             "cannot move the template to {}: {error}",
@@ -470,6 +556,9 @@ async fn copy_sqlite_template(
         if path.exists() {
             continue;
         }
+        // No connection to a template is open: the apps that built it closed theirs before it
+        // was renamed into place, and no test opens it.
+        remove_sidecars(&path);
         match std::fs::copy(&template, &path) {
             Ok(_) => {
                 if fixture.is_some() {
@@ -493,6 +582,7 @@ async fn copy_sqlite_template(
 /// is only read, and a newer snapshot replaces the file instead of writing into it.
 fn snapshot_of_seed(template: &Path, copy: &Path) {
     let snapshot = super::snapshot::beside(copy);
+    remove_sidecars(&snapshot);
     if std::fs::hard_link(template, &snapshot).is_err() {
         std::fs::copy(template, &snapshot).unwrap_or_else(|error| {
             panic!(
@@ -501,12 +591,6 @@ fn snapshot_of_seed(template: &Path, copy: &Path) {
             )
         });
     }
-}
-
-async fn connect(maintenance: &str) -> PgConnection {
-    PgConnection::connect(maintenance).await.unwrap_or_else(|error| {
-        panic!("cannot connect to the Postgres cluster of {PG_URL_VARIABLE}: {error}; run: pnpm harness pg start")
-    })
 }
 
 /// The cluster's URL with another database name.
@@ -543,50 +627,56 @@ fn drop_statement(name: &str) -> String {
     format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", identifier(name))
 }
 
-async fn drop_database(connection: &mut PgConnection, name: &str) -> Result<(), sqlx::Error> {
-    sqlx::raw_sql(AssertSqlSafe(drop_statement(name)))
-        .execute(connection)
+async fn drop_database(connection: &Connection, name: &str) -> laravel::Result<()> {
+    KitStatement::Connection(connection)
+        .unprepared(&drop_statement(name))
         .await
-        .map(|_| ())
 }
 
-/// Runs one statement while holding `pg_advisory_lock(7301)` on the maintenance database.
-async fn with_advisory_lock(
-    connection: &mut PgConnection,
-    statement: &str,
-) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT pg_advisory_lock($1)")
-        .bind(ADVISORY_LOCK)
-        .execute(&mut *connection)
+/// Runs one statement while holding `pg_advisory_lock(7301)` on the maintenance database. The lock
+/// belongs to a session, so the lock, the statement and the unlock run on the one physical
+/// connection of a kit connection (see [`kit_connection`]).
+async fn with_advisory_lock(connection: &Connection, statement: &str) -> laravel::Result<()> {
+    let mut maintenance = KitStatement::Connection(connection);
+    maintenance
+        .execute("SELECT pg_advisory_lock($1)", vec![ADVISORY_LOCK.into()])
         .await?;
-    let result = sqlx::raw_sql(AssertSqlSafe(statement.to_owned()))
-        .execute(&mut *connection)
+    let result = maintenance.unprepared(statement).await;
+    let unlocked = maintenance
+        .execute("SELECT pg_advisory_unlock($1)", vec![ADVISORY_LOCK.into()])
         .await
-        .map(|_| ());
-    let unlocked = sqlx::query("SELECT pg_advisory_unlock($1)")
-        .bind(ADVISORY_LOCK)
-        .execute(&mut *connection)
-        .await
-        .map(|_| ());
+        .map(drop);
     result.and(unlocked)
 }
 
-async fn database_exists(connection: &mut PgConnection, name: &str) -> bool {
-    sqlx::query_scalar::<_, i32>("SELECT 1 FROM pg_database WHERE datname = $1")
-        .bind(name)
-        .fetch_optional(connection)
+async fn database_exists(connection: &Connection, name: &str) -> bool {
+    !KitStatement::Connection(connection)
+        .rows(
+            "SELECT 1 AS found FROM pg_database WHERE datname = $1",
+            vec![name.into()],
+        )
         .await
         .unwrap_or_else(|error| {
-            panic!("cannot list the databases of the Postgres cluster: {error}")
+            panic!(
+                "cannot list the databases of the Postgres cluster of {PG_URL_VARIABLE}: {error:#}; run: pnpm harness pg start"
+            )
         })
-        .is_some()
+        .is_empty()
+}
+
+/// Whether `error` is Postgres's "the database does not exist" (`3D000`).
+fn is_missing_database(error: &laravel::Error) -> bool {
+    error
+        .downcast_ref::<DatabaseError>()
+        .and_then(DatabaseError::as_server_error)
+        .is_some_and(|server| server.code.as_deref() == Some("3D000"))
 }
 
 /// Builds the Postgres template `oxleaf_tpl_<seed>_<key>` of this test binary when it is
 /// missing, and returns its name. `fixture` is the seed whose content it holds (none for
 /// `empty`).
 async fn postgres_template(
-    connection: &mut PgConnection,
+    connection: &Connection,
     maintenance: &str,
     (seed, fixture): (&str, Option<Fixture>),
     key: &str,
@@ -638,7 +728,7 @@ async fn postgres_template(
 
 /// Creates the database `name` as a copy of the template.
 async fn copy_postgres_template(
-    connection: &mut PgConnection,
+    connection: &Connection,
     maintenance: &str,
     seed: (&str, Option<Fixture>),
     key: &str,
@@ -657,8 +747,7 @@ async fn copy_postgres_template(
             Ok(()) => return,
             // The template went away between the check and the copy (`pg sweep`); build it
             // again, once. `3D000` is "the database does not exist".
-            Err(sqlx::Error::Database(error))
-                if error.code().as_deref() == Some("3D000") && attempts < 2 => {}
+            Err(error) if is_missing_database(&error) && attempts < 2 => {}
             Err(error) => {
                 panic!("cannot create the database {name} from the template {template}: {error}")
             }
@@ -698,6 +787,29 @@ mod tests {
             sqlite_url(Path::new("/tmp/a b/t_1?#%.sqlite")),
             "sqlite:///tmp/a%20b/t_1%3F%23%25.sqlite?mode=rwc"
         );
+        assert_eq!(
+            database_url_of(Path::new("/tmp/t_1.sqlite"), Purpose::Test),
+            "sqlite:///tmp/t_1.sqlite?mode=rwc"
+        );
+        assert_eq!(
+            database_url_of(Path::new("/tmp/bench_1.sqlite"), Purpose::Bench),
+            "sqlite:///tmp/bench_1.sqlite?mode=rwc&synchronous=full"
+        );
+    }
+
+    #[test]
+    fn a_sqlite_file_with_rows_in_its_wal_file_is_not_closed() {
+        let scratch = Scratch::new();
+        let path = scratch.0.join("t.sqlite");
+        std::fs::write(&path, "db").expect("a file");
+        assert_closed(&path);
+        std::fs::write(sidecar(&path, "-wal"), "").expect("an empty wal file");
+        assert_closed(&path);
+        std::fs::write(sidecar(&path, "-wal"), "rows").expect("a wal file");
+        let open = std::panic::catch_unwind(|| assert_closed(&path));
+        assert!(open.is_err(), "a -wal file with content passed");
+        remove_sidecars(&path);
+        assert_eq!(scratch.names(), ["t.sqlite"]);
     }
 
     #[test]
@@ -863,17 +975,21 @@ mod tests {
     /// the asset library. A template has run every one of them.
     const OXLEAF_MIGRATIONS: i64 = 22;
 
-    /// The number of rows of the `migrations` table of a SQLite file.
-    async fn migrations_in(path: &Path) -> i64 {
-        let mut connection = SqliteConnection::connect(&sqlite_url(path))
-            .await
-            .expect("the SQLite file opens");
-        let rows = sqlx::query_scalar("SELECT COUNT(*) FROM migrations")
-            .fetch_one(&mut connection)
+    /// The number of rows of the `migrations` table of the database at `url`, read on a kit
+    /// connection that is closed again before this returns.
+    async fn migrations_at(url: &str) -> i64 {
+        let connection = database_connection(url);
+        let rows = KitStatement::Connection(&connection)
+            .rows("SELECT COUNT(*) AS n FROM migrations", Vec::new())
             .await
             .expect("the migrations table exists");
-        let _ = connection.close().await;
-        rows
+        connection.close().await;
+        rows[0].try_get::<i64>("n").expect("a count")
+    }
+
+    /// The number of rows of the `migrations` table of a SQLite file.
+    async fn migrations_in(path: &Path) -> i64 {
+        migrations_at(&sqlite_url(path)).await
     }
 
     #[laravel::test]
@@ -950,28 +1066,32 @@ mod tests {
         let _ = std::fs::remove_file(lock_path(&templates, &seed, key));
     }
 
-    async fn names_like(connection: &mut PgConnection, prefix: &str) -> Vec<String> {
-        sqlx::query_scalar(
-            "SELECT datname::text FROM pg_database WHERE starts_with(datname::text, $1) ORDER BY datname",
-        )
-            .bind(prefix)
-            .fetch_all(connection)
+    async fn names_like(connection: &Connection, prefix: &str) -> Vec<String> {
+        KitStatement::Connection(connection)
+            .rows(
+                "SELECT datname::text AS name FROM pg_database \
+                 WHERE starts_with(datname::text, CAST($1 AS text)) ORDER BY datname",
+                vec![prefix.into()],
+            )
             .await
             .expect("the databases are listed")
+            .iter()
+            .map(|row| row.try_get::<String>("name").expect("a name"))
+            .collect()
     }
 
     #[laravel::test]
     async fn a_new_key_builds_its_postgres_template_and_drops_the_stale_one() {
         crate::testing::skip_unless_db!(Db::Postgres);
         let maintenance = std::env::var(PG_URL_VARIABLE).expect("the cluster's URL");
-        let mut connection = connect(&maintenance).await;
+        let connection = database_connection(&maintenance);
         // A seed name of its own keeps this test apart from every other test's templates.
         let seed = format!("kit{}", paths::random_hex());
         let key = paths::template_key();
         let prefix = format!("{TEMPLATE_PREFIX}{seed}_");
         let scratch = Scratch::new();
 
-        let create = async |connection: &mut PgConnection, key: &str| {
+        let create = async |connection: &Connection, key: &str| {
             let statement = format!("CREATE DATABASE {}", identifier(&format!("{prefix}{key}")));
             with_advisory_lock(connection, &statement)
                 .await
@@ -981,9 +1101,9 @@ mod tests {
         // Nothing says whose the first is. The second is a half-built template of a test
         // executable that is gone. The third is in use: its lock file names an executable that
         // still has that key.
-        create(&mut connection, "000000000000").await;
-        create(&mut connection, "111111111111_build").await;
-        create(&mut connection, key).await;
+        create(&connection, "000000000000").await;
+        create(&connection, "111111111111_build").await;
+        create(&connection, key).await;
         scratch.write(
             &format!("{seed}_111111111111.lock"),
             "/no/such/test/executable\n",
@@ -993,79 +1113,76 @@ mod tests {
             &format!("{}\n", this_executable()),
         );
 
-        remove_stale_databases(&mut connection, &scratch.0, &seed, "aaaaaaaaaaaa").await;
+        remove_stale_databases(&connection, &scratch.0, &seed, "aaaaaaaaaaaa").await;
 
         assert_eq!(
-            names_like(&mut connection, &prefix).await,
+            names_like(&connection, &prefix).await,
             [format!("{prefix}{key}")]
         );
         assert_eq!(scratch.names(), [format!("{seed}_{key}.lock")]);
 
         // Now the real thing: this binary has no template of the seed yet, and one is stale.
-        drop_database(&mut connection, &format!("{prefix}{key}"))
+        drop_database(&connection, &format!("{prefix}{key}"))
             .await
             .expect("the database is dropped");
-        create(&mut connection, "000000000000").await;
+        create(&connection, "000000000000").await;
 
-        let template = postgres_template(&mut connection, &maintenance, (&seed, None), key).await;
+        let template = postgres_template(&connection, &maintenance, (&seed, None), key).await;
 
         assert_eq!(template, format!("{prefix}{key}"));
         // Building it dropped the template without an owner and left no half-built database.
         assert_eq!(
-            names_like(&mut connection, &prefix).await,
+            names_like(&connection, &prefix).await,
             std::slice::from_ref(&template)
         );
 
         // A test's database is a copy of it, with every migration run.
         let name = format!("{TEST_PREFIX}{}", paths::random_hex());
-        copy_postgres_template(&mut connection, &maintenance, (&seed, None), key, &name).await;
-        let mut copy = connect(&database_url(&maintenance, &name)).await;
-        let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM migrations")
-            .fetch_one(&mut copy)
-            .await
-            .expect("the migrations table exists");
-        assert_eq!(rows, OXLEAF_MIGRATIONS);
-        let _ = copy.close().await;
+        copy_postgres_template(&connection, &maintenance, (&seed, None), key, &name).await;
+        assert_eq!(
+            migrations_at(&database_url(&maintenance, &name)).await,
+            OXLEAF_MIGRATIONS
+        );
 
-        drop_database(&mut connection, &name)
+        drop_database(&connection, &name)
             .await
             .expect("the copy is dropped");
-        drop_database(&mut connection, &template)
+        drop_database(&connection, &template)
             .await
             .expect("the template is dropped");
-        assert!(names_like(&mut connection, &prefix).await.is_empty());
-        assert!(!database_exists(&mut connection, &name).await);
+        assert!(names_like(&connection, &prefix).await.is_empty());
+        assert!(!database_exists(&connection, &name).await);
         let _ = std::fs::remove_file(lock_path(
             &paths::harness_subdirectory("templates"),
             &seed,
             key,
         ));
-        let _ = connection.close().await;
+        connection.close().await;
     }
 
     #[laravel::test]
     async fn a_copy_builds_the_postgres_template_again_when_it_was_swept() {
         crate::testing::skip_unless_db!(Db::Postgres);
         let maintenance = std::env::var(PG_URL_VARIABLE).expect("the cluster's URL");
-        let mut connection = connect(&maintenance).await;
+        let connection = database_connection(&maintenance);
         let seed = format!("kit{}", paths::random_hex());
         let key = paths::template_key();
-        let template = postgres_template(&mut connection, &maintenance, (&seed, None), key).await;
+        let template = postgres_template(&connection, &maintenance, (&seed, None), key).await;
 
         // `pnpm harness pg sweep` drops templates between two runs.
-        drop_database(&mut connection, &template)
+        drop_database(&connection, &template)
             .await
             .expect("the template is dropped");
         let name = format!("{TEST_PREFIX}{}", paths::random_hex());
-        copy_postgres_template(&mut connection, &maintenance, (&seed, None), key, &name).await;
+        copy_postgres_template(&connection, &maintenance, (&seed, None), key, &name).await;
 
-        assert!(database_exists(&mut connection, &name).await);
-        assert!(database_exists(&mut connection, &template).await);
+        assert!(database_exists(&connection, &name).await);
+        assert!(database_exists(&connection, &template).await);
 
-        drop_database(&mut connection, &name)
+        drop_database(&connection, &name)
             .await
             .expect("the copy is dropped");
-        drop_database(&mut connection, &template)
+        drop_database(&connection, &template)
             .await
             .expect("the template is dropped");
         let _ = std::fs::remove_file(lock_path(
@@ -1073,6 +1190,6 @@ mod tests {
             &seed,
             key,
         ));
-        let _ = connection.close().await;
+        connection.close().await;
     }
 }

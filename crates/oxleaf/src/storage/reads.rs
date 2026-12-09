@@ -4,7 +4,7 @@
 //!
 //! Set reads never return a leaf in the trash; point reads by id also answer for one.
 
-use laravel::db::{AnyRow, FromRow, Value};
+use laravel::db::{FromRow, Row, Value};
 use laravel::time::Timestamp;
 
 use super::exec::{Exec, StoredJson};
@@ -97,7 +97,7 @@ struct StoredRow {
 }
 
 impl FromRow for StoredRow {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         Ok(StoredRow {
             summary: rows::summary(row)?,
             body: row.try_get("body")?,
@@ -218,7 +218,7 @@ const REVISION_COLUMNS: &str = "r.id, r.number, r.event, r.actor_kind, r.actor_i
      r.bytes, r.created_at, r.details";
 
 /// A revision's metadata from a row of [`REVISION_COLUMNS`].
-fn revision_meta(row: &AnyRow) -> laravel::Result<RevisionMeta> {
+fn revision_meta(row: &Row) -> laravel::Result<RevisionMeta> {
     let corrupt = |what: &str| laravel::Error::msg(format!("a stored revision holds {what}"));
     let (actor, actor_names) = rows::actor(row, "actor_")?;
     Ok(RevisionMeta {
@@ -244,7 +244,7 @@ fn revision_meta(row: &AnyRow) -> laravel::Result<RevisionMeta> {
 struct MetaRow(RevisionMeta);
 
 impl FromRow for MetaRow {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         revision_meta(row).map(MetaRow)
     }
 }
@@ -256,7 +256,7 @@ struct RevisionRow {
 }
 
 impl FromRow for RevisionRow {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         Ok(RevisionRow {
             meta: revision_meta(row)?,
             body: row.try_get("body")?,

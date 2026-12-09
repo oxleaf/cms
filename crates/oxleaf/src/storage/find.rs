@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 use laravel::time::Timestamp;
 
-use laravel::db::{AnyRow, FromRow, Value};
+use laravel::db::{FromRow, Row, Value};
 
 use super::exec::{Exec, Shared};
 use super::limits::{
@@ -64,6 +64,35 @@ impl Statement {
     ) -> Option<String> {
         let placeholders: Vec<String> = items.into_iter().map(|item| self.bind(item)).collect();
         (!placeholders.is_empty()).then(|| format!("IN ({})", placeholders.join(", ")))
+    }
+}
+
+/// A value that several parts of a statement may name, bound the first time one does: Postgres
+/// refuses a statement with a text parameter that its text never names, because the framework sends
+/// a text parameter without a type and nothing in the statement gives it one.
+pub(crate) struct BindOnce {
+    value: Value<'static>,
+    placeholder: Option<String>,
+}
+
+impl BindOnce {
+    pub(crate) fn new(value: impl Into<Value<'static>>) -> BindOnce {
+        BindOnce {
+            value: value.into(),
+            placeholder: None,
+        }
+    }
+
+    /// The value's placeholder, appending the value to `st` the first time.
+    pub(crate) fn get(&mut self, st: &mut Statement) -> String {
+        match &self.placeholder {
+            Some(placeholder) => placeholder.clone(),
+            None => {
+                let placeholder = st.bind(self.value.clone());
+                self.placeholder = Some(placeholder.clone());
+                placeholder
+            }
+        }
     }
 }
 
@@ -297,7 +326,7 @@ pub(crate) fn tier_expression(st: &mut Statement, terms: &Terms) -> String {
 }
 
 /// The tier of a stored tier number, from the column `tier`.
-pub(crate) fn tier_of(row: &AnyRow) -> laravel::Result<crate::search::MatchTier> {
+pub(crate) fn tier_of(row: &Row) -> laravel::Result<crate::search::MatchTier> {
     use crate::search::MatchTier;
     Ok(match row.try_get::<i64>("tier")? {
         0 => MatchTier::Exact,
@@ -833,7 +862,12 @@ fn bind_value(st: &mut Statement, value: &IndexValue) -> String {
 }
 
 /// The SQL of a checked filter over the localization `c`, reading the rows of `variant`.
-fn condition_sql(st: &mut Statement, condition: &Condition, variant: &str, site: &str) -> String {
+fn condition_sql(
+    st: &mut Statement,
+    condition: &Condition,
+    variant: &mut BindOnce,
+    site: &str,
+) -> String {
     match condition {
         Condition::Typed { kind, field, op } => {
             // The test on the row's value; empty for null and not_null.
@@ -859,6 +893,7 @@ fn condition_sql(st: &mut Statement, condition: &Condition, variant: &str, site:
                     format!("{low}{high}")
                 }
             };
+            let variant = variant.get(st);
             let exists = format!(
                 "EXISTS (SELECT 1 FROM {} x WHERE x.leaf_id = c.leaf_id AND x.site = c.site \
                  AND x.variant = {variant} AND x.field = {}{test})",
@@ -883,6 +918,7 @@ fn condition_sql(st: &mut Statement, condition: &Condition, variant: &str, site:
                 Some(field) => format!(" AND r.field_key = {}", st.bind(field.clone())),
                 None => String::new(),
             };
+            let variant = variant.get(st);
             format!(
                 "c.leaf_id IN (SELECT r.source_leaf_id FROM oxleaf_relations r \
                  WHERE r.target_id {list} AND r.target_kind = '{target_kind}'{field} \
@@ -898,7 +934,7 @@ fn conditions(
     st: &mut Statement,
     spec: &QuerySpec,
     checked: &Checked<'_>,
-    variant: &str,
+    variant: &mut BindOnce,
 ) -> Vec<String> {
     let mut all = vec![format!("c.site = {}", st.bind(checked.site.to_owned()))];
     all.push("NOT c.trashed".to_owned());
@@ -968,7 +1004,7 @@ fn order_sql(
     st: &mut Statement,
     spec: &QuerySpec,
     checked: &Checked<'_>,
-    variant: &str,
+    variant: &mut BindOnce,
 ) -> (String, Vec<OrderTerm>) {
     let mut joins = String::new();
     let mut terms: Vec<OrderTerm> = Vec::new();
@@ -984,6 +1020,7 @@ fn order_sql(
         match order {
             Order::Typed { kind, field } => {
                 let alias = format!("o{n}");
+                let variant = variant.get(st);
                 joins.push_str(&format!(
                     " LEFT JOIN {} {alias} ON {alias}.leaf_id = c.leaf_id AND {alias}.site = c.site \
                      AND {alias}.variant = {variant} AND {alias}.field = {} AND {alias}.ord = 0",
@@ -1012,6 +1049,7 @@ fn order_sql(
                         "live_title_key",
                     ),
                 };
+                let variant = variant.get(st);
                 joins.push_str(&format!(
                     " LEFT JOIN oxleaf_relations {reference} ON {reference}.source_leaf_id = c.leaf_id \
                      AND {reference}.site = c.site AND {reference}.variant = {variant} \
@@ -1056,9 +1094,9 @@ pub(crate) async fn find(exec: &mut Exec<'_>, spec: &QuerySpec) -> Result<Found,
     require_current(exec, &checked).await?;
 
     let mut st = Statement::new(backend);
-    let variant = st.bind(spec.variant.as_str());
-    let conditions = conditions(&mut st, spec, &checked, &variant);
-    let (joins, order) = order_sql(&mut st, spec, &checked, &variant);
+    let mut variant = BindOnce::new(spec.variant.as_str());
+    let conditions = conditions(&mut st, spec, &checked, &mut variant);
+    let (joins, order) = order_sql(&mut st, spec, &checked, &mut variant);
     let columns = format!(
         "{SUMMARY_COLUMNS}{}",
         if spec.child_count { CHILD_COUNT } else { "" }
@@ -1139,8 +1177,8 @@ pub(crate) async fn count(exec: &mut Exec<'_>, spec: &QuerySpec) -> Result<u64, 
     require_current(exec, &checked).await?;
 
     let mut st = Statement::new(exec.backend());
-    let variant = st.bind(spec.variant.as_str());
-    let conditions = conditions(&mut st, spec, &checked, &variant);
+    let mut variant = BindOnce::new(spec.variant.as_str());
+    let conditions = conditions(&mut st, spec, &checked, &mut variant);
     let sql = format!(
         "SELECT count(*) AS n FROM oxleaf_localizations c JOIN oxleaf_leaves l ON l.id = c.leaf_id \
          WHERE {}",
@@ -1192,7 +1230,7 @@ struct FoundRow {
 }
 
 impl FromRow for FoundRow {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         let columns = row.column_names();
         let mut summary = rows::summary(row)?;
         if columns.contains(&"child_count") {
@@ -1208,7 +1246,7 @@ impl FromRow for FoundRow {
 }
 
 /// The value of a row of a read with values, with its field; `None` when the row has none.
-fn value_of(row: &AnyRow) -> laravel::Result<Option<(String, IndexValue)>> {
+fn value_of(row: &Row) -> laravel::Result<Option<(String, IndexValue)>> {
     let Some(kind) = row.try_get::<Option<String>>("value_kind")? else {
         return Ok(None);
     };

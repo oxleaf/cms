@@ -9,7 +9,9 @@
 //! not storage's own.
 
 use super::StorageError;
-use super::exec::{Connection, Exec, Shared};
+use laravel::db::Connection;
+
+use super::exec::{Exec, Shared};
 
 /// Statements on the default connection without a `Tx` (see the module documentation).
 pub(crate) struct Reader {
@@ -27,7 +29,7 @@ impl Reader {
     /// `StorageError::UnsupportedDatabase` for a driver other than Postgres and SQLite, and for a
     /// connection whose `time_precision` is below 3.
     pub(crate) fn open(
-        connection: laravel::db::AnyConnection,
+        connection: laravel::db::Connection,
         schema: std::sync::Arc<crate::schema::SchemaDescription>,
         sites: std::sync::Arc<crate::site::SiteRegistry>,
         clock: std::sync::Arc<dyn crate::clock::Clock>,

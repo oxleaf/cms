@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use async_trait::async_trait;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
+use laravel::db::{Connection, Transaction};
+
 use super::exec::{self, Exec, Shared};
 use super::reads;
 use super::{
@@ -38,10 +40,10 @@ struct TxState {
     // committed), then the SQLite write lock.
     /// `None` while [`Tx::scope`] lends it to the framework, and after a scope was dropped before
     /// it finished, which rolled the transaction back.
-    handle: Option<exec::Transaction>,
+    handle: Option<Transaction<'static>>,
     /// The app's default connection: while the scope runs, it joins the transaction, and the
     /// `Tx`'s statements run on it.
-    connection: exec::Connection,
+    connection: Connection,
     /// Whether the scope runs.
     scoped: Arc<AtomicBool>,
     shared: Arc<Shared>,
@@ -64,7 +66,7 @@ impl TxState {
     }
 
     /// The handle, outside the scope; a `Tx` without one has ended.
-    fn take_handle(&mut self) -> Result<exec::Transaction, StorageError> {
+    fn take_handle(&mut self) -> Result<Transaction<'static>, StorageError> {
         self.handle.take().ok_or_else(exec::ended)
     }
 }
@@ -97,8 +99,8 @@ impl Tx {
     /// until the database has committed, before any after-commit work.
     #[allow(dead_code, reason = "used only with a database feature")]
     pub(crate) fn new(
-        handle: exec::Transaction,
-        connection: exec::Connection,
+        handle: Transaction<'static>,
+        connection: Connection,
         shared: Arc<Shared>,
         write_lock: Option<OwnedMutexGuard<()>>,
     ) -> Tx {
@@ -144,7 +146,7 @@ impl Tx {
     }
 
     /// Runs `f` with the `Tx` inside the scope of its framework transaction
-    /// (`AnyTransaction::scope`) and returns its result; it neither commits nor rolls back. While
+    /// (`Transaction::scope`) and returns its result; it neither commits nor rolls back. While
     /// `f` runs, every framework query, query-builder chain and model statement of the task on the
     /// default connection, every queued job and framework event it dispatches and every
     /// `db::after_commit` it registers joins the transaction, and so do the `Tx`'s own statements.
@@ -195,7 +197,7 @@ impl Tx {
         dead_code,
         reason = "the modules that own those tables write through it"
     )]
-    pub(crate) fn db(&mut self) -> Option<&mut exec::Transaction> {
+    pub(crate) fn db(&mut self) -> Option<&mut Transaction<'static>> {
         self.state.get_mut().handle.as_mut()
     }
 

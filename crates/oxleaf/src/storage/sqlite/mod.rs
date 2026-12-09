@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex as StdMutex, PoisonError, Weak};
 
-use laravel::db::{AnyConnection, AnyTransaction};
+use laravel::db::{Connection, Transaction};
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use super::StorageError;
@@ -34,7 +34,7 @@ static WRITE_LOCKS: StdMutex<Option<HashMap<String, Weak<Mutex<()>>>>> = StdMute
 
 /// The process-wide write lock of the database behind a connection: every storage handle on
 /// the same database in this process shares it.
-pub(crate) fn write_lock(connection: &AnyConnection) -> Arc<Mutex<()>> {
+pub(crate) fn write_lock(connection: &Connection) -> Arc<Mutex<()>> {
     let key = format!("{:?}", connection.configuration().source);
     let mut locks = WRITE_LOCKS.lock().unwrap_or_else(PoisonError::into_inner);
     let locks = locks.get_or_insert_with(HashMap::new);
@@ -81,17 +81,17 @@ pub(crate) async fn check_version(exec: &mut Exec<'_>) -> Result<(), StorageErro
 ///
 /// A savepoint returns the lock for the `Tx` to hold until it ends. A transaction of its own
 /// returns none: the framework's commit returns only after the transaction's after-commit work has
-/// run (`laravel-rust-database-0.2.0/src/db/transaction.rs:394-431`), and that work may open a `Tx`
+/// run (`laravel-rust-database-0.3.0/src/db/transaction.rs:276-314`), and that work may open a `Tx`
 /// (a listener that dispatches an action), which would wait for the lock for ever. The first write
 /// therefore runs in a savepoint whose one after-commit callback releases the lock: the framework
 /// runs the work of a transaction's savepoints before its own, in the order they began
-/// (`laravel-rust-core-0.2.0/src/db/callbacks.rs:279-301`), so the lock is released once the
+/// (`laravel-rust-core-0.3.0/src/db/callbacks.rs:279-301`), so the lock is released once the
 /// database has committed and before any other after-commit work. A rollback, or dropping the
 /// transaction, discards the callback, which releases the lock too.
 pub(crate) async fn begin(
-    connection: &AnyConnection,
+    connection: &Connection,
     lock: &Arc<Mutex<()>>,
-) -> Result<(AnyTransaction<'static>, Option<OwnedMutexGuard<()>>), StorageError> {
+) -> Result<(Transaction<'static>, Option<OwnedMutexGuard<()>>), StorageError> {
     let guard = Arc::clone(lock).lock_owned().await;
     let mut transaction = connection.begin().await.map_err(database_error)?;
     if transaction.level() > 1 {
@@ -111,7 +111,7 @@ pub(crate) async fn begin(
     Ok((transaction, None))
 }
 
-async fn take_write_lock(transaction: &mut AnyTransaction<'_>) -> Result<(), StorageError> {
+async fn take_write_lock(transaction: &mut Transaction<'_>) -> Result<(), StorageError> {
     transaction
         .query(TAKE_WRITE_LOCK)
         .statement()

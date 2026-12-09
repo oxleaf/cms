@@ -2,11 +2,11 @@
 //! big integer the database assigns in insertion order (the logical type `seq`). `actor_*` are the
 //! five `ActorRef` columns. `at` has no default: the dispatcher passes the app clock's time.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::storage::migration::Columns;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let mut log = Columns::new(tx)?;
     tx.schema()
         .create("oxleaf_audit_log", |table| {

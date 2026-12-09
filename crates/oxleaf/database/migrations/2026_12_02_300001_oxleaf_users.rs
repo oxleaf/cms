@@ -1,11 +1,11 @@
 //! `oxleaf_users` and `oxleaf_role_assignments`, built with the framework's schema builder.
 //! `updated_by_*` are the five `ActorRef` columns: the actor of the user's last versioned change.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::storage::migration::Columns;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let mut users = Columns::new(tx)?;
     tx.schema()
         .create("oxleaf_users", |table| {

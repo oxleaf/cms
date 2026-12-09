@@ -12,7 +12,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::sync::OnceCell;
 
-use super::exec::{Connection, Exec, Shared};
+use laravel::db::Connection;
+
+use super::exec::{Exec, Shared};
 use super::reads;
 use super::{
     Backend, IndexStatus, LeafSummary, Revision, RevisionMeta, ScanPage, ScanSpec, Storage,

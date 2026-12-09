@@ -7,11 +7,11 @@
 //! The leaf has no foreign key: a presence row is information only, and the job `auth.prune`
 //! removes it an hour after the last poll.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::storage::migration::Columns;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let mut presence = Columns::new(tx)?;
     tx.schema()
         .create("oxleaf_presence", |table| {

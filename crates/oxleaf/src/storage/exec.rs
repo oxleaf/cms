@@ -8,14 +8,16 @@
 //! on the connection to the write connection, runs a write that returns rows through the
 //! framework's returning methods, and maps database errors to `StorageError` (`Busy` for a lock
 //! timeout, a deadlock or a serialization failure; `Database` for the rest). Placeholders are `$1`,
-//! `$2`, … on both databases; the forms that differ per database are those of [`Backend`].
+//! `$2`, … on both databases; on SQLite the wrapper sends them as `?1`, `?2`, … (see
+//! [`numbered_placeholders`]). The forms that differ per database are those of [`Backend`].
 
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use laravel::db::sqlx::{self, AssertSqlSafe};
 use laravel::db::{
-    AnyConnection, AnyQuery, AnyRow, AnyTransaction, Builder, Decode, FromRow, Value,
+    AssertSqlSafe, Builder, Connection, DatabaseError, Decode, ErrorKind, FromRow, Query, Row,
+    Transaction, Value,
 };
 
 use super::index_state::CurrentScopes;
@@ -25,11 +27,6 @@ use crate::auth::Roles;
 use crate::clock::Clock;
 use crate::schema::SchemaDescription;
 use crate::site::SiteRegistry;
-
-/// The app's default connection, as storage holds it.
-pub(crate) type Connection = AnyConnection;
-/// The framework's transaction handle of a `Tx`.
-pub(crate) type Transaction = AnyTransaction<'static>;
 
 /// What a storage handle and its transactions share.
 pub(crate) struct Shared {
@@ -93,8 +90,8 @@ pub(crate) struct Exec<'a> {
 }
 
 enum Target<'a> {
-    Connection(&'a AnyConnection),
-    Transaction(&'a mut AnyTransaction<'static>),
+    Connection(&'a Connection),
+    Transaction(&'a mut Transaction<'static>),
     /// A `Tx` whose transaction ended without `commit` or `rollback`: its `scope` was dropped
     /// before it finished, which rolled the transaction back. Every statement fails, so none runs
     /// outside the transaction.
@@ -103,7 +100,7 @@ enum Target<'a> {
 
 impl<'a> Exec<'a> {
     /// Statements on the handle's connection, each a single, self-contained statement.
-    pub(crate) fn connection(connection: &'a AnyConnection, shared: &'a Shared) -> Exec<'a> {
+    pub(crate) fn connection(connection: &'a Connection, shared: &'a Shared) -> Exec<'a> {
         Exec {
             target: Target::Connection(connection),
             shared,
@@ -113,7 +110,7 @@ impl<'a> Exec<'a> {
 
     /// Statements inside the transaction of a `Tx`.
     pub(crate) fn transaction(
-        transaction: &'a mut AnyTransaction<'static>,
+        transaction: &'a mut Transaction<'static>,
         shared: &'a Shared,
     ) -> Exec<'a> {
         Exec {
@@ -125,10 +122,7 @@ impl<'a> Exec<'a> {
 
     /// Statements of another module on the default connection, not counted: `Tx::framework`
     /// while the `Tx`'s scope runs, where the connection joins its transaction.
-    pub(crate) fn uncounted_connection(
-        connection: &'a AnyConnection,
-        shared: &'a Shared,
-    ) -> Exec<'a> {
+    pub(crate) fn uncounted_connection(connection: &'a Connection, shared: &'a Shared) -> Exec<'a> {
         Exec {
             target: Target::Connection(connection),
             shared,
@@ -148,7 +142,7 @@ impl<'a> Exec<'a> {
     /// Statements of another module inside the transaction of a `Tx`, not counted
     /// (`Tx::framework`).
     pub(crate) fn uncounted_transaction(
-        transaction: &'a mut AnyTransaction<'static>,
+        transaction: &'a mut Transaction<'static>,
         shared: &'a Shared,
     ) -> Exec<'a> {
         Exec {
@@ -210,12 +204,16 @@ impl<'a> Exec<'a> {
     /// The statement with its binds, counted. A read on the connection asks for the write
     /// connection, so it never reads from a replica that lags behind; a statement in a transaction
     /// runs on the writer anyway.
-    fn query(&mut self, sql: &str, binds: Vec<Value<'_>>) -> Result<AnyQuery<'_>, StorageError> {
+    fn query(&mut self, sql: &str, binds: Vec<Value<'_>>) -> Result<Query<'_>, StorageError> {
+        let sql = match self.shared.backend {
+            Backend::Postgres => sql.to_owned(),
+            Backend::Sqlite => numbered_placeholders(sql).into_owned(),
+        };
         let mut query = match &mut self.target {
-            Target::Connection(connection) => connection
-                .query(AssertSqlSafe(sql.to_owned()))
-                .use_write_connection(),
-            Target::Transaction(transaction) => transaction.query(AssertSqlSafe(sql.to_owned())),
+            Target::Connection(connection) => {
+                connection.query(AssertSqlSafe(sql)).use_write_connection()
+            }
+            Target::Transaction(transaction) => transaction.query(AssertSqlSafe(sql)),
             Target::Ended => return Err(ended()),
         };
         if self.counted {
@@ -327,7 +325,7 @@ fn milliseconds(value: Value<'_>) -> Value<'_> {
 pub(crate) struct StoredJson(pub(crate) serde_json::Value);
 
 impl Decode for StoredJson {
-    fn decode(row: &AnyRow, index: usize) -> laravel::Result<Self> {
+    fn decode(row: &Row, index: usize) -> laravel::Result<Self> {
         let mut value = serde_json::Value::decode(row, index)?;
         super::document::normalize_numbers(&mut value);
         Ok(StoredJson(value))
@@ -336,9 +334,9 @@ impl Decode for StoredJson {
 
 /// Commits the framework transaction, or releases its savepoint. After-commit work that fails does
 /// not undo a root commit: the framework then returns an `AfterCommitError` although the data is
-/// committed (`laravel-rust-core-0.2.0/src/db/callbacks.rs:306-327`), so the error is reported and
-/// the commit succeeds.
-pub(crate) async fn commit(transaction: Transaction) -> Result<(), StorageError> {
+/// committed (`laravel-rust-database-0.3.0/src/db/transaction.rs:268-276`), so the error is
+/// reported and the commit succeeds.
+pub(crate) async fn commit(transaction: Transaction<'static>) -> Result<(), StorageError> {
     match transaction.commit().await {
         Ok(()) => Ok(()),
         Err(error) if error.is::<laravel::db::AfterCommitError>() => {
@@ -357,7 +355,7 @@ pub(crate) fn ended() -> StorageError {
 }
 
 /// Rolls the framework transaction back.
-pub(crate) async fn rollback(transaction: Transaction) -> Result<(), StorageError> {
+pub(crate) async fn rollback(transaction: Transaction<'static>) -> Result<(), StorageError> {
     transaction.rollback().await.map_err(database_error)
 }
 
@@ -365,9 +363,17 @@ pub(crate) async fn rollback(transaction: Transaction) -> Result<(), StorageErro
 /// never retries.
 pub(crate) fn database_error(error: laravel::Error) -> StorageError {
     let busy = error
-        .downcast_ref::<sqlx::Error>()
-        .and_then(sqlx::Error::as_database_error)
-        .is_some_and(is_busy);
+        .downcast_ref::<DatabaseError>()
+        .and_then(DatabaseError::as_server_error)
+        .is_some_and(|server| {
+            matches!(
+                server.kind,
+                ErrorKind::Deadlock
+                    | ErrorKind::SerializationFailure
+                    | ErrorKind::Busy
+                    | ErrorKind::Locked
+            ) || server.code.as_deref() == Some(LOCK_NOT_AVAILABLE)
+        });
     if busy {
         return StorageError::Busy;
     }
@@ -376,22 +382,117 @@ pub(crate) fn database_error(error: laravel::Error) -> StorageError {
     }
 }
 
-/// Whether the database reported a lock that was not obtained in time, a deadlock or a
-/// serialization failure: the Postgres SQLSTATEs `40001`, `40P01` and `55P03`, and every SQLite
-/// result code whose primary code is `SQLITE_BUSY` (5) or `SQLITE_LOCKED` (6), read as the
-/// framework's own check reads them, which is not public.
-fn is_busy(error: &dyn sqlx::error::DatabaseError) -> bool {
-    #[cfg(feature = "postgres")]
-    if let Some(error) = error.try_downcast_ref::<sqlx::postgres::PgDatabaseError>() {
-        return matches!(error.code(), "40001" | "40P01" | "55P03");
+/// The Postgres SQLSTATE of a lock wait that `lock_timeout` ended. The framework classifies the
+/// deadlock (`40P01`), the serialization failure (`40001`) and SQLite's `SQLITE_BUSY` and
+/// `SQLITE_LOCKED` with every extended code, but this one as `Other`
+/// (`laravel-rust-database-0.3.0/src/db/driver/error.rs:233-275`).
+const LOCK_NOT_AVAILABLE: &str = "55P03";
+
+/// `sql` with every `$n` outside quoted text and comments written `?n`. The framework's SQLite
+/// driver binds the values by position, and SQLite numbers a `$n` parameter by its first appearance
+/// in the text, so `VALUES ($2, $1)` would take the first value for `$2`; a `?n` parameter keeps
+/// its own number (`laravel-rust-database-0.3.0/src/db/driver/sqlite.rs:521-551, 636-645`).
+pub(crate) fn numbered_placeholders(sql: &str) -> Cow<'_, str> {
+    if !sql.contains('$') {
+        return Cow::Borrowed(sql);
     }
-    #[cfg(feature = "sqlite")]
-    if let Some(error) = error.try_downcast_ref::<sqlx::sqlite::SqliteError>() {
-        return sqlx::error::DatabaseError::code(error)
-            .and_then(|code| code.parse::<u32>().ok())
-            .is_some_and(|code| matches!(code & 0xff, 5 | 6));
+    let mut bytes = sql.as_bytes().to_vec();
+    let mut at = 0;
+    while at < bytes.len() {
+        at = match bytes[at] {
+            quote @ (b'\'' | b'"' | b'`') => {
+                let close = bytes[at + 1..].iter().position(|&byte| byte == quote);
+                close.map_or(bytes.len(), |close| at + close + 2)
+            }
+            b'-' if bytes.get(at + 1) == Some(&b'-') => {
+                let end = bytes[at..].iter().position(|&byte| byte == b'\n');
+                end.map_or(bytes.len(), |end| at + end + 1)
+            }
+            b'/' if bytes.get(at + 1) == Some(&b'*') => {
+                let end = bytes[at + 2..].windows(2).position(|pair| pair == b"*/");
+                end.map_or(bytes.len(), |end| at + end + 4)
+            }
+            b'$' if bytes.get(at + 1).is_some_and(u8::is_ascii_digit)
+                && !at
+                    .checked_sub(1)
+                    .is_some_and(|before| is_identifier_byte(bytes[before])) =>
+            {
+                bytes[at] = b'?';
+                at + 1
+            }
+            _ => at + 1,
+        };
     }
-    false
+    // Only an ASCII `$` became an ASCII `?`, so the text is still UTF-8.
+    Cow::Owned(String::from_utf8(bytes).expect("UTF-8 text with ASCII replacements"))
+}
+
+/// A byte that continues an unquoted SQLite identifier, in which a `$` is part of the name.
+const fn is_identifier_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$') || byte >= 0x80
+}
+
+/// Where a statement of the test kit runs (`oxleaf::testing`): a connection of the kit's own
+/// `DatabaseManager`, or a transaction on it. The kit's statements go through this entry, so only
+/// this file calls the read methods of a framework query: it rewrites the placeholders on SQLite
+/// as [`Exec`] does, asks for the write connection and counts nothing.
+#[cfg(feature = "testing")]
+pub(crate) enum KitStatement<'a, 'c> {
+    Connection(&'a Connection),
+    Transaction(&'a mut Transaction<'c>),
+}
+
+#[cfg(feature = "testing")]
+impl KitStatement<'_, '_> {
+    fn query(&mut self, sql: &str, binds: Vec<Value<'_>>) -> Query<'_> {
+        let mut query = match self {
+            KitStatement::Connection(connection) => {
+                let sql = kit_sql(connection.driver(), sql);
+                connection.query(AssertSqlSafe(sql)).use_write_connection()
+            }
+            KitStatement::Transaction(transaction) => {
+                let sql = kit_sql(transaction.driver(), sql);
+                transaction.query(AssertSqlSafe(sql))
+            }
+        };
+        for bind in binds {
+            query = query.bind(bind);
+        }
+        query
+    }
+
+    /// Runs a read and returns its rows.
+    pub(crate) async fn rows(
+        &mut self,
+        sql: &str,
+        binds: Vec<Value<'_>>,
+    ) -> laravel::Result<Vec<Row>> {
+        self.query(sql, binds).select().await
+    }
+
+    /// Runs one statement and returns the number of rows it changed.
+    pub(crate) async fn execute(
+        &mut self,
+        sql: &str,
+        binds: Vec<Value<'_>>,
+    ) -> laravel::Result<u64> {
+        let result = self.query(sql, binds).statement().await?;
+        Ok(result.rows_affected())
+    }
+
+    /// Runs SQL without preparing it and without binds: statements that cannot be prepared
+    /// (`CREATE DATABASE`), or several separated by semicolons.
+    pub(crate) async fn unprepared(&mut self, sql: &str) -> laravel::Result<()> {
+        self.query(sql, Vec::new()).unprepared().await.map(drop)
+    }
+}
+
+#[cfg(feature = "testing")]
+fn kit_sql(driver: laravel::db::Driver, sql: &str) -> String {
+    match driver {
+        laravel::db::Driver::Sqlite => numbered_placeholders(sql).into_owned(),
+        _ => sql.to_owned(),
+    }
 }
 
 #[cfg(all(test, feature = "testing"))]
@@ -559,6 +660,28 @@ mod tests {
         assert_eq!(storage.statements_executed(), 11);
         assert_eq!(app.database().count("oxleaf_leaves").await, 0);
         assert!(matches!(backend, Backend::Postgres | Backend::Sqlite));
+    }
+
+    #[test]
+    fn a_placeholder_keeps_its_number_on_sqlite_outside_quoted_text_and_comments() {
+        use super::numbered_placeholders;
+
+        assert_eq!(numbered_placeholders("SELECT 1"), "SELECT 1");
+        assert_eq!(
+            numbered_placeholders("VALUES ($3, $1, $12)"),
+            "VALUES (?3, ?1, ?12)"
+        );
+        assert_eq!(
+            numbered_placeholders(
+                "SELECT '$1', \"a$1\", `$2` -- $3\n, $4 /* $5 */ FROM t$1 WHERE x = $6"
+            ),
+            "SELECT '$1', \"a$1\", `$2` -- $3\n, ?4 /* $5 */ FROM t$1 WHERE x = ?6"
+        );
+        assert_eq!(
+            numbered_placeholders("body = '$.a' AND 'it''s $2' = $2 AND $ = 'é$1' AND $1"),
+            "body = '$.a' AND 'it''s $2' = ?2 AND $ = 'é$1' AND ?1"
+        );
+        assert_eq!(numbered_placeholders("x = '$1"), "x = '$1");
     }
 
     /// The nil UUID never enters Oxleaf from a row.

@@ -228,7 +228,7 @@ async fn restore() -> Result<bool, laravel::Error> {
     let storage = service::<dyn Storage>().await?;
     let manager = service::<laravel::db::DatabaseManager>().await?;
     let connection = manager.default_connection()?;
-    if !super::snapshot::restore_database(storage.backend(), &connection).await? {
+    if !super::snapshot::restore_database(storage.backend(), &connection, &base_path()).await? {
         return Ok(false);
     }
     if let Some(root) = local_asset_root() {
@@ -253,11 +253,16 @@ pub(crate) async fn write_snapshot() -> Result<(), laravel::Error> {
     let storage = service::<dyn Storage>().await?;
     let manager = service::<laravel::db::DatabaseManager>().await?;
     let connection = manager.default_connection()?;
-    super::snapshot::write_database(storage.backend(), &connection).await?;
+    super::snapshot::write_database(storage.backend(), &connection, &base_path()).await?;
     if let Some(root) = local_asset_root() {
         super::snapshot::write_directory(&root)?;
     }
     Ok(())
+}
+
+/// The app's base path, against which a relative SQLite path resolves.
+fn base_path() -> PathBuf {
+    laravel::config().app.base_path.clone()
 }
 
 /// The directory of the app's asset disk when that disk is local: the default the provider adds, or
@@ -354,7 +359,7 @@ async fn restore_empty() -> Result<(), laravel::Error> {
     let storage = service::<dyn Storage>().await?;
     let manager = service::<laravel::db::DatabaseManager>().await?;
     let connection = manager.default_connection()?;
-    super::snapshot::restore_database(storage.backend(), &connection).await?;
+    super::snapshot::restore_database(storage.backend(), &connection, &base_path()).await?;
     if let Some(root) = local_asset_root() {
         super::snapshot::restore_directory(&root)?;
     }

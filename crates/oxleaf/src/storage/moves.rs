@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use laravel::time::Timestamp;
 
 use super::document::reject_nul;
-use laravel::db::{AnyRow, FromRow, Value};
+use laravel::db::{FromRow, Row, Value};
 
 use super::exec::{Exec, Shared};
 use super::limits::MAX_DEPTH;
@@ -65,7 +65,7 @@ async fn subtree(
 }
 
 impl FromRow for Node {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         Ok(Node {
             leaf: row.try_get("id")?,
             parent: row.try_get("parent_id")?,

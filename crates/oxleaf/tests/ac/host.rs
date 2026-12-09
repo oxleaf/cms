@@ -352,11 +352,14 @@ async fn ac_host_22_system_routes_sit_in_the_admin_hosts_route_domain() {
             .any(|(name, _)| name == "set-cookie")
     };
 
-    // Another host name: an unrouted path of the site, inside the `web` group.
+    // Another host name: an unrouted path of the site. The `GET` runs inside the `web` group; the
+    // framework answers the `POST` before it, because a fallback route receives only `GET` and
+    // `HEAD`.
     let post = mcp("alpha.test").await;
     let get = actions("alpha.test").await;
-    assert_eq!(post.status, 419, "{}", post.text());
+    assert_eq!(post.status, 404, "{}", post.text());
     assert_eq!(get.status, 404, "{}", get.text());
+    assert!(!sets_cookie(&post), "{:?}", post.headers);
     assert!(sets_xsrf(&get), "{:?}", get.headers);
 
     // Another origin of the admin's host name: `AdminOrigin` answers, outside every group.

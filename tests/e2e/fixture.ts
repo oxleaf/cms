@@ -111,7 +111,9 @@ function notBuilt(what: string): Error {
  */
 export const test = base.extend<{ resetApp: void }, { workerApp: WorkerApp }>({
   // One app process and database per worker: copies the project's template, starts the release
-  // binary and waits for `GET /up`.
+  // binary and waits for `GET /up`. SQLite runs in WAL mode, so the template is copied only after
+  // the processes that built it have exited, with any `-wal` file beside it, and over no stale
+  // `-wal` or `-shm` file of the worker's database.
   workerApp: [
     // Playwright reads a fixture's dependencies from the destructuring pattern, so it stays `{}`.
     async ({}, _use) => {

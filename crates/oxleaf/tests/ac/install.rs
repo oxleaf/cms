@@ -142,18 +142,17 @@ impl EmptyDatabase {
                 }
             }
             oxleaf::testing::Db::Postgres => {
-                use laravel::db::sqlx::{self, AssertSqlSafe, Connection as _};
+                use laravel::db::AssertSqlSafe;
                 let maintenance = std::env::var("OXLEAF_TEST_PG_URL")
                     .expect("OXLEAF_TEST_PG_URL is not set; run: pnpm harness pg start");
                 let name = format!("oxleaf_t_empty_{id}");
-                let mut connection = sqlx::postgres::PgConnection::connect(&maintenance)
-                    .await
-                    .expect("the harness cluster");
-                sqlx::raw_sql(AssertSqlSafe(format!("CREATE DATABASE \"{name}\"")))
-                    .execute(&mut connection)
+                let connection = oxleaf::testing::database_connection(&maintenance);
+                connection
+                    .query(AssertSqlSafe(format!("CREATE DATABASE \"{name}\"")))
+                    .unprepared()
                     .await
                     .expect("an empty database");
-                let _ = connection.close().await;
+                connection.close().await;
                 let (server, _) = maintenance
                     .split_once('?')
                     .map_or((maintenance.as_str(), ""), |(server, query)| {
@@ -177,17 +176,15 @@ impl EmptyDatabase {
                 }
             }
             EmptyPlace::Postgres { maintenance, name } => {
-                use laravel::db::sqlx::{self, AssertSqlSafe, Connection as _};
-                if let Ok(mut connection) =
-                    sqlx::postgres::PgConnection::connect(&maintenance).await
-                {
-                    let _ = sqlx::raw_sql(AssertSqlSafe(format!(
+                use laravel::db::AssertSqlSafe;
+                let connection = oxleaf::testing::database_connection(&maintenance);
+                let _ = connection
+                    .query(AssertSqlSafe(format!(
                         "DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"
                     )))
-                    .execute(&mut connection)
+                    .unprepared()
                     .await;
-                    let _ = connection.close().await;
-                }
+                connection.close().await;
             }
         }
     }

@@ -2,11 +2,11 @@
 //! secret is stored only as its hash; a throttle row is keyed by its text, for example
 //! `sign_in:ada@oxleaf.test`.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::storage::migration::Columns;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let mut sessions = Columns::new(tx)?;
     tx.schema()
         .create("oxleaf_sessions", |table| {

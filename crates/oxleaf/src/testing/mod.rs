@@ -57,6 +57,7 @@ pub mod ux;
 
 pub use self::app::{BootFailure, CommandOutput, TestApp, TestAppBuilder, TestAppClock, TestStore};
 pub use self::bin::{BinCommand, StdioProcess};
+pub use self::database::database_connection;
 pub use self::events::CapturedEvent;
 pub use self::ids::fixture_id;
 pub use self::mail::CapturedMail;

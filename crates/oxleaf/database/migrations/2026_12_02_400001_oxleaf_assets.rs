@@ -7,11 +7,11 @@
 //! The filename is unique per folder among the assets that are not in the trash: a partial unique
 //! index, which the builder has no form for, so it is one statement both databases run.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::storage::migration::Columns;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let mut assets = Columns::new(tx)?;
     tx.schema()
         .create("oxleaf_assets", |table| {

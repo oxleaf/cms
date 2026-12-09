@@ -8,11 +8,11 @@
 //! tokens share `created_at` (a test clock stands still). The database assigns it: it is of the
 //! logical type `seq`, so it is the primary key and the token's `id` is unique.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::storage::migration::Columns;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let mut tokens = Columns::new(tx)?;
     tx.schema()
         .create("oxleaf_tokens", |table| {

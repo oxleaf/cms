@@ -3,7 +3,7 @@
 //! no form for: four `tsvector` columns with a GIN index on `all_tsv` on Postgres, an FTS5 table on
 //! SQLite. No Postgres extension is used.
 
-use laravel::db::{AnyTransaction, Driver};
+use laravel::db::{Driver, Transaction};
 
 use crate::storage::migration::Columns;
 
@@ -25,7 +25,7 @@ const SQLITE: &[&str] = &[
     r#"CREATE VIRTUAL TABLE oxleaf_search USING fts5(c_title, c_text, c_extra, tokenize = "unicode61 remove_diacritics 0")"#,
 ];
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let mut docs = Columns::new(tx)?;
     tx.schema()
         .create("oxleaf_search_docs", |table| {

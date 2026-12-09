@@ -4,7 +4,7 @@
 //! Postgres runs at its default `READ COMMITTED`; structural writes lock their tree's row in
 //! `oxleaf_trees` and checked writes are conditional updates.
 
-use laravel::db::{AnyConnection, AnyTransaction};
+use laravel::db::{Connection, Transaction};
 
 use super::StorageError;
 use super::exec::{Exec, database_error};
@@ -33,9 +33,7 @@ pub(crate) async fn check_version(exec: &mut Exec<'_>) -> Result<(), StorageErro
 
 /// Opens a transaction at the default isolation level, or a savepoint inside a transaction of the
 /// task.
-pub(crate) async fn begin(
-    connection: &AnyConnection,
-) -> Result<AnyTransaction<'static>, StorageError> {
+pub(crate) async fn begin(connection: &Connection) -> Result<Transaction<'static>, StorageError> {
     connection.begin().await.map_err(database_error)
 }
 
@@ -44,8 +42,8 @@ pub(crate) async fn begin(
 /// timeout ends one on SQLite. `SET LOCAL` lasts only until the transaction ends, so it leaves no
 /// session state behind a pooler.
 pub(crate) async fn begin_apart(
-    connection: &AnyConnection,
-) -> Result<AnyTransaction<'static>, StorageError> {
+    connection: &Connection,
+) -> Result<Transaction<'static>, StorageError> {
     let mut transaction = connection.begin().await.map_err(database_error)?;
     transaction
         .query("SET LOCAL lock_timeout = '5s'")

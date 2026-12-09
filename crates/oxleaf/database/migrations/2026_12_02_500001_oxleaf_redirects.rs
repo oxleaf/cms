@@ -4,11 +4,11 @@
 //! the redirects that target it in the same transaction. `status_code` is 301 or 302, `origin`
 //! `automatic` or `manual`. No time column has a default: the module passes the app clock's time.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::storage::migration::Columns;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let mut redirects = Columns::new(tx)?;
     tx.schema()
         .create("oxleaf_redirects", |table| {

@@ -3,11 +3,11 @@
 //! and revisions whose JSON it changed. `applied_at` has no default: the runner passes the app
 //! clock's time.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::storage::migration::Columns;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let mut migrations = Columns::new(tx)?;
     tx.schema()
         .create("oxleaf_content_migrations", |table| {

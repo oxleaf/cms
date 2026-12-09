@@ -7,7 +7,7 @@
 //! same way on both databases, never by an engine score. A query without tokens matches nothing and
 //! executes no statement.
 
-use laravel::db::{AnyRow, FromRow};
+use laravel::db::{FromRow, Row};
 
 use super::StorageError;
 use super::exec::Exec;
@@ -136,7 +136,7 @@ async fn search(
 struct LeafHitRow(LeafHit);
 
 impl FromRow for LeafHitRow {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         Ok(LeafHitRow(LeafHit {
             leaf: summary(row)?,
             tier: tier_of(row)?,
@@ -148,7 +148,7 @@ impl FromRow for LeafHitRow {
 struct AssetHitRow(AssetHit);
 
 impl FromRow for AssetHitRow {
-    fn from_row(row: &AnyRow) -> laravel::Result<Self> {
+    fn from_row(row: &Row) -> laravel::Result<Self> {
         Ok(AssetHitRow(AssetHit {
             asset: row.try_get::<AssetId>("asset_id")?,
             tier: tier_of(row)?,

@@ -3,11 +3,11 @@
 //! upload; `expires_at` is when the sweep removes an upload that was never finalized. No time
 //! column has a default.
 
-use laravel::db::AnyTransaction;
+use laravel::db::Transaction;
 
 use crate::storage::migration::Columns;
 
-pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     let mut uploads = Columns::new(tx)?;
     tx.schema()
         .create("oxleaf_asset_uploads", |table| {

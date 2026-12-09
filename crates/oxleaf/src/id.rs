@@ -154,7 +154,7 @@ macro_rules! identifier {
         /// Decodes a `uuid` column; the nil UUID is a decode error, so no nil identifier enters
         /// Oxleaf from a row.
         impl ::laravel::db::Decode for $name {
-            fn decode(row: &::laravel::db::AnyRow, index: usize) -> ::laravel::Result<Self> {
+            fn decode(row: &::laravel::db::Row, index: usize) -> ::laravel::Result<Self> {
                 let uuid = <Uuid as ::laravel::db::Decode>::decode(row, index)?;
                 $name::from_uuid(uuid).map_err(|error| ::laravel::Error::msg(error.to_string()))
             }
