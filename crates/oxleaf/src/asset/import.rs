@@ -13,7 +13,7 @@ use super::{
     Asset, AssetKind, AssetMeta, AssetSettings, AssetStore, FocalPoint, keys, normalize_filename,
     original_key, path_key, validate_path,
 };
-use crate::action::{Actor, Error, ErrorData, ErrorKind};
+use crate::action::{Actor, Error};
 use crate::id::AssetId;
 use crate::schema::{FieldPath, Problem, Tier};
 use crate::storage::{Tx, Version};
@@ -79,7 +79,9 @@ pub struct ImportTrashed {
 /// `assets/{id}/{filename}`; a transformable image's planned derivatives are generated and written
 /// next to it (`ImportDerivatives::All`) or recorded as pending (`Skip`); the rows are inserted (an image gets the focal point 50 / 50 unless one
 /// is given, and a site gets a meta row only for a non-empty alt text or title); and the asset's
-/// search fields go to the search index.
+/// search fields go to the search index. An asset imported with `trashed` is then moved to the
+/// trash as `DeleteAsset` would leave it, with the given token: its objects under the trash prefix,
+/// its trash item recorded, no search entry, version 2.
 ///
 /// # Errors
 ///
@@ -91,15 +93,6 @@ pub struct ImportTrashed {
 ///
 /// Panics outside an app.
 pub async fn import(tx: &mut Tx, asset: ImportAsset) -> Result<Asset, Error> {
-    if asset.trashed.is_some() {
-        // shortcut: assets in the trash arrive with the trash; until then an import cannot place
-        // one there.
-        return Err(Error::new(
-            ErrorKind::Internal,
-            "Importing an asset into the trash is not supported yet.",
-            ErrorData::None,
-        ));
-    }
     let settings = laravel::resolve::<AssetSettings>()
         .await
         .map_err(|error| Error::from(crate::storage::database_error(error)))?;
@@ -241,11 +234,29 @@ pub async fn import(tx: &mut Tx, asset: ImportAsset) -> Result<Asset, Error> {
     })
     .await?;
     super::hand_off_search(tx, asset.id).await?;
+    let mut version = Version::FIRST;
+    let mut updated_by = asset.uploaded_by;
+    let mut updated_at = crate::clock::truncate_to_millis(asset.created_at);
+    if let Some(trashed) = &asset.trashed {
+        let by = crate::action::actor_ref(tx, trashed.by).await?;
+        super::trash_below(
+            tx,
+            asset.id,
+            &trashed.trash_token,
+            trashed.by,
+            &by,
+            trashed.at,
+        )
+        .await?;
+        version = Version::new(2).unwrap_or(Version::FIRST);
+        updated_by = trashed.by;
+        updated_at = crate::clock::truncate_to_millis(trashed.at);
+    }
 
     let at = crate::clock::truncate_to_millis(asset.created_at);
     Ok(Asset {
         id: asset.id,
-        version: Version::FIRST,
+        version,
         filename,
         folder,
         kind: file_type.kind,
@@ -259,8 +270,8 @@ pub async fn import(tx: &mut Tx, asset: ImportAsset) -> Result<Asset, Error> {
         credit,
         uploaded_by: asset.uploaded_by,
         created_at: at,
-        updated_by: asset.uploaded_by,
-        updated_at: at,
+        updated_by,
+        updated_at,
     })
 }
 

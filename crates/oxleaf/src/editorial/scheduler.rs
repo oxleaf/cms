@@ -41,7 +41,7 @@ pub(crate) struct JobParts {
     pub(crate) dispatcher: Arc<Dispatcher>,
 }
 
-/// Every job of Oxleaf's modules that exists so far. A module adds its job here, which gives it its
+/// Every job of Oxleaf's modules. A module adds its job here, which gives it its
 /// framework task `oxleaf:<name>` too; the runner puts the jobs of [`FIXED_ORDER`] at their place
 /// and runs the others after them, in the order of this list.
 pub(crate) const OXLEAF_JOBS: &[OxleafJob] = &[
@@ -49,6 +49,11 @@ pub(crate) const OXLEAF_JOBS: &[OxleafJob] = &[
         name: super::schedule::due::NAME,
         without_overlapping: false,
         build: schedule_run_due,
+    },
+    OxleafJob {
+        name: super::trash::purge::NAME,
+        without_overlapping: true,
+        build: trash_purge,
     },
     OxleafJob {
         name: "auth.prune",
@@ -66,6 +71,10 @@ fn schedule_run_due(parts: &JobParts) -> Box<dyn ScheduledJob> {
     Box::new(super::schedule::due::ScheduleRunDue::new(Arc::clone(
         &parts.dispatcher,
     )))
+}
+
+fn trash_purge(parts: &JobParts) -> Box<dyn ScheduledJob> {
+    Box::new(super::trash::TrashPurge::new(Arc::clone(&parts.dispatcher)))
 }
 
 fn auth_prune(parts: &JobParts) -> Box<dyn ScheduledJob> {

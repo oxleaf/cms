@@ -21,6 +21,8 @@ mod audlog;
 mod ause;
 #[path = "ac/bench.rs"]
 mod bench;
+#[path = "ac/bin.rs"]
+mod bin;
 #[path = "ac/cli.rs"]
 mod cli;
 #[path = "ac/conc.rs"]

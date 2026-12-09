@@ -894,6 +894,7 @@ async fn the_reads_of_the_slice_are_in_the_registry_with_their_meta() {
             ("audit_list", false, true, false),
             ("extension_list", false, true, true),
             ("folder_list", false, true, false),
+            ("leaf_delete_check", false, false, false),
             ("leaf_get", false, true, true),
             ("leaf_list", false, true, false),
             ("leaf_search", false, true, true),
@@ -910,6 +911,7 @@ async fn the_reads_of_the_slice_are_in_the_registry_with_their_meta() {
             ("schema_describe", false, true, true),
             ("session_get", true, false, false),
             ("token_list", true, true, false),
+            ("trash_list", false, true, false),
             ("tree_list", false, true, true),
             ("upload_url", false, true, false),
             ("user_get", true, true, false),
@@ -1294,6 +1296,11 @@ async fn the_outputs_of_the_reads_fit_their_output_schemas() {
                 "assets": [fixture_id("asset.teamAda").to_string()],
             }),
         ),
+        (
+            "leaf_delete_check",
+            json!({ "leaf": fixture_id("leaf.contact").to_string() }),
+        ),
+        ("trash_list", json!({})),
     ] {
         let output = app
             .with_session(&started)
@@ -1480,15 +1487,22 @@ const REVOKE_NEEDS: &[oxleaf::action::Permission] = &[
     oxleaf::action::Permission::Capability(oxleaf::auth::Capability::TokensManageAll),
 ];
 
-/// The leaf actions so far; [`the_leaf_actions_are_in_the_registry_with_the_meta_and_inputs`]
+/// What `EmptyTrash` needs to be listed.
+const TRASH_EMPTY: &[oxleaf::action::Permission] = &[oxleaf::action::Permission::Capability(
+    oxleaf::auth::Capability::TrashEmpty,
+)];
+
+/// The leaf actions; [`the_leaf_actions_are_in_the_registry_with_the_meta_and_inputs`]
 /// checks their entries.
-const LEAF_ACTIONS: [&str; 12] = [
+const LEAF_ACTIONS: [&str; 14] = [
     "leaf_create",
+    "leaf_delete",
     "leaf_disable",
     "leaf_enable",
     "leaf_move",
     "leaf_publish",
     "leaf_reorder",
+    "leaf_restore",
     "leaf_schedule",
     "leaf_translate",
     "leaf_unpublish",
@@ -1497,10 +1511,12 @@ const LEAF_ACTIONS: [&str; 12] = [
     "revision_restore",
 ];
 
-/// The asset actions so far.
-const ASSET_ACTIONS: [&str; 5] = [
+/// The asset actions.
+const ASSET_ACTIONS: [&str; 7] = [
     "asset_create",
+    "asset_delete",
     "asset_move",
+    "asset_restore",
     "asset_update",
     "folder_create",
     "folder_delete",
@@ -1509,8 +1525,8 @@ const ASSET_ACTIONS: [&str; 5] = [
 /// The redirect actions.
 const REDIRECT_ACTIONS: [&str; 3] = ["redirect_create", "redirect_delete", "redirect_update"];
 
-/// The nine user-only actions so far in wire-name order.
-const USER_ACTIONS: [Expected; 9] = [
+/// The ten user-only actions in wire-name order.
+const USER_ACTIONS: [Expected; 10] = [
     Expected {
         name: "UpdateAccount",
         wire: "account_update",
@@ -1560,6 +1576,16 @@ const USER_ACTIONS: [Expected; 9] = [
         flags: [true, true, true],
         properties: &["token"],
         required: &["token"],
+    },
+    Expected {
+        name: "EmptyTrash",
+        wire: "trash_empty",
+        code: "trash_emptied",
+        event: "TrashEmptied",
+        needs: TRASH_EMPTY,
+        flags: [true, true, true],
+        properties: &[],
+        required: &[],
     },
     Expected {
         name: "DeactivateUser",
@@ -1866,6 +1892,17 @@ async fn the_outputs_of_the_user_account_and_token_actions_fit_their_output_sche
             "redirect_delete",
             json!({ "redirect": uid("redirect.aboutUs") }),
         ),
+        ("leaf_delete", json!({ "leaf": uid("leaf.generated05") })),
+        ("leaf_restore", json!({ "leaf": uid("leaf.generated05") })),
+        (
+            "asset_delete",
+            json!({ "asset": uid("asset.unusedBanner") }),
+        ),
+        (
+            "asset_restore",
+            json!({ "asset": uid("asset.unusedBanner") }),
+        ),
+        ("trash_empty", json!({})),
     ] {
         let output = ada
             .dispatch_json(wire, input)
@@ -1881,7 +1918,7 @@ async fn the_outputs_of_the_user_account_and_token_actions_fit_their_output_sche
     // Every change wrote one audit entry, emitted its own event and recorded one write; the move
     // also emitted one `RedirectCreated` for the automatic redirect it wrote.
     let events = app.events();
-    assert_eq!(events.len(), 30);
+    assert_eq!(events.len(), 35);
     let automatic: Vec<Value> = events
         .iter()
         .map(ContentEvent::to_json)
@@ -1890,7 +1927,7 @@ async fn the_outputs_of_the_user_account_and_token_actions_fit_their_output_sche
     assert_eq!(automatic.len(), 1, "{automatic:#?}");
     assert_eq!(automatic[0]["action"], "MoveLeaf");
     assert_eq!(automatic[0]["from"], "/about/team");
-    assert_eq!(app.write_log().len(), 29);
+    assert_eq!(app.write_log().len(), 34);
 }
 
 #[laravel::test]
@@ -5374,4 +5411,835 @@ async fn ac_action_72_a_scheduled_publish_is_recorded_in_the_write_log() {
         }])
     );
     assert_eq!(app.write_log().len(), 1, "{:?}", app.write_log());
+}
+
+/// The rows of the table of write actions: struct name, wire name, audit code, event.
+const CATALOGUE: [(&str, &str, &str, &str); 34] = [
+    ("CreateLeaf", "leaf_create", "created", "LeafCreated"),
+    ("UpdateLeaf", "leaf_update", "updated", "LeafUpdated"),
+    ("PublishLeaf", "leaf_publish", "published", "LeafPublished"),
+    (
+        "UnpublishLeaf",
+        "leaf_unpublish",
+        "unpublished",
+        "LeafUnpublished",
+    ),
+    (
+        "ScheduleLeaf",
+        "leaf_schedule",
+        "scheduled_publish",
+        "LeafScheduled",
+    ),
+    (
+        "UnscheduleLeaf",
+        "leaf_unschedule",
+        "cancelled_schedule",
+        "LeafUnscheduled",
+    ),
+    (
+        "RestoreRevision",
+        "revision_restore",
+        "restored",
+        "RevisionRestored",
+    ),
+    (
+        "TranslateLeaf",
+        "leaf_translate",
+        "translated",
+        "LeafTranslated",
+    ),
+    ("MoveLeaf", "leaf_move", "moved", "LeafMoved"),
+    ("ReorderLeaf", "leaf_reorder", "reordered", "LeafReordered"),
+    (
+        "EnableLeaf",
+        "leaf_enable",
+        "enabled_on_site",
+        "LeafEnabled",
+    ),
+    (
+        "DisableLeaf",
+        "leaf_disable",
+        "disabled_on_site",
+        "LeafDisabled",
+    ),
+    ("DeleteLeaf", "leaf_delete", "trashed", "LeafTrashed"),
+    (
+        "RestoreLeaf",
+        "leaf_restore",
+        "restored_from_trash",
+        "LeafRestored",
+    ),
+    ("EmptyTrash", "trash_empty", "trash_emptied", "TrashEmptied"),
+    (
+        "CreateAsset",
+        "asset_create",
+        "asset_uploaded",
+        "AssetCreated",
+    ),
+    (
+        "UpdateAsset",
+        "asset_update",
+        "asset_updated",
+        "AssetUpdated",
+    ),
+    ("MoveAsset", "asset_move", "asset_moved", "AssetMoved"),
+    ("DeleteAsset", "asset_delete", "trashed", "AssetTrashed"),
+    (
+        "RestoreAsset",
+        "asset_restore",
+        "restored_from_trash",
+        "AssetRestored",
+    ),
+    (
+        "CreateFolder",
+        "folder_create",
+        "folder_created",
+        "FolderCreated",
+    ),
+    (
+        "DeleteFolder",
+        "folder_delete",
+        "folder_deleted",
+        "FolderDeleted",
+    ),
+    (
+        "CreateRedirect",
+        "redirect_create",
+        "redirect_created",
+        "RedirectCreated",
+    ),
+    (
+        "UpdateRedirect",
+        "redirect_update",
+        "redirect_updated",
+        "RedirectUpdated",
+    ),
+    (
+        "DeleteRedirect",
+        "redirect_delete",
+        "redirect_deleted",
+        "RedirectDeleted",
+    ),
+    ("InviteUser", "user_invite", "user_invited", "UserInvited"),
+    (
+        "ResendInvitation",
+        "invitation_resend",
+        "user_invited",
+        "InvitationResent",
+    ),
+    ("UpdateUser", "user_update", "user_updated", "UserUpdated"),
+    (
+        "DeactivateUser",
+        "user_deactivate",
+        "user_deactivated",
+        "UserDeactivated",
+    ),
+    (
+        "ReactivateUser",
+        "user_reactivate",
+        "user_reactivated",
+        "UserReactivated",
+    ),
+    (
+        "UpdateAccount",
+        "account_update",
+        "user_updated",
+        "AccountUpdated",
+    ),
+    (
+        "ChangePassword",
+        "password_change",
+        "user_updated",
+        "PasswordChanged",
+    ),
+    (
+        "CreateToken",
+        "token_create",
+        "token_created",
+        "TokenCreated",
+    ),
+    (
+        "RevokeToken",
+        "token_revoke",
+        "token_revoked",
+        "TokenRevoked",
+    ),
+];
+
+#[laravel::test]
+async fn ac_action_04_the_registry_holds_exactly_the_34_actions_of_the_catalogue() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let registry = app.resolve::<ActionRegistry>();
+
+    let wires: Vec<&str> = registry.all().iter().map(|e| e.meta.wire_name).collect();
+    let mut sorted = wires.clone();
+    sorted.sort_unstable();
+
+    assert_eq!(wires.len(), 34);
+    assert_eq!(wires, sorted, "sorted by wire name");
+    for (name, wire, code, event) in CATALOGUE {
+        let matching: Vec<_> = registry
+            .all()
+            .iter()
+            .filter(|entry| {
+                (
+                    entry.meta.name,
+                    entry.meta.wire_name,
+                    entry.meta.audit_code,
+                    entry.meta.event,
+                ) == (name, wire, code, event)
+            })
+            .collect();
+        assert_eq!(matching.len(), 1, "{name}");
+    }
+}
+
+#[laravel::test]
+async fn ac_action_12_the_system_operations_have_no_wire_name_a_client_can_call() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let registry = app.resolve::<ActionRegistry>();
+
+    for wire in [
+        "scheduled_publish",
+        "scheduled_unpublish",
+        "trash_item_purge",
+    ] {
+        let error = app
+            .as_user("ada")
+            .dispatch_json(wire, json!({}))
+            .await
+            .expect_err("no such action");
+        assert_eq!(error.kind, ErrorKind::NotFound, "{wire}: {error}");
+        assert!(
+            matches!(&error.data, ErrorData::NotFound { resource, .. } if resource == "action"),
+            "{wire}: {error:?}"
+        );
+    }
+    for name in ["PublishScheduled", "UnpublishScheduled", "PurgeTrashItem"] {
+        assert!(registry.by_name(name).is_none(), "{name}");
+    }
+}
+
+#[laravel::test]
+async fn ac_action_13_a_token_may_not_empty_the_trash() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let bot = crate::bin::cleanup_bot(&app).await;
+
+    let error = app
+        .as_principal(bot)
+        .dispatch_json("trash_empty", json!({}))
+        .await
+        .expect_err("user only");
+
+    assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
+    assert!(
+        matches!(&error.data, ErrorData::PermissionDenied { reason: Some(reason), .. } if reason == "user_only"),
+        "{error:?}"
+    );
+    let trash = crate::bin::trash_ids(&app, "ada").await;
+    assert!(trash.contains(&fixture_id("leaf.oldPromo").to_string()));
+    assert!(trash.contains(&fixture_id("asset.oldBanner").to_string()));
+}
+
+#[laravel::test]
+async fn ac_action_19_the_resources_of_the_wire_names() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let registry = app.resolve::<ActionRegistry>();
+
+    let resources: std::collections::BTreeSet<&str> = registry
+        .all()
+        .iter()
+        .map(|entry| entry.meta.wire_name.rsplit_once('_').expect("a verb").0)
+        .collect();
+
+    assert_eq!(
+        resources,
+        [
+            "leaf",
+            "revision",
+            "trash",
+            "asset",
+            "folder",
+            "redirect",
+            "user",
+            "invitation",
+            "account",
+            "password",
+            "token",
+        ]
+        .into_iter()
+        .collect()
+    );
+}
+
+#[laravel::test]
+async fn ac_action_23_a_write_on_a_trashed_leaf_names_who_trashed_it() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = app
+        .as_user("ada")
+        .dispatch_json(
+            "leaf_update",
+            json!({
+                "leaf": fixture_id("leaf.oldPromo").to_string(),
+                "site": "demo-en",
+                "base_version": 1,
+                "fields": { "title": "New promo" },
+            }),
+        )
+        .await
+        .expect_err("in the trash");
+
+    assert_eq!(error.kind, ErrorKind::Trashed, "{error}");
+    let json = error.to_json();
+    assert_eq!(
+        json["error"]["trashed_by"]["name"], "Paula Publisher",
+        "{json:#}"
+    );
+    assert_eq!(
+        json["error"]["trashed_at"], "2026-11-12T10:00:00Z",
+        "{json:#}"
+    );
+    assert!(
+        crate::bin::trash_ids(&app, "ada")
+            .await
+            .contains(&fixture_id("leaf.oldPromo").to_string())
+    );
+}
+
+#[laravel::test]
+async fn ac_action_24_a_used_category_cannot_be_deleted() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let product = fixture_id("leaf.catProduct").to_string();
+
+    let error = crate::bin::delete_as(&app, "paula", "leaf.catProduct")
+        .await
+        .expect_err("in use");
+
+    assert_eq!(error.kind, ErrorKind::InUse, "{error}");
+    let ErrorData::InUse { usages, total } = &error.data else {
+        panic!("not in use: {error:?}");
+    };
+    assert!(*total >= 2, "{total}");
+    for name in ["leaf.helloOxleaf", "leaf.winterSale"] {
+        let leaf = fixture_id(name).to_string();
+        assert!(
+            usages.iter().any(|usage| usage["leaf"] == leaf.as_str()),
+            "{name}: {usages:#?}"
+        );
+    }
+    assert!(
+        app.as_user("ada")
+            .read_json("leaf_get", json!({ "leaf": product, "site": "demo-en" }))
+            .await
+            .is_ok()
+    );
+}
+
+/// The input columns of the catalogue: per action its properties and its required members.
+const INPUTS: [(&str, &[&str], &[&str]); 34] = [
+    (
+        "CreateLeaf",
+        &[
+            "site",
+            "content_type",
+            "parent",
+            "position",
+            "slug",
+            "fields",
+        ],
+        &["site", "content_type"],
+    ),
+    (
+        "UpdateLeaf",
+        &[
+            "leaf",
+            "site",
+            "base_version",
+            "fields",
+            "slug",
+            "autosave_run",
+        ],
+        &["leaf", "site", "base_version"],
+    ),
+    (
+        "RestoreRevision",
+        &["leaf", "site", "revision", "base_version"],
+        &["leaf", "site", "revision", "base_version"],
+    ),
+    (
+        "TranslateLeaf",
+        &["leaf", "site", "source", "mode", "base_version"],
+        &["leaf", "site", "source", "base_version"],
+    ),
+    (
+        "PublishLeaf",
+        &["leaf", "site", "base_version"],
+        &["leaf", "site", "base_version"],
+    ),
+    (
+        "UnpublishLeaf",
+        &["leaf", "site", "base_version"],
+        &["leaf", "site", "base_version"],
+    ),
+    (
+        "ScheduleLeaf",
+        &["leaf", "site", "base_version", "publish_at", "unpublish_at"],
+        &["leaf", "site", "base_version"],
+    ),
+    (
+        "UnscheduleLeaf",
+        &["leaf", "site", "base_version"],
+        &["leaf", "site", "base_version"],
+    ),
+    ("MoveLeaf", &["leaf", "parent", "position"], &["leaf"]),
+    ("ReorderLeaf", &["leaf", "position"], &["leaf", "position"]),
+    (
+        "EnableLeaf",
+        &["leaf", "site", "start_from", "source", "slug"],
+        &["leaf", "site"],
+    ),
+    ("DisableLeaf", &["leaf", "site"], &["leaf", "site"]),
+    ("DeleteLeaf", &["leaf"], &["leaf"]),
+    ("RestoreLeaf", &["leaf"], &["leaf"]),
+    ("EmptyTrash", &[], &[]),
+    ("CreateAsset", &["upload"], &["upload"]),
+    (
+        "UpdateAsset",
+        &[
+            "asset",
+            "base_version",
+            "filename",
+            "credit",
+            "focal_point",
+            "meta",
+        ],
+        &["asset", "base_version"],
+    ),
+    ("MoveAsset", &["asset", "folder"], &["asset", "folder"]),
+    ("DeleteAsset", &["asset"], &["asset"]),
+    ("RestoreAsset", &["asset"], &["asset"]),
+    ("CreateFolder", &["folder"], &["folder"]),
+    ("DeleteFolder", &["folder"], &["folder"]),
+    (
+        "CreateRedirect",
+        &["site", "from", "to", "type"],
+        &["site", "from", "to"],
+    ),
+    (
+        "UpdateRedirect",
+        &["redirect", "from", "to", "type"],
+        &["redirect"],
+    ),
+    ("DeleteRedirect", &["redirect"], &["redirect"]),
+    (
+        "InviteUser",
+        &["name", "email", "admin_language", "assignments"],
+        &["name", "email", "assignments"],
+    ),
+    ("ResendInvitation", &["user"], &["user"]),
+    (
+        "UpdateUser",
+        &[
+            "user",
+            "base_version",
+            "name",
+            "admin_language",
+            "assignments",
+        ],
+        &["user", "base_version"],
+    ),
+    ("DeactivateUser", &["user"], &["user"]),
+    ("ReactivateUser", &["user"], &["user"]),
+    ("UpdateAccount", &["name", "admin_language", "theme"], &[]),
+    (
+        "ChangePassword",
+        &["current_password", "new_password"],
+        &["current_password", "new_password"],
+    ),
+    (
+        "CreateToken",
+        &["name", "expires_in_days", "scopes"],
+        &["name", "scopes"],
+    ),
+    ("RevokeToken", &["token"], &["token"]),
+];
+
+#[laravel::test]
+async fn ac_action_36_every_input_schema_follows_the_input_column() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let registry = app.resolve::<ActionRegistry>();
+    assert_eq!(registry.all().len(), INPUTS.len());
+
+    for (name, properties, required) in INPUTS {
+        let entry = registry.by_name(name).unwrap_or_else(|| panic!("{name}"));
+        let schema = &entry.input_schema;
+        let mut found: Vec<&str> = schema["properties"]
+            .as_object()
+            .map(|properties| properties.keys().map(String::as_str).collect())
+            .unwrap_or_default();
+        found.sort_unstable();
+        let mut wanted = properties.to_vec();
+        wanted.sort_unstable();
+        assert_eq!(found, wanted, "{name}");
+        let mut listed: Vec<&str> = schema["required"]
+            .as_array()
+            .map(|required| required.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        listed.sort_unstable();
+        let mut wanted = required.to_vec();
+        wanted.sort_unstable();
+        assert_eq!(listed, wanted, "{name}");
+    }
+    let empty = registry.by_name("EmptyTrash").expect("EmptyTrash");
+    assert!(
+        empty.input_schema["properties"]
+            .as_object()
+            .is_none_or(serde_json::Map::is_empty),
+        "{:#}",
+        empty.input_schema
+    );
+}
+
+/// One row of the listing table: the action, its `needs` (any of), user only, CLI, MCP,
+/// destructive.
+type FlagRow = (
+    &'static str,
+    &'static [&'static str],
+    bool,
+    bool,
+    bool,
+    bool,
+);
+
+/// The listing table.
+const FLAGS: [FlagRow; 34] = [
+    ("CreateLeaf", &["edit"], false, true, true, false),
+    ("RestoreRevision", &["edit"], false, true, true, false),
+    (
+        "UpdateLeaf",
+        &["edit", "translate"],
+        false,
+        true,
+        true,
+        false,
+    ),
+    (
+        "TranslateLeaf",
+        &["edit", "translate"],
+        false,
+        true,
+        true,
+        false,
+    ),
+    ("PublishLeaf", &["publish"], false, true, true, false),
+    ("ScheduleLeaf", &["publish"], false, true, true, false),
+    ("UnscheduleLeaf", &["publish"], false, true, true, false),
+    ("EnableLeaf", &["publish"], false, true, true, false),
+    ("UnpublishLeaf", &["publish"], false, true, true, true),
+    ("DisableLeaf", &["publish"], false, true, true, true),
+    ("MoveLeaf", &["move"], false, true, true, false),
+    ("ReorderLeaf", &["move"], false, true, true, false),
+    ("DeleteLeaf", &["delete"], false, true, true, true),
+    ("RestoreLeaf", &["delete"], false, true, true, false),
+    ("EmptyTrash", &["trash.empty"], true, true, true, true),
+    ("CreateAsset", &["assets.upload"], false, true, false, false),
+    ("UpdateAsset", &["assets.edit"], false, true, true, false),
+    ("MoveAsset", &["assets.edit"], false, true, true, false),
+    ("DeleteAsset", &["assets.delete"], false, true, true, true),
+    ("RestoreAsset", &["assets.delete"], false, true, true, false),
+    ("CreateFolder", &["assets.upload"], false, true, true, false),
+    ("DeleteFolder", &["assets.upload"], false, true, true, true),
+    (
+        "CreateRedirect",
+        &["redirects.manage"],
+        false,
+        true,
+        true,
+        false,
+    ),
+    (
+        "UpdateRedirect",
+        &["redirects.manage"],
+        false,
+        true,
+        true,
+        false,
+    ),
+    (
+        "DeleteRedirect",
+        &["redirects.manage"],
+        false,
+        true,
+        true,
+        true,
+    ),
+    ("InviteUser", &["users.manage"], true, true, true, false),
+    (
+        "ResendInvitation",
+        &["users.manage"],
+        true,
+        true,
+        true,
+        false,
+    ),
+    ("UpdateUser", &["users.manage"], true, true, true, false),
+    ("ReactivateUser", &["users.manage"], true, true, true, false),
+    ("DeactivateUser", &["users.manage"], true, true, true, true),
+    ("UpdateAccount", &["self service"], true, true, true, false),
+    ("CreateToken", &["self service"], true, true, true, false),
+    (
+        "ChangePassword",
+        &["self service"],
+        true,
+        false,
+        false,
+        false,
+    ),
+    (
+        "RevokeToken",
+        &["self service", "tokens.manage_all"],
+        true,
+        true,
+        true,
+        true,
+    ),
+];
+
+/// A permission of `needs` as the listing table writes it.
+fn permission_text(permission: &oxleaf::action::Permission) -> String {
+    match permission {
+        oxleaf::action::Permission::Leaf(action) => action.as_str().to_owned(),
+        oxleaf::action::Permission::Capability(capability) => capability.to_string(),
+        oxleaf::action::Permission::SelfService => "self service".to_owned(),
+    }
+}
+
+#[laravel::test]
+async fn ac_action_37_the_flags_of_every_action_follow_the_listing_table() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let registry = app.resolve::<ActionRegistry>();
+    assert_eq!(registry.all().len(), FLAGS.len());
+
+    for (name, needs, user_only, cli, mcp, destructive) in FLAGS {
+        let meta = &registry
+            .by_name(name)
+            .unwrap_or_else(|| panic!("{name}"))
+            .meta;
+        let found: Vec<String> = meta.needs.iter().map(permission_text).collect();
+        assert_eq!(found, needs, "{name}");
+        assert_eq!(
+            (meta.user_only, meta.cli, meta.mcp, meta.destructive),
+            (user_only, cli, mcp, destructive),
+            "{name}"
+        );
+    }
+    let count = |test: fn(&oxleaf::action::ActionMeta) -> bool| -> Vec<&str> {
+        registry
+            .all()
+            .iter()
+            .filter(|entry| test(&entry.meta))
+            .map(|entry| entry.meta.name)
+            .collect()
+    };
+    assert_eq!(count(|meta| meta.user_only).len(), 10);
+    assert_eq!(count(|meta| !meta.cli), ["ChangePassword"]);
+    let mut without_tool = count(|meta| !meta.mcp);
+    without_tool.sort_unstable();
+    assert_eq!(without_tool, ["ChangePassword", "CreateAsset"]);
+}
+
+#[laravel::test]
+async fn ac_action_42_an_administrator_empties_the_trash() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let emptied = app
+        .as_user("ada")
+        .dispatch_json("trash_empty", json!({}))
+        .await
+        .expect("ada empties the trash");
+
+    assert_eq!(emptied["count"], 2);
+    let items = emptied["items"].as_array().expect("items");
+    for (name, kind) in [("leaf.oldPromo", "leaf"), ("asset.oldBanner", "asset")] {
+        let id = fixture_id(name).to_string();
+        assert!(
+            items
+                .iter()
+                .any(|item| item["id"] == id.as_str() && item["kind"] == kind),
+            "{name}: {emptied:#}"
+        );
+    }
+    assert!(crate::bin::trash_ids(&app, "ada").await.is_empty());
+    let entry = crate::publish::newest_entry(&app).await;
+    assert_eq!(entry["code"], "trash_emptied", "{entry:#}");
+    assert_eq!(entry["source"], "admin", "{entry:#}");
+    assert_eq!(entry["target"], Value::Null, "{entry:#}");
+    assert_eq!(entry["site"], Value::Null, "{entry:#}");
+    assert_eq!(entry["details"]["count"], 2, "{entry:#}");
+}
+
+#[laravel::test]
+async fn ac_action_44_the_read_registry_holds_exactly_the_29_reads() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let reads = app.resolve::<ReadRegistry>();
+
+    let names: Vec<&str> = reads.all().iter().map(|entry| entry.meta.name).collect();
+    let pick = |test: fn(&oxleaf::action::ReadMeta) -> bool| -> Vec<&str> {
+        reads
+            .all()
+            .iter()
+            .filter(|entry| test(&entry.meta))
+            .map(|entry| entry.meta.name)
+            .collect()
+    };
+
+    assert_eq!(
+        names,
+        [
+            "asset_get",
+            "asset_list",
+            "asset_usages",
+            "audit_get",
+            "audit_list",
+            "extension_list",
+            "folder_list",
+            "leaf_delete_check",
+            "leaf_get",
+            "leaf_list",
+            "leaf_search",
+            "leaf_usages",
+            "move_preview",
+            "presence_poll",
+            "preview_url",
+            "redirect_list",
+            "refs_resolve",
+            "revision_get",
+            "revision_list",
+            "role_get",
+            "role_list",
+            "schema_describe",
+            "session_get",
+            "token_list",
+            "trash_list",
+            "tree_list",
+            "upload_url",
+            "user_get",
+            "user_list",
+        ]
+    );
+    assert_eq!(
+        pick(|meta| meta.mcp),
+        [
+            "asset_get",
+            "asset_list",
+            "extension_list",
+            "leaf_get",
+            "leaf_search",
+            "schema_describe",
+            "tree_list",
+        ]
+    );
+    assert_eq!(
+        pick(|meta| !meta.cli),
+        [
+            "leaf_delete_check",
+            "presence_poll",
+            "preview_url",
+            "refs_resolve",
+            "session_get",
+        ]
+    );
+}
+
+#[laravel::test]
+async fn ac_action_48_reads_of_a_trashed_leaf_are_not_found() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let input = json!({ "leaf": fixture_id("leaf.oldPromo").to_string(), "site": "demo-en" });
+
+    for read in ["leaf_get", "revision_list"] {
+        let error = app
+            .as_user("ada")
+            .read_json(read, input.clone())
+            .await
+            .expect_err("in the trash");
+        assert_eq!(error.kind, ErrorKind::NotFound, "{read}: {error}");
+        assert!(
+            matches!(&error.data, ErrorData::NotFound { resource, .. } if resource == "leaf"),
+            "{read}: {error:?}"
+        );
+    }
+}
+
+#[laravel::test]
+async fn ac_action_53_the_search_never_finds_a_trashed_leaf() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let old_promo = fixture_id("leaf.oldPromo").to_string();
+
+    for input in [
+        json!({ "q": "old promo" }),
+        json!({ "q": "old promo", "site": "demo-en", "scope": "picker" }),
+    ] {
+        let found = app
+            .as_user("ada")
+            .read_json("leaf_search", input.clone())
+            .await
+            .unwrap_or_else(|error| panic!("{input}: {error}"));
+        assert!(
+            found["items"]
+                .as_array()
+                .expect("items")
+                .iter()
+                .all(|item| item["leaf"] != old_promo.as_str()),
+            "{input}: {found:#}"
+        );
+    }
+}
+
+#[laravel::test]
+async fn ac_action_63_the_trash_list_follows_the_permissions() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let bob = crate::bin::trash_ids(&app, "bob").await;
+    let eddie = crate::bin::trash_list_as(&app, "eddie", json!({}))
+        .await
+        .expect_err("eddie may restore nothing");
+
+    assert_eq!(bob, [fixture_id("asset.oldBanner").to_string()]);
+    assert_eq!(eddie.kind, ErrorKind::PermissionDenied, "{eddie}");
+}
+
+#[laravel::test]
+async fn ac_action_74_a_refused_delete_is_not_in_the_write_log() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let contact = fixture_id("leaf.contact").to_string();
+    let version = crate::publish::version(&app, "leaf.contact", "demo-en").await;
+
+    let saved = app
+        .as_user("paula")
+        .dispatch_json(
+            "leaf_update",
+            json!({
+                "leaf": contact,
+                "site": "demo-en",
+                "base_version": version.get(),
+                "fields": { "title": "Contact us" },
+            }),
+        )
+        .await
+        .expect("saved");
+    app.as_user("paula")
+        .dispatch_json(
+            "leaf_publish",
+            json!({ "leaf": contact, "site": "demo-en", "base_version": saved["version"] }),
+        )
+        .await
+        .expect("published");
+    let refused = crate::bin::asset_delete(&app.as_user("ada"), "asset.teamAda")
+        .await
+        .expect_err("about uses the portrait");
+
+    assert_eq!(refused.kind, ErrorKind::InUse, "{refused}");
+    let actions: Vec<&str> = app.write_log().iter().map(|entry| entry.action).collect();
+    assert_eq!(actions, ["UpdateLeaf", "PublishLeaf"]);
 }

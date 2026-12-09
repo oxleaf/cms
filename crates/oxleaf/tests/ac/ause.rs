@@ -196,3 +196,193 @@ async fn asset_usages_needs_assets_view_and_an_asset_of_the_library() {
     assert_eq!(denied.kind, ErrorKind::PermissionDenied, "{denied}");
     assert_eq!(unknown.kind, ErrorKind::NotFound, "{unknown}");
 }
+
+/// The setup of AC-AUSE-06: an `AssetLab` app in which `uma` uploaded `quad.png`, created the `doc`
+/// "One" on `lab-en` with `image` set to it, published it and then saved the working draft with
+/// `image` empty. Returns the app, the asset and the leaf.
+async fn live_only() -> (TestApp, String, String) {
+    let app = asset_lab::builder().build().await;
+    let uma = app.as_user("uma");
+    let uploaded = crate::assets_support::uploads(&app, &uma, "quad.png", "")
+        .await
+        .expect("uma uploads quad.png");
+    let asset = uploaded.id().to_owned();
+    let created = uma
+        .dispatch_json(
+            "leaf_create",
+            json!({
+                "site": "lab-en",
+                "content_type": "doc",
+                "fields": { "title": "One", "image": asset },
+            }),
+        )
+        .await
+        .expect("uma creates One");
+    let leaf = created["leaf"].as_str().expect("a leaf").to_owned();
+    let published = uma
+        .dispatch_json(
+            "leaf_publish",
+            json!({ "leaf": leaf, "site": "lab-en", "base_version": created["version"] }),
+        )
+        .await
+        .expect("uma publishes One");
+    uma.dispatch_json(
+        "leaf_update",
+        json!({
+            "leaf": leaf,
+            "site": "lab-en",
+            "base_version": published["version"],
+            "fields": { "image": null },
+        }),
+    )
+    .await
+    .expect("uma empties the image");
+    (app, asset, leaf)
+}
+
+#[laravel::test]
+async fn ac_ause_06_a_reference_in_the_live_version_blocks_a_delete() {
+    let (app, asset, _) = live_only().await;
+
+    let answer = usages(&app, "uma", &asset).await;
+    let error = crate::bin::asset_delete(&app.as_user("uma"), &asset)
+        .await
+        .expect_err("the live version uses it");
+
+    assert_eq!(answer["total"], 1, "{answer:#}");
+    let only = &items(&answer)[0];
+    assert_eq!(only["in_draft"], false);
+    assert_eq!(only["in_live"], true);
+    assert_eq!(error.kind, ErrorKind::InUse, "{error}");
+}
+
+#[laravel::test]
+async fn ac_ause_07_once_the_live_version_drops_it_the_asset_can_be_deleted() {
+    let (app, asset, leaf) = live_only().await;
+    let uma = app.as_user("uma");
+    let version = uma
+        .read_json("leaf_get", json!({ "leaf": leaf, "site": "lab-en" }))
+        .await
+        .expect("One")["version"]
+        .clone();
+
+    uma.dispatch_json(
+        "leaf_publish",
+        json!({ "leaf": leaf, "site": "lab-en", "base_version": version }),
+    )
+    .await
+    .expect("uma publishes One again");
+    crate::bin::asset_delete(&uma, &asset)
+        .await
+        .expect("nothing uses it any more");
+}
+
+#[laravel::test]
+async fn ac_ause_09_a_used_asset_cannot_be_deleted() {
+    let app = ux().await;
+    let hero = app.id("asset.heroMountains").to_string();
+    let version = crate::bin::asset_get(&app, &hero).await.expect("hero")["version"].clone();
+
+    let error = crate::bin::asset_delete(&app.as_user("ada"), &hero)
+        .await
+        .expect_err("used in five places");
+
+    assert_eq!(error.kind, ErrorKind::InUse, "{error}");
+    let oxleaf::action::ErrorData::InUse { usages, total } = &error.data else {
+        panic!("not in use: {error:?}");
+    };
+    assert_eq!(*total, 5);
+    assert_eq!(usages.len(), 5, "{usages:#?}");
+    assert_eq!(
+        crate::bin::asset_get(&app, &hero).await.expect("hero")["version"],
+        version
+    );
+    assert_eq!(crate::publish::audit_count(&app).await, 10);
+}
+
+#[laravel::test]
+async fn ac_ause_10_a_reference_from_a_trashed_leaf_is_no_usage() {
+    let app = ux().await;
+    let banner = app.id("asset.oldBanner").to_string();
+    let paula = app.as_user("paula");
+    crate::bin::asset_restore(&paula, &banner)
+        .await
+        .expect("restored");
+
+    let answer = usages(&app, "paula", &banner).await;
+    crate::bin::asset_delete(&paula, &banner)
+        .await
+        .expect("only a trashed leaf refers to it");
+
+    assert_eq!(answer["total"], 0, "{answer:#}");
+}
+
+#[laravel::test]
+async fn ac_ause_11_a_restored_leaf_uses_the_asset_again() {
+    let app = ux().await;
+    let banner = app.id("asset.oldBanner").to_string();
+    let paula = app.as_user("paula");
+    crate::bin::asset_restore(&paula, &banner)
+        .await
+        .expect("the banner is back");
+    crate::bin::restore_as(&app, "paula", "leaf.oldPromo")
+        .await
+        .expect("the old promo is back");
+
+    let error = crate::bin::asset_delete(&paula, &banner)
+        .await
+        .expect_err("the old promo uses it");
+
+    let oxleaf::action::ErrorData::InUse { usages, total } = &error.data else {
+        panic!("not in use: {error:?}");
+    };
+    assert_eq!(*total, 1);
+    assert_eq!(usages.len(), 1, "{usages:#?}");
+    assert_eq!(usages[0]["leaf"], app.id("leaf.oldPromo").to_string());
+    assert_eq!(usages[0]["site"], "demo-en");
+}
+
+#[laravel::test]
+async fn ac_ause_12_the_delete_command_exits_6_for_a_used_asset() {
+    let app = ux().await;
+    let hero = app.id("asset.heroMountains").to_string();
+
+    let output = app
+        .bin("starter")
+        .args(&[
+            "oxleaf:asset:delete",
+            "--as",
+            "ada@oxleaf.test",
+            "--asset",
+            &hero,
+        ])
+        .run()
+        .await;
+
+    assert_eq!(output.exit_code, 6, "{output:?}");
+    let error = crate::cli::one_json_line(&output.stderr);
+    assert_eq!(error["error"]["kind"], "in_use", "{error:#}");
+    assert!(crate::bin::asset_get(&app, &hero).await.is_ok());
+}
+
+#[laravel::test]
+async fn ac_ause_13_the_delete_tool_answers_in_use_for_a_used_asset() {
+    let app = ux().await;
+    let created = app
+        .as_user("ada")
+        .dispatch_json(
+            "token_create",
+            json!({ "name": "Asset bot", "scopes": { "demo-en": ["view", "edit", "delete"] } }),
+        )
+        .await
+        .expect("ada creates the token");
+    let secret = created["secret"].as_str().expect("a secret").to_owned();
+    let hero = app.id("asset.heroMountains").to_string();
+
+    let answer =
+        crate::mcp::call_tool(&app, &secret, "asset_delete", json!({ "asset": hero })).await;
+
+    let error = crate::mcp::tool_error(&answer);
+    assert_eq!(error["kind"], "in_use", "{:#}", answer.message);
+    assert!(crate::bin::asset_get(&app, &hero).await.is_ok());
+}

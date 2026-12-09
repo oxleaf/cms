@@ -759,3 +759,29 @@ async fn ac_fts_18_an_asset_document_is_removed_and_put_again_with_new_fields() 
     assert_eq!(standing, ["asset.office"]);
     assert!(library.is_empty(), "{library:?}");
 }
+
+#[laravel::test]
+async fn ac_fts_08_a_leaf_in_the_trash_is_never_found() {
+    let app = ux_app().await;
+    let storage = app.storage();
+
+    let (found, total) = hits(&*storage, &search("old promo", &["demo-en", "demo-nl"])).await;
+
+    assert_eq!(total, 0, "{found:?}");
+}
+
+#[laravel::test]
+async fn ac_fts_17_the_library_search_reads_alt_texts_and_leaves_out_the_trash() {
+    let app = TestApp::fixture(oxleaf::testing::Fixture::Ux).await;
+    let storage = app.storage();
+
+    let bergen = asset_hits(&*storage, &app, "bergen", AssetProfile::Library).await;
+    let portrait = asset_hits(&*storage, &app, "portrait", AssetProfile::Library).await;
+    let team = asset_hits(&*storage, &app, "team", AssetProfile::Library).await;
+    let old = asset_hits(&*storage, &app, "old", AssetProfile::Library).await;
+
+    assert_eq!(bergen, ["asset.heroMountains"]);
+    assert_eq!(portrait, ["asset.teamAda"]);
+    assert!(team.is_empty(), "{team:?}");
+    assert!(old.is_empty(), "{old:?}");
+}

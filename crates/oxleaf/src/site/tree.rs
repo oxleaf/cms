@@ -26,9 +26,9 @@ use unicode_normalization::UnicodeNormalization as _;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory as _};
 
 pub(crate) use self::moves::depth_first;
-pub use self::moves::{MovePlan, move_leaf, plan_move, reorder};
+pub use self::moves::{MovePlan, move_leaf, plan_move, reattach, reorder};
 pub(crate) use self::moves::{
-    Planned as PlannedMove, Reordering, plan as plan_checked_move, plan_reorder,
+    Planned as PlannedMove, Reordering, plan as plan_checked_move, plan_reorder, reattach_at,
     write as write_move, write_reorder,
 };
 pub use self::place::{NewLeafPlace, Parent, Placement, Position, place_new};

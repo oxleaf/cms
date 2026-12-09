@@ -629,19 +629,31 @@ async fn a_user_who_polled_less_than_three_intervals_ago_is_present() {
 }
 
 #[laravel::test]
-async fn a_poll_on_a_leaf_in_the_trash_records_nothing_and_answers_not_found_for_now() {
+async fn a_poll_on_a_leaf_in_the_trash_records_nothing_and_says_who_trashed_it() {
     let app = TestApp::fixture(Fixture::Ux).await;
     poll(&app, "eddie", "leaf.services", "demo-en").await;
 
-    // Who trashed the leaf and when is not recorded anywhere yet, so the poll answers as every
-    // other read of a trashed leaf does, and never with an invented actor or time.
-    let error = try_poll(&app, "ada", "leaf.oldPromo", "demo-en")
+    // Who trashed the leaf and when comes from its trash item.
+    let answer = try_poll(&app, "ada", "leaf.oldPromo", "demo-en")
         .await
-        .expect_err("leaf.oldPromo is in the trash");
-    assert_eq!(error.kind, ErrorKind::NotFound, "{error}");
-    assert!(
-        matches!(&error.data, ErrorData::NotFound { resource, .. } if resource == "leaf"),
-        "{error:?}"
+        .expect("leaf.oldPromo is in the trash");
+    assert_eq!(
+        answer,
+        json!({
+            "version": null,
+            "status": null,
+            "updated_at": null,
+            "updated_by": null,
+            "trashed": {
+                "by": {
+                    "kind": "user",
+                    "user": fixture_id("user.paula").to_string(),
+                    "name": "Paula Publisher",
+                },
+                "at": "2026-11-12T10:00:00Z",
+            },
+            "present": [],
+        })
     );
     // The view check comes first: a user who may not view the leaf learns nothing of the trash.
     let denied = try_poll(&app, "bob", "leaf.oldPromo", "demo-en")
@@ -847,4 +859,25 @@ async fn ac_conc_09_a_stale_version_wins_over_a_publish_validation_problem() {
         .expect_err("the version is stale");
 
     assert_eq!(error.kind, ErrorKind::StaleVersion, "{error}");
+}
+
+#[laravel::test]
+async fn ac_conc_15_a_poll_on_a_leaf_in_the_trash_says_who_trashed_it_and_when() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    crate::bin::delete_as(&app, "paula", "leaf.spring")
+        .await
+        .expect("deleted");
+
+    let answer = poll(&app, "ada", "leaf.spring", "demo-en").await;
+
+    assert_eq!(
+        answer["trashed"]["by"]["name"], "Paula Publisher",
+        "{answer:#}"
+    );
+    assert_eq!(
+        answer["trashed"]["at"], "2026-12-01T12:00:00Z",
+        "{answer:#}"
+    );
+    assert_eq!(answer["version"], Value::Null);
+    assert_eq!(answer["present"], json!([]));
 }

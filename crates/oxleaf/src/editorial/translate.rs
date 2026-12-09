@@ -288,7 +288,7 @@ impl TranslateLeaf {
                 ),
             ));
         }
-        save::check_state(&summary, self.leaf, &self.site, self.base_version)?;
+        save::check_state(cx.tx(), &summary, self.leaf, &self.site, self.base_version).await?;
         let Some(stored) = document else {
             return Err(Error::new(
                 ErrorKind::Internal,

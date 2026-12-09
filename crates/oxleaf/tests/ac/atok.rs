@@ -1958,3 +1958,56 @@ async fn ac_atok_22_a_token_carries_an_extension_capability_only_by_its_declared
 
     assert_eq!(answers, [true, false, false, true, false, true, false]);
 }
+
+#[laravel::test]
+async fn ac_atok_16_a_token_carries_the_capabilities_its_scopes_justify() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let access = app.resolve::<oxleaf::auth::Access>();
+    let ada = UserId::from_uuid(app.id("user.ada")).expect("never nil");
+    let mut tokens = Vec::new();
+    for (name, scopes) in [
+        ("View", json!(["view"])),
+        ("Edit", json!(["view", "edit"])),
+        ("All", json!(["view", "edit", "publish", "delete"])),
+    ] {
+        let created = app
+            .as_user("ada")
+            .dispatch_json(
+                "token_create",
+                json!({ "name": name, "scopes": { "demo-en": scopes } }),
+            )
+            .await
+            .expect("ada creates a token");
+        let token: TokenId = created["token"]
+            .as_str()
+            .expect("a token")
+            .parse()
+            .expect("a token id");
+        tokens.push(Principal::mcp(token, ada));
+    }
+
+    let mut answers = Vec::new();
+    for token in &tokens {
+        let mut row = Vec::new();
+        for (capability, site) in [
+            (Capability::AssetsView, None),
+            (Capability::AssetsUpload, None),
+            (Capability::AssetsDelete, None),
+            (Capability::RedirectsManage, Some("demo-en")),
+            (Capability::RedirectsManage, Some("demo-nl")),
+            (Capability::TrashEmpty, None),
+        ] {
+            row.push(access.capability(token, capability, site).await.is_ok());
+        }
+        answers.push(row);
+    }
+
+    assert_eq!(
+        answers,
+        [
+            [true, false, false, false, false, false],
+            [true, true, false, false, false, false],
+            [true, true, true, true, false, false],
+        ]
+    );
+}

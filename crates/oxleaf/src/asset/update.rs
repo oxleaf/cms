@@ -469,7 +469,7 @@ impl Action for MoveAsset {
 
 /// The asset `id` in the library: `NotFound` when it does not exist, `Trashed` when it is in the
 /// trash.
-async fn library_asset(tx: &mut Tx, id: AssetId) -> Result<AssetRow, Error> {
+pub(super) async fn library_asset(tx: &mut Tx, id: AssetId) -> Result<AssetRow, Error> {
     let row = tx
         .scope(async |tx| rows::by_id(&tx.framework(), id).await)
         .await?
@@ -546,7 +546,7 @@ fn problem(path: FieldPath, key: &str) -> Problem {
 }
 
 /// The stored focal point of a row.
-fn focal_point_of(row: &AssetRow) -> Option<FocalPoint> {
+pub(super) fn focal_point_of(row: &AssetRow) -> Option<FocalPoint> {
     match (row.focal_x, row.focal_y) {
         (Some(x), Some(y)) => Some(FocalPoint {
             x: u8::try_from(x).unwrap_or(50),
@@ -582,7 +582,7 @@ async fn replan_derivatives(
 }
 
 /// The asset after the change, as `asset_get` returns it to the acting principal.
-async fn output(cx: &mut ActionCx<'_>, id: AssetId) -> Result<AssetDetail, Error> {
+pub(super) async fn output(cx: &mut ActionCx<'_>, id: AssetId) -> Result<AssetDetail, Error> {
     let viewer = Viewer::of(cx.access(), cx.principal(), cx.sites()).await?;
     cx.tx()
         .scope(async |tx| -> Result<AssetDetail, Error> {
@@ -595,7 +595,7 @@ async fn output(cx: &mut ActionCx<'_>, id: AssetId) -> Result<AssetDetail, Error
 
 /// The audit draft of an asset action: the asset as the target, labelled with its filename, no
 /// site.
-fn asset_audit(id: AssetId, filename: String, details: serde_json::Value) -> AuditDraft {
+pub(super) fn asset_audit(id: AssetId, filename: String, details: serde_json::Value) -> AuditDraft {
     AuditDraft {
         target: Some(AuditTargetDraft {
             kind: TargetKind::Asset,

@@ -193,6 +193,46 @@ pub(crate) async fn delete(tx: &mut Tx, leaf: LeafId, site: &str) -> Result<bool
     .await
 }
 
+/// Deletes the schedules of `leaves` on every site inside the scope of `tx`, batched: one read
+/// and one delete per thousand leaves. Returns them by the order of `leaves`, then by `id`.
+///
+/// # Errors
+///
+/// The errors of the statements.
+pub(crate) async fn take_of_leaves(tx: &mut Tx, leaves: &[LeafId]) -> Result<Vec<Schedule>, Error> {
+    let mut taken = Vec::new();
+    for chunk in leaves.chunks(IDS_PER_STATEMENT) {
+        let rows = tx
+            .scope(async |tx| -> Result<Vec<ScheduleRow>, Error> {
+                let exec = tx.framework();
+                let rows: Vec<ScheduleRow> = exec
+                    .table(TABLE)?
+                    .filter(col("leaf_id").is_in(chunk.to_vec()))
+                    .order_by(col("id").asc())
+                    .get()
+                    .await
+                    .map_err(query_error)?;
+                exec.table(TABLE)?
+                    .filter(col("leaf_id").is_in(chunk.to_vec()))
+                    .delete()
+                    .await
+                    .map_err(query_error)?;
+                Ok(rows)
+            })
+            .await?;
+        for row in rows {
+            taken.push(stored(row)?);
+        }
+    }
+    taken.sort_by_key(|schedule| {
+        (
+            leaves.iter().position(|leaf| *leaf == schedule.leaf),
+            schedule.id,
+        )
+    });
+    Ok(taken)
+}
+
 /// Claims one due time of the schedule `id` inside the scope of `tx`: the time is set to null with
 /// a conditional update that matches only while it still holds `due`, the time the runner read.
 /// Returns whether this transaction claimed it; `false` means another runner did the work, or the

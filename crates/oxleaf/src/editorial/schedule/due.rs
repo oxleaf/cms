@@ -428,7 +428,7 @@ fn in_run_order(schedules: Vec<Schedule>, now: Timestamp) -> Vec<(Schedule, Time
 
 /// The scheduler's principal for the actor who set a schedule: a user, or a token with its owner.
 /// `None` for an actor the scheduler cannot act as.
-fn principal_of(by: &ActorRef) -> Option<Principal> {
+pub(crate) fn principal_of(by: &ActorRef) -> Option<Principal> {
     let actor = match (by.kind, by.user, by.token) {
         (ActorKind::User, Some(user), _) => Actor::User { user },
         (ActorKind::Token, Some(owner), Some(token)) => Actor::Token { token, owner },

@@ -1592,3 +1592,23 @@ async fn leaves_without_content_types_resolve_no_index_key() {
         ["lab.a"]
     );
 }
+
+#[laravel::test]
+async fn ac_query_02_a_trashed_leaf_is_counted_in_neither_variant() {
+    let app = ux_app().await;
+    let storage = app.storage();
+
+    let live = Leaf::<Article>::query()
+        .site("demo-en")
+        .count(&storage)
+        .await
+        .expect("the live count");
+    let drafts = Leaf::<Article>::query()
+        .site("demo-en")
+        .working_draft()
+        .count(&storage)
+        .await
+        .expect("the draft count");
+
+    assert_eq!((live, drafts), (24, 25));
+}

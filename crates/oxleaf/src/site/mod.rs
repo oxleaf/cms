@@ -45,7 +45,7 @@ pub use self::host::{
 pub(crate) use self::localization::derive as derive_localizations;
 pub use self::localization::{LocalizationInfo, LocalizationState, localizations};
 pub(crate) use self::origin::{PathRule, parse_origin, route_domain};
-pub use self::references::check_reference_groups;
+pub use self::references::{LeafOnSite, check_reference_groups, resolve_leaf};
 pub use self::registry::{Site, SiteGroup, SiteRegistry};
 pub(crate) use self::validate::url_variable;
 pub(crate) use self::validate::{SiteEnvironment, build_registry, configured_admin_origin};

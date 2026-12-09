@@ -906,3 +906,32 @@ async fn the_other_publishing_actions_on_a_disabled_localization_are_not_enabled
         assert_eq!(conflict_reason(error), "not_enabled", "{error}");
     }
 }
+
+#[laravel::test]
+async fn ac_publish_04_a_leaf_in_the_trash_is_not_found() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = app
+        .as_user("ada")
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": id("leaf.oldPromo"), "site": "demo-en" }),
+        )
+        .await
+        .expect_err("in the trash");
+
+    assert_eq!(error.kind, ErrorKind::NotFound, "{error}");
+}
+
+#[laravel::test]
+async fn ac_publish_18_a_leaf_in_the_trash_cannot_be_published() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = app
+        .as_user("ada")
+        .dispatch(publish("leaf.oldPromo", "demo-en", Version::FIRST))
+        .await
+        .expect_err("in the trash");
+
+    assert_eq!(error.kind, ErrorKind::Trashed, "{error}");
+}

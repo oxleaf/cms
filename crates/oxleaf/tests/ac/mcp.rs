@@ -2575,3 +2575,151 @@ async fn the_content_agent_lists_no_publishing_tool_and_a_publisher_lists_all_fo
         "ScheduleLeaf"
     );
 }
+
+/// The secret of the "Cleanup bot" of AC-ACTION-13: `ada`'s token with every scope on every site.
+async fn cleanup_bot_secret(app: &TestApp) -> String {
+    let all = json!(["view", "edit", "publish", "delete"]);
+    let created = app
+        .as_user("ada")
+        .dispatch_json(
+            "token_create",
+            json!({
+                "name": "Cleanup bot",
+                "scopes": { "demo-en": all, "demo-nl": all, "brand-b-en": all },
+            }),
+        )
+        .await
+        .expect("ada creates the cleanup bot");
+    created["secret"].as_str().expect("a secret").to_owned()
+}
+
+#[laravel::test]
+async fn ac_mcp_05_every_listed_tool_follows_the_naming_and_schema_rules() {
+    let app = ux().await;
+    let secret = cleanup_bot_secret(&app).await;
+    let registry = app.resolve::<ActionRegistry>();
+
+    let listed = app.mcp().token(&secret).call("tools/list", json!({})).await;
+
+    let all = tools(&listed);
+    assert!(!all.is_empty());
+    for tool in &all {
+        let name = tool["name"].as_str().expect("a name");
+        assert!(name.len() <= 128, "{name}");
+        let mut parts = name.split('_');
+        assert!(
+            parts.clone().count() >= 2
+                && parts
+                    .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase())),
+            "{name}"
+        );
+        assert_eq!(tool["inputSchema"]["type"], "object", "{name}");
+        assert_eq!(tool["inputSchema"]["additionalProperties"], false, "{name}");
+        let meta = tool["_meta"].as_object().expect("_meta");
+        let marks = ["oxleaf/action", "oxleaf/read"]
+            .iter()
+            .filter(|key| meta.contains_key(**key))
+            .count();
+        assert_eq!(marks, 1, "{name}: {meta:?}");
+    }
+    let update = all
+        .iter()
+        .find(|tool| tool["_meta"]["oxleaf/action"] == "UpdateLeaf")
+        .expect("the tool of UpdateLeaf");
+    assert_eq!(update["name"], "leaf_update");
+    assert_eq!(
+        update["inputSchema"],
+        registry
+            .get("leaf_update")
+            .expect("leaf_update")
+            .input_schema
+    );
+    assert_eq!(
+        tool(&listed, "leaf_get")["annotations"]["readOnlyHint"],
+        true
+    );
+    assert_eq!(
+        tool(&listed, "leaf_delete")["annotations"]["destructiveHint"],
+        true
+    );
+}
+
+#[laravel::test]
+async fn ac_mcp_24_an_agent_trashes_and_restores_a_leaf() {
+    let app = ux().await;
+    let secret = cleanup_bot_secret(&app).await;
+    let leaf = app.id("leaf.generated05").to_string();
+    let get = json!({ "leaf": leaf, "site": "demo-en" });
+
+    let deleted = call_tool(&app, &secret, "leaf_delete", json!({ "leaf": leaf })).await;
+    let gone = call_tool(&app, &secret, "leaf_get", get.clone()).await;
+    let restored = call_tool(&app, &secret, "leaf_restore", json!({ "leaf": leaf })).await;
+    let back = call_tool(&app, &secret, "leaf_get", get).await;
+
+    assert_eq!(result(&deleted)["isError"], false, "{:#}", deleted.message);
+    assert_eq!(tool_error(&gone)["kind"], "not_found", "{:#}", gone.message);
+    assert_eq!(
+        result(&restored)["isError"],
+        false,
+        "{:#}",
+        restored.message
+    );
+    assert_eq!(result(&back)["isError"], false, "{:#}", back.message);
+    assert_eq!(
+        structured(&back)["status"],
+        "published",
+        "{:#}",
+        back.message
+    );
+}
+
+#[laravel::test]
+async fn ac_mcp_25_no_agent_can_empty_or_purge_the_trash() {
+    let app = ux().await;
+    let secret = cleanup_bot_secret(&app).await;
+    let logged = app.write_log().len();
+
+    let listed = app.mcp().token(&secret).call("tools/list", json!({})).await;
+    let empty = call_tool(&app, &secret, "trash_empty", json!({})).await;
+    let purge = call_tool(&app, &secret, "trash_item_purge", json!({})).await;
+
+    for tool in tools(&listed) {
+        let action = &tool["_meta"]["oxleaf/action"];
+        assert!(
+            action != "EmptyTrash" && action != "PurgeTrashItem",
+            "{tool:#}"
+        );
+    }
+    assert_eq!(rpc_error(&empty)["code"], -32602, "{:#}", empty.message);
+    assert_eq!(rpc_error(&purge)["code"], -32602, "{:#}", purge.message);
+    assert_eq!(app.write_log().len(), logged);
+    let trash = crate::bin::trash_ids(&app, "ada").await;
+    assert!(
+        trash.contains(&app.id("leaf.oldPromo").to_string()),
+        "{trash:?}"
+    );
+    assert!(
+        trash.contains(&app.id("asset.oldBanner").to_string()),
+        "{trash:?}"
+    );
+}
+
+#[laravel::test]
+async fn ac_mcp_29_tree_list_leaves_out_a_leaf_in_the_trash() {
+    let app = ux().await;
+
+    let answer = call_tool(
+        &app,
+        FIXTURE_AGENT_TOKEN,
+        "tree_list",
+        json!({ "site": "demo-en", "parent": app.id("leaf.news").to_string() }),
+    )
+    .await;
+
+    let content = structured(&answer);
+    assert_eq!(content["total"], 25, "{content:#}");
+    let items = content["items"].as_array().expect("items");
+    assert_eq!(items.len(), 25);
+    let old_promo = app.id("leaf.oldPromo").to_string();
+    assert!(items.iter().all(|item| item["leaf"] != old_promo.as_str()));
+}

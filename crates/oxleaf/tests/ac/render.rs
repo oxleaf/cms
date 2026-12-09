@@ -934,3 +934,54 @@ async fn delivery_mini_pages_carry_the_menu_and_extensions_see_the_live_variant(
     );
     assert_eq!(variant["data"], json!({ "variant": "live" }));
 }
+
+#[laravel::test]
+async fn ac_render_14_a_restored_leaf_renders_its_trashed_asset_as_absent() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    crate::bin::restore_as(&app, "paula", "leaf.oldPromo")
+        .await
+        .expect("restored");
+
+    let props = props(&app, "leaf.oldPromo", "demo-en").await;
+
+    assert_eq!(props["fields"]["hero_image"], Value::Null, "{props:#}");
+    assert_eq!(props["fields"]["category"]["id"], id("leaf.catCommunity"));
+}
+
+#[laravel::test]
+async fn ac_render_21_no_props_without_a_live_version_or_in_the_trash() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let contact = page(&app, "leaf.contact", "demo-en", Variant::Live).await;
+    let team = page(&app, "leaf.team", "demo-nl", Variant::Draft).await;
+    let old_promo = page(&app, "leaf.oldPromo", "demo-en", Variant::Live).await;
+
+    assert!(contact.is_none());
+    assert!(team.is_none());
+    assert!(old_promo.is_none());
+}
+
+#[laravel::test]
+async fn ac_render_26_leaf_refs_leave_out_drafts_and_the_trash() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let builder = app.resolve::<PropsBuilder>();
+    let demo = site(&app, "demo-en");
+    let ids = [
+        leaf_id("leaf.winterSale"),
+        leaf_id("leaf.contact"),
+        leaf_id("leaf.oldPromo"),
+        leaf_id("leaf.catProduct"),
+    ];
+
+    let refs = app
+        .scope(async move || builder.leaf_refs(&demo, &ids).await)
+        .await
+        .expect("leaf refs");
+
+    let found: Vec<LeafId> = refs.iter().map(|leaf| leaf.id).collect();
+    assert_eq!(
+        found,
+        [leaf_id("leaf.winterSale"), leaf_id("leaf.catProduct")]
+    );
+    assert!(refs.iter().all(|leaf| leaf.fields.is_some()));
+}

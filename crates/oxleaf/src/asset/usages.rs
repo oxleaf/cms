@@ -9,10 +9,11 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use super::rows;
-use crate::action::{Error, Permission, Read, ReadCx, ReadMeta};
-use crate::auth::{Capability, LeafAction};
+use crate::action::{Error, Permission, Principal, Read, ReadCx, ReadMeta};
+use crate::auth::{Access, Capability, LeafAction};
 use crate::id::{AssetId, LeafId};
-use crate::storage::{LocalizationState, Usage, UsageQuery, UsageTarget};
+use crate::site::SiteRegistry;
+use crate::storage::{LocalizationState, StorageRead, Usage, UsageQuery, UsageTarget};
 
 /// The input of `asset_usages`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -83,105 +84,118 @@ impl Read for AssetUsages {
         if !in_library {
             return Err(Error::not_found("asset", self.asset.to_string()));
         }
-        let storage = cx.storage();
-        let usages = storage
-            .usages(&UsageQuery {
-                target: UsageTarget::Asset(self.asset),
-                limit: None,
-            })
-            .await?;
-        let pairs: Vec<(LeafId, &str)> = usages
-            .items
-            .iter()
-            .map(|usage| (usage.source.id, usage.source.site.as_str()))
-            .collect();
-        let allowed = cx
-            .access()
-            .allowed_each(principal, LeafAction::View, &pairs)
-            .await?;
-        let visible: Vec<&Usage> = usages
-            .items
-            .iter()
-            .zip(allowed)
-            .filter_map(|(usage, allowed)| allowed.then_some(usage))
-            .collect();
-
-        // The order key of each leaf: its title and path on the first site of its group where it
-        // has a working draft.
-        let mut leaf_keys: HashMap<LeafId, (String, String)> = HashMap::new();
-        for usage in &visible {
-            let leaf = usage.source.id;
-            if leaf_keys.contains_key(&leaf) {
-                continue;
-            }
-            let localizations = storage.localizations(leaf).await?;
-            let group_sites = cx
-                .sites()
-                .groups()
-                .iter()
-                .find(|group| group.handle() == usage.source.site_group.as_str())
-                .map(|group| {
-                    group
-                        .sites()
-                        .iter()
-                        .map(|site| site.handle().to_owned())
-                        .collect::<Vec<String>>()
-                })
-                .unwrap_or_default();
-            let first = group_sites.iter().find_map(|site| {
-                localizations.iter().find(|localization| {
-                    &localization.site == site && localization.state != LocalizationState::Absent
-                })
-            });
-            let key = first.map_or_else(
-                || (String::new(), String::new()),
-                |localization| {
-                    (
-                        localization.title.to_lowercase(),
-                        localization.path.clone().unwrap_or_default(),
-                    )
-                },
-            );
-            leaf_keys.insert(leaf, key);
-        }
-
-        let groups = cx.sites().groups();
-        let position = |usage: &Usage| {
-            let group = groups
-                .iter()
-                .position(|group| group.handle() == usage.source.site_group.as_str())
-                .unwrap_or(usize::MAX);
-            let site = groups
-                .get(group)
-                .and_then(|group| {
-                    group
-                        .sites()
-                        .iter()
-                        .position(|site| site.handle() == usage.source.site.as_str())
-                })
-                .unwrap_or(usize::MAX);
-            (group, site)
-        };
-        let mut ordered = visible;
-        ordered.sort_by(|a, b| {
-            let ((group_a, site_a), (group_b, site_b)) = (position(a), position(b));
-            let key_a = leaf_keys.get(&a.source.id);
-            let key_b = leaf_keys.get(&b.source.id);
-            group_a
-                .cmp(&group_b)
-                .then_with(|| key_a.cmp(&key_b))
-                .then_with(|| a.source.id.as_uuid().cmp(&b.source.id.as_uuid()))
-                .then_with(|| site_a.cmp(&site_b))
-        });
-
-        let items: Vec<AssetUsage> = ordered.into_iter().map(item).collect();
-        let shown = u64::try_from(items.len()).unwrap_or(u64::MAX);
-        Ok(AssetUsageList {
-            total: usages.total,
-            hidden: usages.total.saturating_sub(shown),
-            items,
-        })
+        list(cx.storage(), cx.access(), principal, cx.sites(), self.asset).await
     }
+}
+
+/// The usages of an asset in the library as `principal` sees them: what `asset_usages` returns.
+/// `DeleteAsset` reads them inside its transaction for its `InUse` error.
+///
+/// # Errors
+///
+/// The storage errors of the reads.
+pub(crate) async fn list(
+    storage: &dyn StorageRead,
+    access: &Access,
+    principal: &Principal,
+    sites: &SiteRegistry,
+    asset: AssetId,
+) -> Result<AssetUsageList, Error> {
+    let usages = storage
+        .usages(&UsageQuery {
+            target: UsageTarget::Asset(asset),
+            limit: None,
+        })
+        .await?;
+    let pairs: Vec<(LeafId, &str)> = usages
+        .items
+        .iter()
+        .map(|usage| (usage.source.id, usage.source.site.as_str()))
+        .collect();
+    let allowed = access
+        .allowed_each(principal, LeafAction::View, &pairs)
+        .await?;
+    let visible: Vec<&Usage> = usages
+        .items
+        .iter()
+        .zip(allowed)
+        .filter_map(|(usage, allowed)| allowed.then_some(usage))
+        .collect();
+
+    // The order key of each leaf: its title and path on the first site of its group where it
+    // has a working draft.
+    let mut leaf_keys: HashMap<LeafId, (String, String)> = HashMap::new();
+    for usage in &visible {
+        let leaf = usage.source.id;
+        if leaf_keys.contains_key(&leaf) {
+            continue;
+        }
+        let localizations = storage.localizations(leaf).await?;
+        let group_sites = sites
+            .groups()
+            .iter()
+            .find(|group| group.handle() == usage.source.site_group.as_str())
+            .map(|group| {
+                group
+                    .sites()
+                    .iter()
+                    .map(|site| site.handle().to_owned())
+                    .collect::<Vec<String>>()
+            })
+            .unwrap_or_default();
+        let first = group_sites.iter().find_map(|site| {
+            localizations.iter().find(|localization| {
+                &localization.site == site && localization.state != LocalizationState::Absent
+            })
+        });
+        let key = first.map_or_else(
+            || (String::new(), String::new()),
+            |localization| {
+                (
+                    localization.title.to_lowercase(),
+                    localization.path.clone().unwrap_or_default(),
+                )
+            },
+        );
+        leaf_keys.insert(leaf, key);
+    }
+
+    let groups = sites.groups();
+    let position = |usage: &Usage| {
+        let group = groups
+            .iter()
+            .position(|group| group.handle() == usage.source.site_group.as_str())
+            .unwrap_or(usize::MAX);
+        let site = groups
+            .get(group)
+            .and_then(|group| {
+                group
+                    .sites()
+                    .iter()
+                    .position(|site| site.handle() == usage.source.site.as_str())
+            })
+            .unwrap_or(usize::MAX);
+        (group, site)
+    };
+    let mut ordered = visible;
+    ordered.sort_by(|a, b| {
+        let ((group_a, site_a), (group_b, site_b)) = (position(a), position(b));
+        let key_a = leaf_keys.get(&a.source.id);
+        let key_b = leaf_keys.get(&b.source.id);
+        group_a
+            .cmp(&group_b)
+            .then_with(|| key_a.cmp(&key_b))
+            .then_with(|| a.source.id.as_uuid().cmp(&b.source.id.as_uuid()))
+            .then_with(|| site_a.cmp(&site_b))
+    });
+
+    let items: Vec<AssetUsage> = ordered.into_iter().map(item).collect();
+    let shown = u64::try_from(items.len()).unwrap_or(u64::MAX);
+    Ok(AssetUsageList {
+        total: usages.total,
+        hidden: usages.total.saturating_sub(shown),
+        items,
+    })
 }
 
 /// The item of one usage: its field paths without duplicates in ascending order, and the variants

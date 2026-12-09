@@ -407,3 +407,86 @@ async fn ac_vtier_13_an_empty_required_field_blocks_a_scheduled_publish() {
         Value::Null
     );
 }
+
+/// `ada` publishes a leaf of the UX fixture on `demo-en` at its current version.
+#[allow(
+    clippy::result_large_err,
+    reason = "it hands on the dispatch's result, whose error is oxleaf::Error"
+)]
+async fn publish_now_as_ada(app: &TestApp, name: &str) -> Result<Value, Error> {
+    let version = crate::publish::version(app, name, "demo-en").await;
+    app.as_user("ada")
+        .dispatch_json(
+            "leaf_publish",
+            json!({
+                "leaf": fixture_id(name).to_string(),
+                "site": "demo-en",
+                "base_version": version.get(),
+            }),
+        )
+        .await
+}
+
+#[laravel::test]
+async fn ac_vtier_10_a_trashed_asset_is_a_missing_item_that_blocks_publishing() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    crate::bin::restore_as(&app, "ada", "leaf.oldPromo")
+        .await
+        .expect("restored");
+
+    let error = publish_now_as_ada(&app, "leaf.oldPromo")
+        .await
+        .expect_err("the banner is in the trash");
+
+    let problems = crate::publish::problems(&error);
+    assert_eq!(
+        problems,
+        [
+            json!({ "path": "hero_image", "key": "validation.missingItem", "args": {}, "tier": "publish" })
+        ]
+    );
+}
+
+#[laravel::test]
+async fn ac_vtier_11_a_missing_item_does_not_block_saving() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    crate::bin::restore_as(&app, "ada", "leaf.oldPromo")
+        .await
+        .expect("restored");
+
+    crate::publish::save_now(
+        &app,
+        "ada",
+        "leaf.oldPromo",
+        "demo-en",
+        json!({ "summary": "Back again." }),
+    )
+    .await;
+
+    assert_eq!(
+        crate::publish::get(&app, "leaf.oldPromo", "demo-en").await["fields"]["summary"],
+        "Back again."
+    );
+}
+
+#[laravel::test]
+async fn ac_vtier_12_missing_items_come_in_the_order_of_the_references() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    crate::bin::delete_as(&app, "paula", "leaf.catCommunity")
+        .await
+        .expect("community is only referenced from the trash");
+    crate::bin::restore_as(&app, "ada", "leaf.oldPromo")
+        .await
+        .expect("restored");
+
+    let error = publish_now_as_ada(&app, "leaf.oldPromo")
+        .await
+        .expect_err("two references are missing");
+
+    let missing: Vec<Value> = crate::publish::problems(&error)
+        .into_iter()
+        .filter(|problem| problem["key"] == "validation.missingItem")
+        .map(|problem| problem["path"].clone())
+        .collect();
+    assert_eq!(missing, [json!("category"), json!("hero_image")]);
+}

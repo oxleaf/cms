@@ -514,3 +514,31 @@ fn ac_rtr_21_sanitize_url_gives_the_shared_vectors() {
         );
     }
 }
+
+#[laravel::test]
+async fn ac_rtr_15_an_image_of_a_trashed_asset_or_a_document_is_dropped() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let refs = loaded_refs(
+        &app,
+        "demo-en",
+        &[],
+        &["asset.teamAda", "asset.oldBanner", "asset.priceList"],
+    )
+    .await;
+    let stored = doc(json!([
+        { "type": "image", "attrs": { "asset": id("asset.teamAda") } },
+        { "type": "image", "attrs": { "asset": id("asset.oldBanner") } },
+        { "type": "image", "attrs": { "asset": id("asset.priceList") } },
+    ]));
+
+    let resolved = json_of(&richtext::resolve(&stored, &refs).expect("a document"));
+
+    let images: Vec<&Value> = resolved["content"]
+        .as_array()
+        .expect("content")
+        .iter()
+        .filter(|node| node["type"] == "image")
+        .collect();
+    assert_eq!(images.len(), 1, "{resolved:#}");
+    assert_eq!(images[0]["attrs"]["asset"]["id"], id("asset.teamAda"));
+}

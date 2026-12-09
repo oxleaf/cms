@@ -2498,3 +2498,104 @@ async fn ac_rbac_24_translate_allows_a_copy_into_its_site_and_not_into_a_viewed_
     let error = into_en.expect_err("tess only views demo-en");
     assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
 }
+
+#[laravel::test]
+async fn ac_rbac_14_install_wide_capabilities_and_trash_empty() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let access = access(&app);
+
+    let mut answers = Vec::new();
+    for (name, capability) in [
+        ("eddie", Capability::AssetsUpload),
+        ("tess", Capability::AssetsUpload),
+        ("tess", Capability::AssetsEdit),
+        ("paula", Capability::UsersManage),
+        ("ada", Capability::AuditView),
+        ("paula", Capability::TrashEmpty),
+    ] {
+        answers.push(
+            access
+                .capability(&user(&app, name), capability, None)
+                .await
+                .is_ok(),
+        );
+    }
+
+    assert_eq!(answers, [true, false, true, false, true, false]);
+}
+
+#[laravel::test]
+async fn ac_rbac_23_a_translator_may_not_create_move_delete_enable_or_publish() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let tess = app.as_user("tess");
+    let id = |name: &str| app.id(name).to_string();
+    let about_version = app
+        .as_user("ada")
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": id("leaf.about"), "site": "demo-nl" }),
+        )
+        .await
+        .expect("about")["version"]
+        .clone();
+
+    let results = [
+        tess.dispatch_json(
+            "leaf_create",
+            json!({
+                "site": "demo-nl",
+                "content_type": "article",
+                "parent": id("leaf.news"),
+                "fields": { "title": "Nieuw" },
+            }),
+        )
+        .await,
+        tess.dispatch_json(
+            "leaf_move",
+            json!({ "leaf": id("leaf.contact"), "parent": id("leaf.services") }),
+        )
+        .await,
+        tess.dispatch_json("leaf_delete", json!({ "leaf": id("leaf.contact") }))
+            .await,
+        tess.dispatch_json(
+            "leaf_enable",
+            json!({ "leaf": id("leaf.team"), "site": "demo-nl" }),
+        )
+        .await,
+        tess.dispatch_json(
+            "leaf_publish",
+            json!({ "leaf": id("leaf.about"), "site": "demo-nl", "base_version": about_version }),
+        )
+        .await,
+    ];
+
+    for (index, result) in results.into_iter().enumerate() {
+        let error = result.expect_err("denied");
+        assert_eq!(error.kind, ErrorKind::PermissionDenied, "{index}: {error}");
+    }
+}
+
+#[laravel::test]
+async fn ac_rbac_25_publish_without_delete_publishes_but_cannot_delete() {
+    let app = mini_note::build().await;
+    let pat = app.as_user("pat");
+    let first = app.id("note.first").to_string();
+    let version = pat
+        .read_json("leaf_get", json!({ "leaf": first, "site": "g-en" }))
+        .await
+        .expect("note.first")["version"]
+        .clone();
+
+    pat.dispatch_json(
+        "leaf_publish",
+        json!({ "leaf": first, "site": "g-en", "base_version": version }),
+    )
+    .await
+    .expect("pat may publish");
+    let error = pat
+        .dispatch_json("leaf_delete", json!({ "leaf": first }))
+        .await
+        .expect_err("pat has no delete");
+
+    assert_eq!(error.kind, ErrorKind::PermissionDenied, "{error}");
+}

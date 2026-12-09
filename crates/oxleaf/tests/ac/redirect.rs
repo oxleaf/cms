@@ -1420,3 +1420,153 @@ async fn the_scheduled_publish_and_unpublish_of_a_pending_slug_record_their_redi
         "/company/team",
     );
 }
+
+#[laravel::test]
+async fn ac_redirect_11_a_target_must_be_a_safe_url_or_a_routable_leaf_of_the_site() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let id = |name: &str| app.id(name).to_string();
+
+    for to in [
+        json!({ "url": "ftp://example.com" }),
+        json!({ "url": "//evil.example" }),
+        json!({ "url": "javascript:alert(1)" }),
+        json!({ "leaf": id("leaf.settings") }),
+        json!({ "leaf": id("leaf.oldPromo") }),
+        json!({ "leaf": id("leaf.bAbout") }),
+    ] {
+        let error = app
+            .as_user("ada")
+            .dispatch_json(
+                "redirect_create",
+                json!({ "site": "demo-en", "from": "/x", "to": to.clone() }),
+            )
+            .await
+            .expect_err("an invalid target");
+        assert_eq!(error.kind, ErrorKind::ValidationFailed, "{to}: {error}");
+        let problems = error.to_json()["error"]["problems"].clone();
+        assert_eq!(
+            problems.as_array().map(Vec::len),
+            Some(1),
+            "{to}: {problems:#}"
+        );
+        assert_eq!(problems[0]["path"], "to", "{to}: {problems:#}");
+        assert_eq!(
+            problems[0]["key"], "redirect.targetInvalid",
+            "{to}: {problems:#}"
+        );
+    }
+}
+
+#[laravel::test]
+async fn ac_redirect_15_the_list_shows_each_target_leaf() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let list = app
+        .as_user("eddie")
+        .read_json("redirect_list", json!({ "site": "demo-en" }))
+        .await
+        .expect("eddie may view the redirects");
+
+    assert_eq!(list["total"], 2, "{list:#}");
+    let items = list["items"].as_array().expect("items");
+    assert_eq!(items[0]["from"], "/old-contact");
+    assert_eq!(items[0]["to"], json!({ "url": "/contact" }));
+    assert_eq!(items[0]["type"], 301);
+    assert_eq!(items[0]["origin"], "manual");
+    assert_eq!(items[0]["leaf"], Value::Null);
+    let about = app.id("leaf.about").to_string();
+    assert_eq!(items[1]["from"], "/about-us");
+    assert_eq!(items[1]["to"], json!({ "leaf": about }));
+    assert_eq!(items[1]["origin"], "automatic");
+    assert_eq!(
+        items[1]["leaf"],
+        json!({ "id": about, "title": "About us", "path": "/about", "in_trash": false })
+    );
+}
+
+#[laravel::test]
+async fn ac_redirect_25_a_redirect_to_a_trashed_leaf_answers_404_until_the_restore() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let team = app.id("leaf.team").to_string();
+    app.as_user("paula")
+        .dispatch_json(
+            "leaf_move",
+            json!({ "leaf": team, "parent": app.id("leaf.home").to_string() }),
+        )
+        .await
+        .expect("paula moves team");
+    crate::bin::delete_as(&app, "paula", "leaf.team")
+        .await
+        .expect("deleted");
+
+    let in_trash = app
+        .request("GET", "/about/team")
+        .site("demo-en")
+        .send()
+        .await;
+    let list = app
+        .as_user("ada")
+        .read_json("redirect_list", json!({ "site": "demo-en" }))
+        .await
+        .expect("the redirects");
+    crate::bin::restore_as(&app, "paula", "leaf.team")
+        .await
+        .expect("restored");
+    let restored = app
+        .request("GET", "/about/team")
+        .site("demo-en")
+        .send()
+        .await;
+
+    assert_eq!(in_trash.status, 404, "{}", in_trash.text());
+    assert_eq!(restored.status, 301, "{}", restored.text());
+    assert_eq!(restored.header("location"), Some("/team"));
+    let item = list["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["from"] == "/about/team")
+        .unwrap_or_else(|| panic!("no redirect from /about/team: {list:#}"))
+        .clone();
+    assert_eq!(
+        item["leaf"],
+        json!({ "id": team, "title": null, "path": null, "in_trash": true })
+    );
+}
+
+#[laravel::test]
+async fn ac_redirect_26_a_purge_removes_the_redirects_to_the_leaf() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    app.as_user("ada")
+        .dispatch_json(
+            "redirect_create",
+            json!({
+                "site": "demo-en",
+                "from": "/g5",
+                "to": { "leaf": app.id("leaf.generated05").to_string() },
+            }),
+        )
+        .await
+        .expect("ada creates the redirect");
+    crate::bin::delete_as(&app, "paula", "leaf.generated05")
+        .await
+        .expect("deleted");
+    app.clock()
+        .set("2027-01-02T12:00:00Z".parse().expect("a time"));
+
+    app.run_scheduler().await;
+
+    let list = app
+        .as_user("ada")
+        .read_json("redirect_list", json!({ "site": "demo-en" }))
+        .await
+        .expect("the redirects");
+    assert!(
+        list["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .all(|item| item["from"] != "/g5"),
+        "{list:#}"
+    );
+}

@@ -973,7 +973,7 @@ mod tests {
     /// The migrations `OxleafServiceProvider` registers: the six storage files, the applied content
     /// migrations, the eight of the users, tokens, audit log, presence and schedules, and the six of
     /// the asset library. A template has run every one of them.
-    const OXLEAF_MIGRATIONS: i64 = 22;
+    const OXLEAF_MIGRATIONS: i64 = 23;
 
     /// The number of rows of the `migrations` table of the database at `url`, read on a kit
     /// connection that is closed again before this returns.

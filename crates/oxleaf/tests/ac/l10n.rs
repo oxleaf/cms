@@ -1153,3 +1153,76 @@ async fn enable_and_disable_are_in_the_registry_with_their_meta_inputs_commands_
         assert!(!agent.contains(&tool.to_owned()), "{tool}: {agent:?}");
     }
 }
+
+#[laravel::test]
+async fn ac_l10n_20_a_reference_resolves_per_site() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let storage = app.storage();
+    let nl_origin = crate::assets_support::site_of(&app, "demo-nl")
+        .origin()
+        .to_owned();
+
+    let results = app
+        .scope(async move || {
+            let mut tx = storage.begin().await.expect("a transaction");
+            let mut results = Vec::new();
+            for (name, site) in [
+                ("leaf.winterSale", "demo-nl"),
+                ("leaf.releaseNotes", "demo-nl"),
+                ("leaf.settings", "demo-en"),
+                ("leaf.bAbout", "demo-en"),
+                ("leaf.oldPromo", "demo-en"),
+            ] {
+                results.push(
+                    oxleaf::site::resolve_leaf(&mut tx, leaf(name), site)
+                        .await
+                        .expect("resolved"),
+                );
+            }
+            tx.rollback().await.expect("rolled back");
+            results
+        })
+        .await;
+
+    use oxleaf::site::LeafOnSite;
+    assert_eq!(
+        results,
+        [
+            LeafOnSite::Enabled {
+                path: "/nieuws/winteractie".to_owned(),
+                url: Some(format!("{nl_origin}/nl/nieuws/winteractie")),
+            },
+            LeafOnSite::NotEnabled,
+            LeafOnSite::Enabled {
+                path: "/_data/settings".to_owned(),
+                url: None,
+            },
+            LeafOnSite::OtherGroup,
+            LeafOnSite::Gone,
+        ]
+    );
+}
+
+#[laravel::test]
+async fn ac_l10n_25_enable_answers_not_found_for_another_group_and_trashed_in_the_trash() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let ada = app.as_user("ada");
+
+    let other = ada
+        .dispatch_json(
+            "leaf_enable",
+            json!({ "leaf": id("leaf.about"), "site": "brand-b-en" }),
+        )
+        .await
+        .expect_err("another group");
+    let trashed = ada
+        .dispatch_json(
+            "leaf_enable",
+            json!({ "leaf": id("leaf.oldPromo"), "site": "demo-nl" }),
+        )
+        .await
+        .expect_err("in the trash");
+
+    assert_eq!(other.kind, ErrorKind::NotFound, "{other}");
+    assert_eq!(trashed.kind, ErrorKind::Trashed, "{trashed}");
+}

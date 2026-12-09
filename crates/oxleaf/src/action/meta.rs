@@ -158,6 +158,17 @@ impl ActionCx<'_> {
         self.tx
     }
 
+    /// The transaction together with what a step reads beside it: permission evaluation, the
+    /// principal and the sites, borrowed at once.
+    pub(crate) fn split(&mut self) -> (&mut Tx, &Access, &Principal, &SiteRegistry) {
+        (
+            &mut *self.tx,
+            &self.runtime.access,
+            self.principal,
+            &self.runtime.sites,
+        )
+    }
+
     /// The asset settings the app booted with.
     pub(crate) fn asset_settings(&self) -> &crate::asset::AssetSettings {
         &self.runtime.assets

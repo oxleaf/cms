@@ -1131,3 +1131,17 @@ async fn the_cli_refuses_a_file_that_cannot_be_read() {
     assert_eq!(error["error"]["issues"][0]["pointer"], "/file");
     assert_eq!(asset_list(&app, json!({})).await["total"], 5);
 }
+
+#[laravel::test]
+async fn ac_upload_36_a_name_of_a_trashed_asset_is_free() {
+    let app = ux().await;
+    let ada = app.as_user("ada");
+
+    let uploaded =
+        crate::assets_support::uploads_as(&app, &ada, "quad.jpg", "old-banner.jpg", "images")
+            .await
+            .expect("ada uploads under the trashed banner's name");
+
+    assert_eq!(uploaded.asset()["filename"], "old-banner.jpg");
+    assert_eq!(uploaded.output["renamed_from"], Value::Null);
+}

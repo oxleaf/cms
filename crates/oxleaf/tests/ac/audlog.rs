@@ -1666,3 +1666,115 @@ async fn ac_audlog_09_a_denied_an_invalid_and_a_stale_dispatch_are_not_audited()
     assert_eq!(stale.kind, ErrorKind::StaleVersion, "{stale}");
     assert_eq!(crate::publish::audit_count(&app).await, 10);
 }
+
+/// The codes and target states of the entries `ada` reads for a leaf of the UX fixture.
+async fn of_leaf(app: &TestApp, name: &str) -> Vec<(String, String)> {
+    let page = app
+        .as_user("ada")
+        .read_json("audit_list", json!({ "leaf": app.id(name).to_string() }))
+        .await
+        .expect("the audit log");
+    page["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|entry| {
+            (
+                entry["code"].as_str().expect("a code").to_owned(),
+                entry["target"]["state"]
+                    .as_str()
+                    .expect("a state")
+                    .to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[laravel::test]
+async fn ac_audlog_13_a_leaf_target_reads_trashed_then_gone() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    crate::bin::delete_as(&app, "paula", "leaf.spring")
+        .await
+        .expect("deleted");
+
+    let trashed = of_leaf(&app, "leaf.spring").await;
+    app.as_user("ada")
+        .dispatch_json("trash_empty", json!({}))
+        .await
+        .expect("emptied");
+    let gone = of_leaf(&app, "leaf.spring").await;
+
+    let pair = |code: &str, state: &str| (code.to_owned(), state.to_owned());
+    assert_eq!(
+        trashed,
+        [
+            pair("trashed", "trashed"),
+            pair("scheduled_publish", "trashed")
+        ]
+    );
+    assert_eq!(
+        gone,
+        [pair("trashed", "gone"), pair("scheduled_publish", "gone")]
+    );
+}
+
+#[laravel::test]
+async fn ac_audlog_18_five_actions_write_five_entries_newest_first() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let paula = app.as_user("paula");
+    let id = |name: &str| app.id(name).to_string();
+    let version = crate::publish::version(&app, "leaf.services", "demo-en").await;
+
+    paula
+        .dispatch_json(
+            "leaf_publish",
+            json!({ "leaf": id("leaf.services"), "site": "demo-en", "base_version": version.get() }),
+        )
+        .await
+        .expect("published");
+    paula
+        .dispatch_json(
+            "leaf_reorder",
+            json!({ "leaf": id("leaf.contact"), "position": "first" }),
+        )
+        .await
+        .expect("reordered");
+    paula
+        .dispatch_json(
+            "leaf_disable",
+            json!({ "leaf": id("leaf.services"), "site": "demo-nl" }),
+        )
+        .await
+        .expect("disabled");
+    crate::bin::delete_as(&app, "paula", "leaf.spring")
+        .await
+        .expect("deleted");
+    app.as_user("ada")
+        .dispatch_json("token_revoke", json!({ "token": id("token.contentAgent") }))
+        .await
+        .expect("revoked");
+
+    let page = app
+        .as_user("ada")
+        .read_json("audit_list", json!({}))
+        .await
+        .expect("the audit log");
+    assert_eq!(page["total"], 15);
+    let codes: Vec<&str> = page["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .take(5)
+        .map(|entry| entry["code"].as_str().expect("a code"))
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            "token_revoked",
+            "trashed",
+            "disabled_on_site",
+            "reordered",
+            "published"
+        ]
+    );
+}

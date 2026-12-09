@@ -639,3 +639,32 @@ async fn a_reference_inside_a_block_or_list_item_has_no_field_key() {
         ]
     );
 }
+
+#[laravel::test]
+async fn ac_relidx_09_a_source_in_the_trash_is_no_usage() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let community = usages(
+        &app,
+        UsageTarget::LeafSubtree(ux_leaf(&app, "leaf.catCommunity")),
+        None,
+    )
+    .await;
+    let banner = usages(
+        &app,
+        UsageTarget::Asset(ux_asset(&app, "asset.oldBanner")),
+        None,
+    )
+    .await;
+    let office = usages(
+        &app,
+        UsageTarget::Asset(ux_asset(&app, "asset.office")),
+        None,
+    )
+    .await;
+
+    for list in [&community, &banner, &office] {
+        assert_eq!(list.total, 0);
+        assert!(list.items.is_empty());
+    }
+}

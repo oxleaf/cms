@@ -181,7 +181,10 @@ pub(crate) async fn plan_enable(
     options: StartOptions<'_>,
 ) -> Result<Enabling, Error> {
     let rows = tx.localizations(leaf).await?;
-    let row = row_on(&rows, leaf, site)?;
+    let row = match row_on(&rows, leaf, site) {
+        Ok(row) => row,
+        Err(error) => return Err(crate::editorial::trash::completed(tx, leaf, error).await),
+    };
     if enabled(row) {
         return Err(Error::conflict(
             "already_enabled",
@@ -348,7 +351,10 @@ pub(crate) async fn write_enable(
 /// The errors of the checks; the storage errors of the reads.
 pub(crate) async fn check_disable(tx: &mut Tx, leaf: LeafId, site: &str) -> Result<(), Error> {
     let rows = tx.localizations(leaf).await?;
-    let row = row_on(&rows, leaf, site)?;
+    let row = match row_on(&rows, leaf, site) {
+        Ok(row) => row,
+        Err(error) => return Err(crate::editorial::trash::completed(tx, leaf, error).await),
+    };
     if !enabled(row) {
         return Err(Error::conflict(
             "not_enabled",

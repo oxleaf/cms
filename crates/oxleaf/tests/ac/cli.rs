@@ -184,9 +184,11 @@ async fn the_app_has_one_command_per_entry_with_cli_and_the_commands_of_this_sli
         [
             "oxleaf:account:update",
             "oxleaf:asset:create",
+            "oxleaf:asset:delete",
             "oxleaf:asset:get",
             "oxleaf:asset:list",
             "oxleaf:asset:move",
+            "oxleaf:asset:restore",
             "oxleaf:asset:update",
             "oxleaf:asset:usages",
             "oxleaf:assets:transforms",
@@ -207,6 +209,7 @@ async fn the_app_has_one_command_per_entry_with_cli_and_the_commands_of_this_sli
             "oxleaf:install",
             "oxleaf:invitation:resend",
             "oxleaf:leaf:create",
+            "oxleaf:leaf:delete",
             "oxleaf:leaf:disable",
             "oxleaf:leaf:enable",
             "oxleaf:leaf:get",
@@ -214,6 +217,7 @@ async fn the_app_has_one_command_per_entry_with_cli_and_the_commands_of_this_sli
             "oxleaf:leaf:move",
             "oxleaf:leaf:publish",
             "oxleaf:leaf:reorder",
+            "oxleaf:leaf:restore",
             "oxleaf:leaf:schedule",
             "oxleaf:leaf:search",
             "oxleaf:leaf:translate",
@@ -239,6 +243,8 @@ async fn the_app_has_one_command_per_entry_with_cli_and_the_commands_of_this_sli
             "oxleaf:token:create",
             "oxleaf:token:list",
             "oxleaf:token:revoke",
+            "oxleaf:trash:empty",
+            "oxleaf:trash:list",
             "oxleaf:tree:list",
             "oxleaf:types",
             "oxleaf:upload:url",
@@ -945,8 +951,8 @@ async fn fixture_load_loads_a_seed_into_an_empty_database_once() {
 
     let loaded = app.command(&["oxleaf:fixture:load", "ux"]).await;
     assert_eq!(loaded.exit_code, 0, "{loaded:?}");
-    // The library's five assets; the one in the trash arrives with the trash.
-    assert_eq!(loaded.stdout, "loaded ux: 44 leaves, 5 assets, 8 users\n");
+    // The library's five assets and the one in the trash.
+    assert_eq!(loaded.stdout, "loaded ux: 44 leaves, 6 assets, 8 users\n");
     let current = app.command(&["oxleaf:index:rebuild", "--check"]).await;
     assert_eq!(current.exit_code, 0, "{current:?}");
     assert_eq!(current.stdout, "indexes are current\n");
@@ -1978,5 +1984,180 @@ async fn ac_cli_33_the_catalogue_lists_an_extensions_entries_and_commands() {
     assert_eq!(
         item(&printed["commands"], "name", "oxleaf:kit-stamp:create")["entry"],
         "kit_stamp_create"
+    );
+}
+
+/// The action commands and the read commands of the CLI, as the CLI lists them.
+const ACTION_COMMANDS: [&str; 33] = [
+    "oxleaf:leaf:create",
+    "oxleaf:leaf:update",
+    "oxleaf:leaf:publish",
+    "oxleaf:leaf:unpublish",
+    "oxleaf:leaf:schedule",
+    "oxleaf:leaf:unschedule",
+    "oxleaf:leaf:translate",
+    "oxleaf:leaf:move",
+    "oxleaf:leaf:reorder",
+    "oxleaf:leaf:enable",
+    "oxleaf:leaf:disable",
+    "oxleaf:leaf:delete",
+    "oxleaf:leaf:restore",
+    "oxleaf:revision:restore",
+    "oxleaf:trash:empty",
+    "oxleaf:asset:create",
+    "oxleaf:asset:update",
+    "oxleaf:asset:move",
+    "oxleaf:asset:delete",
+    "oxleaf:asset:restore",
+    "oxleaf:folder:create",
+    "oxleaf:folder:delete",
+    "oxleaf:redirect:create",
+    "oxleaf:redirect:update",
+    "oxleaf:redirect:delete",
+    "oxleaf:user:invite",
+    "oxleaf:user:update",
+    "oxleaf:user:deactivate",
+    "oxleaf:user:reactivate",
+    "oxleaf:invitation:resend",
+    "oxleaf:account:update",
+    "oxleaf:token:create",
+    "oxleaf:token:revoke",
+];
+
+const READ_COMMANDS: [&str; 24] = [
+    "oxleaf:schema:describe",
+    "oxleaf:leaf:get",
+    "oxleaf:leaf:search",
+    "oxleaf:leaf:list",
+    "oxleaf:leaf:usages",
+    "oxleaf:tree:list",
+    "oxleaf:revision:list",
+    "oxleaf:revision:get",
+    "oxleaf:move:preview",
+    "oxleaf:asset:list",
+    "oxleaf:asset:get",
+    "oxleaf:asset:usages",
+    "oxleaf:folder:list",
+    "oxleaf:upload:url",
+    "oxleaf:redirect:list",
+    "oxleaf:trash:list",
+    "oxleaf:user:list",
+    "oxleaf:user:get",
+    "oxleaf:role:list",
+    "oxleaf:role:get",
+    "oxleaf:token:list",
+    "oxleaf:audit:list",
+    "oxleaf:audit:get",
+    "oxleaf:extension:list",
+];
+
+#[laravel::test]
+async fn ac_cli_01_every_action_and_read_command_answers_help_with_its_wire_name() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    for command in ACTION_COMMANDS.iter().chain(&READ_COMMANDS) {
+        let output = app.bin("starter").args(&[command, "--help"]).run().await;
+
+        assert_eq!(output.exit_code, 0, "{command}: {output:?}");
+        let wire = command
+            .strip_prefix("oxleaf:")
+            .expect("an oxleaf command")
+            .replace(['-', ':'], "_");
+        assert!(output.stdout.contains(&wire), "{command}: {output:?}");
+    }
+    let password = app
+        .bin("starter")
+        .args(&["oxleaf:password:change", "--help"])
+        .run()
+        .await;
+    assert_ne!(password.exit_code, 0, "{password:?}");
+}
+
+#[laravel::test]
+async fn ac_cli_18_an_administrator_empties_the_trash_through_the_cli() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let output = app
+        .bin("starter")
+        .args(&["oxleaf:trash:empty", "--as", "ada@oxleaf.test"])
+        .run()
+        .await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    assert_eq!(one_json_line(&output.stdout)["count"], 2, "{output:?}");
+    let entry = newest_audit(&app).await;
+    assert_eq!(entry["code"], "trash_emptied", "{entry:#}");
+    assert_eq!(entry["source"], "cli", "{entry:#}");
+}
+
+#[laravel::test]
+async fn ac_cli_19_a_token_may_not_empty_the_trash_through_the_cli() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let created = app
+        .as_user("ada")
+        .dispatch_json(
+            "token_create",
+            json!({
+                "name": "CLI bot",
+                "scopes": { "demo-en": ["view", "edit", "publish", "delete"] },
+            }),
+        )
+        .await
+        .expect("ada creates the token");
+    let secret = created["secret"].as_str().expect("a secret").to_owned();
+
+    let output = starter(
+        &app,
+        &["oxleaf:trash:empty".to_owned()],
+        &[("OXLEAF_TOKEN", &secret)],
+    )
+    .await;
+
+    assert_eq!(output.exit_code, 4, "{output:?}");
+    assert_eq!(
+        one_json_line(&output.stderr)["error"]["reason"],
+        "user_only",
+        "{output:?}"
+    );
+    let trash = crate::bin::trash_ids(&app, "ada").await;
+    assert!(
+        trash.contains(&app.id("leaf.oldPromo").to_string()),
+        "{trash:?}"
+    );
+    assert!(
+        trash.contains(&app.id("asset.oldBanner").to_string()),
+        "{trash:?}"
+    );
+}
+
+#[laravel::test]
+async fn ac_cli_25_the_delete_command_exits_6_for_a_used_leaf() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let product = app.id("leaf.catProduct").to_string();
+
+    let output = app
+        .bin("starter")
+        .args(&[
+            "oxleaf:leaf:delete",
+            "--as",
+            "paula@oxleaf.test",
+            "--leaf",
+            &product,
+        ])
+        .run()
+        .await;
+
+    assert_eq!(output.exit_code, 6, "{output:?}");
+    let error = one_json_line(&output.stderr);
+    assert_eq!(error["error"]["kind"], "in_use", "{error:#}");
+    assert!(
+        error["error"]["total"].as_u64().expect("a total") >= 2,
+        "{error:#}"
+    );
+    assert!(
+        app.as_user("ada")
+            .read_json("leaf_get", json!({ "leaf": product, "site": "demo-en" }))
+            .await
+            .is_ok()
     );
 }

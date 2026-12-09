@@ -2,7 +2,7 @@
 
 use super::{ActionEntry, ReadEntry};
 
-/// The write actions that exist so far, in catalogue order.
+/// Every write action, in catalogue order.
 pub(crate) fn actions() -> Vec<Result<ActionEntry, String>> {
     vec![
         ActionEntry::of::<crate::editorial::CreateLeaf>(),
@@ -17,6 +17,9 @@ pub(crate) fn actions() -> Vec<Result<ActionEntry, String>> {
         ActionEntry::of::<crate::editorial::EnableLeaf>(),
         ActionEntry::of::<crate::editorial::DisableLeaf>(),
         ActionEntry::of::<crate::editorial::TranslateLeaf>(),
+        ActionEntry::of::<crate::editorial::DeleteLeaf>(),
+        ActionEntry::of::<crate::editorial::RestoreLeaf>(),
+        ActionEntry::of::<crate::editorial::EmptyTrash>(),
         ActionEntry::of::<crate::auth::InviteUser>(),
         ActionEntry::of::<crate::auth::ResendInvitation>(),
         ActionEntry::of::<crate::auth::UpdateUser>(),
@@ -29,6 +32,8 @@ pub(crate) fn actions() -> Vec<Result<ActionEntry, String>> {
         ActionEntry::of::<crate::asset::CreateAsset>(),
         ActionEntry::of::<crate::asset::UpdateAsset>(),
         ActionEntry::of::<crate::asset::MoveAsset>(),
+        ActionEntry::of::<crate::asset::DeleteAsset>(),
+        ActionEntry::of::<crate::asset::RestoreAsset>(),
         ActionEntry::of::<crate::asset::CreateFolder>(),
         ActionEntry::of::<crate::asset::DeleteFolder>(),
         ActionEntry::of::<crate::delivery::redirects::CreateRedirect>(),
@@ -37,7 +42,7 @@ pub(crate) fn actions() -> Vec<Result<ActionEntry, String>> {
     ]
 }
 
-/// The read operations that exist so far, in catalogue order.
+/// Every read operation, in catalogue order.
 pub(crate) fn reads() -> Vec<Result<ReadEntry, String>> {
     vec![
         ReadEntry::of::<super::SchemaDescribe>(),
@@ -50,6 +55,7 @@ pub(crate) fn reads() -> Vec<Result<ReadEntry, String>> {
         ReadEntry::of::<crate::editorial::RevisionList>(),
         ReadEntry::of::<crate::editorial::RevisionGet>(),
         ReadEntry::of::<crate::editorial::PresencePoll>(),
+        ReadEntry::of::<crate::editorial::LeafDeleteCheck>(),
         ReadEntry::of::<crate::auth::UserList>(),
         ReadEntry::of::<crate::auth::UserGet>(),
         ReadEntry::of::<crate::auth::RoleList>(),
@@ -67,5 +73,6 @@ pub(crate) fn reads() -> Vec<Result<ReadEntry, String>> {
         ReadEntry::of::<crate::delivery::RefsResolve>(),
         ReadEntry::of::<crate::delivery::PreviewUrl>(),
         ReadEntry::of::<crate::delivery::redirects::RedirectList>(),
+        ReadEntry::of::<crate::editorial::TrashList>(),
     ]
 }

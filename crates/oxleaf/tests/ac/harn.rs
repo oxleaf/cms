@@ -24,7 +24,7 @@ const CHILD_ROLE: &str = "OXLEAF_KIT_CHILD";
 /// The migrations every app's database has run: the six of storage, the one of block 20 (the applied
 /// content migrations), the eight of block 30 (the four user tables, the audit log, the agent
 /// tokens, presence and the schedules) and the six of block 40, the asset library's.
-const OXLEAF_MIGRATIONS: u64 = 22;
+const OXLEAF_MIGRATIONS: u64 = 23;
 
 /// The repository root: two directories above this crate.
 fn workspace_root() -> PathBuf {
@@ -1036,7 +1036,7 @@ async fn a_console_command_runs_in_the_test_process() {
         .collect();
     // The embedded migrations, in order: the six storage migrations, the applied content
     // migrations and the four user tables by name, then the audit log's and the agent tokens', then
-    // presence, the six of the asset library and the redirects' by name. The audit log's name holds a table name that only the audit module and the
+    // presence, the schedules, the trash items, the six of the asset library and the redirects' by name. The audit log's name holds a table name that only the audit module and the
     // migrations may name, so both are compared with the files in `database/migrations`.
     assert_eq!(
         ran.len(),
@@ -1075,7 +1075,11 @@ async fn a_console_command_runs_in_the_test_process() {
     assert_eq!(ran[13], "2026_12_02_300007_oxleaf_presence", "{status:?}");
     assert_eq!(ran[14], "2026_12_02_300008_oxleaf_schedules", "{status:?}");
     assert_eq!(
-        ran[15..],
+        ran[15], "2026_12_02_300009_oxleaf_trash_items",
+        "{status:?}"
+    );
+    assert_eq!(
+        ran[16..],
         [
             "2026_12_02_400001_oxleaf_assets",
             "2026_12_02_400002_oxleaf_asset_meta",

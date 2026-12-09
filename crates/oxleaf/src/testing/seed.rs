@@ -582,12 +582,13 @@ impl<'a> SeedWriter<'a> {
         close(&mut self.pending, self.batching, tx, name).await;
     }
 
-    /// Moves a leaf and its subtree to the trash, at the storage level. The trash item is the trash
-    /// store's.
+    /// Moves a leaf and its subtree to the trash at the app clock's time, as `by`: the trash marks
+    /// through storage and the trash item through the trash store, without the delete's checks,
+    /// audit entry or event.
     ///
     /// # Panics
     ///
-    /// When storage refuses the write.
+    /// When storage or the trash store refuses the write.
     pub async fn trash_leaf(&mut self, leaf: &str, by: By) {
         let name = leaf;
         let leaf = self.leaf_id(name);
@@ -598,9 +599,50 @@ impl<'a> SeedWriter<'a> {
 
         let mut tx = open(&mut self.pending, target, name).await;
         let stamp = self.stamp(&mut tx, by).await;
-        tx.trash(leaf, stamp)
+        let at = stamp.at;
+        let actor = crate::storage::actor_ref(stamp.actor, &stamp.names);
+        let entered = tx
+            .trash(leaf, stamp)
             .await
             .unwrap_or_else(|error| panic!("seed: trashing {name}: {error}"));
+        crate::editorial::trash::record_leaf(&mut tx, leaf, &entered, &actor, at)
+            .await
+            .unwrap_or_else(|error| panic!("seed: the trash item of {name}: {error}"));
+        close(&mut self.pending, self.batching, tx, name).await;
+    }
+
+    /// Moves an asset this writer seeded to the trash at the app clock's time, as `by`: the row as
+    /// `DeleteAsset` leaves it, its trash item, and its objects under the trash prefix, whose token
+    /// is derived from the asset's symbolic name so that every load stores the same keys. No audit
+    /// entry and no event.
+    ///
+    /// # Panics
+    ///
+    /// When the asset is unknown or the write is refused.
+    pub async fn trash_asset(&mut self, asset: &str, by: By) {
+        let name = asset;
+        let id = AssetId::from_uuid(self.remember(name)).expect("a fixture id is never nil");
+        self.remember_actor(by);
+        let Some(target) = &self.target else {
+            return;
+        };
+        let token = fixture_id(&format!("trash.{name}")).simple().to_string();
+        let app = target.app;
+        let mut tx = open(&mut self.pending, target, name).await;
+        let stamp = self.stamp(&mut tx, by).await;
+        let at = stamp.at;
+        let by_ref = crate::storage::actor_ref(stamp.actor, &stamp.names);
+        let actor = seed_actor(by);
+        let trashed = match app {
+            Some(app) => {
+                app.scope(async || {
+                    crate::asset::trash_below(&mut tx, id, &token, actor, &by_ref, at).await
+                })
+                .await
+            }
+            None => crate::asset::trash_below(&mut tx, id, &token, actor, &by_ref, at).await,
+        };
+        trashed.unwrap_or_else(|error| panic!("seed: trashing the asset {name}: {error}"));
         close(&mut self.pending, self.batching, tx, name).await;
     }
 
@@ -786,20 +828,7 @@ impl<'a> SeedWriter<'a> {
             return;
         };
         let (folder, filename) = path.rsplit_once('/').unwrap_or(("", path));
-        let uploaded_by = match by {
-            By::User(user) => crate::action::Actor::User {
-                user: UserId::from_uuid(fixture_id(user)).expect("never nil"),
-            },
-            By::Token(token) => {
-                let (_, owner) = super::ux::people::token(token)
-                    .unwrap_or_else(|| panic!("seed: unknown token {token:?}"));
-                crate::action::Actor::Token {
-                    token: TokenId::from_uuid(fixture_id(token)).expect("never nil"),
-                    owner: UserId::from_uuid(fixture_id(owner)).expect("never nil"),
-                }
-            }
-            By::System => crate::action::Actor::System,
-        };
+        let uploaded_by = seed_actor(by);
         let file_type_is_image = matches!(
             filename
                 .rsplit_once('.')
@@ -1258,6 +1287,28 @@ async fn user_name(tx: &mut Tx, symbolic: &str, id: UserId) -> Option<String> {
         .await
         .unwrap_or_else(|error| panic!("seed: reading the name of {symbolic}: {error}"));
     stored.or_else(|| super::ux::people::user_name(symbolic).map(str::to_owned))
+}
+
+/// The actor of a write by `by`.
+///
+/// # Panics
+///
+/// Panics for a token the UX fixture does not know.
+fn seed_actor(by: By) -> crate::action::Actor {
+    match by {
+        By::User(user) => crate::action::Actor::User {
+            user: UserId::from_uuid(fixture_id(user)).expect("never nil"),
+        },
+        By::Token(token) => {
+            let (_, owner) = super::ux::people::token(token)
+                .unwrap_or_else(|| panic!("seed: unknown token {token:?}"));
+            crate::action::Actor::Token {
+                token: TokenId::from_uuid(fixture_id(token)).expect("never nil"),
+                owner: UserId::from_uuid(fixture_id(owner)).expect("never nil"),
+            }
+        }
+        By::System => crate::action::Actor::System,
+    }
 }
 
 /// A time of a seed: RFC 3339, truncated to whole milliseconds.

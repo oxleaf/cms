@@ -20,6 +20,8 @@
 //!   [`AssetGet`], [`AssetUsages`], [`FolderList`]).
 //! - Changing the library: [`UpdateAsset`] (filename, credit, focal point, alt text and title per
 //!   site), [`MoveAsset`], [`CreateFolder`] and [`DeleteFolder`].
+//! - The trash: [`DeleteAsset`] moves an asset to the trash and its objects to an unguessable trash
+//!   prefix, [`RestoreAsset`] brings it back, and [`purge`] removes it for good with its files.
 //! - Image transforms: [`Transform`] and `Oxleaf::transform` name the sizes an image is wanted
 //!   in; every transformable image (JPEG, PNG and still WebP) gets its derivatives, in JPEG, PNG or
 //!   lossless WebP, when it is uploaded, and `asset_get` lists them. [`transforms`] lists the
@@ -58,6 +60,7 @@ mod sweep;
 #[cfg(feature = "testing")]
 pub mod testing;
 mod transform;
+mod trash;
 mod update;
 mod upload;
 mod usages;
@@ -83,6 +86,8 @@ pub use self::rows::{AssetState, lookup};
 pub use self::store::AssetStore;
 pub(crate) use self::sweep::UploadsSweep;
 pub use self::transform::{Fit, OutputFormat, Transform, TransformJson, transforms};
+pub(crate) use self::trash::trash_below;
+pub use self::trash::{DeleteAsset, DeletedAsset, PurgedAsset, RestoreAsset, RestoredAsset, purge};
 pub use self::update::{
     FocalPointInput, MetaInput, MoveAsset, MovedAsset, UpdateAsset, UpdatedAsset,
 };

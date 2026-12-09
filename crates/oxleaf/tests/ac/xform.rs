@@ -1618,3 +1618,83 @@ async fn a_path_that_is_not_a_canonical_transform_url_is_not_found() {
     }
     assert!(adhoc_rows(&app, id).await.is_empty());
 }
+
+#[laravel::test]
+async fn ac_xform_23_the_job_does_nothing_for_an_asset_in_the_trash() {
+    let app = asset_lab::builder().fake_asset_disk().build().await;
+    let id = oxleaf::id::AssetId::new();
+    let storage = app.storage();
+    let bytes = crate::assets_support::file("quad.jpg");
+    app.scope(async move || {
+        let mut tx = storage.begin().await.expect("a transaction");
+        oxleaf::asset::import(
+            &mut tx,
+            oxleaf::asset::ImportAsset {
+                id,
+                filename: "quad.jpg".to_owned(),
+                folder: String::new(),
+                bytes: bytes.into(),
+                meta: std::collections::BTreeMap::new(),
+                credit: String::new(),
+                focal_point: None,
+                uploaded_by: oxleaf::action::Actor::System,
+                created_at: oxleaf::testing::FIXTURE_NOW.parse().expect("a time"),
+                derivatives: ImportDerivatives::Skip,
+                trashed: Some(oxleaf::asset::ImportTrashed {
+                    at: oxleaf::testing::FIXTURE_NOW.parse().expect("a time"),
+                    by: oxleaf::action::Actor::System,
+                    trash_token: "0123456789abcdef0123456789abcdef".to_owned(),
+                }),
+            },
+        )
+        .await
+        .expect("imported into the trash");
+        tx.commit().await.expect("committed");
+    })
+    .await;
+    let id = id.to_string();
+    let before = derivative_rows(&app, &id).await;
+    assert!(!before.is_empty());
+    app.asset_faults().clear();
+
+    generate(&app, &id, 1).await.assert_succeeded();
+
+    let rows = derivative_rows(&app, &id).await;
+    assert!(
+        rows.iter().all(|row| row["state"] == "pending"),
+        "{rows:#?}"
+    );
+    assert!(puts(&app).is_empty(), "{:?}", puts(&app));
+}
+
+#[laravel::test]
+async fn ac_xform_40_an_adhoc_url_of_a_trashed_asset_answers_404() {
+    let app = lab().await;
+    let uploaded = uma_uploads(&app, "quad.jpg").await;
+    let id = uploaded.id().to_owned();
+    let url = adhoc_for(&app, &id, "lab-en", AdHoc::width(500)).await;
+    crate::bin::asset_delete(&app.as_user("uma"), &id)
+        .await
+        .expect("uma deletes the asset");
+
+    let response = get_on(&app, "lab-en", &url).await;
+
+    assert_eq!(response.status, 404, "{}", response.text());
+}
+
+#[laravel::test]
+async fn ac_xform_48_a_trashed_or_unknown_asset_does_not_resolve() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let office = app.id("asset.office").to_string();
+    let banner = app.id("asset.oldBanner").to_string();
+
+    let found = resolves(
+        &app,
+        &[&banner, "00000000-0000-4000-8000-000000000001", &office],
+        "demo-en",
+    )
+    .await;
+
+    let keys: Vec<String> = found.keys().map(ToString::to_string).collect();
+    assert_eq!(keys, [office]);
+}

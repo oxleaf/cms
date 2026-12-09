@@ -296,3 +296,12 @@ async fn ac_route_21_the_site_handler_of_a_site_host_wins_over_the_apps_root_fal
     assert_eq!(root.status, 404);
     assert_eq!(root.text(), "app fallback");
 }
+
+#[laravel::test]
+async fn ac_route_06_a_path_of_a_leaf_in_the_trash_is_not_found() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let response = get(&app, "demo-en", "/news/old-promo").await;
+
+    assert_eq!(response.status, 404, "{}", response.text());
+}

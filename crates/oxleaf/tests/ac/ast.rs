@@ -1676,3 +1676,643 @@ async fn the_library_actions_carry_the_flags_of_the_catalogue() {
         .meta;
     assert_eq!([usages.cli, usages.mcp], [true, false]);
 }
+
+#[laravel::test]
+async fn ac_ast_22_the_trashed_banner_is_not_in_the_library() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let banner = app.id("asset.oldBanner").to_string();
+
+    let searched = app
+        .as_user("ada")
+        .read_json("asset_list", json!({ "q": "old-banner" }))
+        .await
+        .expect("ada searches the library");
+    let all = app
+        .as_user("ada")
+        .read_json("asset_list", json!({}))
+        .await
+        .expect("ada lists the library");
+
+    assert_eq!(searched["total"], 0, "{searched:#}");
+    assert!(
+        all["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .all(|item| item["id"] != banner.as_str()),
+        "{all:#}"
+    );
+}
+
+#[laravel::test]
+async fn ac_ast_25_a_trashed_and_an_unknown_asset_are_not_found() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    for asset in ["asset.oldBanner", "00000000-0000-4000-8000-000000000001"] {
+        let error = crate::bin::asset_get(&app, asset)
+            .await
+            .expect_err("not in the library");
+        assert_eq!(error.kind, ErrorKind::NotFound, "{asset}: {error}");
+    }
+}
+
+#[laravel::test]
+async fn ac_ast_47_a_trashed_asset_cannot_be_changed_or_moved() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let banner = app.id("asset.oldBanner").to_string();
+    let version = crate::bin::trash_columns(&app, &banner)
+        .await
+        .expect("the row")["version"]
+        .clone();
+
+    let updated = app
+        .as_user("ada")
+        .dispatch_json(
+            "asset_update",
+            json!({ "asset": banner, "base_version": version, "credit": "x" }),
+        )
+        .await
+        .expect_err("in the trash");
+    let moved = app
+        .as_user("ada")
+        .dispatch_json(
+            "asset_move",
+            json!({ "asset": banner, "folder": "archive" }),
+        )
+        .await
+        .expect_err("in the trash");
+
+    assert_eq!(updated.kind, ErrorKind::Trashed, "{updated}");
+    assert_eq!(moved.kind, ErrorKind::Trashed, "{moved}");
+}
+
+#[laravel::test]
+async fn ac_ast_54_a_deleted_asset_keeps_its_row_but_leaves_the_library() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let banner = app.id("asset.unusedBanner").to_string();
+    let before = crate::bin::trash_columns(&app, &banner)
+        .await
+        .expect("the row");
+
+    crate::bin::asset_delete(&app.as_user("ada"), &banner)
+        .await
+        .expect("ada deletes the unused banner");
+
+    let error = crate::bin::asset_get(&app, &banner)
+        .await
+        .expect_err("in the trash");
+    assert_eq!(error.kind, ErrorKind::NotFound, "{error}");
+    let listed = app
+        .as_user("ada")
+        .read_json("asset_list", json!({}))
+        .await
+        .expect("the library");
+    assert_eq!(listed["total"], 4, "{listed:#}");
+    let folders = app
+        .as_user("ada")
+        .read_json("folder_list", json!({}))
+        .await
+        .expect("the folders");
+    let images = folders["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["path"] == "images")
+        .expect("images")
+        .clone();
+    assert_eq!(images["asset_count"], 2, "{images:#}");
+    let trash = crate::bin::trash_list_as(&app, "ada", json!({}))
+        .await
+        .expect("the trash");
+    assert!(
+        trash["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .any(|item| item["kind"] == "asset" && item["id"] == banner.as_str()),
+        "{trash:#}"
+    );
+    let row = crate::bin::trash_columns(&app, &banner)
+        .await
+        .expect("the row stays");
+    assert_eq!(row["trashed_at"], "2026-12-01T12:00:00.000Z");
+    assert_eq!(row["folder"], "images");
+    assert_eq!(
+        row["version"].as_i64().expect("a version"),
+        before["version"].as_i64().expect("a version") + 1
+    );
+}
+
+#[laravel::test]
+async fn ac_ast_55_a_deleted_assets_objects_move_under_the_trash_prefix() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let banner = app.id("asset.unusedBanner").to_string();
+    let live = crate::bin::live_keys(&app, &banner).await;
+    let mut sizes = Vec::new();
+    for key in &live {
+        sizes.push(
+            crate::assets_support::size_of(&app, key)
+                .await
+                .expect("stored"),
+        );
+    }
+    assert!(live.len() > 1, "the banner has derivatives: {live:?}");
+
+    crate::bin::asset_delete(&app.as_user("ada"), &banner)
+        .await
+        .expect("ada deletes the unused banner");
+
+    let row = crate::bin::trash_columns(&app, &banner)
+        .await
+        .expect("the row");
+    let token = row["trash_token"].as_str().expect("a token").to_owned();
+    assert_eq!(live[0], format!("assets/{banner}/unused-banner.webp"));
+    for (key, size) in live.iter().zip(sizes) {
+        assert_eq!(
+            crate::assets_support::size_of(&app, key).await,
+            None,
+            "{key}"
+        );
+        assert_eq!(
+            crate::assets_support::size_of(&app, &crate::bin::hidden(&token, key)).await,
+            Some(size),
+            "{key}"
+        );
+    }
+    assert!(crate::assets_support::truthy(&row["objects_in_trash"]));
+}
+
+#[laravel::test]
+async fn ac_ast_56_a_delete_is_audited_emitted_and_logged() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let banner = app.id("asset.unusedBanner").to_string();
+
+    crate::bin::asset_delete(&app.as_user("ada"), &banner)
+        .await
+        .expect("ada deletes the unused banner");
+
+    let entry = crate::publish::newest_entry(&app).await;
+    assert_eq!(entry["code"], "trashed", "{entry:#}");
+    assert_eq!(entry["actor"]["user"], app.id("user.ada").to_string());
+    assert_eq!(entry["target"]["label"], "unused-banner.webp");
+    assert_eq!(crate::publish::events_named(&app, "AssetTrashed").len(), 1);
+    let log = app.write_log();
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert_eq!(log[0].action, "DeleteAsset");
+    assert_eq!(log[0].asset.map(|asset| asset.to_string()), Some(banner));
+}
+
+#[laravel::test]
+async fn ac_ast_57_an_editor_may_neither_delete_nor_restore_an_asset() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let eddie = app.as_user("eddie");
+
+    let deleted = crate::bin::asset_delete(&eddie, "asset.office")
+        .await
+        .expect_err("no assets.delete");
+    let restored = crate::bin::asset_restore(&eddie, "asset.oldBanner")
+        .await
+        .expect_err("no assets.delete");
+
+    assert_eq!(deleted.kind, ErrorKind::PermissionDenied, "{deleted}");
+    assert_eq!(restored.kind, ErrorKind::PermissionDenied, "{restored}");
+    assert!(crate::bin::asset_get(&app, "asset.office").await.is_ok());
+    assert!(
+        crate::bin::trash_ids(&app, "ada")
+            .await
+            .contains(&app.id("asset.oldBanner").to_string())
+    );
+}
+
+#[laravel::test]
+async fn ac_ast_58_a_trashed_asset_cannot_be_deleted_again() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = crate::bin::asset_delete(&app.as_user("ada"), "asset.oldBanner")
+        .await
+        .expect_err("already in the trash");
+
+    assert_eq!(error.kind, ErrorKind::Trashed, "{error}");
+}
+
+#[laravel::test]
+async fn ac_ast_59_a_token_with_the_delete_scope_trashes_an_asset() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let created = app
+        .as_user("ada")
+        .dispatch_json(
+            "token_create",
+            json!({ "name": "Asset bot", "scopes": { "demo-en": ["view", "edit", "delete"] } }),
+        )
+        .await
+        .expect("ada creates the token");
+    let token: oxleaf::id::TokenId = created["token"]
+        .as_str()
+        .expect("a token")
+        .parse()
+        .expect("a token id");
+    let ada: oxleaf::id::UserId = app.id("user.ada").to_string().parse().expect("a user");
+    let bot = app.as_principal(oxleaf::action::Principal::mcp(token, ada));
+
+    crate::bin::asset_delete(&bot, "asset.office")
+        .await
+        .expect("the token holds assets.delete");
+
+    let office = app.id("asset.office").to_string();
+    let trash = crate::bin::trash_list_as(&app, "ada", json!({}))
+        .await
+        .expect("the trash");
+    assert!(
+        trash["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .any(|item| item["kind"] == "asset" && item["id"] == office.as_str()),
+        "{trash:#}"
+    );
+    let entry = crate::publish::newest_entry(&app).await;
+    assert_eq!(entry["code"], "trashed", "{entry:#}");
+    assert_eq!(entry["actor"]["kind"], "token", "{entry:#}");
+    assert_eq!(entry["source"], "mcp", "{entry:#}");
+}
+
+#[laravel::test]
+async fn ac_ast_60_a_restored_asset_is_back_with_its_metadata_and_file() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let banner = app.id("asset.oldBanner").to_string();
+
+    crate::bin::asset_restore(&app.as_user("paula"), &banner)
+        .await
+        .expect("paula restores the banner");
+
+    let asset = crate::bin::asset_get(&app, &banner).await.expect("back");
+    assert_eq!(asset["filename"], "old-banner.jpg");
+    assert_eq!(asset["folder"], "images");
+    assert_eq!(asset["meta"]["demo-en"]["alt"], "Old banner");
+    assert_eq!(asset["focal_point"], json!({ "x": 50, "y": 50 }));
+    assert_eq!(
+        crate::assets_support::size_of(&app, &format!("assets/{banner}/old-banner.jpg")).await,
+        asset["size"].as_u64()
+    );
+    let row = crate::bin::trash_columns(&app, &banner)
+        .await
+        .expect("the row");
+    assert_eq!(row["trashed_at"], Value::Null);
+    assert_eq!(row["trash_token"], Value::Null);
+    assert!(!crate::assets_support::truthy(&row["objects_in_trash"]));
+    let paula = crate::bin::trash_list_as(&app, "paula", json!({}))
+        .await
+        .expect("paula's trash");
+    assert!(
+        paula["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .all(|item| item["kind"] != "asset"),
+        "{paula:#}"
+    );
+}
+
+#[laravel::test]
+async fn ac_ast_61_a_restore_is_audited_emitted_and_searchable_again() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    crate::bin::asset_restore(&app.as_user("paula"), "asset.oldBanner")
+        .await
+        .expect("paula restores the banner");
+
+    let entry = crate::publish::newest_entry(&app).await;
+    assert_eq!(entry["code"], "restored_from_trash", "{entry:#}");
+    assert_eq!(entry["target"]["label"], "old-banner.jpg", "{entry:#}");
+    assert_eq!(crate::publish::events_named(&app, "AssetRestored").len(), 1);
+    let found = app
+        .as_user("ada")
+        .read_json("asset_list", json!({ "q": "old-banner" }))
+        .await
+        .expect("the library");
+    assert_eq!(found["total"], 1, "{found:#}");
+}
+
+#[laravel::test]
+async fn ac_ast_62_a_restore_recreates_a_deleted_folder() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let ada = app.as_user("ada");
+    let banner = app.id("asset.unusedBanner").to_string();
+    ada.dispatch_json(
+        "asset_move",
+        json!({ "asset": banner, "folder": "archive" }),
+    )
+    .await
+    .expect("moved");
+    crate::bin::asset_delete(&ada, &banner)
+        .await
+        .expect("deleted");
+    ada.dispatch_json("folder_delete", json!({ "folder": "archive" }))
+        .await
+        .expect("the folder is empty");
+
+    crate::bin::asset_restore(&ada, &banner)
+        .await
+        .expect("restored");
+
+    let asset = crate::bin::asset_get(&app, &banner).await.expect("back");
+    assert_eq!(asset["folder"], "archive");
+    let folders = ada
+        .read_json("folder_list", json!({}))
+        .await
+        .expect("the folders");
+    let archive = folders["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["path"] == "archive")
+        .unwrap_or_else(|| panic!("no archive: {folders:#}"))
+        .clone();
+    assert_eq!(archive["asset_count"], 1, "{archive:#}");
+}
+
+#[laravel::test]
+async fn ac_ast_63_a_taken_filename_gets_a_suffix_on_restore() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let ada = app.as_user("ada");
+    let banner = app.id("asset.unusedBanner").to_string();
+    crate::bin::asset_delete(&ada, &banner)
+        .await
+        .expect("deleted");
+    crate::assets_support::uploads_as(&app, &ada, "quad.webp", "unused-banner.webp", "images")
+        .await
+        .expect("a new upload takes the name");
+
+    let restored = crate::bin::asset_restore(&ada, &banner)
+        .await
+        .expect("restored");
+
+    assert_eq!(restored["renamed_from"], "unused-banner.webp");
+    assert_eq!(restored["asset"]["filename"], "unused-banner-1.webp");
+}
+
+#[laravel::test]
+async fn ac_ast_64_restore_needs_an_asset_in_the_trash() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let ada = app.as_user("ada");
+
+    let office = crate::bin::asset_restore(&ada, "asset.office")
+        .await
+        .expect_err("in the library");
+    let unknown = crate::bin::asset_restore(&ada, "00000000-0000-4000-8000-000000000001")
+        .await
+        .expect_err("unknown");
+
+    assert_eq!(office.kind, ErrorKind::Conflict, "{office}");
+    assert!(
+        matches!(&office.data, oxleaf::action::ErrorData::Conflict { reason, .. } if reason == "not_in_trash"),
+        "{office:?}"
+    );
+    assert_eq!(unknown.kind, ErrorKind::NotFound, "{unknown}");
+}
+
+#[laravel::test]
+async fn ac_ast_65_every_delete_draws_a_new_trash_token() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let ada = app.as_user("ada");
+    let token = async || {
+        crate::bin::trash_columns(&app, "asset.office")
+            .await
+            .expect("the row")["trash_token"]
+            .as_str()
+            .expect("a token")
+            .to_owned()
+    };
+
+    crate::bin::asset_delete(&ada, "asset.office")
+        .await
+        .expect("deleted");
+    let first = token().await;
+    crate::bin::asset_restore(&ada, "asset.office")
+        .await
+        .expect("restored");
+    crate::bin::asset_delete(&ada, "asset.office")
+        .await
+        .expect("deleted again");
+    let second = token().await;
+
+    for token in [&first, &second] {
+        assert_eq!(token.len(), 32, "{token}");
+        assert!(
+            token
+                .chars()
+                .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)),
+            "{token}"
+        );
+    }
+    assert_ne!(first, second);
+}
+
+#[laravel::test]
+async fn ac_ast_66_the_scheduler_purges_the_banner_with_its_objects() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let banner = app.id("asset.oldBanner").to_string();
+    let row = crate::bin::trash_columns(&app, &banner)
+        .await
+        .expect("the row");
+    let token = row["trash_token"].as_str().expect("a token").to_owned();
+    let hidden: Vec<String> = crate::bin::live_keys(&app, &banner)
+        .await
+        .iter()
+        .map(|key| crate::bin::hidden(&token, key))
+        .collect();
+    assert!(
+        crate::assets_support::size_of(&app, &hidden[0])
+            .await
+            .is_some(),
+        "the original is under the trash prefix"
+    );
+    app.clock()
+        .set("2026-12-20T10:00:01Z".parse().expect("a time"));
+
+    app.run_scheduler().await;
+
+    for table in [
+        "oxleaf_assets",
+        "oxleaf_asset_meta",
+        "oxleaf_asset_derivatives",
+    ] {
+        let column = if table == "oxleaf_assets" {
+            "id"
+        } else {
+            "asset_id"
+        };
+        let rows = app
+            .database()
+            .query(
+                &format!("SELECT * FROM {table} WHERE {column} = $1"),
+                &[json!(banner)],
+            )
+            .await;
+        assert!(rows.is_empty(), "{table}: {rows:?}");
+    }
+    for key in &hidden {
+        assert_eq!(
+            crate::assets_support::size_of(&app, key).await,
+            None,
+            "{key}"
+        );
+    }
+    assert_eq!(app.database().count("oxleaf_asset_garbage").await, 0);
+}
+
+#[laravel::test]
+async fn ac_ast_67_emptying_the_trash_purges_the_banner() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let banner = app.id("asset.oldBanner").to_string();
+    let row = crate::bin::trash_columns(&app, &banner)
+        .await
+        .expect("the row");
+    let original = format!(
+        "_trash/{}/{banner}/old-banner.jpg",
+        row["trash_token"].as_str().expect("a token")
+    );
+    assert!(
+        crate::assets_support::size_of(&app, &original)
+            .await
+            .is_some()
+    );
+
+    app.as_user("ada")
+        .dispatch_json("trash_empty", json!({}))
+        .await
+        .expect("ada empties the trash");
+
+    assert!(crate::bin::trash_columns(&app, &banner).await.is_none());
+    assert_eq!(crate::assets_support::size_of(&app, &original).await, None);
+    let error = crate::bin::asset_restore(&app.as_user("ada"), &banner)
+        .await
+        .expect_err("purged");
+    assert_eq!(error.kind, ErrorKind::NotFound, "{error}");
+}
+
+#[laravel::test]
+async fn ac_ast_68_a_failed_object_delete_is_left_to_the_sweep() {
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .fake_asset_disk()
+        .build()
+        .await;
+    let banner = app.id("asset.oldBanner").to_string();
+    let row = crate::bin::trash_columns(&app, &banner)
+        .await
+        .expect("the row");
+    let token = row["trash_token"].as_str().expect("a token").to_owned();
+    let hidden: Vec<String> = crate::bin::live_keys(&app, &banner)
+        .await
+        .iter()
+        .map(|key| crate::bin::hidden(&token, key))
+        .collect();
+    app.asset_faults()
+        .fail_next(oxleaf::asset::testing::DiskOp::Delete);
+
+    app.as_user("ada")
+        .dispatch_json("trash_empty", json!({}))
+        .await
+        .expect("the purge succeeds");
+
+    assert!(crate::bin::trash_columns(&app, &banner).await.is_none());
+    assert_eq!(app.database().count("oxleaf_asset_garbage").await, 1);
+    app.run_scheduler().await;
+    assert_eq!(app.database().count("oxleaf_asset_garbage").await, 0);
+    for key in &hidden {
+        assert_eq!(
+            crate::assets_support::size_of(&app, key).await,
+            None,
+            "{key}"
+        );
+    }
+}
+
+#[laravel::test]
+async fn ac_ast_69_an_interrupted_move_is_finished_by_the_sweep() {
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .fake_asset_disk()
+        .build()
+        .await;
+    let office = app.id("asset.office").to_string();
+    let live = crate::bin::live_keys(&app, &office).await;
+    app.asset_faults()
+        .fail_next(oxleaf::asset::testing::DiskOp::Rename);
+
+    crate::bin::asset_delete(&app.as_user("ada"), &office)
+        .await
+        .expect("the delete succeeds");
+
+    let row = crate::bin::trash_columns(&app, &office)
+        .await
+        .expect("the row");
+    assert!(!crate::assets_support::truthy(&row["objects_in_trash"]));
+    app.run_scheduler().await;
+    let row = crate::bin::trash_columns(&app, &office)
+        .await
+        .expect("the row");
+    assert!(crate::assets_support::truthy(&row["objects_in_trash"]));
+    for key in &live {
+        assert_eq!(
+            crate::assets_support::size_of(&app, key).await,
+            None,
+            "{key}"
+        );
+    }
+}
+
+#[laravel::test]
+async fn ac_ast_70_four_actions_take_an_asset_and_none_destroys_one() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let registry = app.resolve::<oxleaf::action::ActionRegistry>();
+
+    let mut with_asset: Vec<&str> = registry
+        .all()
+        .iter()
+        .filter(|entry| entry.input_schema["properties"].get("asset").is_some())
+        .map(|entry| entry.meta.name)
+        .collect();
+    with_asset.sort_unstable();
+
+    assert_eq!(
+        with_asset,
+        ["DeleteAsset", "MoveAsset", "RestoreAsset", "UpdateAsset"]
+    );
+    for name in ["PurgeAsset", "DestroyAsset"] {
+        assert!(registry.by_name(name).is_none(), "{name}");
+    }
+}
+
+#[laravel::test]
+async fn ac_ast_75_the_content_agent_may_neither_delete_nor_restore_an_asset() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let before = crate::bin::asset_get(&app, "asset.office")
+        .await
+        .expect("office")["version"]
+        .clone();
+    let agent = app.as_token("token.contentAgent");
+
+    let deleted = crate::bin::asset_delete(&agent, "asset.office")
+        .await
+        .expect_err("no delete scope");
+    let restored = crate::bin::asset_restore(&agent, "asset.oldBanner")
+        .await
+        .expect_err("no delete scope");
+
+    assert_eq!(deleted.kind, ErrorKind::PermissionDenied, "{deleted}");
+    assert_eq!(restored.kind, ErrorKind::PermissionDenied, "{restored}");
+    assert_eq!(
+        crate::bin::asset_get(&app, "asset.office")
+            .await
+            .expect("office")["version"],
+        before
+    );
+    assert!(
+        crate::bin::trash_ids(&app, "ada")
+            .await
+            .contains(&app.id("asset.oldBanner").to_string())
+    );
+    assert_eq!(crate::publish::audit_count(&app).await, 10);
+}

@@ -969,3 +969,87 @@ async fn ac_sched_25_a_scheduled_publish_runs_on_a_disabled_localization() {
     assert_eq!(after["status"], "published", "{after:#}");
     assert_eq!(after["schedule"], Value::Null, "{after:#}");
 }
+
+/// The setup of AC-SCHED-22: on `leaf.releaseNotes` (`demo-en`) `paula` saves the category
+/// Community, schedules the publish (and the unpublish, when given), saves the category Product,
+/// and then moves `leaf.catCommunity` to the trash.
+async fn snapshot_with_a_trashed_category(app: &TestApp, unpublish_at: Option<&str>) {
+    let community = json!({ "category": crate::publish::id("leaf.catCommunity") });
+    crate::publish::save_now(app, "paula", "leaf.releaseNotes", "demo-en", community).await;
+    crate::publish::schedule_now(
+        app,
+        "paula",
+        "leaf.releaseNotes",
+        "demo-en",
+        Some("2026-12-10T09:00:00Z"),
+        unpublish_at,
+    )
+    .await
+    .expect("paula schedules the release notes");
+    let product = json!({ "category": crate::publish::id("leaf.catProduct") });
+    crate::publish::save_now(app, "paula", "leaf.releaseNotes", "demo-en", product).await;
+    crate::bin::delete_as(app, "paula", "leaf.catCommunity")
+        .await
+        .expect("only the snapshot and the trashed old promo refer to it");
+}
+
+#[laravel::test]
+async fn ac_sched_22_a_snapshot_with_a_missing_item_is_cancelled() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    snapshot_with_a_trashed_category(&app, None).await;
+
+    let executed = run_at(&app, "2026-12-10T09:00:01Z").await;
+
+    assert_eq!(
+        jobs_for(&executed, "leaf.releaseNotes"),
+        [("PublishScheduled".to_owned(), JobOutcome::Cancelled)],
+        "{executed:?}"
+    );
+    let notes = crate::publish::get(&app, "leaf.releaseNotes", "demo-en").await;
+    assert_eq!(notes["status"], "draft", "{notes:#}");
+    assert_eq!(notes["live"], Value::Null);
+    assert_eq!(notes["schedule"], Value::Null);
+    let entry = crate::publish::newest_entry(&app).await;
+    assert_eq!(entry["code"], "cancelled_schedule", "{entry:#}");
+    assert_eq!(entry["source"], "scheduler", "{entry:#}");
+    assert_eq!(entry["actor"]["user"], crate::publish::id("user.paula"));
+    assert_eq!(entry["details"]["reason"], "validation_failed", "{entry:#}");
+}
+
+#[laravel::test]
+async fn ac_sched_23_the_unpublish_of_a_cancelled_publish_is_skipped() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    snapshot_with_a_trashed_category(&app, Some("2026-12-11T09:00:00Z")).await;
+    let entries = async || {
+        app.as_user("ada")
+            .read_json(
+                "audit_list",
+                json!({ "leaf": crate::publish::id("leaf.releaseNotes") }),
+            )
+            .await
+            .expect("the audit log")["total"]
+            .as_u64()
+            .expect("a total")
+    };
+    let before = entries().await;
+
+    let executed = run_at(&app, "2026-12-12T00:00:00Z").await;
+
+    assert_eq!(
+        jobs_for(&executed, "leaf.releaseNotes"),
+        [
+            ("PublishScheduled".to_owned(), JobOutcome::Cancelled),
+            ("UnpublishScheduled".to_owned(), JobOutcome::Skipped),
+        ],
+        "{executed:?}"
+    );
+    assert_eq!(entries().await, before + 1);
+    let rows = app
+        .database()
+        .query(
+            "SELECT id FROM oxleaf_schedules WHERE leaf_id = $1",
+            &[json!(crate::publish::id("leaf.releaseNotes"))],
+        )
+        .await;
+    assert!(rows.is_empty(), "{rows:?}");
+}

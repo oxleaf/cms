@@ -1192,3 +1192,38 @@ async fn ac_draft_16_a_save_on_a_disabled_localization_is_not_enabled() {
         other => panic!("not a conflict payload: {other:?}"),
     }
 }
+
+#[laravel::test]
+async fn ac_draft_17_a_save_of_a_leaf_in_the_trash_says_who_trashed_it() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let error = app
+        .as_user("ada")
+        .dispatch_json(
+            "leaf_update",
+            json!({
+                "leaf": fixture_id("leaf.oldPromo").to_string(),
+                "site": "demo-en",
+                "base_version": 1,
+                "fields": { "summary": "X" },
+            }),
+        )
+        .await
+        .expect_err("in the trash");
+
+    assert_eq!(error.kind, ErrorKind::Trashed, "{error}");
+    let ErrorData::Trashed {
+        trashed_by,
+        trashed_at,
+    } = &error.data
+    else {
+        panic!("no trash payload: {error:?}");
+    };
+    assert_eq!(trashed_by.name.as_deref(), Some("Paula Publisher"));
+    assert_eq!(
+        *trashed_at,
+        "2026-11-12T10:00:00Z"
+            .parse::<laravel::time::Timestamp>()
+            .expect("a time")
+    );
+}

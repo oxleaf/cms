@@ -4140,20 +4140,26 @@ async fn auth_prune_ends_sessions_that_are_no_longer_valid_and_drops_old_invitat
 
     // ivy's invitation expires at 2026-12-07T16:00:00Z and is kept for 30 days after. The first
     // run this late also executes the fixture's two schedules (spring's publish, winterSale's
-    // unpublish), each with its audit entry; pruning adds none.
+    // unpublish) and purges its two trash items, each with its audit entry; pruning adds none.
     app.clock().set(at("2027-01-06T16:00:00Z"));
     let scheduled = app.run_scheduler().await;
     assert_eq!(app.database().count("oxleaf_invitations").await, 1);
-    assert_eq!(scheduled.len(), 2, "{scheduled:?}");
-    assert!(
-        scheduled.iter().all(|job| job.job == "schedule.run_due"),
+    let jobs: Vec<&str> = scheduled.iter().map(|job| job.job.as_str()).collect();
+    assert_eq!(
+        jobs,
+        [
+            "schedule.run_due",
+            "schedule.run_due",
+            "trash.purge",
+            "trash.purge"
+        ],
         "{scheduled:?}"
     );
     app.clock().set(at("2027-01-06T16:00:01Z"));
     let executed = app.run_scheduler().await;
     assert_eq!(app.database().count("oxleaf_invitations").await, 0);
     assert!(executed.is_empty(), "{executed:?}");
-    assert_eq!(audit_count(&app).await, 12);
+    assert_eq!(audit_count(&app).await, 14);
 }
 
 #[laravel::test]

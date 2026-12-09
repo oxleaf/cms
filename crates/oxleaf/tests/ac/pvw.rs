@@ -728,3 +728,47 @@ async fn a_head_request_with_a_token_gets_the_preview_headers_without_a_body() {
     assert!(response.body.is_empty());
     assert_eq!(response.header("cache-control"), Some("private, no-store"));
 }
+
+#[laravel::test]
+async fn ac_pvw_14_a_preview_of_a_leaf_in_the_trash_is_not_found() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let url = url_of(&app, "leaf.spring", "demo-en").await;
+    crate::bin::delete_as(&app, "paula", "leaf.spring")
+        .await
+        .expect("deleted");
+
+    let response = fetch(&app, &url).await;
+
+    assert_eq!(response.status, 404, "{}", response.text());
+    assert_eq!(response.header("cache-control"), Some("no-store"));
+}
+
+#[laravel::test]
+async fn ac_pvw_21_refs_resolve_leaves_out_drafts_and_the_trash() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let resolved = app
+        .as_user("eddie")
+        .read_json(
+            "refs_resolve",
+            json!({
+                "site": "demo-en",
+                "leaves": [id("leaf.catEngineering"), id("leaf.contact"), id("leaf.oldPromo")],
+                "assets": [id("asset.teamAda"), id("asset.oldBanner")],
+            }),
+        )
+        .await
+        .expect("eddie resolves");
+
+    let leaves = resolved["leaves"].as_object().expect("leaves");
+    let keys: Vec<&String> = leaves.keys().collect();
+    assert_eq!(keys, [&id("leaf.catEngineering")], "{resolved:#}");
+    let engineering = &leaves[&id("leaf.catEngineering")];
+    assert_eq!(engineering["title"], "Engineering");
+    assert_eq!(engineering["href"], "/categories/engineering");
+    assert!(!engineering["fields"].is_null(), "{engineering:#}");
+    let assets = resolved["assets"].as_object().expect("assets");
+    let keys: Vec<&String> = assets.keys().collect();
+    assert_eq!(keys, [&id("asset.teamAda")], "{resolved:#}");
+    assert_eq!(assets[&id("asset.teamAda")]["alt"], "Portrait of Ada");
+}

@@ -6058,3 +6058,70 @@ async fn ac_store_96_placeholders_bind_by_their_number_on_both_databases() {
         .clone()]
     );
 }
+
+#[laravel::test]
+async fn ac_store_56_a_purge_removes_every_row_of_the_leaf() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let storage = app.storage();
+    let old_promo = LeafId::from_uuid(app.id("leaf.oldPromo")).expect("never nil");
+
+    let mut tx = storage.begin().await.expect("a transaction");
+    let purged = tx.purge(old_promo).await.expect("purged");
+    tx.commit().await.expect("committed");
+
+    assert_eq!(purged, [old_promo]);
+    assert!(
+        storage
+            .head(old_promo, "demo-en")
+            .await
+            .expect("head")
+            .is_none()
+    );
+    for (table, column) in [
+        ("oxleaf_leaves", "id"),
+        ("oxleaf_localizations", "leaf_id"),
+        ("oxleaf_documents", "leaf_id"),
+        ("oxleaf_revisions", "leaf_id"),
+        ("oxleaf_index_text", "leaf_id"),
+        ("oxleaf_index_number", "leaf_id"),
+        ("oxleaf_index_datetime", "leaf_id"),
+        ("oxleaf_index_bool", "leaf_id"),
+        ("oxleaf_search_docs", "leaf_id"),
+        ("oxleaf_relations", "source_leaf_id"),
+    ] {
+        let rows = app
+            .database()
+            .query(
+                &format!("SELECT {column} FROM {table} WHERE {column} = $1"),
+                &[json!(old_promo)],
+            )
+            .await;
+        assert!(rows.is_empty(), "{table}: {rows:?}");
+    }
+}
+
+#[laravel::test]
+async fn ac_store_59_a_draft_write_on_a_leaf_in_the_trash_is_refused() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let storage = app.storage();
+    let old_promo = LeafId::from_uuid(app.id("leaf.oldPromo")).expect("never nil");
+    let stored = storage
+        .load(old_promo, "demo-en", Variant::Draft)
+        .await
+        .expect("a load");
+    let document = match stored {
+        Some(stored) => stored.document,
+        None => document("old-promo", json!({ "title": "Old promo" })),
+    };
+
+    let mut tx = storage.begin().await.expect("a transaction");
+    let error = tx
+        .write_draft(old_promo, "demo-en", eddie_writes(document, None))
+        .await
+        .expect_err("in the trash");
+
+    assert!(
+        matches!(error, StorageError::Trashed { leaf, item } if leaf == old_promo && item == old_promo),
+        "{error:?}"
+    );
+}

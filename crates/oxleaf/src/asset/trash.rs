@@ -1,0 +1,613 @@
+//! The trash for assets: `DeleteAsset`, `RestoreAsset`, [`purge`], and moving an asset's objects
+//! between their live keys and the trash prefix.
+//!
+//! The beta has one public disk, so a trashed asset's objects move to `_trash/{trash_token}/…` on
+//! the same disk, where no URL that was handed out reaches them, and a restore moves them back. The
+//! move is after-commit work: the asset's state in the database is what counts, a disk error is
+//! logged, and `uploads.sweep` repeats the move until `objects_in_trash` matches the state.
+
+use laravel::db::{FromRow, col, values};
+use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use super::derivatives::{self, derivative_key};
+use super::rows::{self, ASSETS, AssetRow, RowChange, actor_columns, query_error};
+use super::sweep::GARBAGE;
+use super::update::{asset_audit, focal_point_of, library_asset, output};
+use super::{AssetDetail, AssetStore, hand_off_search, original_key, path_key, with_suffix};
+use crate::action::events::{AssetRestored, AssetTrashed};
+use crate::action::{
+    Action, ActionCx, ActionMeta, Actor, Error, ErrorData, ErrorKind, EventMeta, Outcome,
+    Permission,
+};
+use crate::audit::ActorRef;
+use crate::auth::Capability;
+use crate::id::AssetId;
+use crate::storage::{Exec, Storage, Tx};
+
+/// Moves an asset to the trash. Its row, metadata, folder, focal point and derivatives are kept,
+/// but it behaves as deleted: reads answer `NotFound`, lists and counts leave it out, its file and
+/// transform URLs answer 404. An asset that is still used cannot be deleted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteAsset {
+    /// The asset to move to the trash.
+    pub asset: AssetId,
+}
+
+/// What `DeleteAsset` returns: an object without members.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+pub struct DeletedAsset {}
+
+/// Brings an asset back from the trash: its file URLs answer again, its folder is recreated when
+/// it was deleted meanwhile, and a filename an asset in the library now uses gets a suffix.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreAsset {
+    /// The asset in the trash.
+    pub asset: AssetId,
+}
+
+/// What `RestoreAsset` returns.
+#[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
+pub struct RestoredAsset {
+    /// The asset as `asset_get` returns it.
+    pub asset: AssetDetail,
+    /// The filename the asset had in the trash when it got a suffix; `null` otherwise.
+    pub renamed_from: Option<String>,
+}
+
+/// A purged asset.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PurgedAsset {
+    /// The asset's identifier.
+    pub id: AssetId,
+    /// Its filename.
+    pub filename: String,
+}
+
+impl Action for DeleteAsset {
+    type Output = DeletedAsset;
+    const META: ActionMeta = ActionMeta {
+        name: "DeleteAsset",
+        wire_name: "asset_delete",
+        audit_code: "trashed",
+        event: "AssetTrashed",
+        title: "Move an asset to the trash",
+        description: "Moves an asset to the trash; its file URLs answer 404 until it is restored, \
+                      and it is purged after 30 days. A used asset cannot be deleted. Needs the \
+                      capability assets.delete.",
+        needs: &[Permission::Capability(Capability::AssetsDelete)],
+        user_only: false,
+        cli: true,
+        mcp: true,
+        destructive: true,
+    };
+
+    async fn authorize(&self, cx: &mut ActionCx<'_>) -> Result<(), Error> {
+        cx.access()
+            .capability(cx.principal(), Capability::AssetsDelete, None)
+            .await
+    }
+
+    /// The asset is in the library (`NotFound`, `Trashed`) and has no usage (`InUse`, with the
+    /// usages the principal may see).
+    async fn validate(&self, cx: &mut ActionCx<'_>) -> Result<(), Error> {
+        let row = library_asset(cx.tx(), self.asset).await?;
+        let (tx, access, principal, sites) = cx.split();
+        let usages = super::usages::list(&*tx, access, principal, sites, self.asset).await?;
+        if usages.total > 0 {
+            let total = u32::try_from(usages.total).unwrap_or(u32::MAX);
+            let message = match total {
+                1 => "The asset is used in 1 place.".to_owned(),
+                n => format!("The asset is used in {n} places."),
+            };
+            return Err(Error::new(
+                ErrorKind::InUse,
+                message,
+                ErrorData::InUse {
+                    usages: usages
+                        .items
+                        .iter()
+                        .take(50)
+                        .map(|usage| serde_json::to_value(usage).unwrap_or_default())
+                        .collect(),
+                    total,
+                },
+            ));
+        }
+        cx.carry(row);
+        Ok(())
+    }
+
+    async fn execute(self, cx: &mut ActionCx<'_>) -> Result<Outcome<DeletedAsset>, Error> {
+        let row = match cx.carried::<AssetRow>() {
+            Some(row) => row,
+            None => library_asset(cx.tx(), self.asset).await?,
+        };
+        let now = cx.now();
+        let actor = *cx.principal().actor();
+        let by = crate::action::actor_ref(cx.tx(), actor).await?;
+        trash_row(cx.tx(), &row, actor, now, None).await?;
+        crate::editorial::trash::put_asset_at(cx.tx(), row.id, &row.filename, &by, now).await?;
+        hand_off_search(cx.tx(), row.id).await?;
+        move_after_commit(cx.tx(), row.id).await?;
+        let event = AssetTrashed {
+            meta: EventMeta::new(Self::META.name, cx.principal(), now),
+            asset: row.id,
+            filename: row.filename.clone(),
+        };
+        Ok(Outcome::changed(
+            DeletedAsset {},
+            asset_audit(row.id, row.filename, json!({})),
+            vec![Box::new(event)],
+        ))
+    }
+}
+
+impl Action for RestoreAsset {
+    type Output = RestoredAsset;
+    const META: ActionMeta = ActionMeta {
+        name: "RestoreAsset",
+        wire_name: "asset_restore",
+        audit_code: "restored_from_trash",
+        event: "AssetRestored",
+        title: "Restore an asset from the trash",
+        description: "Brings an asset back from the trash with its metadata; its folder is \
+                      recreated if needed and a taken filename gets a suffix. Needs the capability \
+                      assets.delete.",
+        needs: &[Permission::Capability(Capability::AssetsDelete)],
+        user_only: false,
+        cli: true,
+        mcp: true,
+        destructive: false,
+    };
+
+    async fn authorize(&self, cx: &mut ActionCx<'_>) -> Result<(), Error> {
+        cx.access()
+            .capability(cx.principal(), Capability::AssetsDelete, None)
+            .await
+    }
+
+    /// The asset exists (`NotFound`, also when purged) and is in the trash (`Conflict` with the
+    /// reason `not_in_trash`).
+    async fn validate(&self, cx: &mut ActionCx<'_>) -> Result<(), Error> {
+        let id = self.asset;
+        let row = cx
+            .tx()
+            .scope(async |tx| rows::by_id(&tx.framework(), id).await)
+            .await?
+            .ok_or_else(|| Error::not_found("asset", id.to_string()))?;
+        if row.trashed_at.is_none() {
+            return Err(crate::editorial::trash::not_in_trash(&format!(
+                "The asset {id} is not in the trash."
+            )));
+        }
+        cx.carry(row);
+        Ok(())
+    }
+
+    async fn execute(self, cx: &mut ActionCx<'_>) -> Result<Outcome<RestoredAsset>, Error> {
+        let id = self.asset;
+        let row = match cx.carried::<AssetRow>() {
+            Some(row) => row,
+            None => cx
+                .tx()
+                .scope(async |tx| rows::by_id(&tx.framework(), id).await)
+                .await?
+                .ok_or_else(|| Error::not_found("asset", id.to_string()))?,
+        };
+        let now = cx.now();
+        let actor = *cx.principal().actor();
+        let folder = super::recreate_path(cx.tx(), &row.folder, now).await?;
+        let filename = cx
+            .tx()
+            .scope(async |tx| -> Result<String, Error> {
+                let exec = tx.framework();
+                let taken: Vec<String> = rows::library(&exec, Some(&path_key(&folder)), None)
+                    .await?
+                    .into_iter()
+                    .filter(|other| other.id != id)
+                    .map(|other| other.filename)
+                    .collect();
+                let filename = with_suffix(&row.filename, |name| taken.iter().any(|t| t == name));
+                let change = RowChange {
+                    filename: &filename,
+                    folder: &folder,
+                    credit: &row.credit,
+                    focal_point: focal_point_of(&row),
+                    actor,
+                    at: now,
+                };
+                rows::update(&exec, id, None, &change).await?;
+                exec.table(ASSETS)?
+                    .filter(col("id").eq(id))
+                    .update(values! { trashed_at: Option::<Timestamp>::None })
+                    .await
+                    .map_err(query_error)?;
+                Ok(filename)
+            })
+            .await?;
+        crate::editorial::trash::take_asset(cx.tx(), id).await?;
+        hand_off_search(cx.tx(), id).await?;
+        move_after_commit(cx.tx(), id).await?;
+        let pending = cx
+            .tx()
+            .scope(async |tx| derivatives::rows_of(&tx.framework(), &[id]).await)
+            .await?
+            .iter()
+            .any(|derivative| derivative.state == "pending");
+        if pending {
+            super::generate::dispatch_after_commit(cx.tx(), id).await?;
+        }
+        let asset = output(cx, id).await?;
+        let renamed_from = (filename != row.filename).then(|| row.filename.clone());
+        let event = AssetRestored {
+            meta: EventMeta::new(Self::META.name, cx.principal(), now),
+            asset: id,
+            filename: filename.clone(),
+        };
+        Ok(Outcome::changed(
+            RestoredAsset {
+                asset,
+                renamed_from,
+            },
+            asset_audit(id, filename, json!({})),
+            vec![Box::new(event)],
+        ))
+    }
+}
+
+/// Removes a trashed asset for good, inside the caller's transaction: every object of the asset,
+/// under the trash prefix and under its live keys, goes to the garbage table, and its rows of
+/// `oxleaf_asset_derivatives`, `oxleaf_asset_meta` and `oxleaf_assets` are deleted. After the
+/// outermost commit the objects are deleted with their garbage rows; what a disk error leaves
+/// behind, `uploads.sweep` deletes on a later run. The audit entry and the event are the caller's.
+///
+/// # Errors
+///
+/// `NotFound` for an unknown asset; `Conflict` with the reason `not_in_trash` for an asset in the
+/// library; the errors of the statements.
+pub async fn purge(tx: &mut Tx, asset: AssetId) -> Result<PurgedAsset, Error> {
+    let at = crate::clock::truncate_to_millis(tx.shared().clock.now());
+    let keys = tx
+        .scope(async |tx| -> Result<(String, Vec<String>), Error> {
+            let exec = tx.framework();
+            let row = rows::by_id(&exec, asset)
+                .await?
+                .ok_or_else(|| Error::not_found("asset", asset.to_string()))?;
+            if row.trashed_at.is_none() {
+                return Err(crate::editorial::trash::not_in_trash(&format!(
+                    "The asset {asset} is not in the trash."
+                )));
+            }
+            let state = trash_state(&exec, asset).await?;
+            let mut keys = Vec::new();
+            for live in live_keys(&exec, &row).await? {
+                if let Some(token) = state
+                    .as_ref()
+                    .and_then(|state| state.trash_token.as_deref())
+                {
+                    keys.push(trash_key(token, &live));
+                }
+                keys.push(live);
+            }
+            for key in &keys {
+                exec.table(GARBAGE)?
+                    .insert_or_ignore(values! {
+                        id: uuid::Uuid::new_v4(),
+                        storage_key: key.as_str(),
+                        created_at: at,
+                    })
+                    .await
+                    .map_err(query_error)?;
+            }
+            for table in [derivatives::DERIVATIVES, rows::META] {
+                exec.table(table)?
+                    .filter(col("asset_id").eq(asset))
+                    .delete()
+                    .await
+                    .map_err(query_error)?;
+            }
+            exec.table(ASSETS)?
+                .filter(col("id").eq(asset))
+                .delete()
+                .await
+                .map_err(query_error)?;
+            Ok((row.filename, keys))
+        })
+        .await?;
+    let (filename, keys) = keys;
+    tx.remove_asset_doc(asset).await?;
+    tx.after_commit(move || async move {
+        if let Err(error) = delete_garbage(&keys).await {
+            tracing::warn!(
+                target: "oxleaf",
+                "oxleaf: the objects of the purged asset {asset} are left to the sweep: {error}"
+            );
+        }
+        Ok(())
+    })
+    .await
+    .map_err(Error::from)?;
+    Ok(PurgedAsset {
+        id: asset,
+        filename,
+    })
+}
+
+/// Deletes the objects at `keys` and then their garbage rows; an object the disk does not delete
+/// keeps its row for the sweep.
+async fn delete_garbage(keys: &[String]) -> Result<(), Error> {
+    let storage = super::generate::storage().await?;
+    let store = AssetStore::current().await;
+    let mut deleted = Vec::with_capacity(keys.len());
+    for key in keys {
+        if store.delete(key).await.is_ok() {
+            deleted.push(key.clone());
+        }
+    }
+    if deleted.is_empty() {
+        return Ok(());
+    }
+    super::generate::write(&*storage, async |exec| -> Result<(), Error> {
+        exec.table(GARBAGE)?
+            .filter(col("storage_key").is_in(deleted))
+            .delete()
+            .await
+            .map_err(query_error)?;
+        Ok(())
+    })
+    .await
+}
+
+/// The trash columns of an asset row.
+#[derive(Clone, Debug, FromRow)]
+pub(crate) struct TrashState {
+    pub(crate) trashed_at: Option<Timestamp>,
+    pub(crate) trash_token: Option<String>,
+    pub(crate) objects_in_trash: bool,
+}
+
+/// The trash columns of the asset `id`.
+pub(crate) async fn trash_state(exec: &Exec<'_>, id: AssetId) -> Result<Option<TrashState>, Error> {
+    exec.table(ASSETS)?
+        .filter(col("id").eq(id))
+        .first()
+        .await
+        .map_err(query_error)
+}
+
+/// Marks an asset row as trashed at `at` by `actor`: `trashed_at`, a trash token (`token`, or the
+/// kept one while the objects still sit under the trash prefix from an unfinished restore, else a
+/// new one), `version + 1`, `updated_by` and `updated_at`.
+pub(crate) async fn trash_row(
+    tx: &mut Tx,
+    row: &AssetRow,
+    actor: Actor,
+    at: Timestamp,
+    token: Option<&str>,
+) -> Result<(), Error> {
+    let id = row.id;
+    let fresh = match token {
+        Some(token) => token.to_owned(),
+        None => new_token()?,
+    };
+    tx.scope(async |tx| -> Result<(), Error> {
+        let exec = tx.framework();
+        let state = trash_state(&exec, id).await?;
+        let token = match state {
+            Some(TrashState {
+                objects_in_trash: true,
+                trash_token: Some(kept),
+                ..
+            }) => kept,
+            _ => fresh,
+        };
+        let (actor_kind, actor_id) = actor_columns(actor);
+        let at = crate::clock::truncate_to_millis(at);
+        exec.table(ASSETS)?
+            .filter(col("id").eq(id))
+            .update(
+                values! {
+                    trashed_at: at,
+                    trash_token: token.as_str(),
+                    updated_by_kind: actor_kind,
+                    updated_by_id: actor_id,
+                    updated_at: at,
+                }
+                .set("version", col("version") + 1),
+            )
+            .await
+            .map_err(query_error)?;
+        Ok(())
+    })
+    .await
+}
+
+/// A new trash token: 32 lowercase hexadecimal characters from 16 random bytes.
+fn new_token() -> Result<String, Error> {
+    let mut bytes = [0_u8; 16];
+    getrandom::fill(&mut bytes).map_err(|error| {
+        Error::new(
+            ErrorKind::Internal,
+            format!("no random bytes for a trash token: {error}"),
+            ErrorData::None,
+        )
+    })?;
+    Ok(super::hex(&bytes))
+}
+
+/// The key of an object under the trash prefix: the live key with `assets/` replaced by
+/// `_trash/{token}/`.
+pub(crate) fn trash_key(token: &str, live: &str) -> String {
+    let rest = live.strip_prefix("assets/").unwrap_or(live);
+    format!("_trash/{token}/{rest}")
+}
+
+/// The live keys of an asset's objects: its original and every `ready` derivative.
+async fn live_keys(exec: &Exec<'_>, row: &AssetRow) -> Result<Vec<String>, Error> {
+    let mut keys = vec![original_key(row.id, &row.storage_name)];
+    for derivative in derivatives::rows_of(exec, &[row.id]).await? {
+        if derivative.state == "ready" {
+            keys.push(derivative_key(row.id, &derivative.storage_key));
+        }
+    }
+    Ok(keys)
+}
+
+/// Registers, in `tx`, the move of an asset's objects after the outermost commit: to the trash
+/// prefix when the asset is in the trash then, back to the live keys otherwise.
+async fn move_after_commit(tx: &mut Tx, asset: AssetId) -> Result<(), Error> {
+    tx.after_commit(move || async move {
+        if let Err(error) = settle(asset).await {
+            tracing::warn!(
+                target: "oxleaf",
+                "oxleaf: the objects of the asset {asset} are left to the sweep: {error}"
+            );
+        }
+        Ok(())
+    })
+    .await
+    .map_err(Error::from)
+}
+
+/// Moves the objects of `asset` to where its state says they belong, then records it: under the
+/// trash prefix with `objects_in_trash` true for an asset in the trash, at the live keys with
+/// `objects_in_trash` false (and the token cleared) otherwise. Stops at the first disk error, which
+/// leaves the flag as it was for the sweep to try again; every move is idempotent.
+pub(crate) async fn settle(asset: AssetId) -> Result<(), Error> {
+    let storage = super::generate::storage().await?;
+    settle_on(&*storage, asset).await
+}
+
+/// [`settle`] on the given storage.
+pub(crate) async fn settle_on(storage: &dyn Storage, asset: AssetId) -> Result<(), Error> {
+    let found = super::generate::write(storage, async |exec| -> Result<_, Error> {
+        let Some(row) = rows::by_id(exec, asset).await? else {
+            return Ok(None);
+        };
+        let Some(state) = trash_state(exec, asset).await? else {
+            return Ok(None);
+        };
+        Ok(Some((live_keys(exec, &row).await?, state)))
+    })
+    .await?;
+    let Some((keys, state)) = found else {
+        return Ok(());
+    };
+    let trashed = state.trashed_at.is_some();
+    if state.objects_in_trash == trashed {
+        return Ok(());
+    }
+    let Some(token) = state.trash_token.clone() else {
+        return Ok(());
+    };
+    let store = AssetStore::current().await;
+    for live in &keys {
+        let hidden = trash_key(&token, live);
+        if trashed {
+            store.rename(live, &hidden).await?;
+        } else {
+            store.rename(&hidden, live).await?;
+        }
+    }
+    super::generate::write(storage, async |exec| -> Result<(), Error> {
+        let target = exec.table(ASSETS)?.filter(col("id").eq(asset));
+        if trashed {
+            target
+                .update(values! { objects_in_trash: true })
+                .await
+                .map_err(query_error)?;
+        } else {
+            target
+                .update(values! { objects_in_trash: false, trash_token: Option::<String>::None })
+                .await
+                .map_err(query_error)?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// The assets whose objects are not where their state says, oldest first, at most `limit`.
+pub(crate) async fn out_of_place(exec: &Exec<'_>, limit: u64) -> Result<Vec<AssetId>, Error> {
+    exec.table(ASSETS)?
+        .filter(
+            (col("trashed_at").is_null() & col("objects_in_trash").eq(true))
+                | (col("trashed_at").is_not_null() & col("objects_in_trash").eq(false)),
+        )
+        .order_by("created_at")
+        .order_by("id")
+        .limit(limit)
+        .pluck("id")
+        .await
+        .map_err(query_error)
+}
+
+/// Moves an asset of a seed or a fixture to the trash below the dispatcher, inside `tx`: the row
+/// as `DeleteAsset` leaves it with the given token, its trash item, no search entry, and its
+/// objects under the trash prefix at once. No audit entry, no event.
+pub(crate) async fn trash_below(
+    tx: &mut Tx,
+    asset: AssetId,
+    token: &str,
+    actor: Actor,
+    by: &ActorRef,
+    at: Timestamp,
+) -> Result<(), Error> {
+    let row = tx
+        .scope(async |tx| rows::by_id(&tx.framework(), asset).await)
+        .await?
+        .ok_or_else(|| Error::not_found("asset", asset.to_string()))?;
+    trash_row(tx, &row, actor, at, Some(token)).await?;
+    crate::editorial::trash::put_asset_at(tx, asset, &row.filename, by, at).await?;
+    hand_off_search(tx, asset).await?;
+    let keys = tx
+        .scope(async |tx| live_keys(&tx.framework(), &row).await)
+        .await?;
+    let store = AssetStore::current().await;
+    for live in &keys {
+        store.rename(live, &trash_key(token, live)).await?;
+    }
+    tx.scope(async |tx| -> Result<(), Error> {
+        tx.framework()
+            .table(ASSETS)?
+            .filter(col("id").eq(asset))
+            .update(values! { objects_in_trash: true })
+            .await
+            .map_err(query_error)?;
+        Ok(())
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_trash_key_replaces_the_live_prefix() {
+        assert_eq!(
+            trash_key(
+                "0123456789abcdef0123456789abcdef",
+                "assets/a1/t/card/600x400-x.webp"
+            ),
+            "_trash/0123456789abcdef0123456789abcdef/a1/t/card/600x400-x.webp"
+        );
+    }
+
+    #[test]
+    fn a_new_token_is_32_lowercase_hex_characters_and_differs() {
+        let first = new_token().expect("random bytes");
+        let second = new_token().expect("random bytes");
+        assert_eq!(first.len(), 32);
+        assert!(
+            first
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        );
+        assert_ne!(first, second);
+    }
+}

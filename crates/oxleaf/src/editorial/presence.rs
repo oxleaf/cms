@@ -26,7 +26,9 @@ use crate::audit::ActorRef;
 use crate::auth::LeafAction;
 use crate::clock::truncate_to_millis;
 use crate::id::{LeafId, UserId};
-use crate::storage::{Exec, LeafSummary as Stored, Storage, StorageError, Version, database_error};
+use crate::storage::{
+    Exec, LeafSummary as Stored, Storage, StorageError, Tx, Version, database_error,
+};
 
 /// The table of this module.
 const TABLE: &str = "oxleaf_presence";
@@ -124,7 +126,8 @@ impl Read for PresencePoll {
 
         if head.trashed_in.is_some() {
             // Nothing is recorded and nobody is listed for a leaf in the trash.
-            let trashed = trashed_info(&head)
+            let trashed = trashed_info(cx, &head)
+                .await?
                 .ok_or_else(|| Error::not_found("leaf", self.leaf.to_string()))?;
             return Ok(PresenceState {
                 version: None,
@@ -163,11 +166,18 @@ impl Read for PresencePoll {
     }
 }
 
-/// Who moved the leaf of `head` to the trash, and when: the record of its trash item. The trash
-/// keeps no item records yet, so there is no answer, and the read answers as every other read does
-/// for a leaf in the trash.
-fn trashed_info(_head: &Stored) -> Option<TrashedInfo> {
-    None
+/// Who moved the leaf of `head` to the trash, and when: the record of its trash item. Without a
+/// record there is no answer, and the read answers as every other read does for a leaf in the
+/// trash.
+async fn trashed_info(cx: &ReadCx<'_>, head: &Stored) -> Result<Option<TrashedInfo>, Error> {
+    let Some(item) = head.trashed_in else {
+        return Ok(None);
+    };
+    let record = super::trash::store::get_on(&cx.reader().exec(), item.as_uuid()).await?;
+    Ok(record.map(|record| TrashedInfo {
+        by: record.by,
+        at: record.trashed_at,
+    }))
 }
 
 /// The presence store over the app's storage, with the app's poll interval.
@@ -285,6 +295,28 @@ impl PresenceStore {
         tx.commit().await?;
         Ok(present)
     }
+}
+
+/// Deletes the presence rows of `leaves` inside the scope of `tx`: a leaf that went to the trash or
+/// was purged has nobody present.
+///
+/// # Errors
+///
+/// The errors of the statement.
+pub(crate) async fn remove_leaves(tx: &mut Tx, leaves: &[LeafId]) -> Result<(), Error> {
+    for chunk in leaves.chunks(1_000) {
+        tx.scope(async |tx| -> Result<(), Error> {
+            tx.framework()
+                .table(TABLE)?
+                .filter(col("leaf_id").is_in(chunk.to_vec()))
+                .delete()
+                .await
+                .map_err(query_error)?;
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(())
 }
 
 /// Deletes the presence rows whose last poll is more than an hour before `now`, on an `Exec` inside

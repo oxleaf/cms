@@ -683,7 +683,7 @@ pub(super) async fn with_schedules<'r>(
 }
 
 /// A usage of the storage contract as a row of `leaf_usages`.
-fn usage_row(usage: &Usage) -> UsageRow {
+pub(super) fn usage_row(usage: &Usage) -> UsageRow {
     let source = &usage.source;
     UsageRow {
         leaf: source.id,

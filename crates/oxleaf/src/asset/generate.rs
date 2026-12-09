@@ -150,6 +150,27 @@ pub(crate) async fn generate_pending(asset: AssetId) -> Result<Generated, Error>
         }
     }
     if !done.is_empty() {
+        // An asset trashed while the job ran: its new objects join the others under the trash
+        // prefix before the rows say they are ready.
+        let state = read(&*storage, async |exec| {
+            super::trash::trash_state(exec, asset).await
+        })
+        .await?;
+        if let Some(super::trash::TrashState {
+            trashed_at: Some(_),
+            trash_token: Some(token),
+            ..
+        }) = state
+        {
+            for (planned, state) in &done {
+                if matches!(state, RowState::Ready(_)) {
+                    let live = derivative_key(asset, &planned.storage_key);
+                    store
+                        .rename(&live, &super::trash::trash_key(&token, &live))
+                        .await?;
+                }
+            }
+        }
         let now = crate::clock::now();
         write(&*storage, async |exec| -> Result<(), Error> {
             for (planned, state) in &done {

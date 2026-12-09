@@ -93,16 +93,18 @@ pub(super) async fn draft_of(
 ///
 /// # Errors
 ///
-/// `Trashed`; `Conflict` with reason `not_enabled` and details `{ "site" }`; `StaleVersion` with
+/// `Trashed`, with who trashed the leaf and when; `Conflict` with reason `not_enabled` and details
+/// `{ "site" }`; `StaleVersion` with
 /// the current version, the last writer and the time of that write.
-pub(super) fn check_state(
+pub(super) async fn check_state(
+    tx: &mut Tx,
     summary: &LeafSummary,
     leaf: LeafId,
     site: &str,
     base: Version,
 ) -> Result<(), Error> {
     if let Some(item) = summary.trashed_in {
-        return Err(Error::from(StorageError::Trashed { leaf, item }));
+        return Err(super::trash::trashed_leaf(tx, leaf, item).await);
     }
     if !lifecycle::enabled(summary) {
         return Err(Error::conflict(

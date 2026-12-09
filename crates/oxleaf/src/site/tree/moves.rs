@@ -187,7 +187,7 @@ pub(crate) async fn plan(
 
     // 2. Neither is in the trash.
     if let Some(item) = place.trashed_in {
-        return Err(Error::from(StorageError::Trashed { leaf, item }));
+        return Err(crate::editorial::trash::trashed_leaf(tx, leaf, item).await);
     }
     if let Some((target, target_place, target_rows)) = &target
         && target_place.trashed_in.is_some()
@@ -506,7 +506,7 @@ pub(crate) async fn plan_reorder(
         return Err(Error::not_found("leaf", leaf.to_string()));
     };
     if let Some(item) = place.trashed_in {
-        return Err(Error::from(StorageError::Trashed { leaf, item }));
+        return Err(crate::editorial::trash::trashed_leaf(tx, leaf, item).await);
     }
     let (parent, current_index, site) = (head.parent, head.position, head.site.clone());
     let index = index_among(tx, &site, parent, leaf, position).await?;
@@ -615,6 +615,107 @@ fn structural(at: Timestamp) -> Stamp {
         source: StampSource::Admin,
         at,
         names: StampNames::default(),
+    }
+}
+
+/// Brings the trash item of `leaf` back into its tree, in the caller's transaction: on every site
+/// where the leaf has a localization, no sibling outside the trash may use its current slug, and a
+/// second home leaf fails the same way (`Conflict`, `slug_taken`, details `{ clashes: [{ site,
+/// slug, path, taken_by }] }` in the group's site order). The paths of the restored subtree are the
+/// ones storage kept current while it was in the trash, so they follow the parent's current paths;
+/// a leaf whose parent is no longer enabled on a site comes back disabled through that ancestor
+/// there; the leaf returns to the place it kept.
+///
+/// # Errors
+///
+/// `NotFound` for a leaf that is not the root of a trash item; `Conflict` with the reason
+/// `parent_trashed` (details `{ parent, label }`) while its parent is in the trash; `slug_taken`;
+/// the storage errors of the reads and the write.
+pub async fn reattach(tx: &mut Tx, leaf: LeafId) -> Result<(), Error> {
+    let at = tx.shared().clock.now();
+    reattach_at(tx, leaf, at).await.map(|_| ())
+}
+
+/// [`reattach`] at `at`; returns the restored leaves, the leaf first.
+pub(crate) async fn reattach_at(
+    tx: &mut Tx,
+    leaf: LeafId,
+    at: Timestamp,
+) -> Result<Vec<LeafId>, Error> {
+    let not_found = || Error::not_found("leaf", leaf.to_string());
+    let Some(place) = crate::storage::place(&mut tx.exec(), leaf).await? else {
+        return Err(not_found());
+    };
+    crate::storage::lock_tree(&mut tx.exec(), &place.site_group).await?;
+    if place.trashed_in != Some(leaf) {
+        return Err(not_found());
+    }
+    let parent = match place.ancestors.first() {
+        Some(parent) => ParentRef::Leaf(*parent),
+        None if place.under_data => ParentRef::DataRoot,
+        None => ParentRef::SiteRoot,
+    };
+    if let ParentRef::Leaf(parent) = parent
+        && let Some(parent_place) = crate::storage::place(&mut tx.exec(), parent).await?
+        && parent_place.trashed_in.is_some()
+    {
+        let label = tx
+            .localizations(parent)
+            .await?
+            .iter()
+            .find(|row| row.state != LocalizationState::Absent)
+            .map(|row| row.title.clone())
+            .unwrap_or_default();
+        return Err(Error::conflict(
+            "parent_trashed",
+            json!({ "parent": parent, "label": label }),
+            format!("The parent {parent} is in the trash."),
+        ));
+    }
+
+    let rows = tx.localizations(leaf).await?;
+    let mut clashes = Vec::new();
+    for row in rows
+        .iter()
+        .filter(|row| row.state != LocalizationState::Absent)
+    {
+        let Some(slug) = row.slug.as_deref() else {
+            continue;
+        };
+        let siblings = tx
+            .find(&children(&row.site, parent, false))
+            .await?
+            .summaries;
+        if let Some(taker) = siblings
+            .iter()
+            .find(|sibling| sibling.id != leaf && sibling.slug.as_deref() == Some(slug))
+        {
+            clashes.push(json!({
+                "site": row.site,
+                "slug": slug,
+                "path": taker.path,
+                "taken_by": taker.id,
+            }));
+        }
+    }
+    if !clashes.is_empty() {
+        return Err(Error::conflict(
+            "slug_taken",
+            json!({ "clashes": clashes }),
+            "A sibling now uses the restored leaf's slug.",
+        ));
+    }
+    match tx.restore(leaf, structural(at)).await {
+        Ok(restored) => Ok(restored),
+        Err(StorageError::PathTaken { site, path, by }) => {
+            let slug = path.rsplit('/').next().unwrap_or_default().to_owned();
+            Err(Error::conflict(
+                "slug_taken",
+                json!({ "clashes": [{ "site": site, "slug": slug, "path": path, "taken_by": by }] }),
+                "Another leaf now uses a path of the restored subtree.",
+            ))
+        }
+        Err(error) => Err(error.into()),
     }
 }
 

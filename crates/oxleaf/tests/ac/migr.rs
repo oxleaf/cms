@@ -965,3 +965,23 @@ impl ContentMigration for Recorder {
         });
     }
 }
+
+#[laravel::test]
+async fn ac_migr_14_a_migration_rewrites_a_leaf_in_the_trash_too() {
+    let app = app_with(mig_with::<M1>).await;
+    let one = leaf_one(&app).await;
+    app.as_user("root")
+        .dispatch_json("leaf_delete", json!({ "leaf": one.to_string() }))
+        .await
+        .expect("root deletes Leaf One");
+
+    run(&app, false).await.expect("the run succeeds");
+    app.as_user("root")
+        .dispatch_json("leaf_restore", json!({ "leaf": one.to_string() }))
+        .await
+        .expect("root restores Leaf One");
+
+    let read = leaf_get(&app, one, "draft").await;
+    assert_eq!(read["fields"]["intro"], "B", "{read:#}");
+    assert_eq!(read["fields"]["summary"], "", "{read:#}");
+}

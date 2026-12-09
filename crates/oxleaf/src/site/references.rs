@@ -1,8 +1,9 @@
-//! References across site groups.
+//! References across sites and site groups.
 //!
 //! A reference to a leaf stores the target's `LeafId` and nothing else, so one value is valid on
-//! every site of the group. A reference into the tree of another group is never stored: it is a
-//! save-blocking problem of every write of a working draft.
+//! every site of the group. [`resolve_leaf`] says what such a reference is on one site. A reference
+//! into the tree of another group is never stored: it is a save-blocking problem of every write of
+//! a working draft.
 
 #![allow(
     clippy::result_large_err,
@@ -14,7 +15,63 @@ use std::collections::HashMap;
 use crate::action::Error;
 use crate::id::LeafId;
 use crate::schema::{Problem, RefTarget, Reference, Tier};
-use crate::storage::Tx;
+use crate::storage::{LocalizationState, StorageRead as _, Tx};
+
+/// What a reference to a leaf is on one site.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LeafOnSite {
+    /// In the site's group, in the tree, and enabled on the site.
+    Enabled {
+        /// The leaf's current path on the site.
+        path: String,
+        /// The leaf's URL on the site; `None` for a non-routable leaf.
+        url: Option<String>,
+    },
+    /// In the site's group and in the tree, but disabled or absent on the site.
+    NotEnabled,
+    /// A leaf of another site group.
+    OtherGroup,
+    /// Not in any tree: in the trash, purged, or never existed.
+    Gone,
+}
+
+/// What a reference to `leaf` is on `site`, read inside `tx`.
+///
+/// # Errors
+///
+/// `NotFound` for a site that is not registered; the storage errors of the reads.
+pub async fn resolve_leaf(tx: &mut Tx, leaf: LeafId, site: &str) -> Result<LeafOnSite, Error> {
+    let shared = tx.shared();
+    let Some(registered) = shared.sites.site(site) else {
+        return Err(Error::not_found("site", site));
+    };
+    let Some(place) = crate::storage::place(&mut tx.exec(), leaf).await? else {
+        return Ok(LeafOnSite::Gone);
+    };
+    if place.trashed_in.is_some() {
+        return Ok(LeafOnSite::Gone);
+    }
+    if place.site_group != registered.site_group() {
+        return Ok(LeafOnSite::OtherGroup);
+    }
+    let rows = tx.localizations(leaf).await?;
+    let Some(row) = rows
+        .iter()
+        .find(|row| row.site == site && row.state == LocalizationState::Enabled && row.reachable)
+    else {
+        return Ok(LeafOnSite::NotEnabled);
+    };
+    let Some(path) = row.path.clone() else {
+        return Ok(LeafOnSite::NotEnabled);
+    };
+    let routable = !place.under_data
+        && shared
+            .schema
+            .content_type(&place.content_type)
+            .is_some_and(|content_type| content_type.routable);
+    let url = routable.then(|| registered.url(&path));
+    Ok(LeafOnSite::Enabled { path, url })
+}
 
 /// The message key of a reference into another site group.
 const OTHER_GROUP: &str = "validation.reference.otherGroup";

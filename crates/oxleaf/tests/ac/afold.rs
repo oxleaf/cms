@@ -353,3 +353,25 @@ async fn a_new_folder_keeps_the_spelling_of_its_parent_and_creating_the_root_is_
     assert_eq!(created["folder"]["name"], "Press");
     assert_eq!(root.kind, ErrorKind::InvalidInput, "{root}");
 }
+
+#[laravel::test]
+async fn ac_afold_14_a_trashed_asset_does_not_keep_a_folder_from_being_deleted() {
+    let app = ux().await;
+    let ada = app.as_user("ada");
+    let banner = app.id("asset.unusedBanner").to_string();
+    ada.dispatch_json(
+        "asset_move",
+        json!({ "asset": banner, "folder": "archive" }),
+    )
+    .await
+    .expect("moved");
+    crate::bin::asset_delete(&ada, &banner)
+        .await
+        .expect("deleted");
+
+    delete(&app, "ada", "archive")
+        .await
+        .expect("only a trashed asset is in it");
+
+    assert!(!paths(&app).await.contains(&"archive".to_owned()));
+}

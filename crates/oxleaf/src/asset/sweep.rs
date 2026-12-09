@@ -1,8 +1,9 @@
 //! `uploads.sweep`: the housekeeping job of the asset disk.
 //!
 //! Each run removes the uploads that were never finalized (their object and the derivatives a
-//! failed finalize may have left, then their row) and the
-//! objects waiting in the garbage table (the object, then the row). Each step takes at most 500
+//! failed finalize may have left, then their row) and the objects waiting in the garbage table
+//! (the object, then the row), and finishes the moves of trashed or restored assets' objects that a
+//! disk error interrupted (the objects, then the flag). Each step takes at most 500
 //! rows, oldest first. A disk error on one row leaves that row for the next run and does not stop
 //! the run. It writes no audit entry, emits no event and is not in the write log.
 
@@ -100,8 +101,18 @@ impl UploadsSweep {
         }
         self.delete_rows(GARBAGE, &gone_garbage).await?;
 
-        // shortcut: step 3, finishing the moves of trashed assets' objects that did not complete,
-        // arrives with the trash for assets; until then no asset's objects are ever moved.
+        // Step 3: the assets whose objects are not where their trash state says.
+        let unsettled = self
+            .read(async |exec| super::trash::out_of_place(exec, BATCH).await)
+            .await?;
+        for asset in unsettled {
+            if let Err(error) = super::trash::settle_on(&*self.storage, asset).await {
+                tracing::warn!(
+                    target: "oxleaf",
+                    "oxleaf: the objects of the asset {asset} stay for the next sweep: {error}"
+                );
+            }
+        }
         Ok((gone_uploads.len(), gone_garbage.len()))
     }
 

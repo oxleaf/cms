@@ -3103,3 +3103,47 @@ async fn oxleaf_index_rebuild_reports_the_stale_types_and_rebuilds_them() {
     );
     assert_eq!(report["site_layout_rebuilt"], true);
 }
+
+#[laravel::test]
+async fn ac_index_20_a_forced_rebuild_counts_the_leaves_in_the_trash_too() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let audits = app
+        .as_user("ada")
+        .read_json("audit_list", json!({}))
+        .await
+        .expect("the audit log")["total"]
+        .clone();
+
+    let output = app
+        .bin("starter")
+        .args(&["oxleaf:index:rebuild", "--force", "--json"])
+        .run()
+        .await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    let report: Value = serde_json::from_str(output.stdout.trim()).expect("JSON");
+    for key in [
+        "stale_before",
+        "rebuilt",
+        "site_layout_rebuilt",
+        "placeholders_added",
+    ] {
+        assert!(report.get(key).is_some(), "{key}: {report:#}");
+    }
+    let article = report["rebuilt"]
+        .as_array()
+        .expect("rebuilt")
+        .iter()
+        .find(|entry| entry["content_type"] == "article")
+        .unwrap_or_else(|| panic!("no article: {report:#}"))
+        .clone();
+    assert_eq!(article["leaves"], 26, "{report:#}");
+    assert_eq!(report["placeholders_added"], 0, "{report:#}");
+    assert_eq!(
+        app.as_user("ada")
+            .read_json("audit_list", json!({}))
+            .await
+            .expect("the audit log")["total"],
+        audits
+    );
+}

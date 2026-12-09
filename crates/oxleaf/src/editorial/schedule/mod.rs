@@ -111,7 +111,8 @@ impl Action for ScheduleLeaf {
     /// has no problem of either tier.
     async fn validate(&self, cx: &mut ActionCx<'_>) -> Result<(), Error> {
         let target = carried_or_read(cx, self.leaf, &self.site).await?;
-        let (summary, draft) = checked(target, self.leaf, &self.site, self.base_version)?;
+        let (summary, draft) =
+            checked(cx.tx(), target, self.leaf, &self.site, self.base_version).await?;
         let problems = self.time_problems(cx.now(), summary.has_live);
         if !problems.is_empty() {
             return Err(Error::validation_failed(problems));
@@ -132,7 +133,7 @@ impl Action for ScheduleLeaf {
             Some(checked) => checked,
             None => {
                 let target = save::draft_of(cx, self.leaf, &self.site).await?;
-                checked(target, self.leaf, &self.site, self.base_version)?
+                checked(cx.tx(), target, self.leaf, &self.site, self.base_version).await?
             }
         };
         let leaf = self.leaf;
@@ -297,7 +298,8 @@ impl Action for UnscheduleLeaf {
     /// working draft's version, and the localization has a schedule.
     async fn validate(&self, cx: &mut ActionCx<'_>) -> Result<(), Error> {
         let target = carried_or_read(cx, self.leaf, &self.site).await?;
-        let (summary, _) = checked(target, self.leaf, &self.site, self.base_version)?;
+        let (summary, _) =
+            checked(cx.tx(), target, self.leaf, &self.site, self.base_version).await?;
         let Some(schedule) = store::read(cx.tx(), self.leaf, &self.site).await? else {
             return Err(Error::conflict(
                 "not_scheduled",
@@ -315,7 +317,8 @@ impl Action for UnscheduleLeaf {
             Some(found) => found,
             None => {
                 let target = save::draft_of(cx, leaf, &self.site).await?;
-                let (summary, _) = checked(target, leaf, &self.site, self.base_version)?;
+                let (summary, _) =
+                    checked(cx.tx(), target, leaf, &self.site, self.base_version).await?;
                 let schedule = store::read(cx.tx(), leaf, &self.site)
                     .await?
                     .ok_or_else(|| {

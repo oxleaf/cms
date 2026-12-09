@@ -10,8 +10,9 @@
 //! `oxleaf::auth::provision::token` at the time of its audit entry; from then on the stamps and the
 //! audit actor by the content agent take its names from the token store. The library's folders and
 //! five assets go in through `oxleaf::asset::import`, and the two schedules through the schedule
-//! store, and the two redirects of `demo-en` through the redirect store. The trash item
-//! `asset.oldBanner` arrives with its module.
+//! store, and the two redirects of `demo-en` through the redirect store. The two trash items go in
+//! through the trash store: `leaf.oldPromo` with the leaves, and `asset.oldBanner`, imported at its
+//! own upload time once its folder exists and then moved to the trash with its objects.
 //!
 //! The writes follow the history the fixture describes, oldest first, with the app clock at each
 //! recorded time; the clock ends at `FIXTURE_NOW`. The users come before the leaves they wrote, so
@@ -29,6 +30,7 @@
 //! | 2026-11-16 10:00 | | the manual redirect `/old-contact` to the URL `/contact` (301, `demo-en`) |
 //! | 2026-11-20 to 11-29 | as the history has it | `leaf.services`, `leaf.helloOxleaf` and `leaf.spring` on `demo-en`, each change with its audit entry (entries 1 to 4 and 7 to 9) |
 //! | 2026-11-25 10:00 | `ada`, Admin | the audit entry of the upload of `asset.heroMountains` (entry 5); the folders `images`, `images/team`, `documents` and `archive`, and the five assets of the library, from the files under `tests/fixtures/ux/assets/` |
+//! | 2026-11-02 10:00, 2026-11-20 10:00 | `ada` | `asset.oldBanner` (`images/old-banner.jpg`), uploaded and then moved to the trash, written after the folders so that it changes none of them |
 //! | 2026-11-26 12:00 | `paula`, Admin | the audit entry of the creation of `token.contentAgent` (entry 6), and the token: view and edit on `demo-en` and `demo-nl`, expires 2026-12-26 12:00, last used 2026-11-27 07:15 |
 //! | 2026-11-30 16:00 | | `ivy`, invited, and her invitation (expires 2026-12-07 16:00), with the audit entry of `ada`'s invitation through the CLI (entry 10) |
 
@@ -683,7 +685,7 @@ pub(crate) fn assets_directory() -> std::path::PathBuf {
 
 /// The library of the fixture: the folders `images`, `images/team`, `documents` and `archive`, and
 /// the five assets with their focal points and alt texts, uploaded by `ada` at 2026-11-25T10:00:00Z
-/// with an empty credit.
+/// with an empty credit; then `asset.oldBanner` in the trash.
 async fn library(seed: &mut SeedWriter<'_>) {
     let root = assets_directory();
     let read = |path: &str| -> Vec<u8> {
@@ -699,6 +701,7 @@ async fn library(seed: &mut SeedWriter<'_>) {
     let office = read("images/office.png");
     let banner = read("images/unused-banner.webp");
     let price_list = read("documents/price-list.pdf");
+    let old_banner = read("images/old-banner.jpg");
 
     seed.at("2026-11-25T10:00:00Z");
     for folder in ["images", "images/team", "documents", "archive"] {
@@ -753,6 +756,21 @@ async fn library(seed: &mut SeedWriter<'_>) {
         ADA,
     )
     .await;
+
+    // The asset in the trash, at its own times; the clock returns to the library's time.
+    seed.at("2026-11-02T10:00:00Z");
+    seed.asset(
+        "asset.oldBanner",
+        "images/old-banner.jpg",
+        &old_banner,
+        (50, 50),
+        &[("demo-en", "Old banner")],
+        ADA,
+    )
+    .await;
+    seed.at("2026-11-20T10:00:00Z");
+    seed.trash_asset("asset.oldBanner", ADA).await;
+    seed.at("2026-11-25T10:00:00Z");
 }
 
 /// Whether the writer writes; a writer that only learns names reads no file.

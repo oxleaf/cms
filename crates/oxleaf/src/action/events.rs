@@ -19,10 +19,12 @@
 //! An event arrives with its action. So far: the events of creating a leaf, of saving its working
 //! draft and of restoring a revision into it, of publishing and unpublishing it on a site and of
 //! scheduling and unscheduling that, of moving and reordering it in its tree, of enabling and
-//! disabling it on a site, of copying content into it from another site, the events of the
+//! disabling it on a site, of copying content into it from another site, of moving it to the
+//! trash, restoring it and purging it, of emptying the trash, the events of the
 //! user and account actions, each with the user it is about, of the token actions, each with the
 //! token and its owner, of finalizing an upload into the asset library, of changing and moving an
-//! asset, of creating and deleting an asset folder, and of creating, changing and deleting a
+//! asset, of moving an asset to the trash, restoring it and purging it, of creating and deleting
+//! an asset folder, and of creating, changing and deleting a
 //! redirect.
 
 use laravel::time::Timestamp;
@@ -286,6 +288,50 @@ event! {
 }
 
 event! {
+    /// `DeleteLeaf` moved a leaf with its subtree to the trash.
+    LeafTrashed {
+        /// The leaf.
+        leaf: LeafId,
+        /// The handle of its site group.
+        site_group: String,
+        /// The other leaves that went to the trash with it.
+        child_count: u32,
+    }
+}
+
+event! {
+    /// `RestoreLeaf` brought a leaf with its subtree back from the trash.
+    LeafRestored {
+        /// The leaf.
+        leaf: LeafId,
+        /// The handle of its site group.
+        site_group: String,
+        /// The other leaves that came back with it.
+        child_count: u32,
+    }
+}
+
+event! {
+    /// `PurgeTrashItem` removed a leaf with its subtree from the trash for good.
+    LeafPurged {
+        /// The leaf.
+        leaf: LeafId,
+        /// The handle of its site group.
+        site_group: String,
+    }
+}
+
+event! {
+    /// `EmptyTrash` removed every item of the trash for good.
+    TrashEmptied {
+        /// The number of purged trash items.
+        count: u32,
+        /// The purged trash items.
+        items: Vec<crate::editorial::trash::PurgedItem>,
+    }
+}
+
+event! {
     /// `InviteUser` invited a user.
     UserInvited {
         /// The invited user.
@@ -395,6 +441,34 @@ event! {
         from: String,
         /// The folder path after the move; `""` for the root.
         to: String,
+    }
+}
+
+event! {
+    /// `DeleteAsset` moved an asset to the trash.
+    AssetTrashed {
+        /// The asset.
+        asset: AssetId,
+        /// Its filename.
+        filename: String,
+    }
+}
+
+event! {
+    /// `RestoreAsset` brought an asset back from the trash.
+    AssetRestored {
+        /// The asset.
+        asset: AssetId,
+        /// Its filename after the restore, with a suffix when the name was taken meanwhile.
+        filename: String,
+    }
+}
+
+event! {
+    /// `PurgeTrashItem` removed an asset from the trash for good.
+    AssetPurged {
+        /// The asset.
+        asset: AssetId,
     }
 }
 

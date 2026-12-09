@@ -2343,3 +2343,169 @@ async fn ac_ltree_20_a_disabled_leaf_keeps_its_slug_reserved() {
 
     assert_eq!(slug_problem(&error).0, "validation.slug.taken");
 }
+
+/// The `localizations` entry of a leaf of the UX fixture for a site, as `ada` reads it on
+/// `demo-en`.
+async fn localization_of(app: &TestApp, leaf: &str, site: &str) -> Value {
+    let detail = leaf_get(app, "ada", leaf, "demo-en")
+        .await
+        .unwrap_or_else(|error| panic!("{leaf}: {error}"));
+    detail["localizations"]
+        .as_array()
+        .expect("localizations")
+        .iter()
+        .find(|entry| entry["site"] == site)
+        .unwrap_or_else(|| panic!("no entry for {site}: {detail:#}"))
+        .clone()
+}
+
+#[laravel::test]
+async fn ac_ltree_19_a_trashed_leaf_does_not_hold_its_slug() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let output = created(
+        &app,
+        "ada",
+        json!({
+            "content_type": "article",
+            "parent": id("leaf.news"),
+            "site": "demo-en",
+            "slug": "old-promo",
+            "fields": { "title": "Old promo again" },
+        }),
+    )
+    .await;
+
+    assert_eq!(output["path"], "/news/old-promo", "{output:#}");
+}
+
+#[laravel::test]
+async fn ac_ltree_35_a_position_must_name_a_sibling_outside_the_trash() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let before = children(&app, &id("leaf.home"), "demo-en").await;
+
+    for position in [
+        json!({ "before": id("leaf.team") }),
+        json!({ "before": id("leaf.contact") }),
+        json!({ "after": id("leaf.oldPromo") }),
+    ] {
+        let error = reorder(&app, "paula", "leaf.contact", position.clone())
+            .await
+            .expect_err("no sibling");
+        assert_eq!(
+            reason(&error, ErrorKind::NotAllowedHere),
+            "not_a_sibling",
+            "{position}"
+        );
+    }
+    assert_eq!(children(&app, &id("leaf.home"), "demo-en").await, before);
+}
+
+#[laravel::test]
+async fn ac_ltree_47_no_leaf_is_created_under_a_parent_in_the_trash() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    crate::bin::delete_as(&app, "paula", "leaf.longPage")
+        .await
+        .expect("deleted");
+
+    let error = create(
+        &app,
+        "ada",
+        json!({
+            "content_type": "page",
+            "parent": id("leaf.longPage"),
+            "site": "demo-en",
+            "fields": { "title": "Orphan" },
+        }),
+    )
+    .await
+    .expect_err("the parent is in the trash");
+
+    assert_eq!(reason(&error, ErrorKind::Conflict), "parent_trashed");
+}
+
+#[laravel::test]
+async fn ac_ltree_51_a_restored_leaf_returns_to_its_path_and_place() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    crate::bin::restore_as(&app, "ada", "leaf.oldPromo")
+        .await
+        .expect("restored");
+
+    let detail = leaf_get(&app, "ada", "leaf.oldPromo", "demo-en")
+        .await
+        .expect("back");
+    assert_eq!(detail["path"], "/news/old-promo");
+    assert_eq!(
+        localization_of(&app, "leaf.oldPromo", "demo-en").await["state"],
+        "enabled"
+    );
+    assert_eq!(
+        localization_of(&app, "leaf.oldPromo", "demo-nl").await["state"],
+        "absent"
+    );
+    let news = children(&app, &id("leaf.news"), "demo-en").await;
+    let last = news["items"]
+        .as_array()
+        .expect("items")
+        .last()
+        .expect("a child")
+        .clone();
+    assert_eq!(last["leaf"], id("leaf.oldPromo"), "{news:#}");
+}
+
+#[laravel::test]
+async fn ac_ltree_52_a_restored_leaf_follows_its_parent_s_new_path() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    crate::bin::delete_as(&app, "paula", "leaf.team")
+        .await
+        .expect("deleted");
+    app.as_user("paula")
+        .dispatch_json(
+            "leaf_move",
+            json!({ "leaf": id("leaf.about"), "parent": id("leaf.services") }),
+        )
+        .await
+        .expect("about moves under services");
+
+    crate::bin::restore_as(&app, "paula", "leaf.team")
+        .await
+        .expect("restored");
+
+    let team = leaf_get(&app, "ada", "leaf.team", "demo-en")
+        .await
+        .expect("team");
+    assert_eq!(team["path"], "/services/about/team");
+}
+
+#[laravel::test]
+async fn ac_ltree_53_a_restored_leaf_under_a_disabled_parent_is_disabled_through_it() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    crate::bin::delete_as(&app, "paula", "leaf.team")
+        .await
+        .expect("deleted");
+    app.as_user("paula")
+        .dispatch_json(
+            "leaf_disable",
+            json!({ "leaf": id("leaf.about"), "site": "demo-en" }),
+        )
+        .await
+        .expect("about is disabled");
+
+    crate::bin::restore_as(&app, "paula", "leaf.team")
+        .await
+        .expect("restored");
+    let between = localization_of(&app, "leaf.team", "demo-en").await;
+    app.as_user("paula")
+        .dispatch_json(
+            "leaf_enable",
+            json!({ "leaf": id("leaf.about"), "site": "demo-en" }),
+        )
+        .await
+        .expect("about is enabled again");
+    let after = localization_of(&app, "leaf.team", "demo-en").await;
+
+    assert_eq!(between["state"], "disabled", "{between:#}");
+    assert_eq!(between["disabled_via"], id("leaf.about"), "{between:#}");
+    assert_eq!(after["state"], "enabled", "{after:#}");
+}

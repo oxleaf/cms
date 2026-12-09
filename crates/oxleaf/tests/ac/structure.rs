@@ -924,3 +924,27 @@ async fn ac_struct_18_a_scheduled_leaf_is_scheduled_again_after_a_re_enable() {
         "{spring:#}"
     );
 }
+
+#[laravel::test]
+async fn ac_struct_12_no_move_into_or_of_a_leaf_in_the_trash() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    crate::bin::delete_as(&app, "paula", "leaf.spring")
+        .await
+        .expect("deleted");
+
+    let into = move_as(
+        &app,
+        "paula",
+        "leaf.contact",
+        Some("leaf.spring"),
+        json!({}),
+    )
+    .await
+    .expect_err("the parent is in the trash");
+    let of = move_as(&app, "paula", "leaf.spring", Some("leaf.about"), json!({}))
+        .await
+        .expect_err("the leaf is in the trash");
+
+    assert_eq!(reason(&into, ErrorKind::Conflict), "parent_trashed");
+    assert_eq!(of.kind, ErrorKind::Trashed, "{of}");
+}

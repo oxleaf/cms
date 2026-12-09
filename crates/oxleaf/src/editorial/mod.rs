@@ -25,7 +25,10 @@
 //! unpublishes what was scheduled once its time has come, as the user who scheduled it. There are
 //! no locks: every write of a working draft carries the version it was based on and is refused as
 //! stale when another write came first, a scheduled time is claimed by the one run that executes
-//! it, and presence is information only. The trash arrives later.
+//! it, and presence is information only. Deleting a leaf moves it with its subtree to the
+//! [`trash`] ([`DeleteLeaf`], [`RestoreLeaf`], [`EmptyTrash`], and the reads [`TrashList`]
+//! (`trash_list`) and [`LeafDeleteCheck`] (`leaf_delete_check`)); the job `trash.purge` removes an
+//! item for good 30 days later.
 
 #![allow(
     clippy::result_large_err,
@@ -48,6 +51,7 @@ mod scheduler;
 mod search;
 mod structure;
 mod translate;
+pub mod trash;
 mod update;
 
 use serde::{Deserialize, Serialize};
@@ -77,6 +81,10 @@ pub use self::structure::{
     LeafMoved, LeafReordered, MoveImpact, MoveLeaf, MovePreview, ReorderLeaf, UrlChange,
 };
 pub use self::translate::{LeafTranslated, TranslateLeaf};
+pub use self::trash::{
+    DeleteLeaf, EmptiedTrash, EmptyTrash, LeafDeleteCheck, LeafRestoredState, LeafTrashed,
+    RestoreLeaf, SiteStatus, TrashKind, TrashList,
+};
 pub use self::update::UpdateLeaf;
 /// The one type of the `start_from` input of `EnableLeaf`: `oxleaf::site::StartFrom`.
 pub use crate::site::StartFrom;
