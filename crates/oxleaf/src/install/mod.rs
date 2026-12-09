@@ -473,7 +473,7 @@ impl ServiceProvider for OxleafServiceProvider {
         }
 
         #[cfg(feature = "testing")]
-        crate::testing::mode::register(app, &self.kit);
+        crate::testing::mode::register(app, &self.kit, &registration.seeds);
 
         // On the admin origin a path under `/__oxleaf` that no route serves answers 404, whatever
         // the method, also where a site shares that origin; without test mode that includes the

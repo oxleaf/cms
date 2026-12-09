@@ -84,6 +84,31 @@ pub fn admin_role() -> crate::auth::Role {
     crate::auth::Role::test_admin()
 }
 
+/// What `configure` registers, as the provider of an app receives it, without building an app.
+#[must_use]
+pub fn registration(configure: impl FnOnce(&mut crate::Oxleaf)) -> crate::Oxleaf {
+    let mut registration = crate::Oxleaf::new();
+    configure(&mut registration);
+    registration
+}
+
+/// Builds the schema description of a registration as an app's boot does: the content types with
+/// what they reach and the panels of every site group, validated.
+///
+/// ```ignore
+/// let registration = oxleaf::testing::registration(app::oxleaf::configure);
+/// let description = oxleaf::testing::describe(&registration).expect("the schema builds");
+/// ```
+///
+/// # Errors
+///
+/// Returns every error of the content model and its panels, as the boot reports them.
+pub fn describe(
+    registration: &crate::Oxleaf,
+) -> Result<std::sync::Arc<crate::schema::SchemaDescription>, crate::schema::SchemaErrors> {
+    crate::schema::build_description(registration)
+}
+
 /// The seeds that live in the crate: `TestApp::fixture(Fixture::Ux)`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Fixture {

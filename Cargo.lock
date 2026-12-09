@@ -1474,6 +1474,7 @@ version = "0.1.0"
 dependencies = [
  "laravel-rust",
  "oxleaf",
+ "serde_json",
 ]
 
 [[package]]

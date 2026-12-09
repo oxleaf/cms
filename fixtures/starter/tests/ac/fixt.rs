@@ -1,4 +1,4 @@
-//! FIXT: the starter kit's registration within the UX fixture's.
+//! FIXT: the starter kit's registration within the UX fixture's, and its production shape.
 
 use serde_json::Value;
 
@@ -56,5 +56,26 @@ async fn ac_fixt_17_the_ux_registration_holds_everything_the_starter_declares() 
     assert!(
         missing.is_empty(),
         "not in the UX registration: {missing:?}"
+    );
+}
+
+#[laravel::test]
+async fn ac_fixt_18_the_production_shape_has_no_fixture_commands() {
+    let app = starter().await;
+
+    let output = app
+        .bin("starter")
+        .production()
+        .args(&["oxleaf:fixture:load", "ux"])
+        .env("OXLEAF_TEST_MODE", "1")
+        .run()
+        .await;
+
+    assert_ne!(output.exit_code, 0, "{output:?}");
+    assert!(
+        output
+            .stderr
+            .contains("unknown command `oxleaf:fixture:load`"),
+        "{output:?}"
     );
 }

@@ -680,3 +680,292 @@ async fn ac_tmode_16_the_scheduler_endpoint_runs_the_scheduled_publish_once_its_
     assert_eq!(entries[0]["action"], "PublishScheduled");
     assert_eq!(entries[0]["source"], "scheduler");
 }
+
+#[laravel::test]
+async fn ac_tmode_01_without_test_mode_every_endpoint_answers_404_and_changes_nothing() {
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .env("OXLEAF_TEST_MODE", "0")
+        .build()
+        .await;
+    let requests = [
+        ("POST", "/__oxleaf/test/reset", json!({})),
+        (
+            "POST",
+            "/__oxleaf/test/login",
+            json!({ "email": "ada@oxleaf.test" }),
+        ),
+        ("GET", "/__oxleaf/test/actions", Value::Null),
+        (
+            "POST",
+            "/__oxleaf/test/clock",
+            json!({ "now": "2027-01-01T00:00:00Z" }),
+        ),
+        ("POST", "/__oxleaf/test/scheduler/run", json!({})),
+        ("GET", "/__oxleaf/test/mail", Value::Null),
+        (
+            "POST",
+            "/__oxleaf/test/faults",
+            json!({ "target": "panel.load", "status": 500 }),
+        ),
+        ("DELETE", "/__oxleaf/test/faults", Value::Null),
+        ("GET", "/__oxleaf/test/fixture-ids", Value::Null),
+    ];
+
+    for (method, path, body) in requests {
+        let request = app.request(method, path);
+        let response = if body.is_null() {
+            request.send().await
+        } else {
+            request.json(body).send().await
+        };
+        assert_eq!(response.status, 404, "{method} {path}: {}", response.text());
+    }
+    let audit = app
+        .as_user("ada")
+        .read_json("audit_list", json!({}))
+        .await
+        .expect("ada reads the audit log");
+    assert_eq!(
+        audit["items"].as_array().map(Vec::len),
+        Some(10),
+        "{audit:#}"
+    );
+}
+
+/// `leaf_get` for `leaf.contact` (`demo-en`) as `ada`.
+async fn contact_detail(app: &TestApp) -> Value {
+    app.as_user("ada")
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": app.id("leaf.contact").to_string(), "site": "demo-en" }),
+        )
+        .await
+        .expect("ada reads contact")
+}
+
+/// The folder paths `folder_list` returns to `ada`.
+async fn folder_paths(app: &TestApp) -> Vec<String> {
+    let list = app
+        .as_user("ada")
+        .read_json("folder_list", json!({}))
+        .await
+        .expect("ada lists the folders");
+    list["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no items: {list}"))
+        .iter()
+        .map(|item| {
+            item["path"]
+                .as_str()
+                .unwrap_or_else(|| panic!("no path: {item}"))
+                .to_owned()
+        })
+        .collect()
+}
+
+/// `ada` creates the folder `press`.
+async fn create_press(app: &TestApp) {
+    app.as_user("ada")
+        .dispatch_json("folder_create", json!({ "folder": "press" }))
+        .await
+        .expect("ada creates the folder press");
+}
+
+/// The audit entries as `ada` reads them, newest first.
+async fn audit_page(app: &TestApp) -> Value {
+    app.as_user("ada")
+        .read_json("audit_list", json!({}))
+        .await
+        .expect("ada reads the audit log")
+}
+
+/// The steps of AC-TMODE-04 up to the reset: a save by `eddie`, a folder by `ada`, a fault, a
+/// moved clock and a password reset mail; returns the seed version of `leaf.contact` (`demo-en`).
+async fn change_then_reset(app: &TestApp) -> (Value, TestResponse) {
+    let before = contact_detail(app).await;
+    app.as_user("eddie")
+        .dispatch_json(
+            "leaf_update",
+            json!({
+                "leaf": app.id("leaf.contact").to_string(),
+                "site": "demo-en",
+                "base_version": before["version"],
+                "fields": { "title": "Contact Eddie" },
+            }),
+        )
+        .await
+        .expect("eddie saves contact");
+    create_press(app).await;
+    app.faults()
+        .set(
+            "panel.load",
+            Fault {
+                status: Some(500),
+                ..Fault::default()
+            },
+            1,
+        )
+        .expect("a valid fault");
+    app.clock().set(at("2027-01-01T00:00:00Z"));
+    password_forgot(app, "eddie@oxleaf.test").await;
+    assert_eq!(
+        contact_detail(app).await["fields"]["title"],
+        "Contact Eddie"
+    );
+    assert!(folder_paths(app).await.contains(&"press".to_owned()));
+    assert_eq!(app.mailbox().len(), 1);
+
+    let response = post(app, "/__oxleaf/test/reset", json!({})).await;
+    (before["version"].clone(), response)
+}
+
+#[laravel::test]
+async fn ac_tmode_04_a_reset_restores_the_seed_and_empties_what_test_mode_keeps() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let (seed_version, response) = change_then_reset(&app).await;
+
+    assert_eq!(response.status, 204, "{}", response.text());
+    let contact = contact_detail(&app).await;
+    assert_eq!(contact["fields"]["title"], "Contact");
+    assert_eq!(contact["version"], seed_version);
+    let folders = folder_paths(&app).await;
+    assert!(!folders.contains(&"press".to_owned()), "{folders:?}");
+    let actions = app.request("GET", "/__oxleaf/test/actions").send().await;
+    assert_eq!(actions.json(), json!([]));
+    let mail = app.request("GET", "/__oxleaf/test/mail").send().await;
+    assert_eq!(mail.json(), json!([]));
+    assert_eq!(app.faults().take("panel.load"), None);
+    assert_eq!(app.clock().now(), at(FIXTURE_NOW));
+    let audit = audit_page(&app).await;
+    assert_eq!(
+        audit["items"].as_array().map(Vec::len),
+        Some(10),
+        "{audit:#}"
+    );
+    assert_eq!(audit["total"], 10, "{audit:#}");
+}
+
+#[laravel::test]
+async fn ac_tmode_05_after_a_reset_the_next_audit_entry_is_number_11() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let (_, response) = change_then_reset(&app).await;
+    assert_eq!(response.status, 204, "{}", response.text());
+
+    create_press(&app).await;
+
+    let audit = audit_page(&app).await;
+    assert_eq!(audit["items"][0]["seq"], 11, "{audit:#}");
+    assert_eq!(audit["items"][0]["code"], "folder_created", "{audit:#}");
+}
+
+/// Every file under a directory: its path relative to the directory and its size.
+fn files_of(root: &std::path::Path) -> std::collections::BTreeMap<String, u64> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(&directory).expect("a readable directory") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let relative = path
+                    .strip_prefix(root)
+                    .expect("below the root")
+                    .to_string_lossy()
+                    .into_owned();
+                files.insert(relative, std::fs::metadata(&path).expect("metadata").len());
+            }
+        }
+    }
+    files
+}
+
+#[laravel::test]
+async fn ac_tmode_07_a_reset_restores_the_asset_library_and_its_disk() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let built = files_of(app.asset_root());
+    let photo = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/ux/assets/images/team/ada.jpg"),
+    )
+    .expect("a fixture photo");
+    app.seed()
+        .asset(
+            "asset.tmodeUpload",
+            "images/upload.jpg",
+            &photo,
+            (50, 50),
+            &[],
+            oxleaf::testing::seed::By::User("user.ada"),
+        )
+        .await;
+    app.as_user("ada")
+        .dispatch_json(
+            "asset_delete",
+            json!({ "asset": app.id("asset.office").to_string() }),
+        )
+        .await
+        .expect("ada moves the office to the trash");
+    let listed = app
+        .as_user("ada")
+        .read_json("asset_list", json!({}))
+        .await
+        .expect("asset_list");
+    assert_eq!(
+        listed["total"], 5,
+        "the upload and the trash change the library: {listed:#}"
+    );
+    assert_ne!(files_of(app.asset_root()), built);
+
+    let response = post(&app, "/__oxleaf/test/reset", json!({})).await;
+
+    assert_eq!(response.status, 204, "{}", response.text());
+    let listed = app
+        .as_user("ada")
+        .read_json("asset_list", json!({}))
+        .await
+        .expect("asset_list");
+    assert_eq!(listed["total"], 5, "{listed:#}");
+    let ids: Vec<&Value> = listed["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| &item["id"])
+        .collect();
+    assert!(!ids.contains(&&json!(app.id("asset.tmodeUpload").to_string())));
+    app.as_user("ada")
+        .read_json(
+            "asset_get",
+            json!({ "asset": app.id("asset.office").to_string() }),
+        )
+        .await
+        .expect("the office is back in the library");
+    assert_eq!(files_of(app.asset_root()), built);
+}
+
+#[laravel::test]
+async fn ac_tmode_23_the_fixture_ids_endpoint_answers_the_committed_map() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let response = app
+        .request("GET", "/__oxleaf/test/fixture-ids")
+        .send()
+        .await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    let committed: Value = serde_json::from_str(
+        &std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/e2e/fixture-ids.json"
+        ))
+        .expect("the committed map"),
+    )
+    .expect("JSON");
+    assert_eq!(response.json(), committed);
+    assert_eq!(
+        response.json()["leaf.about"],
+        app.id("leaf.about").to_string()
+    );
+}

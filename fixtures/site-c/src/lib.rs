@@ -3,4 +3,7 @@
 //! The binary only runs the application of [`app`]; tests use this library.
 
 pub mod app;
+pub mod model;
 pub mod oxleaf;
+#[cfg(feature = "testing")]
+pub mod seed;

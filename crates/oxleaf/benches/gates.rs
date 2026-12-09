@@ -11,7 +11,9 @@
 //! first.
 //!
 //! Beside the five gates, revision growth is registered here as a measurement without a
-//! threshold: what keeping every revision costs on the same seed, recorded in the report.
+//! threshold: what keeping every revision costs on the same seed, recorded in the report. The
+//! test-mode reset is measured here too, on the `ux` seed and on SQLite only: the end-to-end tests
+//! reset the app before every test.
 
 use std::collections::HashMap;
 use std::io::{Read as _, Write as _};
@@ -25,9 +27,9 @@ use oxleaf::action::Handle;
 use oxleaf::editorial::{PublishLeaf, UpdateLeaf};
 use oxleaf::id::LeafId;
 use oxleaf::storage::{Backend, DocStats, Storage, StorageStats, Version};
-use oxleaf::testing::Db;
 use oxleaf::testing::bench::{self, Bench, BoxFuture, Measurement, Unit};
 use oxleaf::testing::ux::Article;
+use oxleaf::testing::{Db, Fixture, TestApp};
 use serde_json::{Map, Value, json};
 
 /// Both databases.
@@ -76,6 +78,13 @@ const BENCHES: &[Bench] = &[
         threshold: NO_THRESHOLD,
         dbs: BOTH,
         run: revision_growth,
+    },
+    Bench {
+        name: "ac_tmode_09_test_mode_reset",
+        unit: Unit::Ms,
+        threshold: 300.0,
+        dbs: &[Db::Sqlite],
+        run: test_mode_reset,
     },
 ];
 
@@ -773,6 +782,70 @@ struct Target {
     version: Version,
     /// The index of its category among the generated ones, from 0.
     category: u32,
+}
+
+/// The warm-up resets of the test-mode reset, and its timed ones.
+const RESET_WARMUPS: u32 = 5;
+const RESET_SAMPLES: u32 = 50;
+
+/// The saves before every reset.
+const SAVES_BEFORE_RESET: u32 = 20;
+
+/// The test-mode reset: the `ux` seed served in process; before every sample, untimed, 20
+/// `UpdateLeaf` dispatches by `eddie` on `leaf.contact` (`demo-en`), each on the version the one
+/// before returned; then `POST /__oxleaf/test/reset`, timed from the request to its answer. The
+/// value is the nearest-rank p95 of the 50 timed resets after 5 warm-ups, which are one round. An
+/// answer other than 204 fails the benchmark.
+fn test_mode_reset(db: Db) -> BoxFuture<'static, Measurement> {
+    Box::pin(async move {
+        let app = TestApp::builder().fixture(Fixture::Ux).db(db).build().await;
+        let contact = app.id("leaf.contact").to_string();
+        let eddie = app.as_user("eddie");
+        let mut times = Vec::with_capacity(RESET_SAMPLES as usize);
+        for sample in 0..RESET_WARMUPS + RESET_SAMPLES {
+            let detail = eddie
+                .read_json("leaf_get", json!({ "leaf": contact, "site": "demo-en" }))
+                .await
+                .unwrap_or_else(|error| panic!("sample {sample}: eddie reads contact: {error}"));
+            let mut version = detail["version"].clone();
+            for save in 0..SAVES_BEFORE_RESET {
+                let saved = eddie
+                    .dispatch_json(
+                        "leaf_update",
+                        json!({
+                            "leaf": contact,
+                            "site": "demo-en",
+                            "base_version": version,
+                            "fields": { "title": format!("Contact {sample}.{save}") },
+                        }),
+                    )
+                    .await
+                    .unwrap_or_else(|error| panic!("sample {sample}: save {save}: {error}"));
+                version = saved["version"].clone();
+            }
+
+            let request = app.request("POST", "/__oxleaf/test/reset");
+            let started = Instant::now();
+            let response = request.send().await;
+            let elapsed = started.elapsed();
+
+            assert_eq!(response.status, 204, "sample {sample}: {}", response.text());
+            if sample >= RESET_WARMUPS {
+                times.push(milliseconds(elapsed));
+            }
+        }
+        times.sort_by(f64::total_cmp);
+        let value = bench::nearest_rank_p95(&times);
+
+        // The process ends without destructors: the app and its database go here.
+        drop(app);
+        Measurement {
+            value,
+            rounds: vec![value],
+            samples: RESET_SAMPLES,
+            extra: json!({}),
+        }
+    })
 }
 
 fn main() {

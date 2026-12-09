@@ -105,6 +105,9 @@ pub struct Oxleaf {
     /// The further actions `action` registered, in registration order.
     #[cfg(feature = "testing")]
     pub(crate) actions: Vec<fn() -> Result<crate::action::ActionEntry, String>>,
+    /// The seeds `oxleaf::testing::seed::register` registered, in registration order.
+    #[cfg(feature = "testing")]
+    pub(crate) seeds: Vec<crate::testing::seed::RegisteredSeed>,
 }
 
 /// A registered content type: what `describe` it has.
@@ -129,6 +132,8 @@ impl Oxleaf {
             description: None,
             #[cfg(feature = "testing")]
             actions: Vec::new(),
+            #[cfg(feature = "testing")]
+            seeds: Vec::new(),
         }
     }
 

@@ -5,6 +5,8 @@
 
 #[path = "ac/fixt.rs"]
 mod fixt;
+#[path = "ac/harn.rs"]
+mod harn;
 #[path = "ac/inertia.rs"]
 mod inertia;
 #[path = "ac/schema.rs"]

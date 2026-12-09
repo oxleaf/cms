@@ -1,0 +1,5777 @@
+{
+  "oxleaf_snapshot": 1,
+  "migrations": [],
+  "site_groups": [
+    {
+      "handle": "north",
+      "sites": [
+        "north-main",
+        "north-pro"
+      ]
+    },
+    {
+      "handle": "south",
+      "sites": [
+        "south-main",
+        "south-pro"
+      ]
+    }
+  ],
+  "schema": {
+    "oxleaf_schema": 1,
+    "content_types": [
+      {
+        "handle": "author",
+        "label": {
+          "en": "Author"
+        },
+        "label_plural": {
+          "en": "Authors"
+        },
+        "icon": null,
+        "routable": false,
+        "children": [],
+        "title": "title",
+        "page": null,
+        "preview": {
+          "target": "none",
+          "path": null
+        },
+        "tabs": [],
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title",
+              "nl": "Titel"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": true,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "role",
+            "type": "text",
+            "label": {
+              "en": "Role"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 80
+            }
+          },
+          {
+            "handle": "photo",
+            "type": "asset",
+            "label": {
+              "en": "Photo"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "accept": [
+                "image"
+              ],
+              "multiple": false,
+              "min": null,
+              "max": null
+            }
+          },
+          {
+            "handle": "bio",
+            "type": "text",
+            "label": {
+              "en": "Bio"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": true,
+              "max": 500
+            }
+          },
+          {
+            "handle": "email",
+            "type": "email",
+            "label": {
+              "en": "Email"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {}
+          }
+        ]
+      },
+      {
+        "handle": "contact-page",
+        "label": {
+          "en": "Contact page"
+        },
+        "label_plural": {
+          "en": "Contact pages"
+        },
+        "icon": null,
+        "routable": true,
+        "children": [],
+        "title": "title",
+        "page": "ContactPage",
+        "preview": {
+          "target": "own",
+          "path": null
+        },
+        "tabs": [
+          {
+            "handle": "content",
+            "label": {
+              "en": "Content",
+              "nl": "Inhoud"
+            }
+          },
+          {
+            "handle": "seo",
+            "label": {
+              "en": "SEO"
+            }
+          }
+        ],
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title",
+              "nl": "Titel"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": true,
+            "tab": "content",
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "intro",
+            "type": "rich-text",
+            "label": {
+              "en": "Intro"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": {
+              "type": "doc",
+              "content": [
+                {
+                  "type": "paragraph"
+                }
+              ]
+            },
+            "options": {
+              "nodes": [
+                "heading",
+                "bulletList",
+                "orderedList",
+                "listItem",
+                "blockquote",
+                "hardBreak"
+              ],
+              "marks": [
+                "link",
+                "bold",
+                "italic"
+              ],
+              "heading_levels": [
+                2,
+                3
+              ],
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          },
+          {
+            "handle": "departments",
+            "type": "list",
+            "label": {
+              "en": "Departments"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": [],
+            "options": {
+              "group": "contact-row",
+              "min": null,
+              "max": 10
+            }
+          },
+          {
+            "handle": "locations",
+            "type": "relation",
+            "label": {
+              "en": "Locations"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": [],
+            "options": {
+              "to": [
+                "location"
+              ],
+              "multiple": true,
+              "min": null,
+              "max": 10
+            }
+          },
+          {
+            "handle": "seo",
+            "type": "struct",
+            "label": {
+              "en": "SEO"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "seo",
+            "width": "full",
+            "default": {
+              "meta_title": "",
+              "meta_description": "",
+              "og_image": null,
+              "no_index": false
+            },
+            "options": {
+              "group": "seo"
+            }
+          }
+        ]
+      },
+      {
+        "handle": "content-page",
+        "label": {
+          "en": "Content page"
+        },
+        "label_plural": {
+          "en": "Content pages"
+        },
+        "icon": null,
+        "routable": true,
+        "children": [
+          "content-page"
+        ],
+        "title": "title",
+        "page": "ContentPage",
+        "preview": {
+          "target": "own",
+          "path": null
+        },
+        "tabs": [
+          {
+            "handle": "content",
+            "label": {
+              "en": "Content",
+              "nl": "Inhoud"
+            }
+          },
+          {
+            "handle": "seo",
+            "label": {
+              "en": "SEO"
+            }
+          }
+        ],
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title",
+              "nl": "Titel"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": true,
+            "tab": "content",
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "intro",
+            "type": "text",
+            "label": {
+              "en": "Intro"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": true,
+              "max": 300
+            }
+          },
+          {
+            "handle": "blocks",
+            "type": "blocks",
+            "label": {
+              "en": "Blocks"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": [],
+            "options": {
+              "blocks": [
+                "hero",
+                "text",
+                "image",
+                "gallery",
+                "video-embed",
+                "quote",
+                "call-to-action",
+                "button-row",
+                "columns",
+                "accordion",
+                "card-grid",
+                "product-highlight",
+                "location-map",
+                "faq-list",
+                "table",
+                "downloads",
+                "usp-bar"
+              ],
+              "groups": [],
+              "min": null,
+              "max": 40
+            }
+          },
+          {
+            "handle": "seo",
+            "type": "struct",
+            "label": {
+              "en": "SEO"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "seo",
+            "width": "full",
+            "default": {
+              "meta_title": "",
+              "meta_description": "",
+              "og_image": null,
+              "no_index": false
+            },
+            "options": {
+              "group": "seo"
+            }
+          }
+        ]
+      },
+      {
+        "handle": "event",
+        "label": {
+          "en": "Event"
+        },
+        "label_plural": {
+          "en": "Events"
+        },
+        "icon": null,
+        "routable": true,
+        "children": [],
+        "title": "title",
+        "page": "Event",
+        "preview": {
+          "target": "own",
+          "path": null
+        },
+        "tabs": [
+          {
+            "handle": "content",
+            "label": {
+              "en": "Content",
+              "nl": "Inhoud"
+            }
+          },
+          {
+            "handle": "seo",
+            "label": {
+              "en": "SEO"
+            }
+          }
+        ],
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title",
+              "nl": "Titel"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": true,
+            "tab": "content",
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "starts_at",
+            "type": "date-time",
+            "label": {
+              "en": "Starts at"
+            },
+            "help": null,
+            "required": true,
+            "shared": true,
+            "indexed": true,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {
+              "precision": "date-time"
+            }
+          },
+          {
+            "handle": "ends_at",
+            "type": "date-time",
+            "label": {
+              "en": "Ends at"
+            },
+            "help": null,
+            "required": false,
+            "shared": true,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {
+              "precision": "date-time"
+            }
+          },
+          {
+            "handle": "location",
+            "type": "relation",
+            "label": {
+              "en": "Location"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {
+              "to": [
+                "location"
+              ],
+              "multiple": false,
+              "min": null,
+              "max": null
+            }
+          },
+          {
+            "handle": "signup",
+            "type": "link",
+            "label": {
+              "en": "Signup"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          },
+          {
+            "handle": "description",
+            "type": "rich-text",
+            "label": {
+              "en": "Description"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": {
+              "type": "doc",
+              "content": [
+                {
+                  "type": "paragraph"
+                }
+              ]
+            },
+            "options": {
+              "nodes": [
+                "heading",
+                "bulletList",
+                "orderedList",
+                "listItem",
+                "blockquote",
+                "hardBreak"
+              ],
+              "marks": [
+                "link",
+                "bold",
+                "italic"
+              ],
+              "heading_levels": [
+                2,
+                3
+              ],
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          },
+          {
+            "handle": "seo",
+            "type": "struct",
+            "label": {
+              "en": "SEO"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "seo",
+            "width": "full",
+            "default": {
+              "meta_title": "",
+              "meta_description": "",
+              "og_image": null,
+              "no_index": false
+            },
+            "options": {
+              "group": "seo"
+            }
+          }
+        ]
+      },
+      {
+        "handle": "faq-item",
+        "label": {
+          "en": "Faq item"
+        },
+        "label_plural": {
+          "en": "Faq items"
+        },
+        "icon": null,
+        "routable": false,
+        "children": [],
+        "title": "title",
+        "page": null,
+        "preview": {
+          "target": "none",
+          "path": null
+        },
+        "tabs": [],
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title",
+              "nl": "Titel"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": true,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "answer",
+            "type": "rich-text",
+            "label": {
+              "en": "Answer"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": {
+              "type": "doc",
+              "content": [
+                {
+                  "type": "paragraph"
+                }
+              ]
+            },
+            "options": {
+              "nodes": [
+                "heading",
+                "bulletList",
+                "orderedList",
+                "listItem",
+                "blockquote",
+                "hardBreak"
+              ],
+              "marks": [
+                "link",
+                "bold",
+                "italic"
+              ],
+              "heading_levels": [
+                2,
+                3
+              ],
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          },
+          {
+            "handle": "topics",
+            "type": "relation",
+            "label": {
+              "en": "Topics"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": [],
+            "options": {
+              "to": [
+                "topic"
+              ],
+              "multiple": true,
+              "min": null,
+              "max": 3
+            }
+          }
+        ]
+      },
+      {
+        "handle": "footer",
+        "label": {
+          "en": "Footer"
+        },
+        "label_plural": {
+          "en": "Footers"
+        },
+        "icon": null,
+        "routable": false,
+        "children": [],
+        "title": "title",
+        "page": null,
+        "preview": {
+          "target": "path",
+          "path": "/"
+        },
+        "tabs": [],
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title",
+              "nl": "Titel"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": true,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "tagline",
+            "type": "text",
+            "label": {
+              "en": "Tagline"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "links",
+            "type": "list",
+            "label": {
+              "en": "Links"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": [],
+            "options": {
+              "group": "nav-item",
+              "min": null,
+              "max": 12
+            }
+          },
+          {
+            "handle": "social",
+            "type": "list",
+            "label": {
+              "en": "Social"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": [],
+            "options": {
+              "group": "social-link",
+              "min": null,
+              "max": 5
+            }
+          },
+          {
+            "handle": "legal",
+            "type": "rich-text",
+            "label": {
+              "en": "Legal"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": {
+              "type": "doc",
+              "content": [
+                {
+                  "type": "paragraph"
+                }
+              ]
+            },
+            "options": {
+              "nodes": [
+                "heading",
+                "bulletList",
+                "orderedList",
+                "listItem",
+                "blockquote",
+                "hardBreak"
+              ],
+              "marks": [
+                "link",
+                "bold",
+                "italic"
+              ],
+              "heading_levels": [
+                2,
+                3
+              ],
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "handle": "home-page",
+        "label": {
+          "en": "Home page"
+        },
+        "label_plural": {
+          "en": "Home pages"
+        },
+        "icon": null,
+        "routable": true,
+        "children": [
+          "content-page",
+          "overview-page",
+          "landing-page",
+          "legal-page",
+          "contact-page"
+        ],
+        "title": "title",
+        "page": "HomePage",
+        "preview": {
+          "target": "own",
+          "path": null
+        },
+        "tabs": [
+          {
+            "handle": "content",
+            "label": {
+              "en": "Content",
+              "nl": "Inhoud"
+            }
+          },
+          {
+            "handle": "seo",
+            "label": {
+              "en": "SEO"
+            }
+          }
+        ],
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title",
+              "nl": "Titel"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": true,
+            "tab": "content",
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "hero_heading",
+            "type": "text",
+            "label": {
+              "en": "Hero heading"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 80
+            }
+          },
+          {
+            "handle": "hero_image",
+            "type": "asset",
+            "label": {
+              "en": "Hero image"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {
+              "accept": [
+                "image"
+              ],
+              "multiple": false,
+              "min": null,
+              "max": null
+            }
+          },
+          {
+            "handle": "intro",
+            "type": "rich-text",
+            "label": {
+              "en": "Intro"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": {
+              "type": "doc",
+              "content": [
+                {
+                  "type": "paragraph"
+                }
+              ]
+            },
+            "options": {
+              "nodes": [
+                "heading",
+                "bulletList",
+                "orderedList",
+                "listItem",
+                "blockquote",
+                "hardBreak"
+              ],
+              "marks": [
+                "link",
+                "bold",
+                "italic"
+              ],
+              "heading_levels": [
+                2,
+                3
+              ],
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          },
+          {
+            "handle": "blocks",
+            "type": "blocks",
+            "label": {
+              "en": "Blocks"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": [],
+            "options": {
+              "blocks": [
+                "hero",
+                "text",
+                "image",
+                "gallery",
+                "video-embed",
+                "quote",
+                "call-to-action",
+                "button-row",
+                "columns",
+                "accordion",
+                "card-grid",
+                "product-highlight",
+                "location-map",
+                "faq-list",
+                "table",
+                "downloads",
+                "usp-bar"
+              ],
+              "groups": [],
+              "min": null,
+              "max": 40
+            }
+          },
+          {
+            "handle": "seo",
+            "type": "struct",
+            "label": {
+              "en": "SEO"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "seo",
+            "width": "full",
+            "default": {
+              "meta_title": "",
+              "meta_description": "",
+              "og_image": null,
+              "no_index": false
+            },
+            "options": {
+              "group": "seo"
+            }
+          }
+        ]
+      },
+      {
+        "handle": "landing-page",
+        "label": {
+          "en": "Landing page"
+        },
+        "label_plural": {
+          "en": "Landing pages"
+        },
+        "icon": null,
+        "routable": true,
+        "children": [],
+        "title": "title",
+        "page": "LandingPage",
+        "preview": {
+          "target": "own",
+          "path": null
+        },
+        "tabs": [
+          {
+            "handle": "content",
+            "label": {
+              "en": "Content",
+              "nl": "Inhoud"
+            }
+          },
+          {
+            "handle": "seo",
+            "label": {
+              "en": "SEO"
+            }
+          }
+        ],
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title",
+              "nl": "Titel"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": true,
+            "tab": "content",
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "hide_navigation",
+            "type": "boolean",
+            "label": {
+              "en": "Hide navigation"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": false,
+            "options": {}
+          },
+          {
+            "handle": "blocks",
+            "type": "blocks",
+            "label": {
+              "en": "Blocks"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": [],
+            "options": {
+              "blocks": [
+                "hero",
+                "text",
+                "image",
+                "gallery",
+                "video-embed",
+                "quote",
+                "call-to-action",
+                "button-row",
+                "columns",
+                "accordion",
+                "card-grid",
+                "product-highlight",
+                "location-map",
+                "faq-list",
+                "table",
+                "downloads",
+                "usp-bar"
+              ],
+              "groups": [],
+              "min": null,
+              "max": 40
+            }
+          },
+          {
+            "handle": "seo",
+            "type": "struct",
+            "label": {
+              "en": "SEO"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "seo",
+            "width": "full",
+            "default": {
+              "meta_title": "",
+              "meta_description": "",
+              "og_image": null,
+              "no_index": false
+            },
+            "options": {
+              "group": "seo"
+            }
+          }
+        ]
+      },
+      {
+        "handle": "legal-page",
+        "label": {
+          "en": "Legal page"
+        },
+        "label_plural": {
+          "en": "Legal pages"
+        },
+        "icon": null,
+        "routable": true,
+        "children": [],
+        "title": "title",
+        "page": "LegalPage",
+        "preview": {
+          "target": "own",
+          "path": null
+        },
+        "tabs": [
+          {
+            "handle": "content",
+            "label": {
+              "en": "Content",
+              "nl": "Inhoud"
+            }
+          },
+          {
+            "handle": "seo",
+            "label": {
+              "en": "SEO"
+            }
+          }
+        ],
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title",
+              "nl": "Titel"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": true,
+            "tab": "content",
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "body",
+            "type": "rich-text",
+            "label": {
+              "en": "Body"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": {
+              "type": "doc",
+              "content": [
+                {
+                  "type": "paragraph"
+                }
+              ]
+            },
+            "options": {
+              "nodes": [
+                "heading",
+                "bulletList",
+                "orderedList",
+                "listItem",
+                "blockquote",
+                "hardBreak"
+              ],
+              "marks": [
+                "link",
+                "bold",
+                "italic"
+              ],
+              "heading_levels": [
+                2,
+                3
+              ],
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          },
+          {
+            "handle": "updated_on",
+            "type": "date-time",
+            "label": {
+              "en": "Updated on"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {
+              "precision": "date-time"
+            }
+          },
+          {
+            "handle": "seo",
+            "type": "struct",
+            "label": {
+              "en": "SEO"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "seo",
+            "width": "full",
+            "default": {
+              "meta_title": "",
+              "meta_description": "",
+              "og_image": null,
+              "no_index": false
+            },
+            "options": {
+              "group": "seo"
+            }
+          }
+        ]
+      },
+      {
+        "handle": "location",
+        "label": {
+          "en": "Location"
+        },
+        "label_plural": {
+          "en": "Locations"
+        },
+        "icon": null,
+        "routable": true,
+        "children": [],
+        "title": "title",
+        "page": "Location",
+        "preview": {
+          "target": "own",
+          "path": null
+        },
+        "tabs": [
+          {
+            "handle": "content",
+            "label": {
+              "en": "Content",
+              "nl": "Inhoud"
+            }
+          },
+          {
+            "handle": "seo",
+            "label": {
+              "en": "SEO"
+            }
+          }
+        ],
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title",
+              "nl": "Titel"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": true,
+            "tab": "content",
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "address",
+            "type": "struct",
+            "label": {
+              "en": "Address"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": {
+              "street": "",
+              "postal_code": "",
+              "city": "",
+              "country": "nl"
+            },
+            "options": {
+              "group": "address"
+            }
+          },
+          {
+            "handle": "phone",
+            "type": "link",
+            "label": {
+              "en": "Phone"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          },
+          {
+            "handle": "email",
+            "type": "email",
+            "label": {
+              "en": "Email"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {}
+          },
+          {
+            "handle": "opening_hours",
+            "type": "list",
+            "label": {
+              "en": "Opening hours"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": [],
+            "options": {
+              "group": "opening-hours-row",
+              "min": null,
+              "max": 14
+            }
+          },
+          {
+            "handle": "image",
+            "type": "asset",
+            "label": {
+              "en": "Image"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {
+              "accept": [
+                "image"
+              ],
+              "multiple": false,
+              "min": null,
+              "max": null
+            }
+          },
+          {
+            "handle": "route",
+            "type": "link",
+            "label": {
+              "en": "Route"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          },
+          {
+            "handle": "seo",
+            "type": "struct",
+            "label": {
+              "en": "SEO"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "seo",
+            "width": "full",
+            "default": {
+              "meta_title": "",
+              "meta_description": "",
+              "og_image": null,
+              "no_index": false
+            },
+            "options": {
+              "group": "seo"
+            }
+          }
+        ]
+      },
+      {
+        "handle": "navigation",
+        "label": {
+          "en": "Navigation"
+        },
+        "label_plural": {
+          "en": "Navigations"
+        },
+        "icon": null,
+        "routable": false,
+        "children": [],
+        "title": "title",
+        "page": null,
+        "preview": {
+          "target": "path",
+          "path": "/"
+        },
+        "tabs": [],
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title",
+              "nl": "Titel"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": true,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "items",
+            "type": "list",
+            "label": {
+              "en": "Items"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": [],
+            "options": {
+              "group": "nav-item",
+              "min": null,
+              "max": 10
+            }
+          }
+        ]
+      },
+      {
+        "handle": "news-article",
+        "label": {
+          "en": "News article"
+        },
+        "label_plural": {
+          "en": "News articles"
+        },
+        "icon": null,
+        "routable": true,
+        "children": [],
+        "title": "title",
+        "page": "NewsArticle",
+        "preview": {
+          "target": "own",
+          "path": null
+        },
+        "tabs": [
+          {
+            "handle": "content",
+            "label": {
+              "en": "Content",
+              "nl": "Inhoud"
+            }
+          },
+          {
+            "handle": "seo",
+            "label": {
+              "en": "SEO"
+            }
+          }
+        ],
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title",
+              "nl": "Titel"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": true,
+            "tab": "content",
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "summary",
+            "type": "text",
+            "label": {
+              "en": "Summary"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": true,
+              "max": 300
+            }
+          },
+          {
+            "handle": "published_at",
+            "type": "date-time",
+            "label": {
+              "en": "Published at"
+            },
+            "help": null,
+            "required": true,
+            "shared": true,
+            "indexed": true,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {
+              "precision": "date-time"
+            }
+          },
+          {
+            "handle": "author",
+            "type": "relation",
+            "label": {
+              "en": "Author"
+            },
+            "help": null,
+            "required": false,
+            "shared": true,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {
+              "to": [
+                "author"
+              ],
+              "multiple": false,
+              "min": null,
+              "max": null
+            }
+          },
+          {
+            "handle": "topics",
+            "type": "relation",
+            "label": {
+              "en": "Topics"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": true,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": [],
+            "options": {
+              "to": [
+                "topic"
+              ],
+              "multiple": true,
+              "min": null,
+              "max": 5
+            }
+          },
+          {
+            "handle": "image",
+            "type": "asset",
+            "label": {
+              "en": "Image"
+            },
+            "help": null,
+            "required": false,
+            "shared": true,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {
+              "accept": [
+                "image"
+              ],
+              "multiple": false,
+              "min": null,
+              "max": null
+            }
+          },
+          {
+            "handle": "body",
+            "type": "rich-text",
+            "label": {
+              "en": "Body"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": {
+              "type": "doc",
+              "content": [
+                {
+                  "type": "paragraph"
+                }
+              ]
+            },
+            "options": {
+              "nodes": [
+                "heading",
+                "bulletList",
+                "orderedList",
+                "listItem",
+                "blockquote",
+                "hardBreak"
+              ],
+              "marks": [
+                "link",
+                "bold",
+                "italic"
+              ],
+              "heading_levels": [
+                2,
+                3
+              ],
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          },
+          {
+            "handle": "blocks",
+            "type": "blocks",
+            "label": {
+              "en": "Blocks"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": [],
+            "options": {
+              "blocks": [
+                "text",
+                "image",
+                "quote",
+                "video-embed",
+                "call-to-action",
+                "downloads"
+              ],
+              "groups": [],
+              "min": null,
+              "max": 20
+            }
+          },
+          {
+            "handle": "seo",
+            "type": "struct",
+            "label": {
+              "en": "SEO"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "seo",
+            "width": "full",
+            "default": {
+              "meta_title": "",
+              "meta_description": "",
+              "og_image": null,
+              "no_index": false
+            },
+            "options": {
+              "group": "seo"
+            }
+          }
+        ]
+      },
+      {
+        "handle": "overview-page",
+        "label": {
+          "en": "Overview page"
+        },
+        "label_plural": {
+          "en": "Overview pages"
+        },
+        "icon": null,
+        "routable": true,
+        "children": [
+          "news-article",
+          "product-category",
+          "location",
+          "event",
+          "vacancy",
+          "story"
+        ],
+        "title": "title",
+        "page": "OverviewPage",
+        "preview": {
+          "target": "own",
+          "path": null
+        },
+        "tabs": [
+          {
+            "handle": "content",
+            "label": {
+              "en": "Content",
+              "nl": "Inhoud"
+            }
+          },
+          {
+            "handle": "seo",
+            "label": {
+              "en": "SEO"
+            }
+          }
+        ],
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title",
+              "nl": "Titel"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": true,
+            "tab": "content",
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "lists",
+            "type": "select",
+            "label": {
+              "en": "Lists"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {
+              "options": [
+                {
+                  "value": "news",
+                  "label": {
+                    "en": "News"
+                  }
+                },
+                {
+                  "value": "products",
+                  "label": {
+                    "en": "Products"
+                  }
+                },
+                {
+                  "value": "locations",
+                  "label": {
+                    "en": "Locations"
+                  }
+                },
+                {
+                  "value": "events",
+                  "label": {
+                    "en": "Events"
+                  }
+                },
+                {
+                  "value": "vacancies",
+                  "label": {
+                    "en": "Vacancies"
+                  }
+                },
+                {
+                  "value": "stories",
+                  "label": {
+                    "en": "Stories"
+                  }
+                }
+              ],
+              "nullable": true
+            }
+          },
+          {
+            "handle": "intro",
+            "type": "rich-text",
+            "label": {
+              "en": "Intro"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": {
+              "type": "doc",
+              "content": [
+                {
+                  "type": "paragraph"
+                }
+              ]
+            },
+            "options": {
+              "nodes": [
+                "heading",
+                "bulletList",
+                "orderedList",
+                "listItem",
+                "blockquote",
+                "hardBreak"
+              ],
+              "marks": [
+                "link",
+                "bold",
+                "italic"
+              ],
+              "heading_levels": [
+                2,
+                3
+              ],
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          },
+          {
+            "handle": "blocks",
+            "type": "blocks",
+            "label": {
+              "en": "Blocks"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": [],
+            "options": {
+              "blocks": [
+                "hero",
+                "text",
+                "image",
+                "gallery",
+                "video-embed",
+                "quote",
+                "call-to-action",
+                "button-row",
+                "columns",
+                "accordion",
+                "card-grid",
+                "product-highlight",
+                "location-map",
+                "faq-list",
+                "table",
+                "downloads",
+                "usp-bar"
+              ],
+              "groups": [],
+              "min": null,
+              "max": 10
+            }
+          },
+          {
+            "handle": "seo",
+            "type": "struct",
+            "label": {
+              "en": "SEO"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "seo",
+            "width": "full",
+            "default": {
+              "meta_title": "",
+              "meta_description": "",
+              "og_image": null,
+              "no_index": false
+            },
+            "options": {
+              "group": "seo"
+            }
+          }
+        ]
+      },
+      {
+        "handle": "product",
+        "label": {
+          "en": "Product"
+        },
+        "label_plural": {
+          "en": "Products"
+        },
+        "icon": null,
+        "routable": true,
+        "children": [],
+        "title": "title",
+        "page": "Product",
+        "preview": {
+          "target": "own",
+          "path": null
+        },
+        "tabs": [
+          {
+            "handle": "content",
+            "label": {
+              "en": "Content",
+              "nl": "Inhoud"
+            }
+          },
+          {
+            "handle": "seo",
+            "label": {
+              "en": "SEO"
+            }
+          }
+        ],
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title",
+              "nl": "Titel"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": true,
+            "tab": "content",
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "sku",
+            "type": "text",
+            "label": {
+              "en": "Sku"
+            },
+            "help": null,
+            "required": true,
+            "shared": true,
+            "indexed": true,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 40
+            }
+          },
+          {
+            "handle": "price",
+            "type": "number",
+            "label": {
+              "en": "Price"
+            },
+            "help": null,
+            "required": false,
+            "shared": true,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {
+              "integer": false,
+              "min": 0.0,
+              "max": null,
+              "nullable": true
+            }
+          },
+          {
+            "handle": "in_stock",
+            "type": "boolean",
+            "label": {
+              "en": "In stock"
+            },
+            "help": null,
+            "required": false,
+            "shared": true,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": true,
+            "options": {}
+          },
+          {
+            "handle": "images",
+            "type": "asset",
+            "label": {
+              "en": "Images"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": [],
+            "options": {
+              "accept": [
+                "image"
+              ],
+              "multiple": true,
+              "min": 1,
+              "max": 8
+            }
+          },
+          {
+            "handle": "description",
+            "type": "rich-text",
+            "label": {
+              "en": "Description"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": {
+              "type": "doc",
+              "content": [
+                {
+                  "type": "paragraph"
+                }
+              ]
+            },
+            "options": {
+              "nodes": [
+                "heading",
+                "bulletList",
+                "orderedList",
+                "listItem",
+                "blockquote",
+                "hardBreak"
+              ],
+              "marks": [
+                "link",
+                "bold",
+                "italic"
+              ],
+              "heading_levels": [
+                2,
+                3
+              ],
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          },
+          {
+            "handle": "specs",
+            "type": "list",
+            "label": {
+              "en": "Specs"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": [],
+            "options": {
+              "group": "spec-row",
+              "min": null,
+              "max": 30
+            }
+          },
+          {
+            "handle": "related",
+            "type": "relation",
+            "label": {
+              "en": "Related"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": [],
+            "options": {
+              "to": [
+                "product"
+              ],
+              "multiple": true,
+              "min": null,
+              "max": 4
+            }
+          },
+          {
+            "handle": "brochure",
+            "type": "asset",
+            "label": {
+              "en": "Brochure"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {
+              "accept": [],
+              "multiple": false,
+              "min": null,
+              "max": null
+            }
+          },
+          {
+            "handle": "blocks",
+            "type": "blocks",
+            "label": {
+              "en": "Blocks"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": [],
+            "options": {
+              "blocks": [
+                "text",
+                "image",
+                "gallery",
+                "table",
+                "downloads",
+                "accordion"
+              ],
+              "groups": [],
+              "min": null,
+              "max": 20
+            }
+          },
+          {
+            "handle": "seo",
+            "type": "struct",
+            "label": {
+              "en": "SEO"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "seo",
+            "width": "full",
+            "default": {
+              "meta_title": "",
+              "meta_description": "",
+              "og_image": null,
+              "no_index": false
+            },
+            "options": {
+              "group": "seo"
+            }
+          }
+        ]
+      },
+      {
+        "handle": "product-category",
+        "label": {
+          "en": "Product category"
+        },
+        "label_plural": {
+          "en": "Product categorys"
+        },
+        "icon": null,
+        "routable": true,
+        "children": [
+          "product"
+        ],
+        "title": "title",
+        "page": "ProductCategory",
+        "preview": {
+          "target": "own",
+          "path": null
+        },
+        "tabs": [],
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title",
+              "nl": "Titel"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": true,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "description",
+            "type": "rich-text",
+            "label": {
+              "en": "Description"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": {
+              "type": "doc",
+              "content": [
+                {
+                  "type": "paragraph"
+                }
+              ]
+            },
+            "options": {
+              "nodes": [
+                "heading",
+                "bulletList",
+                "orderedList",
+                "listItem",
+                "blockquote",
+                "hardBreak"
+              ],
+              "marks": [
+                "link",
+                "bold",
+                "italic"
+              ],
+              "heading_levels": [
+                2,
+                3
+              ],
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          },
+          {
+            "handle": "image",
+            "type": "asset",
+            "label": {
+              "en": "Image"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "accept": [
+                "image"
+              ],
+              "multiple": false,
+              "min": null,
+              "max": null
+            }
+          },
+          {
+            "handle": "sort_order",
+            "type": "number",
+            "label": {
+              "en": "Sort order"
+            },
+            "help": null,
+            "required": false,
+            "shared": true,
+            "indexed": true,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "integer": true,
+              "min": 0,
+              "max": null,
+              "nullable": true
+            }
+          }
+        ]
+      },
+      {
+        "handle": "site-settings",
+        "label": {
+          "en": "Site settings"
+        },
+        "label_plural": {
+          "en": "Site settingss"
+        },
+        "icon": null,
+        "routable": false,
+        "children": [],
+        "title": "title",
+        "page": null,
+        "preview": {
+          "target": "none",
+          "path": null
+        },
+        "tabs": [],
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title",
+              "nl": "Titel"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": true,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "site_name",
+            "type": "text",
+            "label": {
+              "en": "Site name"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 80
+            }
+          },
+          {
+            "handle": "contact_email",
+            "type": "email",
+            "label": {
+              "en": "Contact email"
+            },
+            "help": null,
+            "required": false,
+            "shared": true,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {}
+          },
+          {
+            "handle": "phone",
+            "type": "link",
+            "label": {
+              "en": "Phone"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          },
+          {
+            "handle": "address",
+            "type": "struct",
+            "label": {
+              "en": "Address"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": {
+              "street": "",
+              "postal_code": "",
+              "city": "",
+              "country": "nl"
+            },
+            "options": {
+              "group": "address"
+            }
+          },
+          {
+            "handle": "audiences",
+            "type": "multi-select",
+            "label": {
+              "en": "Audiences"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": [],
+            "options": {
+              "options": [
+                {
+                  "value": "consumer",
+                  "label": {
+                    "en": "Consumer"
+                  }
+                },
+                {
+                  "value": "business",
+                  "label": {
+                    "en": "Business"
+                  }
+                }
+              ],
+              "min": null,
+              "max": null
+            }
+          },
+          {
+            "handle": "default_share_image",
+            "type": "asset",
+            "label": {
+              "en": "Default share image"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "accept": [
+                "image"
+              ],
+              "multiple": false,
+              "min": null,
+              "max": null
+            }
+          }
+        ]
+      },
+      {
+        "handle": "story",
+        "label": {
+          "en": "Story"
+        },
+        "label_plural": {
+          "en": "Storys"
+        },
+        "icon": null,
+        "routable": true,
+        "children": [],
+        "title": "title",
+        "page": "Story",
+        "preview": {
+          "target": "own",
+          "path": null
+        },
+        "tabs": [
+          {
+            "handle": "content",
+            "label": {
+              "en": "Content",
+              "nl": "Inhoud"
+            }
+          },
+          {
+            "handle": "seo",
+            "label": {
+              "en": "SEO"
+            }
+          }
+        ],
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title",
+              "nl": "Titel"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": true,
+            "tab": "content",
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "customer_name",
+            "type": "text",
+            "label": {
+              "en": "Customer name"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 80
+            }
+          },
+          {
+            "handle": "quote",
+            "type": "text",
+            "label": {
+              "en": "Quote"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": true,
+              "max": 400
+            }
+          },
+          {
+            "handle": "image",
+            "type": "asset",
+            "label": {
+              "en": "Image"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {
+              "accept": [
+                "image"
+              ],
+              "multiple": false,
+              "min": null,
+              "max": null
+            }
+          },
+          {
+            "handle": "products",
+            "type": "relation",
+            "label": {
+              "en": "Products"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": [],
+            "options": {
+              "to": [
+                "product"
+              ],
+              "multiple": true,
+              "min": null,
+              "max": 3
+            }
+          },
+          {
+            "handle": "blocks",
+            "type": "blocks",
+            "label": {
+              "en": "Blocks"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": [],
+            "options": {
+              "blocks": [
+                "text",
+                "image",
+                "quote",
+                "video-embed",
+                "call-to-action",
+                "downloads"
+              ],
+              "groups": [],
+              "min": null,
+              "max": 20
+            }
+          },
+          {
+            "handle": "seo",
+            "type": "struct",
+            "label": {
+              "en": "SEO"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "seo",
+            "width": "full",
+            "default": {
+              "meta_title": "",
+              "meta_description": "",
+              "og_image": null,
+              "no_index": false
+            },
+            "options": {
+              "group": "seo"
+            }
+          }
+        ]
+      },
+      {
+        "handle": "topic",
+        "label": {
+          "en": "Topic"
+        },
+        "label_plural": {
+          "en": "Topics"
+        },
+        "icon": null,
+        "routable": false,
+        "children": [],
+        "title": "title",
+        "page": null,
+        "preview": {
+          "target": "none",
+          "path": null
+        },
+        "tabs": [],
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title",
+              "nl": "Titel"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": true,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "color",
+            "type": "select",
+            "label": {
+              "en": "Color"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "green",
+            "options": {
+              "options": [
+                {
+                  "value": "green",
+                  "label": {
+                    "en": "Green"
+                  }
+                },
+                {
+                  "value": "blue",
+                  "label": {
+                    "en": "Blue"
+                  }
+                },
+                {
+                  "value": "orange",
+                  "label": {
+                    "en": "Orange"
+                  }
+                }
+              ],
+              "nullable": false
+            }
+          }
+        ]
+      },
+      {
+        "handle": "vacancy",
+        "label": {
+          "en": "Vacancy"
+        },
+        "label_plural": {
+          "en": "Vacancys"
+        },
+        "icon": null,
+        "routable": true,
+        "children": [],
+        "title": "title",
+        "page": "Vacancy",
+        "preview": {
+          "target": "own",
+          "path": null
+        },
+        "tabs": [
+          {
+            "handle": "content",
+            "label": {
+              "en": "Content",
+              "nl": "Inhoud"
+            }
+          },
+          {
+            "handle": "seo",
+            "label": {
+              "en": "SEO"
+            }
+          }
+        ],
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title",
+              "nl": "Titel"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": true,
+            "tab": "content",
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "department",
+            "type": "select",
+            "label": {
+              "en": "Department"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": true,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {
+              "options": [
+                {
+                  "value": "sales",
+                  "label": {
+                    "en": "Sales"
+                  }
+                },
+                {
+                  "value": "service",
+                  "label": {
+                    "en": "Service"
+                  }
+                },
+                {
+                  "value": "logistics",
+                  "label": {
+                    "en": "Logistics"
+                  }
+                },
+                {
+                  "value": "office",
+                  "label": {
+                    "en": "Office"
+                  }
+                }
+              ],
+              "nullable": true
+            }
+          },
+          {
+            "handle": "hours_per_week",
+            "type": "number",
+            "label": {
+              "en": "Hours per week"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {
+              "integer": true,
+              "min": 1,
+              "max": 40,
+              "nullable": true
+            }
+          },
+          {
+            "handle": "location",
+            "type": "relation",
+            "label": {
+              "en": "Location"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {
+              "to": [
+                "location"
+              ],
+              "multiple": false,
+              "min": null,
+              "max": null
+            }
+          },
+          {
+            "handle": "closes_at",
+            "type": "date-time",
+            "label": {
+              "en": "Closes at"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {
+              "precision": "date-time"
+            }
+          },
+          {
+            "handle": "apply_email",
+            "type": "email",
+            "label": {
+              "en": "Apply email"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {}
+          },
+          {
+            "handle": "description",
+            "type": "rich-text",
+            "label": {
+              "en": "Description"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": {
+              "type": "doc",
+              "content": [
+                {
+                  "type": "paragraph"
+                }
+              ]
+            },
+            "options": {
+              "nodes": [
+                "heading",
+                "bulletList",
+                "orderedList",
+                "listItem",
+                "blockquote",
+                "hardBreak"
+              ],
+              "marks": [
+                "link",
+                "bold",
+                "italic"
+              ],
+              "heading_levels": [
+                2,
+                3
+              ],
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          },
+          {
+            "handle": "seo",
+            "type": "struct",
+            "label": {
+              "en": "SEO"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "seo",
+            "width": "full",
+            "default": {
+              "meta_title": "",
+              "meta_description": "",
+              "og_image": null,
+              "no_index": false
+            },
+            "options": {
+              "group": "seo"
+            }
+          }
+        ]
+      }
+    ],
+    "blocks": [
+      {
+        "handle": "accordion",
+        "label": {
+          "en": "Accordion"
+        },
+        "label_plural": {
+          "en": "Accordions"
+        },
+        "help": null,
+        "icon": null,
+        "fields": [
+          {
+            "handle": "heading",
+            "type": "text",
+            "label": {
+              "en": "Heading"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "items",
+            "type": "blocks",
+            "label": {
+              "en": "Items"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": [],
+            "options": {
+              "blocks": [
+                "accordion-item"
+              ],
+              "groups": [],
+              "min": 1,
+              "max": 20
+            }
+          }
+        ]
+      },
+      {
+        "handle": "accordion-item",
+        "label": {
+          "en": "Accordion item"
+        },
+        "label_plural": {
+          "en": "Accordion items"
+        },
+        "help": null,
+        "icon": null,
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "content",
+            "type": "blocks",
+            "label": {
+              "en": "Content"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": [],
+            "options": {
+              "blocks": [
+                "text",
+                "image"
+              ],
+              "groups": [],
+              "min": null,
+              "max": 3
+            }
+          },
+          {
+            "handle": "open_by_default",
+            "type": "boolean",
+            "label": {
+              "en": "Open by default"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": false,
+            "options": {}
+          }
+        ]
+      },
+      {
+        "handle": "button",
+        "label": {
+          "en": "Button"
+        },
+        "label_plural": {
+          "en": "Buttons"
+        },
+        "help": null,
+        "icon": null,
+        "fields": [
+          {
+            "handle": "label",
+            "type": "text",
+            "label": {
+              "en": "Label"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 40
+            }
+          },
+          {
+            "handle": "link",
+            "type": "link",
+            "label": {
+              "en": "Link"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          },
+          {
+            "handle": "style",
+            "type": "select",
+            "label": {
+              "en": "Style"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "primary",
+            "options": {
+              "options": [
+                {
+                  "value": "primary",
+                  "label": {
+                    "en": "Primary"
+                  }
+                },
+                {
+                  "value": "secondary",
+                  "label": {
+                    "en": "Secondary"
+                  }
+                }
+              ],
+              "nullable": false
+            }
+          }
+        ]
+      },
+      {
+        "handle": "button-row",
+        "label": {
+          "en": "Button row"
+        },
+        "label_plural": {
+          "en": "Button rows"
+        },
+        "help": null,
+        "icon": null,
+        "fields": [
+          {
+            "handle": "buttons",
+            "type": "blocks",
+            "label": {
+              "en": "Buttons"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": [],
+            "options": {
+              "blocks": [
+                "button"
+              ],
+              "groups": [],
+              "min": 1,
+              "max": 3
+            }
+          },
+          {
+            "handle": "align",
+            "type": "select",
+            "label": {
+              "en": "Align"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "left",
+            "options": {
+              "options": [
+                {
+                  "value": "left",
+                  "label": {
+                    "en": "Left"
+                  }
+                },
+                {
+                  "value": "center",
+                  "label": {
+                    "en": "Center"
+                  }
+                }
+              ],
+              "nullable": false
+            }
+          }
+        ]
+      },
+      {
+        "handle": "call-to-action",
+        "label": {
+          "en": "Call to action"
+        },
+        "label_plural": {
+          "en": "Call to actions"
+        },
+        "help": null,
+        "icon": null,
+        "fields": [
+          {
+            "handle": "heading",
+            "type": "text",
+            "label": {
+              "en": "Heading"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 80
+            }
+          },
+          {
+            "handle": "body",
+            "type": "text",
+            "label": {
+              "en": "Body"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": true,
+              "max": 300
+            }
+          },
+          {
+            "handle": "link",
+            "type": "link",
+            "label": {
+              "en": "Link"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          },
+          {
+            "handle": "image",
+            "type": "asset",
+            "label": {
+              "en": "Image"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "accept": [
+                "image"
+              ],
+              "multiple": false,
+              "min": null,
+              "max": null
+            }
+          }
+        ]
+      },
+      {
+        "handle": "card-grid",
+        "label": {
+          "en": "Card grid"
+        },
+        "label_plural": {
+          "en": "Card grids"
+        },
+        "help": null,
+        "icon": null,
+        "fields": [
+          {
+            "handle": "heading",
+            "type": "text",
+            "label": {
+              "en": "Heading"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "cards",
+            "type": "relation",
+            "label": {
+              "en": "Cards"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": [],
+            "options": {
+              "to": [
+                "content-page",
+                "news-article",
+                "product",
+                "story"
+              ],
+              "multiple": true,
+              "min": 1,
+              "max": 12
+            }
+          }
+        ]
+      },
+      {
+        "handle": "column",
+        "label": {
+          "en": "Column"
+        },
+        "label_plural": {
+          "en": "Columns"
+        },
+        "help": null,
+        "icon": null,
+        "fields": [
+          {
+            "handle": "content",
+            "type": "blocks",
+            "label": {
+              "en": "Content"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": [],
+            "options": {
+              "blocks": [
+                "text",
+                "image",
+                "quote"
+              ],
+              "groups": [],
+              "min": null,
+              "max": 4
+            }
+          }
+        ]
+      },
+      {
+        "handle": "columns",
+        "label": {
+          "en": "Columns"
+        },
+        "label_plural": {
+          "en": "Columnss"
+        },
+        "help": null,
+        "icon": null,
+        "fields": [
+          {
+            "handle": "columns",
+            "type": "blocks",
+            "label": {
+              "en": "Columns"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": [],
+            "options": {
+              "blocks": [
+                "column"
+              ],
+              "groups": [],
+              "min": 2,
+              "max": 3
+            }
+          }
+        ]
+      },
+      {
+        "handle": "downloads",
+        "label": {
+          "en": "Downloads"
+        },
+        "label_plural": {
+          "en": "Downloadss"
+        },
+        "help": null,
+        "icon": null,
+        "fields": [
+          {
+            "handle": "heading",
+            "type": "text",
+            "label": {
+              "en": "Heading"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "files",
+            "type": "asset",
+            "label": {
+              "en": "Files"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": [],
+            "options": {
+              "accept": [],
+              "multiple": true,
+              "min": 1,
+              "max": 10
+            }
+          }
+        ]
+      },
+      {
+        "handle": "faq-list",
+        "label": {
+          "en": "Faq list"
+        },
+        "label_plural": {
+          "en": "Faq lists"
+        },
+        "help": null,
+        "icon": null,
+        "fields": [
+          {
+            "handle": "heading",
+            "type": "text",
+            "label": {
+              "en": "Heading"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "items",
+            "type": "relation",
+            "label": {
+              "en": "Items"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": [],
+            "options": {
+              "to": [
+                "faq-item"
+              ],
+              "multiple": true,
+              "min": 1,
+              "max": 30
+            }
+          }
+        ]
+      },
+      {
+        "handle": "gallery",
+        "label": {
+          "en": "Gallery"
+        },
+        "label_plural": {
+          "en": "Gallerys"
+        },
+        "help": null,
+        "icon": null,
+        "fields": [
+          {
+            "handle": "images",
+            "type": "asset",
+            "label": {
+              "en": "Images"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": [],
+            "options": {
+              "accept": [
+                "image"
+              ],
+              "multiple": true,
+              "min": 2,
+              "max": 12
+            }
+          },
+          {
+            "handle": "columns",
+            "type": "number",
+            "label": {
+              "en": "Columns"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": 3,
+            "options": {
+              "integer": true,
+              "min": 2,
+              "max": 4,
+              "nullable": false
+            }
+          }
+        ]
+      },
+      {
+        "handle": "hero",
+        "label": {
+          "en": "Hero"
+        },
+        "label_plural": {
+          "en": "Heros"
+        },
+        "help": null,
+        "icon": null,
+        "fields": [
+          {
+            "handle": "heading",
+            "type": "text",
+            "label": {
+              "en": "Heading"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 80
+            }
+          },
+          {
+            "handle": "subheading",
+            "type": "text",
+            "label": {
+              "en": "Subheading"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 160
+            }
+          },
+          {
+            "handle": "image",
+            "type": "asset",
+            "label": {
+              "en": "Image"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "accept": [
+                "image"
+              ],
+              "multiple": false,
+              "min": null,
+              "max": null
+            }
+          },
+          {
+            "handle": "link",
+            "type": "link",
+            "label": {
+              "en": "Link"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "handle": "image",
+        "label": {
+          "en": "Image"
+        },
+        "label_plural": {
+          "en": "Images"
+        },
+        "help": null,
+        "icon": null,
+        "fields": [
+          {
+            "handle": "image",
+            "type": "asset",
+            "label": {
+              "en": "Image"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "accept": [
+                "image"
+              ],
+              "multiple": false,
+              "min": null,
+              "max": null
+            }
+          },
+          {
+            "handle": "caption",
+            "type": "text",
+            "label": {
+              "en": "Caption"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 160
+            }
+          },
+          {
+            "handle": "width",
+            "type": "select",
+            "label": {
+              "en": "Width"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "content",
+            "options": {
+              "options": [
+                {
+                  "value": "content",
+                  "label": {
+                    "en": "Content"
+                  }
+                },
+                {
+                  "value": "wide",
+                  "label": {
+                    "en": "Wide"
+                  }
+                },
+                {
+                  "value": "full",
+                  "label": {
+                    "en": "Full"
+                  }
+                }
+              ],
+              "nullable": false
+            }
+          }
+        ]
+      },
+      {
+        "handle": "location-map",
+        "label": {
+          "en": "Location map"
+        },
+        "label_plural": {
+          "en": "Location maps"
+        },
+        "help": null,
+        "icon": null,
+        "fields": [
+          {
+            "handle": "locations",
+            "type": "relation",
+            "label": {
+              "en": "Locations"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": [],
+            "options": {
+              "to": [
+                "location"
+              ],
+              "multiple": true,
+              "min": 1,
+              "max": 20
+            }
+          },
+          {
+            "handle": "zoom",
+            "type": "number",
+            "label": {
+              "en": "Zoom"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": 12,
+            "options": {
+              "integer": true,
+              "min": 1,
+              "max": 18,
+              "nullable": false
+            }
+          }
+        ]
+      },
+      {
+        "handle": "product-highlight",
+        "label": {
+          "en": "Product highlight"
+        },
+        "label_plural": {
+          "en": "Product highlights"
+        },
+        "help": null,
+        "icon": null,
+        "fields": [
+          {
+            "handle": "product",
+            "type": "relation",
+            "label": {
+              "en": "Product"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "to": [
+                "product"
+              ],
+              "multiple": false,
+              "min": null,
+              "max": null
+            }
+          },
+          {
+            "handle": "note",
+            "type": "text",
+            "label": {
+              "en": "Note"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 160
+            }
+          }
+        ]
+      },
+      {
+        "handle": "quote",
+        "label": {
+          "en": "Quote"
+        },
+        "label_plural": {
+          "en": "Quotes"
+        },
+        "help": null,
+        "icon": null,
+        "fields": [
+          {
+            "handle": "quote",
+            "type": "text",
+            "label": {
+              "en": "Quote"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 280
+            }
+          },
+          {
+            "handle": "author",
+            "type": "text",
+            "label": {
+              "en": "Author"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 80
+            }
+          },
+          {
+            "handle": "photo",
+            "type": "asset",
+            "label": {
+              "en": "Photo"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "accept": [
+                "image"
+              ],
+              "multiple": false,
+              "min": null,
+              "max": null
+            }
+          }
+        ]
+      },
+      {
+        "handle": "table",
+        "label": {
+          "en": "Table"
+        },
+        "label_plural": {
+          "en": "Tables"
+        },
+        "help": null,
+        "icon": null,
+        "fields": [
+          {
+            "handle": "caption",
+            "type": "text",
+            "label": {
+              "en": "Caption"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 160
+            }
+          },
+          {
+            "handle": "header_row",
+            "type": "boolean",
+            "label": {
+              "en": "Header row"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": true,
+            "options": {}
+          },
+          {
+            "handle": "rows",
+            "type": "list",
+            "label": {
+              "en": "Rows"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": [],
+            "options": {
+              "group": "table-row",
+              "min": 1,
+              "max": 50
+            }
+          }
+        ]
+      },
+      {
+        "handle": "text",
+        "label": {
+          "en": "Text"
+        },
+        "label_plural": {
+          "en": "Texts"
+        },
+        "help": null,
+        "icon": null,
+        "fields": [
+          {
+            "handle": "body",
+            "type": "rich-text",
+            "label": {
+              "en": "Body"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": {
+              "type": "doc",
+              "content": [
+                {
+                  "type": "paragraph"
+                }
+              ]
+            },
+            "options": {
+              "nodes": [
+                "heading",
+                "bulletList",
+                "orderedList",
+                "listItem",
+                "blockquote",
+                "hardBreak"
+              ],
+              "marks": [
+                "link",
+                "bold",
+                "italic"
+              ],
+              "heading_levels": [
+                2,
+                3
+              ],
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "handle": "usp-bar",
+        "label": {
+          "en": "Usp bar"
+        },
+        "label_plural": {
+          "en": "Usp bars"
+        },
+        "help": null,
+        "icon": null,
+        "fields": [
+          {
+            "handle": "items",
+            "type": "list",
+            "label": {
+              "en": "Items"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": [],
+            "options": {
+              "group": "usp-item",
+              "min": 2,
+              "max": 4
+            }
+          }
+        ]
+      },
+      {
+        "handle": "video-embed",
+        "label": {
+          "en": "Video embed"
+        },
+        "label_plural": {
+          "en": "Video embeds"
+        },
+        "help": null,
+        "icon": null,
+        "fields": [
+          {
+            "handle": "url",
+            "type": "link",
+            "label": {
+              "en": "Url"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          },
+          {
+            "handle": "poster",
+            "type": "asset",
+            "label": {
+              "en": "Poster"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "accept": [
+                "image"
+              ],
+              "multiple": false,
+              "min": null,
+              "max": null
+            }
+          },
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          }
+        ]
+      }
+    ],
+    "groups": [
+      {
+        "handle": "address",
+        "label": {
+          "en": "Address"
+        },
+        "fields": [
+          {
+            "handle": "street",
+            "type": "text",
+            "label": {
+              "en": "Street"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "postal_code",
+            "type": "text",
+            "label": {
+              "en": "Postal code"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 10
+            }
+          },
+          {
+            "handle": "city",
+            "type": "text",
+            "label": {
+              "en": "City"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 80
+            }
+          },
+          {
+            "handle": "country",
+            "type": "select",
+            "label": {
+              "en": "Country"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "nl",
+            "options": {
+              "options": [
+                {
+                  "value": "nl",
+                  "label": {
+                    "en": "Nl"
+                  }
+                },
+                {
+                  "value": "be",
+                  "label": {
+                    "en": "Be"
+                  }
+                },
+                {
+                  "value": "de",
+                  "label": {
+                    "en": "De"
+                  }
+                }
+              ],
+              "nullable": false
+            }
+          }
+        ]
+      },
+      {
+        "handle": "contact-row",
+        "label": {
+          "en": "Contact row"
+        },
+        "fields": [
+          {
+            "handle": "label",
+            "type": "text",
+            "label": {
+              "en": "Label"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 60
+            }
+          },
+          {
+            "handle": "email",
+            "type": "email",
+            "label": {
+              "en": "Email"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {}
+          },
+          {
+            "handle": "phone",
+            "type": "link",
+            "label": {
+              "en": "Phone"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "handle": "nav-item",
+        "label": {
+          "en": "Nav item"
+        },
+        "fields": [
+          {
+            "handle": "label",
+            "type": "text",
+            "label": {
+              "en": "Label"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 40
+            }
+          },
+          {
+            "handle": "link",
+            "type": "link",
+            "label": {
+              "en": "Link"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          },
+          {
+            "handle": "highlight",
+            "type": "boolean",
+            "label": {
+              "en": "Highlight"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": false,
+            "options": {}
+          }
+        ]
+      },
+      {
+        "handle": "opening-hours-row",
+        "label": {
+          "en": "Opening hours row"
+        },
+        "fields": [
+          {
+            "handle": "day",
+            "type": "select",
+            "label": {
+              "en": "Day"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "options": [
+                {
+                  "value": "mon",
+                  "label": {
+                    "en": "Mon"
+                  }
+                },
+                {
+                  "value": "tue",
+                  "label": {
+                    "en": "Tue"
+                  }
+                },
+                {
+                  "value": "wed",
+                  "label": {
+                    "en": "Wed"
+                  }
+                },
+                {
+                  "value": "thu",
+                  "label": {
+                    "en": "Thu"
+                  }
+                },
+                {
+                  "value": "fri",
+                  "label": {
+                    "en": "Fri"
+                  }
+                },
+                {
+                  "value": "sat",
+                  "label": {
+                    "en": "Sat"
+                  }
+                },
+                {
+                  "value": "sun",
+                  "label": {
+                    "en": "Sun"
+                  }
+                }
+              ],
+              "nullable": true
+            }
+          },
+          {
+            "handle": "opens",
+            "type": "text",
+            "label": {
+              "en": "Opens"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 5
+            }
+          },
+          {
+            "handle": "closes",
+            "type": "text",
+            "label": {
+              "en": "Closes"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 5
+            }
+          },
+          {
+            "handle": "closed",
+            "type": "boolean",
+            "label": {
+              "en": "Closed"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": false,
+            "options": {}
+          }
+        ]
+      },
+      {
+        "handle": "seo",
+        "label": {
+          "en": "SEO"
+        },
+        "fields": [
+          {
+            "handle": "meta_title",
+            "type": "text",
+            "label": {
+              "en": "Meta title"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 60
+            }
+          },
+          {
+            "handle": "meta_description",
+            "type": "text",
+            "label": {
+              "en": "Meta description"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": true,
+              "max": 160
+            }
+          },
+          {
+            "handle": "og_image",
+            "type": "asset",
+            "label": {
+              "en": "OG image",
+              "nl": "Deelafbeelding"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "accept": [
+                "image"
+              ],
+              "multiple": false,
+              "min": null,
+              "max": null
+            }
+          },
+          {
+            "handle": "no_index",
+            "type": "boolean",
+            "label": {
+              "en": "Hide from search engines",
+              "nl": "Verbergen voor zoekmachines"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": false,
+            "options": {}
+          }
+        ]
+      },
+      {
+        "handle": "social-link",
+        "label": {
+          "en": "Social link"
+        },
+        "fields": [
+          {
+            "handle": "network",
+            "type": "select",
+            "label": {
+              "en": "Network"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "options": [
+                {
+                  "value": "mastodon",
+                  "label": {
+                    "en": "Mastodon"
+                  }
+                },
+                {
+                  "value": "linkedin",
+                  "label": {
+                    "en": "LinkedIn"
+                  }
+                },
+                {
+                  "value": "github",
+                  "label": {
+                    "en": "GitHub"
+                  }
+                }
+              ],
+              "nullable": true
+            }
+          },
+          {
+            "handle": "link",
+            "type": "link",
+            "label": {
+              "en": "Link"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "handle": "spec-row",
+        "label": {
+          "en": "Spec row"
+        },
+        "fields": [
+          {
+            "handle": "label",
+            "type": "text",
+            "label": {
+              "en": "Label"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 60
+            }
+          },
+          {
+            "handle": "value",
+            "type": "text",
+            "label": {
+              "en": "Value"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "unit",
+            "type": "text",
+            "label": {
+              "en": "Unit"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 20
+            }
+          }
+        ]
+      },
+      {
+        "handle": "table-row",
+        "label": {
+          "en": "Table row"
+        },
+        "fields": [
+          {
+            "handle": "c1",
+            "type": "text",
+            "label": {
+              "en": "C1"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 200
+            }
+          },
+          {
+            "handle": "c2",
+            "type": "text",
+            "label": {
+              "en": "C2"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 200
+            }
+          },
+          {
+            "handle": "c3",
+            "type": "text",
+            "label": {
+              "en": "C3"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 200
+            }
+          },
+          {
+            "handle": "c4",
+            "type": "text",
+            "label": {
+              "en": "C4"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 200
+            }
+          }
+        ]
+      },
+      {
+        "handle": "usp-item",
+        "label": {
+          "en": "Usp item"
+        },
+        "fields": [
+          {
+            "handle": "icon",
+            "type": "select",
+            "label": {
+              "en": "Icon"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "options": [
+                {
+                  "value": "check",
+                  "label": {
+                    "en": "Check"
+                  }
+                },
+                {
+                  "value": "truck",
+                  "label": {
+                    "en": "Truck"
+                  }
+                },
+                {
+                  "value": "clock",
+                  "label": {
+                    "en": "Clock"
+                  }
+                },
+                {
+                  "value": "star",
+                  "label": {
+                    "en": "Star"
+                  }
+                }
+              ],
+              "nullable": true
+            }
+          },
+          {
+            "handle": "text",
+            "type": "text",
+            "label": {
+              "en": "Text"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 60
+            }
+          }
+        ]
+      }
+    ],
+    "panels": [
+      {
+        "site_group": "north",
+        "sections": [
+          {
+            "heading": {
+              "en": "Pages"
+            },
+            "panels": [
+              {
+                "handle": "pages",
+                "kind": "tree",
+                "label": {
+                  "en": "Pages"
+                },
+                "from": "/",
+                "content_type": null,
+                "sort": null,
+                "columns": [],
+                "exclude": [
+                  "/news",
+                  "/products",
+                  "/locations",
+                  "/events",
+                  "/jobs",
+                  "/stories"
+                ],
+                "leaf": null
+              }
+            ]
+          },
+          {
+            "heading": {
+              "en": "Content"
+            },
+            "panels": [
+              {
+                "handle": "news",
+                "kind": "list",
+                "label": {
+                  "en": "News"
+                },
+                "from": "/news",
+                "content_type": "news-article",
+                "sort": "-published_at",
+                "columns": [
+                  "title",
+                  "status"
+                ],
+                "exclude": [],
+                "leaf": null
+              },
+              {
+                "handle": "products",
+                "kind": "tree",
+                "label": {
+                  "en": "Products"
+                },
+                "from": "/products",
+                "content_type": null,
+                "sort": null,
+                "columns": [],
+                "exclude": [],
+                "leaf": null
+              },
+              {
+                "handle": "locations",
+                "kind": "list",
+                "label": {
+                  "en": "Locations"
+                },
+                "from": "/locations",
+                "content_type": "location",
+                "sort": "title",
+                "columns": [
+                  "title",
+                  "status"
+                ],
+                "exclude": [],
+                "leaf": null
+              },
+              {
+                "handle": "events",
+                "kind": "list",
+                "label": {
+                  "en": "Events"
+                },
+                "from": "/events",
+                "content_type": "event",
+                "sort": "starts_at",
+                "columns": [
+                  "title",
+                  "status"
+                ],
+                "exclude": [],
+                "leaf": null
+              },
+              {
+                "handle": "vacancies",
+                "kind": "list",
+                "label": {
+                  "en": "Vacancies"
+                },
+                "from": "/jobs",
+                "content_type": "vacancy",
+                "sort": "title",
+                "columns": [
+                  "title",
+                  "status"
+                ],
+                "exclude": [],
+                "leaf": null
+              },
+              {
+                "handle": "stories",
+                "kind": "list",
+                "label": {
+                  "en": "Stories"
+                },
+                "from": "/stories",
+                "content_type": "story",
+                "sort": "title",
+                "columns": [
+                  "title",
+                  "status"
+                ],
+                "exclude": [],
+                "leaf": null
+              }
+            ]
+          },
+          {
+            "heading": {
+              "en": "Data"
+            },
+            "panels": [
+              {
+                "handle": "authors",
+                "kind": "list",
+                "label": {
+                  "en": "Authors"
+                },
+                "from": "/_data",
+                "content_type": "author",
+                "sort": "title",
+                "columns": [
+                  "title",
+                  "status"
+                ],
+                "exclude": [],
+                "leaf": null
+              },
+              {
+                "handle": "topics",
+                "kind": "list",
+                "label": {
+                  "en": "Topics"
+                },
+                "from": "/_data",
+                "content_type": "topic",
+                "sort": "title",
+                "columns": [
+                  "title",
+                  "status"
+                ],
+                "exclude": [],
+                "leaf": null
+              },
+              {
+                "handle": "faq",
+                "kind": "list",
+                "label": {
+                  "en": "Questions"
+                },
+                "from": "/_data",
+                "content_type": "faq-item",
+                "sort": "title",
+                "columns": [
+                  "title",
+                  "status"
+                ],
+                "exclude": [],
+                "leaf": null
+              },
+              {
+                "handle": "navigation",
+                "kind": "single",
+                "label": {
+                  "en": "Navigation"
+                },
+                "from": null,
+                "content_type": null,
+                "sort": null,
+                "columns": [],
+                "exclude": [],
+                "leaf": "/_data/navigation"
+              },
+              {
+                "handle": "footer",
+                "kind": "single",
+                "label": {
+                  "en": "Footer"
+                },
+                "from": null,
+                "content_type": null,
+                "sort": null,
+                "columns": [],
+                "exclude": [],
+                "leaf": "/_data/footer"
+              },
+              {
+                "handle": "settings",
+                "kind": "single",
+                "label": {
+                  "en": "Settings"
+                },
+                "from": null,
+                "content_type": null,
+                "sort": null,
+                "columns": [],
+                "exclude": [],
+                "leaf": "/_data/settings"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "site_group": "south",
+        "sections": [
+          {
+            "heading": {
+              "en": "Pages"
+            },
+            "panels": [
+              {
+                "handle": "pages",
+                "kind": "tree",
+                "label": {
+                  "en": "Pages"
+                },
+                "from": "/",
+                "content_type": null,
+                "sort": null,
+                "columns": [],
+                "exclude": [
+                  "/news",
+                  "/products",
+                  "/locations",
+                  "/events",
+                  "/jobs",
+                  "/stories"
+                ],
+                "leaf": null
+              }
+            ]
+          },
+          {
+            "heading": {
+              "en": "Content"
+            },
+            "panels": [
+              {
+                "handle": "news",
+                "kind": "list",
+                "label": {
+                  "en": "News"
+                },
+                "from": "/news",
+                "content_type": "news-article",
+                "sort": "-published_at",
+                "columns": [
+                  "title",
+                  "status"
+                ],
+                "exclude": [],
+                "leaf": null
+              },
+              {
+                "handle": "products",
+                "kind": "tree",
+                "label": {
+                  "en": "Products"
+                },
+                "from": "/products",
+                "content_type": null,
+                "sort": null,
+                "columns": [],
+                "exclude": [],
+                "leaf": null
+              },
+              {
+                "handle": "locations",
+                "kind": "list",
+                "label": {
+                  "en": "Locations"
+                },
+                "from": "/locations",
+                "content_type": "location",
+                "sort": "title",
+                "columns": [
+                  "title",
+                  "status"
+                ],
+                "exclude": [],
+                "leaf": null
+              },
+              {
+                "handle": "events",
+                "kind": "list",
+                "label": {
+                  "en": "Events"
+                },
+                "from": "/events",
+                "content_type": "event",
+                "sort": "starts_at",
+                "columns": [
+                  "title",
+                  "status"
+                ],
+                "exclude": [],
+                "leaf": null
+              },
+              {
+                "handle": "vacancies",
+                "kind": "list",
+                "label": {
+                  "en": "Vacancies"
+                },
+                "from": "/jobs",
+                "content_type": "vacancy",
+                "sort": "title",
+                "columns": [
+                  "title",
+                  "status"
+                ],
+                "exclude": [],
+                "leaf": null
+              },
+              {
+                "handle": "stories",
+                "kind": "list",
+                "label": {
+                  "en": "Stories"
+                },
+                "from": "/stories",
+                "content_type": "story",
+                "sort": "title",
+                "columns": [
+                  "title",
+                  "status"
+                ],
+                "exclude": [],
+                "leaf": null
+              }
+            ]
+          },
+          {
+            "heading": {
+              "en": "Data"
+            },
+            "panels": [
+              {
+                "handle": "authors",
+                "kind": "list",
+                "label": {
+                  "en": "Authors"
+                },
+                "from": "/_data",
+                "content_type": "author",
+                "sort": "title",
+                "columns": [
+                  "title",
+                  "status"
+                ],
+                "exclude": [],
+                "leaf": null
+              },
+              {
+                "handle": "topics",
+                "kind": "list",
+                "label": {
+                  "en": "Topics"
+                },
+                "from": "/_data",
+                "content_type": "topic",
+                "sort": "title",
+                "columns": [
+                  "title",
+                  "status"
+                ],
+                "exclude": [],
+                "leaf": null
+              },
+              {
+                "handle": "faq",
+                "kind": "list",
+                "label": {
+                  "en": "Questions"
+                },
+                "from": "/_data",
+                "content_type": "faq-item",
+                "sort": "title",
+                "columns": [
+                  "title",
+                  "status"
+                ],
+                "exclude": [],
+                "leaf": null
+              },
+              {
+                "handle": "navigation",
+                "kind": "single",
+                "label": {
+                  "en": "Navigation"
+                },
+                "from": null,
+                "content_type": null,
+                "sort": null,
+                "columns": [],
+                "exclude": [],
+                "leaf": "/_data/navigation"
+              },
+              {
+                "handle": "footer",
+                "kind": "single",
+                "label": {
+                  "en": "Footer"
+                },
+                "from": null,
+                "content_type": null,
+                "sort": null,
+                "columns": [],
+                "exclude": [],
+                "leaf": "/_data/footer"
+              },
+              {
+                "handle": "settings",
+                "kind": "single",
+                "label": {
+                  "en": "Settings"
+                },
+                "from": null,
+                "content_type": null,
+                "sort": null,
+                "columns": [],
+                "exclude": [],
+                "leaf": "/_data/settings"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "rich_text": {
+      "mark_order": [
+        "link",
+        "bold",
+        "italic",
+        "underline",
+        "strike",
+        "code"
+      ],
+      "url_schemes": [
+        "http",
+        "https"
+      ]
+    }
+  }
+}

@@ -23,6 +23,7 @@ use laravel::time::Timestamp;
 use super::Fixture;
 use super::faults::FaultRegistry;
 use super::mail::Mailbox;
+use super::seed::{AppSeeds, RegisteredSeed};
 use crate::Oxleaf;
 use crate::action::{CatchUnwind, Observer, WriteLog};
 use crate::asset::GenerateTransforms;
@@ -144,9 +145,10 @@ pub(crate) fn configure(config: &mut Config) -> Option<Fixture> {
 /// The one entry point of test mode's registrations: the fixture commands; and in test mode one
 /// `TestClock` under its own type and as `Arc<dyn Clock>`, replacing the system clock, so the test
 /// kit and the endpoints move the clock every module reads; the mailbox; the fault registry, the
-/// recorded queue jobs, the asset disk's `Faults` and [`TestMode`] as finished instances, one of
-/// each per app; and the test-mode endpoints.
-pub(crate) fn register(app: &mut Registrar, kit: &Kit) {
+/// recorded queue jobs, the asset disk's `Faults`, [`TestMode`] and the seeds the registration
+/// registered ([`AppSeeds`]) as finished instances, one of each per app; and the test-mode
+/// endpoints.
+pub(crate) fn register(app: &mut Registrar, kit: &Kit, seeds: &[RegisteredSeed]) {
     crate::cli::register_fixture_commands(app.commands());
     let section = app.config().section::<TestModeConfig>().clone();
     if !section.on {
@@ -159,6 +161,7 @@ pub(crate) fn register(app: &mut Registrar, kit: &Kit) {
     app.instance_as::<FaultRegistry>(Arc::new(FaultRegistry::default()));
     app.instance(crate::asset::testing::Faults::default());
     app.instance_as::<QueuedJobs>(Arc::new(QueuedJobs::default()));
+    app.instance(AppSeeds(seeds.to_vec()));
     app.instance_as::<TestMode>(Arc::new(TestMode {
         seed: kit.seed.or(section.fixture),
         start: section.now,
@@ -298,11 +301,26 @@ pub(crate) enum LoadFailure {
     Failed(laravel::Error),
 }
 
+/// A seed `oxleaf:fixture:load` knows: one of the crate, or one the app registered.
+#[derive(Clone, Copy)]
+enum Seed {
+    Crate(Fixture),
+    App(RegisteredSeed),
+}
+
 /// Loads a seed into the app's database, whose migrations have run and which holds no leaf, user or
 /// asset, then writes the fixture snapshot. A seed that does not fit the app's schema leaves
 /// nothing stored: the empty state is snapshotted first and restored.
 pub(crate) async fn load(seed: &str) -> Result<Loaded, LoadFailure> {
-    let fixture = Fixture::from_name(seed).ok_or(LoadFailure::UnknownSeed)?;
+    let fixture = match Fixture::from_name(seed) {
+        Some(fixture) => Seed::Crate(fixture),
+        None => service::<AppSeeds>()
+            .await
+            .map_err(LoadFailure::Failed)?
+            .get(seed)
+            .map(Seed::App)
+            .ok_or(LoadFailure::UnknownSeed)?,
+    };
     let storage = service::<dyn Storage>()
         .await
         .map_err(LoadFailure::Failed)?;
@@ -335,11 +353,12 @@ pub(crate) async fn load(seed: &str) -> Result<Loaded, LoadFailure> {
         .map_err(|error| LoadFailure::Failed(laravel::Error::msg(error.to_string())))
 }
 
-/// Writes the seed through the seed writer, over the app's services.
-async fn load_into(fixture: Fixture) -> Result<(), laravel::Error> {
+/// Writes the seed through the seed writer, over the app's services. A registered seed leaves the
+/// clock at its now.
+async fn load_into(fixture: Seed) -> Result<(), laravel::Error> {
     let clock = service::<TestClock>().await?;
     let names = super::seed::Names::default();
-    let mut writer = super::seed::SeedWriter::new(
+    let writer = super::seed::SeedWriter::new(
         super::seed::Target {
             storage: service::<dyn Storage>().await?,
             clock: &clock,
@@ -350,7 +369,16 @@ async fn load_into(fixture: Fixture) -> Result<(), laravel::Error> {
         },
         &names,
     );
-    fixture.load(&mut writer).await;
+    match fixture {
+        Seed::Crate(fixture) => {
+            let mut writer = writer;
+            fixture.load(&mut writer).await;
+        }
+        Seed::App(seed) => {
+            (seed.load)(writer).await;
+            clock.set(seed.now);
+        }
+    }
     Ok(())
 }
 

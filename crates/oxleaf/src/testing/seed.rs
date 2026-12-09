@@ -64,6 +64,63 @@ use crate::storage::{
     StampActor, StampNames, StampSource, Storage, StorageRead as _, Tx, Variant,
 };
 
+/// A boxed future that can move between threads: what the load function of a registered seed
+/// returns.
+pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
+/// The load function of a seed an app registers: it writes the whole seed through the writer.
+pub type LoadSeed = for<'a> fn(SeedWriter<'a>) -> BoxFuture<'a, ()>;
+
+/// A seed an app registered with [`register`]: `oxleaf:fixture:load <name>` loads it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RegisteredSeed {
+    pub(crate) name: &'static str,
+    pub(crate) now: Timestamp,
+    pub(crate) load: LoadSeed,
+}
+
+/// The seeds the app's registration registered, in registration order: a service of every app
+/// in test mode.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct AppSeeds(pub(crate) Vec<RegisteredSeed>);
+
+impl AppSeeds {
+    /// The registered seed of this name.
+    pub(crate) fn get(&self, name: &str) -> Option<RegisteredSeed> {
+        self.0.iter().find(|seed| seed.name == name).copied()
+    }
+}
+
+/// Registers a seed that lives outside the crate, so `oxleaf:fixture:load <name>` loads it into
+/// the app's empty database: `load` writes its content through the writer, which starts with the
+/// clock at its first write's time and leaves it at `now` when `load` returns. Call it from the
+/// app's `configure`, behind `#[cfg(feature = "testing")]`:
+///
+/// ```ignore
+/// #[cfg(feature = "testing")]
+/// oxleaf::testing::seed::register(ox, "site-c", oxleaf::testing::FIXTURE_NOW, crate::seed::load);
+/// ```
+///
+/// # Panics
+///
+/// Panics when `now` is not an RFC 3339 time, when `name` is `ux` or `bench-10k` (the seeds of
+/// the crate), and when the registration has a seed of that name already.
+pub fn register(ox: &mut crate::Oxleaf, name: &'static str, now: &'static str, load: LoadSeed) {
+    assert!(
+        super::Fixture::from_name(name).is_none(),
+        "seed: {name} is a seed of the crate"
+    );
+    assert!(
+        ox.seeds.iter().all(|seed| seed.name != name),
+        "seed: {name} is registered twice"
+    );
+    ox.seeds.push(RegisteredSeed {
+        name,
+        now: parse_time(now),
+        load,
+    });
+}
+
 /// Who a seed call is made by: a symbolic name, `"user.ada"` or `"token.contentAgent"`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum By {

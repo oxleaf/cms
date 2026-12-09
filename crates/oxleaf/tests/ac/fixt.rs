@@ -1344,3 +1344,790 @@ async fn ac_fixt_29_fixture_reset_undoes_a_save() {
     assert_eq!(after["fields"]["title"], "Contact");
     assert_eq!(after["version"], before["version"]);
 }
+
+// The UX fixture as a whole, read through the read operations as `ada` reads it.
+
+/// A read as `ada`, which must succeed.
+async fn read_as_ada(app: &TestApp, operation: &str, input: Value) -> Value {
+    app.as_user("ada")
+        .read_json(operation, input.clone())
+        .await
+        .unwrap_or_else(|error| panic!("{operation} {input}: {error}"))
+}
+
+/// The `leaf` members of a page's items.
+fn item_leaves(page: &Value) -> Vec<Value> {
+    page["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no items: {page}"))
+        .iter()
+        .map(|item| item["leaf"].clone())
+        .collect()
+}
+
+/// The UUIDs of symbolic names as the reads return them.
+fn uuids<S: AsRef<str>>(names: &[S]) -> Vec<Value> {
+    names
+        .iter()
+        .map(|name| json!(fixture_id(name.as_ref()).to_string()))
+        .collect()
+}
+
+#[laravel::test]
+async fn ac_fixt_01_the_tree_has_the_order_of_the_ux_fixture() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let children = async |parent: &str| {
+        read_as_ada(
+            &app,
+            "tree_list",
+            json!({ "site": "demo-en", "parent": fixture_id(parent) }),
+        )
+        .await
+    };
+
+    let home = children("leaf.home").await;
+    let news = children("leaf.news").await;
+    let categories = children("leaf.categories").await;
+
+    assert_eq!(
+        item_leaves(&home),
+        uuids(&[
+            "leaf.about",
+            "leaf.services",
+            "leaf.contact",
+            "leaf.spring",
+            "leaf.longPage",
+            "leaf.news",
+            "leaf.categories",
+        ]),
+        "{home:#}"
+    );
+    let news_children = item_leaves(&news);
+    assert_eq!(news_children.len(), 25, "{news:#}");
+    assert_eq!(news["total"], 25, "{news:#}");
+    assert_eq!(
+        news_children[..4],
+        uuids(&[
+            "leaf.helloOxleaf",
+            "leaf.releaseNotes",
+            "leaf.winterSale",
+            "leaf.generated01",
+        ])[..],
+        "{news:#}"
+    );
+    assert_eq!(
+        item_leaves(&categories),
+        uuids(&[
+            "leaf.catProduct",
+            "leaf.catEngineering",
+            "leaf.catCommunity"
+        ]),
+        "{categories:#}"
+    );
+}
+
+#[laravel::test]
+async fn ac_fixt_02_every_leaf_has_the_path_title_and_status_of_the_ux_fixture() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    for (name, site, row) in status_table() {
+        let detail = read_as_ada(
+            &app,
+            "leaf_get",
+            json!({ "leaf": fixture_id(&name), "site": site }),
+        )
+        .await;
+        match row {
+            Some((path, title, status)) => {
+                assert_eq!(detail["path"], json!(path), "{name} on {site}");
+                assert_eq!(detail["title"], json!(title), "{name} on {site}");
+                assert_eq!(detail["status"], json!(status), "{name} on {site}");
+            }
+            None => assert_eq!(detail["status"], "disabled", "{name} on {site}"),
+        }
+    }
+    for name in ["leaf.bHome", "leaf.bAbout", "leaf.bNews", "leaf.bSettings"] {
+        let detail = read_as_ada(
+            &app,
+            "leaf_get",
+            json!({ "leaf": fixture_id(name), "site": "brand-b-en" }),
+        )
+        .await;
+        assert_eq!(detail["status"], "published", "{name}");
+    }
+}
+
+/// A revision as the AC compares it: number, event, actor, source and time.
+fn revision(number: u32, event: &str, actor: &Value, source: &str, at: &str) -> Value {
+    json!({ "number": number, "event": event, "actor": actor, "source": source, "at": at })
+}
+
+#[laravel::test]
+async fn ac_fixt_03_the_revisions_are_those_of_the_ux_fixture() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let user = |name: &str, display: &str| json!({ "kind": "user", "user": fixture_id(name).to_string(), "name": display });
+    let ada = user("user.ada", "Ada Admin");
+    let paula = user("user.paula", "Paula Publisher");
+    let eddie = user("user.eddie", "Eddie Editor");
+    let agent = json!({
+        "kind": "token",
+        "user": fixture_id("user.paula").to_string(),
+        "name": "Paula Publisher",
+        "token": fixture_id("token.contentAgent").to_string(),
+        "token_name": "Content agent",
+    });
+    let cases = [
+        (
+            "leaf.services",
+            "demo-en",
+            vec![
+                revision(3, "updated", &eddie, "admin", "2026-11-28T14:00:00Z"),
+                revision(2, "published", &paula, "admin", "2026-11-20T09:30:00Z"),
+                revision(1, "created", &ada, "admin", "2026-11-20T09:00:00Z"),
+            ],
+        ),
+        (
+            "leaf.helloOxleaf",
+            "demo-en",
+            vec![
+                revision(3, "updated", &agent, "mcp", "2026-11-27T07:15:00Z"),
+                revision(2, "published", &paula, "admin", "2026-11-21T08:30:00Z"),
+                revision(1, "created", &ada, "admin", "2026-11-21T08:00:00Z"),
+            ],
+        ),
+        (
+            "leaf.spring",
+            "demo-en",
+            vec![
+                revision(2, "scheduled", &paula, "admin", "2026-11-29T09:00:00Z"),
+                revision(1, "created", &paula, "admin", "2026-11-29T08:45:00Z"),
+            ],
+        ),
+        (
+            "leaf.about",
+            "demo-nl",
+            vec![
+                revision(3, "updated", &ada, "cli", "2026-11-10T09:10:00Z"),
+                revision(2, "published", &ada, "cli", "2026-11-10T09:05:00Z"),
+                revision(1, "created", &ada, "cli", "2026-11-10T09:00:00Z"),
+            ],
+        ),
+        (
+            "leaf.home",
+            "demo-en",
+            vec![
+                revision(2, "published", &ada, "cli", "2026-11-10T09:05:00Z"),
+                revision(1, "created", &ada, "cli", "2026-11-10T09:00:00Z"),
+            ],
+        ),
+    ];
+
+    for (name, site, expected) in cases {
+        let page = read_as_ada(
+            &app,
+            "revision_list",
+            json!({ "leaf": fixture_id(name), "site": site }),
+        )
+        .await;
+        let found: Vec<Value> = page["items"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no items: {page}"))
+            .iter()
+            .map(|item| {
+                let actor = item["actor"]
+                    .as_object()
+                    .expect("an actor")
+                    .iter()
+                    .filter(|(_, value)| !value.is_null())
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect::<serde_json::Map<String, Value>>();
+                json!({
+                    "number": item["number"],
+                    "event": item["event"],
+                    "actor": actor,
+                    "source": item["source"],
+                    "at": item["at"],
+                })
+            })
+            .collect();
+        assert_eq!(found, expected, "{name} on {site}: {page:#}");
+    }
+}
+
+#[laravel::test]
+async fn ac_fixt_04_the_audit_log_holds_the_ten_entries_of_the_ux_fixture() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let page = read_as_ada(&app, "audit_list", json!({})).await;
+
+    let mut items = page["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no items: {page}"))
+        .clone();
+    assert_eq!(items.len(), 10, "{page:#}");
+    assert_eq!(page["total"], 10, "{page:#}");
+    // Newest first in the list; the fixture numbers them oldest first.
+    items.reverse();
+    let expected = [
+        ("2026-11-20T09:00:00Z", "user.ada", "admin", "created"),
+        ("2026-11-20T09:30:00Z", "user.paula", "admin", "published"),
+        ("2026-11-21T08:00:00Z", "user.ada", "admin", "created"),
+        ("2026-11-21T08:30:00Z", "user.paula", "admin", "published"),
+        (
+            "2026-11-25T10:00:00Z",
+            "user.ada",
+            "admin",
+            "asset_uploaded",
+        ),
+        (
+            "2026-11-26T12:00:00Z",
+            "user.paula",
+            "admin",
+            "token_created",
+        ),
+        (
+            "2026-11-27T07:15:00Z",
+            "token.contentAgent",
+            "mcp",
+            "updated",
+        ),
+        ("2026-11-28T14:00:00Z", "user.eddie", "admin", "updated"),
+        (
+            "2026-11-29T09:00:00Z",
+            "user.paula",
+            "admin",
+            "scheduled_publish",
+        ),
+        ("2026-11-30T16:00:00Z", "user.ada", "cli", "user_invited"),
+    ];
+    for (n, (item, (at, actor, source, code))) in items.iter().zip(expected).enumerate() {
+        let seq = n + 1;
+        assert_eq!(item["seq"], json!(seq), "{item:#}");
+        assert_eq!(item["at"], json!(at), "entry {seq}: {item:#}");
+        assert_eq!(item["source"], json!(source), "entry {seq}: {item:#}");
+        assert_eq!(item["code"], json!(code), "entry {seq}: {item:#}");
+        let actor_id = if actor.starts_with("token.") {
+            &item["actor"]["token"]
+        } else {
+            &item["actor"]["user"]
+        };
+        assert_eq!(
+            actor_id,
+            &json!(fixture_id(actor).to_string()),
+            "entry {seq}: {item:#}"
+        );
+    }
+}
+
+#[laravel::test]
+async fn ac_fixt_05_users_token_redirects_and_trash_are_those_of_the_ux_fixture() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let users = read_as_ada(&app, "user_list", json!({})).await;
+    let tokens = read_as_ada(
+        &app,
+        "token_list",
+        json!({ "user": fixture_id("user.paula") }),
+    )
+    .await;
+    let redirects = read_as_ada(&app, "redirect_list", json!({ "site": "demo-en" })).await;
+    let trash = read_as_ada(&app, "trash_list", json!({})).await;
+
+    let users = users["items"].as_array().expect("users");
+    assert_eq!(users.len(), 8, "{users:#?}");
+    let status_of = |name: &str| {
+        let id = json!(fixture_id(name).to_string());
+        users
+            .iter()
+            .find(|user| user["id"] == id)
+            .unwrap_or_else(|| panic!("no user {name}"))["status"]
+            .clone()
+    };
+    assert_eq!(status_of("user.ivy"), "invited");
+    assert_eq!(status_of("user.dirk"), "deactivated");
+    for name in [
+        "user.ada",
+        "user.paula",
+        "user.eddie",
+        "user.tess",
+        "user.bob",
+        "user.nora",
+    ] {
+        assert_eq!(status_of(name), "active", "{name}");
+    }
+
+    let tokens = tokens["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no tokens: {tokens}"));
+    assert_eq!(tokens.len(), 1, "{tokens:#?}");
+    assert_eq!(tokens[0]["name"], "Content agent");
+    assert_eq!(tokens[0]["expires_at"], "2026-12-26T12:00:00Z");
+
+    let froms: Vec<&Value> = redirects["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no items: {redirects}"))
+        .iter()
+        .map(|redirect| &redirect["from"])
+        .collect();
+    assert_eq!(froms.len(), 2, "{redirects:#}");
+    for from in ["/about-us", "/old-contact"] {
+        assert!(froms.contains(&&json!(from)), "{from}: {redirects:#}");
+    }
+
+    let items = trash["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no items: {trash}"));
+    assert_eq!(items.len(), 2, "{trash:#}");
+    let mut found: Vec<(Value, Value)> = items
+        .iter()
+        .map(|item| (item["kind"].clone(), item["id"].clone()))
+        .collect();
+    found.sort_by_key(|(kind, _)| kind.to_string());
+    assert_eq!(
+        found,
+        [
+            (
+                json!("asset"),
+                json!(fixture_id("asset.oldBanner").to_string())
+            ),
+            (
+                json!("leaf"),
+                json!(fixture_id("leaf.oldPromo").to_string())
+            ),
+        ],
+        "{trash:#}"
+    );
+}
+
+#[laravel::test]
+async fn ac_fixt_06_the_library_assets_have_their_sizes_dimensions_and_derivatives() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let cases = [
+        ("asset.heroMountains", 421_888_u64, Some((2400, 1600))),
+        ("asset.teamAda", 131_072, Some((800, 800))),
+        ("asset.office", 983_040, Some((1600, 900))),
+        ("asset.unusedBanner", 65_536, Some((1200, 400))),
+        ("asset.priceList", 225_280, None),
+    ];
+
+    for (name, bytes, size) in cases {
+        let id = fixture_id(name);
+        let asset = read_as_ada(&app, "asset_get", json!({ "asset": id })).await;
+        let filename = asset["filename"].as_str().expect("a filename");
+        let original = app.asset_root().join(format!("assets/{id}/{filename}"));
+        let length = std::fs::metadata(&original)
+            .unwrap_or_else(|error| panic!("{}: {error}", original.display()))
+            .len();
+
+        assert_eq!(length, bytes, "{name}");
+        match size {
+            Some((width, height)) => {
+                assert_eq!(
+                    (&asset["width"], &asset["height"]),
+                    (&json!(width), &json!(height)),
+                    "{name}"
+                );
+                let transforms: Vec<&Value> = asset["transforms"]
+                    .as_array()
+                    .expect("transforms")
+                    .iter()
+                    .map(|transform| &transform["transform"])
+                    .collect();
+                assert_eq!(
+                    transforms,
+                    [&json!("card"), &json!("square"), &json!("wide")],
+                    "{name}: {asset:#}"
+                );
+            }
+            None => {
+                assert_eq!(asset["width"], Value::Null, "{name}");
+                assert_eq!(asset["transforms"], json!([]), "{name}");
+            }
+        }
+    }
+}
+
+/// The `_uid`s of the top-level blocks of a document.
+fn top_level_uids(detail: &Value) -> Vec<Value> {
+    detail["fields"]["blocks"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no blocks: {detail}"))
+        .iter()
+        .map(|block| block["_uid"].clone())
+        .collect()
+}
+
+/// The quote of `leaf.about`'s Quote block.
+fn about_quote(detail: &Value) -> Value {
+    detail["fields"]["blocks"]
+        .as_array()
+        .expect("blocks")
+        .iter()
+        .find(|block| block["_type"] == "quote")
+        .unwrap_or_else(|| panic!("no quote: {detail}"))["quote"]
+        .clone()
+}
+
+#[laravel::test]
+async fn ac_fixt_07_the_blocks_of_about_and_the_long_page_are_those_of_the_ux_fixture() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let get = async |name: &str, site: &str, variant: &str| {
+        read_as_ada(
+            &app,
+            "leaf_get",
+            json!({ "leaf": fixture_id(name), "site": site, "variant": variant }),
+        )
+        .await
+    };
+
+    let uids = uuids(&[
+        "uid.aboutHero",
+        "uid.aboutText",
+        "uid.aboutColumns",
+        "uid.aboutQuote",
+        "uid.aboutCta",
+    ]);
+    for site in ["demo-en", "demo-nl"] {
+        for variant in ["draft", "live"] {
+            let detail = get("leaf.about", site, variant).await;
+            assert_eq!(top_level_uids(&detail), uids, "{site} {variant}");
+        }
+    }
+    let dutch_draft = get("leaf.about", "demo-nl", "draft").await;
+    let dutch_live = get("leaf.about", "demo-nl", "live").await;
+    assert_eq!(about_quote(&dutch_draft), "Snel in gebruik, snel live.");
+    assert_ne!(about_quote(&dutch_live), about_quote(&dutch_draft));
+
+    let long = get("leaf.longPage", "demo-en", "draft").await;
+    let blocks = long["fields"]["blocks"].as_array().expect("blocks");
+    assert_eq!(blocks.len(), 60);
+    assert_eq!(blocks[4]["_type"], "columns");
+    assert_eq!(blocks[5]["_type"], "image");
+}
+
+/// Everything AC-FIXT-08 compares, read on one app; `storage().stats()` without `backend` and
+/// `database_bytes`.
+async fn parity_reads(app: &TestApp) -> Vec<(String, Value)> {
+    let ada = app.as_user("ada");
+    let mut reads = Vec::new();
+    let names: Vec<String> = oxleaf::testing::ux::fixture_ids()
+        .into_keys()
+        .filter(|name| name.starts_with("leaf."))
+        .collect();
+    assert_eq!(names.len(), 44);
+    for name in names {
+        for site in ["demo-en", "demo-nl", "brand-b-en"] {
+            let result = ada
+                .read_json(
+                    "leaf_get",
+                    json!({ "leaf": fixture_id(&name), "site": site }),
+                )
+                .await
+                .unwrap_or_else(|error| error.to_json());
+            reads.push((format!("leaf_get {name} {site}"), result));
+        }
+    }
+    for operation in ["asset_list", "user_list", "audit_list"] {
+        let result = ada
+            .read_json(operation, json!({}))
+            .await
+            .unwrap_or_else(|error| panic!("{operation}: {error}"));
+        reads.push((operation.to_owned(), result));
+    }
+    let stats = app.storage().stats().await.expect("stats");
+    let stats = oxleaf::storage::StorageStats {
+        backend: oxleaf::storage::Backend::Sqlite,
+        database_bytes: None,
+        ..stats
+    };
+    reads.push(("stats".to_owned(), json!(format!("{stats:?}"))));
+    reads
+}
+
+#[laravel::test]
+async fn ac_fixt_08_the_ux_seed_reads_the_same_on_sqlite_and_on_postgres() {
+    // The comparison needs both databases at once; the Postgres run is the one in which the
+    // harness's cluster is sure to run.
+    oxleaf::testing::skip_unless_db!(oxleaf::testing::Db::Postgres);
+    let sqlite = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .db(oxleaf::testing::Db::Sqlite)
+        .build()
+        .await;
+    let postgres = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .db(oxleaf::testing::Db::Postgres)
+        .build()
+        .await;
+
+    let on_sqlite = parity_reads(&sqlite).await;
+    let on_postgres = parity_reads(&postgres).await;
+
+    assert_eq!(on_sqlite.len(), on_postgres.len());
+    for ((what, left), (_, right)) in on_sqlite.iter().zip(&on_postgres) {
+        assert_eq!(left, right, "{what}");
+    }
+}
+
+/// An empty, migrated database with `OXLEAF_FIXTURE=ux`, as the `inertia-vue` project starts the
+/// `starter` binary before it loads the seed.
+async fn empty_ux_app() -> TestApp {
+    TestApp::builder().env("OXLEAF_FIXTURE", "ux").build().await
+}
+
+#[laravel::test]
+async fn ac_fixt_09_the_starter_binary_loads_the_ux_seed_with_current_indexes() {
+    let app = empty_ux_app().await;
+
+    let loaded = app
+        .bin("starter")
+        .args(&["oxleaf:fixture:load", "ux"])
+        .run()
+        .await;
+    let check = app
+        .bin("starter")
+        .args(&["oxleaf:index:rebuild", "--check"])
+        .run()
+        .await;
+
+    assert_eq!(loaded.exit_code, 0, "{loaded:?}");
+    assert!(
+        loaded
+            .stdout
+            .lines()
+            .any(|line| line == "loaded ux: 44 leaves, 6 assets, 8 users"),
+        "{loaded:?}"
+    );
+    assert_eq!(check.exit_code, 0, "{check:?}");
+    assert!(check.stdout.contains("indexes are current"), "{check:?}");
+}
+
+#[laravel::test]
+async fn ac_fixt_10_a_second_load_is_refused_and_changes_nothing() {
+    let app = empty_ux_app().await;
+    let first = app
+        .bin("starter")
+        .args(&["oxleaf:fixture:load", "ux"])
+        .run()
+        .await;
+    assert_eq!(first.exit_code, 0, "{first:?}");
+
+    let again = app
+        .bin("starter")
+        .args(&["oxleaf:fixture:load", "ux"])
+        .run()
+        .await;
+
+    assert_eq!(again.exit_code, 11, "{again:?}");
+    assert!(
+        again.stderr.contains("the database is not empty"),
+        "{again:?}"
+    );
+    let ada = oxleaf::action::Principal::admin(
+        oxleaf::id::UserId::from_uuid(fixture_id("user.ada")).expect("never nil"),
+    );
+    let audit = app
+        .as_principal(ada)
+        .read_json("audit_list", json!({}))
+        .await
+        .expect("ada reads the audit log");
+    assert_eq!(
+        audit["items"].as_array().map(Vec::len),
+        Some(10),
+        "{audit:#}"
+    );
+    assert_eq!(audit["total"], 10, "{audit:#}");
+}
+
+#[laravel::test]
+async fn ac_fixt_11_an_unknown_seed_and_a_command_without_test_mode_are_refused() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let unknown = app
+        .bin("starter")
+        .args(&["oxleaf:fixture:load", "nope"])
+        .run()
+        .await;
+    // Without test mode the binary boots with the starter kit's own registration, whose sites need
+    // their origins.
+    let off = app
+        .bin("starter")
+        .args(&["oxleaf:fixture:ids"])
+        .unset("OXLEAF_TEST_MODE")
+        .env("OXLEAF_SITE_EN_URL", "http://localhost:8000")
+        .env("OXLEAF_SITE_NL_URL", "http://localhost:8000")
+        .run()
+        .await;
+
+    assert_eq!(unknown.exit_code, 2, "{unknown:?}");
+    assert_eq!(off.exit_code, 13, "{off:?}");
+}
+
+#[laravel::test]
+async fn ac_fixt_12_the_committed_id_map_is_the_seeds_and_has_every_name_pattern() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let check = app
+        .bin("starter")
+        .args(&[
+            "oxleaf:fixture:ids",
+            "--check",
+            "tests/e2e/fixture-ids.json",
+        ])
+        .run()
+        .await;
+
+    assert_eq!(check.exit_code, 0, "{check:?}");
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/e2e/fixture-ids.json");
+    let map: std::collections::BTreeMap<String, String> =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("the committed map"))
+            .expect("a JSON object of strings");
+    for name in [
+        "leaf.about",
+        "asset.heroMountains",
+        "user.paula",
+        "token.contentAgent",
+        "uid.aboutQuote",
+        "redirect.aboutUs",
+        "redirect.oldContact",
+        "revision.services.demo-en.3",
+    ] {
+        assert_eq!(map.get(name), Some(&fixture_id(name).to_string()), "{name}");
+    }
+    for pattern in ["leaf.", "asset.", "user.", "uid.", "revision."] {
+        assert!(
+            map.keys().any(|name| name.starts_with(pattern)),
+            "no name {pattern}*"
+        );
+    }
+    assert_eq!(
+        map.keys().filter(|name| name.starts_with("leaf.")).count(),
+        44
+    );
+    assert_eq!(
+        map.keys().filter(|name| name.starts_with("asset.")).count(),
+        6
+    );
+    assert_eq!(
+        map.keys().filter(|name| name.starts_with("user.")).count(),
+        8
+    );
+}
+
+#[laravel::test]
+async fn ac_fixt_27_the_bench_10k_seed_has_its_final_counts() {
+    let app = TestApp::fixture(Fixture::Bench10k).await;
+
+    let stats = app.storage().stats().await.expect("stats");
+    let root = read_as_ada(
+        &app,
+        "tree_list",
+        json!({ "site": "demo-en", "parent": fixture_id("leaf.bench.root") }),
+    )
+    .await;
+    let cat07 = read_as_ada(
+        &app,
+        "leaf_list",
+        json!({
+            "site": "demo-en", "panel": "news",
+            "filters": { "category": fixture_id("leaf.bench.cat07") }, "per_page": 1,
+        }),
+    )
+    .await;
+    let mut changed = std::collections::BTreeSet::new();
+    let mut page = 1;
+    loop {
+        let rows = read_as_ada(
+            &app,
+            "leaf_list",
+            json!({
+                "site": "demo-en", "panel": "news", "status": "changed",
+                "page": page, "per_page": 100,
+            }),
+        )
+        .await;
+        let items = item_leaves(&rows);
+        if items.is_empty() {
+            break;
+        }
+        changed.extend(
+            items
+                .into_iter()
+                .map(|leaf| leaf.as_str().map(str::to_owned)),
+        );
+        page += 1;
+    }
+
+    assert_eq!(stats.leaves, 10_044);
+    assert_eq!(stats.leaves_in_trash, 1);
+    assert_eq!(root["total"], 9, "{root:#}");
+    assert_eq!(item_leaves(&root).len(), 9, "{root:#}");
+    assert_eq!(cat07["total"], 449, "{cat07:#}");
+    let generated: std::collections::BTreeSet<Option<String>> = (1..=8980)
+        .filter(|i| i % 10 == 0)
+        .map(|i| Some(fixture_id(&format!("leaf.bench.article{i:05}")).to_string()))
+        .collect();
+    assert_eq!(generated.len(), 898);
+    let changed_generated: std::collections::BTreeSet<Option<String>> =
+        changed.intersection(&generated).cloned().collect();
+    assert_eq!(changed_generated, generated);
+    // Beside them only the UX fixture's own changed article.
+    assert_eq!(changed.len(), 899);
+    assert!(changed.contains(&Some(fixture_id("leaf.helloOxleaf").to_string())));
+}
+
+/// What AC-FIXT-28 compares, read on one app: `leaf_get` of three generated leaves on `demo-en`
+/// and `storage().stats()` without `backend` and `database_bytes`.
+async fn bench_parity_reads(app: &TestApp) -> Vec<Value> {
+    let mut reads = Vec::new();
+    for name in [
+        "leaf.bench.article00001",
+        "leaf.bench.article08980",
+        "leaf.bench.root",
+    ] {
+        reads.push(
+            read_as_ada(
+                app,
+                "leaf_get",
+                json!({ "leaf": fixture_id(name), "site": "demo-en" }),
+            )
+            .await,
+        );
+    }
+    let stats = app.storage().stats().await.expect("stats");
+    let stats = oxleaf::storage::StorageStats {
+        backend: oxleaf::storage::Backend::Sqlite,
+        database_bytes: None,
+        ..stats
+    };
+    reads.push(json!(format!("{stats:?}")));
+    reads
+}
+
+#[laravel::test]
+async fn ac_fixt_28_the_bench_10k_seed_reads_the_same_on_sqlite_and_on_postgres() {
+    // The comparison needs both databases at once; the Postgres run is the one in which the
+    // harness's cluster is sure to run.
+    oxleaf::testing::skip_unless_db!(oxleaf::testing::Db::Postgres);
+    let sqlite = TestApp::builder()
+        .fixture(Fixture::Bench10k)
+        .db(oxleaf::testing::Db::Sqlite)
+        .build()
+        .await;
+    let postgres = TestApp::builder()
+        .fixture(Fixture::Bench10k)
+        .db(oxleaf::testing::Db::Postgres)
+        .build()
+        .await;
+
+    let on_sqlite = bench_parity_reads(&sqlite).await;
+    let on_postgres = bench_parity_reads(&postgres).await;
+
+    assert_eq!(on_sqlite, on_postgres);
+    assert_eq!(
+        on_sqlite[0]["fields"]["published_at"], "2026-11-30T00:00:00Z",
+        "{:#}",
+        on_sqlite[0]
+    );
+}

@@ -66,6 +66,7 @@ pub struct BinCommand<'a> {
     unset: Vec<String>,
     stdin: Option<String>,
     current_dir: Option<PathBuf>,
+    production: bool,
 }
 
 impl<'a> BinCommand<'a> {
@@ -78,7 +79,16 @@ impl<'a> BinCommand<'a> {
             unset: Vec::new(),
             stdin: None,
             current_dir: None,
+            production: false,
         }
+    }
+
+    /// Runs the app's production shape instead: the binary built without the cargo feature
+    /// `testing` that `pnpm harness fixture production <app>` keeps at
+    /// `target/harness/production/<app>`. It gets the same environment.
+    pub fn production(mut self) -> Self {
+        self.production = true;
+        self
     }
 
     /// Adds arguments after the earlier ones.
@@ -206,7 +216,11 @@ impl<'a> BinCommand<'a> {
     /// The command that starts the binary with the run's arguments, working directory and
     /// environment, its standard streams piped.
     fn command(&self, base: &BaseDirectory) -> (PathBuf, Command) {
-        let binary = binary_path(&self.name);
+        let binary = if self.production {
+            paths::harness_dir().join("production").join(&self.name)
+        } else {
+            binary_path(&self.name)
+        };
         assert!(
             binary.is_file(),
             "fixture app binary not found: {}; run: pnpm harness gate build",
