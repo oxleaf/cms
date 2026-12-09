@@ -43,8 +43,10 @@ use crate::schema::{FieldDef, FieldKind, Fields, SchemaDescription, SchemaError}
 )]
 #[serde(rename_all = "snake_case")]
 pub enum TranslateMode {
+    /// `fill_empty`, the default: only the target's empty values take the source's.
     #[default]
     FillEmpty,
+    /// `replace`: every translatable value, block and list item takes the source's.
     Replace,
 }
 
@@ -76,6 +78,7 @@ pub struct MergeCounts {
 pub struct Merged {
     /// The target's `fields` after the merge.
     pub fields: Fields,
+    /// What the merge did: the fields copied and the blocks added and removed.
     pub counts: MergeCounts,
 }
 

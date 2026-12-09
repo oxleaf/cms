@@ -23,7 +23,9 @@ use crate::storage::{Storage, StorageRead};
 ///
 /// `run` is written as `async fn` in an implementation; its future must be `Send`.
 pub trait Read: Sized + Send + Sync + 'static + DeserializeOwned + schemars::JsonSchema {
+    /// What the read returns, in its JSON form on the transports.
     type Output: Serialize + schemars::JsonSchema + Send;
+    /// What the registry and the transports know of the read.
     const META: ReadMeta;
 
     /// Runs the read as `cx.principal()`, filtered by its permissions.
@@ -37,14 +39,18 @@ pub struct ReadMeta {
     pub name: &'static str,
     /// `"LeafGet"`: the input struct's name, the `title` of its input schema.
     pub struct_name: &'static str,
+    /// `"Get a leaf"`: shown by `--help` and as the MCP tool title.
     pub title: &'static str,
+    /// One to three English sentences for agents and `--help`.
     pub description: &'static str,
     /// Any one of these, somewhere: used to list tools and commands.
     pub needs: &'static [Permission],
     /// `true`: `PermissionDenied` (reason `user_only`) for every `Actor::Token` and
     /// `Actor::Extension`.
     pub user_only: bool,
+    /// Has a generated CLI command.
     pub cli: bool,
+    /// Has a generated MCP tool.
     pub mcp: bool,
 }
 
@@ -153,6 +159,7 @@ type RunRead = for<'a> fn(
 /// One read of the registry.
 #[derive(Clone)]
 pub struct ReadEntry {
+    /// The read's `META`.
     pub meta: ReadMeta,
     /// `None` for Oxleaf's own reads; the extension's namespace for an extension's read.
     pub namespace: Option<&'static str>,

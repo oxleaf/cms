@@ -17,86 +17,147 @@ use crate::query::QueryError;
 /// caller may go on using the `Tx`; after `Busy` or `Database` the `Tx` can only be rolled back.
 #[derive(Clone, Debug, PartialEq)]
 pub enum StorageError {
+    /// The app's database is not one storage runs on: another driver, a version that is too old,
+    /// SQLite without FTS5, or a connection whose time precision is below milliseconds.
     UnsupportedDatabase {
+        /// The database as found, such as `MySQL`, `PostgreSQL 13.2` or `SQLite 3.31.0 without
+        /// FTS5`.
         driver: String,
     },
+    /// A checked write expected another version of the working draft than the stored one.
     Stale {
+        /// The stored version of the working draft.
         current: Version,
+        /// Who made the write that produced the stored version.
         actor: StampActor,
+        /// The stored names of that actor.
         names: StampNames,
+        /// When that write happened.
         at: Timestamp,
     },
+    /// The leaf, its localization row on the site, the site, a stored copy or a revision does not
+    /// exist.
     NotFound {
+        /// The leaf that was looked for; `None` when no leaf is known, as for an unknown revision.
         leaf: Option<LeafId>,
+        /// The site that was looked on; `None` when the lookup was not per site.
         site: Option<String>,
     },
+    /// The leaf is in the trash.
     Trashed {
+        /// The leaf in the trash.
         leaf: LeafId,
+        /// The trash item it is in, named by the item's root leaf (the leaf itself for that root).
         item: LeafId,
     },
+    /// The leaf has no localization on the site, only a placeholder.
     NotLocalized {
+        /// The leaf without a localization.
         leaf: LeafId,
+        /// The site it lacks the localization on.
         site: String,
     },
+    /// The leaf already has a localization on the site.
     AlreadyLocalized {
+        /// The leaf that is localized.
         leaf: LeafId,
+        /// The site it is localized on.
         site: String,
     },
+    /// The parent leaf has no localization on the site, so its child cannot get one there.
     ParentNotLocalized {
+        /// The parent without a localization.
         parent: LeafId,
+        /// The site it lacks the localization on.
         site: String,
     },
+    /// The parent leaf is in the trash, so a trash item below it cannot be restored.
     ParentTrashed {
+        /// The parent in the trash.
         parent: LeafId,
     },
+    /// Another leaf outside the trash already has the path on the site.
     PathTaken {
+        /// The site of the path.
         site: String,
+        /// The path within the site.
         path: String,
+        /// The leaf that has the path.
         by: LeafId,
     },
+    /// A publish from the scheduled snapshot found none.
     NoScheduledSnapshot {
+        /// The leaf without a scheduled snapshot.
         leaf: LeafId,
+        /// The site it lacks the snapshot on.
         site: String,
     },
+    /// A move would put the leaf inside its own subtree.
     CycleMove {
+        /// The leaf that was moved.
         leaf: LeafId,
+        /// The new parent, which is the leaf itself or one of its descendants.
         target: LeafId,
     },
+    /// The new parent of a moved or created leaf is in another site group.
     CrossGroup {
+        /// The leaf that was moved or created.
         leaf: LeafId,
+        /// The site group of the new parent.
         target_group: String,
     },
+    /// A move would take the leaf between the site tree and the `/_data` tree.
     AreaMismatch {
+        /// The leaf that was moved.
         leaf: LeafId,
     },
+    /// The leaf, or a leaf below it, would end up deeper than the 32 levels the tree allows.
     TooDeep {
+        /// The depth it would end up at.
         depth: u32,
     },
+    /// A path of the leaf, or of a leaf below it, would be longer than 1,024 bytes.
     PathTooLong {
+        /// The site of the path.
         site: String,
+        /// The length of the path in bytes.
         bytes: usize,
     },
+    /// The slug breaks storage's rules: at most 255 bytes, no `/`, and empty exactly for the root
+    /// leaf.
     InvalidSlug {
+        /// The slug as given.
         slug: String,
     },
+    /// The document cannot be stored, such as one that holds U+0000.
     InvalidDocument {
+        /// Why, in words.
         reason: String,
     },
+    /// The canonical envelope of the document is larger than storage keeps.
     DocumentTooLarge {
+        /// The size of the envelope in bytes.
         bytes: usize,
+        /// The largest size storage keeps, in bytes.
         max: usize,
     },
+    /// The handle names no site of the registry; when a leaf is created, no site group.
     UnknownSite {
+        /// The handle as given.
         site: String,
     },
+    /// The handle names no content type of the schema.
     UnknownContentType {
+        /// The handle as given.
         content_type: String,
     },
     /// A query that is not valid for the schema.
     Query(QueryError),
     /// A lock was not obtained, a deadlock or a serialization failure.
     Busy,
+    /// Any other failure of the database, or a stored row that cannot be read.
     Database {
+        /// The database's message, or what is wrong with the row.
         message: String,
     },
 }

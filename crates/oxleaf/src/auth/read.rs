@@ -59,6 +59,7 @@ pub struct UserList {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UserGet {
+    /// The user's identifier.
     pub user: UserId,
 }
 
@@ -73,6 +74,7 @@ pub struct RoleList {}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RoleGet {
+    /// The role's handle.
     pub role: Handle,
 }
 
@@ -86,12 +88,17 @@ pub struct SessionGet {}
 /// A user as `user_list` lists it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct UserSummary {
+    /// The user's identifier.
     pub id: UserId,
+    /// The user's name.
     pub name: String,
     /// As entered.
     pub email: String,
+    /// Where the user stands: `invited`, `active` or `deactivated`.
     pub status: UserStatus,
+    /// The language of the admin for the user.
     pub admin_language: AdminLanguage,
+    /// The time of the user's last sign-in; `null` for a user who never signed in.
     #[serde(serialize_with = "opt_wire_time")]
     #[schemars(with = "Option<crate::time::WireTime>")]
     pub last_sign_in_at: Option<Timestamp>,
@@ -106,16 +113,24 @@ pub struct UserSummary {
 /// for an invited user, the pending invitation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct UserDetail {
+    /// The user's identifier.
     pub id: UserId,
+    /// The user's name.
     pub name: String,
+    /// As entered.
     pub email: String,
+    /// Where the user stands: `invited`, `active` or `deactivated`.
     pub status: UserStatus,
+    /// The language of the admin for the user.
     pub admin_language: AdminLanguage,
+    /// The time of the user's last sign-in; `null` for a user who never signed in.
     #[serde(serialize_with = "opt_wire_time")]
     #[schemars(with = "Option<crate::time::WireTime>")]
     pub last_sign_in_at: Option<Timestamp>,
+    /// Covers the name, the status and the role assignments.
     #[schemars(range(min = 1))]
     pub version: u64,
+    /// Ordered by role, site group and site handle; a group scope before the sites of the group.
     pub assignments: Vec<RoleAssignment>,
     /// The time of the last versioned change.
     #[serde(serialize_with = "wire_time")]
@@ -134,6 +149,7 @@ pub struct InvitationInfo {
     #[serde(serialize_with = "wire_time")]
     #[schemars(with = "crate::time::WireTime")]
     pub sent_at: Timestamp,
+    /// When the invitation expires.
     #[serde(serialize_with = "wire_time")]
     #[schemars(with = "crate::time::WireTime")]
     pub expires_at: Timestamp,
@@ -144,12 +160,14 @@ pub struct InvitationInfo {
 /// What `role_list` returns: `{ items }`, the registered roles in registration order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct RoleItems {
+    /// The registered roles, in registration order.
     pub items: Vec<RoleSummary>,
 }
 
 /// One role of `role_list`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct RoleSummary {
+    /// The role's handle.
     pub handle: String,
     /// In the reader's admin language: the declared label, else the English one, else the
     /// humanized handle.
@@ -163,8 +181,12 @@ pub struct RoleSummary {
 /// What `role_get` returns.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct RoleDetail {
+    /// The role's handle.
     pub handle: String,
+    /// In the reader's admin language: the declared label, else the English one, else the
+    /// humanized handle.
     pub label: String,
+    /// In the reader's admin language, else English; `null` when none is declared.
     pub description: Option<String>,
     /// `view` included when the role allows any leaf action, in declaration order.
     pub leaf_actions: Vec<LeafAction>,
@@ -178,16 +200,22 @@ pub struct RoleDetail {
 /// One assignment of a role, as `role_get` lists it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct RoleHolder {
+    /// The identifier of the user who holds the assignment.
     pub user: UserId,
+    /// The user's name.
     pub name: String,
+    /// Where the assignment applies.
     pub scope: Scope,
+    /// The panels the assignment's leaf actions are limited to.
     pub panels: PanelLimit,
 }
 
 /// What `session_get` returns.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct SessionView {
+    /// The signed-in user.
     pub user: SessionUser,
+    /// The user's stored admin UI state.
     pub ui_state: UiStateView,
     /// What the user may access.
     pub access: AccessSummary,
@@ -196,10 +224,15 @@ pub struct SessionView {
 /// The signed-in user of [`SessionView`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct SessionUser {
+    /// The user's identifier.
     pub id: UserId,
+    /// The user's name.
     pub name: String,
+    /// The user's email address, as entered.
     pub email: String,
+    /// The language of the admin for the user.
     pub admin_language: AdminLanguage,
+    /// The colour theme of the admin for the user.
     pub theme: Theme,
 }
 
@@ -207,7 +240,9 @@ pub struct SessionUser {
 /// no recent leaf.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct UiStateView {
+    /// The handle of the site the user last used; `null` when none is stored.
     pub last_site: Option<String>,
+    /// Whether the admin sidebar is collapsed; `false` when nothing is stored.
     pub sidebar_collapsed: bool,
     /// Newest first, at most 5; a leaf in the trash, purged or no longer viewable by the user on
     /// that site is left out.

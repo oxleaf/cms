@@ -29,6 +29,9 @@ pub struct TestRequest<'a> {
     content_length: bool,
     /// The user whose new admin session the request carries, from `Acting::request`.
     session: Option<SessionFor>,
+    /// The request header that carries the client's asset version: when the app answers `409`
+    /// with the same header, the request is sent again with its value.
+    asset_version: Option<&'static str>,
 }
 
 /// The user a session-carrying request signs in when it is sent.
@@ -53,9 +56,11 @@ enum Host {
 /// The response to a [`TestRequest`].
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct TestResponse {
+    /// The HTTP status code.
     pub status: u16,
     /// The headers in the order the app sent them, names in lower case.
     pub headers: Vec<(String, String)>,
+    /// The body as the app sent it, in bytes.
     pub body: Vec<u8>,
 }
 
@@ -71,6 +76,7 @@ impl<'a> TestRequest<'a> {
             body: Vec::new(),
             content_length: true,
             session: None,
+            asset_version: None,
         }
     }
 
@@ -135,6 +141,14 @@ impl<'a> TestRequest<'a> {
         self.headers
             .retain(|(existing, _)| !existing.eq_ignore_ascii_case(name));
         self.headers.push((name.to_owned(), value.to_owned()));
+        self
+    }
+
+    /// The request carries the app's current asset version in `header`: when the app refuses the
+    /// version the request sent (none, or the test's own) with a `409` that names the current one
+    /// in the same header, the request is sent again with it.
+    pub(crate) fn asset_version_in(mut self, header: &'static str) -> Self {
+        self.asset_version = Some(header);
         self
     }
 
@@ -208,16 +222,63 @@ impl<'a> TestRequest<'a> {
             Version::HTTP_2 => (format!("{scheme}://{host}{path}"), None),
             _ => (format!("{scheme}://{host}{path}"), Some(&host)),
         };
+        let wire = Wire {
+            method,
+            version: self.version,
+            uri,
+            host: host_header.cloned(),
+            headers: self.headers,
+            body: self.body,
+            content_length: self.content_length,
+        };
+        let Some(version_header) = self.asset_version else {
+            return wire.send(application, None).await;
+        };
+        let first = wire.send(application, None).await;
+        match (first.status, first.header(version_header)) {
+            (409, Some(current)) if !wire.has_header(version_header) => {
+                let current = current.to_owned();
+                wire.send(application, Some((version_header, &current)))
+                    .await
+            }
+            _ => first,
+        }
+    }
+}
+
+/// A request as it goes on the wire, which a request with an asset version may send twice.
+struct Wire {
+    method: Method,
+    version: Version,
+    uri: String,
+    host: Option<String>,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+    content_length: bool,
+}
+
+impl Wire {
+    fn has_header(&self, name: &str) -> bool {
+        self.headers
+            .iter()
+            .any(|(existing, _)| existing.eq_ignore_ascii_case(name))
+    }
+
+    /// Sends the request through the app's router, with a further header (the asset version) when
+    /// one is given, and reads the whole response.
+    async fn send(
+        &self,
+        application: &laravel::Application,
+        version: Option<(&str, &str)>,
+    ) -> TestResponse {
         let mut request = Request::builder()
-            .method(method)
+            .method(self.method.clone())
             .version(self.version)
-            .uri(uri)
+            .uri(&self.uri)
             .body(Body::from(self.body.clone()))
-            .unwrap_or_else(|error| {
-                panic!("the request to {path} on {host} is not valid: {error}")
-            });
+            .unwrap_or_else(|error| panic!("the request to {} is not valid: {error}", self.uri));
         let headers = request.headers_mut();
-        if let Some(host) = host_header {
+        if let Some(host) = &self.host {
             headers.insert(header::HOST, header_value("host", host));
         }
         if !self.body.is_empty() && self.content_length {
@@ -225,6 +286,11 @@ impl<'a> TestRequest<'a> {
         }
         for (name, value) in &self.headers {
             let name = HeaderName::try_from(name.as_str())
+                .unwrap_or_else(|_| panic!("{name:?} is not a header name"));
+            headers.insert(name.clone(), header_value(name.as_str(), value));
+        }
+        if let Some((name, value)) = version {
+            let name = HeaderName::try_from(name)
                 .unwrap_or_else(|_| panic!("{name:?} is not a header name"));
             headers.insert(name.clone(), header_value(name.as_str(), value));
         }
@@ -241,7 +307,7 @@ impl<'a> TestRequest<'a> {
         let (parts, body) = response.into_parts();
         let body = laravel::axum::body::to_bytes(body, usize::MAX)
             .await
-            .unwrap_or_else(|error| panic!("the response body of {path} failed: {error}"));
+            .unwrap_or_else(|error| panic!("the response body of {} failed: {error}", self.uri));
 
         TestResponse {
             status: parts.status.as_u16(),

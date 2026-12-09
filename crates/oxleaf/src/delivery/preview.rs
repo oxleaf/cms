@@ -43,9 +43,11 @@ const TAG_LEN: usize = 32;
 /// What a valid token grants: the working draft of `leaf` on `site` until `expires_at`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreviewClaims {
+    /// The leaf whose working draft the token shows.
     pub leaf: LeafId,
     /// The handle of the site.
     pub site: String,
+    /// When the token stops being valid.
     pub expires_at: Timestamp,
 }
 

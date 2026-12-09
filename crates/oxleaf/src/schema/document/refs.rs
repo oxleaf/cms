@@ -17,7 +17,9 @@ use crate::schema::{Fields, SchemaDescription, SchemaError};
 /// The target of a reference: a leaf or an asset.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum RefTarget {
+    /// A leaf, by its identifier.
     Leaf(LeafId),
+    /// An asset, by its identifier.
     Asset(AssetId),
 }
 
@@ -60,7 +62,9 @@ pub struct Reference {
     /// The schema path of `field`: block identifiers replaced by their block type handles, list
     /// item identifiers removed.
     pub schema_path: String,
+    /// What the reference points at.
     pub target: RefTarget,
+    /// How the document refers to the target.
     pub via: RefVia,
 }
 

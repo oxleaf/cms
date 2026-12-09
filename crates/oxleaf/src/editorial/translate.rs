@@ -24,11 +24,13 @@ use crate::storage::{Document, DraftWrite, LeafSummary, StorageRead as _, Varian
 /// What `TranslateLeaf` returns.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LeafTranslated {
+    /// The translated leaf.
     pub leaf: LeafId,
     /// The target site.
     pub site: String,
     /// The site the content came from.
     pub source: String,
+    /// How the source's content was merged into the target's working draft.
     pub mode: TranslateMode,
     /// The target's working draft was written; `false` when the merge changed nothing.
     pub changed: bool,

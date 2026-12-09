@@ -27,9 +27,13 @@ use crate::storage::Exec;
 /// An asset as leaf props carry it, for one site. Its JSON form is `AssetRef`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ResolvedAsset {
+    /// The identifier of the asset.
     pub id: AssetId,
+    /// The asset kind.
     pub kind: AssetKind,
+    /// The normalized filename, with its extension.
     pub filename: String,
+    /// The media type of the file, from its file type.
     pub media_type: String,
     /// Bytes.
     pub size: u64,
@@ -37,6 +41,7 @@ pub struct ResolvedAsset {
     pub url: String,
     /// Display pixels; `None` when the asset is no image.
     pub width: Option<u32>,
+    /// Display pixels; `None` when the asset is no image.
     pub height: Option<u32>,
     /// For the site asked for; `""` when empty.
     pub alt: String,
@@ -44,6 +49,7 @@ pub struct ResolvedAsset {
     pub title: String,
     /// The same on every site; `""` when empty.
     pub credit: String,
+    /// The point a crop keeps in view; `Some` for an image, `None` otherwise.
     pub focal_point: Option<FocalPoint>,
     /// One entry per registered transform of a transformable image, by handle; empty otherwise.
     pub transforms: BTreeMap<String, ResolvedTransform>,
@@ -59,6 +65,7 @@ pub struct ResolvedTransform {
     pub src: String,
     /// The intrinsic size of `src`.
     pub width: u32,
+    /// The intrinsic height of `src`, in pixels.
     pub height: u32,
     /// One entry per format, best first; the last entry is the fallback format.
     pub sources: Vec<ImageSource>,

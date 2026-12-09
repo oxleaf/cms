@@ -14,7 +14,10 @@ use crate::schema::{AssetKind, FieldDef, FieldKind, OptionDef, SchemaDescription
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangeClass {
+    /// The change can make stored content unreadable, left out on read or save-blocking; wire form
+    /// `breaking`.
     Breaking,
+    /// The change leaves stored content as readable and saveable as before; wire form `safe`.
     Safe,
 }
 
@@ -34,6 +37,7 @@ impl ChangeClass {
 pub struct Change {
     /// The change key, such as `content-type.article.field.summary.removed`.
     pub key: String,
+    /// Whether the change is breaking or safe.
     pub class: ChangeClass,
     /// Whether the change takes effect in lists and search only after `oxleaf:index:rebuild`.
     pub reindex: bool,
@@ -45,6 +49,7 @@ pub struct Change {
 /// The changes between a snapshot and the running code, ascending by key.
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize)]
 pub struct SchemaDiff {
+    /// Every change, ascending by key.
     pub changes: Vec<Change>,
 }
 

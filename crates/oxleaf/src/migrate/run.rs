@@ -25,9 +25,11 @@ pub struct RunOptions {
 /// A migration that ran, with the stored copies whose JSON it changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppliedMigration {
+    /// The migration's ID.
     pub id: String,
     /// Working drafts, live versions and scheduled snapshots.
     pub documents_changed: u64,
+    /// The number of revisions whose JSON it changed.
     pub revisions_changed: u64,
 }
 
@@ -44,13 +46,19 @@ pub struct MigrationReport {
 /// the same run, which stay applied. The failed migration changed nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MigrationFailure {
+    /// The ID of the migration that failed; empty when reading the recorded migrations failed
+    /// before any migration ran.
     pub id: String,
     /// The stored copy a closure or a write failed on; `None` for a failure outside one (a
     /// content type rename, the record of the migration, the commit).
     pub leaf: Option<LeafId>,
+    /// The handle of the site of the stored copy; `None` when `leaf` is `None`.
     pub site: Option<String>,
+    /// Which stored copy of the leaf on the site it was; `None` when `leaf` is `None`.
     pub variant: Option<DocVariant>,
+    /// What went wrong, as text, such as the message of the closure's error.
     pub message: String,
+    /// The migrations that ran before it in the same run and stay applied, in the order they ran.
     pub applied_before: Vec<AppliedMigration>,
 }
 

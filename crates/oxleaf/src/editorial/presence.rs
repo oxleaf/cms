@@ -44,7 +44,9 @@ const KEPT: SignedDuration = SignedDuration::from_hours(1);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PresencePoll {
+    /// The leaf to poll.
     pub leaf: LeafId,
+    /// The handle of the site the leaf is open on.
     pub site: Handle,
 }
 
@@ -55,6 +57,7 @@ pub struct PresencePoll {
 pub struct PresenceState {
     /// The working draft's version on the site.
     pub version: Option<Version>,
+    /// The status of the leaf on the site.
     pub status: Option<Status>,
     /// The time of the last write of the working draft.
     #[serde(serialize_with = "crate::time::serialize_option")]
@@ -72,7 +75,9 @@ pub struct PresenceState {
 /// Who moved a leaf to the trash, and when.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct TrashedInfo {
+    /// Who moved the leaf to the trash, with the names stored then.
     pub by: ActorRef,
+    /// When the leaf was moved to the trash.
     #[serde(serialize_with = "crate::time::serialize")]
     #[schemars(with = "crate::time::WireTime")]
     pub at: Timestamp,
@@ -81,8 +86,11 @@ pub struct TrashedInfo {
 /// Another user who has the leaf open: the site of their latest poll.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct PresentUser {
+    /// The other user's identifier.
     pub user: UserId,
+    /// The other user's name.
     pub name: String,
+    /// The handle of the site of the user's latest poll.
     pub site: String,
 }
 

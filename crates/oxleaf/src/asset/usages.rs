@@ -37,9 +37,13 @@ pub struct AssetUsageList {
 /// One leaf on one site that refers to the asset.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct AssetUsage {
+    /// The leaf that refers to the asset.
     pub leaf: LeafId,
+    /// The handle of the site.
     pub site: String,
+    /// The handle of the site group the site belongs to.
     pub site_group: String,
+    /// The handle of the leaf's content type.
     pub content_type: String,
     /// The leaf's title on the site: its working draft's.
     pub title: String,

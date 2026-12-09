@@ -36,6 +36,7 @@ pub struct RedirectList {
 /// One redirect of `redirect_list`: the redirect and, for a leaf target, the leaf.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct RedirectListItem {
+    /// The redirect; its members are flattened into this object.
     #[serde(flatten)]
     pub redirect: Redirect,
     /// The target leaf; `null` for a URL target.
@@ -45,12 +46,14 @@ pub struct RedirectListItem {
 /// The target leaf of a redirect in `redirect_list`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct RedirectLeaf {
+    /// The identifier of the target leaf.
     pub id: LeafId,
     /// The working draft's title on the redirect's site; `null` for a leaf in the trash or without
     /// a localization there.
     pub title: Option<String>,
     /// The current path on the redirect's site; `null` when `title` is.
     pub path: Option<String>,
+    /// Whether the target leaf is in the trash.
     pub in_trash: bool,
 }
 

@@ -1,0 +1,45 @@
+# Oxleaf Starter
+
+A website on [Oxleaf](https://github.com/oxleaf/cms): a Laravel Rust app with the Oxleaf CMS, an Inertia Vue site with server-side rendering and Tailwind CSS. It ships an English and a Dutch site, a content model with pages, articles, categories, a menu and settings, and optional demo content.
+
+## Getting started
+
+You need Rust (the toolchain of `rust-toolchain.toml`) and Node. Then:
+
+```
+cp .env.example .env
+cargo run -- key:generate
+npm install
+cargo run -- migrate
+cargo run -- oxleaf:user --email you@example.com --name "Your Name"
+cargo run -- db:seed            # optional demo content
+npm run dev                     # in one terminal
+cargo run                       # in another; or `laravel dev` for both
+```
+
+The site answers on `http://localhost:8000/` (English) and `http://localhost:8000/nl/` (Dutch), the admin on `/admin` and the MCP server on `/mcp`. Sign in to the admin with the user you created.
+
+## What is where
+
+- `src/content/` and `src/oxleaf.rs`: the content model, the sites, panels, roles and image transforms. This is code: change it here, check the change with `cargo run -- oxleaf:schema:diff`, and ship it with a deploy.
+- `resources/js/`: the Vue site. One page per content type in `pages/`, one component per block type in `blocks/`, the layout in `components/`, and the site's own texts in `strings.ts`.
+- `database/oxleaf-schema.json` and `resources/js/types/oxleaf.d.ts`: the schema snapshot and the site's field types, both generated and committed.
+- `src/seed.rs`: the demo content behind `db:seed`.
+- `tests/site.rs`: an example test of the site.
+- `AGENTS.md` and `.agents/skills/`: instructions for coding agents, with two skills for Oxleaf.
+
+Menus, categories, settings and which blocks a page uses are content: editors change them in the admin, agents through MCP or the CLI.
+
+## Deploying
+
+- [Laravel Cloud](docs/deploy-laravel-cloud.md)
+- [Docker](docs/deploy-docker.md)
+- [A server of your own](docs/deploy-vps.md)
+
+The CI workflow in `.github/workflows/ci.yml` checks formatting, lints, tests, the frontend build, the schema snapshot, and the crates for known advisories and unknown sources.
+
+Prefer server-rendered templates to a JavaScript frontend? Run `oxleaf:install --renderer minijinja` in a Laravel Rust app instead; the `minijinja` and `site-c` example apps in the Oxleaf repository show how such a site looks.
+
+## License
+
+MIT, see `LICENSE`.

@@ -11,7 +11,8 @@
     "noUncheckedIndexedAccess": true,
     "noFallthroughCasesInSwitch": true,
     "noImplicitOverride": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "paths": { "@oxleaf/core": ["../core/src/index.ts"] }
   },
   "include": ["src/**/*.ts", "src/**/*.tsx"]
 }

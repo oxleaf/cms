@@ -59,19 +59,24 @@ pub(crate) mod keys {
 /// A redirect of one site.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct Redirect {
+    /// The identifier of the redirect.
     pub id: RedirectId,
     /// The site handle.
     pub site: String,
     /// The path within the site, normalized: no trailing slash except for `/`.
     pub from: String,
+    /// Where the redirect leads.
     pub to: RedirectTarget,
     /// 301 or 302, as a number.
     #[serde(rename = "type")]
     pub status: RedirectStatus,
+    /// How the redirect came to be: written when a published path changed, or by hand.
     pub origin: RedirectOrigin,
+    /// When the redirect was created.
     #[serde(serialize_with = "crate::time::serialize")]
     #[schemars(with = "crate::time::WireTime")]
     pub created_at: Timestamp,
+    /// When the redirect was last changed.
     #[serde(serialize_with = "crate::time::serialize")]
     #[schemars(with = "crate::time::WireTime")]
     pub updated_at: Timestamp,

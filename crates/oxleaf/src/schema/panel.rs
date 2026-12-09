@@ -486,6 +486,7 @@ pub trait PanelPaths {
 /// The root of a resolved panel.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PanelRoot {
+    /// The leaf the panel's path resolves to.
     Leaf(LeafId),
     /// The `/_data` system node.
     Data,
@@ -495,6 +496,7 @@ pub enum PanelRoot {
 /// "Open in {panel}" when a list panel lists its children.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ExcludedBranch {
+    /// The excluded leaf.
     pub leaf: LeafId,
     /// The handle of the first list panel of the group whose `from` resolves to the same leaf.
     pub list_panel: Option<String>,
@@ -505,13 +507,17 @@ pub struct ExcludedBranch {
 pub struct ResolvedPanel {
     /// `None` when the panel's path resolves to nothing: the panel then includes no leaf.
     pub root: Option<PanelRoot>,
+    /// A tree panel's excluded paths that resolve to a leaf, in the order of its `exclude`; empty
+    /// for the other kinds.
     pub excluded: Vec<ExcludedBranch>,
 }
 
 /// Where a leaf sits in its tree.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct LeafPlace<'a> {
+    /// The leaf.
     pub id: LeafId,
+    /// The handle of the leaf's content type.
     pub content_type: &'a str,
     /// The parent first, then upwards; without the system node.
     pub ancestors: &'a [LeafId],

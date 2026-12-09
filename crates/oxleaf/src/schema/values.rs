@@ -29,11 +29,13 @@ use crate::id::{AssetId, LeafId, parse_uuid};
 pub struct Uid(Uuid);
 
 impl Uid {
+    /// The identifier with this UUID.
     #[must_use]
     pub const fn from_uuid(uuid: Uuid) -> Uid {
         Uid(uuid)
     }
 
+    /// The identifier's UUID.
     #[must_use]
     pub const fn as_uuid(&self) -> Uuid {
         self.0
@@ -68,7 +70,9 @@ impl fmt::Debug for Uid {
 /// A block or a list item with its `_uid`.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Item<T> {
+    /// The block's or item's `_uid`.
     pub uid: Uid,
+    /// The typed value of the block or item.
     pub value: T,
 }
 
@@ -180,6 +184,7 @@ impl<T: ContentType> RelTarget for T {
 pub struct Rel<T: RelTarget = AnyLeaf>(LeafId, PhantomData<fn() -> T>);
 
 impl<T: RelTarget> Rel<T> {
+    /// A reference to the leaf with this identifier.
     #[must_use]
     pub const fn new(id: LeafId) -> Self {
         Rel(id, PhantomData)
@@ -225,6 +230,7 @@ impl<T: RelTarget> fmt::Debug for Rel<T> {
 pub struct Email(String);
 
 impl Email {
+    /// The address as text.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
@@ -296,6 +302,7 @@ impl RichText {
         RichText(empty_document())
     }
 
+    /// The document as JSON.
     #[must_use]
     pub fn as_value(&self) -> &Value {
         &self.0
@@ -328,21 +335,34 @@ fn profile(attrs: &FieldAttrs<'_>) -> RichTextProfile {
 /// The value of a link field.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Link {
+    /// A link to a leaf; stored with `"type": "page"`.
     Page {
+        /// The leaf the link points at.
         leaf: LeafId,
+        /// The link's text; `None` for none. An empty text is stored as `null`.
         text: Option<String>,
     },
+    /// A link to a URL; stored with `"type": "url"`.
     Url {
+        /// The URL.
         url: String,
+        /// Whether the link opens in a new tab.
         new_tab: bool,
+        /// The link's text; `None` for none. An empty text is stored as `null`.
         text: Option<String>,
     },
+    /// A link to an email address; stored with `"type": "email"`.
     Email {
+        /// The email address.
         email: String,
+        /// The link's text; `None` for none. An empty text is stored as `null`.
         text: Option<String>,
     },
+    /// A link to a phone number; stored with `"type": "phone"`.
     Phone {
+        /// The phone number.
         phone: String,
+        /// The link's text; `None` for none. An empty text is stored as `null`.
         text: Option<String>,
     },
 }

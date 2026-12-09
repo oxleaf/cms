@@ -36,8 +36,11 @@ use crate::storage::{self, LeafSummary, StorageRead, Tx};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum LocalizationState {
+    /// `absent`: the leaf was never enabled on the site.
     Absent,
+    /// `enabled`: the localization and every ancestor's are switched on.
     Enabled,
+    /// `disabled`: the localization is switched off, by itself or through an ancestor.
     Disabled,
 }
 
@@ -56,7 +59,9 @@ impl LocalizationState {
 /// A leaf on one site of its group.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct LocalizationInfo {
+    /// The handle of the site.
     pub site: String,
+    /// The leaf's state on the site.
     pub state: LocalizationState,
     /// The current slug; `None` when absent.
     pub slug: Option<String>,

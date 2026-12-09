@@ -201,8 +201,11 @@ fn with_state(
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ActorKind {
+    /// `user`: a user acting in person.
     User,
+    /// `token`: an agent token, acting for its owner.
     Token,
+    /// `system`: Oxleaf's own code where no user can act.
     System,
     /// An extension's own code.
     Extension,

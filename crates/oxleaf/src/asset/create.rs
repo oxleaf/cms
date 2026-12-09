@@ -44,6 +44,7 @@ use crate::schema::{FieldPath, Problem, Tier};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateAsset {
+    /// The identifier of the upload to finalize, as `upload_url` answered it.
     pub upload: UploadId,
 }
 

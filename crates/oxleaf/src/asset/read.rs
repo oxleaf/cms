@@ -63,10 +63,13 @@ pub struct AssetList {
 /// One page of `asset_list`.
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct AssetPage {
+    /// The assets on this page, in the requested sort order.
     pub items: Vec<AssetView>,
     /// Every asset that matches the filters, on every page.
     pub total: u64,
+    /// The number of this page, from 1.
     pub page: u32,
+    /// The most assets a page holds.
     pub per_page: u32,
 }
 
@@ -74,6 +77,7 @@ pub struct AssetPage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AssetGet {
+    /// The identifier of the asset to read.
     pub asset: AssetId,
 }
 

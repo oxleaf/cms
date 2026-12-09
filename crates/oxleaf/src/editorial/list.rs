@@ -39,6 +39,7 @@ const STATUS: &str = "status";
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LeafList {
+    /// The handle of the site to list on.
     pub site: Handle,
     /// The handle of a list panel of the site's group.
     pub panel: Handle,
@@ -71,6 +72,7 @@ pub struct LeafList {
 /// One row of a list panel: the leaf as a list row, and the values of the panel's columns.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct LeafListRow {
+    /// The leaf as a list row; its members sit at the top level of the row.
     #[serde(flatten)]
     pub summary: LeafSummary,
     /// Each column of the panel other than `title` and `status`: the field's value in the read form

@@ -1,0 +1,1354 @@
+{
+  "oxleaf_snapshot": 1,
+  "migrations": [],
+  "site_groups": [
+    {
+      "handle": "main",
+      "sites": [
+        "en",
+        "nl"
+      ]
+    }
+  ],
+  "schema": {
+    "oxleaf_schema": 1,
+    "content_types": [
+      {
+        "handle": "article",
+        "label": {
+          "en": "Article",
+          "nl": "Artikel"
+        },
+        "label_plural": {
+          "en": "Articles",
+          "nl": "Artikelen"
+        },
+        "icon": null,
+        "routable": true,
+        "children": [],
+        "title": "title",
+        "page": "Article",
+        "preview": {
+          "target": "own",
+          "path": null
+        },
+        "tabs": [
+          {
+            "handle": "content",
+            "label": {
+              "en": "Content",
+              "nl": "Inhoud"
+            }
+          },
+          {
+            "handle": "seo",
+            "label": {
+              "en": "SEO"
+            }
+          }
+        ],
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title",
+              "nl": "Titel"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "summary",
+            "type": "text",
+            "label": {
+              "en": "Summary",
+              "nl": "Samenvatting"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": true,
+              "max": 300
+            }
+          },
+          {
+            "handle": "published_at",
+            "type": "date-time",
+            "label": {
+              "en": "Published at",
+              "nl": "Publicatiedatum"
+            },
+            "help": null,
+            "required": true,
+            "shared": true,
+            "indexed": true,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {
+              "precision": "date-time"
+            }
+          },
+          {
+            "handle": "category",
+            "type": "relation",
+            "label": {
+              "en": "Category",
+              "nl": "Categorie"
+            },
+            "help": null,
+            "required": true,
+            "shared": true,
+            "indexed": true,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {
+              "to": [
+                "category"
+              ],
+              "multiple": false,
+              "min": null,
+              "max": null
+            }
+          },
+          {
+            "handle": "hero_image",
+            "type": "asset",
+            "label": {
+              "en": "Hero image",
+              "nl": "Hoofdafbeelding"
+            },
+            "help": null,
+            "required": false,
+            "shared": true,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": null,
+            "options": {
+              "accept": [
+                "image"
+              ],
+              "multiple": false,
+              "min": null,
+              "max": null
+            }
+          },
+          {
+            "handle": "body",
+            "type": "rich-text",
+            "label": {
+              "en": "Body",
+              "nl": "Tekst"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": {
+              "type": "doc",
+              "content": [
+                {
+                  "type": "paragraph"
+                }
+              ]
+            },
+            "options": {
+              "nodes": [
+                "heading",
+                "bulletList",
+                "orderedList",
+                "listItem",
+                "blockquote",
+                "hardBreak"
+              ],
+              "marks": [
+                "link",
+                "bold",
+                "italic"
+              ],
+              "heading_levels": [
+                2,
+                3
+              ],
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          },
+          {
+            "handle": "seo",
+            "type": "struct",
+            "label": {
+              "en": "SEO"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "seo",
+            "width": "full",
+            "default": {
+              "meta_title": "",
+              "meta_description": "",
+              "og_image": null,
+              "no_index": false
+            },
+            "options": {
+              "group": "seo"
+            }
+          }
+        ]
+      },
+      {
+        "handle": "category",
+        "label": {
+          "en": "Category",
+          "nl": "Categorie"
+        },
+        "label_plural": {
+          "en": "Categories",
+          "nl": "Categorieën"
+        },
+        "icon": null,
+        "routable": true,
+        "children": [],
+        "title": "title",
+        "page": "Category",
+        "preview": {
+          "target": "own",
+          "path": null
+        },
+        "tabs": [],
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 60
+            }
+          },
+          {
+            "handle": "description",
+            "type": "text",
+            "label": {
+              "en": "Description"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": true,
+              "max": 300
+            }
+          }
+        ]
+      },
+      {
+        "handle": "menu",
+        "label": {
+          "en": "Menu",
+          "nl": "Menu"
+        },
+        "label_plural": {
+          "en": "Menus"
+        },
+        "icon": null,
+        "routable": false,
+        "children": [],
+        "title": "title",
+        "page": null,
+        "preview": {
+          "target": "path",
+          "path": "/"
+        },
+        "tabs": [],
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title",
+              "nl": "Titel"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": true,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "items",
+            "type": "list",
+            "label": {
+              "en": "Items"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": [],
+            "options": {
+              "group": "menu-item",
+              "min": null,
+              "max": 8
+            }
+          }
+        ]
+      },
+      {
+        "handle": "page",
+        "label": {
+          "en": "Page",
+          "nl": "Pagina"
+        },
+        "label_plural": {
+          "en": "Pages",
+          "nl": "Pagina's"
+        },
+        "icon": null,
+        "routable": true,
+        "children": [
+          "page",
+          "article",
+          "category"
+        ],
+        "title": "title",
+        "page": "Page",
+        "preview": {
+          "target": "own",
+          "path": null
+        },
+        "tabs": [
+          {
+            "handle": "content",
+            "label": {
+              "en": "Content",
+              "nl": "Inhoud"
+            }
+          },
+          {
+            "handle": "seo",
+            "label": {
+              "en": "SEO"
+            }
+          }
+        ],
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title",
+              "nl": "Titel"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "blocks",
+            "type": "blocks",
+            "label": {
+              "en": "Blocks",
+              "nl": "Blokken"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "content",
+            "width": "full",
+            "default": [],
+            "options": {
+              "blocks": [
+                "hero",
+                "columns",
+                "text",
+                "quote",
+                "cta",
+                "image",
+                "gallery"
+              ],
+              "groups": [
+                {
+                  "handle": "layout",
+                  "label": {
+                    "en": "Layout",
+                    "nl": "Indeling"
+                  },
+                  "blocks": [
+                    "hero",
+                    "columns"
+                  ]
+                },
+                {
+                  "handle": "content",
+                  "label": {
+                    "en": "Content",
+                    "nl": "Inhoud"
+                  },
+                  "blocks": [
+                    "text",
+                    "quote",
+                    "cta"
+                  ]
+                },
+                {
+                  "handle": "media",
+                  "label": {
+                    "en": "Media"
+                  },
+                  "blocks": [
+                    "image",
+                    "gallery"
+                  ]
+                }
+              ],
+              "min": null,
+              "max": 80
+            }
+          },
+          {
+            "handle": "seo",
+            "type": "struct",
+            "label": {
+              "en": "SEO"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": "seo",
+            "width": "full",
+            "default": {
+              "meta_title": "",
+              "meta_description": "",
+              "og_image": null,
+              "no_index": false
+            },
+            "options": {
+              "group": "seo"
+            }
+          }
+        ]
+      },
+      {
+        "handle": "settings",
+        "label": {
+          "en": "Settings",
+          "nl": "Instellingen"
+        },
+        "label_plural": {
+          "en": "Settingss"
+        },
+        "icon": null,
+        "routable": false,
+        "children": [],
+        "title": "title",
+        "page": null,
+        "preview": {
+          "target": "none",
+          "path": null
+        },
+        "tabs": [],
+        "fields": [
+          {
+            "handle": "title",
+            "type": "text",
+            "label": {
+              "en": "Title",
+              "nl": "Titel"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": true,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 120
+            }
+          },
+          {
+            "handle": "site_name",
+            "type": "text",
+            "label": {
+              "en": "Site name"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 80
+            }
+          },
+          {
+            "handle": "contact_email",
+            "type": "email",
+            "label": {
+              "en": "Contact email"
+            },
+            "help": null,
+            "required": false,
+            "shared": true,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {}
+          },
+          {
+            "handle": "social_links",
+            "type": "list",
+            "label": {
+              "en": "Social links"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": [],
+            "options": {
+              "group": "social-link",
+              "min": null,
+              "max": 5
+            }
+          }
+        ]
+      }
+    ],
+    "blocks": [
+      {
+        "handle": "column",
+        "label": {
+          "en": "Column",
+          "nl": "Kolom"
+        },
+        "label_plural": {
+          "en": "Columns"
+        },
+        "help": {
+          "en": "One column of a Columns block."
+        },
+        "icon": "rectangle-vertical",
+        "fields": [
+          {
+            "handle": "content",
+            "type": "blocks",
+            "label": {
+              "en": "Content"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": [],
+            "options": {
+              "blocks": [
+                "text",
+                "image"
+              ],
+              "groups": [],
+              "min": null,
+              "max": 3
+            }
+          }
+        ]
+      },
+      {
+        "handle": "columns",
+        "label": {
+          "en": "Columns",
+          "nl": "Kolommen"
+        },
+        "label_plural": {
+          "en": "Columnss"
+        },
+        "help": {
+          "en": "Two to four columns side by side."
+        },
+        "icon": "columns-2",
+        "fields": [
+          {
+            "handle": "columns",
+            "type": "blocks",
+            "label": {
+              "en": "Columns"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": [],
+            "options": {
+              "blocks": [
+                "column"
+              ],
+              "groups": [],
+              "min": 2,
+              "max": 4
+            }
+          }
+        ]
+      },
+      {
+        "handle": "cta",
+        "label": {
+          "en": "Call to action",
+          "nl": "Call-to-action"
+        },
+        "label_plural": {
+          "en": "Call to actions"
+        },
+        "help": {
+          "en": "A button that links somewhere."
+        },
+        "icon": "megaphone",
+        "fields": [
+          {
+            "handle": "label",
+            "type": "text",
+            "label": {
+              "en": "Label"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 40
+            }
+          },
+          {
+            "handle": "link",
+            "type": "link",
+            "label": {
+              "en": "Link"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "handle": "gallery",
+        "label": {
+          "en": "Gallery",
+          "nl": "Galerij"
+        },
+        "label_plural": {
+          "en": "Gallerys"
+        },
+        "help": {
+          "en": "Two to six images."
+        },
+        "icon": "images",
+        "fields": [
+          {
+            "handle": "images",
+            "type": "asset",
+            "label": {
+              "en": "Images"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": [],
+            "options": {
+              "accept": [
+                "image"
+              ],
+              "multiple": true,
+              "min": 2,
+              "max": 6
+            }
+          }
+        ]
+      },
+      {
+        "handle": "hero",
+        "label": {
+          "en": "Hero"
+        },
+        "label_plural": {
+          "en": "Heros"
+        },
+        "help": {
+          "en": "A large heading with a subheading and an image."
+        },
+        "icon": "panel-top",
+        "fields": [
+          {
+            "handle": "heading",
+            "type": "text",
+            "label": {
+              "en": "Heading"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 80
+            }
+          },
+          {
+            "handle": "subheading",
+            "type": "text",
+            "label": {
+              "en": "Subheading"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 160
+            }
+          },
+          {
+            "handle": "image",
+            "type": "asset",
+            "label": {
+              "en": "Image"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "accept": [
+                "image"
+              ],
+              "multiple": false,
+              "min": null,
+              "max": null
+            }
+          }
+        ]
+      },
+      {
+        "handle": "image",
+        "label": {
+          "en": "Image",
+          "nl": "Afbeelding"
+        },
+        "label_plural": {
+          "en": "Images"
+        },
+        "help": {
+          "en": "One image with a caption."
+        },
+        "icon": "image",
+        "fields": [
+          {
+            "handle": "image",
+            "type": "asset",
+            "label": {
+              "en": "Image"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "accept": [
+                "image"
+              ],
+              "multiple": false,
+              "min": null,
+              "max": null
+            }
+          },
+          {
+            "handle": "caption",
+            "type": "text",
+            "label": {
+              "en": "Caption"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 160
+            }
+          }
+        ]
+      },
+      {
+        "handle": "quote",
+        "label": {
+          "en": "Quote",
+          "nl": "Citaat"
+        },
+        "label_plural": {
+          "en": "Quotes"
+        },
+        "help": {
+          "en": "A quotation and its author."
+        },
+        "icon": "quote",
+        "fields": [
+          {
+            "handle": "quote",
+            "type": "text",
+            "label": {
+              "en": "Quote"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 280
+            }
+          },
+          {
+            "handle": "author",
+            "type": "text",
+            "label": {
+              "en": "Author"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 80
+            }
+          }
+        ]
+      },
+      {
+        "handle": "text",
+        "label": {
+          "en": "Text",
+          "nl": "Tekst"
+        },
+        "label_plural": {
+          "en": "Texts"
+        },
+        "help": {
+          "en": "Formatted text."
+        },
+        "icon": "text",
+        "fields": [
+          {
+            "handle": "body",
+            "type": "rich-text",
+            "label": {
+              "en": "Body"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": {
+              "type": "doc",
+              "content": [
+                {
+                  "type": "paragraph"
+                }
+              ]
+            },
+            "options": {
+              "nodes": [
+                "heading",
+                "bulletList",
+                "orderedList",
+                "listItem",
+                "blockquote",
+                "hardBreak"
+              ],
+              "marks": [
+                "link",
+                "bold",
+                "italic"
+              ],
+              "heading_levels": [
+                2,
+                3
+              ],
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "groups": [
+      {
+        "handle": "menu-item",
+        "label": {
+          "en": "Menu item"
+        },
+        "fields": [
+          {
+            "handle": "label",
+            "type": "text",
+            "label": {
+              "en": "Label"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 40
+            }
+          },
+          {
+            "handle": "link",
+            "type": "link",
+            "label": {
+              "en": "Link"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "handle": "seo",
+        "label": {
+          "en": "SEO"
+        },
+        "fields": [
+          {
+            "handle": "meta_title",
+            "type": "text",
+            "label": {
+              "en": "Meta title"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": false,
+              "max": 60
+            }
+          },
+          {
+            "handle": "meta_description",
+            "type": "text",
+            "label": {
+              "en": "Meta description"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": "",
+            "options": {
+              "multiline": true,
+              "max": 160
+            }
+          },
+          {
+            "handle": "og_image",
+            "type": "asset",
+            "label": {
+              "en": "OG image",
+              "nl": "Deelafbeelding"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "accept": [
+                "image"
+              ],
+              "multiple": false,
+              "min": null,
+              "max": null
+            }
+          },
+          {
+            "handle": "no_index",
+            "type": "boolean",
+            "label": {
+              "en": "Hide from search engines",
+              "nl": "Verbergen voor zoekmachines"
+            },
+            "help": null,
+            "required": false,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": false,
+            "options": {}
+          }
+        ]
+      },
+      {
+        "handle": "social-link",
+        "label": {
+          "en": "Social link"
+        },
+        "fields": [
+          {
+            "handle": "network",
+            "type": "select",
+            "label": {
+              "en": "Network"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "options": [
+                {
+                  "value": "mastodon",
+                  "label": {
+                    "en": "Mastodon"
+                  }
+                },
+                {
+                  "value": "linkedin",
+                  "label": {
+                    "en": "LinkedIn"
+                  }
+                },
+                {
+                  "value": "github",
+                  "label": {
+                    "en": "GitHub"
+                  }
+                }
+              ],
+              "nullable": true
+            }
+          },
+          {
+            "handle": "link",
+            "type": "link",
+            "label": {
+              "en": "Link"
+            },
+            "help": null,
+            "required": true,
+            "shared": false,
+            "indexed": false,
+            "implicit": false,
+            "tab": null,
+            "width": "full",
+            "default": null,
+            "options": {
+              "link_types": [
+                "page",
+                "url",
+                "email",
+                "phone"
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "panels": [
+      {
+        "site_group": "main",
+        "sections": [
+          {
+            "heading": {
+              "en": "Content"
+            },
+            "panels": [
+              {
+                "handle": "pages",
+                "kind": "tree",
+                "label": {
+                  "en": "Pages",
+                  "nl": "Pagina's"
+                },
+                "from": "/",
+                "content_type": null,
+                "sort": null,
+                "columns": [],
+                "exclude": [
+                  "/news",
+                  "/categories"
+                ],
+                "leaf": null
+              },
+              {
+                "handle": "news",
+                "kind": "list",
+                "label": {
+                  "en": "News",
+                  "nl": "Nieuws"
+                },
+                "from": "/news",
+                "content_type": "article",
+                "sort": "-published_at",
+                "columns": [
+                  "title",
+                  "status",
+                  "published_at",
+                  "category"
+                ],
+                "exclude": [],
+                "leaf": null
+              }
+            ]
+          },
+          {
+            "heading": {
+              "en": "Data"
+            },
+            "panels": [
+              {
+                "handle": "categories",
+                "kind": "list",
+                "label": {
+                  "en": "Categories",
+                  "nl": "Categorieën"
+                },
+                "from": "/categories",
+                "content_type": "category",
+                "sort": "title",
+                "columns": [
+                  "title",
+                  "status"
+                ],
+                "exclude": [],
+                "leaf": null
+              },
+              {
+                "handle": "main-menu",
+                "kind": "single",
+                "label": {
+                  "en": "Main menu",
+                  "nl": "Hoofdmenu"
+                },
+                "from": null,
+                "content_type": null,
+                "sort": null,
+                "columns": [],
+                "exclude": [],
+                "leaf": "/_data/main-menu"
+              },
+              {
+                "handle": "settings",
+                "kind": "single",
+                "label": {
+                  "en": "Settings",
+                  "nl": "Instellingen"
+                },
+                "from": null,
+                "content_type": null,
+                "sort": null,
+                "columns": [],
+                "exclude": [],
+                "leaf": "/_data/settings"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "rich_text": {
+      "mark_order": [
+        "link",
+        "bold",
+        "italic",
+        "underline",
+        "strike",
+        "code"
+      ],
+      "url_schemes": [
+        "http",
+        "https"
+      ]
+    }
+  }
+}

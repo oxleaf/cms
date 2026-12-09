@@ -1,0 +1,11 @@
+{
+  "name": "demo-app",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@inertiajs/react": "3.11.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

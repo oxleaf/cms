@@ -5,10 +5,13 @@ use serde::{Deserialize, Serialize};
 /// items.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Page<R> {
+    /// The rows of this page, in the order of the read.
     pub items: Vec<R>,
     /// Every matching row, on every page.
     pub total: u64,
+    /// The number of this page, from 1.
     pub page: u32,
+    /// The most rows a page holds.
     pub per_page: u32,
 }
 

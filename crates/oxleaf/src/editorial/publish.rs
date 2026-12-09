@@ -29,12 +29,15 @@ use crate::storage::{
 /// What `PublishLeaf` and `UnpublishLeaf` return: the localization's state after the action.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LeafPublishState {
+    /// The published or unpublished leaf.
     pub leaf: LeafId,
+    /// The handle of the site.
     pub site: String,
     /// The working draft's version: publishing and unpublishing do not change it.
     pub version: Version,
     /// The revision the action appended.
     pub revision: u32,
+    /// The status of the leaf on the site after the action.
     pub status: Status,
     /// The localization's current path.
     pub path: String,

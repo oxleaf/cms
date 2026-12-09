@@ -41,10 +41,13 @@ const UNPUBLISH_AT: &str = "@unpublish_at";
 /// What `ScheduleLeaf` and `UnscheduleLeaf` return: the localization's state after the action.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct LeafScheduleState {
+    /// The scheduled or unscheduled leaf.
     pub leaf: LeafId,
+    /// The handle of the site.
     pub site: String,
     /// The working draft's version: scheduling does not change it.
     pub version: Version,
+    /// The status of the leaf on the site after the action.
     pub status: Status,
     /// The schedule now; `null` after `UnscheduleLeaf`.
     pub schedule: Option<ScheduleInfo>,

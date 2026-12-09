@@ -13,27 +13,44 @@ use crate::storage::Version;
 /// The one typed error of every failed action or read.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Error {
+    /// The kind, which fixes the wire name, the HTTP status and the CLI exit code.
     pub kind: ErrorKind,
     /// English, one sentence, for developers, logs and agents; never shown by the admin.
     pub message: String,
+    /// The payload of the kind; [`ErrorData::None`] when the kind carries none.
     pub data: ErrorData,
 }
 
 /// The error kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ErrorKind {
+    /// `invalid_input`: the input does not match the input schema of the action or read.
     InvalidInput,
+    /// `unauthenticated`: the request carries no valid session or token.
     Unauthenticated,
+    /// `permission_denied`: the principal does not hold the permission the call needs.
     PermissionDenied,
+    /// `not_found`: the resource the call names does not exist.
     NotFound,
+    /// `stale_version`: the target has changed since the base version the call gave.
     StaleVersion,
+    /// `in_use`: the target is still used elsewhere.
     InUse,
+    /// `conflict`: the call clashes with the current state, such as a slug that is taken.
     Conflict,
+    /// `trashed`: the target is in the trash.
     Trashed,
+    /// `validation_failed`: the content breaks rules of the content model.
     ValidationFailed,
+    /// `not_allowed_here`: the call is valid but not allowed at this place, such as a move into
+    /// another site group.
     NotAllowedHere,
+    /// `rate_limited`: too many calls; retry after the given number of seconds.
     RateLimited,
+    /// `unavailable`: a service or limit is temporarily in the way, such as a time limit or a busy
+    /// worker; retrying later may succeed.
     Unavailable,
+    /// `internal`: an unexpected failure; the wire shows only `Internal error.`.
     Internal,
 }
 
@@ -79,44 +96,75 @@ impl ErrorKind {
 /// The payload of an error.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ErrorData {
+    /// No payload: the JSON form has only `kind` and `message`.
     None,
+    /// The payload of `invalid_input`.
     InvalidInput {
+        /// The problems with the input, at least one.
         issues: Vec<InputIssue>,
     },
+    /// The payload of `permission_denied`; each member is left out of the JSON form when `None`.
     PermissionDenied {
+        /// The leaf action or capability the principal lacks: `"publish"`, `"assets.edit"`;
+        /// `None` when no single permission is missing.
         permission: Option<String>,
+        /// The handle of the site the permission was needed on, when it was needed on one site.
         site: Option<String>,
+        /// Why it was denied beyond a missing permission: `"user_only"`, `"escalation"`.
         reason: Option<String>,
     },
+    /// The payload of `not_found`.
     NotFound {
+        /// What was not found: `"leaf"`, `"asset"`, `"action"`.
         resource: String,
+        /// The identifier that was asked for, when the call gave one.
         id: Option<String>,
     },
+    /// The payload of `stale_version`: the state to read again before a retry.
     StaleVersion {
+        /// The version the target is at now.
         current_version: Version,
+        /// Who made the last change.
         actor: ActorRef,
+        /// When the last change was made; an RFC 3339 UTC string on the wire.
         at: Timestamp,
     },
+    /// The payload of `in_use`.
     InUse {
+        /// The usages that hold the target, one JSON object each, possibly a first page only.
         usages: Vec<Value>,
+        /// The number of usages in all.
         total: u32,
     },
+    /// The payload of `conflict`.
     Conflict {
+        /// The reason in snake case: `"slug_taken"`, `"not_published"`.
         reason: String,
+        /// The facts behind the reason, as a JSON object.
         details: Value,
     },
+    /// The payload of `trashed`.
     Trashed {
+        /// Who moved the target to the trash.
         trashed_by: ActorRef,
+        /// When the target was moved to the trash; an RFC 3339 UTC string on the wire.
         trashed_at: Timestamp,
     },
+    /// The payload of `validation_failed`.
     ValidationFailed {
+        /// The problems that block saving, at least one.
         problems: Vec<Problem>,
     },
+    /// The payload of `not_allowed_here`.
     NotAllowedHere {
+        /// The reason in snake case: `"other_site_group"`, `"home_fixed"`.
         reason: String,
+        /// The facts behind the reason, as a JSON object.
         details: Value,
     },
+    /// The payload of `rate_limited`.
     RateLimited {
+        /// The seconds to wait before a retry; also sent as the `Retry-After` header.
         retry_after_seconds: u32,
     },
 }
@@ -126,8 +174,11 @@ pub enum ErrorData {
 /// `unknown_content_type`) and a message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InputIssue {
+    /// The JSON Pointer into the input: `"/title"`, or `""` for the whole input.
     pub pointer: String,
+    /// The issue code: `"missing"`, `"unknown_field"`, `"type"` and so on.
     pub code: String,
+    /// English, one sentence, for developers and agents.
     pub message: String,
 }
 

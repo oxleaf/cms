@@ -394,6 +394,7 @@ pub struct FolderList {}
 /// by name ascending without case.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct FolderListing {
+    /// The folders, in the order of the walk.
     pub items: Vec<FolderItem>,
 }
 

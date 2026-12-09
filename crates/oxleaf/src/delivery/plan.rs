@@ -35,7 +35,9 @@ pub struct PropsPlan {
 /// One field of a plan.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FieldPlan {
+    /// The handle of the field.
     pub handle: String,
+    /// The type of the field; its JSON form is the member `type` with the type's wire name.
     #[serde(rename = "type", with = "wire_type")]
     pub field_type: FieldType,
     /// A relation or asset field that holds several values.
@@ -84,8 +86,10 @@ mod wire_type {
 /// `{ "leaves": { <id>: LeafRef }, "assets": { <id>: AssetRef } }`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ResolvedRefs {
+    /// The referenced leaves, by identifier.
     #[serde(default)]
     pub leaves: HashMap<LeafId, LeafRef>,
+    /// The referenced assets, by identifier.
     #[serde(default)]
     pub assets: HashMap<AssetId, AssetRef>,
 }

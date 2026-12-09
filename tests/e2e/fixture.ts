@@ -1,16 +1,23 @@
 // What the spec files of the Playwright suite need. A spec file imports from this file only, never
 // from `@playwright/test`.
-//
-// The constants, the types, the tag-driven viewport, `skipUnlessOutcome`, the axe helper and the
-// helpers for the test-mode endpoints are complete. The parts that need a running fixture app
-// (the worker app and the MCP client behind `agent`) arrive with the fixture apps; until then they
-// fail with a message that says so.
 
-import { readFileSync } from "node:fs";
+import type { ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
+import { cpSync, mkdirSync, openSync, readFileSync, rmSync, closeSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { test as base, expect } from "@playwright/test";
 import type { APIRequestContext, Page } from "@playwright/test";
+import {
+  appEnvironment,
+  baseEnvironment,
+  binaryOf,
+  projectDirectory,
+  projectNamed,
+  ROOT,
+  stopProcess,
+} from "./global-setup.ts";
 
 export { expect } from "@playwright/test";
 export type {
@@ -25,7 +32,7 @@ export type {
 
 // `oxleaf::testing::ux` defines the same values.
 export const FIXTURE_NOW = "2026-12-01T12:00:00Z";
-export const FIXTURE_PASSWORD: string = "oxleaf-fixture-password-1";
+export { FIXTURE_PASSWORD } from "./global-setup.ts";
 export const FIXTURE_AGENT_TOKEN: string = "oxl_fixtureAgentTokenFixtureAgentTokenFixtureAA";
 export const FIXTURE_IVY_INVITATION_TOKEN: string = "fixtureInvitationTokenFixtureInvitationToke";
 
@@ -99,27 +106,107 @@ export interface WorkerApp {
   baseURL: string;
 }
 
-function notBuilt(what: string): Error {
-  return new Error(
-    `tests/e2e/fixture.ts: ${what} is not built yet; it arrives with the fixture apps`,
-  );
+/** How long a worker's app may take to answer `GET /up`. */
+const BOOT_LIMIT_MS = 10_000;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** The status of `GET <url>`, or `null` when nothing answers. */
+async function statusOf(url: string): Promise<number | null> {
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(1_000) });
+    await response.arrayBuffer();
+    return response.status;
+  } catch {
+    return null;
+  }
+}
+
+/** The last lines of a worker's app log, for an error message. */
+function logTail(file: string): string {
+  try {
+    return readFileSync(file, "utf8").split("\n").slice(-40).join("\n");
+  } catch {
+    return "";
+  }
+}
+
+/** Starts the app of worker `slot` on a copy of the project's template and waits for `GET /up`. */
+async function startWorkerApp(
+  projectName: string,
+  slot: number,
+): Promise<{ app: ChildProcess; baseURL: string; directory: string }> {
+  const project = projectNamed(projectName);
+  const binary = binaryOf(project);
+  const template = projectDirectory(project, "template");
+  const directory = projectDirectory(project, slot);
+  rmSync(directory, { recursive: true, force: true });
+  mkdirSync(directory, { recursive: true });
+  // Every process that wrote the template has exited, so its files are complete; a `-wal` file such
+  // a process left holds committed transactions and is copied with it, a `-shm` file is not.
+  cpSync(template, directory, {
+    recursive: true,
+    filter: (source) => !source.endsWith("-shm"),
+  });
+
+  const env = appEnvironment(project, slot);
+  const baseURL = env["APP_URL"] as string;
+  const log = join(directory, "app.log");
+  const out = openSync(log, "a");
+  const app = spawn(binary, [], {
+    cwd: join(ROOT, project.appDir),
+    env: { ...baseEnvironment(), ...env },
+    stdio: ["ignore", out, out],
+  });
+  closeSync(out);
+
+  const deadline = Date.now() + BOOT_LIMIT_MS;
+  for (;;) {
+    if (app.exitCode !== null || app.signalCode !== null) {
+      throw new Error(
+        `${project.name} worker ${slot}: ${project.binary} exited with code ${app.exitCode} before GET /up answered:\n${logTail(log)}`,
+      );
+    }
+    if ((await statusOf(`${baseURL}/up`)) === 200) break;
+    if (Date.now() > deadline) {
+      await stopProcess(app);
+      throw new Error(
+        `${project.name} worker ${slot}: GET ${baseURL}/up did not answer 200 within ${BOOT_LIMIT_MS} ms:\n${logTail(log)}`,
+      );
+    }
+    await sleep(25);
+  }
+  return { app, baseURL, directory };
 }
 
 /**
  * `test` with one app instance per worker, the reset before each test and the viewport that follows
  * the tag `@narrow`. The browser clock is not touched: a test sets it itself.
  */
-export const test = base.extend<{ resetApp: void }, { workerApp: WorkerApp }>({
-  // One app process and database per worker: copies the project's template, starts the release
-  // binary and waits for `GET /up`. SQLite runs in WAL mode, so the template is copied only after
-  // the processes that built it have exited, with any `-wal` file beside it, and over no stale
-  // `-wal` or `-shm` file of the worker's database.
+export const test = base.extend<
+  { resetApp: void; staticHtml: (html: string) => Promise<Page> },
+  { workerApp: WorkerApp }
+>({
+  // One app process and database per worker: copies the project's template to
+  // `target/harness/e2e/<project>/w<index>/`, starts the release binary in the app's directory and
+  // waits for `GET /up`. At the worker's end the app is stopped and the directory removed.
   workerApp: [
     // Playwright reads a fixture's dependencies from the destructuring pattern, so it stays `{}`.
-    async ({}, _use) => {
-      throw notBuilt("the worker app");
+    async ({}, use, workerInfo) => {
+      const { app, baseURL, directory } = await startWorkerApp(
+        workerInfo.project.name,
+        workerInfo.parallelIndex,
+      );
+      try {
+        await use({ baseURL });
+      } finally {
+        await stopProcess(app);
+        rmSync(directory, { recursive: true, force: true });
+      }
     },
-    { scope: "worker" },
+    { scope: "worker", timeout: 30_000 },
   ],
 
   baseURL: async ({ workerApp }, use) => {
@@ -140,6 +227,21 @@ export const test = base.extend<{ resetApp: void }, { workerApp: WorkerApp }>({
     },
     { auto: true },
   ],
+
+  // Loads an HTML document, such as the body of a `request.get`, into a page of its own with
+  // JavaScript off, so a test inspects what the server sent with locators. The page's context
+  // closes with the test.
+  staticHtml: async ({ browser }, use) => {
+    const contexts: Array<Awaited<ReturnType<typeof browser.newContext>>> = [];
+    await use(async (html) => {
+      const context = await browser.newContext({ javaScriptEnabled: false });
+      contexts.push(context);
+      const page = await context.newPage();
+      await page.setContent(html, { waitUntil: "domcontentloaded" });
+      return page;
+    });
+    for (const context of contexts) await context.close();
+  },
 });
 
 /**
@@ -154,19 +256,142 @@ export async function loginAs(page: Page, user: FixtureUser): Promise<void> {
   expect(response.status(), `POST /__oxleaf/test/login as ${user}`).toBe(204);
 }
 
+/** The MCP protocol revision the client speaks. */
+const MCP_VERSION = "2026-07-28";
+
+/** One answer of the MCP endpoint: the HTTP status and the JSON-RPC message, or the error body. */
+interface McpAnswer {
+  status: number;
+  message: Record<string, unknown> | null;
+}
+
+function record(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+/** The body of an MCP answer: one JSON document, or the `data:` lines of an event stream. */
+function mcpMessage(text: string, id: number): Record<string, unknown> | null {
+  try {
+    return record(JSON.parse(text));
+  } catch {
+    // An event stream: the message with the request's id.
+    for (const line of text.split("\n")) {
+      if (!line.startsWith("data:")) continue;
+      try {
+        const message = record(JSON.parse(line.slice("data:".length)));
+        if (message?.["id"] === id) return message;
+      } catch {
+        // Not a JSON line.
+      }
+    }
+    return null;
+  }
+}
+
+/**
+ * The wire name of an action by the naming rule: the struct `<Verb><Resource>` is the tool
+ * `<resource>_<verb>` in snake case (`UpdateLeaf` is `leaf_update`).
+ */
+function wireName(action: string): string {
+  const words = action.match(/[A-Z][a-z0-9]*/g) ?? [action];
+  const [verb, ...resource] = words.map((word) => word.toLowerCase());
+  return [...resource, verb].join("_");
+}
+
 /**
  * An MCP client for an agent token: the `2026-07-28` protocol over `POST /mcp` with `Authorization:
- * Bearer <token>`.
+ * Bearer <token>`. Each request carries the protocol version in its headers and in `params._meta`,
+ * as a modern request must.
  */
 export function agent(token: string, baseURL: string): Agent {
-  void token;
-  void baseURL;
+  let nextId = 1;
+
+  async function send(method: string, params: Record<string, unknown>): Promise<McpAnswer> {
+    const id = nextId++;
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      authorization: `Bearer ${token}`,
+      "mcp-protocol-version": MCP_VERSION,
+      "mcp-method": method,
+    };
+    if (method === "tools/call" && typeof params["name"] === "string") {
+      headers["mcp-name"] = params["name"];
+    }
+    const body = {
+      jsonrpc: "2.0",
+      id,
+      method,
+      params: {
+        ...params,
+        _meta: {
+          "io.modelcontextprotocol/protocolVersion": MCP_VERSION,
+          "io.modelcontextprotocol/clientCapabilities": {},
+        },
+      },
+    };
+    const response = await fetch(new URL("/mcp", baseURL), {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    });
+    return { status: response.status, message: mcpMessage(await response.text(), id) };
+  }
+
+  /** Every tool of `tools/list`, page by page; `null` when the server refuses the list. */
+  async function tools(): Promise<{ tools: McpTool[] } | { refused: McpAnswer }> {
+    const listed: McpTool[] = [];
+    let cursor: string | undefined;
+    do {
+      const answer = await send("tools/list", cursor === undefined ? {} : { cursor });
+      const result = record(answer.message?.["result"]);
+      if (answer.status !== 200 || result === null) return { refused: answer };
+      listed.push(...((Array.isArray(result["tools"]) ? result["tools"] : []) as McpTool[]));
+      cursor = typeof result["nextCursor"] === "string" ? result["nextCursor"] : undefined;
+    } while (cursor !== undefined);
+    return { tools: listed };
+  }
+
   return {
-    listTools(): Promise<McpTool[]> {
-      return Promise.reject(notBuilt("the MCP client of agent()"));
+    async listTools(): Promise<McpTool[]> {
+      const listing = await tools();
+      if ("refused" in listing) {
+        throw new Error(
+          `tools/list answered ${listing.refused.status}: ${JSON.stringify(listing.refused.message)}`,
+        );
+      }
+      return listing.tools;
     },
-    call(): Promise<{ status: number; isError: boolean; result: unknown; error?: unknown }> {
-      return Promise.reject(notBuilt("the MCP client of agent()"));
+
+    async call(action, input) {
+      const listing = await tools();
+      const tool =
+        "tools" in listing
+          ? listing.tools.find((entry) => entry._meta?.["oxleaf/action"] === action)
+          : undefined;
+      const answer = await send("tools/call", {
+        name: tool?.name ?? wireName(action),
+        arguments: input,
+      });
+      const message = answer.message;
+      const result = record(message?.["result"]);
+      if (message !== null && "error" in message) {
+        return { status: answer.status, isError: true, result: null, error: message["error"] };
+      }
+      if (answer.status !== 200 || result === null) {
+        return { status: answer.status, isError: true, result: null, error: message };
+      }
+      const isError = result["isError"] === true;
+      return isError
+        ? {
+            status: answer.status,
+            isError,
+            result,
+            error: result["structuredContent"] ?? result["content"],
+          }
+        : { status: answer.status, isError, result };
     },
   };
 }

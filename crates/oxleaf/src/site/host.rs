@@ -17,6 +17,7 @@ use super::registry::{Site, SiteGroup, SiteRegistry};
 pub enum HostResolution {
     /// The host key is missing or is not a known host key.
     UnknownHost,
+    /// The host key is a known host key: whether it is the admin's, and the site of the path.
     Known(HostMatch),
 }
 
@@ -33,7 +34,9 @@ pub struct HostMatch {
 /// The site of a request.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SiteContext {
+    /// The site the request's host and path resolve to.
     pub site: Site,
+    /// The group of that site.
     pub site_group: SiteGroup,
     /// `site.locale()`: the canonical locale of the site.
     pub locale: String,

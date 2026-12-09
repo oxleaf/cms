@@ -20,12 +20,15 @@ use crate::storage::{
 /// What a write of a working draft returns: the localization's state after the write.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LeafSaved {
+    /// The leaf whose working draft was written.
     pub leaf: LeafId,
+    /// The handle of the site.
     pub site: String,
     /// The working draft's version after the write.
     pub version: Version,
     /// The revision the write appended or updated.
     pub revision: u32,
+    /// The status of the leaf on the site after the write.
     pub status: Status,
     /// The working draft's slug.
     pub slug: String,

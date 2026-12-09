@@ -19,19 +19,31 @@ use crate::storage::{Exec, Version};
 /// An asset as `asset_list` lists it and every asset action returns it.
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct AssetView {
+    /// The identifier of the asset.
     pub id: AssetId,
+    /// The version of the asset: 1 when created, one more with every committed write to it.
     pub version: Version,
+    /// The normalized filename, with its extension.
     pub filename: String,
     /// The folder path; `""` for the root.
     pub folder: String,
+    /// The asset kind.
     pub kind: AssetKind,
+    /// The handle of its file type: `jpeg`, `pdf`, a custom type's handle.
     pub file_type: String,
+    /// The media type of the file, from its file type.
     pub media_type: String,
+    /// The size of the original, in bytes.
     pub size: u64,
+    /// Display pixels, after the EXIF orientation; `null` when unknown.
     pub width: Option<u32>,
+    /// Display pixels, after the EXIF orientation; `null` when unknown.
     pub height: Option<u32>,
+    /// Whether Oxleaf generates derivatives of the asset: a JPEG, PNG or still WebP image.
     pub transformable: bool,
+    /// The point a crop keeps in view; set for an image, `null` otherwise.
     pub focal_point: Option<FocalPoint>,
+    /// The credit line of the asset; `""` for none.
     pub credit: String,
     /// The public URL of the original.
     pub url: String,
@@ -45,11 +57,15 @@ pub struct AssetView {
     /// The sites of `meta` whose alt text and title the principal may change, in registration
     /// order.
     pub editable_meta_sites: Vec<String>,
+    /// Who uploaded the asset.
     pub uploaded_by: ActorRef,
+    /// When the asset was created.
     #[serde(serialize_with = "crate::time::serialize")]
     #[schemars(with = "crate::time::WireTime")]
     pub created_at: Timestamp,
+    /// Who last changed the asset.
     pub updated_by: ActorRef,
+    /// When the asset was last changed.
     #[serde(serialize_with = "crate::time::serialize")]
     #[schemars(with = "crate::time::WireTime")]
     pub updated_at: Timestamp,
@@ -58,6 +74,7 @@ pub struct AssetView {
 /// An asset as `asset_get` returns it: [`AssetView`] and its transforms.
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct AssetDetail {
+    /// The asset; its members are flattened into this object.
     #[serde(flatten)]
     pub asset: AssetView,
     /// One entry per registered transform for a transformable asset, in registration order; empty

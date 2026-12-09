@@ -309,6 +309,7 @@ fn strip_null(schema: &mut Value) -> bool {
 fn tidy(value: &mut Value) {
     match value {
         Value::Object(object) => {
+            merge_unit_variants(object);
             if let Some(Value::String(format)) = object.get("format")
                 && is_number_format(format)
             {
@@ -323,6 +324,62 @@ fn tidy(value: &mut Value) {
         }
         Value::Array(items) => items.iter_mut().for_each(tidy),
         _ => {}
+    }
+}
+
+/// Merges the branches of a `oneOf` that are each one string constant into one
+/// `{ "type": "string", "enum": [ … ] }` branch, at the place of the first, and makes that branch
+/// the schema itself when no other branch is left. `schemars` gives a unit variant with rustdoc a
+/// branch of its own, `{ "type": "string", "const": …, "description": … }`, where an undocumented
+/// one joins the enumeration; the published form of an enumeration is one `enum` of the wire
+/// forms, so the variants' own descriptions are dropped.
+fn merge_unit_variants(object: &mut Map<String, Value>) {
+    fn is_constant(branch: &Value) -> bool {
+        branch.as_object().is_some_and(|branch| {
+            branch.get("type") == Some(&json!("string"))
+                && branch.get("const").is_some_and(Value::is_string)
+                && branch
+                    .keys()
+                    .all(|key| matches!(key.as_str(), "type" | "const" | "description" | "title"))
+        })
+    }
+    let Some(Value::Array(branches)) = object.get("oneOf") else {
+        return;
+    };
+    if !branches.iter().any(is_constant) {
+        return;
+    }
+    let Some(Value::Array(branches)) = object.remove("oneOf") else {
+        return;
+    };
+    let mut values = Vec::new();
+    let mut merged: Vec<Value> = Vec::new();
+    let mut place = None;
+    for branch in branches {
+        if is_constant(&branch) {
+            values.push(branch["const"].clone());
+            if place.is_none() {
+                place = Some(merged.len());
+                merged.push(Value::Null);
+            }
+        } else {
+            merged.push(branch);
+        }
+    }
+    let enumeration = json!({ "type": "string", "enum": values });
+    match (place, merged.len()) {
+        (Some(_), 1) => {
+            if let Value::Object(enumeration) = enumeration {
+                object.extend(enumeration);
+            }
+        }
+        (Some(index), _) => {
+            merged[index] = enumeration;
+            object.insert("oneOf".to_owned(), Value::Array(merged));
+        }
+        (None, _) => {
+            object.insert("oneOf".to_owned(), Value::Array(merged));
+        }
     }
 }
 
@@ -375,6 +432,66 @@ mod tests {
     enum Mode {
         Ok,
         FailAfterWrite,
+    }
+
+    /// An enumeration whose variants have rustdoc.
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    #[serde(rename_all = "snake_case")]
+    enum Documented {
+        /// The first.
+        First,
+        /// The second.
+        SecondOne,
+        /// One with data.
+        Data(u32),
+    }
+
+    /// Holds the documented enumerations.
+    #[derive(Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    #[allow(dead_code, reason = "only its schema is read")]
+    struct WithDocumented {
+        /// Only unit variants.
+        mode: DocumentedUnits,
+        /// Unit variants and one with data.
+        mixed: Documented,
+    }
+
+    /// Only unit variants, each with rustdoc.
+    #[derive(Deserialize, Serialize, JsonSchema)]
+    #[serde(rename_all = "snake_case")]
+    enum DocumentedUnits {
+        /// The first.
+        First,
+        /// The second.
+        SecondOne,
+    }
+
+    #[test]
+    fn documented_unit_variants_are_published_as_one_enum() {
+        let input =
+            input_schema::<WithDocumented>("WithDocumented", "A sample.").expect("a schema");
+        let definitions = &input.schema["$defs"];
+
+        let units = &definitions["DocumentedUnits"];
+        assert_eq!(units["type"], "string", "{units}");
+        assert_eq!(units["enum"], json!(["first", "second_one"]), "{units}");
+        assert!(units.get("oneOf").is_none(), "{units}");
+        assert_eq!(
+            units["description"],
+            "Only unit variants, each with rustdoc."
+        );
+        let mixed = &definitions["Documented"]["oneOf"];
+        assert_eq!(
+            mixed[0],
+            json!({ "type": "string", "enum": ["first", "second_one"] }),
+            "{mixed}"
+        );
+        assert_eq!(mixed.as_array().map(Vec::len), Some(2), "{mixed}");
+        assert_eq!(
+            output_schema::<DocumentedUnits>()["enum"],
+            json!(["first", "second_one"])
+        );
     }
 
     #[derive(Deserialize, JsonSchema)]

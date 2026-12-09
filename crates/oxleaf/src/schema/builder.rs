@@ -14,7 +14,9 @@ use super::{Block, BlockSet, ContentType, FieldGroup};
 /// display order.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct BlockSetDef {
+    /// The handles of the allowed blocks, in variant order.
     pub blocks: Vec<String>,
+    /// The picker groups, in display order.
     pub groups: Vec<PickerGroup>,
 }
 

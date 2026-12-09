@@ -933,10 +933,9 @@ async fn the_reads_of_the_slice_are_in_the_registry_with_their_meta() {
     assert_eq!(root["enum"], json!(["routable", "data"]), "{root}");
     let leaf_get = reads.get("leaf_get").expect("leaf_get");
     assert_eq!(leaf_get.input_schema["required"], json!(["leaf", "site"]));
-    assert_eq!(
-        leaf_get.input_schema["properties"]["leaf"],
-        json!({ "type": "string", "format": "uuid" })
-    );
+    let leaf = &leaf_get.input_schema["properties"]["leaf"];
+    assert_eq!(leaf["type"], "string", "{leaf}");
+    assert_eq!(leaf["format"], "uuid", "{leaf}");
     assert_eq!(
         reads.get("leaf_usages").expect("leaf_usages").input_schema["required"],
         json!(["leaf"])

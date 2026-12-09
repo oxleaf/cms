@@ -21,7 +21,9 @@ use crate::storage::Tx;
 /// The three steps are written as `async fn` in an implementation; their futures must be `Send`,
 /// so the dispatcher can run on any task of the app.
 pub trait Action: Sized + Send + Sync + 'static + DeserializeOwned + schemars::JsonSchema {
+    /// What a successful dispatch returns to the caller, in its JSON form on the transports.
     type Output: Serialize + schemars::JsonSchema + Send;
+    /// What the registry, the transports and the audit log know of the action.
     const META: ActionMeta;
 
     /// May this principal do this, on this target? Reads state through `cx`; writes nothing.
@@ -198,9 +200,11 @@ impl ActionCx<'_> {
 
 /// What `execute` returns.
 pub struct Outcome<O> {
+    /// What the dispatch returns to the caller.
     pub output: O,
     /// `false`: the action wrote nothing; the dispatcher rolls back and records nothing.
     pub changed: bool,
+    /// What the audit entry of the change says beside what the dispatcher knows.
     pub audit: AuditDraft,
     /// `false` only for a coalescing autosave: no audit entry is appended.
     pub audit_entry: bool,

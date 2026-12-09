@@ -21,6 +21,8 @@
 //!
 //! The modules arrive as the beta grows; each one documents what it offers.
 
+#![warn(missing_docs)]
+
 // The derives of `oxleaf-macros` name `::oxleaf::…`; this makes those paths work inside the crate
 // too, where `oxleaf::Seo` is declared with them.
 extern crate self as oxleaf;
@@ -45,7 +47,7 @@ pub mod mcp;
 pub mod migrate;
 pub mod prelude;
 pub mod query;
-mod render;
+pub mod render;
 pub mod schema;
 pub mod search;
 mod seo;

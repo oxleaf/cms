@@ -1,5 +1,5 @@
-# A fixture app, made from the Laravel Rust application skeleton (laravel/rust at the commit of
-# tests/harness/versions.json).
+# The Oxleaf starter kit: a Laravel Rust app with Oxleaf and an Inertia Vue site, made from the
+# Laravel Rust application skeleton.
 
 [package]
 name = "starter"
@@ -10,8 +10,9 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+# Keep `app` as the library name when renaming the package.
 [lib]
-name = "starter"
+name = "app"
 path = "src/lib.rs"
 bench = false
 
@@ -21,9 +22,17 @@ path = "src/main.rs"
 bench = false
 
 [features]
-# The test kit and the test-mode endpoints; the gates build the binary with it.
+# Oxleaf's test kit and test-mode endpoints; off in a production build.
 testing = ["oxleaf/testing"]
 
 [dependencies]
-laravel-rust = { workspace = true }
+# The skeleton's features: its default ones, `inertia` and `minijinja` (the views the root view of
+# the pages is one of), Postgres for production, and a Redis cache or an SQS queue can attach
+# without a change here.
+laravel-rust = { workspace = true, features = ["inertia", "minijinja", "database-postgres", "redis", "sqs"] }
 oxleaf = { version = "=0.1.0", path = "../../crates/oxleaf", features = ["inertia"] }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+oxleaf = { version = "=0.1.0", path = "../../crates/oxleaf", features = ["inertia", "testing"] }
+serde_json = { workspace = true }

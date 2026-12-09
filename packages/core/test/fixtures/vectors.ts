@@ -1,0 +1,40 @@
+// The shared vectors of `test-vectors/`, which the Rust tests read too.
+
+import props from "../../test-vectors/props.json";
+import richText from "../../test-vectors/rich-text.json";
+import urls from "../../test-vectors/urls.json";
+import head from "../../test-vectors/head.json";
+
+export interface PropsCase {
+  name: string;
+  plan: import("@oxleaf/core").PropsPlan;
+  fields: Record<string, unknown>;
+  refs: import("@oxleaf/core").PreviewRefs;
+  expected: Record<string, unknown>;
+}
+
+export interface RichTextCase {
+  name: string;
+  stored: unknown;
+  refs: import("@oxleaf/core").PreviewRefs;
+  resolved: import("@oxleaf/core").RichTextDoc | null;
+  image_transform: string | null;
+  html: string;
+}
+
+export interface UrlCase {
+  url: string;
+  policy: import("@oxleaf/core").UrlPolicy;
+  expected: string | null;
+}
+
+export interface HeadCase {
+  name: string;
+  input: Parameters<typeof import("@oxleaf/core").deriveSeo>[0];
+  seo: import("@oxleaf/core").SeoProps;
+}
+
+export const propsCases = props as unknown as PropsCase[];
+export const richTextCases = richText as unknown as RichTextCase[];
+export const urlCases = urls as unknown as UrlCase[];
+export const headCases = head as unknown as HeadCase[];

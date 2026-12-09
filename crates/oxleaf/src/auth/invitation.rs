@@ -19,7 +19,12 @@ use crate::storage::Tx;
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum InvitationState {
     /// The invitation waits for its user: the email and name the invitation screen shows.
-    Pending { email: String, name: String },
+    Pending {
+        /// The invited user's email address.
+        email: String,
+        /// The invited user's name.
+        name: String,
+    },
     /// The invitation's `expires_at` has passed.
     Expired,
     /// No pending invitation has this token: unknown, replaced or accepted, or its user is no

@@ -1,3 +1,57 @@
-// @oxleaf/vue: the Inertia-free entry. The package is a skeleton until the Vue renderer exists; it
-// exports nothing yet.
-export {};
+export type {
+  Register,
+  ContentTypes,
+  Blocks,
+  ContentTypeHandle,
+  BlockHandle,
+  SiteHandle,
+  TransformHandle,
+  LeafProps,
+  LeafMeta,
+  LeafData,
+  NotFoundProps,
+  SiteProps,
+  Alternate,
+  SeoProps,
+  OgImage,
+  Block,
+  BlockOf,
+  LeafRef,
+  RefFields,
+  AssetRef,
+  TransformRef,
+  LinkValue,
+  RichTextDoc,
+  RichTextBlock,
+  RichTextListItem,
+  RichTextTableRow,
+  RichTextTableCell,
+  RichTextInline,
+  RichTextText,
+  RichTextImage,
+  RichTextMark,
+  RichTextNodeType,
+  RichTextMarkType,
+  RichTextTreeNode,
+  PropsPlan,
+  FieldPlan,
+  PreviewInfo,
+  PreviewMessage,
+  PreviewReadyMessage,
+  PreviewUpdateMessage,
+  PreviewRenderedMessage,
+  PreviewProps,
+  PreviewRefs,
+  PreviewBridge,
+  PreviewBridgeOptions,
+  UrlPolicy,
+  ImageMarkup,
+  ImageOptions,
+  BlockAttrs,
+} from "@oxleaf/core";
+export type { OxleafOptions, RichTextComponents } from "./plugin.js";
+
+export { createOxleaf, useLeaf, useLayoutLeaf, useSite } from "./plugin.js";
+export { OxleafBlocks } from "./blocks.js";
+export { RichText } from "./rich-text.js";
+export { OxleafImage } from "./image.js";

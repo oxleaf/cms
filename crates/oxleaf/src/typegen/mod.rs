@@ -31,6 +31,7 @@ const CORE: &str = "@oxleaf/core";
 /// What a declaration file is generated from.
 #[derive(Clone, Copy, Debug)]
 pub struct TypegenInput<'a> {
+    /// The schema description to declare the types of.
     pub schema: &'a SchemaDescription,
     /// The site handles: the site groups in declaration order, each with its sites in declaration
     /// order.

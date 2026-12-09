@@ -56,13 +56,21 @@ const CHOOSE_PANEL: &str = "users.choosePanel";
 pub struct ProvisionUser {
     /// A fixed identifier (a seed's `fixture_id("user.<name>")`); a new random one when `None`.
     pub id: Option<UserId>,
+    /// The user's name: 1 to 120 characters after trimming; stored trimmed.
     pub name: String,
+    /// The user's email address: a valid address no other user has; stored without surrounding
+    /// blanks.
     pub email: String,
+    /// The language of the admin for the user.
     pub admin_language: AdminLanguage,
     /// The password; `None` for a user without one (an invited user).
     pub password: Option<String>,
+    /// The status the user is stored with.
     pub status: UserStatus,
+    /// The user's role assignments: at least one; equal ones are stored once.
     pub assignments: Vec<AssignmentInput>,
+    /// The time of the user's last sign-in, stored as given; `None` for a user who never signed
+    /// in.
     pub last_sign_in_at: Option<Timestamp>,
 }
 
@@ -372,6 +380,7 @@ pub struct ProvisionToken {
     pub secret: Option<String>,
     /// Site handle to leaf actions: `view`, `edit`, `publish` and `delete`.
     pub scopes: BTreeMap<String, Vec<LeafAction>>,
+    /// When the token expires, stored truncated to milliseconds.
     pub expires_at: Timestamp,
     /// `None` for a token that was never used.
     pub last_used_at: Option<Timestamp>,

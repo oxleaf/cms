@@ -21,9 +21,13 @@ use crate::storage::{Fields, LeafSummary, ParentRef, StorageError, StoredLeaf, V
 /// ```
 #[derive(Clone, Debug)]
 pub struct Leaf<T> {
+    /// The leaf's id, the same on every site.
     pub id: LeafId,
+    /// The handle of the site the leaf was read on.
     pub site: String,
+    /// The handle of the leaf's content type.
     pub content_type: String,
+    /// The leaf's parent: one of the two roots or a parent leaf.
     pub parent: ParentRef,
     /// The effective slug.
     pub slug: String,
@@ -31,13 +35,18 @@ pub struct Leaf<T> {
     pub path: String,
     /// The title of the variant that was read.
     pub title: String,
+    /// Which document was read: the working draft or the live version.
     pub variant: Variant,
+    /// The stored status of the leaf on the site.
     pub status: Status,
     /// The version of the working draft at the time of the read.
     pub version: Version,
+    /// When the current live version went live; `None` without a live version.
     pub published_at: Option<Timestamp>,
     /// When the document that was read was written.
     pub written_at: Timestamp,
+    /// The fields of the document that was read, as a content type struct or the raw field
+    /// object.
     pub fields: T,
 }
 

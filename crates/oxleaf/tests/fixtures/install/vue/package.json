@@ -1,0 +1,10 @@
+{
+  "name": "demo-app",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@inertiajs/vue3": "3.11.0",
+    "vue": "3.5.46"
+  }
+}

@@ -30,7 +30,9 @@ pub enum RevisionEvent {
     Created,
     /// A save of the working draft, also the shared-field sync that a save on another site causes.
     Updated,
+    /// The working draft went live.
     Published,
+    /// The live version was taken offline.
     Unpublished,
     /// A scheduled publish took its snapshot.
     Scheduled,
@@ -296,7 +298,9 @@ fn stamp_actor(actor: &ActorRef) -> Result<StampActor, Error> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RevisionList {
+    /// The leaf whose revisions to list.
     pub leaf: LeafId,
+    /// The handle of the site of the localization.
     pub site: Handle,
 }
 
@@ -304,7 +308,9 @@ pub struct RevisionList {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RevisionGet {
+    /// The leaf whose revision to read.
     pub leaf: LeafId,
+    /// The handle of the site of the localization.
     pub site: Handle,
     /// The revision's number, from 1.
     #[schemars(range(min = 1))]
@@ -314,15 +320,18 @@ pub struct RevisionGet {
 /// What `revision_list` returns: every revision of the localization, the highest number first.
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct RevisionItems {
+    /// The revisions, the highest number first.
     pub items: Vec<RevisionRow>,
 }
 
 /// One revision of a localization, without its document.
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct RevisionRow {
+    /// The revision's identifier.
     pub id: RevisionId,
     /// From 1, per leaf per site, without gaps.
     pub number: u32,
+    /// The event that created the revision.
     pub event: RevisionEvent,
     /// The event's data; `{}` when it has none.
     pub detail: Value,
@@ -332,6 +341,7 @@ pub struct RevisionRow {
     pub at: Timestamp,
     /// The actor with the names it had when the revision was written.
     pub actor: ActorRef,
+    /// The channel the revision's write came through.
     pub source: Source,
     /// The working draft holds this revision's content.
     pub is_draft: bool,
@@ -344,17 +354,27 @@ pub struct RevisionRow {
 /// What `revision_get` returns: the row of `revision_list` and the revision's document.
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct RevisionDetail {
+    /// The revision's identifier.
     pub id: RevisionId,
+    /// From 1, per leaf per site, without gaps.
     pub number: u32,
+    /// The event that created the revision.
     pub event: RevisionEvent,
+    /// The event's data; `{}` when it has none.
     pub detail: Value,
+    /// When the revision was written; for an autosave run, its latest save.
     #[serde(serialize_with = "crate::time::serialize")]
     #[schemars(with = "crate::time::WireTime")]
     pub at: Timestamp,
+    /// The actor with the names it had when the revision was written.
     pub actor: ActorRef,
+    /// The channel the revision's write came through.
     pub source: Source,
+    /// The working draft holds this revision's content.
     pub is_draft: bool,
+    /// The live version holds this revision's content.
     pub is_live: bool,
+    /// The scheduled snapshot holds this revision's content.
     pub is_scheduled: bool,
     /// The read form of the revision's document, as `leaf_get` returns a working draft: exactly
     /// the fields of the content type, defaults filled.

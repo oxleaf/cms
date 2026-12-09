@@ -32,11 +32,13 @@ impl Tier {
 /// `{ "path": "summary", "key": "validation.maxLength", "args": { "max": 300 }, "tier": "save" }`.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Problem {
+    /// The path of the field the problem is about.
     pub path: FieldPath,
     /// A message key ([`MESSAGE_KEYS`](super::MESSAGE_KEYS), or `validation.missingItem`).
     pub key: String,
     /// Numbers, strings or null only.
     pub args: Map<String, Value>,
+    /// Whether the problem blocks saving or only publishing.
     pub tier: Tier,
 }
 

@@ -51,6 +51,7 @@ mod query;
 mod request;
 pub mod seed;
 mod snapshot;
+mod ssr;
 mod storage;
 mod users;
 pub mod ux;
@@ -200,7 +201,9 @@ pub(crate) const KIT_VARIABLES: [&str; 2] = [TEST_DB_VARIABLE, database::PG_URL_
 /// The two databases every `rust`, `cli`, `mcp` and `bench` check runs on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Db {
+    /// SQLite: a file copied from a template per app; the default.
     Sqlite,
+    /// PostgreSQL: a database per app on the server `OXLEAF_TEST_PG_URL` names.
     Postgres,
 }
 

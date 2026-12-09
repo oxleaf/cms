@@ -40,7 +40,9 @@ pub trait ContentEvent: BusEvent + Send + Sync + 'static {
 pub struct EventMeta {
     /// The struct name of the action or system operation.
     pub action: String,
+    /// Who acted.
     pub actor: Actor,
+    /// The channel the action came through.
     pub source: Source,
     /// The dispatch's now.
     pub at: Timestamp,

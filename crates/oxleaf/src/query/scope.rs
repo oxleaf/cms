@@ -50,9 +50,13 @@ impl ReadScope {
 /// One rule of a read scope.
 #[derive(Clone, Debug)]
 pub struct ScopeRule {
+    /// The handle of the site the rule applies to.
     pub site: String,
+    /// The leaves the rule lets through.
     pub include: TreeSet,
+    /// The leaves the rule keeps out, even when `include` has them.
     pub exclude: Vec<TreeSet>,
+    /// Only leaves of these content types; `None` for every content type.
     pub content_types: Option<Vec<String>>,
 }
 
@@ -60,12 +64,15 @@ pub struct ScopeRule {
 /// too). A tree set that names an unknown leaf or a leaf in the trash selects nothing.
 #[derive(Clone, Debug)]
 pub enum TreeSet {
+    /// Every leaf of both trees.
     All,
     /// The root leaf and everything below it.
     SiteTree,
     /// Everything below `/_data`.
     DataTree,
+    /// The leaf itself.
     Leaf(LeafId),
+    /// The direct children of a root or of a leaf.
     ChildrenOf(ParentRef),
     /// Every leaf below the leaf, without the leaf itself.
     DescendantsOf(LeafId),

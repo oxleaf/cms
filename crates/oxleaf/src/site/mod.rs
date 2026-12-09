@@ -47,9 +47,9 @@ pub use self::localization::{LocalizationInfo, LocalizationState, localizations}
 pub(crate) use self::origin::{PathRule, parse_origin, route_domain};
 pub use self::references::check_reference_groups;
 pub use self::registry::{Site, SiteGroup, SiteRegistry};
-pub(crate) use self::validate::is_type_handle;
 pub(crate) use self::validate::url_variable;
 pub(crate) use self::validate::{SiteEnvironment, build_registry, configured_admin_origin};
+pub(crate) use self::validate::{canonical_locale, is_type_handle};
 
 use crate::schema::{DeclaredSection, Label, Panel};
 

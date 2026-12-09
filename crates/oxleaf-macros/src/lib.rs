@@ -22,6 +22,8 @@
 //! pub struct Text { pub body: RichText }
 //! ```
 
+#![warn(missing_docs)]
+
 mod attr;
 mod case;
 mod checks;

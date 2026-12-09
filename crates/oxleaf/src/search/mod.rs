@@ -92,29 +92,37 @@ pub enum MatchTier {
 /// A search over the working drafts of leaves.
 #[derive(Clone, Debug)]
 pub struct LeafSearch {
+    /// The search query as typed; it is split into tokens the same way as what is indexed.
     pub q: String,
     /// One site ("This site") or several ("All my sites"); the order breaks ties.
     pub sites: Vec<String>,
+    /// The leaves the reader may see; applied in the same statement, so a page is never short.
     pub scope: ReadScope,
+    /// Only leaves of these content types; `None` for every content type.
     pub content_types: Option<Vec<String>>,
     /// Also match placeholders by their display title (pickers, lists).
     pub include_absent: bool,
     /// 1 to 200.
     pub limit: u32,
+    /// The number of hits to skip before the page starts.
     pub offset: u32,
 }
 
 /// One page of hits, with the number of matches before `limit` and `offset`.
 #[derive(Clone, Debug)]
 pub struct SearchPage<H> {
+    /// The hits of the page, in rank order.
     pub items: Vec<H>,
+    /// The number of matches before `limit` and `offset`.
     pub total: u64,
 }
 
 /// A leaf that matched on one site.
 #[derive(Clone, Debug)]
 pub struct LeafHit {
+    /// The working-draft summary of the leaf on the site it matched on.
     pub leaf: LeafSummary,
+    /// How the leaf matched.
     pub tier: MatchTier,
 }
 
@@ -130,7 +138,9 @@ pub enum AssetProfile {
 /// A search over the asset search documents.
 #[derive(Clone, Debug)]
 pub struct AssetSearch {
+    /// The search query as typed; it is split into tokens the same way as what is indexed.
     pub q: String,
+    /// Which columns a token may match in.
     pub profile: AssetProfile,
     /// `None`: every match, at most 10,000.
     pub limit: Option<u32>,
@@ -139,19 +149,24 @@ pub struct AssetSearch {
 /// An asset that matched.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AssetHit {
+    /// The asset that matched.
     pub asset: AssetId,
+    /// How the asset matched.
     pub tier: MatchTier,
 }
 
 /// The search document of an asset, which the asset library supplies with every asset write.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AssetSearchDoc {
+    /// The asset the document describes.
     pub asset: AssetId,
+    /// The asset's filename: the title column, which the match tiers and the title key use.
     pub filename: String,
     /// The folder path; empty for the root.
     pub folder: String,
     /// The asset's title and its alt text on every site, empty strings left out.
     pub texts: Vec<String>,
+    /// When the asset was last updated; hits of the same tier rank newest first.
     pub updated_at: laravel::time::Timestamp,
 }
 

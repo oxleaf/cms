@@ -1,8 +1,8 @@
 //! The `oxleaf:` command surface: the commands generated from the action and read registries, and
 //! the commands of the other owners that this crate builds so far: `oxleaf:user`,
 //! `oxleaf:index:rebuild`, `oxleaf:storage:stats`, `oxleaf:content:migrate`, `oxleaf:schema:diff`,
-//! `oxleaf:schema:snapshot`, `oxleaf:types` and `oxleaf:assets:transforms`, and, with the cargo
-//! feature `testing`, the fixture commands.
+//! `oxleaf:schema:snapshot`, `oxleaf:types`, `oxleaf:assets:transforms` and `oxleaf:catalogue`,
+//! and, with the cargo feature `testing`, the fixture commands.
 //!
 //! This module is the place for console and argument types: the action layer names none. The one
 //! other command, `oxleaf:mcp`, lives with the MCP server behind the cargo feature `mcp`
@@ -27,6 +27,7 @@
 mod args;
 mod asset_file;
 mod assets;
+mod catalogue;
 mod content;
 #[cfg(feature = "testing")]
 mod fixture;
@@ -121,6 +122,7 @@ pub(crate) fn register(
     commands.add::<schema::SchemaDiffCommand>();
     commands.add::<schema::SchemaSnapshotCommand>();
     commands.add::<types::TypesCommand>();
+    commands.add::<catalogue::CatalogueCommand>();
 }
 
 /// The fixture commands, which test mode's one entry point registers

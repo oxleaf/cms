@@ -47,6 +47,9 @@ mod ident;
 mod imgfmt;
 #[path = "ac/index.rs"]
 mod index;
+#[cfg(feature = "inertia")]
+#[path = "ac/inertia.rs"]
+mod inertia;
 #[path = "ac/install.rs"]
 mod install;
 #[path = "ac/l10n.rs"]

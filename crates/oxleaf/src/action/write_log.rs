@@ -30,6 +30,7 @@ pub struct WriteLogEntry {
     pub action: &'static str,
     /// In the bare form of [`Actor`].
     pub actor: Actor,
+    /// The channel of the write: `"admin"` in the JSON form.
     pub source: Source,
     /// From the audit draft's target, when it is a leaf.
     #[serde(rename = "leafId", skip_serializing_if = "Option::is_none")]

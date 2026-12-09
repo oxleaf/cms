@@ -20,7 +20,9 @@ use crate::storage::{LeafSummary, LocalizationState, StorageRead as _, Version};
 /// What `EnableLeaf` returns.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LeafEnabled {
+    /// The enabled leaf.
     pub leaf: LeafId,
+    /// The handle of the site the leaf was switched on for.
     pub site: String,
     /// A localization was created: the leaf had none on the site.
     pub created_document: bool,
@@ -42,7 +44,9 @@ pub struct LeafEnabled {
 /// What `DisableLeaf` returns.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct LeafDisabled {
+    /// The disabled leaf.
     pub leaf: LeafId,
+    /// The handle of the site the leaf was switched off for.
     pub site: String,
     /// The descendants switched off with the leaf, depth-first in sibling order.
     pub cascaded: Vec<LeafId>,

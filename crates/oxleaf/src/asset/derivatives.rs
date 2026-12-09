@@ -279,6 +279,7 @@ pub(crate) async fn thumbnail_keys(
 pub struct AssetTransform {
     /// The transform's handle.
     pub transform: String,
+    /// What the transform declares: its sizes, fit, densities and format.
     pub declared: DeclaredTransform,
     /// The rectangle of the image the derivatives show.
     pub crop: TransformCrop,
@@ -290,30 +291,41 @@ pub struct AssetTransform {
 /// What a transform declares.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct DeclaredTransform {
+    /// The width in pixels at density 1; `null` when the transform declares no width.
     pub width: Option<u32>,
+    /// The height in pixels at density 1; `null` when the transform declares no height.
     pub height: Option<u32>,
     /// `null` unless both a width and a height are declared.
     pub fit: Option<Fit>,
+    /// The pixel densities the transform generates, each from 1 to 3.
     pub densities: Vec<u8>,
+    /// The output format the transform asks for.
     pub format: OutputFormat,
 }
 
 /// A rectangle of the image, in display pixels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct TransformCrop {
+    /// The left edge of the rectangle, from the left of the image.
     pub x: u32,
+    /// The top edge of the rectangle, from the top of the image.
     pub y: u32,
+    /// The width of the rectangle.
     pub width: u32,
+    /// The height of the rectangle.
     pub height: u32,
 }
 
 /// One planned derivative of a transform.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct DerivativeView {
+    /// The width of the derivative, in pixels.
     pub width: u32,
+    /// The height of the derivative, in pixels.
     pub height: u32,
     /// `jpeg`, `png` or `webp`.
     pub format: String,
+    /// Whether the encoding is lossless: PNG and lossless WebP; JPEG and lossy WebP are not.
     pub lossless: bool,
     /// `pending`, `ready` or `failed`; `pending` when no row exists.
     pub state: String,

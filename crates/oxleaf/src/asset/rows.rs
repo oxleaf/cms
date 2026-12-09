@@ -361,7 +361,9 @@ pub(crate) async fn hand_off_search(tx: &mut Tx, asset: AssetId) -> Result<(), E
 /// The kind of an asset and whether it is in the trash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AssetState {
+    /// The asset kind.
     pub kind: AssetKind,
+    /// Whether the asset is in the trash.
     pub in_trash: bool,
 }
 

@@ -1,7 +1,9 @@
 //! `OxleafServiceProvider`: the one thing an app adds to switch Oxleaf on, and the environment it
 //! reads ([`ENVIRONMENT`]).
 
+mod command;
 mod environment;
+mod plan;
 
 use std::future::Future;
 use std::sync::{Arc, OnceLock};
@@ -65,6 +67,8 @@ type Configure = Box<dyn Fn(&mut Oxleaf) + Send + Sync>;
 /// The registered extensions (their namespaces and keys) are checked between checks 3 and 4; the
 /// action registry and the generated commands between checks 4 and 6.
 pub struct OxleafServiceProvider {
+    /// The provider of `installer()`: it registers `oxleaf:install` and nothing else.
+    installer: bool,
     /// `None` when the provider was handed a finished registration (the test kit).
     configure: Option<Configure>,
     /// What `configure` registered. It is filled once, in the first phase, and fixed afterwards.
@@ -112,6 +116,26 @@ impl OxleafServiceProvider {
         Self::of(Some(Box::new(configure)), OnceLock::new())
     }
 
+    /// The provider of an app that has not run `oxleaf:install` yet: it registers the command
+    /// `oxleaf:install` and nothing else. The app has no other `oxleaf:` command, no Oxleaf route,
+    /// middleware, migration or scheduled task, and runs no boot check; in every other respect it
+    /// behaves as if Oxleaf were not installed.
+    ///
+    /// ```ignore
+    /// // src/app.rs, before `cargo run -- oxleaf:install`
+    /// Application::configure()
+    ///     .with_providers(|providers| providers.add(oxleaf::OxleafServiceProvider::installer()))
+    /// ```
+    ///
+    /// The command replaces this line with `OxleafServiceProvider::new(crate::oxleaf::configure)`.
+    #[must_use]
+    pub fn installer() -> Self {
+        Self {
+            installer: true,
+            ..Self::of(None, OnceLock::new())
+        }
+    }
+
     /// The provider of a registration that has already run: the test kit runs `configure` once
     /// to learn the site handles before it creates the app, and hands the result over here, so
     /// `configure` still runs exactly once per app.
@@ -122,6 +146,7 @@ impl OxleafServiceProvider {
 
     fn of(configure: Option<Configure>, registration: OnceLock<Oxleaf>) -> Self {
         Self {
+            installer: false,
             configure,
             registration,
             site_environment: OnceLock::new(),
@@ -187,6 +212,9 @@ impl OxleafServiceProvider {
 
 impl ServiceProvider for OxleafServiceProvider {
     fn config(&self, config: &mut Config, env: &Env) {
+        if self.installer {
+            return;
+        }
         // `OxleafConfig`, the section of Oxleaf's variables, and with the cargo feature `testing`
         // test mode's own section: the framework validates them with every other section when the
         // application is built (boot check 1).
@@ -227,6 +255,10 @@ impl ServiceProvider for OxleafServiceProvider {
     }
 
     fn register(&self, app: &mut Registrar) {
+        if self.installer {
+            app.commands().add::<command::InstallCommand>();
+            return;
+        }
         let registration = self.registration();
 
         // The services that are `#[singleton]` functions in their modules: permission evaluation,
@@ -403,6 +435,7 @@ impl ServiceProvider for OxleafServiceProvider {
             reads.as_deref().ok(),
             self.cli_environment.get().cloned().unwrap_or_default(),
         );
+        app.commands().add::<command::InstallCommand>();
         #[cfg(feature = "testing")]
         let observers = self.kit.observers.clone();
         #[cfg(not(feature = "testing"))]
@@ -451,6 +484,9 @@ impl ServiceProvider for OxleafServiceProvider {
     }
 
     async fn boot(&self, app: &Container) -> laravel::Result<()> {
+        if self.installer {
+            return Ok(());
+        }
         // Check 1 already ran: the framework validated `OxleafConfig` when the application was
         // built.
         let config = app.config().section::<OxleafConfig>();

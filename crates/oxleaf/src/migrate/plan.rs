@@ -30,8 +30,11 @@ pub trait ContentMigration: Default + Send + Sync + 'static {
 /// Which stored copy of a leaf's document on a site a closure sees.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DocVariant {
+    /// The working draft: the copy that saves write to.
     WorkingDraft,
+    /// The live version: the copy the site publishes.
     LiveVersion,
+    /// The scheduled snapshot: the copy a scheduled publish makes live.
     ScheduledSnapshot,
     /// A revision, by its number.
     Revision(u32),
@@ -40,10 +43,13 @@ pub enum DocVariant {
 /// Where the document a closure transforms is stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DocInfo<'a> {
+    /// The leaf the document belongs to.
     pub leaf: LeafId,
+    /// The handle of the site the copy is stored for.
     pub site: &'a str,
     /// The leaf's content type after the migration's content type renames.
     pub content_type: &'a str,
+    /// Which stored copy of the leaf on the site the document is.
     pub variant: DocVariant,
 }
 

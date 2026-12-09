@@ -121,6 +121,8 @@ struct Inner {
     /// The jobs of `GenerateTransforms` the app's queue fake recorded: in test mode the
     /// container's, which a reset forgets, else the app's own.
     jobs: Arc<QueuedJobs>,
+    /// The stub SSR sidecar of `ssr_stub`.
+    ssr: Option<super::ssr::SsrStub>,
 }
 
 /// The clock handle of a test-mode app: it moves the app's `TestClock` and the framework clock of
@@ -290,6 +292,8 @@ pub struct TestAppBuilder {
     without_renderer: bool,
     /// Further delivery options, in order.
     delivery: Vec<DeliveryOptions>,
+    /// Server-side rendering through a stub sidecar.
+    ssr_stub: bool,
 }
 
 #[derive(Clone)]
@@ -342,8 +346,11 @@ impl BootFailure {
 /// What a console command left behind.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct CommandOutput {
+    /// The exit code; `-1` when a binary was ended by a signal.
     pub exit_code: i32,
+    /// Everything the command wrote to its standard output.
     pub stdout: String,
+    /// Everything the command wrote to its standard error.
     pub stderr: String,
 }
 
@@ -371,6 +378,7 @@ impl TestApp {
             renderer: None,
             without_renderer: false,
             delivery: Vec::new(),
+            ssr_stub: false,
         }
     }
 
@@ -721,6 +729,20 @@ impl TestApp {
         self.resolve::<WriteLog>().entries()
     }
 
+    /// The components the app's stub SSR sidecar was asked to render, oldest first.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the app was built without [`ssr_stub`](TestAppBuilder::ssr_stub).
+    #[must_use]
+    pub fn ssr_requests(&self) -> Vec<String> {
+        self.inner
+            .ssr
+            .as_ref()
+            .expect("the app was built without ssr_stub")
+            .requests()
+    }
+
     /// Runs `f` inside the app, as a request handler or a console command runs: code that gets the
     /// app's services from the app context (`oxleaf::clock::now()`, the free functions of
     /// `oxleaf::auth`) works inside it.
@@ -1060,6 +1082,10 @@ impl TestAppBuilder {
     /// [`PropsJsonRenderer`](super::PropsJsonRenderer); an app built from `Fixture::Ux` or
     /// `Fixture::Bench10k` also gets the layout leaves `main_menu` (`/_data/main-menu`) and
     /// `settings` (`/_data/settings`) and the not-found page `NotFound`.
+    ///
+    /// An app whose renderer is an adapter with a middleware of its own runs that middleware in its
+    /// `web` group, with the defaults and a root view that holds the page's head and body, as a
+    /// site's app runs its own.
     pub fn renderer(mut self, r: impl crate::delivery::Renderer + 'static) -> Self {
         self.renderer = Some(Arc::new(r));
         self
@@ -1080,6 +1106,16 @@ impl TestAppBuilder {
         f: impl Fn(&mut crate::delivery::Delivery) + Send + Sync + 'static,
     ) -> Self {
         self.delivery.push(Arc::new(f));
+        self
+    }
+
+    /// Switches the page adapter's server-side rendering on and points it at a stub sidecar of
+    /// this app's own, which records the component of every page it is asked to render
+    /// ([`TestApp::ssr_requests`]) and answers with the page object and an app element that names
+    /// the component. The app runs the adapter's middleware in its `web` group. Without the
+    /// adapter's cargo feature nothing renders on the server and the stub records nothing.
+    pub fn ssr_stub(mut self) -> Self {
+        self.ssr_stub = true;
         self
     }
 
@@ -1170,6 +1206,16 @@ impl TestAppBuilder {
             self.registration_of,
             &self.delivery,
         );
+        let page_middleware = self.ssr_stub
+            || registration
+                .delivery
+                .renderer()
+                .is_some_and(|renderer| crate::render::kit::has_page_middleware(renderer.name()));
+        let ssr = self.ssr_stub.then(|| {
+            let stub = super::ssr::SsrStub::start();
+            stub.point_app_at(&directory.0);
+            stub
+        });
 
         // With `OXLEAF_FIXTURE` the provider registers the fixture's sites instead of the
         // registration's, and they get the fixture's default origins.
@@ -1194,6 +1240,10 @@ impl TestAppBuilder {
             "OXLEAF_ASSETS_LOCAL_ROOT".to_owned(),
             assets.0.to_string_lossy().into_owned(),
         ));
+        if ssr.is_some() {
+            let (name, value) = crate::render::kit::SSR_ON;
+            environment.push((name.to_owned(), value.to_owned()));
+        }
         environment.extend(self.env);
         environment.extend(database_environment(database.db(), &database.url()));
         let built_with = environment.clone();
@@ -1232,6 +1282,7 @@ impl TestAppBuilder {
                 errors: self.errors,
                 asset_disk: self.asset_disk,
                 providers: self.providers,
+                page_middleware,
             },
         )
         // Boot check 1 is the framework's: a refused variable stops the app's creation with its
@@ -1328,6 +1379,7 @@ impl TestAppBuilder {
                 environment: built_with,
                 contract: Mutex::new(None),
                 jobs,
+                ssr,
             }),
         })
     }
@@ -1458,6 +1510,8 @@ struct AppParts {
     errors: Vec<AppErrors>,
     asset_disk: AssetDisk,
     providers: Vec<AppProvider>,
+    /// Whether the app runs the page adapter's middleware in its `web` group.
+    page_middleware: bool,
 }
 
 impl AppParts {
@@ -1469,6 +1523,7 @@ impl AppParts {
             errors: Vec::new(),
             asset_disk: AssetDisk::Default,
             providers: Vec::new(),
+            page_middleware: false,
         }
     }
 }
@@ -1533,6 +1588,7 @@ fn create(
         errors: app_errors,
         asset_disk,
         providers: app_providers,
+        page_middleware,
     } = parts;
     Application::configure()
         .for_testing(&directory.0)
@@ -1555,6 +1611,11 @@ fn create(
                 config
                     .filesystems
                     .add_disk(crate::asset::AssetStore::DISK, disk.clone());
+            }
+        })
+        .with_middleware(move |middleware, _| {
+            if page_middleware {
+                crate::render::kit::add_page_middleware(middleware);
             }
         })
         .with_events(move |events, _| {

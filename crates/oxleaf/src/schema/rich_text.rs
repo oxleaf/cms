@@ -161,6 +161,8 @@ impl Default for RichTextProfile {
 /// schemes a `url` link may have.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct RichTextCatalog {
+    /// The order of `marks` in a profile and of every mark set: `link`, `bold`, `italic`,
+    /// `underline`, `strike`, `code`.
     pub mark_order: Vec<String>,
     /// `["http", "https"]`.
     pub url_schemes: Vec<String>,

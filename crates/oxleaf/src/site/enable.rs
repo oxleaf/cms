@@ -39,8 +39,10 @@ use crate::storage::{
 )]
 #[serde(rename_all = "lowercase")]
 pub enum StartFrom {
+    /// `copy`, the default: another site's working draft, unchanged.
     #[default]
     Copy,
+    /// `empty`: the content type's default document, with the shared values of the group.
     Empty,
 }
 

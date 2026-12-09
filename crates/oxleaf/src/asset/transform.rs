@@ -41,9 +41,13 @@ impl Fit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum OutputFormat {
+    /// `auto`: the formats follow from the source image.
     Auto,
+    /// `jpeg`: JPEG only.
     Jpeg,
+    /// `png`: PNG only.
     Png,
+    /// `webp`: WebP only.
     Webp,
 }
 
@@ -231,12 +235,17 @@ pub(crate) fn transform_problems(transforms: &[Transform]) -> Vec<String> {
 /// One registered transform in the member `assets` of `schema_describe`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct TransformJson {
+    /// The handle of the transform.
     pub handle: String,
+    /// The width in pixels at density 1; `null` when the transform declares no width.
     pub width: Option<u32>,
+    /// The height in pixels at density 1; `null` when the transform declares no height.
     pub height: Option<u32>,
     /// `null` unless both a width and a height are declared.
     pub fit: Option<Fit>,
+    /// The pixel densities the transform generates, each from 1 to 3.
     pub densities: Vec<u8>,
+    /// The output format the transform asks for.
     pub format: OutputFormat,
     /// `null`: the default of each format.
     pub quality: Option<u8>,

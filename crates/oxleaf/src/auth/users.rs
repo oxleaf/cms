@@ -107,13 +107,16 @@ pub struct ReactivateUser {
 /// The output of `InviteUser`, `UpdateAccount` and `ChangePassword`: the user the action changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct UserResult {
+    /// The changed user's identifier.
     pub user: UserId,
 }
 
 /// The output of `ResendInvitation`: the user and when the new invitation expires.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct InvitationResult {
+    /// The invited user's identifier.
     pub user: UserId,
+    /// When the new invitation expires.
     #[serde(serialize_with = "wire_time")]
     #[schemars(with = "crate::time::WireTime")]
     pub expires_at: Timestamp,
@@ -122,14 +125,18 @@ pub struct InvitationResult {
 /// The output of `UpdateUser`: the user and its version after the action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct UserVersionResult {
+    /// The updated user's identifier.
     pub user: UserId,
+    /// The user's version after the action.
     pub version: Version,
 }
 
 /// The output of `DeactivateUser` and `ReactivateUser`: the user and its status after the action.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct UserStatusResult {
+    /// The changed user's identifier.
     pub user: UserId,
+    /// The user's status after the action: `deactivated` or `active`.
     pub status: UserStatus,
 }
 

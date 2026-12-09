@@ -133,14 +133,19 @@ fn scopes_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
 /// the same name.
 #[derive(Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct TokenCreated {
+    /// The new token's identifier.
     pub token: TokenId,
+    /// The token's secret: `oxl_` followed by 43 characters of base64url. Shown only here.
     pub secret: String,
+    /// The token's name, trimmed.
     pub name: String,
     /// As stored: `view` with every other action.
     pub scopes: BTreeMap<String, Vec<LeafAction>>,
+    /// When the token was created.
     #[serde(serialize_with = "wire_time")]
     #[schemars(with = "crate::time::WireTime")]
     pub created_at: Timestamp,
+    /// When the token expires: `created_at` plus `expires_in_days` days.
     #[serde(serialize_with = "wire_time")]
     #[schemars(with = "crate::time::WireTime")]
     pub expires_at: Timestamp,
@@ -161,6 +166,7 @@ impl fmt::Debug for TokenCreated {
 /// The output of `RevokeToken`: the token the action deleted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct TokenResult {
+    /// The deleted token's identifier.
     pub token: TokenId,
 }
 

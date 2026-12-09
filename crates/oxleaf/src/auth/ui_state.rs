@@ -18,6 +18,7 @@ const RECENT_LEAVES: usize = 5;
 pub struct UiStateSet {
     /// The last used site: a site the user may access.
     pub last_site: Option<String>,
+    /// Whether the admin sidebar is collapsed.
     pub sidebar_collapsed: Option<bool>,
     /// A leaf the user opened: it goes first in the recently opened leaves.
     pub recent_leaf: Option<RecentLeaf>,
@@ -26,7 +27,9 @@ pub struct UiStateSet {
 /// A recently opened leaf: `{ "leaf": …, "site": … }`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RecentLeaf {
+    /// The leaf's identifier.
     pub leaf: LeafId,
+    /// The handle of the site the leaf was opened on.
     pub site: String,
 }
 

@@ -108,12 +108,15 @@ use laravel::time::Timestamp;
 /// An asset in the library, as the module stores it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Asset {
+    /// The identifier of the asset.
     pub id: AssetId,
+    /// The version of the asset: 1 when created, one more with every committed write to it.
     pub version: Version,
     /// Normalized, with its extension.
     pub filename: String,
     /// The folder path; `""` is the root.
     pub folder: String,
+    /// The asset kind, from its file type.
     pub kind: AssetKind,
     /// The handle of its file type: `jpeg`, `pdf`, a custom type's handle.
     pub file_type: String,
@@ -123,14 +126,21 @@ pub struct Asset {
     pub size: u64,
     /// Display pixels, after the EXIF orientation; `None` when unknown.
     pub width: Option<u32>,
+    /// Display pixels, after the EXIF orientation; `None` when unknown.
     pub height: Option<u32>,
+    /// Whether Oxleaf generates derivatives of the asset: a JPEG, PNG or still WebP image.
     pub transformable: bool,
     /// `Some` for an image, `None` otherwise.
     pub focal_point: Option<FocalPoint>,
+    /// The credit line of the asset; `""` for none.
     pub credit: String,
+    /// Who uploaded the asset.
     pub uploaded_by: Actor,
+    /// When the asset was created.
     pub created_at: Timestamp,
+    /// Who last changed the asset.
     pub updated_by: Actor,
+    /// When the asset was last changed.
     pub updated_at: Timestamp,
 }
 
@@ -138,8 +148,10 @@ pub struct Asset {
 /// to 100.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct FocalPoint {
+    /// The horizontal position, in percent of the width from the left edge.
     #[schemars(range(max = 100))]
     pub x: u8,
+    /// The vertical position, in percent of the height from the top edge.
     #[schemars(range(max = 100))]
     pub y: u8,
 }
@@ -152,7 +164,9 @@ impl FocalPoint {
 /// The alt text and the title of an asset on one site; `""` means empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AssetMeta {
+    /// The alt text of the asset on the site.
     pub alt: String,
+    /// The title of the asset on the site.
     pub title: String,
 }
 

@@ -24,8 +24,11 @@ pub(crate) const MAILER: &str = "oxleaf-mailbox";
 pub struct CapturedMail {
     /// The recipients' addresses, separated by `, ` when there are several.
     pub to: String,
+    /// The subject line.
     pub subject: String,
+    /// The plain-text body; empty when the mail has none.
     pub text: String,
+    /// The `http://` and `https://` URLs in the plain text, in order, fragments included.
     pub links: Vec<String>,
 }
 

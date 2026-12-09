@@ -93,10 +93,15 @@ pub use crate::site::tree::Position;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
+    /// `draft`: enabled, without a live version and without a scheduled publish.
     Draft,
+    /// `published`: the working draft equals the live version.
     Published,
+    /// `changed`: the working draft differs from the live version.
     Changed,
+    /// `scheduled`: a publish is scheduled.
     Scheduled,
+    /// `disabled`: the leaf is not enabled on the site.
     Disabled,
 }
 

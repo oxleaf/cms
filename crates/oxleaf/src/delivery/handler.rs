@@ -58,7 +58,9 @@ pub enum Resolution {
     Page(Box<LeafProps>),
     /// A redirect to `location`, a path on the same site or an absolute URL.
     Redirect {
+        /// Where the redirect points: a path on the same site or an absolute URL.
         location: String,
+        /// Whether the redirect is permanent (301) or temporary (302).
         status: RedirectStatus,
     },
     /// Nothing answers the path.

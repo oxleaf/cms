@@ -15,11 +15,17 @@ use crate::action::{Error, ErrorData, ErrorKind};
 /// An operation of the asset disk.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DiskOp {
+    /// [`AssetStore::url`](super::AssetStore::url): the public URL of an object.
     Url,
+    /// [`AssetStore::put`](super::AssetStore::put): writing an object.
     Put,
+    /// [`AssetStore::get`](super::AssetStore::get): reading an object.
     Get,
+    /// [`AssetStore::size`](super::AssetStore::size): the size of an object.
     Size,
+    /// [`AssetStore::delete`](super::AssetStore::delete): deleting an object.
     Delete,
+    /// [`AssetStore::rename`](super::AssetStore::rename): moving an object to another key.
     Rename,
 }
 

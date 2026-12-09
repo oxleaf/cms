@@ -89,6 +89,7 @@ impl FileType {
         }
     }
 
+    /// JPEG (`jpeg`): `.jpg` and `.jpeg`, `image/jpeg`; a raster image that can be transformed.
     pub const JPEG: FileType = FileType::registry(
         "jpeg",
         &["jpg", "jpeg"],
@@ -96,6 +97,7 @@ impl FileType {
         AssetKind::Image,
         FileClass::Raster,
     );
+    /// PNG (`png`): `.png`, `image/png`; a raster image that can be transformed.
     pub const PNG: FileType = FileType::registry(
         "png",
         &["png"],
@@ -103,6 +105,7 @@ impl FileType {
         AssetKind::Image,
         FileClass::Raster,
     );
+    /// WebP (`webp`): `.webp`, `image/webp`; a raster image that can be transformed.
     pub const WEBP: FileType = FileType::registry(
         "webp",
         &["webp"],
@@ -110,6 +113,7 @@ impl FileType {
         AssetKind::Image,
         FileClass::Raster,
     );
+    /// GIF (`gif`): `.gif`, `image/gif`; an image that is never transformed.
     pub const GIF: FileType = FileType::registry(
         "gif",
         &["gif"],
@@ -117,6 +121,7 @@ impl FileType {
         AssetKind::Image,
         FileClass::PlainImage,
     );
+    /// SVG (`svg`): `.svg`, `image/svg+xml`; an image that is never transformed.
     pub const SVG: FileType = FileType::registry(
         "svg",
         &["svg"],
@@ -124,6 +129,7 @@ impl FileType {
         AssetKind::Image,
         FileClass::PlainImage,
     );
+    /// AVIF (`avif`): `.avif`, `image/avif`; an image that is never transformed.
     pub const AVIF: FileType = FileType::registry(
         "avif",
         &["avif"],
@@ -131,6 +137,7 @@ impl FileType {
         AssetKind::Image,
         FileClass::PlainImage,
     );
+    /// PDF (`pdf`): `.pdf`, `application/pdf`; a document stored as it is.
     pub const PDF: FileType = FileType::registry(
         "pdf",
         &["pdf"],
@@ -138,6 +145,7 @@ impl FileType {
         AssetKind::Document,
         FileClass::File,
     );
+    /// MP4 (`mp4`): `.mp4` and `.m4v`, `video/mp4`; a video stored as it is.
     pub const MP4: FileType = FileType::registry(
         "mp4",
         &["mp4", "m4v"],
@@ -145,6 +153,7 @@ impl FileType {
         AssetKind::Video,
         FileClass::File,
     );
+    /// QuickTime (`mov`): `.mov`, `video/quicktime`; a video stored as it is.
     pub const MOV: FileType = FileType::registry(
         "mov",
         &["mov"],
@@ -152,6 +161,7 @@ impl FileType {
         AssetKind::Video,
         FileClass::File,
     );
+    /// WebM (`webm`): `.webm`, `video/webm`; a video stored as it is.
     pub const WEBM: FileType = FileType::registry(
         "webm",
         &["webm"],
@@ -159,6 +169,7 @@ impl FileType {
         AssetKind::Video,
         FileClass::File,
     );
+    /// MP3 (`mp3`): `.mp3`, `audio/mpeg`; an asset of the kind `other`, stored as it is.
     pub const MP3: FileType = FileType::registry(
         "mp3",
         &["mp3"],
@@ -166,6 +177,7 @@ impl FileType {
         AssetKind::Other,
         FileClass::File,
     );
+    /// ZIP (`zip`): `.zip`, `application/zip`; an asset of the kind `other`, stored as it is.
     pub const ZIP: FileType = FileType::registry(
         "zip",
         &["zip"],
@@ -466,8 +478,11 @@ impl fmt::Display for AssetSettingsError {
 /// with it before it asks for an upload URL.
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct AssetsConfigJson {
+    /// The largest file an upload may have, in bytes.
     pub max_upload_bytes: u64,
+    /// The most pixels (width × height) a raster image may have.
     pub max_image_pixels: u64,
+    /// The allowed file types, in registration order.
     pub file_types: Vec<FileTypeJson>,
     /// The registered image transforms, without the built-in thumbnail.
     pub transforms: Vec<TransformJson>,
@@ -476,9 +491,13 @@ pub struct AssetsConfigJson {
 /// One allowed file type in [`AssetsConfigJson`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct FileTypeJson {
+    /// The handle of the type, such as `jpeg`.
     pub handle: String,
+    /// The filename extensions the type lists, without the dot, as declared.
     pub extensions: Vec<String>,
+    /// The media type a file of this type is served and stored with.
     pub media_type: String,
+    /// The asset kind of a file of this type.
     pub kind: AssetKind,
 }
 

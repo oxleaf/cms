@@ -643,3 +643,511 @@ async fn oxleaf_user_without_an_administrator_role_needs_role_and_json_shows_sit
     );
     assert!(ux.mailbox().is_empty());
 }
+
+/// A copy of an install input (`InstallSkeletonVue` or `InstallSkeletonReact`) in a directory of
+/// the test's own under `target/harness/tmp`, removed when the value is dropped.
+struct Skeleton(std::path::PathBuf);
+
+impl Skeleton {
+    fn copy(input: &str) -> Skeleton {
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/install")
+            .join(input);
+        let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/harness/tmp")
+            .join(format!("install_{input}_{}", uuid::Uuid::new_v4().simple()));
+        copy_tree(&source, &target);
+        Skeleton(target)
+    }
+
+    fn vue() -> Skeleton {
+        Skeleton::copy("vue")
+    }
+
+    fn react() -> Skeleton {
+        Skeleton::copy("react")
+    }
+
+    fn root(&self) -> &str {
+        self.0.to_str().expect("a UTF-8 path")
+    }
+
+    fn read(&self, path: &str) -> String {
+        std::fs::read_to_string(self.0.join(path)).unwrap_or_else(|error| panic!("{path}: {error}"))
+    }
+
+    fn write(&self, path: &str, content: &str) {
+        std::fs::write(self.0.join(path), content)
+            .unwrap_or_else(|error| panic!("{path}: {error}"));
+    }
+
+    /// Every file under the copy with its bytes, by its path relative to the copy.
+    fn files(&self) -> std::collections::BTreeMap<String, Vec<u8>> {
+        let mut files = std::collections::BTreeMap::new();
+        let mut pending = vec![self.0.clone()];
+        while let Some(directory) = pending.pop() {
+            for entry in std::fs::read_dir(&directory)
+                .expect("a directory")
+                .flatten()
+            {
+                let path = entry.path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else {
+                    let relative = path
+                        .strip_prefix(&self.0)
+                        .expect("below the copy")
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    files.insert(relative, std::fs::read(&path).expect("a file"));
+                }
+            }
+        }
+        files
+    }
+
+    /// Runs `starter oxleaf:install --root <copy>` with further arguments.
+    async fn install(&self, app: &TestApp, more: &[&str]) -> oxleaf::testing::CommandOutput {
+        let mut args = vec!["oxleaf:install", "--root", self.root()];
+        args.extend_from_slice(more);
+        app.bin("starter").args(&args).run().await
+    }
+}
+
+impl Drop for Skeleton {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn copy_tree(source: &std::path::Path, target: &std::path::Path) {
+    std::fs::create_dir_all(target).expect("the copy's directory");
+    for entry in std::fs::read_dir(source)
+        .expect("the input's directory")
+        .flatten()
+    {
+        let path = entry.path();
+        let to = target.join(entry.file_name());
+        if path.is_dir() {
+            copy_tree(&path, &to);
+        } else {
+            std::fs::copy(&path, &to).expect("a copied file");
+        }
+    }
+}
+
+/// The step lines a run printed: the lines before the first empty one.
+fn step_lines(stdout: &str) -> Vec<&str> {
+    stdout.lines().take_while(|line| !line.is_empty()).collect()
+}
+
+/// The lines of the `.with_auth(|auth, _| { … })` call of an app file.
+fn with_auth_lines(app: &str) -> Vec<&str> {
+    let lines: Vec<&str> = app.lines().collect();
+    let start = lines
+        .iter()
+        .position(|line| line.contains(".with_auth(|auth, _| {"))
+        .expect("a with_auth call");
+    let end = start
+        + lines[start..]
+            .iter()
+            .position(|line| line.trim() == "})")
+            .expect("the end of the with_auth call");
+    lines[start..=end].to_vec()
+}
+
+#[laravel::test]
+async fn ac_install_07_install_scaffolds_a_vue_app_and_rewrites_the_provider_line() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let skeleton = Skeleton::vue();
+    let app_before = skeleton.read("src/app.rs");
+
+    let output = skeleton.install(&app, &[]).await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    assert_eq!(
+        step_lines(&output.stdout),
+        [
+            "created oxleaf.rs src/oxleaf.rs",
+            "updated app.provider src/app.rs",
+            "updated crate.mod src/main.rs",
+            "updated env.example .env.example",
+            "updated env .env",
+            "unchanged gitignore .gitignore",
+            "created page resources/js/pages/Page.vue",
+            "created block resources/js/blocks/Text.vue",
+            "unchanged migrations -",
+        ],
+        "{output:?}"
+    );
+    let app_after = skeleton.read("src/app.rs");
+    assert!(app_after.contains("OxleafServiceProvider::new(crate::oxleaf::configure)"));
+    assert!(!app_after.contains("installer()"), "{app_after}");
+    assert_eq!(with_auth_lines(&app_after), with_auth_lines(&app_before));
+    let main = skeleton.read("src/main.rs");
+    let lines: Vec<&str> = main.lines().collect();
+    let app_module = lines
+        .iter()
+        .position(|line| *line == "mod app;")
+        .expect("mod app;");
+    assert_eq!(lines.get(app_module + 1), Some(&"mod oxleaf;"), "{main}");
+    assert!(
+        skeleton.read(".env.example").ends_with(
+            "# Oxleaf: the origin of the site \"main\"\nOXLEAF_SITE_MAIN_URL=http://localhost:8000\n"
+        ),
+        "{}",
+        skeleton.read(".env.example")
+    );
+}
+
+#[laravel::test]
+async fn ac_install_08_a_second_run_changes_no_byte() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let skeleton = Skeleton::vue();
+    let first = skeleton.install(&app, &[]).await;
+    assert_eq!(first.exit_code, 0, "{first:?}");
+    let before = skeleton.files();
+
+    let second = skeleton.install(&app, &[]).await;
+
+    assert_eq!(second.exit_code, 0, "{second:?}");
+    let steps = step_lines(&second.stdout);
+    assert_eq!(steps.len(), 9, "{second:?}");
+    assert!(
+        steps.iter().all(|line| line.starts_with("unchanged ")),
+        "{steps:?}"
+    );
+    assert!(skeleton.files() == before, "a file changed");
+}
+
+#[laravel::test]
+async fn ac_install_09_a_dry_run_reports_the_plan_as_json_and_writes_nothing() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let skeleton = Skeleton::vue();
+    let before = skeleton.files();
+
+    let output = skeleton.install(&app, &["--dry-run", "--json"]).await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    let result: Value = serde_json::from_str(output.stdout.trim_end()).expect("one JSON object");
+    let steps = result["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 9, "{result:#}");
+    for name in ["oxleaf.rs", "page", "block"] {
+        let step = steps
+            .iter()
+            .find(|step| step["step"] == name)
+            .unwrap_or_else(|| panic!("no step {name}"));
+        assert_eq!(step["status"], "created", "{result:#}");
+    }
+    assert!(skeleton.files() == before, "a file was written");
+}
+
+#[laravel::test]
+async fn ac_install_10_failed_preconditions_exit_10_and_write_nothing() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let skeleton = Skeleton::vue();
+    let manifest: String = skeleton
+        .read("Cargo.toml")
+        .lines()
+        .filter(|line| !line.starts_with("oxleaf"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    skeleton.write("Cargo.toml", &manifest);
+    let app_file: String = skeleton
+        .read("src/app.rs")
+        .lines()
+        .filter(|line| !line.contains("OxleafServiceProvider"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    skeleton.write("src/app.rs", &app_file);
+    let before = skeleton.files();
+
+    let output = skeleton.install(&app, &[]).await;
+
+    assert_eq!(output.exit_code, 10, "{output:?}");
+    assert!(
+        output
+            .stderr
+            .contains("Cargo.toml has no dependency on oxleaf"),
+        "{output:?}"
+    );
+    assert!(
+        output
+            .stderr
+            .contains("src/app.rs does not register OxleafServiceProvider"),
+        "{output:?}"
+    );
+    for status in ["created ", "updated ", "unchanged ", "manual "] {
+        assert!(
+            !output.stdout.lines().any(|line| line.starts_with(status)),
+            "{output:?}"
+        );
+    }
+    assert!(skeleton.files() == before, "a file changed");
+}
+
+#[laravel::test]
+async fn ac_install_11_two_renderer_features_need_the_renderer_option() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let skeleton = Skeleton::vue();
+    let manifest = skeleton.read("Cargo.toml").replace(
+        "oxleaf = { version = \"=0.1.0\", features = [\"inertia\"] }",
+        "oxleaf = { version = \"=0.1.0\", features = [\"inertia\", \"minijinja\"] }",
+    );
+    assert!(manifest.contains("\"minijinja\""), "{manifest}");
+    skeleton.write("Cargo.toml", &manifest);
+    let scripts_before: Vec<String> = skeleton
+        .files()
+        .into_keys()
+        .filter(|path| path.starts_with("resources/js/"))
+        .collect();
+
+    let refused = skeleton.install(&app, &[]).await;
+    let minijinja = skeleton.install(&app, &["--renderer", "minijinja"]).await;
+
+    assert_eq!(refused.exit_code, 10, "{refused:?}");
+    assert!(
+        refused
+            .stderr
+            .contains("choose a renderer: --renderer inertia or --renderer minijinja"),
+        "{refused:?}"
+    );
+    assert_eq!(minijinja.exit_code, 0, "{minijinja:?}");
+    let files = skeleton.files();
+    assert!(
+        files.contains_key("resources/views/page.html"),
+        "{minijinja:?}"
+    );
+    assert!(
+        files.contains_key("resources/views/blocks/text.html"),
+        "{minijinja:?}"
+    );
+    let scripts_after: Vec<String> = files
+        .into_keys()
+        .filter(|path| path.starts_with("resources/js/"))
+        .collect();
+    assert_eq!(scripts_after, scripts_before);
+    let next = minijinja
+        .stdout
+        .split("Next steps:")
+        .nth(1)
+        .expect("the next steps");
+    assert!(!next.contains("npm install"), "{minijinja:?}");
+}
+
+#[laravel::test]
+async fn ac_install_14_an_existing_oxleaf_rs_is_never_changed() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let skeleton = Skeleton::vue();
+    skeleton.write("src/oxleaf.rs", "// mine");
+
+    let output = skeleton.install(&app, &[]).await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    assert!(
+        step_lines(&output.stdout).contains(&"unchanged oxleaf.rs src/oxleaf.rs"),
+        "{output:?}"
+    );
+    assert_eq!(skeleton.read("src/oxleaf.rs"), "// mine");
+}
+
+#[laravel::test]
+async fn ac_install_15_the_site_variable_takes_the_app_url_and_the_scaffold_the_site() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let skeleton = Skeleton::vue();
+    skeleton.write(".env", "APP_NAME=Shop\nAPP_URL=https://shop.test\n");
+    skeleton.write(
+        ".env.example",
+        "APP_URL=http://localhost:8000\nOXLEAF_SITE_SHOP_URL=https://example.test\n",
+    );
+    let example_before = skeleton.read(".env.example");
+
+    let output = skeleton
+        .install(&app, &["--site", "shop", "--locale", "nl"])
+        .await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    assert!(
+        skeleton
+            .read(".env")
+            .ends_with("OXLEAF_SITE_SHOP_URL=https://shop.test\n"),
+        "{}",
+        skeleton.read(".env")
+    );
+    assert_eq!(skeleton.read(".env.example"), example_before);
+    let registration = skeleton.read("src/oxleaf.rs");
+    assert_eq!(
+        registration.matches("group.site(").count(),
+        1,
+        "{registration}"
+    );
+    assert!(
+        registration.contains("group.site(\"shop\", |site| site.name(\"Website\").locale(\"nl\"))"),
+        "{registration}"
+    );
+}
+
+#[laravel::test]
+async fn ac_install_16_a_site_that_is_not_a_handle_exits_10() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let skeleton = Skeleton::vue();
+
+    let output = skeleton.install(&app, &["--site", "My Site"]).await;
+
+    assert_eq!(output.exit_code, 10, "{output:?}");
+    assert!(
+        output.stderr.contains("--site must be a handle"),
+        "{output:?}"
+    );
+}
+
+#[laravel::test]
+async fn ac_install_17_a_react_app_gets_tsx_components_and_the_react_package() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let skeleton = Skeleton::react();
+
+    let output = skeleton.install(&app, &[]).await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    let files = skeleton.files();
+    assert!(
+        files.contains_key("resources/js/pages/Page.tsx"),
+        "{output:?}"
+    );
+    assert!(
+        files.contains_key("resources/js/blocks/Text.tsx"),
+        "{output:?}"
+    );
+    assert!(
+        !files.keys().any(|path| path.ends_with(".vue")),
+        "{:?}",
+        files.keys()
+    );
+    let next = output
+        .stdout
+        .split("Next steps:")
+        .nth(1)
+        .expect("the next steps");
+    assert!(next.contains("@oxleaf/react"), "{output:?}");
+}
+
+#[laravel::test]
+async fn ac_install_27_the_first_administrator_of_the_starter_kit() {
+    // The starter kit's own registration: the binary runs without `OXLEAF_FIXTURE`, against an
+    // empty migrated database with the origins of its sites `en` and `nl` of the group `main`.
+    let app = TestApp::builder()
+        .configure(|ox| {
+            ox.site_group("main", |group| {
+                group.site("en", |site| site.locale("en"));
+                group.site("nl", |site| site.locale("nl").prefix("/nl"));
+            });
+            for role in Role::defaults() {
+                ox.role(role);
+            }
+        })
+        .build()
+        .await;
+
+    let created = app
+        .bin("starter")
+        .args(&[
+            "oxleaf:user",
+            "--email",
+            "first@oxleaf.test",
+            "--name",
+            "First",
+            "--password-stdin",
+        ])
+        .stdin(&format!("{VALID_PASSWORD}\n"))
+        .run()
+        .await;
+    let listed = app
+        .bin("starter")
+        .args(&["oxleaf:user:list", "--as", "first@oxleaf.test"])
+        .run()
+        .await;
+
+    assert_eq!(created.exit_code, 0, "{created:?}");
+    assert_eq!(listed.exit_code, 0, "{listed:?}");
+    let page: Value = serde_json::from_str(listed.stdout.trim_end()).expect("one JSON object");
+    let users = page["items"].as_array().expect("items");
+    assert_eq!(users.len(), 1, "{page:#}");
+    assert_eq!(users[0]["email"], "first@oxleaf.test", "{page:#}");
+    let assignments = users[0]["assignments"].as_array().expect("assignments");
+    assert_eq!(assignments.len(), 1, "{page:#}");
+    assert_eq!(assignments[0]["role"], "administrator", "{page:#}");
+    assert_eq!(
+        assignments[0]["scope"],
+        json!({ "site_group": "main" }),
+        "{page:#}"
+    );
+}
+
+#[laravel::test]
+async fn an_app_whose_provider_is_the_installer_boots_and_runs_only_oxleaf_install() {
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_providers(|providers| {
+            providers.add(OxleafServiceProvider::installer());
+        })
+        .create();
+    app.boot()
+        .await
+        .expect("the app boots without any Oxleaf state");
+    let skeleton = Skeleton::vue();
+
+    let names: Vec<String> = app
+        .scope(async || {
+            laravel::console::commands()
+                .get_subcommands()
+                .map(|command| command.get_name().to_owned())
+                .filter(|name| name.starts_with("oxleaf:"))
+                .collect()
+        })
+        .await;
+    let help = app.command_args(["oxleaf:install", "--help"]).await;
+    let installed = app
+        .command_args(["oxleaf:install", "--root", skeleton.root()])
+        .await;
+
+    assert_eq!(names, ["oxleaf:install"]);
+    assert_eq!(help.exit_code(), 0, "{}", help.error_output());
+    assert_eq!(installed.exit_code(), 0, "{}", installed.error_output());
+    assert!(
+        skeleton
+            .read("src/app.rs")
+            .contains("OxleafServiceProvider::new(crate::oxleaf::configure)")
+    );
+}
+
+/// The Inertia scaffold of `oxleaf:install`, as the command writes it with the default options.
+#[cfg(feature = "inertia")]
+#[path = "../../src/install/scaffold/oxleaf_inertia.rs"]
+mod scaffold_inertia;
+
+#[cfg(feature = "inertia")]
+#[laravel::test]
+async fn the_inertia_scaffold_boots_with_one_type_one_block_and_one_site() {
+    let app = TestApp::builder()
+        .configure(scaffold_inertia::configure)
+        .build()
+        .await;
+
+    let schema = app.resolve::<oxleaf::schema::SchemaDescription>();
+    let types: Vec<&str> = schema
+        .content_types()
+        .iter()
+        .map(|content_type| content_type.handle.as_str())
+        .collect();
+    let blocks: Vec<&str> = schema
+        .blocks()
+        .iter()
+        .map(|block| block.handle.as_str())
+        .collect();
+    assert_eq!(types, ["page"]);
+    assert_eq!(blocks, ["text"]);
+    let sites = app.resolve::<SiteRegistry>();
+    let site = sites.site("main").expect("the site main");
+    assert_eq!(site.locale(), "en");
+    assert_eq!(sites.sites().count(), 1);
+}

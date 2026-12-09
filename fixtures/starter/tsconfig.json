@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "noEmit": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "noUncheckedIndexedAccess": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "types": ["vite/client", "node"],
+    "paths": {
+      "@oxleaf/core": [
+        "../../packages/core/src/index.ts",
+        "./node_modules/@oxleaf/core/dist/index.d.ts"
+      ],
+      "@oxleaf/vue": [
+        "../../packages/vue/src/index.ts",
+        "./node_modules/@oxleaf/vue/dist/index.d.ts"
+      ],
+      "@oxleaf/vue/inertia": [
+        "../../packages/vue/src/inertia/index.ts",
+        "./node_modules/@oxleaf/vue/dist/inertia/index.d.ts"
+      ]
+    }
+  },
+  "include": ["resources/js/**/*.ts", "vite.config.ts", "vitest.config.ts"]
+}

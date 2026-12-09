@@ -57,7 +57,9 @@ pub const MAX_PATH_CHARS: usize = 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum TreeRoot {
+    /// `routable`: the root that holds the home leaf.
     Routable,
+    /// `data`: the system node `/_data`, which holds non-routable leaves.
     Data,
 }
 

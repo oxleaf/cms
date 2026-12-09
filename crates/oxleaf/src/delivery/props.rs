@@ -27,11 +27,18 @@ pub type TransformRef = crate::asset::ResolvedTransform;
 /// The props of one page: what a renderer turns into a response.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LeafProps {
+    /// What the page knows about its own leaf.
     pub leaf: LeafMeta,
+    /// The leaf's field values, in schema declaration order.
     pub fields: PropMap,
+    /// The site of the request.
     pub site: SiteProps,
+    /// One entry per site of the leaf's group, in group order, on which the leaf answers its
+    /// path; empty for a non-routable leaf.
     pub alternates: Vec<Alternate>,
+    /// The leaf's ancestors from the root down that resolve on the site, without fields.
     pub ancestors: Vec<LeafRef>,
+    /// What the page's head is derived from.
     pub seo: SeoProps,
     /// One entry per registered layout leaf; `None` where no leaf answers.
     pub layout: BTreeMap<String, Option<LeafData>>,
@@ -44,11 +51,13 @@ pub struct LeafProps {
 /// What a page knows about its own leaf.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LeafMeta {
+    /// The identifier of the leaf.
     pub id: LeafId,
     /// The content type handle.
     pub content_type: String,
     /// The title of the variant that is rendered; `""` when empty.
     pub title: String,
+    /// The leaf's slug on the site; `""` when it has none.
     pub slug: String,
     /// The path within the site.
     pub path: String,
@@ -64,15 +73,20 @@ pub struct LeafMeta {
 /// One leaf's data without the page members: a layout leaf.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LeafData {
+    /// What the leaf's page would know about the leaf.
     pub leaf: LeafMeta,
+    /// The leaf's field values, in schema declaration order.
     pub fields: PropMap,
 }
 
 /// The site of the request.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SiteProps {
+    /// The handle of the site.
     pub handle: String,
+    /// The declared name of the site, or its humanized handle.
     pub name: String,
+    /// The locale of the site in its canonical form (`en-GB`).
     pub locale: String,
     /// The site group's handle.
     pub group: String,
@@ -83,9 +97,13 @@ pub struct SiteProps {
 /// One site of the leaf's group on which the leaf answers its path.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Alternate {
+    /// The handle of the site.
     pub site: String,
+    /// The declared name of the site, or its humanized handle.
     pub name: String,
+    /// The locale of the site in its canonical form (`en-GB`).
     pub locale: String,
+    /// The absolute URL of the leaf on that site.
     pub url: String,
     /// The site of the request.
     pub current: bool,
@@ -94,7 +112,9 @@ pub struct Alternate {
 /// The props of the not-found page.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct NotFoundProps {
+    /// The site of the request.
     pub site: SiteProps,
+    /// One entry per registered layout leaf; `None` where no leaf answers.
     pub layout: BTreeMap<String, Option<LeafData>>,
 }
 
@@ -102,11 +122,15 @@ pub struct NotFoundProps {
 /// resolution and is `None` at the second.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LeafRef {
+    /// The identifier of the target leaf.
     pub id: LeafId,
+    /// The content type handle of the target leaf.
     pub content_type: String,
+    /// The title of the target leaf on the site; `""` when empty.
     pub title: String,
     /// `None` for a non-routable leaf.
     pub href: Option<String>,
+    /// The target's fields at the first level of resolution; `None` at the second.
     pub fields: Option<PropMap>,
 }
 
@@ -116,28 +140,44 @@ pub struct LeafRef {
 pub enum LinkValue {
     /// A link to a routable leaf that resolves on the site.
     Page {
+        /// The link to the leaf as the current page carries it.
         href: String,
+        /// The link text; `None` when empty.
         text: Option<String>,
+        /// Whether the link opens in a new tab.
         new_tab: bool,
+        /// The leaf the link points at.
         leaf: LinkedLeaf,
     },
+    /// A link to a web URL; `href` is the stored URL after sanitizing.
     Url {
+        /// The sanitized URL.
         href: String,
+        /// The link text; `None` when empty.
         text: Option<String>,
+        /// Whether the link opens in a new tab.
         new_tab: bool,
     },
     /// `href` is `mailto:` and the address.
     Email {
+        /// `mailto:` followed by the address.
         href: String,
+        /// The link text; `None` when empty.
         text: Option<String>,
+        /// Always `false` for an email link.
         new_tab: bool,
+        /// The email address.
         email: String,
     },
     /// `href` is `tel:` and the digits, with a leading `+` kept.
     Phone {
+        /// `tel:` followed by the digits, with a leading `+` kept.
         href: String,
+        /// The link text; `None` when empty.
         text: Option<String>,
+        /// Always `false` for a phone link.
         new_tab: bool,
+        /// The phone number as it is stored.
         phone: String,
     },
 }
@@ -145,8 +185,11 @@ pub enum LinkValue {
 /// The leaf a link of type `page` points at.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct LinkedLeaf {
+    /// The identifier of the leaf.
     pub id: LeafId,
+    /// The content type handle of the leaf.
     pub content_type: String,
+    /// The title of the leaf on the site; `""` when empty.
     pub title: String,
 }
 
@@ -228,10 +271,15 @@ pub enum PropValue {
     Asset(Option<AssetRef>),
     /// A multiple asset field.
     Assets(Vec<AssetRef>),
+    /// A link field; `None` when it is empty or does not resolve on the site.
     Link(Option<LinkValue>),
+    /// A rich text field, resolved for the site; `None` when it holds no document.
     RichText(Option<RichText>),
+    /// A blocks field: its blocks in order, without those of a block type it does not allow.
     Blocks(Vec<BlockProps>),
+    /// A struct field: the values of its field group.
     Struct(PropMap),
+    /// A list field: its items in order.
     List(Vec<ItemProps>),
 }
 
@@ -255,8 +303,11 @@ impl Serialize for PropValue {
 /// One block: JSON `{ "_uid", "_type", …fields }`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlockProps {
+    /// The block's unique identifier: JSON `_uid`, a hyphenated UUID.
     pub uid: Uuid,
+    /// The handle of the block type: JSON `_type`.
     pub block_type: String,
+    /// The block's field values, in declaration order, after `_uid` and `_type`.
     pub fields: PropMap,
 }
 
@@ -275,7 +326,9 @@ impl Serialize for BlockProps {
 /// One item of a list: JSON `{ "_uid", …fields }`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ItemProps {
+    /// The item's unique identifier: JSON `_uid`, a hyphenated UUID.
     pub uid: Uuid,
+    /// The item's field values, in declaration order, after `_uid`.
     pub fields: PropMap,
 }
 
@@ -298,19 +351,29 @@ fn uid_text(uid: &Uuid) -> String {
 /// sharing image.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SeoProps {
+    /// The page title: the meta title when it is not empty, else the leaf's title.
     pub title: String,
+    /// The meta description; `None` when it is empty.
     pub description: Option<String>,
+    /// The canonical URL: the leaf's absolute URL; `None` for a non-routable leaf.
     pub canonical: Option<String>,
+    /// `"noindex"` when the page is hidden from search engines or in preview; else `None`.
     pub robots: Option<String>,
+    /// The sharing image; `None` without an image asset in the `Seo` field.
     pub og_image: Option<OgImage>,
 }
 
 /// The sharing image of a page.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct OgImage {
+    /// The absolute URL of the image: the sharing transform's file when the asset has it, else
+    /// the original.
     pub url: String,
+    /// The width of the image in pixels; `None` when unknown.
     pub width: Option<u32>,
+    /// The height of the image in pixels; `None` when unknown.
     pub height: Option<u32>,
+    /// The alt text of the asset on the site; `""` when empty.
     pub alt: String,
 }
 
@@ -319,12 +382,15 @@ pub struct OgImage {
 pub struct PreviewInfo {
     /// The leaf of the preview token.
     pub leaf_id: LeafId,
+    /// The handle of the site the page is previewed on.
     pub site: String,
+    /// How the admin previews the renderer's pages.
     pub mode: PreviewMode,
     /// The origin of the admin.
     pub admin_origin: String,
     /// The plan of the token leaf's content type in client-merge mode; `None` in autosave-reload.
     pub plan: Option<PropsPlan>,
+    /// The handle of the transform the sharing image uses; `None` when the app registered none.
     pub og_image_transform: Option<String>,
     /// The page must not announce that it is ready.
     pub suppress_ready: bool,

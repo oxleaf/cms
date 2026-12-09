@@ -74,6 +74,7 @@ impl SchemaDescription {
         &self.content_types
     }
 
+    /// The content type with this handle; `None` when the description has none.
     #[must_use]
     pub fn content_type(&self, handle: &str) -> Option<&ContentTypeDef> {
         self.content_types.iter().find(|def| def.handle == handle)
@@ -85,6 +86,7 @@ impl SchemaDescription {
         &self.blocks
     }
 
+    /// The block with this handle; `None` when the description has none.
     #[must_use]
     pub fn block(&self, handle: &str) -> Option<&BlockDef> {
         self.blocks.iter().find(|def| def.handle == handle)
@@ -96,6 +98,7 @@ impl SchemaDescription {
         &self.groups
     }
 
+    /// The field group with this handle; `None` when the description has none.
     #[must_use]
     pub fn group(&self, handle: &str) -> Option<&GroupDef> {
         self.groups.iter().find(|def| def.handle == handle)
@@ -217,10 +220,16 @@ pub enum ParentKind<'a> {
 /// A content type: a block that starts a leaf.
 #[derive(Clone, PartialEq, Debug)]
 pub struct ContentTypeDef {
+    /// The content type's handle, unique among the content types.
     pub handle: String,
+    /// The singular name the admin shows for the type.
     pub label: Label,
+    /// The plural name the admin shows for the type.
     pub label_plural: Label,
+    /// The name of the icon the admin shows for the type; `None` when the type declares none.
     pub icon: Option<String>,
+    /// Whether a leaf of this type has its own URL on the site. A leaf of a non-routable type lives
+    /// under the `/_data` system node.
     pub routable: bool,
     /// The allowed child types, in declaration order.
     pub children: Vec<String>,
@@ -228,12 +237,17 @@ pub struct ContentTypeDef {
     pub title: String,
     /// The page a routable type renders with; `None` for a non-routable type.
     pub page: Option<String>,
+    /// Where a leaf of this type previews.
     pub preview: PreviewTarget,
+    /// The tabs of the type's form, in declaration order; empty for a form without tabs.
     pub tabs: Vec<TabDef>,
+    /// The fields: the implicit title field first when there is one, then the declared fields in
+    /// declaration order.
     pub fields: Vec<FieldDef>,
 }
 
 impl ContentTypeDef {
+    /// The field with this handle; `None` when the content type has none.
     #[must_use]
     pub fn field(&self, handle: &str) -> Option<&FieldDef> {
         self.fields.iter().find(|field| field.handle == handle)
@@ -262,7 +276,9 @@ impl ContentTypeDef {
 /// A tab of a content type's form.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct TabDef {
+    /// The tab's handle, unique within its content type.
     pub handle: String,
+    /// The tab's name in the form.
     pub label: Label,
 }
 
@@ -278,16 +294,22 @@ impl TabDef {
 /// A block.
 #[derive(Clone, PartialEq, Debug)]
 pub struct BlockDef {
+    /// The block's handle, unique among the blocks.
     pub handle: String,
+    /// The singular name the admin shows for the block.
     pub label: Label,
+    /// The plural name the admin shows for the block.
     pub label_plural: Label,
     /// The picker's one-line description.
     pub help: Option<Label>,
+    /// The name of the icon the block picker shows; `None` when the block declares none.
     pub icon: Option<String>,
+    /// The block's fields, in declaration order.
     pub fields: Vec<FieldDef>,
 }
 
 impl BlockDef {
+    /// The field with this handle; `None` when the block has none.
     #[must_use]
     pub fn field(&self, handle: &str) -> Option<&FieldDef> {
         self.fields.iter().find(|field| field.handle == handle)
@@ -308,12 +330,16 @@ impl BlockDef {
 /// A field group: an embedded struct or the item of a list of structs.
 #[derive(Clone, PartialEq, Debug)]
 pub struct GroupDef {
+    /// The field group's handle, unique among the field groups.
     pub handle: String,
+    /// The field group's name.
     pub label: Label,
+    /// The field group's fields, in declaration order.
     pub fields: Vec<FieldDef>,
 }
 
 impl GroupDef {
+    /// The field with this handle; `None` when the field group has none.
     #[must_use]
     pub fn field(&self, handle: &str) -> Option<&FieldDef> {
         self.fields.iter().find(|field| field.handle == handle)
@@ -331,17 +357,27 @@ impl GroupDef {
 /// One field of a content type, block or field group.
 #[derive(Clone, PartialEq, Debug)]
 pub struct FieldDef {
+    /// The field's handle: its key in the stored document.
     pub handle: String,
+    /// The field type with its options.
     pub kind: FieldKind,
+    /// The field's name in the form.
     pub label: Label,
+    /// The help text the form shows with the field; `None` for none.
     pub help: Option<Label>,
+    /// Whether the field must not be empty: an empty required field is a publish-tier problem.
     pub required: bool,
+    /// Whether the field is `#[shared]`: not translatable, so its value is the same on every site
+    /// of the site group.
     pub shared: bool,
+    /// Whether the field is `#[indexed]`: its values are kept in a typed index table, so lists and
+    /// queries can sort and filter on it.
     pub indexed: bool,
     /// The implicit title field a content type gets when it declares none.
     pub implicit: bool,
     /// The tab of a content type's field when the type has tabs.
     pub tab: Option<String>,
+    /// The field's layout hint in the form.
     pub width: Width,
     /// In the stored shape of the field type.
     pub default: Value,
@@ -369,7 +405,9 @@ impl FieldDef {
 /// A layout hint of a field.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Width {
+    /// The full width of the form; wire form `full`.
     Full,
+    /// Half the width of the form; wire form `half`.
     Half,
 }
 
@@ -383,6 +421,7 @@ impl Width {
         }
     }
 
+    /// The width of a wire form; `None` for any other text.
     #[must_use]
     pub fn from_wire(wire: &str) -> Option<Width> {
         match wire {
@@ -396,7 +435,9 @@ impl Width {
 /// The precision of a date/time field.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Precision {
+    /// A date and a time, stored in UTC with whole seconds; wire form `date-time`.
     DateTime,
+    /// A date without a time, stored as `YYYY-MM-DD`; wire form `date`.
     Date,
 }
 
@@ -410,6 +451,7 @@ impl Precision {
         }
     }
 
+    /// The precision of a wire form; `None` for any other text.
     #[must_use]
     pub fn from_wire(wire: &str) -> Option<Precision> {
         match wire {
@@ -423,59 +465,102 @@ impl Precision {
 /// The field type of a field, with its options. The wire form is [`FieldType`].
 #[derive(Clone, PartialEq, Debug)]
 pub enum FieldKind {
+    /// A string; field type `text`.
     Text {
+        /// Whether the text may hold line breaks; a single-line text refuses them.
         multiline: bool,
+        /// The most characters (Unicode scalar values) the text may have; `None` for no limit.
         max: Option<u32>,
     },
+    /// A rich text document; field type `rich-text`. The profile says which nodes and marks it may
+    /// hold.
     RichText(RichTextProfile),
+    /// A number; field type `number`.
     Number {
+        /// Whether only whole numbers are allowed.
         integer: bool,
+        /// The smallest allowed value; `None` for no lower bound.
         min: Option<f64>,
+        /// The largest allowed value; `None` for no upper bound.
         max: Option<f64>,
+        /// Whether the field may hold `null`.
         nullable: bool,
     },
+    /// `true` or `false`; field type `boolean`.
     Boolean,
+    /// A date, with or without a time; field type `date-time`.
     DateTime {
+        /// Whether the value holds a date and a time or a date only.
         precision: Precision,
     },
+    /// An email address; field type `email`.
     Email,
+    /// One option of a fixed list; field type `select`.
     Select {
+        /// The options, in declaration order.
         options: Vec<OptionDef>,
+        /// Whether the field may hold `null`: no option chosen.
         nullable: bool,
     },
+    /// Any number of options of a fixed list; field type `multi-select`.
     MultiSelect {
+        /// The options, in declaration order.
         options: Vec<OptionDef>,
+        /// The fewest options that must be chosen to publish; `None` for no minimum.
         min: Option<u32>,
+        /// The most options that may be chosen; `None` for no maximum.
         max: Option<u32>,
     },
+    /// One or more references to leaves; field type `relation`.
     Relation {
+        /// The handles of the content types the field may point at.
         to: Vec<String>,
+        /// Whether the field holds a list of leaves instead of one leaf or `null`.
         multiple: bool,
+        /// The fewest leaves the field must hold to publish; `None` for no minimum.
         min: Option<u32>,
+        /// The most leaves the field may hold; `None` for no maximum.
         max: Option<u32>,
     },
+    /// One or more references to assets; field type `asset`.
     Asset {
         /// Empty when every asset type is allowed.
         accept: Vec<AssetKind>,
+        /// Whether the field holds a list of assets instead of one asset or `null`.
         multiple: bool,
+        /// The fewest assets the field must hold to publish; `None` for no minimum.
         min: Option<u32>,
+        /// The most assets the field may hold; `None` for no maximum.
         max: Option<u32>,
     },
+    /// A link to a page, a URL, an email address or a phone number; field type `link`.
     Link {
+        /// The link types the field allows.
         link_types: Vec<LinkType>,
     },
+    /// A list of blocks; field type `blocks`.
     Blocks {
+        /// The handles of the allowed blocks, in variant order.
         blocks: Vec<String>,
+        /// The groups of the block picker, in display order.
         groups: Vec<PickerGroup>,
+        /// The fewest blocks the field must hold to publish; `None` for no minimum.
         min: Option<u32>,
+        /// The most blocks the field may hold; `None` for no maximum.
         max: Option<u32>,
     },
+    /// An embedded field group; field type `struct`.
     Struct {
+        /// The handle of the field group.
         group: String,
     },
+    /// A list of items of one field group; field type `list`.
     List {
+        /// The handle of the items' field group.
         group: String,
+        /// The fewest items the field must hold to publish; `None` for no minimum.
         min: Option<u32>,
+        /// The most items the field may hold; `None` for no maximum.
         max: Option<u32>,
     },
 }
@@ -595,19 +680,33 @@ impl FieldKind {
 /// The fourteen field types, without their options.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum FieldType {
+    /// A text field; wire form `text`.
     Text,
+    /// A rich text field; wire form `rich-text`.
     RichText,
+    /// A number field; wire form `number`.
     Number,
+    /// A boolean field; wire form `boolean`.
     Boolean,
+    /// A date/time field; wire form `date-time`.
     DateTime,
+    /// An email field; wire form `email`.
     Email,
+    /// A select field; wire form `select`.
     Select,
+    /// A multi-select field; wire form `multi-select`.
     MultiSelect,
+    /// A relation field; wire form `relation`.
     Relation,
+    /// An asset field; wire form `asset`.
     Asset,
+    /// A link field; wire form `link`.
     Link,
+    /// A blocks field; wire form `blocks`.
     Blocks,
+    /// An embedded field group; wire form `struct`.
     Struct,
+    /// A list of field group items; wire form `list`.
     List,
 }
 
@@ -652,6 +751,7 @@ impl FieldType {
         }
     }
 
+    /// The field type of a wire form; `None` for any other text.
     #[must_use]
     pub fn from_wire(wire: &str) -> Option<FieldType> {
         FieldType::ALL
@@ -665,6 +765,7 @@ impl FieldType {
 pub struct OptionDef {
     /// A type handle.
     pub value: String,
+    /// The option's name in the form.
     pub label: Label,
 }
 
@@ -680,7 +781,9 @@ impl OptionDef {
 /// A group of the block picker of a blocks field.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct PickerGroup {
+    /// The group's handle.
     pub handle: String,
+    /// The group's name in the block picker.
     pub label: Label,
     /// The blocks of the group, in variant order.
     pub blocks: Vec<String>,
@@ -699,9 +802,13 @@ impl PickerGroup {
 /// A link type; wire form `page`, `url`, `email`, `phone`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum LinkType {
+    /// A link to a leaf; wire form `page`.
     Page,
+    /// A link to a URL; wire form `url`.
     Url,
+    /// A link to an email address; wire form `email`.
     Email,
+    /// A link to a phone number; wire form `phone`.
     Phone,
 }
 
@@ -714,6 +821,7 @@ impl LinkType {
         LinkType::Phone,
     ];
 
+    /// The wire form: `page`, `url`, `email` or `phone`.
     #[must_use]
     pub const fn wire(self) -> &'static str {
         match self {
@@ -724,6 +832,7 @@ impl LinkType {
         }
     }
 
+    /// The link type of a wire form; `None` for any other text.
     #[must_use]
     pub fn from_wire(wire: &str) -> Option<LinkType> {
         LinkType::ALL
@@ -746,13 +855,18 @@ impl LinkType {
 )]
 #[serde(rename_all = "lowercase")]
 pub enum AssetKind {
+    /// An image, such as JPEG, PNG or SVG; wire form `image`.
     Image,
+    /// A document, such as PDF; wire form `document`.
     Document,
+    /// A video, such as MP4 or WebM; wire form `video`.
     Video,
+    /// Any other file, such as MP3 or ZIP; wire form `other`.
     Other,
 }
 
 impl AssetKind {
+    /// The four asset types, in their canonical order.
     pub const ALL: [AssetKind; 4] = [
         AssetKind::Image,
         AssetKind::Document,
@@ -760,6 +874,7 @@ impl AssetKind {
         AssetKind::Other,
     ];
 
+    /// The wire form: `image`, `document`, `video` or `other`.
     #[must_use]
     pub const fn wire(self) -> &'static str {
         match self {
@@ -770,6 +885,7 @@ impl AssetKind {
         }
     }
 
+    /// The asset type of a wire form; `None` for any other text.
     #[must_use]
     pub fn from_wire(wire: &str) -> Option<AssetKind> {
         AssetKind::ALL.into_iter().find(|kind| kind.wire() == wire)
@@ -801,12 +917,16 @@ impl PreviewTarget {
 /// A panel kind; wire form `list`, `tree`, `single`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum PanelKind {
+    /// The direct children of a parent that have one content type, as a table; wire form `list`.
     List,
+    /// The subtree of one leaf; wire form `tree`.
     Tree,
+    /// One leaf; wire form `single`.
     Single,
 }
 
 impl PanelKind {
+    /// The wire form: `list`, `tree` or `single`.
     #[must_use]
     pub const fn wire(self) -> &'static str {
         match self {
@@ -816,6 +936,7 @@ impl PanelKind {
         }
     }
 
+    /// The panel kind of a wire form; `None` for any other text.
     #[must_use]
     pub fn from_wire(wire: &str) -> Option<PanelKind> {
         [PanelKind::List, PanelKind::Tree, PanelKind::Single]
@@ -827,14 +948,27 @@ impl PanelKind {
 /// A panel as the description holds it.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct PanelDef {
+    /// The panel's handle, unique within its site group.
     pub handle: String,
+    /// The panel's kind.
     pub kind: PanelKind,
+    /// The panel's name in the admin sidebar.
     pub label: Label,
+    /// The path literal of a list panel's parent (a leaf's path, or `/_data`) or of a tree panel's
+    /// root; `None` for a single panel.
     pub from: Option<String>,
+    /// The handle of the one content type a list panel lists; `None` for the other kinds.
     pub content_type: Option<String>,
+    /// A list panel's default sort key: `title` or the handle of an indexed field, with `-` in
+    /// front for descending; `title` unless the panel declares another. `None` for the other kinds.
     pub sort: Option<String>,
+    /// A list panel's columns in order: `title`, `status` or the handle of a top-level field;
+    /// `["title", "status"]` unless the panel declares others. Empty for the other kinds.
     pub columns: Vec<String>,
+    /// The path literals of the leaves under a tree panel's root whose descendants the tree does
+    /// not show; empty for the other kinds.
     pub exclude: Vec<String>,
+    /// The path literal of the one leaf a single panel opens; `None` for the other kinds.
     pub leaf: Option<String>,
 }
 
@@ -862,7 +996,9 @@ impl PanelDef {
 /// The panels under one sidebar heading.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct PanelSection {
+    /// The sidebar heading.
     pub heading: Label,
+    /// The panels under the heading, in declaration order.
     pub panels: Vec<PanelDef>,
 }
 

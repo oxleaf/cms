@@ -20,8 +20,10 @@ pub(super) const MAX_DEPTH: u32 = 32;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(from = "Option<LeafId>", into = "Option<LeafId>")]
 pub enum Parent {
+    /// The root that fits the leaf's content type; `null` in JSON.
     #[default]
     Root,
+    /// This parent leaf; its id in JSON.
     Leaf(LeafId),
 }
 
@@ -58,19 +60,27 @@ impl From<Parent> for Option<LeafId> {
 )]
 #[serde(rename_all = "lowercase")]
 pub enum Position {
+    /// `"first"`: before every sibling.
     First,
+    /// `"last"`, the default: after every sibling.
     #[default]
     Last,
+    /// `{ "before": "<leaf id>" }`: right before this sibling.
     Before(LeafId),
+    /// `{ "after": "<leaf id>" }`: right after this sibling.
     After(LeafId),
 }
 
 /// What a new leaf asks of the tree: the tree part of a `CreateLeaf`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NewLeafPlace<'a> {
+    /// The handle of the new leaf's content type.
     pub content_type: &'a str,
+    /// The handle of the site the leaf is created on.
     pub site: &'a str,
+    /// The parent the input names.
     pub parent: Parent,
+    /// The place among the parent's children.
     pub position: Position,
     /// The slug the client gave; `None` derives one from `title`.
     pub slug: Option<&'a str>,
@@ -81,6 +91,7 @@ pub struct NewLeafPlace<'a> {
 /// Where a new leaf goes. The caller then writes the leaf, its localization and its document.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Placement {
+    /// The parent of the new leaf, as the input named it.
     pub parent: Parent,
     /// The current slug and the draft slug of the new localization.
     pub slug: String,

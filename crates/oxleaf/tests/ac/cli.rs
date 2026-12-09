@@ -171,6 +171,7 @@ async fn the_app_has_one_command_per_entry_with_cli_and_the_commands_of_this_sli
             "oxleaf:assets:transforms",
             "oxleaf:audit:get",
             "oxleaf:audit:list",
+            "oxleaf:catalogue",
             "oxleaf:content:migrate",
             "oxleaf:extension:list",
             "oxleaf:fixture:ids",
@@ -181,6 +182,7 @@ async fn the_app_has_one_command_per_entry_with_cli_and_the_commands_of_this_sli
             "oxleaf:folder:delete",
             "oxleaf:folder:list",
             "oxleaf:index:rebuild",
+            "oxleaf:install",
             "oxleaf:invitation:resend",
             "oxleaf:leaf:create",
             "oxleaf:leaf:disable",
@@ -1757,4 +1759,202 @@ async fn leaf_publish_and_leaf_schedule_run_through_the_cli_as_a_publisher() {
     assert_eq!(entry["code"], "published", "{entry:#}");
     assert_eq!(entry["source"], "cli");
     assert_eq!(entry["details"]["superseded_schedule"], true);
+}
+
+/// The audit log's length, read without an actor.
+async fn audit_length(app: &TestApp) -> u64 {
+    app.resolve::<AuditLog>()
+        .list(AuditList::default())
+        .await
+        .expect("a page")
+        .total
+}
+
+/// The catalogue the command prints, in the test's process.
+async fn catalogue(app: &TestApp) -> Value {
+    let output = app.command(&["oxleaf:catalogue"]).await;
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    assert_eq!(output.stderr, "", "{output:?}");
+    one_json_line(&output.stdout)
+}
+
+/// The item of `list` whose `key` is `value`.
+fn item<'a>(list: &'a Value, key: &str, value: &str) -> &'a Value {
+    list.as_array()
+        .expect("a list")
+        .iter()
+        .find(|item| item[key] == value)
+        .unwrap_or_else(|| panic!("no item with {key} {value:?}"))
+}
+
+#[laravel::test]
+async fn ac_cli_31_the_catalogue_prints_the_registries_without_an_actor_or_a_write() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let audit_before = audit_length(&app).await;
+    let writes_before = app.write_log().len();
+
+    let printed = catalogue(&app).await;
+    let help = app.command(&["oxleaf:catalogue", "--help"]).await;
+
+    assert_eq!(help.exit_code, 0, "{help:?}");
+    let keys: Vec<&str> = printed
+        .as_object()
+        .expect("an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let mut sorted = keys.clone();
+    sorted.sort_unstable();
+    assert_eq!(
+        sorted,
+        ["actions", "commands", "oxleaf", "reads"],
+        "{keys:?}"
+    );
+    assert_eq!(printed["oxleaf"], env!("CARGO_PKG_VERSION"));
+
+    let actions = app.resolve::<ActionRegistry>();
+    let listed = printed["actions"].as_array().expect("actions");
+    assert_eq!(listed.len(), actions.all().len());
+    for (item, entry) in listed.iter().zip(actions.all()) {
+        assert_eq!(item["wire_name"], entry.meta.wire_name);
+        assert_eq!(item["title"], entry.meta.title);
+        assert_eq!(item["description"], entry.meta.description);
+        assert_eq!(
+            item["input_schema"], entry.input_schema,
+            "{}",
+            entry.meta.wire_name
+        );
+        assert_eq!(
+            item["output_schema"], entry.output_schema,
+            "{}",
+            entry.meta.wire_name
+        );
+    }
+    let reads = app.resolve::<ReadRegistry>();
+    let listed = printed["reads"].as_array().expect("reads");
+    assert_eq!(listed.len(), reads.all().len());
+    for (item, entry) in listed.iter().zip(reads.all()) {
+        assert_eq!(item["wire_name"], entry.meta.name);
+        assert_eq!(item["title"], entry.meta.title);
+        assert_eq!(item["description"], entry.meta.description);
+        assert_eq!(
+            item["input_schema"], entry.input_schema,
+            "{}",
+            entry.meta.name
+        );
+        assert_eq!(
+            item["output_schema"], entry.output_schema,
+            "{}",
+            entry.meta.name
+        );
+    }
+    let update = item(&printed["actions"], "wire_name", "leaf_update");
+    assert_eq!(update["command"], "oxleaf:leaf:update");
+    assert_eq!(update["mcp_tool"], "leaf_update");
+    assert_eq!(update["namespace"], Value::Null);
+    assert_eq!(update["needs"], json!(["leaf.edit", "leaf.translate"]));
+
+    assert_eq!(audit_length(&app).await, audit_before);
+    assert_eq!(app.write_log().len(), writes_before);
+}
+
+#[laravel::test]
+async fn ac_cli_32_the_catalogue_lists_every_oxleaf_command_sorted_with_its_entry() {
+    // The commands of the CLI's command table that are not generated from an entry.
+    const FIXED: [&str; 18] = [
+        "oxleaf:install",
+        "oxleaf:user",
+        "oxleaf:types",
+        "oxleaf:schema:diff",
+        "oxleaf:schema:snapshot",
+        "oxleaf:content:migrate",
+        "oxleaf:index:rebuild",
+        "oxleaf:storage:stats",
+        "oxleaf:assets:transforms",
+        "oxleaf:deploy",
+        "oxleaf:fixture:load",
+        "oxleaf:fixture:snapshot",
+        "oxleaf:fixture:reset",
+        "oxleaf:fixture:ids",
+        "oxleaf:admin:contract",
+        "oxleaf:mcp",
+        "oxleaf:catalogue",
+        "oxleaf:leaf:update",
+    ];
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let printed = catalogue(&app).await;
+
+    let commands = printed["commands"].as_array().expect("commands");
+    let names: Vec<&str> = commands
+        .iter()
+        .map(|command| command["name"].as_str().expect("a name"))
+        .collect();
+    let mut sorted = names.clone();
+    sorted.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+    assert_eq!(names, sorted);
+    assert!(
+        names.iter().all(|name| name.starts_with("oxleaf:")),
+        "{names:?}"
+    );
+    // Every `oxleaf:` command the app registers, the generated ones included, and no other.
+    let registered: Vec<String> = app
+        .command_names()
+        .into_iter()
+        .filter(|name| name.starts_with("oxleaf:"))
+        .collect();
+    let mut listed: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
+    listed.sort();
+    assert_eq!(listed, registered);
+    for name in FIXED
+        .iter()
+        .filter(|name| registered.iter().any(|known| known == *name))
+    {
+        assert!(names.contains(name), "{name}: {names:?}");
+    }
+    for name in ["oxleaf:catalogue", "oxleaf:mcp", "oxleaf:types"] {
+        assert_eq!(
+            item(&printed["commands"], "name", name)["entry"],
+            Value::Null,
+            "{name}"
+        );
+    }
+    assert_eq!(
+        item(&printed["commands"], "name", "oxleaf:leaf:update")["entry"],
+        "leaf_update"
+    );
+    for command in commands {
+        assert!(
+            command["description"]
+                .as_str()
+                .is_some_and(|description| !description.is_empty()),
+            "{command}"
+        );
+    }
+    for list in ["actions", "reads"] {
+        for entry in printed[list].as_array().expect("a list") {
+            if let Some(command) = entry["command"].as_str() {
+                assert!(names.contains(&command), "{list}: {command}");
+            }
+        }
+    }
+}
+
+#[laravel::test]
+async fn ac_cli_33_the_catalogue_lists_an_extensions_entries_and_commands() {
+    let app = action_lab_ext::app().await;
+
+    let printed = catalogue(&app).await;
+
+    let create = item(&printed["actions"], "wire_name", "kit_stamp_create");
+    assert_eq!(create["namespace"], "kit");
+    assert_eq!(create["command"], "oxleaf:kit-stamp:create");
+    assert_eq!(
+        item(&printed["reads"], "wire_name", "kit_stamp_list")["namespace"],
+        "kit"
+    );
+    assert_eq!(
+        item(&printed["commands"], "name", "oxleaf:kit-stamp:create")["entry"],
+        "kit_stamp_create"
+    );
 }

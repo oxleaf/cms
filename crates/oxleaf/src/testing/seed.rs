@@ -67,7 +67,9 @@ use crate::storage::{
 /// Who a seed call is made by: a symbolic name, `"user.ada"` or `"token.contentAgent"`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum By {
+    /// A user, by its symbolic name: `By::User("user.uma")`.
     User(&'static str),
+    /// An agent token, by its symbolic name: `By::Token("token.contentAgent")`.
     Token(&'static str),
     /// The `system` actor.
     System,

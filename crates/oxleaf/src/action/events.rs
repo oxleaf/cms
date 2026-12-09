@@ -58,6 +58,7 @@ macro_rules! event {
             ::laravel::queue::Queueable,
         )]
         pub struct $name {
+            /// Who acted, through which source, in which action and when.
             pub meta: $crate::action::EventMeta,
             $($(#[$field_doc])* pub $field: $type,)*
         }

@@ -49,8 +49,11 @@ pub struct Fault {
 /// The problem a faulted save is rejected with: its field path, message key and arguments.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct FaultValidationError {
+    /// The path of the field the problem is on: `"title"`.
     pub field: String,
+    /// The message key of the problem: `"validation.maxLength"`.
     pub key: String,
+    /// The arguments of the message; empty when it takes none.
     pub args: Map<String, Value>,
 }
 

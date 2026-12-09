@@ -20,22 +20,29 @@ pub const ENVELOPE_FORMAT: u32 = 1;
 pub struct Document {
     /// The slug this document asks for.
     pub slug: String,
+    /// The field values by field handle, stored as given.
     pub fields: Fields,
 }
 
 /// What a read asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Variant {
+    /// The working draft: what the admin, the CLI, MCP and previews read.
     Draft,
+    /// The live version: what the site shows.
     Live,
 }
 
 /// What is stored, as a scan reports it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DocKind {
+    /// The working draft; every localization has exactly one.
     Draft,
+    /// The live version; a localization has at most one.
     Live,
+    /// The scheduled snapshot: the copy a scheduled publish makes live; at most one.
     Scheduled,
+    /// A revision: a full copy kept in the history, any number of them.
     Revision,
 }
 

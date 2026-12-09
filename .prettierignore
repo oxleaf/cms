@@ -20,4 +20,13 @@ crates/oxleaf/admin-dist/
 packages/*/dist/
 public/build/
 bootstrap/ssr/
+fixtures/*/public/build/
+fixtures/*/bootstrap/ssr/
 storage/
+
+# Written by an app's own `oxleaf:schema:snapshot` and `oxleaf:types`, whose `oxleaf:schema:diff`
+# and `oxleaf:types --check` compare them byte for byte.
+oxleaf-schema.json
+**/resources/js/types/oxleaf.d.ts
+# Minijinja templates, which Prettier does not parse.
+fixtures/starter/resources/views/

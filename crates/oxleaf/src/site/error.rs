@@ -8,10 +8,13 @@ use std::fmt;
 pub struct SiteConfigError {
     /// A stable code, such as `site.url_missing`.
     pub code: &'static str,
+    /// The handle of the site group the problem is about; `None` when it is about no group.
     pub site_group: Option<String>,
+    /// The handle of the site the problem is about; `None` when it is about no single site.
     pub site: Option<String>,
     /// The environment variable, for the url codes.
     pub variable: Option<String>,
+    /// The human-readable description of the problem.
     pub message: String,
 }
 

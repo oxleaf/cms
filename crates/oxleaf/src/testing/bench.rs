@@ -12,18 +12,22 @@
 //! ```
 //!
 //! Every gate is an absolute number: no benchmark is measured against an older build. A benchmark
-//! measures the app [`app`] builds: the `bench-10k` seed on a fresh copy of its template.
+//! measures the app [`app`] (or [`app_with`]) builds: the `bench-10k` seed on a fresh copy of its
+//! template. A benchmark of a fixture app's release binary starts it with [`server_command`]
+//! against that app's database.
 //!
 //! This file and `clock.rs` are the only ones under `crates/oxleaf/src` that read a clock of the
 //! machine: a benchmark measures real time, whatever the app clock says.
 
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use serde_json::{Value, json};
 
-use super::{Db, Fixture, TestApp, current_db};
+use super::{Db, Fixture, TestApp, TestAppBuilder, current_db, paths};
 
 /// A boxed future that can move between threads: what a benchmark's `run` returns.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -53,11 +57,13 @@ impl Unit {
 pub struct Bench {
     /// Starts with the AC ID in snake case: `ac_bench_01_leaf_props`.
     pub name: &'static str,
+    /// The unit of the measured value and the threshold.
     pub unit: Unit,
     /// Pass means `value < threshold`.
     pub threshold: f64,
     /// Both databases, unless the AC is tagged.
     pub dbs: &'static [Db],
+    /// Runs the benchmark on one database and returns what it measured.
     pub run: fn(Db) -> BoxFuture<'static, Measurement>,
 }
 
@@ -152,13 +158,25 @@ pub fn nearest_rank_p95(sorted_ascending: &[f64]) -> f64 {
 ///
 /// As [`TestAppBuilder::build`](super::TestAppBuilder::build).
 pub async fn app(db: Db) -> TestApp {
+    app_with(db, |builder| builder).await
+}
+
+/// The app a benchmark measures, as [`app`] builds it, with further options of the builder:
+/// `bench::app_with(db, |app| app.renderer(renderer))` with a renderer adapter's `renderer()`.
+///
+/// # Panics
+///
+/// As [`TestAppBuilder::build`].
+pub async fn app_with(db: Db, options: impl FnOnce(TestAppBuilder) -> TestAppBuilder) -> TestApp {
     let started = Instant::now();
-    let app = TestApp::builder()
-        .fixture(Fixture::Bench10k)
-        .db(db)
-        .bench_database()
-        .build()
-        .await;
+    let app = options(
+        TestApp::builder()
+            .fixture(Fixture::Bench10k)
+            .db(db)
+            .bench_database(),
+    )
+    .build()
+    .await;
     eprintln!(
         "{} on {}: the app was ready after {:.3} s",
         Fixture::Bench10k.name(),
@@ -166,6 +184,114 @@ pub async fn app(db: Db) -> TestApp {
         started.elapsed().as_secs_f64()
     );
     app
+}
+
+/// A fixture app's release binary: `target/<profile>/<app>`, beside the directory of the
+/// benchmark executable (`target/<profile>/deps`). `pnpm harness fixture build <app>` builds it.
+#[must_use]
+pub fn fixture_binary(app: &str) -> PathBuf {
+    let executable = std::env::current_exe()
+        .unwrap_or_else(|error| panic!("cannot find the benchmark executable: {error}"));
+    let directory = executable.parent().unwrap_or_else(|| Path::new("."));
+    let profile = if directory.file_name().is_some_and(|name| name == "deps") {
+        directory.parent().unwrap_or(directory)
+    } else {
+        directory
+    };
+    profile.join(app)
+}
+
+/// The command that starts a fixture app's release binary ([`fixture_binary`]) as a production
+/// server on `127.0.0.1:<port>`, against the database and the asset disk of `app`, a benchmark's
+/// app.
+///
+/// The server gets the environment `app` was built with, and on top of it: `APP_ENV=production`
+/// and `APP_DEBUG=false`; `APP_URL`, `OXLEAF_ADMIN_URL` and every site origin on `port`;
+/// `SERVER_PORT` and `PORT` set to `port` (the framework listens on `SERVER_PORT` outside Laravel
+/// Cloud); test mode on, with `OXLEAF_FIXTURE` naming `app`'s fixture; server-side rendering off; the
+/// queue `sync`; and logs on standard error. Of this process's environment it keeps only `PATH`,
+/// `HOME` and `TMPDIR`. It runs in the fixture app's directory `fixtures/<binary>`, where its root
+/// view and the Vite manifest of its frontend are, as a developer starts it. Standard input and
+/// output are discarded; standard error goes to `stderr`, which a benchmark reads when the server
+/// does not come up.
+///
+/// # Panics
+///
+/// Panics with `fixture app binary not found: <path>; run: pnpm harness fixture build <binary>`
+/// when the binary does not exist.
+#[must_use]
+pub fn server_command(app: &TestApp, binary: &str, port: u16, stderr: Stdio) -> Command {
+    let executable = fixture_binary(binary);
+    assert!(
+        executable.is_file(),
+        "fixture app binary not found: {}; run: pnpm harness fixture build {binary}",
+        executable.display()
+    );
+    let origin = format!("http://localhost:{port}");
+    let mut environment: Vec<(String, String)> = app
+        .environment()
+        .iter()
+        .map(|(key, value)| {
+            let site = key.starts_with("OXLEAF_SITE_") && key.ends_with("_URL");
+            let value = if site {
+                on_port(value, port)
+            } else {
+                value.clone()
+            };
+            (key.clone(), value)
+        })
+        .collect();
+    let port_text = port.to_string();
+    let mut overrides = vec![
+        ("APP_ENV", "production"),
+        ("APP_DEBUG", "false"),
+        ("APP_URL", origin.as_str()),
+        ("OXLEAF_ADMIN_URL", origin.as_str()),
+        ("SERVER_PORT", port_text.as_str()),
+        ("PORT", port_text.as_str()),
+        ("OXLEAF_TEST_MODE", "1"),
+        crate::render::SSR_TEST_FALLBACK,
+        ("QUEUE_CONNECTION", "sync"),
+        ("LOG_CHANNEL", "stderr"),
+    ];
+    if let Some(fixture) = app.registration_of() {
+        overrides.push(("OXLEAF_FIXTURE", fixture.name()));
+    }
+    environment.extend(
+        overrides
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value.to_owned())),
+    );
+
+    let mut command = Command::new(&executable);
+    command
+        .current_dir(paths::workspace_root().join("fixtures").join(binary))
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(stderr);
+    for name in ["PATH", "HOME", "TMPDIR"] {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    for (key, value) in environment {
+        command.env(key, value);
+    }
+    command
+}
+
+/// An origin such as `http://brand-b.localhost:8000` with another port.
+fn on_port(origin: &str, port: u16) -> String {
+    let Some((scheme, rest)) = origin.split_once("://") else {
+        return origin.to_owned();
+    };
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let host = authority
+        .rsplit_once(':')
+        .filter(|(_, number)| number.bytes().all(|byte| byte.is_ascii_digit()))
+        .map_or(authority, |(host, _)| host);
+    format!("{scheme}://{host}:{port}{path}")
 }
 
 /// The words of the seed's generated texts as an endless stream: entries of the seed's fixed list
@@ -622,6 +748,20 @@ mod tests {
             run_lines("--db sqlite", &[measured("leaf_props", 10.0, BOTH)]),
             (2, Vec::new())
         );
+    }
+
+    #[test]
+    fn a_server_origin_moves_to_its_port() {
+        assert_eq!(
+            on_port("http://localhost:8000", 51234),
+            "http://localhost:51234"
+        );
+        assert_eq!(
+            on_port("http://brand-b.localhost:8000/x", 51234),
+            "http://brand-b.localhost:51234/x"
+        );
+        assert_eq!(on_port("http://localhost", 51234), "http://localhost:51234");
+        assert_eq!(on_port("not a url", 51234), "not a url");
     }
 
     #[test]

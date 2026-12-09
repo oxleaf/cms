@@ -7,7 +7,9 @@ use super::StorageError;
 /// The database a storage handle runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Backend {
+    /// `postgres`: PostgreSQL.
     Postgres,
+    /// `sqlite`: SQLite with FTS5.
     Sqlite,
 }
 

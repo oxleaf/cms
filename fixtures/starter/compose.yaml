@@ -1,0 +1,59 @@
+# The site on one Docker host: Postgres, the deploy commands once, then the web, worker and
+# scheduler processes. Variables come from .env.
+
+x-app: &app
+  build: .
+  env_file: .env
+  environment:
+    DB_CONNECTION: postgres
+    DATABASE_URL: postgres://site:site@postgres:5432/site
+    CACHE_STORE: database
+    OXLEAF_ASSETS_LOCAL_ROOT: /app/storage/app/oxleaf-assets
+  volumes:
+    - assets:/app/storage/app/oxleaf-assets
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: site
+      POSTGRES_PASSWORD: site
+      POSTGRES_DB: site
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U site"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  deploy:
+    <<: *app
+    command: ["deploy"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    <<: *app
+    command: ["web"]
+    ports:
+      - "8000:8000"
+    depends_on:
+      deploy:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *app
+    command: ["worker"]
+    depends_on:
+      deploy:
+        condition: service_completed_successfully
+
+  scheduler:
+    <<: *app
+    command: ["scheduler"]
+    depends_on:
+      deploy:
+        condition: service_completed_successfully
+
+volumes:
+  assets:

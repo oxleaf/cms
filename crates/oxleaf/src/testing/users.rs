@@ -25,6 +25,7 @@ use crate::storage::Storage;
 pub struct SeedUser {
     /// The user's name ("Uma Lab"); its first word, lower-cased, is the fixture name.
     pub name: &'static str,
+    /// The user's email address, the sign-in name.
     pub email: &'static str,
     /// `en` or `nl`.
     pub admin_language: &'static str,

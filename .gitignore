@@ -6,6 +6,8 @@ node_modules/
 
 # Local environment files (.env.example is committed).
 .env
+# The test inputs of `oxleaf:install` are app trees whose `.env` is part of the input.
+!crates/oxleaf/tests/fixtures/install/*/.env
 
 # Build output
 crates/oxleaf/admin-dist/*

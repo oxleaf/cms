@@ -75,7 +75,9 @@ pub enum PreviewMode {
 /// The page of one routable content type.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct PageBinding {
+    /// The handle of the routable content type.
     pub content_type: String,
+    /// The name of its page, as the renderer's `page_name` returns it.
     pub page: String,
 }
 

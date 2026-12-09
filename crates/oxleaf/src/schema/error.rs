@@ -7,25 +7,43 @@ use std::fmt;
 pub enum SchemaError {
     /// Two different Rust types of one kind have the same handle. `kind` is `"content-type"`,
     /// `"block"` or `"group"`.
-    DuplicateHandle { kind: &'static str, handle: String },
+    DuplicateHandle {
+        /// The kind of the two types: `"content-type"`, `"block"` or `"group"`.
+        kind: &'static str,
+        /// The handle both types have.
+        handle: String,
+    },
     /// A type named in `children(...)` is not a registered content type.
-    UnknownChild { content_type: String, child: String },
+    UnknownChild {
+        /// The handle of the content type that names the child.
+        content_type: String,
+        /// The handle of the child that is not a registered content type.
+        child: String,
+    },
     /// A relation field's target type is not a registered content type. `owner` names the type
     /// that holds the field: `"content-type.article"`, `"block.cta"`, `"group.row"`.
     UnknownRelationTarget {
+        /// The type that holds the field, such as `content-type.article`.
         owner: String,
+        /// The handle of the relation field.
         field: String,
+        /// The handle of the target type that is not a registered content type.
         target: String,
     },
     /// A panel of a site group is invalid.
     Panel {
+        /// The handle of the site group.
         site_group: String,
+        /// The panel's handle, or its English name when it has no valid handle.
         panel: String,
+        /// Why the panel is invalid.
         reason: PanelError,
     },
     /// A content migration's ID is invalid or used twice.
     Migration {
+        /// The migration's ID.
         id: String,
+        /// Why the ID is rejected.
         reason: MigrationIdError,
     },
     /// A content type the description does not know; returned by the document functions.
@@ -98,12 +116,15 @@ impl std::error::Error for SchemaErrors {}
 /// Why a panel is invalid.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum PanelError {
+    /// Another panel of the site group has the same handle.
     DuplicateHandle,
+    /// The panel's handle is not a type handle: lowercase kebab-case, at most 64 characters.
     InvalidHandle,
     /// `"from"`, `"content_type"` or `"leaf"`.
     MissingOption(&'static str),
     /// An option of another kind, for example `"exclude"` on a list.
     OptionNotAllowed(&'static str),
+    /// A path (`from`, `leaf` or an excluded path) that is not a path literal.
     InvalidPath(String),
     /// `/_data` as a tree's `from`, a single's `leaf` or an excluded path.
     DataRootNotAllowed,
@@ -113,8 +134,12 @@ pub enum PanelError {
     UnknownContentType(String),
     /// A list under `/_data` for a routable type, or outside it for a non-routable one.
     RoutabilityMismatch,
+    /// A column that is not `title`, `status` or a top-level field of the list's content type.
     UnknownColumn(String),
+    /// A column named twice.
     DuplicateColumn(String),
+    /// A field whose type cannot be a column: only text, number, boolean, date-time, email, select,
+    /// multi-select and single relation fields can.
     ColumnNotAllowed(String),
     /// Not `title` and not an indexed field of an allowed type.
     SortNotAllowed(String),

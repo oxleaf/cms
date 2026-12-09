@@ -13,7 +13,9 @@ const SNAPSHOT_VERSION: u64 = 1;
 /// A site group and the handles of its sites, in declaration order.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SiteGroupInfo {
+    /// The site group's handle.
     pub handle: String,
+    /// The handles of the group's sites, in declaration order.
     pub sites: Vec<String>,
 }
 
@@ -45,6 +47,7 @@ pub struct Snapshot {
     pub migrations: Vec<String>,
     /// In declaration order.
     pub site_groups: Vec<SiteGroupInfo>,
+    /// The schema description it records.
     pub schema: SchemaDescription,
 }
 

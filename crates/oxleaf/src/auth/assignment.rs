@@ -12,7 +12,9 @@ use crate::id::AssignmentId;
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
+    /// Every site of the site group with this handle; JSON `{ "site_group": "<handle>" }`.
     SiteGroup(String),
+    /// The one site with this handle; JSON `{ "site": "<handle>" }`.
     Site(String),
 }
 
@@ -22,7 +24,9 @@ pub enum Scope {
 /// JSON: `"all"` or `["news", "pages"]`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum PanelLimit {
+    /// Every panel; JSON `"all"`.
     All,
+    /// Only the panels with these handles; JSON `["news", "pages"]`.
     Only(Vec<String>),
 }
 
@@ -30,9 +34,13 @@ pub enum PanelLimit {
 /// limit. JSON: `{ "id", "role", "scope", "panels" }`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct RoleAssignment {
+    /// The assignment's identifier.
     pub id: AssignmentId,
+    /// The handle of the assigned role.
     pub role: String,
+    /// Where the assignment applies.
     pub scope: Scope,
+    /// The panels the assignment's leaf actions are limited to.
     pub panels: PanelLimit,
 }
 
@@ -41,8 +49,11 @@ pub struct RoleAssignment {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AssignmentInput {
+    /// The handle of the role to assign.
     pub role: String,
+    /// Where the assignment applies.
     pub scope: Scope,
+    /// The panels the assignment's leaf actions are limited to.
     pub panels: PanelLimit,
 }
 

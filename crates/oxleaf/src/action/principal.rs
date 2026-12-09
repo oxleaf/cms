@@ -8,9 +8,13 @@ use crate::id::{TokenId, UserId};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
+    /// `admin`: the admin app.
     Admin,
+    /// `cli`: the Oxleaf CLI.
     Cli,
+    /// `mcp`: the built-in MCP server.
     Mcp,
+    /// `scheduler`: a scheduled job, such as a scheduled publish.
     Scheduler,
     /// The code of a registered extension where no person acts: a webhook handler, a queued job,
     /// a scheduled task, a route or console command of its own.
@@ -79,19 +83,26 @@ impl From<crate::storage::StampSource> for Source {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Actor {
+    /// A user acting in person.
     User {
+        /// The user.
         user: UserId,
     },
+    /// An agent token, acting for its owner.
     Token {
+        /// The token.
         token: TokenId,
         /// The token's owner; `user` in the JSON form.
         #[serde(rename = "user")]
         owner: UserId,
     },
+    /// The `system` actor: Oxleaf's own code where no user can act, such as `oxleaf:user`
+    /// creating a user.
     System,
     /// An extension's own code: it holds exactly the capabilities the extension registered and
     /// runs only the actions and reads of its namespace.
     Extension {
+        /// The extension's namespace: `"shop"`.
         namespace: &'static str,
     },
 }

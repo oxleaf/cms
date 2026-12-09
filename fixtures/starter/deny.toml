@@ -1,0 +1,17 @@
+# cargo deny check advisories bans sources
+
+[advisories]
+# Known vulnerabilities, unmaintained and yanked crates, from the RustSec advisory database.
+db-urls = ["https://github.com/rustsec/advisory-db"]
+yanked = "deny"
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+
+[sources]
+# Crates come from crates.io only.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

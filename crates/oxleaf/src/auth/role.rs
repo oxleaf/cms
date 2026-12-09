@@ -28,11 +28,18 @@ pub(crate) const ADMIN_LANGUAGES: [&str; 2] = ["en", "nl"];
 )]
 #[serde(rename_all = "lowercase")]
 pub enum LeafAction {
+    /// `view`: see the leaf.
     View,
+    /// `edit`: change the leaf's draft, shared values included.
     Edit,
+    /// `translate`: change the leaf's draft where the save changes no shared value; `edit` allows
+    /// everything it does.
     Translate,
+    /// `publish`: publish, unpublish and schedule the leaf.
     Publish,
+    /// `delete`: move the leaf and its subtree to the trash and restore them.
     Delete,
+    /// `move`: move the leaf to another parent or reorder it among its siblings.
     Move,
 }
 
@@ -458,13 +465,29 @@ impl Role {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum RoleError {
     /// The handle is not a type handle.
-    InvalidHandle { role: String },
+    InvalidHandle {
+        /// The role's handle.
+        role: String,
+    },
     /// A second role with a handle already registered.
-    Duplicate { role: String },
+    Duplicate {
+        /// The role's handle.
+        role: String,
+    },
     /// A label or description names a language other than `en` or `nl`.
-    UnknownLanguage { role: String, language: String },
+    UnknownLanguage {
+        /// The role's handle.
+        role: String,
+        /// The language the label or description names.
+        language: String,
+    },
     /// The role names an extension capability that no registered extension declares.
-    UnknownCapability { role: String, key: String },
+    UnknownCapability {
+        /// The role's handle.
+        role: String,
+        /// The key of the undeclared capability.
+        key: String,
+    },
     /// No registered role holds `users.manage`, so nobody could manage users.
     NoUsersManage,
 }

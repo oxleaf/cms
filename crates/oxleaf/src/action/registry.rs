@@ -27,6 +27,7 @@ type RunAction = for<'a> fn(
 
 /// One action of the registry.
 pub struct ActionEntry {
+    /// The action's `META`.
     pub meta: ActionMeta,
     /// `None` for Oxleaf's own actions and the test actions; the extension's namespace for an
     /// extension's action.

@@ -43,8 +43,10 @@ const MAX_QUERY_CHARS: usize = 200;
 )]
 #[serde(rename_all = "lowercase")]
 pub enum SearchScope {
+    /// `accessible`: the leaves the reader may view, with a document on the site; the default.
     #[default]
     Accessible,
+    /// `picker`: every leaf of the site's group that is not in the trash.
     Picker,
 }
 
@@ -59,8 +61,10 @@ pub enum SearchScope {
 )]
 #[serde(rename_all = "lowercase")]
 pub enum SearchSort {
+    /// `relevance`: the best match first; the default.
     #[default]
     Relevance,
+    /// `title`: by title, then by the leaf's position.
     Title,
 }
 

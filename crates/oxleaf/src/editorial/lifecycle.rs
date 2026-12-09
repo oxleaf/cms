@@ -14,21 +14,27 @@ use crate::storage::{self, LeafSummary, Version};
 /// (`disabled`) and `enabled` (`false`).
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct Lifecycle {
+    /// The status of the leaf on the site.
     pub status: Status,
     /// The leaf is switched on for the site and no ancestor is switched off there.
     pub enabled: bool,
     /// The working draft's version.
     pub version: Version,
+    /// The working draft.
     pub draft: DraftInfo,
+    /// The live version; `null` when the leaf is not live on the site.
     pub live: Option<LiveInfo>,
+    /// The pending schedule; `null` when nothing is scheduled.
     pub schedule: Option<ScheduleInfo>,
 }
 
 /// The working draft: the revision that holds the same content, and the last write.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct DraftInfo {
+    /// The number of the revision that holds the same content as the working draft.
     #[schemars(range(min = 1))]
     pub revision: u32,
+    /// When the working draft was last written.
     #[serde(serialize_with = "crate::time::serialize")]
     #[schemars(with = "crate::time::WireTime")]
     pub updated_at: Timestamp,
@@ -39,8 +45,10 @@ pub struct DraftInfo {
 /// The live version: the revision that holds the same content, and when it went live.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct LiveInfo {
+    /// The number of the revision that holds the same content as the live version.
     #[schemars(range(min = 1))]
     pub revision: u32,
+    /// When the live version went live.
     #[serde(serialize_with = "crate::time::serialize")]
     #[schemars(with = "crate::time::WireTime")]
     pub published_at: Timestamp,
@@ -49,15 +57,19 @@ pub struct LiveInfo {
 /// A scheduled publish, a scheduled unpublish, or both.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct ScheduleInfo {
+    /// When the scheduled publish runs; `null` without one.
     #[serde(serialize_with = "crate::time::serialize_option")]
     #[schemars(with = "Option<crate::time::WireTime>")]
     pub publish_at: Option<Timestamp>,
+    /// When the scheduled unpublish runs; `null` without one.
     #[serde(serialize_with = "crate::time::serialize_option")]
     #[schemars(with = "Option<crate::time::WireTime>")]
     pub unpublish_at: Option<Timestamp>,
+    /// When the schedule was last set.
     #[serde(serialize_with = "crate::time::serialize")]
     #[schemars(with = "crate::time::WireTime")]
     pub scheduled_at: Timestamp,
+    /// Who set the schedule, with the names stored then.
     pub scheduled_by: ActorRef,
     /// The revision of the scheduled snapshot; set when `publish_at` is set.
     pub snapshot_revision: Option<u32>,

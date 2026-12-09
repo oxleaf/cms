@@ -45,10 +45,13 @@ pub struct RebuildOptions {
 /// What a rebuild found and did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RebuildReport {
+    /// Which scopes were stale before the rebuild.
     pub stale_before: IndexStatus,
     /// Ascending content type.
     pub rebuilt: Vec<RebuiltType>,
+    /// Whether the site layout was rebuilt.
     pub site_layout_rebuilt: bool,
+    /// The placeholder rows the site layout's rebuild added for sites the database lacked.
     pub placeholders_added: u64,
 }
 
@@ -56,8 +59,11 @@ pub struct RebuildReport {
 /// and live versions it read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RebuiltType {
+    /// The handle of the content type.
     pub content_type: String,
+    /// The number of leaves walked, the trash included.
     pub leaves: u64,
+    /// The number of working drafts and live versions read.
     pub documents: u64,
 }
 

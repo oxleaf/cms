@@ -40,6 +40,7 @@ pub struct EnvVar {
     /// The value an unset (or empty) variable stands for; `None` where the default is not a
     /// fixed text: required, "off", or the value of another variable.
     pub default: Option<&'static str>,
+    /// Who sets the variable: every app, or only the test kit and the fixture apps.
     pub scope: EnvScope,
     /// The area of Oxleaf that gives the variable its meaning and accepted values: `sites`,
     /// `hosting`, `admin`, `mcp`, `cli` or `testing`.

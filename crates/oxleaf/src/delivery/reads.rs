@@ -29,7 +29,9 @@ const MAX_REFS: usize = 200;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PreviewUrl {
+    /// The leaf to preview.
     pub leaf: LeafId,
+    /// The handle of the site to preview the leaf on.
     pub site: Handle,
 }
 
@@ -39,10 +41,13 @@ pub struct PreviewUrl {
 pub struct PreviewLink {
     /// The page's URL on the site with `?token=` and a fresh preview token.
     pub url: String,
+    /// How the admin previews the renderer's pages.
     pub mode: PreviewMode,
+    /// When the URL's preview token expires.
     #[serde(serialize_with = "crate::time::serialize")]
     #[schemars(with = "crate::time::WireTime")]
     pub expires_at: Timestamp,
+    /// What the URL shows.
     pub target: PreviewLinkTarget,
 }
 
@@ -51,7 +56,9 @@ pub struct PreviewLink {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum PreviewLinkTarget {
+    /// `leaf`: the leaf's own page.
     Leaf,
+    /// `preview-target`: the preview target of the leaf's non-routable content type.
     PreviewTarget,
 }
 
@@ -155,6 +162,7 @@ impl Read for PreviewUrl {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RefsResolve {
+    /// The handle of the site to resolve the references on.
     pub site: Handle,
     /// The leaves to resolve; none when absent.
     #[serde(default)]

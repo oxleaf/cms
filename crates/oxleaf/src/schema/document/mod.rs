@@ -37,6 +37,7 @@ pub struct LeafFacts {
 /// What a write may know about an asset that a reference points at.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct AssetFacts {
+    /// The asset's type.
     pub kind: AssetKind,
 }
 
@@ -45,7 +46,9 @@ pub struct AssetFacts {
 /// it only to check the type of a reference's target; a target it does not know is not a problem
 /// there.
 pub trait RefLookup {
+    /// What is known about the leaf with this identifier; `None` when it is not known here.
     fn leaf(&self, id: LeafId) -> Option<LeafFacts>;
+    /// What is known about the asset with this identifier; `None` when it is not known here.
     fn asset(&self, id: AssetId) -> Option<AssetFacts>;
 }
 
@@ -95,6 +98,8 @@ impl std::error::Error for ApplyError {}
 /// `seo.no_index`).
 #[derive(Clone, PartialEq, Debug)]
 pub struct FieldKey<'a> {
+    /// The key: the field handles from the content type down to the field, joined with `.`.
     pub key: String,
+    /// The field's definition.
     pub field: &'a FieldDef,
 }

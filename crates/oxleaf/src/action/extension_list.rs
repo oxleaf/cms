@@ -20,12 +20,14 @@ pub struct ExtensionList {}
 /// What `extension_list` returns: one item per registered extension, in registration order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct ExtensionListView {
+    /// The registered extensions, in registration order.
     pub items: Vec<ExtensionView>,
 }
 
 /// One registered extension and what it registers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct ExtensionView {
+    /// The namespace that prefixes every key the extension registers: `"shop"`.
     pub namespace: String,
     /// The extension's label: one member per language, `{ "en": …, "nl": … }`.
     pub label: BTreeMap<String, String>,
@@ -54,32 +56,42 @@ pub struct ExtensionView {
 /// One action of an extension, as its `META` declares it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct ExtensionActionView {
+    /// The wire name and MCP tool name, starting with the namespace and `_`.
     pub wire_name: String,
     /// The struct name.
     pub name: String,
     /// The permissions it is listed by: a leaf action (`"edit"`), a capability key, or
     /// `"self_service"` (the principal's own account or tokens).
     pub needs: Vec<String>,
+    /// Whether only a user may run it: an agent token and an extension's own code are rejected.
     pub user_only: bool,
+    /// Whether it has a generated CLI command.
     pub cli: bool,
+    /// Whether it has a generated MCP tool.
     pub mcp: bool,
+    /// Whether it carries the MCP annotation `destructiveHint`.
     pub destructive: bool,
+    /// The audit code of its entries: `"shop.variant_created"`.
     pub audit_code: String,
 }
 
 /// One read of an extension, as its `META` declares it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct ExtensionReadView {
+    /// The read's name and MCP tool name, starting with the namespace and `_`.
     pub name: String,
     /// As [`ExtensionActionView::needs`].
     pub needs: Vec<String>,
+    /// Whether it has a generated CLI command.
     pub cli: bool,
+    /// Whether it has a generated MCP tool.
     pub mcp: bool,
 }
 
 /// One capability of an extension.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct ExtensionCapabilityView {
+    /// The capability key, starting with the namespace and `.`: `"shop.variants.manage"`.
     pub key: String,
     /// `install` or `site`.
     pub scope: CapabilityScope,

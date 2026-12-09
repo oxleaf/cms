@@ -26,6 +26,7 @@ impl SiteGroup {
         }
     }
 
+    /// The handle of the site group.
     #[must_use]
     pub fn handle(&self) -> &str {
         &self.inner.handle
@@ -68,6 +69,7 @@ impl Site {
         }
     }
 
+    /// The handle of the site.
     #[must_use]
     pub fn handle(&self) -> &str {
         &self.inner.handle
@@ -186,11 +188,13 @@ impl SiteRegistry {
         self.groups.iter().flat_map(SiteGroup::sites)
     }
 
+    /// The site group with this handle; `None` when no group has it.
     #[must_use]
     pub fn group(&self, handle: &str) -> Option<&SiteGroup> {
         self.groups.iter().find(|group| group.handle() == handle)
     }
 
+    /// The site with this handle, in any group; `None` when no site has it.
     #[must_use]
     pub fn site(&self, handle: &str) -> Option<&Site> {
         self.sites().find(|site| site.handle() == handle)
@@ -213,6 +217,8 @@ impl SiteRegistry {
         &self.admin_origin
     }
 
+    /// The host key of the admin origin: `example.com`, or `example.com:8443` for a port other
+    /// than 80 and 443.
     #[must_use]
     pub fn admin_host_key(&self) -> &str {
         &self.admin_host_key

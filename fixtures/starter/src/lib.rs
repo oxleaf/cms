@@ -1,6 +1,12 @@
 //! The Oxleaf starter kit: a Laravel Rust app with Oxleaf and an Inertia Vue site.
-//!
-//! The binary only runs the application of [`app`]; tests use this library.
 
 pub mod app;
+pub mod content;
+pub mod http;
+pub mod models;
 pub mod oxleaf;
+pub mod routes;
+pub mod seed;
+pub mod testing;
+
+pub use app::{configure, create};

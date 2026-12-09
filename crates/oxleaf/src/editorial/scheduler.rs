@@ -124,9 +124,13 @@ pub struct ExecutedJob {
     pub job: String,
     /// `"PublishScheduled"`, `"UnpublishScheduled"`, `"PurgeTrashItem"`.
     pub operation: Option<String>,
+    /// The leaf the operation was about; `None` when it was about no leaf.
     pub leaf: Option<LeafId>,
+    /// The asset the operation was about; `None` when it was about no asset.
     pub asset: Option<AssetId>,
+    /// The handle of the site the operation was about; `None` when it was about no site.
     pub site: Option<String>,
+    /// How the operation ended.
     pub outcome: JobOutcome,
 }
 
@@ -134,9 +138,15 @@ pub struct ExecutedJob {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum JobOutcome {
+    /// `done`: the operation ran and made its change.
     Done,
+    /// `cancelled`: the operation was called off, for example a scheduled publish whose snapshot
+    /// fails validation.
     Cancelled,
+    /// `skipped`: there was nothing to do, for example a scheduled unpublish of a leaf that is not
+    /// live.
     Skipped,
+    /// `failed`: the operation returned an error and stays pending.
     Failed,
 }
 

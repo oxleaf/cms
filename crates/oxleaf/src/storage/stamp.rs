@@ -11,7 +11,9 @@ use crate::id::{TokenId, UserId};
 /// the app clock, and a seed supplies historic times.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stamp {
+    /// Who wrote.
     pub actor: StampActor,
+    /// The channel the write came through.
     pub source: StampSource,
     /// Truncated to milliseconds when stored.
     pub at: Timestamp,
@@ -34,18 +36,26 @@ pub struct StampNames {
 /// The actor of a write: stored as `user`, `token` or `system` plus the id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StampActor {
+    /// `user`: a signed-in user.
     User(UserId),
+    /// `token`: an API token.
     Token(TokenId),
+    /// `system`: Oxleaf's own code where no user or token acts.
     System,
 }
 
 /// The source of a write: stored as `admin`, `cli`, `mcp`, `scheduler` or `extension`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StampSource {
+    /// `admin`: the admin app.
     Admin,
+    /// `cli`: the Oxleaf CLI.
     Cli,
+    /// `mcp`: the built-in MCP server.
     Mcp,
+    /// `scheduler`: a scheduled job, such as a scheduled publish.
     Scheduler,
+    /// `extension`: the code of a registered extension where no person acts.
     Extension,
 }
 

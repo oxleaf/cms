@@ -73,10 +73,16 @@ pub type TokenScopes = BTreeMap<String, Vec<LeafAction>>;
 /// name and the token's scopes. It holds no secret.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TokenIdentity {
+    /// The token's identifier.
     pub token: TokenId,
+    /// The user the token belongs to.
     pub owner: UserId,
+    /// The token's name.
     pub name: String,
+    /// The owner's name.
     pub owner_name: String,
+    /// The token's scopes as stored: a site handle to its leaf actions, `view` with every other
+    /// action.
     pub scopes: BTreeMap<String, Vec<LeafAction>>,
 }
 
@@ -556,20 +562,26 @@ pub struct TokenList {
 /// What `token_list` returns: `{ items }`, newest first.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct TokenItems {
+    /// The tokens, newest first.
     pub items: Vec<TokenSummary>,
 }
 
 /// One token of `token_list`. It never holds the secret or its hash.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct TokenSummary {
+    /// The token's identifier.
     pub id: TokenId,
+    /// The token's name.
     pub name: String,
+    /// The user the token belongs to.
     pub owner: TokenOwner,
     /// As stored: `view` with every other action.
     pub scopes: BTreeMap<String, Vec<LeafAction>>,
+    /// When the token was created.
     #[serde(serialize_with = "wire_time")]
     #[schemars(with = "crate::time::WireTime")]
     pub created_at: Timestamp,
+    /// When the token expires.
     #[serde(serialize_with = "wire_time")]
     #[schemars(with = "crate::time::WireTime")]
     pub expires_at: Timestamp,
@@ -577,6 +589,7 @@ pub struct TokenSummary {
     #[serde(serialize_with = "opt_wire_time")]
     #[schemars(with = "Option<crate::time::WireTime>")]
     pub last_used_at: Option<Timestamp>,
+    /// How close the token is to its expiry, at the app clock's now.
     pub expiry: TokenExpiry,
     /// At least one site and action of the scopes is not held by the owner now.
     pub scopes_exceeded: bool,
@@ -585,13 +598,16 @@ pub struct TokenSummary {
 /// The owner of a token, with the owner's name now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct TokenOwner {
+    /// The owner's identifier.
     pub user: UserId,
+    /// The owner's name now.
     pub name: String,
 }
 
 /// How close a token is to its expiry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct TokenExpiry {
+    /// Whether the token is expired, expires soon or neither.
     pub state: ExpiryState,
     /// The remaining time in whole days, rounded down; 0 when expired.
     pub days_left: u32,
@@ -602,8 +618,11 @@ pub struct TokenExpiry {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ExpiryState {
+    /// `ok`: more than 7 times 24 hours remain.
     Ok,
+    /// `soon`: the remaining time is at most 7 times 24 hours.
     Soon,
+    /// `expired`: now is at or past `expires_at`.
     Expired,
 }
 

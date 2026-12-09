@@ -29,11 +29,13 @@ pub struct AuditEntry {
     /// The sequence number: assigned by the database in insertion order.
     #[schemars(range(min = 1))]
     pub seq: u64,
+    /// When the change was made; an RFC 3339 UTC string on the wire.
     #[serde(with = "wire_time")]
     #[schemars(with = "crate::time::WireTime")]
     pub at: Timestamp,
     /// The actor with the names it had when the entry was written.
     pub actor: ActorRef,
+    /// The channel the change came through.
     pub source: Source,
     /// The audit code.
     pub code: AuditCode,
@@ -55,21 +57,31 @@ pub struct AuditEntry {
 /// `target.state` (computed when the entry is read).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NewAuditEntry {
+    /// As [`AuditEntry::at`].
     #[serde(with = "wire_time")]
     pub at: Timestamp,
+    /// As [`AuditEntry::actor`].
     pub actor: ActorRef,
+    /// As [`AuditEntry::source`].
     pub source: Source,
+    /// As [`AuditEntry::code`].
     pub code: AuditCode,
+    /// As [`AuditEntry::action`].
     pub action: String,
+    /// The target without its state; `None` only for `trash_emptied`.
     pub target: Option<AuditTargetDraft>,
+    /// As [`AuditEntry::site`].
     pub site: Option<String>,
+    /// As [`AuditEntry::site_group`].
     pub site_group: Option<String>,
+    /// As [`AuditEntry::details`]: a JSON object.
     pub details: serde_json::Value,
 }
 
 /// The target of an entry as a read returns it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AuditTarget {
+    /// What the target is: a leaf, an asset, a user and so on.
     pub kind: TargetKind,
     /// `None` for a folder, which has no identifier.
     #[serde(with = "opt_uuid")]
@@ -86,10 +98,12 @@ pub struct AuditTarget {
 /// `oxleaf::action::AuditTargetDraft`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditTargetDraft {
+    /// As [`AuditTarget::kind`].
     pub kind: TargetKind,
     /// `None` for a folder.
     #[serde(with = "opt_uuid")]
     pub id: Option<Uuid>,
+    /// As [`AuditTarget::label`].
     pub label: String,
 }
 
@@ -97,11 +111,17 @@ pub struct AuditTargetDraft {
 /// kind (`shop.variant`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum TargetKind {
+    /// `leaf`: a leaf of a site tree.
     Leaf,
+    /// `asset`: an asset of the asset library.
     Asset,
+    /// `folder`: an asset folder.
     Folder,
+    /// `redirect`: a redirect.
     Redirect,
+    /// `user`: a user.
     User,
+    /// `token`: an agent token.
     Token,
     /// A kind an extension declares, or the key of one read back from an entry.
     Extension(ExtensionKey),
@@ -237,8 +257,11 @@ pub(crate) fn is_extension_key(text: &str) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum TargetState {
+    /// `exists`: the target still exists.
     Exists,
+    /// `trashed`: the target is in the trash.
     Trashed,
+    /// `gone`: the target no longer exists.
     Gone,
 }
 
@@ -247,7 +270,9 @@ pub enum TargetState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ActorType {
+    /// `person`: entries whose actor kind is `user`.
     Person,
+    /// `agent`: entries whose actor kind is `token`.
     Agent,
 }
 
@@ -374,13 +399,13 @@ mod opt_wire_time {
 
 /// Declares [`AuditCode`] with its wire forms.
 macro_rules! audit_codes {
-    ($($variant:ident => $wire:literal,)*) => {
+    ($($(#[$meta:meta])* $variant:ident => $wire:literal,)*) => {
         /// The audit codes: the 30 stable core values, and the codes registered extensions declare.
         /// Wire form: snake case for a core code, the key for an extension's
         /// (`shop.variant_created`).
         #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
         pub enum AuditCode {
-            $($variant,)*
+            $($(#[$meta])* $variant,)*
             /// A code an extension declares, or the key of one read back from an entry.
             Extension(ExtensionKey),
         }
@@ -402,35 +427,65 @@ macro_rules! audit_codes {
 }
 
 audit_codes! {
+    /// `created`: a leaf was created with its first localization.
     Created => "created",
+    /// `updated`: the working draft of a leaf was saved.
     Updated => "updated",
+    /// `published`: a leaf was published on a site, directly or by its schedule.
     Published => "published",
+    /// `unpublished`: a leaf was unpublished on a site, directly or by its schedule.
     Unpublished => "unpublished",
+    /// `scheduled_publish`: a publish of a leaf on a site was scheduled.
     ScheduledPublish => "scheduled_publish",
+    /// `cancelled_schedule`: a scheduled publish was cancelled.
     CancelledSchedule => "cancelled_schedule",
+    /// `restored`: an earlier revision of a leaf was restored into its working draft.
     Restored => "restored",
+    /// `translated`: content was copied into a leaf from another site.
     Translated => "translated",
+    /// `moved`: a leaf was moved in its tree.
     Moved => "moved",
+    /// `reordered`: a leaf was reordered among its siblings.
     Reordered => "reordered",
+    /// `enabled_on_site`: a leaf was enabled on a site.
     EnabledOnSite => "enabled_on_site",
+    /// `disabled_on_site`: a leaf was disabled on a site.
     DisabledOnSite => "disabled_on_site",
+    /// `trashed`: a leaf or asset was moved to the trash.
     Trashed => "trashed",
+    /// `restored_from_trash`: a leaf or asset was restored from the trash.
     RestoredFromTrash => "restored_from_trash",
+    /// `purged`: a leaf or asset was deleted for good.
     Purged => "purged",
+    /// `trash_emptied`: the trash was emptied; the one code whose entry has no target.
     TrashEmptied => "trash_emptied",
+    /// `asset_uploaded`: an upload was finalized into the asset library.
     AssetUploaded => "asset_uploaded",
+    /// `asset_updated`: an asset was changed.
     AssetUpdated => "asset_updated",
+    /// `asset_moved`: an asset was moved to another folder.
     AssetMoved => "asset_moved",
+    /// `folder_created`: an asset folder was created.
     FolderCreated => "folder_created",
+    /// `folder_deleted`: an asset folder was deleted.
     FolderDeleted => "folder_deleted",
+    /// `redirect_created`: a redirect was created.
     RedirectCreated => "redirect_created",
+    /// `redirect_updated`: a redirect was changed.
     RedirectUpdated => "redirect_updated",
+    /// `redirect_deleted`: a redirect was deleted.
     RedirectDeleted => "redirect_deleted",
+    /// `user_invited`: a user was invited, or an invitation was sent again.
     UserInvited => "user_invited",
+    /// `user_updated`: a user, an account or a password was changed.
     UserUpdated => "user_updated",
+    /// `user_deactivated`: a user was deactivated.
     UserDeactivated => "user_deactivated",
+    /// `user_reactivated`: a deactivated user was reactivated.
     UserReactivated => "user_reactivated",
+    /// `token_created`: an agent token was created.
     TokenCreated => "token_created",
+    /// `token_revoked`: an agent token was revoked.
     TokenRevoked => "token_revoked",
 }
 

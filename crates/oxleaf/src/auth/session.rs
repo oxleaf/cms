@@ -54,7 +54,9 @@ const ACTIVITY_GRANULARITY: SignedDuration = SignedDuration::from_secs(60);
 /// The signed-in Oxleaf user of a request: the user and the session it came through.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct CurrentUser {
+    /// The signed-in user.
     pub user: UserId,
+    /// The session the request came through.
     pub session: SessionId,
 }
 
@@ -116,7 +118,9 @@ pub struct SignIn {
 /// A started session.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SessionStarted {
+    /// The user who signed in.
     pub user: UserId,
+    /// The new session.
     pub session: SessionId,
     /// The `Set-Cookie` value that hands the session's secret to the browser:
     /// `oxleaf_session=<secret>; Path=/admin; Max-Age=604800; HttpOnly; SameSite=Lax`, with

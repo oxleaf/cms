@@ -1,0 +1,50 @@
+@import "tailwindcss";
+
+@source "../js";
+
+@source not "../../src";
+@source not "../../storage";
+@source not "../../target";
+
+@theme {
+  --color-ink: #2b1a12;
+  --color-paper: #f3f2ef;
+  --color-rust: #a9481e;
+  --color-leaf: #3f8f7f;
+}
+
+/* Rich text: the elements the rich text component renders, without a typography plugin. */
+.rich-text > * + * {
+  margin-top: 1em;
+}
+
+.rich-text h2 {
+  font-size: 1.5rem;
+  font-weight: 600;
+}
+
+.rich-text h3 {
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+.rich-text ul {
+  list-style: disc;
+  padding-left: 1.5rem;
+}
+
+.rich-text ol {
+  list-style: decimal;
+  padding-left: 1.5rem;
+}
+
+.rich-text a {
+  color: var(--color-rust);
+  text-decoration: underline;
+}
+
+.rich-text blockquote {
+  border-left: 3px solid var(--color-leaf);
+  padding-left: 1rem;
+  font-style: italic;
+}

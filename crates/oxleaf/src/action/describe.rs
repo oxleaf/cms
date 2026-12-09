@@ -33,7 +33,9 @@ pub struct SchemaView {
 /// at least one of its sites.
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct SiteGroupView {
+    /// The site group's handle, as declared in `oxleaf.rs`.
     pub handle: String,
+    /// The site group's display name.
     pub name: String,
     /// The sites of the group the principal holds something on, in group order.
     pub sites: Vec<SiteView>,
@@ -45,7 +47,9 @@ pub struct SiteGroupView {
 /// One site of a [`SiteGroupView`]: the site's members, then `can` and `capabilities`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct SiteView {
+    /// The site's handle, as declared in `oxleaf.rs`: `"demo-en"`.
     pub handle: String,
+    /// The site's display name.
     pub name: String,
     /// The canonical locale.
     pub locale: String,

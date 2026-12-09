@@ -13,9 +13,13 @@ const PAGE: u32 = 500;
 /// A save-tier problem of one stored copy.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DocProblem {
+    /// The leaf of the stored copy.
     pub leaf: LeafId,
+    /// The handle of the site of the stored copy.
     pub site: String,
+    /// The working draft or the live version.
     pub variant: DocVariant,
+    /// The save-tier problem.
     pub problem: Problem,
 }
 

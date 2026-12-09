@@ -48,8 +48,10 @@ const SEARCH_BATCH: u32 = 200;
 )]
 #[serde(rename_all = "lowercase")]
 pub enum LeafVariant {
+    /// `draft`: the working draft; the default.
     #[default]
     Draft,
+    /// `live`: the live version.
     Live,
 }
 
@@ -57,7 +59,9 @@ pub enum LeafVariant {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LeafGet {
+    /// The leaf to read.
     pub leaf: LeafId,
+    /// The handle of the site to read the leaf on.
     pub site: Handle,
     /// `draft` (the default) returns the working draft, `live` the live version.
     #[serde(default)]
@@ -68,6 +72,7 @@ pub struct LeafGet {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TreeList {
+    /// The handle of the site whose tree to list.
     pub site: Handle,
     /// The leaf whose children to list. Without it the top of the tree is listed.
     #[serde(default)]
@@ -98,15 +103,20 @@ pub struct TreeList {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LeafUsages {
+    /// The leaf whose usages to list; the usages of its subtree count too.
     pub leaf: LeafId,
 }
 
 /// A leaf on a site as a list row: what `tree_list` returns.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct LeafSummary {
+    /// The leaf's identifier.
     pub leaf: LeafId,
+    /// The handle of the site the row is about.
     pub site: String,
+    /// The handle of the leaf's site group.
     pub site_group: String,
+    /// The handle of the leaf's content type.
     pub content_type: String,
     /// The parent leaf; `null` under one of the two roots.
     pub parent: Option<LeafId>,
@@ -121,6 +131,7 @@ pub struct LeafSummary {
     pub path: Option<String>,
     /// The absolute URL of a routable leaf that is enabled on the site, else `null`.
     pub url: Option<String>,
+    /// The status of the leaf on the site.
     pub status: Status,
     /// A scheduled publish.
     #[serde(serialize_with = "crate::time::serialize_option")]
@@ -147,15 +158,20 @@ pub struct LeafSummary {
 /// One leaf on one site with its document and lifecycle: what `leaf_get` returns.
 #[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct LeafDetail {
+    /// The leaf's identifier.
     pub leaf: LeafId,
+    /// The handle of the site the leaf is read on.
     pub site: String,
+    /// The handle of the leaf's site group.
     pub site_group: String,
+    /// The handle of the leaf's content type.
     pub content_type: String,
     /// The parent leaf; `null` under one of the two roots.
     pub parent: Option<LeafId>,
     /// The working draft's title on `site`; without a document there, the title on the first site
     /// of the group where the leaf has one.
     pub title: String,
+    /// The site the title comes from.
     pub title_site: String,
     /// The working draft's slug; `null` without a document on this site.
     pub slug: Option<String>,
@@ -163,17 +179,23 @@ pub struct LeafDetail {
     pub path: Option<String>,
     /// The absolute URL of a routable leaf that is enabled on the site, else `null`.
     pub url: Option<String>,
+    /// The status of the leaf on the site.
     pub status: Status,
+    /// A scheduled publish.
     #[serde(serialize_with = "crate::time::serialize_option")]
     #[schemars(with = "Option<crate::time::WireTime>")]
     pub publish_at: Option<Timestamp>,
+    /// A scheduled unpublish.
     #[serde(serialize_with = "crate::time::serialize_option")]
     #[schemars(with = "Option<crate::time::WireTime>")]
     pub unpublish_at: Option<Timestamp>,
+    /// The leaf has a child the reader may view.
     pub has_children: bool,
+    /// When the working draft was last written; `null` without a document on this site.
     #[serde(serialize_with = "crate::time::serialize_option")]
     #[schemars(with = "Option<crate::time::WireTime>")]
     pub updated_at: Option<Timestamp>,
+    /// Which document `fields` holds: the working draft or the live version.
     pub variant: LeafVariant,
     /// The read form of the document: exactly the fields of the content type, defaults filled.
     /// `null` without a document on this site, or for `live` without a live version.
@@ -182,8 +204,11 @@ pub struct LeafDetail {
     pub enabled: bool,
     /// The working draft's version, whichever variant was asked; pass it as `base_version`.
     pub version: Option<Version>,
+    /// The working draft; `null` without a document on this site.
     pub draft: Option<DraftInfo>,
+    /// The live version; `null` without one.
     pub live: Option<LiveInfo>,
+    /// The pending schedule; `null` when nothing is scheduled.
     pub schedule: Option<ScheduleInfo>,
     /// One entry per site of the leaf's group, in group order.
     pub localizations: Vec<LeafLocalization>,
@@ -197,7 +222,9 @@ pub struct LeafDetail {
 /// One site of a leaf's group in `leaf_get`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct LeafLocalization {
+    /// The site's handle.
     pub site: String,
+    /// The localization's state on the site: `absent`, `enabled` or `disabled`.
     pub state: LocalizationState,
     /// The current slug; `null` when absent.
     pub slug: Option<String>,
@@ -207,6 +234,7 @@ pub struct LeafLocalization {
     pub url: Option<String>,
     /// On a localization disabled through an ancestor: that ancestor.
     pub disabled_via: Option<LeafId>,
+    /// The status of the leaf on the site.
     pub status: Status,
 }
 
@@ -222,12 +250,19 @@ pub struct UsageItems {
 /// One usage: a referencing leaf on the site of the referencing document.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct UsageRow {
+    /// The referencing leaf.
     pub leaf: LeafId,
+    /// The handle of the site of the referencing document.
     pub site: String,
+    /// The handle of the referencing leaf's site group.
     pub site_group: String,
+    /// The handle of the referencing leaf's content type.
     pub content_type: String,
+    /// The referencing leaf's title on the site.
     pub title: String,
+    /// The referencing leaf's current path on the site; `null` without one.
     pub path: Option<String>,
+    /// The status of the referencing leaf on the site.
     pub status: Status,
     /// Each field that refers to the leaf or a leaf of its subtree, once per target.
     pub paths: Vec<UsageRef>,
@@ -236,9 +271,13 @@ pub struct UsageRow {
 /// One reference of a usage: where, to what, and in which variants.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct UsageRef {
+    /// The path of the field that holds the reference.
     pub field_path: String,
+    /// The leaf or asset the reference points to.
     pub target: TargetRef,
+    /// Whether the working draft holds the reference.
     pub in_draft: bool,
+    /// Whether the live version holds the reference.
     pub in_live: bool,
 }
 
@@ -246,8 +285,16 @@ pub struct UsageRef {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum TargetRef {
-    Leaf { id: LeafId },
-    Asset { id: AssetId },
+    /// A leaf; wire form `{ "kind": "leaf", "id": … }`.
+    Leaf {
+        /// The leaf's identifier.
+        id: LeafId,
+    },
+    /// An asset; wire form `{ "kind": "asset", "id": … }`.
+    Asset {
+        /// The asset's identifier.
+        id: AssetId,
+    },
 }
 
 /// `leaf_get`: `view` on the leaf on the site.

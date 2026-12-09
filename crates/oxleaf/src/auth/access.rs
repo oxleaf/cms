@@ -68,7 +68,9 @@ pub struct AccessSummary {
 /// What a principal may do on one site.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct SiteAccess {
+    /// The site's handle.
     pub site: String,
+    /// The handle of the site group the site belongs to.
     pub site_group: String,
     /// The union over the assignments that cover the site, `view` included, in declaration order.
     pub leaf_actions: Vec<LeafAction>,
@@ -82,7 +84,10 @@ pub struct SiteAccess {
 /// allow.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct PanelAccess {
+    /// The panel's handle.
     pub panel: String,
+    /// The union of the leaf actions the reaching assignments allow, in declaration order; never
+    /// empty.
     pub leaf_actions: Vec<LeafAction>,
 }
 

@@ -28,19 +28,25 @@ pub(crate) const TITLE_MAX: usize = 200;
 /// An asset for [`import`].
 #[derive(Clone, Debug)]
 pub struct ImportAsset {
+    /// The fixed identifier the asset is created with.
     pub id: AssetId,
     /// Normalized on the way in; a taken name is an error, not a suffix.
     pub filename: String,
     /// Missing folders are created.
     pub folder: String,
+    /// The contents of the file, validated as an upload is.
     pub bytes: Bytes,
     /// By site handle.
     pub meta: BTreeMap<String, AssetMeta>,
+    /// The credit line of the asset, at most 200 characters after trimming; empty for none.
     pub credit: String,
     /// `None`: 50 / 50 for an image.
     pub focal_point: Option<FocalPoint>,
+    /// Who uploaded the asset; it is also recorded as the last to update it.
     pub uploaded_by: Actor,
+    /// When the asset was created; also its last update time.
     pub created_at: Timestamp,
+    /// Whether an image's derivatives are generated before `import` returns.
     pub derivatives: ImportDerivatives,
     /// `Some`: the asset is created in the trash, its objects under the trash prefix.
     pub trashed: Option<ImportTrashed>,
@@ -58,8 +64,12 @@ pub enum ImportDerivatives {
 /// How an imported asset sits in the trash.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImportTrashed {
+    /// When the asset was moved to the trash.
     pub at: Timestamp,
+    /// Who moved the asset to the trash.
     pub by: Actor,
+    /// The token of the trash prefix the asset's objects are stored under:
+    /// `_trash/{trash_token}/{asset id}/…`.
     pub trash_token: String,
 }
 

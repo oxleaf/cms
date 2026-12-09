@@ -53,8 +53,10 @@ wire_enum! {
     /// The language of the admin for a user: `en` or `nl`. `en` when an input leaves it out.
     #[derive(Default)]
     AdminLanguage {
+        /// English, wire form `en`; the default.
         #[default]
         En => "en",
+        /// Dutch, wire form `nl`.
         Nl => "nl",
     }
 }
@@ -63,9 +65,12 @@ wire_enum! {
     /// The colour theme of the admin for a user: `system` (the default), `light` or `dark`.
     #[derive(Default)]
     Theme {
+        /// Follow the system's colour scheme, wire form `system`; the default.
         #[default]
         System => "system",
+        /// The light theme, wire form `light`.
         Light => "light",
+        /// The dark theme, wire form `dark`.
         Dark => "dark",
     }
 }
@@ -74,8 +79,11 @@ wire_enum! {
     /// Where a user stands: `invited` (no password yet), `active` or `deactivated`. Only an
     /// `active` user signs in.
     UserStatus {
+        /// Invited and without a password yet, wire form `invited`.
         Invited => "invited",
+        /// Active: the user may sign in, wire form `active`.
         Active => "active",
+        /// Deactivated: the user may not sign in, wire form `deactivated`.
         Deactivated => "deactivated",
     }
 }

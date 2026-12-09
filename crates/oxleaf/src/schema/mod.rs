@@ -64,7 +64,9 @@ pub type Fields = serde_json::Map<String, serde_json::Value>;
 
 /// A content type: a block that starts a leaf. Implemented by `#[derive(ContentType)]`.
 pub trait ContentType: Sized + Send + Sync + 'static {
+    /// The content type's handle: `handle = "..."`, else the kebab-case of the struct's name.
     const HANDLE: &'static str;
+    /// Whether a leaf of this type has its own URL on the site: `false` with `non_routable`.
     const ROUTABLE: bool;
     /// Adds this type and every block and field group it reaches to the builder.
     fn describe(builder: &mut SchemaBuilder);
@@ -77,18 +79,29 @@ pub trait ContentType: Sized + Send + Sync + 'static {
 
 /// A block. Implemented by `#[derive(Block)]`.
 pub trait Block: Sized + Send + Sync + 'static {
+    /// The block's handle: `handle = "..."`, else the kebab-case of the struct's name.
     const HANDLE: &'static str;
+    /// Adds this block and every block and field group it reaches to the builder.
     fn describe(builder: &mut SchemaBuilder);
+    /// Typed read of a block's stored fields. Never fails: a missing or unreadable field gets its
+    /// default.
     fn from_fields(fields: &Fields) -> Self;
+    /// The block's fields for this value, without `_uid` and `_type`. Contains exactly the declared
+    /// fields.
     fn to_fields(&self) -> Fields;
 }
 
 /// A field group: an embedded struct, or the item of a list of structs. Implemented by
 /// `#[derive(FieldGroup)]`.
 pub trait FieldGroup: Sized + Send + Sync + 'static {
+    /// The field group's handle: `handle = "..."`, else the kebab-case of the struct's name.
     const HANDLE: &'static str;
+    /// Adds this field group and every block and field group it reaches to the builder.
     fn describe(builder: &mut SchemaBuilder);
+    /// Typed read of the stored fields of an embedded struct or a list item. Never fails: a missing
+    /// or unreadable field gets its default.
     fn from_fields(fields: &Fields) -> Self;
+    /// The fields for this value. Contains exactly the declared fields.
     fn to_fields(&self) -> Fields;
 }
 
@@ -110,7 +123,9 @@ pub trait BlockSet: Sized + Send + Sync + 'static {
 pub trait Options: Sized + Copy + Eq + Send + Sync + 'static {
     /// In variant order.
     fn options() -> Vec<OptionDef>;
+    /// The stored value of this option: its type handle.
     fn value(&self) -> &'static str;
+    /// The option with this stored value; `None` for a value that is not one of the options.
     fn from_value(value: &str) -> Option<Self>;
 }
 
