@@ -10,8 +10,9 @@
 //!
 //! Users live in Oxleaf's own tables. A user holds role assignments ([`RoleAssignment`]: a role on
 //! a [`Scope`], limited by a [`PanelLimit`]). [`provision`] creates users, invitations and agent
-//! tokens without an acting user; passwords are stored as Argon2id hashes, and the secrets of
-//! sessions, invitations, resets and tokens only as their SHA-256.
+//! tokens without an acting user, and finds the first administrator a seeder acts as; passwords
+//! are stored as Argon2id hashes, and the secrets of sessions, invitations, resets and tokens only
+//! as their SHA-256.
 //!
 //! [`sign_in`] starts a session and hands its secret out in the cookie `oxleaf_session`;
 //! [`authenticate`] resolves a request to its [`CurrentUser`] through that cookie.

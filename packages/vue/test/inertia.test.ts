@@ -2,13 +2,15 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createApp, defineComponent, h, ref, type App, type Component } from "vue";
 import { createInertiaApp, router, usePage, type HttpClient } from "@inertiajs/vue3";
-import { RichText, useLeaf, type LeafProps } from "@oxleaf/vue";
+import { RichText, useLeaf, useSite, type LeafProps, type NotFoundProps } from "@oxleaf/vue";
 import { OxleafLink, oxleafInertia } from "@oxleaf/vue/inertia";
 import {
   ADMIN_ORIGIN,
   MENU_ID,
+  ORIGIN,
   PAGE_ID,
   menuUpdate,
+  notFoundProps,
   pageProps,
   pageUpdate,
   withPreview,
@@ -19,19 +21,20 @@ import { Page } from "./fixtures/page.ts";
 const parent = { postMessage: vi.fn() };
 let app: App | null = null;
 let response: Record<string, unknown> | null = null;
+let status = 200;
 
-/** Answers every Inertia request with the page object in `response`. */
+/** Answers every Inertia request with the page object in `response` and the status in `status`. */
 const http: HttpClient = {
   async request() {
     return {
-      status: 200,
+      status,
       data: JSON.stringify(response),
       headers: { "x-inertia": "true", "content-type": "application/json" },
     };
   },
 };
 
-function pageObject(props: LeafProps, url = "/about", component = "Page") {
+function pageObject(props: LeafProps | NotFoundProps, url = "/about", component = "Page") {
   return {
     component,
     props: { oxleaf: props, errors: {} },
@@ -95,9 +98,12 @@ beforeEach(() => {
 afterEach(() => {
   app?.unmount();
   app = null;
+  response = null;
+  status = 200;
   Object.defineProperty(window, "parent", { value: window, configurable: true });
   html().removeAttribute("data-oxleaf-preview");
   html().removeAttribute("data-oxleaf-preview-seq");
+  html().removeAttribute("lang");
   vi.restoreAllMocks();
 });
 
@@ -225,6 +231,39 @@ test("AC-INERTIA-23 a visit leaves the preview and drops the merged props", asyn
   expect(html().hasAttribute("data-oxleaf-preview")).toBe(false);
   expect(html().hasAttribute("data-oxleaf-preview-seq")).toBe(false);
   expect(posted()).not.toContainEqual(rendered(2));
+});
+
+test("AC-INERTIA-26 after a visit <html lang> is the locale of the new page's site", async () => {
+  const SiteName = defineComponent({
+    props: { oxleaf: Object, errors: Object },
+    setup() {
+      const site = useSite();
+      return () => h("p", site.value.name);
+    },
+  });
+  html().setAttribute("lang", "en");
+  await start(pageProps, SiteName);
+
+  const dutch: LeafProps = {
+    ...pageProps,
+    site: {
+      handle: "demo-nl",
+      name: "Nederlands",
+      locale: "nl",
+      group: "demo",
+      url: `${ORIGIN}/nl/`,
+    },
+  };
+  response = pageObject(dutch, "/nl/over-ons");
+  router.visit("/nl/over-ons");
+  await vi.waitFor(() => expect(document.querySelector("p")?.textContent).toBe("Nederlands"));
+  expect(html().getAttribute("lang")).toBe("nl");
+
+  status = 404;
+  response = pageObject(notFoundProps, "/missing");
+  router.visit("/missing");
+  await vi.waitFor(() => expect(document.querySelector("p")?.textContent).toBe("English"));
+  expect(html().getAttribute("lang")).toBe("en");
 });
 
 test("merged props replace the Inertia page's props on the client, keeping component state", async () => {

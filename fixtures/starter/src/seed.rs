@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use laravel::db::{self, col, seeder};
+use laravel::db::seeder;
 use laravel::storage::Bytes;
 use laravel::time::Timestamp;
 use oxleaf::action::{Actor, Dispatcher, Principal};
@@ -50,7 +50,10 @@ const IMAGES: [(&str, &[u8], &str, &str); 3] = [
 /// Creates the demo content.
 #[seeder(default)]
 pub async fn demo_content() -> laravel::Result<()> {
-    let Some(user) = first_administrator().await? else {
+    let Some(user) = oxleaf::auth::provision::first_administrator("main")
+        .await
+        .map_err(oxleaf_error)?
+    else {
         return Err(laravel::Error::msg(NO_ADMINISTRATOR));
     };
     let storage = laravel::resolve::<dyn Storage>().await?;
@@ -75,27 +78,6 @@ pub async fn demo_content() -> laravel::Result<()> {
 
     println!("{CREATED}");
     Ok(())
-}
-
-/// The active user with the earliest creation time who is an administrator of the site group
-/// `main`; on equal times, the lowest email.
-async fn first_administrator() -> laravel::Result<Option<UserId>> {
-    let id: Option<UserId> = db::table("oxleaf_users as u")
-        .join(
-            "oxleaf_role_assignments as a",
-            col("a.user_id").eq(col("u.id")),
-        )
-        .filter(
-            col("u.status").eq("active")
-                & col("a.role").eq("administrator")
-                & col("a.site_group").eq("main")
-                & col("a.site").is_null(),
-        )
-        .order_by(col("u.created_at").asc())
-        .order_by(col("u.email").asc())
-        .value("u.id")
-        .await?;
-    Ok(id)
 }
 
 /// Imports the three images into the folder `demo`, with their transforms.

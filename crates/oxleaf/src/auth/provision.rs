@@ -24,6 +24,9 @@
 //!
 //! [`token`] stores an agent token for its owner, with a fixed secret when one is given (a seed's),
 //! else a new random one that nobody learns.
+//!
+//! [`first_administrator`] is the one read: the user a seeder acts as, so that an app never names
+//! Oxleaf's tables. It runs inside the app, on its default connection, without a `Tx`.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -465,6 +468,38 @@ pub async fn token(tx: &mut Tx, input: ProvisionToken) -> Result<TokenId, Error>
     )
     .await?;
     Ok(id)
+}
+
+/// The user an app's seeder acts as before any session exists: the `active` user with the earliest
+/// creation time who holds the role `administrator` on the site group `site_group` without a site
+/// limit, on equal times the one with the lowest email; `None` when there is none, also for a
+/// site group that is not registered.
+///
+/// Unlike the other functions of this module it needs the app: it reads on the app's default
+/// connection, so it runs in a console command, a seeder or `Application::scope`. It checks no
+/// permission and writes nothing.
+///
+/// ```ignore
+/// let Some(user) = oxleaf::auth::provision::first_administrator("main").await? else {
+///     return Err(laravel::Error::msg("No administrator found."));
+/// };
+/// ```
+///
+/// # Errors
+///
+/// - `Unavailable` when the database is busy.
+/// - `Internal` outside an app, in an app without `OxleafServiceProvider`, and when the database
+///   fails.
+pub async fn first_administrator(site_group: &str) -> Result<Option<UserId>, Error> {
+    if laravel::context::Context::current().is_none() {
+        return Err(Error::new(
+            ErrorKind::Internal,
+            "oxleaf::auth::provision::first_administrator runs inside an app.",
+            ErrorData::None,
+        ));
+    }
+    let runtime = super::session::runtime().await?;
+    store::first_administrator_in(&mut runtime.reader.exec(), site_group).await
 }
 
 /// Checks the handles of the assignments against the registration and returns, for each

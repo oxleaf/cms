@@ -566,6 +566,32 @@ pub(crate) async fn users_among(
     rows.into_iter().map(UserRecord::try_from).collect()
 }
 
+/// The `active` user with the earliest `created_at` who holds the role `administrator` on the site
+/// group `site_group` itself (not limited to one of its sites), on equal times the one with the
+/// lowest `email_key`, on any `Exec`.
+pub(crate) async fn first_administrator_in(
+    exec: &mut Exec<'_>,
+    site_group: &str,
+) -> Result<Option<UserId>, Error> {
+    let administrators = table::<models::Assignment>(exec)?
+        .select([models::Assignment::user_id])
+        .filter(
+            models::Assignment::role.eq("administrator")
+                & models::Assignment::site_group.eq(site_group)
+                & models::Assignment::site.is_null(),
+        );
+    table::<models::User>(exec)?
+        .filter(
+            models::User::status.eq(UserStatus::Active.as_str())
+                & models::User::id.is_in(administrators),
+        )
+        .order_by(models::User::created_at)
+        .order_by(models::User::email_key)
+        .value(models::User::id)
+        .await
+        .map_err(query_error)
+}
+
 /// A stored role assignment with its user and the site group its scope lies in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StoredAssignment {

@@ -9,6 +9,9 @@
 //! The three latency gates measure in process. Boot and idle memory start the `starter` release
 //! binary against the benchmark app's database, so `pnpm harness fixture build starter` builds it
 //! first.
+//!
+//! Beside the five gates, revision growth is registered here as a measurement without a
+//! threshold: what keeping every revision costs on the same seed, recorded in the report.
 
 use std::collections::HashMap;
 use std::io::{Read as _, Write as _};
@@ -19,9 +22,9 @@ use std::time::{Duration, Instant};
 
 use oxleaf::Leaf;
 use oxleaf::action::Handle;
-use oxleaf::editorial::UpdateLeaf;
+use oxleaf::editorial::{PublishLeaf, UpdateLeaf};
 use oxleaf::id::LeafId;
-use oxleaf::storage::{Storage, Version};
+use oxleaf::storage::{Backend, DocStats, Storage, StorageStats, Version};
 use oxleaf::testing::Db;
 use oxleaf::testing::bench::{self, Bench, BoxFuture, Measurement, Unit};
 use oxleaf::testing::ux::Article;
@@ -67,7 +70,17 @@ const BENCHES: &[Bench] = &[
         dbs: BOTH,
         run: idle_memory,
     },
+    Bench {
+        name: "ac_bench_06_revision_growth",
+        unit: Unit::Ms,
+        threshold: NO_THRESHOLD,
+        dbs: BOTH,
+        run: revision_growth,
+    },
 ];
+
+/// The threshold of a measurement that is not a gate: every finite value is under it.
+const NO_THRESHOLD: f64 = f64::MAX;
 
 /// The leaves of the seed: the 10,000 generated ones and the 44 of the UX seed.
 const SEED_LEAVES: u64 = 10_044;
@@ -577,6 +590,178 @@ fn admin_save(db: Db) -> BoxFuture<'static, Measurement> {
         drop(ada);
         drop(app);
         measurement
+    })
+}
+
+/// The articles the revision growth workload edits: 1 to 1,000.
+const GROWTH_ARTICLES: u32 = 1_000;
+
+/// The saves of one article before its publish.
+const GROWTH_SAVES: u32 = 10;
+
+/// The revisions the workload adds: one per save and one per publish.
+const GROWTH_REVISIONS: u32 = 11_000;
+
+/// The members of a stored-copy count in a measurement.
+fn doc_stats(stats: DocStats) -> Value {
+    json!({ "count": stats.count, "bytes": stats.bytes })
+}
+
+/// The storage statistics as the report records them, with the keys of `oxleaf:storage:stats`.
+fn stats_json(stats: &StorageStats) -> Value {
+    json!({
+        "backend": match stats.backend {
+            Backend::Postgres => "postgres",
+            Backend::Sqlite => "sqlite",
+        },
+        "leaves": stats.leaves,
+        "leaves_in_trash": stats.leaves_in_trash,
+        "localizations": stats.localizations,
+        "placeholders": stats.placeholders,
+        "drafts": doc_stats(stats.drafts),
+        "live": doc_stats(stats.live),
+        "scheduled": doc_stats(stats.scheduled),
+        "revisions": doc_stats(stats.revisions),
+        "relation_rows": stats.relation_rows,
+        "index_rows": stats.index_rows,
+        "search_docs": stats.search_docs,
+        "database_bytes": stats.database_bytes,
+    })
+}
+
+/// A ratio rounded to six decimals; 0 when there is nothing to divide by.
+#[allow(clippy::cast_precision_loss)]
+fn ratio(part: u64, whole: u64) -> f64 {
+    if whole == 0 {
+        return 0.0;
+    }
+    (part as f64 / whole as f64 * 1_000_000.0).round() / 1_000_000.0
+}
+
+/// Revision growth, a measurement and not a gate: on a fresh copy of the seed, for each article
+/// `i` from 1 to 1,000, ten `UpdateLeaf` saves by `eddie` on `demo-en`, each setting `summary` to
+/// 20 new words and replacing the first paragraph of `body` with 40 new words, then one
+/// `PublishLeaf` by `paula`. The words of save `s` (counted from 0 over the whole workload) come
+/// from SplitMix64 seeded with `s`: the summary first, then the paragraph. The storage statistics
+/// are read before and after.
+///
+/// The value is the workload's duration in milliseconds, its one round; the threshold is none.
+/// The measurement travels in `extra.revision_growth`. The benchmark fails when a save or a
+/// publish fails, when the workload did not add exactly 11,000 revisions or no revision bytes, or
+/// when it changed the number of working drafts or leaves. That the revision bytes are equal on
+/// both databases is checked by `pnpm harness bench`, which sees the results of both.
+fn revision_growth(db: Db) -> BoxFuture<'static, Measurement> {
+    Box::pin(async move {
+        let app = bench::app(db).await;
+        let storage: Arc<dyn Storage> = app.storage();
+        let eddie = app.as_user("eddie");
+        let paula = app.as_user("paula");
+        let site = Handle::new("demo-en").expect("a site handle");
+
+        let before = storage
+            .stats()
+            .await
+            .expect("the storage statistics before");
+        let started = Instant::now();
+        for i in 1..=GROWTH_ARTICLES {
+            let leaf =
+                LeafId::from_uuid(app.id(&article_name(i))).expect("a fixture id is never nil");
+            let detail = eddie
+                .read_json(
+                    "leaf_get",
+                    json!({ "leaf": leaf.to_string(), "site": "demo-en" }),
+                )
+                .await
+                .unwrap_or_else(|error| panic!("eddie reads article {i}: {error}"));
+            let mut version =
+                Version::new(detail["version"].as_u64().expect("a version")).expect("at least 1");
+            let mut body = detail["fields"]["body"].clone();
+            assert!(
+                body["content"]
+                    .as_array()
+                    .is_some_and(|content| !content.is_empty()),
+                "article {i} has a body with paragraphs: {body}"
+            );
+            for k in 0..GROWTH_SAVES {
+                let save = (i - 1) * GROWTH_SAVES + k;
+                let mut words = bench::words(u64::from(save));
+                let mut next =
+                    |count: usize| words.by_ref().take(count).collect::<Vec<_>>().join(" ");
+                let summary = next(20);
+                body["content"][0] = json!({
+                    "type": "paragraph",
+                    "content": [ { "type": "text", "text": next(40) } ],
+                });
+                let mut fields = Map::new();
+                fields.insert("summary".to_owned(), Value::from(summary));
+                fields.insert("body".to_owned(), body.clone());
+                let saved = eddie
+                    .dispatch(UpdateLeaf {
+                        leaf,
+                        site: site.clone(),
+                        base_version: version,
+                        fields: Some(fields),
+                        slug: None,
+                        autosave_run: None,
+                    })
+                    .await
+                    .unwrap_or_else(|error| panic!("save {k} of article {i} failed: {error}"));
+                version = saved.version;
+            }
+            paula
+                .dispatch(PublishLeaf {
+                    leaf,
+                    site: site.clone(),
+                    base_version: version,
+                })
+                .await
+                .unwrap_or_else(|error| panic!("the publish of article {i} failed: {error}"));
+        }
+        let took = milliseconds(started.elapsed());
+        let after = storage.stats().await.expect("the storage statistics after");
+
+        let revisions_added = after.revisions.count - before.revisions.count;
+        let revision_bytes_added = after.revisions.bytes.saturating_sub(before.revisions.bytes);
+        let content_bytes =
+            after.drafts.bytes + after.live.bytes + after.scheduled.bytes + after.revisions.bytes;
+        let growth = json!({
+            "before": stats_json(&before),
+            "after": stats_json(&after),
+            "revisions_added": revisions_added,
+            "revision_bytes_added": revision_bytes_added,
+            "bytes_per_added_revision": ratio(revision_bytes_added, revisions_added),
+            "revisions_per_localization": ratio(after.revisions.count, after.localizations),
+            "revisions_share": ratio(after.revisions.bytes, content_bytes),
+            "database_bytes_before": before.database_bytes,
+            "database_bytes_after": after.database_bytes,
+        });
+        assert_eq!(
+            revisions_added,
+            u64::from(GROWTH_REVISIONS),
+            "the revisions the workload added on {}: {growth}",
+            db.name()
+        );
+        assert!(
+            revision_bytes_added > 0,
+            "the workload added no revision bytes on {}: {growth}",
+            db.name()
+        );
+        assert_eq!(
+            (after.drafts.count, after.leaves),
+            (before.drafts.count, before.leaves),
+            "the workload changed the working drafts or the leaves on {}: {growth}",
+            db.name()
+        );
+
+        // The process ends without destructors: the app and its database go here.
+        drop((eddie, paula, storage));
+        drop(app);
+        Measurement {
+            value: took,
+            rounds: vec![took],
+            samples: GROWTH_REVISIONS,
+            extra: json!({ "revision_growth": growth }),
+        }
     })
 }
 

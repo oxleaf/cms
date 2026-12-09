@@ -4300,6 +4300,89 @@ async fn ac_ident_59_provisioning_and_change_password_store_an_argon2id_hash() {
     );
 }
 
+/// `oxleaf::auth::provision::first_administrator` inside the app.
+async fn first_administrator(app: &TestApp, site_group: &'static str) -> Option<UserId> {
+    app.scope(async move || provision::first_administrator(site_group).await)
+        .await
+        .expect("the read succeeds")
+}
+
+/// A user with the role `administrator` on `scope`, without a password.
+fn administrator(email: &str, status: UserStatus, scope: Scope) -> ProvisionUser {
+    ProvisionUser {
+        id: None,
+        name: "Another Admin".to_owned(),
+        email: email.to_owned(),
+        admin_language: AdminLanguage::En,
+        password: None,
+        status,
+        assignments: vec![assignment("administrator", scope, PanelLimit::All)],
+        last_sign_in_at: None,
+    }
+}
+
+#[laravel::test]
+async fn ac_ident_60_first_administrator_is_the_earliest_active_administrator() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let audit_before = audit_count(&app).await;
+
+    let first = first_administrator(&app, "demo").await;
+    let unknown = first_administrator(&app, "nope").await;
+    // Created before `ada` (2026-11-10) and with a lower email: only its status keeps it out.
+    app.clock().set(at("2026-11-01T08:00:00Z"));
+    provision(
+        &app,
+        administrator("aaron@oxleaf.test", UserStatus::Deactivated, group("demo")),
+    )
+    .await
+    .expect("provisioned");
+    let again = first_administrator(&app, "demo").await;
+
+    assert_eq!(first, Some(user_id(&app, "ada")));
+    assert_eq!(unknown, None);
+    assert_eq!(again, first);
+    assert_eq!(audit_count(&app).await, audit_before);
+}
+
+#[laravel::test]
+async fn first_administrator_orders_by_creation_then_email_and_skips_site_limits() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    app.clock().set(at("2026-11-01T08:00:00Z"));
+    provision(
+        &app,
+        administrator(
+            "aaron@oxleaf.test",
+            UserStatus::Active,
+            Scope::Site("demo-en".to_owned()),
+        ),
+    )
+    .await
+    .expect("provisioned");
+    app.clock().set(at("2026-11-05T08:00:00Z"));
+    let zed = provision(
+        &app,
+        administrator("zed@oxleaf.test", UserStatus::Active, group("demo")),
+    )
+    .await
+    .expect("provisioned");
+
+    let earlier = first_administrator(&app, "demo").await;
+    let abe = provision(
+        &app,
+        administrator("abe@oxleaf.test", UserStatus::Active, group("demo")),
+    )
+    .await
+    .expect("provisioned");
+    let tied = first_administrator(&app, "demo").await;
+
+    assert_eq!(earlier, Some(zed));
+    assert_eq!(tied, Some(abe));
+    assert_eq!(
+        first_administrator(&app, "brand-b").await,
+        Some(user_id(&app, "ada"))
+    );
+}
+
 #[laravel::test]
 async fn ac_ident_33_a_changed_assignment_applies_to_the_running_session() {
     let app = TestApp::fixture(Fixture::Ux).await;

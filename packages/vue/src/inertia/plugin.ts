@@ -12,8 +12,9 @@ function pageProps(): Props {
 
 /**
  * Connects the Oxleaf components to an Inertia app: `useLeaf()` and the other functions read the
- * page prop `oxleaf`, rich text links become `OxleafLink`s unless `marks.link` is given, and inside
- * the admin's preview frame the preview bridge merges the unsaved form into the page's props.
+ * page prop `oxleaf`, rich text links become `OxleafLink`s unless `marks.link` is given, `<html lang>`
+ * follows the locale of each visited page's site, and inside the admin's preview frame the preview
+ * bridge merges the unsaved form into the page's props.
  */
 export function oxleafInertia(
   options: { blocks?: Record<string, Component> } & RichTextComponents = {},
@@ -59,6 +60,9 @@ export function oxleafInertia(
             if (typeof props === "object" && props !== null && merged.has(props)) return;
             server = props ?? null;
             bridge.sync();
+            // The root view sets `lang` on the first load only; a visit to another site changes it.
+            const locale = server?.site?.locale;
+            if (locale) document.documentElement.lang = locale;
           },
           { flush: "sync" },
         );
