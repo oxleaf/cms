@@ -332,7 +332,8 @@ pub(crate) fn admin_routes(
 
 /// Reserves the first path segment `__oxleaf` on the admin origin: in the route domain of the
 /// admin's host, a fallback for the prefix `/__oxleaf`, outside every middleware group and behind
-/// [`AdminOrigin`], answers the framework's own not-found response for every method. A path there
+/// [`AdminOrigin`], answers the framework's own not-found response for GET and HEAD; the framework
+/// answers every other method with its own 404 before any middleware. A path there
 /// that no route serves, such as an endpoint of test mode while test mode is off, never reaches the
 /// site handler of a site on that origin or its CSRF check, and carries no cookie. The framework
 /// consults a fallback only when no route matches, so the routes under the prefix, such as the

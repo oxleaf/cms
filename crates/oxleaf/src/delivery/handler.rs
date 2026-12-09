@@ -4,7 +4,8 @@
 //! The provider registers the route only when the app registered a renderer: as the framework's
 //! fallback route of the `web` group, once inside the route domain of every distinct site host and
 //! once at the root, so it runs with the app's session and CSRF middleware, and an app's own root
-//! fallback replaces only the root one. A host that a route domain cannot hold (a bracketed IPv6
+//! fallback replaces only the root one. The framework hands a fallback only GET and HEAD; it
+//! answers every other method on a path no route serves with its own 404 before any middleware. A host that a route domain cannot hold (a bracketed IPv6
 //! literal) is served by the root fallback alone. [`SiteHandler::resolve`] is public and needs no
 //! renderer, so an app with a handler of its own can call it.
 
@@ -28,9 +29,6 @@ use crate::storage::{Reader, Storage, StoredLeaf, Variant};
 /// The first path segment that never names a page: the leaves under it are data, read through
 /// layout leaves and references.
 const RESERVED_SEGMENT: &str = "_data";
-
-/// The methods the site handler answers.
-const ALLOWED_METHODS: &str = "GET, HEAD";
 
 /// The fault target that keeps a client-merge preview page from announcing that it is ready.
 #[cfg(feature = "testing")]
@@ -298,7 +296,8 @@ impl SiteHandler {
     async fn serve(&self, request: &Request) -> laravel::Result<Response> {
         let method = request.method().clone();
         if method != Method::GET && method != Method::HEAD {
-            return Err(laravel::abort(405).with_header(header::ALLOW, ALLOWED_METHODS));
+            // The framework hands a fallback only GET and HEAD; another method never gets here.
+            return Err(laravel::abort(404));
         }
         let Some(context) = crate::site::current() else {
             return Err(laravel::abort(404));
@@ -481,8 +480,9 @@ async fn site_fallback(request: Request) -> laravel::Result<Response> {
 }
 
 /// Registers the site handler as the fallback route of the `web` group: inside the route domain of
-/// every distinct site host, and at the root. The `register` phase calls it only when a renderer is
-/// registered.
+/// every distinct site host, and at the root. The web group's session and CSRF middleware run for
+/// GET and HEAD, the only methods the framework hands a fallback. The `register` phase calls it
+/// only when a renderer is registered.
 pub(crate) fn register(app: &mut Registrar, sites: &SiteRegistry) {
     let mut domains: Vec<String> = sites
         .sites()
