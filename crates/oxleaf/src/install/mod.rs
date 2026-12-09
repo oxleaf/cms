@@ -509,6 +509,9 @@ impl ServiceProvider for OxleafServiceProvider {
             if let Some(warning) = self.local_default_warning(app.config()) {
                 tracing::warn!(target: "oxleaf", "{warning}");
             }
+            if let Some(warning) = memory_cache_warning(app.config()) {
+                tracing::warn!(target: "oxleaf", "{warning}");
+            }
         }
 
         // Check 2: the content model is valid. The error carries the typed `SchemaErrors`; its
@@ -695,6 +698,19 @@ impl OxleafServiceProvider {
             _ => None,
         }
     }
+}
+
+/// The warning of a production app whose default cache store uses the `memory` driver: each
+/// process would keep its own rate-limit buckets and scheduler locks, so a limit multiplies with
+/// the number of instances and a task can run on two at once. It reads the cache configuration,
+/// never the store.
+fn memory_cache_warning(config: &Config) -> Option<String> {
+    let store = config.cache.stores.get(&config.cache.default)?;
+    (config.app.env.is_production() && store.driver() == "memory").then(|| {
+        "oxleaf: the default cache store uses the memory driver; production needs a store that \
+         every process shares (CACHE_STORE=database or redis)"
+            .to_owned()
+    })
 }
 
 /// One framework task per job of the scheduler runner, named `oxleaf:<job>`, every minute, on one

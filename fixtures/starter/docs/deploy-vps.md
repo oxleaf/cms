@@ -1,10 +1,138 @@
 # Deploying to a server of your own
 
-A server runs the same processes as any host:
+A server runs the site as a few system services behind a reverse proxy. This guide uses Linux with systemd; any process manager that restarts a process when it stops works the same way.
 
-- the web process: the `starter` binary, behind a reverse proxy that terminates TLS and passes the `Host` header of every site domain;
-- the scheduler: `starter schedule:work`, or `* * * * * starter schedule:run` from cron;
-- a queue worker: `starter queue:work`, unless `QUEUE_CONNECTION=sync`;
-- with `INERTIA_SSR=true`, the SSR sidecar `node bootstrap/ssr/app.js` beside the web process.
+`starter` is the name of the app binary. If you renamed the package, use your binary's name.
 
-Each deploy builds the frontend (`npm ci --audit false`, `npm run build:ssr`) and the binary (`cargo build --release`), then runs `starter migrate --force` and `starter oxleaf:deploy` once, before the new release serves requests. Set `CACHE_STORE=database` and keep the assets in a directory outside the release directory, named in `OXLEAF_ASSETS_LOCAL_ROOT`.
+## What the host must provide
+
+1. A way to run the app binary with environment variables, reachable on its port: a systemd service, listening on `127.0.0.1:8000` by default (`SERVER_HOST`, `SERVER_PORT`).
+2. Postgres 14 or newer, or SQLite on a persistent disk with `DATABASE_URL=sqlite://<path>?mode=rwc&synchronous=full`. SQLite runs in WAL mode with `synchronous` `NORMAL`, under which a power loss can roll back the last commits; the `-wal` and `-shm` files next to the database belong to it and to its backup.
+3. A public storage disk named `oxleaf-assets`: a directory outside the release directory that survives deploys, named in `OXLEAF_ASSETS_LOCAL_ROOT`, or an S3-compatible bucket (below). Several servers need the bucket, or a directory they all share.
+4. The deploy commands, run once per deploy from one instance: the deploy script below.
+5. The scheduler, every minute: `starter schedule:work` as a service, or the cron line `* * * * * cd /srv/site/current && ./starter schedule:run`. Without it, scheduled content never goes live.
+6. A queue worker (`starter queue:work`) for the image derivatives, or `QUEUE_CONNECTION=sync`.
+7. Node next to each web instance, only for Inertia SSR: `node bootstrap/ssr/app.js`.
+8. Requests for every site domain and the admin domain routed to the app with their original `Host` header, by a reverse proxy that terminates TLS, that the app trusts, and whose body limit admits an upload of 50 MiB (below).
+9. A mail transport for invitations and password resets: the `MAIL_` settings.
+10. A cache store that every process of the site shares, for rate limits, scheduler locks and the queue restart signal: `CACHE_STORE=database` or `redis`.
+
+## Layout
+
+```
+/srv/site/
+├── source/            a checkout of this repository, where the build runs
+├── releases/<time>/   one directory per deploy
+├── current            a link to the release that serves
+└── shared/
+    ├── .env
+    └── oxleaf-assets/
+```
+
+`shared/.env` holds the production environment. Next to the variables of `.env.example`:
+
+```
+APP_ENV=production
+APP_DEBUG=false
+APP_URL=https://example.com
+OXLEAF_SITE_EN_URL=https://example.com
+OXLEAF_SITE_NL_URL=https://example.nl
+DB_CONNECTION=postgres
+DATABASE_URL=postgres://site:secret@127.0.0.1/site
+CACHE_STORE=database
+QUEUE_CONNECTION=database
+INERTIA_SSR=true
+OXLEAF_ASSETS_LOCAL_ROOT=/srv/site/shared/oxleaf-assets
+```
+
+Generate `APP_KEY` once with `./starter key:generate --show`.
+
+## Services
+
+One unit per process, each run as the user `site` from the current release. `/etc/systemd/system/site-web.service`:
+
+```ini
+[Unit]
+Description=Site: web
+After=network.target
+
+[Service]
+User=site
+WorkingDirectory=/srv/site/current
+ExecStart=/srv/site/current/starter
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+The other units differ only in `Description` and `ExecStart`:
+
+| Unit | `ExecStart` |
+|---|---|
+| `site-worker.service` | `/srv/site/current/starter queue:work` |
+| `site-scheduler.service` | `/srv/site/current/starter schedule:work` |
+| `site-ssr.service`, with `INERTIA_SSR=true` | `/usr/bin/node bootstrap/ssr/app.js` |
+
+## The deploy script
+
+```sh
+#!/bin/sh
+set -eu
+cd /srv/site/source
+git pull
+npm ci --audit false
+npm run build:ssr
+cargo build --release
+npm prune --omit=dev
+
+release=/srv/site/releases/$(date +%Y%m%d%H%M%S)
+mkdir -p "$release/resources" "$release/storage"
+cp target/release/starter "$release/"
+cp -R public bootstrap node_modules "$release/"
+cp -R resources/views "$release/resources/"
+ln -s /srv/site/shared/.env "$release/.env"
+
+cd "$release"
+./starter migrate --force
+./starter oxleaf:deploy
+ln -sfn "$release" /srv/site/current
+sudo systemctl restart site-web site-ssr site-scheduler
+./starter queue:restart
+./starter schedule:interrupt
+```
+
+The deploy commands run once, from one server, before the new release serves requests. The web process, the SSR sidecar and `schedule:work` restart from the new release. `queue:restart` makes the worker finish its current job and exit, and systemd starts it again from the new release; `schedule:interrupt` stops a `schedule:run` that is still repeating tasks with the previous build. The database and content migrations only go forward: rolling back the code does not roll back the database.
+
+## The reverse proxy
+
+The proxy terminates TLS for every site domain and the admin domain and passes requests to `127.0.0.1:8000`. It must pass the original `Host` header, and it must admit request bodies of 50 MiB (Oxleaf's default upload limit), because every upload is a `PUT` through the app.
+
+Trust the proxy in `src/app.rs`, in the `with_middleware` closure. Otherwise every request looks like plain `http` from the proxy's address: asset and upload URLs start with `http://`, and the sign-in limit counts the proxy instead of each visitor:
+
+```rust
+.with_middleware(|middleware, _| {
+    middleware.trust_proxies(["127.0.0.1"]);
+    // …
+})
+```
+
+Keep `SERVER_IDLE_TIMEOUT` (75 seconds by default) above the proxy's upstream idle timeout, so the proxy never reuses a connection the app is closing. Never set it to `0`: that also removes the limit on how long a request's headers may take.
+
+## A bucket instead of the directory
+
+To keep assets in an S3-compatible bucket, add the `laravel-rust` feature `"s3"` to the `features` of `laravel-rust` in `Cargo.toml`, and add the disk `oxleaf-assets` in `src/config/filesystems.rs`:
+
+```rust
+use laravel::config::filesystems::{Filesystems, S3Disk};
+use laravel::config::{self, Env};
+
+#[config::section]
+fn filesystems(env: &Env) -> Filesystems {
+    let mut filesystems = Filesystems::from_env(env);
+    filesystems.add_disk("oxleaf-assets", S3Disk::from_env(env));
+    filesystems
+}
+```
+
+Declare the file with `mod filesystems;` in `src/config/mod.rs`, and `pub mod config;` in `src/lib.rs`. `S3Disk::from_env` reads `AWS_BUCKET`, `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT` (for a provider other than AWS) and `AWS_URL` (the bucket's public URL). The bucket must be publicly readable. Then remove `OXLEAF_ASSETS_LOCAL_ROOT`.

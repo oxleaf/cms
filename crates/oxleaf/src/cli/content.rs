@@ -16,7 +16,7 @@ const FAILED: u8 = 10;
 const PROBLEMS: u8 = 11;
 
 /// Run the pending content migrations.
-#[derive(clap::Parser, Debug)]
+#[derive(clap::Parser, Debug, Default)]
 #[command(name = "oxleaf:content:migrate")]
 pub(crate) struct ContentMigrate {
     /// Run every migration and roll it back; report what would change.

@@ -1,17 +1,22 @@
-//! HOSTING: the environment variables and their parsing, and the scheduled tasks the provider
-//! registers.
+//! HOSTING: the environment variables and their parsing, the boot warnings of production, the
+//! scheduled tasks the provider registers and the deploy command `oxleaf:deploy`.
 //!
 //! The tests whose names start with `ac_` are the checks of their ACs. AC-HOSTING-01 (the
-//! literals of `crates/oxleaf/src` against the catalogue) will be a static check.
+//! literals of `crates/oxleaf/src` against the catalogue) will be a static check. Every test runs
+//! on both databases; the checks of the `starter` binary run it through `TestApp::bin` on the
+//! test's database, which the gate `build` builds.
 
 use std::path::Path;
 
+use oxleaf::action::Source;
+use oxleaf::audit::{AuditList, AuditLog};
 use oxleaf::editorial::SchedulerRunner;
 use oxleaf::install::{ENVIRONMENT, EnvScope, OxleafConfig, unknown_variables};
 use oxleaf::testing::{Fixture, TestApp};
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::schemas::harness_mini;
+use crate::publish::{at, get};
+use crate::schemas::{deploy_lab, harness_mini};
 
 /// `HarnessMini` with none of the optional variables set: the kit's default poll interval (1000)
 /// and its `OXLEAF_ADMIN_URL` are taken away again, since an empty value counts as unset, and
@@ -467,4 +472,206 @@ async fn ac_hosting_23_production_on_the_local_default_without_its_variable_warn
     let count = |stdout: &str| stdout.lines().filter(|line| line.contains(warning)).count();
     assert_eq!(count(&unset.stdout), 1, "{}", unset.stdout);
     assert_eq!(count(&set.stdout), 0, "{}", set.stdout);
+}
+
+#[laravel::test]
+async fn ac_hosting_24_production_on_the_memory_cache_store_warns_once() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let warning = "oxleaf: the default cache store uses the memory driver";
+    let run = |store: &str| {
+        app.bin("starter")
+            .args(&["schedule:list"])
+            .env("APP_ENV", "production")
+            .env("LOG_CHANNEL", "stdout")
+            .env("CACHE_STORE", store)
+            .run()
+    };
+
+    let memory = run("memory").await;
+    // The tables of the database store come with the starter kit's own migrations, which the
+    // kit's databases leave out; the deploy's first command runs them.
+    let migrated = app.bin("starter").args(&["migrate", "--force"]).run().await;
+    let database = run("database").await;
+
+    assert_eq!(migrated.exit_code, 0, "{migrated:?}");
+    assert_eq!(memory.exit_code, 0, "{memory:?}");
+    assert_eq!(database.exit_code, 0, "{database:?}");
+    let count = |stdout: &str| stdout.lines().filter(|line| line.contains(warning)).count();
+    assert_eq!(count(&memory.stdout), 1, "{}", memory.stdout);
+    assert_eq!(count(&database.stdout), 0, "{}", database.stdout);
+}
+
+#[laravel::test]
+async fn ac_hosting_14_schedule_run_publishes_spring_and_schedule_list_names_the_task() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    app.clock().set(at("2026-12-08T09:00:01Z"));
+
+    let run = app.command(&["schedule:run"]).await;
+    app.run_queue().await;
+    let list = app.command(&["schedule:list"]).await;
+
+    assert_eq!(run.exit_code, 0, "{run:?}");
+    let spring = get(&app, "leaf.spring", "demo-en").await;
+    assert_eq!(spring["status"], "published", "{spring:#}");
+    let published: Vec<_> = app
+        .write_log()
+        .into_iter()
+        .filter(|entry| entry.action == "PublishScheduled")
+        .collect();
+    assert_eq!(published.len(), 1, "{published:#?}");
+    assert_eq!(published[0].source, Source::Scheduler, "{published:#?}");
+    assert_eq!(list.exit_code, 0, "{list:?}");
+    assert!(
+        list.stdout.contains("oxleaf:schedule.run_due"),
+        "{}",
+        list.stdout
+    );
+}
+
+/// The number of entries of the audit log.
+async fn audit_total(app: &TestApp) -> u64 {
+    app.resolve::<AuditLog>()
+        .list(AuditList::default())
+        .await
+        .expect("a page")
+        .total
+}
+
+/// Asserts that `stdout` has lines matching `expected`, in this order, with any lines between
+/// them.
+#[track_caller]
+fn assert_lines_in_order(stdout: &str, expected: &[&dyn Fn(&str) -> bool]) {
+    let mut lines = stdout.lines();
+    for (n, matches) in expected.iter().enumerate() {
+        assert!(
+            lines.by_ref().any(matches),
+            "expected line {n} is missing or out of order: {stdout}"
+        );
+    }
+}
+
+#[laravel::test]
+async fn ac_hosting_10_deploy_runs_the_three_steps_in_order_and_completes() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let output = app.bin("starter").args(&["oxleaf:deploy"]).run().await;
+
+    assert_eq!(output.exit_code, 0, "{output:?}");
+    assert_lines_in_order(
+        &output.stdout,
+        &[
+            &|line| line == "==> oxleaf:content:migrate",
+            &|line| line == "Nothing to migrate.",
+            &|line| line == "==> oxleaf:index:rebuild",
+            &|line| line == "indexes are current",
+            &|line| line == "==> oxleaf:assets:transforms",
+            &|line| line.starts_with("planned: "),
+            &|line| line == "Deploy steps complete.",
+        ],
+    );
+    assert_eq!(
+        output.stdout.lines().last(),
+        Some("Deploy steps complete."),
+        "{output:?}"
+    );
+    assert_eq!(audit_total(&app).await, 10);
+}
+
+#[laravel::test]
+async fn ac_hosting_11_a_second_deploy_changes_no_storage_statistic() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let stats = async || {
+        let output = app
+            .bin("starter")
+            .args(&["oxleaf:storage:stats"])
+            .run()
+            .await;
+        assert_eq!(output.exit_code, 0, "{output:?}");
+        serde_json::from_str::<Value>(output.stdout.trim_end()).expect("one JSON object")
+    };
+
+    let before = stats().await;
+    let first = app.bin("starter").args(&["oxleaf:deploy"]).run().await;
+    let second = app.bin("starter").args(&["oxleaf:deploy"]).run().await;
+    let after = stats().await;
+
+    assert_eq!(first.exit_code, 0, "{first:?}");
+    assert_eq!(second.exit_code, 0, "{second:?}");
+    assert_eq!(after, before);
+}
+
+/// `CreateLeaf` of a note titled `title` on `lab-en` as `uma`; returns its leaf id.
+async fn create_note(app: &TestApp, title: &str) -> String {
+    let created = app
+        .as_user("uma")
+        .dispatch_json(
+            "leaf_create",
+            json!({ "site": "lab-en", "content_type": "note", "fields": { "title": title } }),
+        )
+        .await
+        .expect("uma creates a note");
+    created["leaf"].as_str().expect("a leaf id").to_owned()
+}
+
+/// The title of a note's working draft on `lab-en`, as `uma` reads it.
+async fn note_title(app: &TestApp, leaf: &str) -> String {
+    let detail = app
+        .as_user("uma")
+        .read_json("leaf_get", json!({ "leaf": leaf, "site": "lab-en" }))
+        .await
+        .expect("uma reads the note");
+    detail["fields"]["title"]
+        .as_str()
+        .expect("a title")
+        .to_owned()
+}
+
+#[laravel::test]
+async fn ac_hosting_12_check_reports_the_pending_migration_and_deploy_runs_it() {
+    let app = deploy_lab::builder().build().await;
+    let note = create_note(&app, "Hello").await;
+
+    let first = app.command(&["oxleaf:deploy", "--check"]).await;
+    let title_after_check = note_title(&app, &note).await;
+    let second = app.command(&["oxleaf:deploy"]).await;
+    let title_after_deploy = note_title(&app, &note).await;
+    let third = app.command(&["oxleaf:deploy", "--check"]).await;
+
+    assert_eq!(first.exit_code, 10, "{first:?}");
+    assert!(
+        first
+            .stdout
+            .lines()
+            .any(|line| line == "pending content migrations: 1"),
+        "{first:?}"
+    );
+    assert_eq!(title_after_check, "Hello");
+    assert_eq!(second.exit_code, 0, "{second:?}");
+    assert!(
+        title_after_deploy.starts_with(deploy_lab::PREFIX),
+        "{title_after_deploy}"
+    );
+    assert_eq!(third.exit_code, 0, "{third:?}");
+    assert_eq!(
+        third.stdout, "pending content migrations: 0\nstale indexes: no\n",
+        "{third:?}"
+    );
+}
+
+#[laravel::test]
+async fn ac_hosting_13_deploy_stops_at_the_failing_step_with_its_exit_code() {
+    let app = deploy_lab::builder_fail().build().await;
+    create_note(&app, "Hello").await;
+    let same = deploy_lab::builder_fail().build().await;
+    create_note(&same, "Hello").await;
+
+    let deploy = app.command(&["oxleaf:deploy"]).await;
+    let alone = same.command(&["oxleaf:content:migrate"]).await;
+
+    assert_ne!(alone.exit_code, 0, "{alone:?}");
+    assert_eq!(deploy.exit_code, alone.exit_code, "{deploy:?}");
+    let lines: Vec<&str> = deploy.stdout.lines().collect();
+    assert!(lines.contains(&"==> oxleaf:content:migrate"), "{deploy:?}");
+    assert!(!lines.contains(&"==> oxleaf:index:rebuild"), "{deploy:?}");
+    assert!(!lines.contains(&"Deploy steps complete."), "{deploy:?}");
 }

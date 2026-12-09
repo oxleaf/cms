@@ -53,5 +53,5 @@ The site's content lives in Oxleaf, a CMS that runs inside this app: the admin i
 - Content is data: pages, articles, the main menu and the settings are changed through Oxleaf's actions (the generated CLI commands, MCP, the admin), never by writing Oxleaf's tables or by hard-coding them in the frontend.
 - `oxleaf:catalogue` lists every action, read and command Oxleaf offers; `--help` shows one command's input.
 - After a schema change: `oxleaf:schema:diff` shows what changed and what breaks, `oxleaf:content:migrate` runs the content migrations a breaking change needs, and `oxleaf:types` regenerates `resources/js/types/oxleaf.d.ts`. CI checks that the type file and `database/oxleaf-schema.json` are current.
-- A deploy runs `migrate --force` and then Oxleaf's deploy steps; `docs/` has the guides per host.
+- A deploy runs, once and in this order: `migrate --force`, `oxleaf:deploy` (pending content migrations, stale indexes, new image derivatives), `queue:restart` and `schedule:interrupt`. `docs/` has the guide per host.
 - `cargo run -- db:seed` loads the demo content once, as the first administrator.

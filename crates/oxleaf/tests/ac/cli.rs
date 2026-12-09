@@ -135,6 +135,27 @@ async fn the_help_of_a_generated_command_needs_no_actor_and_names_its_flags() {
 }
 
 #[laravel::test]
+async fn ac_cli_02_the_help_of_each_fixed_command_exits_0() {
+    const COMMANDS: [&str; 8] = [
+        "oxleaf:install",
+        "oxleaf:user",
+        "oxleaf:types",
+        "oxleaf:schema:diff",
+        "oxleaf:schema:snapshot",
+        "oxleaf:content:migrate",
+        "oxleaf:index:rebuild",
+        "oxleaf:mcp",
+    ];
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    for command in COMMANDS {
+        let output = app.bin("starter").args(&[command, "--help"]).run().await;
+
+        assert_eq!(output.exit_code, 0, "{command}: {output:?}");
+    }
+}
+
+#[laravel::test]
 async fn a_command_without_cli_is_not_generated() {
     let app = TestApp::fixture(Fixture::Ux).await;
 
@@ -173,6 +194,7 @@ async fn the_app_has_one_command_per_entry_with_cli_and_the_commands_of_this_sli
             "oxleaf:audit:list",
             "oxleaf:catalogue",
             "oxleaf:content:migrate",
+            "oxleaf:deploy",
             "oxleaf:extension:list",
             "oxleaf:fixture:ids",
             "oxleaf:fixture:load",

@@ -15,7 +15,7 @@ use crate::storage::{
 const STALE: u8 = 10;
 
 /// Rebuild the index tables, the relation index and the search index.
-#[derive(clap::Parser, Debug)]
+#[derive(clap::Parser, Debug, Default)]
 #[command(name = "oxleaf:index:rebuild")]
 pub(crate) struct IndexRebuild {
     /// Rebuild only this content type. Repeatable.

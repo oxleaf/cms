@@ -1,0 +1,9 @@
+# Kept out of the image build: local secrets, the host's dependencies and build output.
+.env
+.git
+node_modules
+target
+public/build
+public/hot
+bootstrap/ssr
+storage

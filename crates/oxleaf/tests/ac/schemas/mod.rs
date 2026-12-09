@@ -14,6 +14,7 @@ pub mod action_lab_ext;
 pub mod asset_lab;
 pub mod bare;
 pub mod delivery_mini;
+pub mod deploy_lab;
 pub mod diff_base;
 pub mod harness_mini;
 pub mod hosts;

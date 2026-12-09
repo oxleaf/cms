@@ -10,7 +10,7 @@ use crate::id::AssetId;
 const FAILED: u8 = 10;
 
 /// Re-plan, generate, prune and retry the derivatives of the asset library after a deploy.
-#[derive(clap::Parser, Debug)]
+#[derive(clap::Parser, Debug, Default)]
 #[command(name = "oxleaf:assets:transforms")]
 pub(crate) struct AssetsTransforms {
     /// Generate the pending derivatives in this process instead of queueing them.
