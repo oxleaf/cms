@@ -32,10 +32,16 @@ function isPublic(screen: string | null): boolean {
   return screen !== null && screen.startsWith("auth.");
 }
 
-/** What identifies a screen for focus management: the screen and its path parameters. */
+/**
+ * What identifies a screen for focus management and for mounting its view: the screen and its
+ * path parameters, in any order (the boot payload and the router list them differently).
+ */
 function screenKey(screen: ScreenState): string {
   const kind = screen.error === null ? "view" : "error";
-  return `${kind}|${screen.screen ?? ""}|${JSON.stringify(screen.params)}`;
+  const params = Object.keys(screen.params)
+    .sort()
+    .map((name) => [name, screen.params[name]]);
+  return `${kind}|${screen.screen ?? ""}|${JSON.stringify(params)}`;
 }
 
 /**
@@ -94,8 +100,10 @@ export function Shell() {
   } else if (screen.error !== null) {
     content = <LazyView view={ERROR_VIEWS[screenErrorView(screen.error.kind)]} props={{}} />;
   } else if (screen.view !== null) {
+    // The view is mounted per screen and path parameters: another leaf or panel starts with fresh
+    // state, a change of the query alone keeps it (admin-architecture.md 4.5).
     content = (
-      <ErrorBoundary key={screen.view}>
+      <ErrorBoundary key={`${screen.view}|${screenKey(screen)}`}>
         <LazyView view={screen.view} props={screen.props} />
       </ErrorBoundary>
     );

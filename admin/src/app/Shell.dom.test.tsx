@@ -126,3 +126,47 @@ test("AC-ADATA-41 Try again after a failed load reloads the screen in place", as
   expect((window as unknown as Record<string, unknown>)["oxleafTestMarker"]).toBe(marker);
   expect(window.location.href).toBe(href);
 });
+
+function Counter() {
+  const [count, setCount] = useState(0);
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        setCount(count + 1);
+      }}
+    >
+      {`clicked ${String(count)}`}
+    </button>
+  );
+}
+
+test("another screen of the same view mounts the view again, and a change of the query keeps its state", async () => {
+  const stub = createRouterStub({
+    screen: "panel",
+    view: "test.counter",
+    params: { site: "demo-en", panel: "pages" },
+  });
+  mount(stub, { "test.counter": Counter });
+  const button = await screen.findByRole("button", { name: "clicked 0" });
+  await act(async () => {
+    button.click();
+  });
+  expect(await screen.findByRole("button", { name: "clicked 1" })).toBeTruthy();
+
+  act(() => {
+    stub.setScreen({ query: { q: "team" } });
+  });
+  expect(await screen.findByRole("button", { name: "clicked 1" })).toBeTruthy();
+  // The same parameters in another order (the boot payload's) are the same screen.
+  act(() => {
+    stub.setScreen({ params: { panel: "pages", site: "demo-en" } });
+  });
+  expect(await screen.findByRole("button", { name: "clicked 1" })).toBeTruthy();
+
+  act(() => {
+    stub.setScreen({ params: { site: "demo-en", panel: "products" }, query: {} });
+  });
+  expect(await screen.findByRole("button", { name: "clicked 0" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "clicked 1" })).toBeNull();
+});

@@ -20,7 +20,7 @@ import {
   type AnchorHTMLAttributes,
   type ReactNode,
 } from "react";
-import type { ScreenName } from "../data/client";
+import type { Dispatched, ScreenName } from "../data/client";
 import { SCREENS } from "../data/contract.gen";
 import { AdminError } from "../data/errors";
 import type { ScreenFetcher, ScreenResult } from "../data/screens";
@@ -28,6 +28,7 @@ import type { VersionWatcher } from "../data/version";
 import type { AdminRouter, ScreenState } from "./adminRouter";
 import { createNavigator, type LocationLike } from "./navigate";
 import { useDelayedFlag } from "./pending";
+import { mergeReloads, reloadAfter, type Reload } from "./reloads";
 
 export { createBrowserHistory };
 
@@ -194,11 +195,55 @@ export function createAppRouter(options: AppRouterOptions) {
     queryClient.setQueryData(screenKey(first.screen, first.params, first.query), first);
   }
 
+  // A screen load or a reload shows its result only while it is the latest: every navigation's
+  // load takes the next number, and the result of an older one is dropped. A reload starts only
+  // when no navigation is pending, and shows its result only when no navigation and no newer
+  // reload started meanwhile.
+  let navigations = 0;
+  let navigationPending = false;
+  let reloads = 0;
+
+  const fetchData = (
+    screen: ScreenName,
+    params: Record<string, string>,
+    query: Record<string, string>,
+  ): Promise<ScreenData> =>
+    queryClient.fetchQuery({
+      queryKey: screenKey(screen, params, query),
+      queryFn: () => fetchInto(screen, params, query),
+      gcTime: FORM_SCREENS.has(screen) ? 0 : QUERY_DEFAULTS.gcTime,
+    });
+
+  const show = (data: ScreenData, failure: AdminError | null) => {
+    current = data;
+    error = failure;
+    notify();
+  };
+
+  /** A failed screen load: the sign-in screen for `unauthenticated`, else the error state. */
+  const showFailure = (
+    screen: ScreenName,
+    params: Record<string, string>,
+    query: Record<string, string>,
+    failure: AdminError,
+  ): ScreenData => {
+    if (failure.kind === "unauthenticated") {
+      const here = router.history.location;
+      options.location.assign(
+        `/admin/login?redirect=${encodeURIComponent(here.pathname + here.search)}`,
+      );
+    }
+    const data = { screen, view: "", params, query, props: {} };
+    show(data, failure);
+    return data;
+  };
+
   const load = async (
     screen: ScreenName,
     params: Record<string, string>,
     query: Record<string, string>,
   ): Promise<ScreenData> => {
+    const seq = ++navigations;
     if (firstLoad) {
       firstLoad = false;
       if (current !== null && error === null) return current;
@@ -208,30 +253,19 @@ export function createAppRouter(options: AppRouterOptions) {
         return current;
       }
     }
+    navigationPending = true;
+    const latest = () => seq === navigations;
     try {
-      const data = await queryClient.fetchQuery({
-        queryKey: screenKey(screen, params, query),
-        queryFn: () => fetchInto(screen, params, query),
-        gcTime: FORM_SCREENS.has(screen) ? 0 : QUERY_DEFAULTS.gcTime,
-      });
-      current = data;
-      error = null;
-      notify();
+      const data = await fetchData(screen, params, query);
+      if (latest()) show(data, null);
       return data;
     } catch (failure) {
-      if (failure instanceof AdminError) {
-        if (failure.kind === "unauthenticated") {
-          const here = router.history.location;
-          options.location.assign(
-            `/admin/login?redirect=${encodeURIComponent(here.pathname + here.search)}`,
-          );
-        }
-        current = { screen, view: "", params, query, props: {} };
-        error = failure;
-        notify();
-        return current;
-      }
+      // A newer navigation owns the screen: an older load neither shows its error nor redirects.
+      if (!latest()) return { screen, view: "", params, query, props: {} };
+      if (failure instanceof AdminError) return showFailure(screen, params, query, failure);
       throw failure;
+    } finally {
+      if (latest()) navigationPending = false;
     }
   };
 
@@ -247,32 +281,54 @@ export function createAppRouter(options: AppRouterOptions) {
   const navigator = createNavigator({
     watcher: options.watcher,
     location: options.location,
+    // The navigator asked the guard already, so the history blocker does not ask again.
     routerNavigate: async (to, opts) => {
-      await router.navigate({ href: to, replace: opts.replace === true });
+      await router.navigate({ href: to, replace: opts.replace === true, ignoreBlocker: true });
     },
-    currentPath: () => router.history.location.pathname,
+    current: () => router.history.location.href,
   });
 
-  const reload = async (only?: readonly string[]) => {
-    if (current === null) return;
+  /**
+   * Reloads the shown screen: every prop, or the props `only` merged into the shown ones. Quiet (the
+   * reload after an action), a failure keeps the screen as it is; otherwise a failed full reload
+   * shows the error state ("Try again").
+   */
+  const refresh = async (only: readonly string[] | undefined, quiet: boolean): Promise<void> => {
+    if (current === null || navigationPending) return;
     const { screen, params, query } = current;
-    if (only === undefined || error !== null) {
-      await queryClient.invalidateQueries({
-        queryKey: screenKey(screen, params, query),
-        refetchType: "none",
-      });
-      await load(screen, params, query);
-      return;
-    }
-    const result = await fetchScreen({ screen, params, query, only });
-    if (result.kind !== "view") return;
     const key = screenKey(screen, params, query);
-    const previous = queryClient.getQueryData<ScreenData>(key) ?? current;
-    const merged = { ...previous, props: { ...previous.props, ...result.props } };
-    queryClient.setQueryData(key, merged);
-    current = merged;
-    notify();
+    const startedAt = navigations;
+    const seq = ++reloads;
+    const latest = () => startedAt === navigations && seq === reloads;
+    const full = only === undefined || error !== null;
+    try {
+      if (full) {
+        await queryClient.invalidateQueries({ queryKey: key, refetchType: "none" });
+        const data = await fetchData(screen, params, query);
+        if (latest()) show(data, null);
+        return;
+      }
+      const result = await fetchScreen({ screen, params, query, only });
+      if (result.kind !== "view" || !latest() || current === null) return;
+      const previous = queryClient.getQueryData<ScreenData>(key) ?? current;
+      const merged = { ...previous, props: { ...previous.props, ...result.props } };
+      queryClient.setQueryData(key, merged);
+      show(merged, error);
+    } catch (failure) {
+      if (quiet) {
+        console.error(failure);
+        return;
+      }
+      if (!latest()) return;
+      if (full && failure instanceof AdminError) {
+        showFailure(screen, params, query, failure);
+        return;
+      }
+      throw failure;
+    }
   };
+
+  const reload = (only?: readonly string[]) => refresh(only, false);
 
   const subscribe = (listener: () => void) => {
     listeners.add(listener);
@@ -348,6 +404,10 @@ export function createAppRouter(options: AppRouterOptions) {
     }
   };
 
+  // The guard stands on the router's history blocker too, so a history navigation (browser back
+  // and forward) asks it as well (UX 6.1).
+  let unblock: (() => void) | null = null;
+
   const adapter: AdminRouter = {
     navigate: (to, opts) => navigator.navigate(to, opts),
     reload,
@@ -356,15 +416,40 @@ export function createAppRouter(options: AppRouterOptions) {
     usePending: () => useDelayedFlag(useSyncExternalStore(subscribe, () => navigating)),
     setGuard: (guard) => {
       navigator.setGuard(guard);
+      unblock?.();
+      unblock =
+        guard === null
+          ? null
+          : router.history.block({
+              blockerFn: async ({ currentLocation, nextLocation }) =>
+                !(await navigator.mayLeave(currentLocation.href, nextLocation.href)),
+              // The guard's own `beforeunload` handler asks for reloads and closing the tab.
+              enableBeforeUnload: false,
+            });
     },
     Link,
   };
 
-  /** After a successful action: every remembered screen is stale, and the current one reloads. */
-  const afterDispatch = async () => {
-    await queryClient.invalidateQueries({ queryKey: ["screen"], refetchType: "none" });
-    await reload();
+  /**
+   * After successful actions (one, or a batch): every remembered screen is stale, and the current
+   * one reloads the props the table of 4.8 names for them, once. A failed reload keeps the screen
+   * as it is and never changes an action's outcome.
+   */
+  const afterDispatch = async (dispatched: readonly Dispatched[]): Promise<void> => {
+    try {
+      await queryClient.invalidateQueries({ queryKey: ["screen"], refetchType: "none" });
+      const shown = current;
+      if (shown === null) return;
+      const what = dispatched.reduce<Reload>(
+        (all, { action, input }) =>
+          mergeReloads(all, reloadAfter(action, input, shown.screen, shown.view)),
+        "none",
+      );
+      if (what !== "none") await refresh(what === "all" ? undefined : what, true);
+    } catch (failure) {
+      console.error(failure);
+    }
   };
 
-  return { router, adapter, afterDispatch, load };
+  return { router, adapter, afterDispatch, load, screen: getState };
 }

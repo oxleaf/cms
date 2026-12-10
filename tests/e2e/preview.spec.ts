@@ -243,6 +243,29 @@ test("AC-PREV-07 Close preview gives the form its Details back", async ({ page }
   await expect(page.getByRole("complementary", { name: "Details" })).toBeVisible();
 });
 
+test("AC-PREV-07 opening and closing the preview of a dirty form asks nothing and keeps the edit", async ({
+  page,
+}) => {
+  await loginAs(page, "ada");
+  await openEditor(page, ABOUT, "About us");
+  const title = await titleAtEnd(page);
+  await title.pressSequentially(" and more");
+
+  await openPreview(page);
+  await expect(page).toHaveURL(/[?&]preview=1(&|$)/);
+  await pane(page)
+    .getByRole("radiogroup", { name: "Device" })
+    .getByRole("radio", { name: "Mobile" })
+    .check();
+  await expect(page).toHaveURL(/[?&]device=mobile(&|$)/);
+  await pane(page).getByRole("button", { name: "Close preview" }).click();
+
+  await expect(page).not.toHaveURL(/[?&]preview=/);
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Title" })).toHaveValue("About us and more");
+  await expect(page.getByRole("status").filter({ hasText: "Unsaved changes" })).toBeVisible();
+});
+
 test("AC-PREV-08 content without a page to preview has no preview", async ({ page }) => {
   await loginAs(page, "ada");
   await openEditor(page, SETTINGS, "Settings");

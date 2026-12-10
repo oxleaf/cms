@@ -144,7 +144,10 @@ function failureHandler(
   };
 }
 
-/** The leaf's form with its frame: action bar, aside, banners. Mounted once per leaf and site. */
+/**
+ * The leaf's form with its frame: action bar, aside, banners. The shell mounts the view once per
+ * leaf and site; a new generation creates the form again.
+ */
 function Editor({
   doc,
   site,
@@ -875,7 +878,7 @@ export default function View({ props }: ViewProps) {
   }
   return (
     <Editor
-      key={`${doc.leaf}@${site}#${generation}`}
+      key={generation}
       doc={doc}
       site={site}
       schema={schema}

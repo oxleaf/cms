@@ -108,12 +108,21 @@ export interface AdminData {
   ): Promise<unknown>;
 }
 
+/** A successful action: its wire name and its input. */
+export interface Dispatched {
+  action: string;
+  input: unknown;
+}
+
 export interface DataClientOptions {
   transport: Transport;
   /** Sees the admin version of every response. */
   onVersion?: (version: string | null) => void;
-  /** Runs after every successful action, before its promise resolves. */
-  afterDispatch?: (action: string) => Promise<void> | void;
+  /**
+   * Runs after successful actions, before their promises resolve: once per action, or once for
+   * every action of a batch (`batchDispatches`). Its failure never changes an action's outcome.
+   */
+  afterDispatch?: (dispatched: readonly Dispatched[]) => Promise<void> | void;
   /** Runs for an `unauthenticated` error, with the call's choice of what happens next. */
   onUnauthenticated?: (mode: "dialog" | "redirect" | "ignore") => void;
   /**
@@ -136,8 +145,44 @@ export function subscribeCallSuccess(listener: () => void): () => void {
   };
 }
 
+let batches = 0;
+const batchedFlushes = new Set<() => Promise<void>>();
+
+/**
+ * Starts a batch: the after-dispatch step of every action that succeeds until the returned function
+ * runs waits, and then runs once for all of them, so the current screen reloads once (a bulk run,
+ * an upload queue). Batches nest: the step runs when the outermost one ends.
+ */
+export function batchDispatches(): () => Promise<void> {
+  batches += 1;
+  let ended = false;
+  return async () => {
+    if (ended) return;
+    ended = true;
+    batches -= 1;
+    if (batches > 0) return;
+    const flushes = [...batchedFlushes];
+    batchedFlushes.clear();
+    for (const flush of flushes) await flush();
+  };
+}
+
 /** The data client over a transport. */
 export function createDataClient(options: DataClientOptions): AdminData {
+  let held: Dispatched[] = [];
+  const afterDispatch = async (dispatched: readonly Dispatched[]): Promise<void> => {
+    try {
+      await options.afterDispatch?.(dispatched);
+    } catch (error) {
+      console.error(error);
+    }
+  };
+  const flush = async (): Promise<void> => {
+    const dispatched = held;
+    held = [];
+    if (dispatched.length > 0) await afterDispatch(dispatched);
+  };
+
   const attempt = async (
     path: string,
     body: unknown,
@@ -186,7 +231,13 @@ export function createDataClient(options: DataClientOptions): AdminData {
       opts,
       "dialog",
     );
-    await options.afterDispatch?.(wireName);
+    const done: Dispatched = { action: wireName, input };
+    if (batches > 0) {
+      held.push(done);
+      batchedFlushes.add(flush);
+    } else {
+      await afterDispatch([done]);
+    }
     return data;
   };
   const readByName = (name: string, input: unknown, opts?: CallOptions): Promise<unknown> =>

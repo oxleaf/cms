@@ -37,7 +37,7 @@ export default function View({ props }: ViewProps) {
   const asset = props["asset"] as AssetDoc | undefined;
   const usages = (props["usages"] ?? NO_USAGES) as Usages;
   if (asset === undefined) return null;
-  return <Detail key={asset.id} asset={asset} usages={usages} />;
+  return <Detail asset={asset} usages={usages} />;
 }
 
 /** The usage rows of `asset_usages`, with the documents their labels need. */

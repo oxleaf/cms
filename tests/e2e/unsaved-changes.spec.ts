@@ -49,6 +49,34 @@ test("AC-GUARD-02 a form whose edit was typed back leaves without asking", async
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Pages");
 });
 
+test("AC-GUARD-01 browser back from a dirty form asks first; Stay keeps the URL and the edit", async ({
+  page,
+}) => {
+  await loginAs(page, "ada");
+  await page.goto("/admin/sites/demo-en/panels/news");
+  await expect(page.getByRole("heading", { level: 1, name: "News" })).toBeVisible();
+  // An in-app navigation, so going back is a history navigation inside the admin.
+  await page.getByRole("link", { name: "Hello Oxleaf", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`${HELLO}$`));
+  await page.getByRole("textbox", { name: "Title" }).fill("Hello Oxleaf, edited");
+
+  await page.goBack();
+  const dialog = page.getByRole("alertdialog", { name: "Leave without saving?" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Stay" })).toBeFocused();
+  await dialog.getByRole("button", { name: "Stay" }).click();
+  await expect(page).toHaveURL(new RegExp(`${HELLO}$`));
+  await expect(page.getByRole("textbox", { name: "Title" })).toHaveValue("Hello Oxleaf, edited");
+
+  await page.goBack();
+  await page
+    .getByRole("alertdialog", { name: "Leave without saving?" })
+    .getByRole("button", { name: "Discard changes" })
+    .click();
+  await expect(page).toHaveURL(/\/admin\/sites\/demo-en\/panels\/news$/);
+  await expect(page.getByRole("heading", { level: 1, name: "News" })).toBeVisible();
+});
+
 test("AC-GUARD-03 reloading a dirty form asks the browser's own question", async ({ page }) => {
   await loginAs(page, "ada");
   await openHello(page);

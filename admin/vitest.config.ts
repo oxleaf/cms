@@ -58,6 +58,8 @@ export default defineConfig({
             "@base-ui/react/toast",
             "@base-ui/react/tooltip",
             "@tanstack/react-form",
+            "@tanstack/react-query",
+            "@tanstack/react-router",
             "@dnd-kit/core",
             "@dnd-kit/sortable",
             "@dnd-kit/utilities",
