@@ -1,11 +1,66 @@
-import type { ViewProps } from "../app/views";
-import { BrandLogo } from "../ui/BrandLogo";
+import { useState, type FormEvent } from "react";
+import { useDocumentTitle } from "../app/title";
+import { useData } from "../data/context";
+import { t } from "../i18n";
+import { AuthCard } from "../ui/AuthCard";
+import { Button } from "../ui/Button";
+import { TextInput } from "../ui/TextInput";
 
-/** The view `auth.forgot`. */
-export default function View({ props }: ViewProps) {
+/** The view `auth.forgot`: ask for a reset link. The answer is the same for every address. */
+export default function View() {
+  const data = useData();
+  const title = t("auth.forgot.title");
+  useDocumentTitle(title);
+  const [email, setEmail] = useState("");
+  const [sent, setSent] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setFailed(false);
+    try {
+      await data.session("password_forgot", { email });
+      setSent(email);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <section data-view="auth.forgot" data-props={Object.keys(props).length}>
-      <BrandLogo />
-    </section>
+    <AuthCard title={title}>
+      {sent === null ? (
+        <form className="flex flex-col gap-4" onSubmit={(event) => void submit(event)}>
+          {failed ? (
+            <p role="alert" className="text-base text-danger">
+              {t("error.actionFailed")}
+            </p>
+          ) : null}
+          <TextInput
+            label={t("auth.email")}
+            type="email"
+            name="email"
+            autoComplete="username"
+            autoFocus
+            required
+            value={email}
+            onChange={(event) => {
+              setEmail(event.target.value);
+            }}
+          />
+          <Button type="submit" variant="primary" busy={busy}>
+            {t("auth.forgot.submit")}
+          </Button>
+        </form>
+      ) : (
+        <p role="status" className="text-base text-text">
+          {t("auth.forgot.sent", { email: sent })}
+        </p>
+      )}
+    </AuthCard>
   );
 }

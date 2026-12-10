@@ -13,9 +13,11 @@ import {
   appEnvironment,
   baseEnvironment,
   binaryOf,
+  FIXTURE_PASSWORD as PASSWORD,
   projectDirectory,
   projectNamed,
   ROOT,
+  runCommand,
   stopProcess,
 } from "./global-setup.ts";
 
@@ -139,7 +141,6 @@ async function startWorkerApp(
   slot: number,
 ): Promise<{ app: ChildProcess; baseURL: string; directory: string }> {
   const project = projectNamed(projectName);
-  const binary = binaryOf(project);
   const template = projectDirectory(project, "template");
   const directory = projectDirectory(project, slot);
   rmSync(directory, { recursive: true, force: true });
@@ -150,8 +151,18 @@ async function startWorkerApp(
     recursive: true,
     filter: (source) => !source.endsWith("-shm"),
   });
+  return serveApp(projectName, slot, appEnvironment(project, slot), directory);
+}
 
-  const env = appEnvironment(project, slot);
+/** Starts the release binary of a project's app with `env` and waits for `GET /up`. */
+async function serveApp(
+  projectName: string,
+  slot: number,
+  env: Record<string, string>,
+  directory: string,
+): Promise<{ app: ChildProcess; baseURL: string; directory: string }> {
+  const project = projectNamed(projectName);
+  const binary = binaryOf(project);
   const baseURL = env["APP_URL"] as string;
   const log = join(directory, "app.log");
   const out = openSync(log, "a");
@@ -181,12 +192,52 @@ async function startWorkerApp(
   return { app, baseURL, directory };
 }
 
+/** The slot offset of the app a test starts without test mode, beside the worker's own. */
+const PLAIN_SLOT = 50;
+
+/**
+ * Starts the project's app without test mode on a database of its own: the app's own registration,
+ * migrated, with one administrator (`admin@oxleaf.test`, `FIXTURE_PASSWORD`) and a fixture snapshot
+ * of that state, so a reset that ran would visibly undo later changes. The fixture variables are
+ * left out, so the app serves its own content model.
+ */
+async function startPlainApp(
+  projectName: string,
+  workerIndex: number,
+): Promise<{ app: ChildProcess; baseURL: string; directory: string }> {
+  const project = projectNamed(projectName);
+  const slot = PLAIN_SLOT + workerIndex;
+  const directory = projectDirectory(project, slot);
+  rmSync(directory, { recursive: true, force: true });
+  mkdirSync(join(directory, "assets"), { recursive: true });
+  const env = appEnvironment(project, slot);
+  const port = env["PORT"] as string;
+  delete env["OXLEAF_FIXTURE"];
+  for (const [variable] of project.sites) delete env[variable];
+  // The starter kit's own sites.
+  env["OXLEAF_SITE_EN_URL"] = `http://localhost:${port}`;
+  env["OXLEAF_SITE_NL_URL"] = `http://localhost:${port}`;
+  const commands = { ...env };
+  delete commands["PORT"];
+  delete commands["SERVER_PORT"];
+  await runCommand(project, ["migrate", "--force"], commands);
+  await runCommand(
+    project,
+    ["oxleaf:user", "--email", "admin@oxleaf.test", "--name", "Plain Admin", "--password-stdin"],
+    commands,
+    PASSWORD,
+  );
+  await runCommand(project, ["oxleaf:fixture:snapshot"], commands);
+  delete env["OXLEAF_TEST_MODE"];
+  return serveApp(projectName, slot, env, directory);
+}
+
 /**
  * `test` with one app instance per worker, the reset before each test and the viewport that follows
  * the tag `@narrow`. The browser clock is not touched: a test sets it itself.
  */
 export const test = base.extend<
-  { resetApp: void; staticHtml: (html: string) => Promise<Page> },
+  { resetApp: void; staticHtml: (html: string) => Promise<Page>; plainApp: WorkerApp },
   { workerApp: WorkerApp }
 >({
   // One app process and database per worker: copies the project's template to
@@ -212,6 +263,24 @@ export const test = base.extend<
   baseURL: async ({ workerApp }, use) => {
     await use(workerApp.baseURL);
   },
+
+  // A second app of the worker's project, started for the test without test mode
+  // (`OXLEAF_TEST_MODE` unset) on a database of its own; stopped and removed after the test.
+  plainApp: [
+    async ({}, use, testInfo) => {
+      const { app, baseURL, directory } = await startPlainApp(
+        testInfo.project.name,
+        testInfo.parallelIndex,
+      );
+      try {
+        await use({ baseURL });
+      } finally {
+        await stopProcess(app);
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+    { timeout: 30_000 },
+  ],
 
   // 1024×768 for a test tagged `@narrow`, else the default of the config.
   viewport: async ({ viewport }, use, testInfo) => {
@@ -254,6 +323,34 @@ export async function loginAs(page: Page, user: FixtureUser): Promise<void> {
     .context()
     .request.post("/__oxleaf/test/login", { data: { email: `${user}@oxleaf.test` } });
   expect(response.status(), `POST /__oxleaf/test/login as ${user}`).toBe(204);
+}
+
+/**
+ * Signs in as a fixture user through `/__oxleaf/test/login` in the given request context, which is
+ * not the page's, and dispatches one action through the admin's JSON transport with the admin
+ * origin and that session. Resolves with `data`, rejects with the error body. For setting up state,
+ * never instead of the step an AC checks.
+ */
+export async function actAs(
+  request: APIRequestContext,
+  user: FixtureUser,
+  action: string,
+  input: Record<string, unknown>,
+): Promise<unknown> {
+  const login = await request.post("/__oxleaf/test/login", {
+    data: { email: `${user}@oxleaf.test` },
+  });
+  expect(login.status(), `POST /__oxleaf/test/login as ${user}`).toBe(204);
+  const origin = new URL(login.url()).origin;
+  const response = await request.post(`/admin/api/actions/${action}`, {
+    data: input,
+    headers: { Origin: origin },
+  });
+  const body = (await response.json()) as { data?: unknown; error?: unknown };
+  if (response.status() !== 200 || body.error !== undefined) {
+    throw new Error(`${action} as ${user} answered ${response.status()}: ${JSON.stringify(body)}`);
+  }
+  return body.data;
 }
 
 /** The MCP protocol revision the client speaks. */

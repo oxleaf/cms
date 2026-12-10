@@ -671,8 +671,86 @@ async fn session(Extension(caller): Extension<Caller>, uri: Uri, body: Bytes) ->
     }
 }
 
-/// R7: the shell document of a screen.
-async fn document(Extension(caller): Extension<Caller>, uri: Uri) -> Response {
+/// The client hint a document asks the browser for, so a `system` theme paints right at once.
+const COLOR_SCHEME_HINT: &str = "Sec-CH-Prefers-Color-Scheme";
+
+/// R7: the shell document of a screen. Every answer asks for the colour scheme hint and varies
+/// with it.
+async fn document(request: Request) -> Response {
+    let prefs = Prefs::of(&request);
+    let caller = request.extension::<Caller>().copied();
+    let response = match caller {
+        Some(caller) => document_for(caller, request.uri(), prefs).await,
+        None => crate::install::error_response(&Error::internal()),
+    };
+    response
+        .with_header("accept-ch", COLOR_SCHEME_HINT)
+        .with_header(header::VARY, COLOR_SCHEME_HINT)
+}
+
+/// What a document request says about the browser: its preferred admin language and colour
+/// scheme. A session's own settings win over both.
+#[derive(Clone, Copy, Debug)]
+struct Prefs {
+    language: &'static str,
+    scheme: &'static str,
+}
+
+impl Prefs {
+    fn of(request: &Request) -> Prefs {
+        Prefs {
+            language: accept_language(request.header(header::ACCEPT_LANGUAGE)),
+            scheme: color_scheme(request.header(COLOR_SCHEME_HINT)),
+        }
+    }
+}
+
+/// The admin language an `Accept-Language` header asks for: among the ranges whose primary subtag
+/// is `en` or `nl`, the one with the highest quality value, the earlier one on a tie; English
+/// otherwise.
+fn accept_language(header: Option<&str>) -> &'static str {
+    let mut best: Option<(&'static str, f32)> = None;
+    for range in header.unwrap_or_default().split(',') {
+        let mut parts = range.split(';');
+        let tag = parts.next().unwrap_or_default().trim();
+        let primary = tag.split('-').next().unwrap_or_default();
+        let language = if primary.eq_ignore_ascii_case("nl") {
+            "nl"
+        } else if primary.eq_ignore_ascii_case("en") {
+            "en"
+        } else {
+            continue;
+        };
+        let quality = parts
+            .filter_map(|parameter| {
+                let (name, value) = parameter.split_once('=')?;
+                name.trim()
+                    .eq_ignore_ascii_case("q")
+                    .then(|| value.trim().parse::<f32>().ok())
+                    .flatten()
+            })
+            .next()
+            .unwrap_or(1.0);
+        if quality <= 0.0 {
+            continue;
+        }
+        if best.is_none_or(|(_, highest)| quality > highest) {
+            best = Some((language, quality));
+        }
+    }
+    best.map_or("en", |(language, _)| language)
+}
+
+/// The colour scheme a `Sec-CH-Prefers-Color-Scheme` header reports: `dark` or `light`, and
+/// `light` for anything else. The value may arrive as a quoted structured-field string.
+fn color_scheme(header: Option<&str>) -> &'static str {
+    match header.map(|value| value.trim().trim_matches('"')) {
+        Some(value) if value.eq_ignore_ascii_case("dark") => "dark",
+        _ => "light",
+    }
+}
+
+async fn document_for(caller: Caller, uri: &Uri, prefs: Prefs) -> Response {
     let Ok(state) = state().await else {
         return crate::install::error_response(&Error::internal());
     };
@@ -698,7 +776,7 @@ async fn document(Extension(caller): Extension<Caller>, uri: Uri) -> Response {
             "query": query,
             "props": {},
         });
-        return render(&state, 200, None, page).await;
+        return render(&state, 200, None, prefs, page).await;
     }
 
     let Some(current) = caller.user else {
@@ -711,7 +789,7 @@ async fn document(Extension(caller): Extension<Caller>, uri: Uri) -> Response {
 
     let Some(matched) = matched else {
         let page = error_page(404, None, "not_found");
-        return render(&state, 404, Some(current), page).await;
+        return render(&state, 404, Some(current), prefs, page).await;
     };
     let screen: &'static Screen = matched.screen;
     let outcome = async {
@@ -735,13 +813,13 @@ async fn document(Extension(caller): Extension<Caller>, uri: Uri) -> Response {
                 "query": query,
                 "props": props,
             });
-            render(&state, 200, Some(current), page).await
+            render(&state, 200, Some(current), prefs, page).await
         }
         Err(failure) => {
             failure.error.report_cause();
             let error = failure.error.clone().concealed();
             let page = error_page(failure.status, Some(screen.name), error.kind.wire());
-            render(&state, failure.status, Some(current), page).await
+            render(&state, failure.status, Some(current), prefs, page).await
         }
     }
 }
@@ -750,25 +828,29 @@ fn error_page(status: u16, screen: Option<&str>, kind: &str) -> Value {
     json!({ "status": status, "screen": screen, "error": { "kind": kind } })
 }
 
-/// The shell with the boot payload of the request's session.
+/// The shell with the boot payload of the request's session. With a session the user's admin
+/// language and theme apply; without one the browser's preferences of `prefs`.
 async fn render(
     state: &AdminState,
     status: u16,
     current: Option<CurrentUser>,
+    prefs: Prefs,
     page: Value,
 ) -> Response {
     let session = match current {
         Some(current) => context_of(current).await.unwrap_or(Value::Null),
         None => Value::Null,
     };
-    let language = session["user"]["admin_language"]
-        .as_str()
-        .unwrap_or("en")
-        .to_owned();
-    let theme = session["user"]["theme"]
-        .as_str()
-        .unwrap_or("system")
-        .to_owned();
+    let language = match session["user"]["admin_language"].as_str() {
+        Some("nl") => "nl",
+        Some(_) => "en",
+        None => prefs.language,
+    };
+    let theme = match session["user"]["theme"].as_str() {
+        Some("light") => "light",
+        Some("dark") => "dark",
+        _ => "system",
+    };
     let boot = json!({
         "admin_version": state.admin_version,
         "language": language,
@@ -777,8 +859,12 @@ async fn render(
         "session": session,
         "page": page,
     });
-    let data_theme = if theme == "dark" { "dark" } else { "light" };
-    shell::document(&state.facts, status, &language, data_theme, &boot)
+    let data_theme = if theme == "system" {
+        prefs.scheme
+    } else {
+        theme
+    };
+    shell::document(&state.facts, status, language, data_theme, &boot)
 }
 
 /// A 302 to an admin path; a document request is never answered 303.

@@ -1,11 +1,110 @@
-import type { ViewProps } from "../app/views";
-import { BrandLogo } from "../ui/BrandLogo";
+import { useEffect, useState, type FormEvent } from "react";
+import { checkPair, fragmentToken, PasswordPair, problemOn, type PairErrors } from "../app/auth";
+import { signInTarget } from "../app/redirect";
+import { useAdminRouter } from "../app/adminRouter";
+import { useDocumentTitle } from "../app/title";
+import { useData } from "../data/context";
+import { AdminError } from "../data/errors";
+import { t } from "../i18n";
+import { AuthCard } from "../ui/AuthCard";
+import { Button } from "../ui/Button";
 
-/** The view `auth.invitation`. */
-export default function View({ props }: ViewProps) {
+const NO_ERRORS: PairErrors = { password: null, confirm: null };
+
+type State = { kind: "checking" } | { kind: "pending"; email: string } | { kind: "expired" };
+
+/**
+ * The view `auth.invitation`: set a password with the token of the URL fragment and sign in. An
+ * expired and an unknown invitation read the same.
+ */
+export default function View() {
+  const data = useData();
+  const router = useAdminRouter();
+  const screen = router.useScreen();
+  const title = t("auth.invite.title");
+  useDocumentTitle(title);
+  const [token] = useState(() => fragmentToken());
+  const [state, setState] = useState<State>(
+    token === null ? { kind: "expired" } : { kind: "checking" },
+  );
+  const [values, setValues] = useState({ password: "", confirm: "" });
+  const [errors, setErrors] = useState<PairErrors>(NO_ERRORS);
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (token === null) return undefined;
+    let active = true;
+    data.session("invitation_check", { token }).then(
+      (answer) => {
+        if (!active) return;
+        setState(
+          answer.token_state === "pending" && answer.email !== undefined
+            ? { kind: "pending", email: answer.email }
+            : { kind: "expired" },
+        );
+      },
+      () => {
+        if (active) setState({ kind: "expired" });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [data, token]);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy || token === null) return;
+    const checked = checkPair(values.password, values.confirm);
+    setErrors(checked);
+    if (checked.password !== null || checked.confirm !== null) return;
+    setBusy(true);
+    setFailed(false);
+    try {
+      await data.session("invitation_accept", { token, password: values.password });
+      window.location.assign(signInTarget(screen.query["redirect"]));
+    } catch (failure) {
+      setBusy(false);
+      if (failure instanceof AdminError && failure.kind === "conflict") {
+        setState({ kind: "expired" });
+        return;
+      }
+      const problem = problemOn(failure, "password");
+      if (problem === null) setFailed(true);
+      else setErrors({ password: problem, confirm: null });
+    }
+  };
+
   return (
-    <section data-view="auth.invitation" data-props={Object.keys(props).length}>
-      <BrandLogo />
-    </section>
+    <AuthCard title={title}>
+      {state.kind === "expired" ? (
+        <p role="alert" className="text-base text-danger">
+          {t("auth.invite.expired")}
+        </p>
+      ) : state.kind === "pending" ? (
+        <form className="flex flex-col gap-4" onSubmit={(event) => void submit(event)}>
+          <p className="text-base text-text">{t("auth.invite.text", { email: state.email })}</p>
+          {failed ? (
+            <p role="alert" className="text-base text-danger">
+              {t("error.actionFailed")}
+            </p>
+          ) : null}
+          <PasswordPair
+            autoFocus
+            labels={{ password: t("auth.reset.newPassword"), confirm: t("auth.reset.confirm") }}
+            errors={errors}
+            onChange={(password, confirm) => {
+              setValues({ password, confirm });
+            }}
+          />
+          <Button type="submit" variant="primary" busy={busy}>
+            {t("auth.invite.submit")}
+          </Button>
+        </form>
+      ) : (
+        <div aria-busy="true" className="h-24" />
+      )}
+    </AuthCard>
   );
 }

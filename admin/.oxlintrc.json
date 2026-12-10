@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "react", "oxc", "import", "unicorn"],
+  "jsPlugins": ["./eslint/no-literal-ui-text.js"],
   "categories": {
     "correctness": "error",
     "suspicious": "error"
@@ -96,6 +97,12 @@
     "unicorn/no-array-sort": "off"
   },
   "overrides": [
+    {
+      "files": ["src/**/*.tsx"],
+      "rules": {
+        "oxleaf/no-literal-ui-text": "error"
+      }
+    },
     {
       "files": ["src/ui/**"],
       "rules": {
@@ -312,7 +319,8 @@
       "files": ["**/*.test.ts", "**/*.test.tsx", "tests/**"],
       "rules": {
         "no-restricted-globals": "off",
-        "no-restricted-imports": "off"
+        "no-restricted-imports": "off",
+        "oxleaf/no-literal-ui-text": "off"
       }
     }
   ]

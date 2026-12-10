@@ -171,7 +171,7 @@ export function binaryOf(project: E2eProject): string {
 }
 
 /** Runs one of the app's commands to its end; throws with its output when it does not exit 0. */
-async function runCommand(
+export async function runCommand(
   project: E2eProject,
   args: string[],
   env: Record<string, string>,

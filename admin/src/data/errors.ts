@@ -107,6 +107,31 @@ export function problems(error: AdminError): readonly unknown[] {
   return Array.isArray(list) ? list : [];
 }
 
+/** One problem of a `validation_failed` error: its field path, message key and arguments. */
+export interface FieldProblem {
+  path: string;
+  key: string;
+  args: Readonly<Record<string, string | number>>;
+}
+
+/** The problems of a `validation_failed` error with their path, key and arguments. */
+export function fieldProblems(error: AdminError): FieldProblem[] {
+  const out: FieldProblem[] = [];
+  for (const entry of problems(error)) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const { path, key, args } = entry as Record<string, unknown>;
+    if (typeof path !== "string" || typeof key !== "string") continue;
+    const values: Record<string, string | number> = {};
+    if (typeof args === "object" && args !== null) {
+      for (const [name, value] of Object.entries(args)) {
+        if (typeof value === "string" || typeof value === "number") values[name] = value;
+      }
+    }
+    out.push({ path, key, args: values });
+  }
+  return out;
+}
+
 /** The usages of an `in_use` error. */
 export function usages(error: AdminError): readonly unknown[] {
   const list = error.payload["usages"];

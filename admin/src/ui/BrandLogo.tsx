@@ -7,10 +7,27 @@ const ASPECT = 740 / 220;
 /** The horizontal lockup of the sign-in screens: one image per theme, the other hidden by CSS. */
 export function BrandLogo({ height = 40 }: { height?: number }) {
   const width = Math.round(height * ASPECT);
+  // The stylesheet's reset gives images `height: auto`, which would size the lockup by its rounded
+  // width; the height stays exact and the width follows the file's aspect ratio.
+  const size = { height, width: "auto" };
   return (
     <>
-      <img data-brand="logo-light" src={logoUrl} alt="" height={height} width={width} />
-      <img data-brand="logo-dark" src={logoDarkUrl} alt="" height={height} width={width} />
+      <img
+        data-brand="logo-light"
+        src={logoUrl}
+        alt=""
+        height={height}
+        width={width}
+        style={size}
+      />
+      <img
+        data-brand="logo-dark"
+        src={logoDarkUrl}
+        alt=""
+        height={height}
+        width={width}
+        style={size}
+      />
     </>
   );
 }

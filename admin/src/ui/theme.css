@@ -1,5 +1,172 @@
 @import "tailwindcss";
 
+:root,
+[data-theme="light"] {
+  --ox-bg: oklch(0.961 0.004 91);
+  --ox-surface: oklch(1 0 0);
+  --ox-surface-sunken: oklch(0.935 0.005 91);
+  --ox-surface-raised: oklch(1 0 0);
+  --ox-border: oklch(0.87 0.008 70);
+  --ox-border-strong: oklch(0.62 0.02 50);
+  --ox-text: oklch(0.238 0.031 46);
+  --ox-text-muted: oklch(0.46 0.022 50);
+  --ox-text-inverse: oklch(0.961 0.004 91);
+  --ox-accent: oklch(0.523 0.139 42);
+  --ox-accent-hover: oklch(0.45 0.12 41);
+  --ox-accent-subtle: oklch(0.94 0.03 50);
+  --ox-on-accent: oklch(0.961 0.004 91);
+  --ox-danger: oklch(0.5 0.2 15);
+  --ox-danger-subtle: oklch(0.955 0.02 15);
+  --ox-warning: oklch(0.5 0.1 75);
+  --ox-warning-subtle: oklch(0.955 0.04 85);
+  --ox-success: oklch(0.5 0.085 178);
+  --ox-success-subtle: oklch(0.955 0.03 178);
+  --ox-info: oklch(0.5 0.12 240);
+  --ox-status-draft: oklch(0.48 0.02 50);
+  --ox-status-published: oklch(0.5 0.085 178);
+  --ox-status-changed: oklch(0.5 0.1 75);
+  --ox-status-scheduled: oklch(0.5 0.16 295);
+  --ox-status-disabled: oklch(0.48 0.02 50);
+  --ox-focus: oklch(0.523 0.139 42);
+  --ox-overlay: oklch(0.238 0.031 46 / 0.4);
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --ox-bg: oklch(0.19 0.022 46);
+  --ox-surface: oklch(0.238 0.031 46);
+  --ox-surface-sunken: oklch(0.16 0.02 46);
+  --ox-surface-raised: oklch(0.28 0.03 46);
+  --ox-border: oklch(0.34 0.03 46);
+  --ox-border-strong: oklch(0.58 0.03 50);
+  --ox-text: oklch(0.95 0.006 91);
+  --ox-text-muted: oklch(0.76 0.02 60);
+  --ox-text-inverse: oklch(0.19 0.022 46);
+  --ox-accent: oklch(0.74 0.12 45);
+  --ox-accent-hover: oklch(0.8 0.1 45);
+  --ox-accent-subtle: oklch(0.32 0.05 45);
+  --ox-on-accent: oklch(0.19 0.022 46);
+  --ox-danger: oklch(0.74 0.15 15);
+  --ox-danger-subtle: oklch(0.3 0.07 15);
+  --ox-warning: oklch(0.8 0.12 80);
+  --ox-warning-subtle: oklch(0.3 0.06 80);
+  --ox-success: oklch(0.76 0.1 178);
+  --ox-success-subtle: oklch(0.3 0.05 178);
+  --ox-info: oklch(0.76 0.1 240);
+  --ox-status-draft: oklch(0.77 0.02 60);
+  --ox-status-published: oklch(0.76 0.1 178);
+  --ox-status-changed: oklch(0.8 0.12 80);
+  --ox-status-scheduled: oklch(0.76 0.13 295);
+  --ox-status-disabled: oklch(0.72 0.02 60);
+  --ox-focus: oklch(0.78 0.11 45);
+  --ox-overlay: oklch(0 0 0 / 0.6);
+  color-scheme: dark;
+}
+
+/* Tailwind's own palette is removed, so only the semantic colours below exist as utilities. */
+@theme {
+  --color-*: initial;
+}
+
+@theme inline {
+  --color-bg: var(--ox-bg);
+  --color-surface: var(--ox-surface);
+  --color-surface-sunken: var(--ox-surface-sunken);
+  --color-surface-raised: var(--ox-surface-raised);
+  --color-border-default: var(--ox-border);
+  --color-border-strong: var(--ox-border-strong);
+  --color-text: var(--ox-text);
+  --color-muted: var(--ox-text-muted);
+  --color-inverse: var(--ox-text-inverse);
+  --color-accent: var(--ox-accent);
+  --color-accent-hover: var(--ox-accent-hover);
+  --color-accent-subtle: var(--ox-accent-subtle);
+  --color-on-accent: var(--ox-on-accent);
+  --color-danger: var(--ox-danger);
+  --color-danger-subtle: var(--ox-danger-subtle);
+  --color-warning: var(--ox-warning);
+  --color-warning-subtle: var(--ox-warning-subtle);
+  --color-success: var(--ox-success);
+  --color-success-subtle: var(--ox-success-subtle);
+  --color-info: var(--ox-info);
+  --color-status-draft: var(--ox-status-draft);
+  --color-status-published: var(--ox-status-published);
+  --color-status-changed: var(--ox-status-changed);
+  --color-status-scheduled: var(--ox-status-scheduled);
+  --color-status-disabled: var(--ox-status-disabled);
+  --color-focus: var(--ox-focus);
+  --color-overlay: var(--ox-overlay);
+}
+
+@theme {
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1rem; /* 12/16 meta, badges */
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.125rem; /* 13/18 helper text, table meta */
+  --text-base: 0.875rem;
+  --text-base--line-height: 1.25rem; /* 14/20 body, inputs, buttons */
+  --text-md: 1rem;
+  --text-md--line-height: 1.5rem; /* 16/24 rich text editing area */
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.5rem; /* 18/24 h2 */
+  --text-xl: 1.375rem;
+  --text-xl--line-height: 1.75rem; /* 22/28 h1 */
+
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+
+  --spacing: 0.25rem; /* Tailwind default scale: 1 = 4px */
+
+  --radius-sm: 0.25rem; /* 4px: badges, chips */
+  --radius-md: 0.375rem; /* 6px: inputs, buttons */
+  --radius-lg: 0.5rem; /* 8px: cards, blocks, popovers */
+  --radius-xl: 0.75rem; /* 12px: dialogs, slide-overs */
+
+  --shadow-raised:
+    0 1px 2px oklch(0 0 0 / 0.06), 0 1px 3px oklch(0 0 0 / 0.08); /* cards, sticky bars */
+  --shadow-overlay:
+    0 4px 12px oklch(0 0 0 / 0.12), 0 2px 4px oklch(0 0 0 / 0.08); /* popovers, menus, toasts */
+  --shadow-modal: 0 16px 48px oklch(0 0 0 / 0.2); /* dialogs, slide-overs */
+
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --duration-fast: 100ms; /* hover, press, focus */
+  --duration-base: 150ms; /* popovers, menus, toasts, collapse */
+  --duration-slow: 250ms; /* dialogs, slide-overs, preview pane */
+}
+
+body {
+  background-color: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--text-base--line-height);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* Dense containers draw the ring inside. */
+[data-dense] :focus-visible,
+[data-dense]:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+  }
+}
+
 /* The sign-in logo: the lockup that matches the theme, chosen in CSS so the first paint is right. */
 [data-theme="dark"] [data-brand="logo-light"],
 [data-theme="light"] [data-brand="logo-dark"] {

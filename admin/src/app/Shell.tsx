@@ -3,6 +3,7 @@ import { screenErrorView } from "../data/errors";
 import { t } from "../i18n";
 import { useAdminRouter } from "./adminRouter";
 import { Crash, ErrorBoundary } from "./ErrorBoundary";
+import { UserMenu } from "./UserMenu";
 import { ChunkLoadError, type ViewComponent } from "./views";
 
 /** Loads a view module by name. */
@@ -19,7 +20,15 @@ const ERROR_VIEWS = {
   load: "error.load",
 } as const;
 
-/** The global layout: the main navigation and `main`, which holds the current screen. */
+/** The public screens: no sidebar and no header. */
+function isPublic(screen: string | null): boolean {
+  return screen !== null && screen.startsWith("auth.");
+}
+
+/**
+ * The global layout: the skip link, the main navigation, the header with the user menu, and
+ * `main`, which holds the current screen. The public sign-in screens get `main` alone.
+ */
 export function Shell({ navigation }: { navigation?: ReactNode }) {
   const router = useAdminRouter();
   const screen = router.useScreen();
@@ -40,10 +49,40 @@ export function Shell({ navigation }: { navigation?: ReactNode }) {
     content = null;
   }
 
+  if (isPublic(screen.screen) && screen.error === null) {
+    return (
+      <main
+        id="main"
+        tabIndex={-1}
+        className="flex min-h-screen items-center justify-center bg-bg p-4"
+      >
+        {content}
+      </main>
+    );
+  }
+
   return (
-    <div className="oxleaf-shell">
-      <nav aria-label={t("nav.main")}>{navigation}</nav>
-      <main>{content}</main>
+    <div className="flex min-h-screen bg-bg text-text">
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-surface focus:px-3 focus:py-2"
+      >
+        {t("nav.skip")}
+      </a>
+      <nav
+        aria-label={t("nav.main")}
+        className="flex w-60 shrink-0 flex-col border-r border-border-default bg-surface"
+      >
+        {navigation}
+      </nav>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-12 items-center justify-end gap-2 border-b border-border-default bg-surface px-4">
+          <UserMenu />
+        </header>
+        <main id="main" tabIndex={-1} className="flex-1 p-6 outline-none">
+          {content}
+        </main>
+      </div>
     </div>
   );
 }

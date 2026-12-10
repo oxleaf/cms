@@ -15,11 +15,15 @@ mod adata;
 mod admin_support;
 #[path = "ac/afold.rs"]
 mod afold;
+#[path = "ac/ai18n.rs"]
+mod ai18n;
 /// The test files and phrases of the asset ACs, shared by the modules of every prefix.
 #[path = "ac/assets_support.rs"]
 mod assets_support;
 #[path = "ac/ast.rs"]
 mod ast;
+#[path = "ac/atheme.rs"]
+mod atheme;
 #[path = "ac/atok.rs"]
 mod atok;
 #[path = "ac/audlog.rs"]

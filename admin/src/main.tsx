@@ -8,12 +8,17 @@ import { createDataClient } from "./data/client";
 import { AdminError } from "./data/errors";
 import { createScreenFetcher } from "./data/screens";
 import { fetchTransport } from "./data/transport";
+import { createSessionStore } from "./data/session";
 import { createVersionWatcher } from "./data/version";
-import { loadLocale } from "./i18n";
+import { setLanguage } from "./i18n";
+import { applyTheme } from "./ui/theme";
 import "./ui/theme.css";
 
 const boot = readBoot(document);
-await loadLocale(boot.language);
+// Before the first render: the theme of the setting, and the bundle of the language, so no key is
+// ever rendered untranslated.
+applyTheme(boot.theme);
+await setLanguage(boot.language);
 
 const watcher = createVersionWatcher(boot.admin_version);
 const observe = (version: string | null) => {
@@ -47,6 +52,7 @@ const { router, adapter, afterDispatch } = createAppRouter({
 });
 
 const data = createDataClient({ transport: fetchTransport, onVersion: observe, afterDispatch });
+const session = createSessionStore(boot.session);
 
 const root = document.getElementById("oxleaf-admin");
 if (root !== null) {
@@ -56,6 +62,7 @@ if (root !== null) {
         router={router}
         adapter={adapter}
         data={data}
+        session={session}
         loadView={createViewLoader({ storage: window.sessionStorage, location: window.location })}
       />
     </StrictMode>,
