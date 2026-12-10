@@ -46,6 +46,11 @@ export interface RichTextEditorProps {
   value: unknown;
   /** Writes the editor's document to the form. */
   onChange: (doc: unknown) => void;
+  /**
+   * The editor cannot hold `doc` (its content check failed): the field shows it read only. From
+   * then on the editor writes nothing, so the stored document is never replaced.
+   */
+  onContentError: (doc: unknown) => void;
   onBlur: () => void;
   /** Registers what writes a scheduled document now, before a save; returns its removal. */
   registerFlush?: (flush: () => void) => () => void;
@@ -95,7 +100,7 @@ function attributes(props: Wiring): Record<string, string> {
     "aria-multiline": "true",
     "aria-labelledby": `${props.id}-label`,
     class:
-      "min-h-32 px-3 py-2 text-base text-text outline-none [&_blockquote]:border-l-2 [&_blockquote]:border-border-strong [&_blockquote]:pl-3 [&_h2]:text-xl [&_h2]:font-semibold [&_h3]:text-lg [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-1 [&_ul]:list-disc [&_ul]:pl-6",
+      "min-h-32 px-3 py-2 text-base text-text outline-none [&_blockquote]:border-l-2 [&_blockquote]:border-border-strong [&_blockquote]:pl-3 [&_code]:rounded-sm [&_code]:bg-surface-sunken [&_code]:px-1 [&_code]:font-mono [&_code]:text-sm [&_h2]:text-xl [&_h2]:font-semibold [&_h3]:text-lg [&_h3]:font-semibold [&_hr]:my-3 [&_hr]:border-border-default [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-1 [&_pre]:my-2 [&_pre]:rounded-md [&_pre]:bg-surface-sunken [&_pre]:p-2 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_ul]:list-disc [&_ul]:pl-6",
   };
   if (props.describedBy !== undefined) out["aria-describedby"] = props.describedBy;
   if (props.invalid) out["aria-invalid"] = "true";
@@ -113,6 +118,8 @@ export default function RichTextEditor(props: RichTextEditorProps) {
   );
   const reflected = useRef<unknown>(props.value);
   const editorRef = useRef<Editor | null>(null);
+  // Set once the editor could not hold a document: what it shows then is not the value.
+  const failed = useRef(false);
   const latest = useRef(props);
   useLayoutEffect(() => {
     latest.current = props;
@@ -122,6 +129,7 @@ export default function RichTextEditor(props: RichTextEditorProps) {
   const [writes] = useState(() => {
     let frame: number | null = null;
     const write = (target: Editor) => {
+      if (failed.current) return;
       let doc: unknown = withLinkObjects(target.getJSON());
       if (isBlankDoc(doc)) doc = structuredClone(EMPTY_DOC);
       reflected.current = doc;
@@ -154,6 +162,16 @@ export default function RichTextEditor(props: RichTextEditorProps) {
     {
       extensions,
       content: isDocument(props.value) ? props.value : EMPTY_DOC,
+      // A document the schema cannot hold raises a content error instead of loading empty.
+      enableContentCheck: true,
+      onContentError: () => {
+        failed.current = true;
+        const doc = latest.current.value;
+        // Raised while the editor is created, during render: the field switches after it.
+        queueMicrotask(() => {
+          latest.current.onContentError(doc);
+        });
+      },
       editable: !props.disabled,
       editorProps: {
         attributes: attributes(props),
@@ -200,9 +218,15 @@ export default function RichTextEditor(props: RichTextEditorProps) {
     reflected.current = value;
     writes.cancel();
     const { from, to } = editor.state.selection;
-    editor.commands.setContent(isDocument(value) ? value : EMPTY_DOC, {
-      emitUpdate: false,
-    });
+    try {
+      editor.commands.setContent(isDocument(value) ? value : EMPTY_DOC, {
+        emitUpdate: false,
+      });
+    } catch {
+      failed.current = true;
+      latest.current.onContentError(value);
+      return;
+    }
     const size = editor.state.doc.content.size;
     if (to <= size) editor.commands.setTextSelection({ from, to });
   }, [editor, value, writes]);

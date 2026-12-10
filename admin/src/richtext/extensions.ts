@@ -4,13 +4,18 @@
 import { Mark, mergeAttributes, Node, type AnyExtension } from "@tiptap/core";
 import { Blockquote } from "@tiptap/extension-blockquote";
 import { Bold } from "@tiptap/extension-bold";
+import { Code } from "@tiptap/extension-code";
+import { CodeBlock } from "@tiptap/extension-code-block";
 import { Document } from "@tiptap/extension-document";
 import { HardBreak } from "@tiptap/extension-hard-break";
 import { Heading, type Level } from "@tiptap/extension-heading";
+import { HorizontalRule } from "@tiptap/extension-horizontal-rule";
 import { Italic } from "@tiptap/extension-italic";
 import { BulletList, ListItem, OrderedList } from "@tiptap/extension-list";
 import { Paragraph } from "@tiptap/extension-paragraph";
+import { Strike } from "@tiptap/extension-strike";
 import { Text } from "@tiptap/extension-text";
+import { Underline } from "@tiptap/extension-underline";
 import { Dropcursor, Gapcursor, UndoRedo } from "@tiptap/extensions";
 import { validUrl } from "../form/validation/rules";
 import { linkOfMark } from "./normalize";
@@ -84,6 +89,30 @@ export const OxleafLink = Mark.create<LinkOptions>({
       }),
       0,
     ];
+  },
+});
+
+/** A code block's language as stored: lowercase letters, digits and dashes, at most 32. */
+const LANGUAGE = /^[a-z0-9-]{1,32}$/;
+
+/**
+ * The `codeBlock` node, whose `language` is `null` or a valid language name: a pasted
+ * `<pre><code class="language-…">` keeps its language only when the name is valid.
+ */
+export const OxleafCodeBlock = CodeBlock.extend({
+  addAttributes() {
+    return {
+      language: {
+        default: null,
+        rendered: false,
+        parseHTML: (element: HTMLElement) => {
+          const classes = element.firstElementChild?.classList ?? element.classList;
+          const named = [...classes].find((name) => name.startsWith("language-"));
+          const language = named?.slice("language-".length) ?? "";
+          return LANGUAGE.test(language) ? language : null;
+        },
+      },
+    };
   },
 });
 
@@ -167,6 +196,9 @@ export function buildExtensions(
   for (const mark of profile.marks) {
     if (mark === "bold") extensions.push(Bold.extend({ priority: priority(mark) }));
     else if (mark === "italic") extensions.push(Italic.extend({ priority: priority(mark) }));
+    else if (mark === "underline") extensions.push(Underline.extend({ priority: priority(mark) }));
+    else if (mark === "strike") extensions.push(Strike.extend({ priority: priority(mark) }));
+    else if (mark === "code") extensions.push(Code.extend({ priority: priority(mark) }));
     else if (mark === "link") {
       extensions.push(
         OxleafLink.configure({ linkTypes: profile.link_types, schemes }).extend({
@@ -185,6 +217,8 @@ export function buildExtensions(
     extensions.push(ListItem);
   }
   if (nodes.has("blockquote")) extensions.push(Blockquote);
+  if (nodes.has("codeBlock")) extensions.push(OxleafCodeBlock);
+  if (nodes.has("horizontalRule")) extensions.push(HorizontalRule);
   if (nodes.has("image")) extensions.push(OxleafImage.configure({ thumbnail }));
   if (nodes.has("hardBreak")) extensions.push(HardBreak);
   return extensions;

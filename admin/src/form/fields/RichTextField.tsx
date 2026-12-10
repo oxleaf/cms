@@ -23,8 +23,8 @@ function PlainText({ value }: { value: unknown }) {
 /**
  * Rich text: a Tiptap editor configured from the field's profile, with its toolbar. Until the
  * editor's chunk loads the field shows a skeleton; the form is usable meanwhile because the value
- * does not depend on the editor. A document holding content the profile no longer allows is shown
- * read only, and its value stays exactly as loaded.
+ * does not depend on the editor. A document holding content the profile no longer allows, or one
+ * the editor cannot hold, is shown read only, and its value stays exactly as loaded.
  */
 export function RichTextField(props: FieldProps) {
   useRenderProbe(props.name, "RichTextField");
@@ -36,6 +36,8 @@ export function RichTextField(props: FieldProps) {
   const { markOrder, schemes } = useMemo(() => richTextCatalog(form.schema), [form.schema]);
   // "Image" opens the asset picker for images; the editor waits for the chosen asset.
   const [picking, setPicking] = useState(false);
+  // The document the editor could not hold; a value replaced from outside gets a new editor.
+  const [unfit, setUnfit] = useState<{ doc: unknown } | null>(null);
   const answer = useRef<((asset: string | null) => void) | null>(null);
   const settle = (asset: string | null) => {
     answer.current?.(asset);
@@ -53,7 +55,7 @@ export function RichTextField(props: FieldProps) {
     [form],
   );
 
-  if (hasUnsupportedContent(value, profile)) {
+  if ((unfit !== null && unfit.doc === value) || hasUnsupportedContent(value, profile)) {
     return (
       <div
         id={props.id}
@@ -95,6 +97,9 @@ export function RichTextField(props: FieldProps) {
         schemes={schemes}
         value={value}
         onChange={onChange}
+        onContentError={(doc) => {
+          setUnfit({ doc });
+        }}
         onBlur={() => {
           control.onBlur();
         }}

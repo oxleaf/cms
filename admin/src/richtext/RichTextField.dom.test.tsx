@@ -385,6 +385,122 @@ test("AC-AFORM-43 content the profile no longer allows makes the field read only
   form.destroy();
 });
 
+/** A schema whose `article.body` also allows underline, strike, code, code blocks and rules. */
+function schemaWithOptIns(): SchemaDescription {
+  const schema = structuredClone(uxSchema);
+  const body = fieldOf(contentTypeOf(schema, "article"), "body");
+  if (body === null) throw new Error("no article.body");
+  const options = body.options as Record<string, unknown>;
+  options["marks"] = [...(options["marks"] as string[]), "underline", "strike", "code"];
+  options["nodes"] = [...(options["nodes"] as string[]), "codeBlock", "horizontalRule"];
+  return schema;
+}
+
+test("opt-in marks and nodes the profile allows load into the editor, and typing keeps them", async () => {
+  const schema = schemaWithOptIns();
+  const profile = bodyProfile(schema);
+  const { markOrder, schemes } = richTextCatalog(schema);
+  const bare = new Editor({
+    element: document.createElement("div"),
+    extensions: buildExtensions(profile, markOrder, schemes),
+  });
+  expect(Object.keys(bare.schema.nodes).sort()).toEqual(profileNodes(profile).sort());
+  expect(Object.keys(bare.schema.marks).sort()).toEqual([...profile.marks].sort());
+  bare.destroy();
+
+  const optIns = [
+    {
+      type: "paragraph",
+      content: [
+        { type: "text", text: "Under", marks: [{ type: "underline" }] },
+        { type: "text", text: " struck", marks: [{ type: "strike" }] },
+        { type: "text", text: " code", marks: [{ type: "code" }] },
+      ],
+    },
+    {
+      type: "codeBlock",
+      attrs: { language: "rust" },
+      content: [{ type: "text", text: "fn main() {}" }],
+    },
+    { type: "horizontalRule" },
+    { type: "paragraph", content: [{ type: "text", text: "End" }] },
+  ];
+  const form = formOn("leaf.helloOxleaf@demo-en", {
+    schema,
+    patch: (fields) => {
+      (fields["body"] as { content: unknown[] }).content.push(...optIns);
+    },
+  });
+  renderForm(form, { schema });
+  const area = await editable("Body");
+  expect(area.querySelector("u")?.textContent).toBe("Under");
+  expect(area.querySelector("s")?.textContent).toBe(" struck");
+  expect(area.querySelector("pre")?.textContent).toBe("fn main() {}");
+  expect(area.querySelector("hr")).not.toBeNull();
+
+  const editor = editorOf(area);
+  editor.commands.focus("end");
+  typeInto(editor, "!");
+  await frame();
+  await frame();
+
+  const saved = normalizeDoc(form.toSaveInput().fields["body"]) as { content: unknown[] };
+  expect(saved.content.slice(-optIns.length)).toEqual(
+    (normalizeDoc({ type: "doc", content: optIns }) as { content: unknown[] }).content.map(
+      (block, index) =>
+        index === optIns.length - 1
+          ? { type: "paragraph", content: [{ type: "text", text: "End!" }] }
+          : block,
+    ),
+  );
+  form.destroy();
+});
+
+test("a document the editor cannot hold makes the field read only and keeps its value", async () => {
+  // Every type is in the profile, but a paragraph cannot hold a blockquote.
+  const misplaced = {
+    type: "paragraph",
+    content: [
+      {
+        type: "blockquote",
+        content: [{ type: "paragraph", content: [{ type: "text", text: "Nested" }] }],
+      },
+    ],
+  };
+  const form = formOn("leaf.helloOxleaf@demo-en", {
+    patch: (fields) => {
+      (fields["body"] as { content: unknown[] }).content.push(misplaced);
+    },
+  });
+  const loaded = JSON.stringify(form.getValue("fields.body"));
+  renderForm(form);
+
+  expect(await screen.findByText(t("richtext.unsupported"))).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: "Body" })).toBeNull();
+  expect(screen.getByText(/Nested/)).toBeTruthy();
+  await userEvent.type(screen.getByRole("textbox", { name: "Title" }), "!");
+  expect(JSON.stringify(form.toSaveInput().fields["body"])).toBe(loaded);
+  form.destroy();
+});
+
+test("a value replaced from outside that the editor cannot hold makes the field read only", async () => {
+  const form = formOn("leaf.helloOxleaf@demo-en");
+  renderForm(form);
+  await editable("Body");
+  const misplaced = {
+    type: "doc",
+    content: [{ type: "paragraph", content: [{ type: "paragraph" }] }],
+  };
+  form.setValue("fields.body", misplaced);
+
+  expect(await screen.findByText(t("richtext.unsupported"))).toBeTruthy();
+  expect(screen.queryByRole("textbox", { name: "Body" })).toBeNull();
+  await frame();
+  await frame();
+  expect(form.getValue("fields.body")).toBe(misplaced);
+  form.destroy();
+});
+
 test("AC-AFORM-44 a burst of transactions in one frame is one write", async () => {
   const form = formOn("leaf.helloOxleaf@demo-en");
   renderForm(form);
