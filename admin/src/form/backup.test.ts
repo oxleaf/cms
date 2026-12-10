@@ -151,6 +151,75 @@ test("AC-AFORM-29 a backup of an older version is offered and restores its base 
   form.destroy();
 });
 
+test("an edit while a backup is offered keeps the offer and the stored record", async () => {
+  const factory = new IDBFactory();
+  const store = await openBackups(factory);
+  if (store === null) throw new Error("no store");
+  const version = uxDocument("leaf.helloOxleaf@demo-en").version;
+  const offered = record(
+    "ada",
+    "leaf.helloOxleaf",
+    version - 1,
+    "Backup test",
+    "2026-12-01T11:00:00Z",
+  );
+  await store.write(offered);
+  vi.useFakeTimers(TIMERS);
+  const form = leafForm("leaf.helloOxleaf@demo-en", { user: id("user.ada"), backup: store });
+  await form.ready();
+  expect(form.getState().offer?.saved_at).toBe("2026-12-01T11:00:00Z");
+
+  form.setValue("fields.title", "Typed by accident");
+  await vi.advanceTimersByTimeAsync(2500);
+  await settle();
+  expect(form.getState().offer?.saved_at).toBe("2026-12-01T11:00:00Z");
+  expect(await records(factory)).toEqual([offered]);
+
+  // Typing the title back makes the form clean, and still deletes nothing.
+  form.setValue("fields.title", "Hello Oxleaf");
+  await vi.advanceTimersByTimeAsync(2500);
+  await settle();
+  expect(form.getState().offer?.saved_at).toBe("2026-12-01T11:00:00Z");
+  expect(await records(factory)).toEqual([offered]);
+
+  form.restoreBackup();
+  expect(form.values.fields["title"]).toBe("Backup test");
+  form.destroy();
+});
+
+test("a backup found after the user started typing is still offered", async () => {
+  const factory = new IDBFactory();
+  const store = await openBackups(factory);
+  if (store === null) throw new Error("no store");
+  const version = uxDocument("leaf.helloOxleaf@demo-en").version;
+  const offered = record("ada", "leaf.helloOxleaf", version, "Backup test", "2026-12-01T11:00:00Z");
+  await store.write(offered);
+  vi.useFakeTimers(TIMERS);
+  // The lookup answers only after the first keystroke.
+  let answer: (() => void) | null = null;
+  const slow: BackupStore = {
+    ...store,
+    find: (user, leaf, site) =>
+      new Promise((resolve, reject) => {
+        answer = () => {
+          store.find(user, leaf, site).then(resolve, reject);
+        };
+      }),
+  };
+  const form = leafForm("leaf.helloOxleaf@demo-en", { user: id("user.ada"), backup: slow });
+  await vi.waitFor(() => {
+    expect(answer).not.toBeNull();
+  });
+  form.setValue("fields.title", "Typed before the lookup");
+  (answer as unknown as () => void)();
+  await form.ready();
+  expect(form.getState().offer?.saved_at).toBe("2026-12-01T11:00:00Z");
+  await vi.advanceTimersByTimeAsync(2500);
+  await settle();
+  expect(await records(factory)).toEqual([offered]);
+  form.destroy();
+});
+
 test("AC-AFORM-30 boot expires old backups; an equal backup is dropped, a changed one is offered", async () => {
   const factory = new IDBFactory();
   const store = await openBackups(factory);
@@ -239,7 +308,8 @@ test("AC-AFORM-31 a clean save and Discard changes delete the backup; Sign out i
   expect(
     await runServices(async (form) => {
       form.discardChanges();
-      await Promise.resolve();
+      // The screen stays mounted until the next screen has loaded: the timer writes nothing.
+      await vi.advanceTimersByTimeAsync(2500);
     }),
   ).toEqual([]);
   const unauthenticated = createDataStub({

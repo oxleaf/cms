@@ -1,5 +1,5 @@
 import type { Page } from "./fixture.ts";
-import { expect, ids, loginAs, test } from "./fixture.ts";
+import { actAs, expect, ids, loginAs, test } from "./fixture.ts";
 
 const NEW_ARTICLE = `/admin/sites/demo-en/leaves/new?type=article&parent=${ids["leaf.news"]}`;
 
@@ -143,4 +143,46 @@ test("AC-CREATE-08 Save and publish creates and publishes an article with a cate
     page.getByRole("main").getByText("Published", { exact: true }).first(),
   ).toBeVisible();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Launch");
+});
+
+test("AC-AFORM-48 a publish refused after the create opens the new article with the reason", async ({
+  page,
+  request,
+}) => {
+  const seasonal = (await actAs(request, "ada", "leaf_create", {
+    site: "demo-en",
+    parent: ids["leaf.categories"],
+    content_type: "category",
+    fields: { title: "Seasonal" },
+  })) as { leaf: string };
+  await loginAs(page, "paula");
+  await openNewArticle(page);
+  await page.getByLabel("Title").fill("Launch");
+  await page
+    .getByRole("group", { name: "Category", exact: true })
+    .getByRole("button", { name: "Choose category" })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Choose category" })
+    .getByRole("option", { name: "Seasonal" })
+    .click();
+  await expect(page.getByRole("group", { name: "Category", exact: true })).toContainText(
+    "Seasonal",
+  );
+  await page.getByLabel("Published at").fill("2026-12-01T10:00");
+  // The category goes to the trash after it was chosen: the create passes, the publish does not.
+  await actAs(request, "ada", "leaf_delete", { leaf: seasonal.leaf });
+
+  await page.getByRole("button", { name: "Save and publish" }).click();
+
+  await expect(page).toHaveURL(/\/admin\/sites\/demo-en\/leaves\/[0-9a-f-]{36}$/);
+  await expect(page.getByRole("status").filter({ hasText: "Article created" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 2, name: "Fix 1 problem before publishing" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Category: Remove the missing item or choose another." }),
+  ).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Title" })).toHaveValue("Launch");
+  await expect(page.getByRole("status").filter({ hasText: "Published on English" })).toHaveCount(0);
 });

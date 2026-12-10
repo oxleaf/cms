@@ -1,7 +1,8 @@
 // The client's validation of a leaf form: the server's rules for the input of a write, both tiers,
 // in the browser, with the same message keys, arguments and tiers. The server validates every write
 // again and is authoritative; rules that need server state are left to it (slugs, allowed children,
-// the type of a reference's target, permissions), and so are unknown keys, which the form keeps.
+// the type of a reference's target, permissions), and so are unknown keys, which the save leaves out
+// (`known.ts`).
 
 import {
   blockOf,

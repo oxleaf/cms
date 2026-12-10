@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { uxSchema, vectors } from "../../../tests/ux";
-import { formatFieldPath } from "../paths";
+import { createLeafForm } from "../model";
+import { formatFieldPath, parseFieldPath } from "../paths";
 import { createRefStore } from "../refs";
 import { validate } from "./index";
 
@@ -17,22 +18,57 @@ function signature(problem: {
   return JSON.stringify([problem.path, problem.key, problem.tier, args]);
 }
 
+/** Whether `fields` has a value at a field path string (a missing key is no value). */
+function hasValueAt(fields: Record<string, unknown>, path: string): boolean {
+  let current: unknown = fields;
+  for (const segment of parseFieldPath(path)) {
+    if ("uid" in segment) {
+      if (!Array.isArray(current)) return false;
+      current = (current as Record<string, unknown>[]).find((item) => item["_uid"] === segment.uid);
+    } else {
+      if (typeof current !== "object" || current === null || !(segment.field in current))
+        return false;
+      current = (current as Record<string, unknown>)[segment.field];
+    }
+  }
+  return current !== undefined;
+}
+
 test("AC-AFORM-15 the client validator reports exactly the problems of every validation vector", () => {
-  expect(vectors.validation.length).toBe(11);
+  expect(vectors.validation.length).toBe(12);
+  let unknownKeys = 0;
   for (const vector of vectors.validation) {
-    const problems = validate(
-      uxSchema,
-      vector.content_type,
-      { slug: vector.slug ?? "", fields: vector.fields },
-      createRefStore(),
-    );
+    const values = { slug: vector.slug ?? "", fields: vector.fields };
+    const problems = validate(uxSchema, vector.content_type, values, createRefStore());
     const got = problems.map((problem) =>
       signature({ ...problem, path: formatFieldPath(problem.path) }),
     );
-    const want = vector.expected.map(signature);
+    // A key the write refuses as unknown is left out of the save (5.1), so the client reports
+    // the other problems and sends none of those keys.
+    const unknown = vector.expected.filter((problem) => problem.key === "validation.unknownField");
+    const want = vector.expected
+      .filter((problem) => problem.key !== "validation.unknownField")
+      .map(signature);
     expect([...got].sort(), vector.id).toEqual([...want].sort());
     for (const problem of problems) expect(problem.origin, vector.id).toBe("client");
+    if (unknown.length === 0) continue;
+    const form = createLeafForm({
+      schema: uxSchema,
+      contentType: vector.content_type,
+      values,
+      baseVersion: 1,
+      site: "demo-en",
+      leaf: "00000000-0000-4000-8000-000000000000",
+    });
+    const sent = form.toSaveInput().fields;
+    for (const problem of unknown) {
+      expect(hasValueAt(vector.fields, problem.path), `${vector.id} ${problem.path}`).toBe(true);
+      expect(hasValueAt(sent, problem.path), `${vector.id} ${problem.path}`).toBe(false);
+    }
+    form.destroy();
+    unknownKeys += unknown.length;
   }
+  expect(unknownKeys).toBeGreaterThan(0);
 });
 
 test("a number outside its bounds and a fraction are one range problem each", () => {

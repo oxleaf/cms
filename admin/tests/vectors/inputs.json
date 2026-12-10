@@ -69,6 +69,19 @@
         { "op": "set", "path": [{ "field": "summary" }], "value": { "repeat": "a", "times": 301 } },
         { "op": "set", "path": [{ "field": "title" }], "value": "" }
       ]
+    },
+    {
+      "id": "V12",
+      "document": "leaf.about@demo-en",
+      "patch": [
+        { "op": "set", "path": [{ "field": "legacy_note" }], "value": "keep" },
+        {
+          "op": "set",
+          "path": [{ "field": "blocks" }, { "uid": "uid.aboutHero" }, { "field": "legacy" }],
+          "value": { "a": 1 }
+        },
+        { "op": "set", "path": [{ "field": "seo" }, { "field": "legacy" }], "value": true }
+      ]
     }
   ],
   "richtext": [

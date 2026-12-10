@@ -114,6 +114,19 @@ async fn ac_aform_14_the_validation_vectors_hold_the_problems_of_the_validator()
         ("V09", vec![]),
         ("V10", vec![title.clone()]),
         ("V11", vec![summary, title]),
+        (
+            "V12",
+            vec![
+                problem("legacy_note", "validation.unknownField", "save", json!({})),
+                problem(
+                    &format!("blocks.{hero}.legacy"),
+                    "validation.unknownField",
+                    "save",
+                    json!({}),
+                ),
+                problem("seo.legacy", "validation.unknownField", "save", json!({})),
+            ],
+        ),
     ]);
 
     let vectors = file["validation"].as_array().expect("validation vectors");

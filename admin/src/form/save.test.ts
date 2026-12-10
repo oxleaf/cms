@@ -10,9 +10,10 @@ import {
   id,
   leafForm,
   uxDocument,
+  uxSchema,
   vectors,
 } from "../../tests/ux";
-import { summaryProblems, type SaveState } from "./model";
+import { createLeafForm, summaryProblems, type SaveState } from "./model";
 import { formatFieldPath } from "./paths";
 import { slugify } from "./slug";
 
@@ -177,6 +178,112 @@ test("AC-AFORM-25 saving a create form creates the leaf and opens it in place of
     replace: true,
   });
   form.destroy();
+});
+
+/** A create form for `article` under News whose values pass both tiers. */
+function publishableArticle(options: Parameters<typeof createForm>[3]) {
+  const form = createForm("article", id("leaf.news"), "demo-en", options);
+  form.setValue("fields.title", "Launch");
+  form.setValue("fields.published_at", "2026-12-01T09:00:00Z");
+  form.setValue("fields.category", id("leaf.catProduct"));
+  expect(form.problems).toEqual([]);
+  return form;
+}
+
+/** A promise with its resolve function, for an answer a test releases. */
+function pending<T>() {
+  let resolver: ((value: T) => void) | null = null;
+  const promise = new Promise<T>((resolve) => {
+    resolver = resolve;
+  });
+  const release = (value: T) => {
+    resolver?.(value);
+  };
+  return { promise, release };
+}
+
+test("a second Save or Save and publish while the created leaf opens creates the leaf once", async () => {
+  const created = "11111111-1111-4111-8111-111111111111";
+  const opening = pending<undefined>();
+  const a = createDataStub({ leaf_create: () => Promise.resolve({ leaf: created, version: 1 }) });
+  const navigate = vi.fn(() => opening.promise);
+  const saving = publishableArticle({ data: a, navigate });
+  const first = saving.saveNow();
+  await vi.waitFor(() => {
+    expect(navigate).toHaveBeenCalledTimes(1);
+  });
+  const again = [saving.saveNow(), saving.publish()];
+  opening.release(undefined);
+  expect(await first).toBe(true);
+  expect(await Promise.all(again)).toEqual([false, false]);
+  expect(a.calls.map((call) => call.name)).toEqual(["leaf_create"]);
+  saving.destroy();
+
+  // "Save and publish": the second activations come while `leaf_publish` is in flight.
+  const publishing = pending<unknown>();
+  const b = createDataStub({
+    leaf_create: () => Promise.resolve({ leaf: created, version: 1 }),
+    leaf_publish: () => publishing.promise,
+  });
+  const form = publishableArticle({ data: b, navigate: vi.fn() });
+  const publish = form.publish();
+  await vi.waitFor(() => {
+    expect(b.calls.map((call) => call.name)).toEqual(["leaf_create", "leaf_publish"]);
+  });
+  const repeated = [form.saveNow(), form.publish()];
+  publishing.release({});
+  expect(await publish).toBe(true);
+  expect(await Promise.all(repeated)).toEqual([false, false]);
+  expect(b.calls.map((call) => call.name)).toEqual(["leaf_create", "leaf_publish"]);
+  form.destroy();
+});
+
+test("a publish the server refuses after the create opens the new leaf with the refusal in its publish summary", async () => {
+  const created = "22222222-2222-4222-8222-222222222222";
+  const data = createDataStub({
+    leaf_create: () => Promise.resolve({ leaf: created, version: 1 }),
+    leaf_publish: () =>
+      Promise.reject(
+        new AdminError("validation_failed", 422, "invalid", {
+          problems: [{ path: "category", key: "validation.missingItem", args: {} }],
+        }),
+      ),
+  });
+  const navigate = vi.fn();
+  const form = publishableArticle({ data, navigate });
+  expect(await form.publish()).toBe(false);
+  expect(navigate).toHaveBeenCalledWith(`/admin/sites/demo-en/leaves/${created}`, {
+    replace: true,
+  });
+  const sent = form.values;
+  form.destroy();
+
+  // The edit screen of the created leaf builds its form from the loaded document.
+  const open = () =>
+    createLeafForm({
+      schema: uxSchema,
+      contentType: "article",
+      values: sent,
+      baseVersion: 1,
+      site: "demo-en",
+      leaf: created,
+    });
+  const opened = open();
+  expect(opened.getState().summary).toBe("publish");
+  expect(opened.getState().summaryFocus).toBeGreaterThan(0);
+  expect(
+    summaryProblems(opened.getState()).map((problem) => [
+      formatFieldPath(problem.path),
+      problem.key,
+      problem.tier,
+    ]),
+  ).toEqual([["category", "validation.missingItem", "publish"]]);
+  opened.destroy();
+  // The refusal is shown once: the leaf opened again later starts without it.
+  const again = open();
+  expect(again.getState().summary).toBeNull();
+  expect(summaryProblems(again.getState())).toEqual([]);
+  again.destroy();
 });
 
 test("AC-AFORM-27 the slug follows the title as the server normalizes it, until it is edited", () => {

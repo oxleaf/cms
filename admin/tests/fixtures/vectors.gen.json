@@ -925,6 +925,148 @@
       },
       "id": "V11",
       "slug": "hello-oxleaf"
+    },
+    {
+      "content_type": "page",
+      "expected": [
+        {
+          "args": {},
+          "key": "validation.unknownField",
+          "path": "legacy_note",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.unknownField",
+          "path": "blocks.e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0.legacy",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.unknownField",
+          "path": "seo.legacy",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "blocks": [
+          {
+            "_type": "hero",
+            "_uid": "e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0",
+            "heading": "About Oxleaf",
+            "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+            "legacy": {
+              "a": 1
+            },
+            "subheading": "A fast CMS for agencies"
+          },
+          {
+            "_type": "text",
+            "_uid": "4979750a-c81a-58f7-b280-cdf23f330dff",
+            "body": {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "text": "We are a small team building a fast CMS.",
+                      "type": "text"
+                    }
+                  ],
+                  "type": "paragraph"
+                }
+              ],
+              "type": "doc"
+            }
+          },
+          {
+            "_type": "columns",
+            "_uid": "ada903d5-f67d-5a7c-af48-536fbb4fcf14",
+            "columns": [
+              {
+                "_type": "column",
+                "_uid": "1adc4cf2-5cf3-53e3-bc1e-461142e0fa8c",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "38cf0d92-28b1-5855-89ba-467cce939a5a",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "text": "Column one",
+                              "type": "text"
+                            }
+                          ],
+                          "type": "paragraph"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  }
+                ]
+              },
+              {
+                "_type": "column",
+                "_uid": "0e7db29f-47f0-5664-9a52-6747bca25101",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "e1bc2d37-a6bc-5ecd-956a-f86845dadaac",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "text": "Column two",
+                              "type": "text"
+                            }
+                          ],
+                          "type": "paragraph"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  },
+                  {
+                    "_type": "image",
+                    "_uid": "bd2d13d0-1c00-5d6d-973c-752262949d89",
+                    "caption": "",
+                    "image": "8db98931-66d8-504e-b71a-e38570f9c512"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "_type": "quote",
+            "_uid": "fed8b475-a53e-5b29-8cce-47ce4abde181",
+            "author": "Ada",
+            "quote": "Fast to run, fast to ship."
+          },
+          {
+            "_type": "cta",
+            "_uid": "c6b4db03-ec93-59cb-aa5f-821c688416dd",
+            "label": "Contact us",
+            "link": {
+              "leaf": "1551e97b-9dde-51af-a767-328945716c16",
+              "text": null,
+              "type": "page"
+            }
+          }
+        ],
+        "legacy_note": "keep",
+        "seo": {
+          "legacy": true,
+          "meta_description": "",
+          "meta_title": "",
+          "no_index": false,
+          "og_image": null
+        },
+        "title": "About us"
+      },
+      "id": "V12",
+      "slug": "about"
     }
   ]
 }

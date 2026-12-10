@@ -15,9 +15,13 @@ function sidebarPages(page: Page) {
 }
 
 test("AC-GUARD-01 leaving a dirty form asks first; Stay keeps the edit", async ({ page }) => {
+  await page.clock.install({ time: FIXTURE_NOW });
   await loginAs(page, "ada");
   await openHello(page);
   await page.getByRole("textbox", { name: "Title" }).fill("Hello Oxleaf, edited");
+  // The edit is in the local backup before the user leaves.
+  await page.clock.runFor(2500);
+  await expect.poll(() => backupCount(page)).toBe(1);
 
   await sidebarPages(page).click();
   const dialog = page.getByRole("alertdialog", { name: "Leave without saving?" });
@@ -33,6 +37,14 @@ test("AC-GUARD-01 leaving a dirty form asks first; Stay keeps the edit", async (
     .getByRole("button", { name: "Discard changes" })
     .click();
   await expect(page).toHaveURL(/\/admin\/sites\/demo-en\/panels\/pages$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Pages");
+
+  // "Discard changes" leaves no backup behind: reopening the leaf offers none.
+  await page.clock.runFor(2500);
+  await expect.poll(() => backupCount(page)).toBe(0);
+  await openHello(page);
+  await expect(page.getByRole("textbox", { name: "Title" })).toHaveValue("Hello Oxleaf");
+  await expect(page.getByText(/You have unsaved changes from/)).toHaveCount(0);
 });
 
 test("AC-GUARD-02 a form whose edit was typed back leaves without asking", async ({ page }) => {

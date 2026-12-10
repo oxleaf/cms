@@ -24,13 +24,15 @@ function leafForm(name: DocumentName, refs?: Parameters<typeof createLeafForm>[0
   });
 }
 
-test("AC-AFORM-04 keys the schema does not know stay in the values and are sent back", () => {
+test("AC-AFORM-04 keys the schema does not know stay in the values and are left out of the save", () => {
   const doc = uxDocument("leaf.about@demo-en");
   doc.fields["legacy_note"] = "keep";
   const blocks = doc.fields["blocks"] as Record<string, unknown>[];
   const hero = blocks.find((block) => block["_uid"] === id("uid.aboutHero"));
   if (hero === undefined) throw new Error("hero");
   hero["legacy"] = { a: 1 };
+  const seo = doc.fields["seo"] as Record<string, unknown>;
+  seo["legacy"] = true;
   const snapshot = structuredClone(doc.fields);
   const form = createLeafForm({
     schema: uxSchema,
@@ -43,14 +45,22 @@ test("AC-AFORM-04 keys the schema does not know stay in the values and are sent 
   const index = blocks.indexOf(hero);
   form.setValue(`fields.blocks[${String(index)}].heading`, "New");
 
+  const values = form.values.fields;
+  expect(values["legacy_note"]).toBe("keep");
+  expect((values["blocks"] as Record<string, unknown>[])[index]?.["legacy"]).toEqual({ a: 1 });
+  expect((values["seo"] as Record<string, unknown>)["legacy"]).toBe(true);
   const input = form.toSaveInput();
-  expect(input.fields["legacy_note"]).toBe("keep");
+  expect(Object.keys(input.fields)).not.toContain("legacy_note");
   const sent = input.fields["blocks"] as Record<string, unknown>[];
-  expect(sent[index]?.["legacy"]).toEqual({ a: 1 });
+  expect(Object.keys(sent[index] ?? {})).not.toContain("legacy");
+  expect(Object.keys(input.fields["seo"] as Record<string, unknown>)).not.toContain("legacy");
   expect(sent[index]?.["heading"]).toBe("New");
   const expected = structuredClone(snapshot);
+  delete expected["legacy_note"];
+  delete (expected["seo"] as Record<string, unknown>)["legacy"];
   const expectedHero = (expected["blocks"] as Record<string, unknown>[])[index];
   if (expectedHero === undefined) throw new Error("hero");
+  delete expectedHero["legacy"];
   expectedHero["heading"] = "New";
   expect(input.fields).toEqual(expected);
   form.destroy();

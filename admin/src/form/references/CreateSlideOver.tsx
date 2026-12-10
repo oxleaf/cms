@@ -146,7 +146,11 @@ function SlideOverForm({
   useEffect(() => {
     formRef.current = form;
   }, [form, formRef]);
-  const busy = useFormState(form, (state) => state.save.phase === "saving");
+  // Busy from the create until `onCreated` closes the slide-over: the leaf exists meanwhile.
+  const busy = useFormState(
+    form,
+    (state) => state.save.phase === "saving" || state.created !== null,
+  );
   const title = useFormState(form, () => form.values.fields[type.title]);
   const place = schema === null ? null : siteOf(schema, site);
 

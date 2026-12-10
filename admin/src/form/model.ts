@@ -12,6 +12,7 @@ import { equal } from "../lib/equal";
 import { BACKUP_INTERVAL_MS } from "../lib/timing";
 import type { BackupRecord, BackupStore } from "./backup";
 import { newUid } from "./blocks/ops";
+import { knownFields } from "./known";
 import { formatFieldPath, isSlugPath, parseFieldPath, toFormName } from "./paths";
 import { addToRefStore, createRefStore, type RefSeed, type RefStore } from "./refs";
 import type { FieldPath, LeafFormValues, Problem, Tier } from "./types";
@@ -45,8 +46,13 @@ export interface FormState {
   /** Grows each time the summary should take focus. */
   summaryFocus: number;
   baseVersion: number | null;
-  /** The backup offered for restoring, when the form loaded one. */
+  /**
+   * The backup offered for restoring, when the form loaded one. It stays until "Restore" or
+   * "Discard" (or a save that deletes it); while it is offered nothing is written over it.
+   */
   offer: BackupRecord | null;
+  /** The leaf a create form made; the form then creates nothing more and opens that leaf. */
+  created: string | null;
   /** Grows each time the reference store changes. */
   refsVersion: number;
   /** Grows each time a path is revealed (a summary link): its collapsed ancestors expand. */
@@ -216,7 +222,10 @@ export interface LeafForm {
   restoreBackup(): void;
   /** "Discard" on the backup banner. */
   discardBackup(): void;
-  /** The form's changes are thrown away ("Discard changes" in the leave guard). */
+  /**
+   * The form is left without saving ("Discard changes" in the leave guard): the local backup is
+   * deleted and none is written again. The values stay until the screen unmounts.
+   */
   discardChanges(): void;
   /** Asks the server for summaries of references the store does not know. */
   resolveRefs(): Promise<void>;
@@ -293,6 +302,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
     summaryFocus: 0,
     baseVersion,
     offer: null,
+    created: null,
     refsVersion: 0,
     revealSeq: 0,
     revealed: null,
@@ -352,6 +362,8 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
   let backup: BackupStore | null = null;
   let backupTimer: ReturnType<typeof setInterval> | null = null;
   let lastWritten: LeafFormValues | null = null;
+  /** "Discard changes" in the leave guard: the form is left unsaved and writes no backup again. */
+  let discarded = false;
   const backupReady: Promise<BackupStore | null> =
     leaf === null || options.user === undefined || options.user === null
       ? Promise.resolve(null)
@@ -364,7 +376,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
 
   const writeBackup = () => {
     const key = backupKey();
-    if (backup === null || key === null) return;
+    if (backup === null || key === null || discarded || state.offer !== null) return;
     const values = api.state.values;
     if (lastWritten === values) return;
     lastWritten = values;
@@ -384,6 +396,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
 
   const deleteBackup = () => {
     lastWritten = null;
+    if (state.offer !== null) update({ offer: null });
     if (backup === null || leaf === null || options.user === undefined || options.user === null)
       return;
     backup.remove(options.user, leaf, options.site).catch(() => {
@@ -392,7 +405,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
   };
 
   const syncBackupTimer = () => {
-    if (state.dirty && backup !== null && backupTimer === null) {
+    if (state.dirty && backup !== null && backupTimer === null && !discarded) {
       backupTimer = setInterval(writeBackup, BACKUP_INTERVAL_MS);
     } else if (!state.dirty && backupTimer !== null) {
       clearInterval(backupTimer);
@@ -418,9 +431,10 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
     try {
       const record = await store.find(options.user, leaf, options.site);
       if (destroyed || record === null) return;
-      if (equal(record.values, api.state.values)) {
+      // Compared with the loaded document: input typed before the lookup answered keeps the offer.
+      if (equal(record.values, options.values)) {
         await store.remove(options.user, leaf, options.site);
-      } else if (!state.dirty) {
+      } else {
         update({ offer: record });
       }
     } catch {
@@ -444,8 +458,9 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
     if (dirty && save.phase !== "saving" && save.phase !== "dirty") save = { phase: "dirty" };
     if (!dirty && save.phase === "dirty") save = { phase: "idle" };
     const wasDirty = state.dirty;
-    update({ dirty, save, problems: merged(), offer: dirty ? null : state.offer });
-    if (wasDirty && !dirty) deleteBackup();
+    update({ dirty, save, problems: merged() });
+    // Clean by editing deletes the backup, except one still offered: only its banner removes it.
+    if (wasDirty && !dirty && state.offer === null) deleteBackup();
     syncBackupTimer();
   };
   const subscription = api.store.subscribe(onValues);
@@ -465,14 +480,16 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
     api.setFieldValue("fields", values.fields, { dontUpdateMeta: true });
   };
 
+  /** The input of the write; keys the schema description does not know are left out (5.1). */
   const toSaveInput = () => {
     const values = api.state.values;
+    const fields = knownFields(options.schema, options.contentType, values.fields);
     if (leaf === null) {
       const input: Record<string, unknown> & { fields: Record<string, unknown>; slug?: string } = {
         site: options.site,
         parent: options.parent ?? null,
         content_type: options.contentType,
-        fields: values.fields,
+        fields,
       };
       if (values.slug !== "") input.slug = values.slug;
       return input;
@@ -481,7 +498,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
       leaf,
       site: options.site,
       base_version: baseVersion,
-      fields: values.fields,
+      fields,
     };
     if (values.slug !== "") input.slug = values.slug;
     return input;
@@ -505,6 +522,15 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
 
   /** The leaf a create made, until the form navigates to it. */
   let created: { leaf: string; version: number } | null = null;
+
+  // A publish refused right after this leaf was created on `leaf.create`: its problems show here.
+  if (leaf !== null && baseVersion !== null) {
+    const refusal = takeRefusedPublish(options.site, leaf, baseVersion);
+    if (refusal !== null) {
+      attachServerProblems(refusal, "publish");
+      update({ problems: merged(), reveal: "publish", summary: "publish", summaryFocus: 1 });
+    }
+  }
 
   const openCreated = async () => {
     if (created === null) return;
@@ -556,7 +582,10 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
       if (options.texts?.created !== undefined) options.toasts?.success(options.texts.created());
       created =
         typeof output.leaf === "string" ? { leaf: output.leaf, version: baseVersion ?? 0 } : null;
-      if (created !== null) options.onCreated?.(created.leaf);
+      if (created !== null) {
+        update({ created: created.leaf });
+        options.onCreated?.(created.leaf);
+      }
     } else {
       if (run === null) options.toasts?.success(texts.saved());
       await options.reload?.();
@@ -677,7 +706,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
       update({ blurred: new Set([...state.blurred, key]) });
     },
     async saveNow() {
-      if (state.save.phase === "saving") return false;
+      if (state.save.phase === "saving" || state.created !== null) return false;
       autosaveRun = null;
       flushAll();
       if (clientProblems.some((problem) => problem.tier === "save")) {
@@ -693,7 +722,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
       return saved;
     },
     async publish() {
-      if (state.save.phase === "saving") return false;
+      if (state.save.phase === "saving" || state.created !== null) return false;
       autosaveRun = null;
       flushAll();
       if (clientProblems.length > 0) {
@@ -718,6 +747,9 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
         if (failure.kind === "validation_failed") {
           attachServerProblems(failure, "publish");
           update({ problems: merged(), summary: "publish", summaryFocus: state.summaryFocus + 1 });
+          // The create screen is left for the created leaf: its form shows the problems.
+          if (created !== null)
+            handOverRefusedPublish(options.site, created.leaf, created.version, failure);
         } else if (failure.kind === "stale_version") options.onStale?.(failure);
         else if (failure.kind === "permission_denied") options.toasts?.error(texts.denied());
         else options.toasts?.persistent(texts.saveFailed());
@@ -754,7 +786,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
       };
     },
     async saveThen(action) {
-      if (state.save.phase === "saving") return false;
+      if (state.save.phase === "saving" || state.created !== null) return false;
       autosaveRun = null;
       flushAll();
       if (clientProblems.length > 0) {
@@ -780,7 +812,6 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
         reveal: "none",
         summary: null,
         problems: merged(),
-        offer: null,
         epoch: changed ? state.epoch + 1 : state.epoch,
       });
       syncBackupTimer();
@@ -817,6 +848,9 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
       deleteBackup();
     },
     discardChanges() {
+      discarded = true;
+      if (backupTimer !== null) clearInterval(backupTimer);
+      backupTimer = null;
       deleteBackup();
     },
     async resolveRefs() {
@@ -860,6 +894,20 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
     },
   };
   return form;
+}
+
+/** Publishes refused right after a create, by site and leaf, until the created leaf's form opens. */
+const refusedPublishes = new Map<string, { version: number; error: AdminError }>();
+
+function handOverRefusedPublish(site: string, leaf: string, version: number, error: AdminError) {
+  refusedPublishes.set(`${site}/${leaf}`, { version, error });
+}
+
+/** The refusal handed over for a leaf at `version`, once. */
+function takeRefusedPublish(site: string, leaf: string, version: number): AdminError | null {
+  const entry = refusedPublishes.get(`${site}/${leaf}`);
+  refusedPublishes.delete(`${site}/${leaf}`);
+  return entry !== undefined && entry.version === version ? entry.error : null;
 }
 
 /** The tiers a summary lists: the save tier after a save attempt, both after a publish attempt. */

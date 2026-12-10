@@ -107,7 +107,11 @@ function Creator({
     };
   }, [form]);
 
-  const busy = useFormState(form, (state) => state.save.phase === "saving");
+  // Busy from the create until the created leaf is open, through the publish of "Save and publish".
+  const busy = useFormState(
+    form,
+    (state) => state.save.phase === "saving" || state.created !== null,
+  );
   const cancelTarget =
     previousScreen() ??
     (breadcrumb.panel === null || breadcrumb.panel === undefined
