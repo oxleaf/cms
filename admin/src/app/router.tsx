@@ -70,6 +70,22 @@ export function routePath(path: string): string {
   return trimmed === "" ? "/" : trimmed.replace(/\{([A-Za-z]+)\}/g, "$$$1");
 }
 
+/** A query string as an object of strings. */
+export function parsePlainSearch(search: string): Record<string, string> {
+  return Object.fromEntries(new URLSearchParams(search));
+}
+
+/** An object of query values as a query string, without empty values: `?page=2` or nothing. */
+export function stringifyPlainSearch(search: Record<string, unknown>): string {
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries(search)) {
+    if (value === undefined || value === null || value === "") continue;
+    params.set(name, typeof value === "string" ? value : JSON.stringify(value));
+  }
+  const text = params.toString();
+  return text === "" ? "" : `?${text}`;
+}
+
 /** The query key of a screen load. */
 export function screenKey(
   screen: string,
@@ -204,6 +220,9 @@ export function createAppRouter(options: AppRouterOptions) {
   const router = createRouter({
     routeTree: buildRouteTree(load),
     history: options.history ?? createMemoryHistory(),
+    // Query values are plain strings, as the screens endpoint takes them: `?page=2`, never JSON.
+    parseSearch: parsePlainSearch,
+    stringifySearch: stringifyPlainSearch,
     ...ROUTER_OPTIONS,
   });
 
@@ -259,8 +278,10 @@ export function createAppRouter(options: AppRouterOptions) {
     return snapshot;
   };
   let navigating = false;
-  router.subscribe("onBeforeLoad", () => {
-    navigating = true;
+  router.subscribe("onBeforeLoad", (event) => {
+    // A change of the query alone keeps the screen, its focus and its scroll position: only a
+    // navigation to another path shows the next screen's skeleton.
+    navigating = event.pathChanged;
     notify();
   });
   router.subscribe("onResolved", () => {

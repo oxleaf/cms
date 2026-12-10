@@ -1,0 +1,314 @@
+import { useEffect, useRef, useState } from "react";
+import { useData } from "../data/context";
+import { contentTypeOf, useSchema, siteOf } from "../data/schema";
+import { t } from "../i18n";
+import { PICKER_SEARCH_DEBOUNCE_MS } from "../lib/timing";
+import { Button } from "../ui/Button";
+import { Combobox, type ComboboxOption } from "../ui/Combobox";
+import { Dialog } from "../ui/Dialog";
+import { Select } from "../ui/Select";
+import { useToasts } from "../ui/Toast";
+import { runAction } from "./actions";
+import { useAdminRouter } from "./adminRouter";
+
+/** Where a moved leaf goes among its new siblings. */
+export type Position = "first" | "last" | { before: string } | { after: string };
+
+/** A leaf of the tree as the move dialog needs it. */
+export interface TreeLeaf {
+  leaf: string;
+  title: string;
+  content_type: string;
+  path: string | null;
+  parent: string | null;
+  /** The list panel the leaf's children belong to; such a leaf is no parent in this tree. */
+  children_panel?: string | null;
+}
+
+/** One URL that a move changes. */
+interface UrlChange {
+  site: string;
+  leaf: string;
+  from: string;
+  to: string;
+}
+
+/** What starts the dialog at the impact step: a drop onto a parent. */
+export interface MoveStart {
+  parent: TreeLeaf;
+  position: Position;
+}
+
+/**
+ * The move dialog of a tree panel: choose the new parent and the position, see which URLs change,
+ * then move. Invalid parents (the leaf, its descendants, parents whose type does not allow the
+ * leaf's type) are never offered.
+ */
+export function MoveDialog({
+  open,
+  onClose,
+  leaf,
+  site,
+  panel,
+  candidates,
+  start,
+  onMoved,
+}: {
+  open: boolean;
+  onClose: () => void;
+  leaf: TreeLeaf;
+  site: string;
+  panel: string;
+  /** The leaves the tree has loaded: the options before anything is typed. */
+  candidates: readonly TreeLeaf[];
+  start?: MoveStart | null;
+  /** After the move: the moved leaf and its new parent. */
+  onMoved: (leaf: string, parent: string) => void;
+}) {
+  const data = useData();
+  const schema = useSchema();
+  const toasts = useToasts();
+  const router = useAdminRouter();
+  const [parent, setParent] = useState<TreeLeaf | null>(start?.parent ?? null);
+  const [position, setPosition] = useState<Position>(start?.position ?? "last");
+  const [found, setFound] = useState<readonly TreeLeaf[] | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [preview, setPreview] = useState<{ key: string; changes: readonly UrlChange[] } | null>(
+    null,
+  );
+  const [step, setStep] = useState<"choose" | "impact">(
+    start === undefined || start === null ? "choose" : "impact",
+  );
+  const [busy, setBusy] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchSeq = useRef(0);
+  const impactRef = useRef<HTMLDivElement>(null);
+
+  useEffect(
+    () => () => {
+      if (timer.current !== null) clearTimeout(timer.current);
+    },
+    [],
+  );
+
+  const known = new Map<string, TreeLeaf>();
+  for (const row of [...candidates, ...(found ?? [])]) known.set(row.leaf, row);
+
+  const isDescendant = (row: TreeLeaf): boolean => {
+    if (leaf.path !== null && row.path !== null && row.path.startsWith(`${leaf.path}/`)) {
+      return true;
+    }
+    let current: TreeLeaf | undefined = row;
+    const seen = new Set<string>();
+    while (current !== undefined && current.parent !== null && !seen.has(current.leaf)) {
+      seen.add(current.leaf);
+      if (current.parent === leaf.leaf) return true;
+      current = known.get(current.parent);
+    }
+    return false;
+  };
+
+  const mayParent = (row: TreeLeaf): boolean => {
+    if (row.leaf === leaf.leaf || isDescendant(row)) return false;
+    if (row.children_panel !== null && row.children_panel !== undefined) return false;
+    const type = schema === null ? null : contentTypeOf(schema, row.content_type);
+    const own = schema === null ? null : contentTypeOf(schema, leaf.content_type);
+    if (type === null || own === null || type.routable !== own.routable) return false;
+    return type.children.includes(leaf.content_type);
+  };
+
+  const source = found ?? candidates;
+  const options: ComboboxOption[] = source.filter(mayParent).map((row) => ({
+    value: row.leaf,
+    label: row.title === "" ? t("common.untitled") : row.title,
+    detail: row.path ?? "",
+  }));
+
+  const search = (text: string) => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    const query = text.trim();
+    if (query === "" || (parent !== null && query === parent.title)) {
+      if (query === "") setFound(null);
+      return;
+    }
+    timer.current = setTimeout(() => {
+      const seq = ++searchSeq.current;
+      setSearching(true);
+      data
+        .read("tree_list", { site, panel, q: query, per_page: 50 })
+        .then((page) => {
+          if (seq !== searchSeq.current) return;
+          setFound(page.items.filter((row) => row.matched !== false));
+        })
+        .catch(() => {
+          if (seq === searchSeq.current) setFound([]);
+        })
+        .finally(() => {
+          if (seq === searchSeq.current) setSearching(false);
+        });
+    }, PICKER_SEARCH_DEBOUNCE_MS);
+  };
+
+  // The impact of the chosen parent and position, read as soon as both are known.
+  const parentId = parent?.leaf ?? null;
+  const positionKey = JSON.stringify(position);
+  const previewKey = parentId === null ? null : `${parentId}|${positionKey}`;
+  const changes = preview !== null && preview.key === previewKey ? preview.changes : null;
+  useEffect(() => {
+    if (!open || parentId === null || previewKey === null) return undefined;
+    let active = true;
+    data
+      .read("move_preview", {
+        leaf: leaf.leaf,
+        parent: parentId,
+        position: JSON.parse(positionKey) as Position,
+      })
+      .then((result) => {
+        if (active) setPreview({ key: previewKey, changes: result.changes });
+      })
+      .catch(() => {
+        if (active) setPreview({ key: previewKey, changes: [] });
+      });
+    return () => {
+      active = false;
+    };
+  }, [data, open, leaf.leaf, parentId, positionKey, previewKey]);
+
+  useEffect(() => {
+    if (step === "impact") impactRef.current?.focus();
+  }, [step]);
+
+  const move = async () => {
+    if (parent === null || busy) return;
+    setBusy(true);
+    const result = await runAction({
+      data,
+      toasts,
+      perform: () => data.dispatch("leaf_move", { leaf: leaf.leaf, parent: parent.leaf, position }),
+    });
+    setBusy(false);
+    if (result === undefined) return;
+    const title = leaf.title === "" ? t("common.untitled") : leaf.title;
+    const text = t("move.done", { title, n: result.redirects_created }).trim();
+    if (result.redirects_created > 0) {
+      toasts.success(text, {
+        label: t("move.viewRedirects"),
+        onClick: () => {
+          void router.navigate(`/admin/sites/${site}/redirects?origin=automatic`);
+        },
+      });
+    } else {
+      toasts.success(text);
+    }
+    onClose();
+    onMoved(leaf.leaf, parent.leaf);
+  };
+
+  const hasImpact = changes !== null && changes.length > 0;
+  const title = leaf.title === "" ? t("common.untitled") : leaf.title;
+  const siteName = (handle: string): string =>
+    (schema === null ? null : siteOf(schema, handle))?.site.name ?? handle;
+  const selected: ComboboxOption | null =
+    parent === null
+      ? null
+      : { value: parent.leaf, label: parent.title === "" ? t("common.untitled") : parent.title };
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      title={t("move.title", { title })}
+    >
+      {step === "choose" ? (
+        <div className="flex flex-col gap-4">
+          <Combobox
+            label={t("move.parent")}
+            options={options}
+            value={selected}
+            busy={searching}
+            emptyText={t("move.noOptions")}
+            onInputValueChange={search}
+            onValueChange={(option) => {
+              setParent(option === null ? null : (known.get(option.value) ?? null));
+            }}
+          />
+          <Select
+            label={t("move.position")}
+            value={typeof position === "string" ? position : "last"}
+            options={[
+              { value: "last", label: t("move.last") },
+              { value: "first", label: t("move.first") },
+            ]}
+            onValueChange={(value) => {
+              setPosition(value);
+            }}
+          />
+          <div className="flex justify-end gap-2">
+            <Button onClick={onClose}>{t("common.cancel")}</Button>
+            <Button
+              variant="primary"
+              disabled={parent === null || changes === null}
+              busy={busy}
+              onClick={() => {
+                if (hasImpact) setStep("impact");
+                else void move();
+              }}
+            >
+              {parent !== null && changes !== null && !hasImpact
+                ? t("move.submit")
+                : t("move.continue")}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-4">
+          <div ref={impactRef} tabIndex={-1} className="flex flex-col gap-2 outline-none">
+            {hasImpact ? (
+              <>
+                <p className="text-base text-text">{t("move.impact")}</p>
+                <ul className="flex flex-col gap-1 text-base text-text">
+                  {changes.map((change) => (
+                    <li key={`${change.site}-${change.leaf}-${change.from}`}>
+                      {siteName(change.site)}: {change.from} → {change.to}
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-sm text-muted">{t("move.redirectsNote")}</p>
+              </>
+            ) : (
+              <p className="text-base text-text">
+                {t("move.confirm", {
+                  title,
+                  parent:
+                    parent === null || parent.title === "" ? t("common.untitled") : parent.title,
+                })}
+              </p>
+            )}
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="primary"
+              busy={busy}
+              disabled={changes === null}
+              onClick={() => {
+                void move();
+              }}
+            >
+              {t("move.submit")}
+            </Button>
+            <Button
+              onClick={() => {
+                if (start === undefined || start === null) setStep("choose");
+                else onClose();
+              }}
+            >
+              {t("move.back")}
+            </Button>
+          </div>
+        </div>
+      )}
+    </Dialog>
+  );
+}

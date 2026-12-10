@@ -1,34 +1,53 @@
 import { Checkbox as Base } from "@base-ui/react/checkbox";
-import { Check } from "lucide-react";
+import { Check, Minus } from "lucide-react";
 import type { ReactNode } from "react";
 import { Icon } from "./Icon";
 
-/** A checkbox with its label. */
+const BOX =
+  "flex size-4 shrink-0 items-center justify-center rounded-sm border border-border-strong bg-surface data-checked:border-accent data-checked:bg-accent data-checked:text-on-accent data-indeterminate:border-accent data-indeterminate:bg-accent data-indeterminate:text-on-accent";
+
+/**
+ * A checkbox with its visible label (`children`), or, with `label` instead, a checkbox whose
+ * accessible name is `label` and that shows no text (a table's row selection).
+ */
 export function Checkbox({
   checked,
   onCheckedChange,
   disabled,
+  indeterminate,
+  label,
   children,
 }: {
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   disabled?: boolean;
-  children: ReactNode;
+  indeterminate?: boolean;
+  label?: string;
+  children?: ReactNode;
 }) {
+  const box = (
+    <Base.Root
+      checked={checked}
+      indeterminate={indeterminate}
+      aria-label={label}
+      onCheckedChange={(next) => {
+        onCheckedChange(next);
+      }}
+      disabled={disabled}
+      className={BOX}
+    >
+      <Base.Indicator>
+        <Icon
+          icon={indeterminate === true ? Minus : Check}
+          name={indeterminate === true ? "minus" : "check"}
+        />
+      </Base.Indicator>
+    </Base.Root>
+  );
+  if (children === undefined) return box;
   return (
     <label className="inline-flex items-center gap-2 text-base text-text">
-      <Base.Root
-        checked={checked}
-        onCheckedChange={(next) => {
-          onCheckedChange(next);
-        }}
-        disabled={disabled}
-        className="flex size-4 items-center justify-center rounded-sm border border-border-strong bg-surface data-checked:border-accent data-checked:bg-accent data-checked:text-on-accent"
-      >
-        <Base.Indicator>
-          <Icon icon={Check} name="check" />
-        </Base.Indicator>
-      </Base.Root>
+      {box}
       {children}
     </label>
   );

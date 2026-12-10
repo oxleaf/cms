@@ -394,14 +394,25 @@ async fn panel(cx: &LoadCx, request: &Request<'_>) -> Result<Loaded, Error> {
         PanelKind::Tree => {
             let mut props = Map::new();
             if request.wants("root") {
-                let mut input = json!({ "site": site, "panel": handle });
-                copy(&mut input, request, &[("q", "q")]);
-                props.insert("root".into(), cx.read("tree_list", input).await?);
+                props.insert("root".into(), tree_root(cx, request, site, handle).await?);
             }
             Ok(view("panel.tree", props))
         }
         PanelKind::List => {
             let mut props = Map::new();
+            if request.wants("parent") {
+                let parent = match def.from.as_deref() {
+                    Some(path) => {
+                        let paths =
+                            crate::site::panel_paths::load(&mut cx.runtime.reader.exec(), &group)
+                                .await?;
+                        use crate::schema::PanelPaths as _;
+                        paths.leaf_at(&group, path).map(|leaf| leaf.to_string())
+                    }
+                    None => None,
+                };
+                props.insert("parent".into(), json!(parent));
+            }
             if request.wants("rows") {
                 let mut input = json!({ "site": site, "panel": handle });
                 copy(
@@ -424,11 +435,53 @@ async fn panel(cx: &LoadCx, request: &Request<'_>) -> Result<Loaded, Error> {
                 props.insert("rows".into(), cx.read("leaf_list", input).await?);
             }
             if request.wants("filter_options") {
-                props.insert("filter_options".into(), json!({}));
+                let mut options = Map::new();
+                for field in def.filter_fields(&cx.runtime.schema) {
+                    if let crate::schema::FieldKind::Relation { to, .. } = &field.kind {
+                        let input = json!({
+                            "site": site,
+                            "content_types": to,
+                            "scope": "picker",
+                            "sort": "title",
+                            "per_page": 200,
+                        });
+                        options.insert(field.handle.clone(), cx.read("leaf_search", input).await?);
+                    }
+                }
+                props.insert("filter_options".into(), Value::Object(options));
             }
             Ok(view("panel.list", props))
         }
     }
+}
+
+/// The `root` of a tree panel: its root item and the root's children, or with `q` the panel's
+/// matches with their ancestors in place of the children.
+async fn tree_root(
+    cx: &LoadCx,
+    request: &Request<'_>,
+    site: &str,
+    panel: &str,
+) -> Result<Value, Error> {
+    let top = cx
+        .read("tree_list", json!({ "site": site, "panel": panel }))
+        .await?;
+    let item = top["items"].get(0).cloned().unwrap_or(Value::Null);
+    let children = match (request.query("q"), item["leaf"].as_str()) {
+        (Some(q), _) => {
+            cx.read("tree_list", json!({ "site": site, "panel": panel, "q": q }))
+                .await?
+        }
+        (None, Some(root)) => {
+            cx.read(
+                "tree_list",
+                json!({ "site": site, "panel": panel, "parent": root }),
+            )
+            .await?
+        }
+        (None, None) => Value::Null,
+    };
+    Ok(json!({ "item": item, "children": children }))
 }
 
 /// `/admin/sites/{site}/leaves/new?type=&parent=`.

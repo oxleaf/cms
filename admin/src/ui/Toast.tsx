@@ -2,10 +2,19 @@ import { Toast as Base } from "@base-ui/react/toast";
 import type { ReactNode } from "react";
 import { t } from "../i18n";
 
+/** A button of a toast ("View redirects", "View trash"). */
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 /** Where a screen's toasts go. */
 export interface Toasts {
-  /** A success or info toast: `role="status"`, gone after 5 seconds. */
-  success(text: string): void;
+  /**
+   * A success or info toast: `role="status"`, gone after 5 seconds, or after 10 seconds when it
+   * offers an action.
+   */
+  success(text: string, action?: ToastAction): void;
   /** An error toast: `role="alert"`, stays until "Dismiss". */
   error(text: string): void;
   /** An error toast that stays until it is dismissed, with "Try again" when `retry` is given. */
@@ -31,8 +40,15 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 export function useToasts(): Toasts {
   const manager = Base.useToastManager();
   return {
-    success(text) {
-      manager.add({ description: text, type: "success", timeout: SUCCESS_MS });
+    success(text, action) {
+      manager.add({
+        description: text,
+        type: "success",
+        timeout: action === undefined ? SUCCESS_MS : ACTION_MS,
+        ...(action === undefined
+          ? {}
+          : { actionProps: { children: action.label, onClick: action.onClick } }),
+      });
     },
     error(text) {
       manager.add({ description: text, type: "error", timeout: 0 });

@@ -1,34 +1,59 @@
 import { Combobox as Base } from "@base-ui/react/combobox";
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 
 export interface ComboboxOption {
   value: string;
   label: string;
+  /** Muted text after the label, part of the option's name (a path). */
+  detail?: string;
 }
 
-/** A labelled text input that filters a list of options and picks one. */
+/**
+ * A labelled text input that filters a list of options and picks one. With `onInputValueChange`
+ * the caller filters (or loads) the options itself and the list shows them as given.
+ */
 export function Combobox({
   label,
   options,
   value,
   onValueChange,
   placeholder,
+  onInputValueChange,
+  emptyText,
+  busy = false,
 }: {
   label: string;
   options: readonly ComboboxOption[];
   value: ComboboxOption | null;
   onValueChange: (value: ComboboxOption | null) => void;
   placeholder?: string;
+  onInputValueChange?: (text: string) => void;
+  /** Shown when no option matches. */
+  emptyText?: ReactNode;
+  /** The options are loading. */
+  busy?: boolean;
 }) {
   const id = useId();
   return (
     <Base.Root
       items={options}
       value={value}
+      autoHighlight
       itemToStringLabel={(item: ComboboxOption) => item.label}
+      isItemEqualToValue={(item: ComboboxOption, current: ComboboxOption) =>
+        item.value === current.value
+      }
       onValueChange={(next: ComboboxOption | null) => {
         onValueChange(next);
       }}
+      {...(onInputValueChange === undefined
+        ? {}
+        : {
+            filter: null,
+            onInputValueChange: (text: string) => {
+              onInputValueChange(text);
+            },
+          })}
     >
       <div className="flex flex-col gap-1">
         <label htmlFor={id} className="text-base font-medium text-text">
@@ -41,16 +66,27 @@ export function Combobox({
         />
       </div>
       <Base.Portal>
-        <Base.Positioner sideOffset={4} className="z-20">
-          <Base.Popup className="min-w-(--anchor-width) rounded-lg border border-border-default bg-surface-raised py-1 text-text shadow-overlay">
+        <Base.Positioner sideOffset={4} className="z-50">
+          <Base.Popup
+            aria-busy={busy ? true : undefined}
+            className="max-h-72 min-w-(--anchor-width) overflow-y-auto rounded-lg border border-border-default bg-surface-raised py-1 text-text shadow-overlay"
+          >
+            {emptyText === undefined ? null : (
+              <Base.Empty className="px-2.5 py-1.5 text-base text-muted empty:hidden">
+                {emptyText}
+              </Base.Empty>
+            )}
             <Base.List>
               {(item: ComboboxOption) => (
                 <Base.Item
                   key={item.value}
                   value={item}
-                  className="cursor-default px-2.5 py-1.5 text-base data-highlighted:bg-accent-subtle"
+                  className="flex cursor-default items-baseline gap-2 px-2.5 py-1.5 text-base data-highlighted:bg-accent-subtle"
                 >
-                  {item.label}
+                  <span>{item.label}</span>
+                  {item.detail === undefined ? null : (
+                    <span className="text-sm text-muted">{item.detail}</span>
+                  )}
                 </Base.Item>
               )}
             </Base.List>

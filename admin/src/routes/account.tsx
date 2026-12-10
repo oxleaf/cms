@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { checkPair, problemOn } from "../app/auth";
-import { useDocumentTitle } from "../app/title";
+import { ScreenHeading } from "../app/ScreenHeading";
 import { useData } from "../data/context";
 import { AdminError, actionErrorEffect, retryAfterSeconds } from "../data/errors";
 import { useSession, useSessionStore } from "../data/session";
@@ -38,7 +38,6 @@ export default function View() {
   const session = useSession();
   const toasts = useToasts();
   const title = t("account.title");
-  useDocumentTitle(title);
   const user = session?.user ?? null;
 
   const [name, setName] = useState(user?.name ?? "");
@@ -130,9 +129,7 @@ export default function View() {
 
   return (
     <div className="flex max-w-[768px] flex-col gap-8">
-      <h1 tabIndex={-1} className="text-xl font-semibold">
-        {title}
-      </h1>
+      <ScreenHeading title={title} />
 
       <section aria-labelledby="account-profile" className="flex flex-col gap-4">
         <h2 id="account-profile" className="text-lg font-semibold">

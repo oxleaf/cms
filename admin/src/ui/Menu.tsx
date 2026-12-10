@@ -1,40 +1,175 @@
 import { Menu as Base } from "@base-ui/react/menu";
+import { clsx } from "clsx";
+import { Check, ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
+import { Icon } from "./Icon";
 
 export interface MenuItem {
   label: string;
-  onSelect: () => void;
+  /** Runs when the item is chosen; an item with `children` opens its submenu instead. */
+  onSelect?: () => void;
+  /** Shown but not available (`aria-disabled`). */
+  disabled?: boolean;
+  /** The items of a submenu. */
+  children?: readonly MenuItem[];
 }
 
-/** A menu button: `trigger` is the button's content, `label` its accessible name. */
+const TRIGGER =
+  "inline-flex h-8 items-center gap-2 rounded-md px-2 text-base text-text hover:bg-surface-sunken data-popup-open:bg-surface-sunken";
+const POPUP =
+  "min-w-48 rounded-lg border border-border-default bg-surface-raised py-1 text-text shadow-overlay outline-none";
+const ITEM =
+  "flex cursor-default items-center justify-between gap-3 px-3 py-1.5 text-base outline-none data-disabled:text-muted data-highlighted:bg-accent-subtle";
+
+function Items({ items }: { items: readonly MenuItem[] }) {
+  return items.map((item) =>
+    item.children === undefined ? (
+      <Base.Item key={item.label} disabled={item.disabled} onClick={item.onSelect} className={ITEM}>
+        {item.label}
+      </Base.Item>
+    ) : (
+      <Base.SubmenuRoot key={item.label}>
+        <Base.SubmenuTrigger disabled={item.disabled} className={ITEM}>
+          {item.label}
+          <Icon icon={ChevronRight} name="chevron-right" />
+        </Base.SubmenuTrigger>
+        <Base.Portal>
+          <Base.Positioner sideOffset={4} className="z-30">
+            <Base.Popup className={POPUP}>
+              <Items items={item.children} />
+            </Base.Popup>
+          </Base.Positioner>
+        </Base.Portal>
+      </Base.SubmenuRoot>
+    ),
+  );
+}
+
+/**
+ * A menu button: `trigger` is the button's content, `label` its accessible name. Open state may be
+ * controlled; `finalFocus` is where focus goes when the menu closes (the trigger by default).
+ */
 export function Menu({
   label,
   trigger,
   items,
+  open,
+  onOpenChange,
+  triggerClassName,
+  triggerTabIndex,
+  finalFocus,
+  align = "end",
 }: {
   label: string;
   trigger: ReactNode;
   items: readonly MenuItem[];
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  triggerClassName?: string;
+  triggerTabIndex?: number;
+  /** Where focus goes when the menu closes; the trigger when it returns `true` or is absent. */
+  finalFocus?: () => HTMLElement | boolean | null;
+  align?: "start" | "end";
 }) {
   return (
-    <Base.Root>
+    <Base.Root
+      {...(open === undefined ? {} : { open })}
+      {...(onOpenChange === undefined
+        ? {}
+        : {
+            onOpenChange: (next: boolean) => {
+              onOpenChange(next);
+            },
+          })}
+    >
       <Base.Trigger
         aria-label={label}
-        className="inline-flex h-8 items-center gap-2 rounded-md px-2 text-base text-text hover:bg-surface-sunken data-popup-open:bg-surface-sunken"
+        tabIndex={triggerTabIndex}
+        className={triggerClassName ?? TRIGGER}
       >
         {trigger}
       </Base.Trigger>
       <Base.Portal>
-        <Base.Positioner sideOffset={4} align="end" className="z-20">
-          <Base.Popup className="min-w-48 rounded-lg border border-border-default bg-surface-raised py-1 text-text shadow-overlay">
-            {items.map((item) => (
-              <Base.Item
-                key={item.label}
-                onClick={item.onSelect}
-                className="cursor-default px-3 py-1.5 text-base data-highlighted:bg-accent-subtle"
-              >
-                {item.label}
-              </Base.Item>
+        <Base.Positioner sideOffset={4} align={align} className="z-20">
+          <Base.Popup
+            className={POPUP}
+            {...(finalFocus === undefined ? {} : { finalFocus: () => finalFocus() })}
+          >
+            <Items items={items} />
+          </Base.Popup>
+        </Base.Positioner>
+      </Base.Portal>
+    </Base.Root>
+  );
+}
+
+export interface RadioMenuGroup {
+  label: string;
+  items: readonly { value: string; label: string }[];
+}
+
+/**
+ * A menu of radio items in labelled groups: the checked item is `value`. The group labels are not
+ * interactive. `restoreFocus` false leaves focus where the choice moved it.
+ */
+export function RadioMenu({
+  label,
+  trigger,
+  groups,
+  value,
+  onValueChange,
+  triggerClassName,
+  restoreFocus,
+}: {
+  label: string;
+  trigger: ReactNode;
+  groups: readonly RadioMenuGroup[];
+  value: string;
+  onValueChange: (value: string) => void;
+  triggerClassName?: string;
+  restoreFocus?: () => boolean;
+}) {
+  return (
+    <Base.Root>
+      <Base.Trigger aria-label={label} className={clsx(triggerClassName ?? TRIGGER)}>
+        {trigger}
+      </Base.Trigger>
+      <Base.Portal>
+        <Base.Positioner sideOffset={4} align="start" className="z-20">
+          <Base.Popup
+            className={POPUP}
+            {...(restoreFocus === undefined ? {} : { finalFocus: () => restoreFocus() })}
+          >
+            {groups.map((group) => (
+              <Base.Group key={group.label} className="py-1">
+                <Base.GroupLabel className="px-3 py-1 text-xs font-medium text-muted">
+                  {group.label}
+                </Base.GroupLabel>
+                <Base.RadioGroup
+                  value={value}
+                  onValueChange={(next: unknown) => {
+                    if (typeof next === "string") onValueChange(next);
+                  }}
+                >
+                  {group.items.map((item) => (
+                    <Base.RadioItem
+                      key={item.value}
+                      value={item.value}
+                      closeOnClick
+                      className={clsx(ITEM, "pl-2")}
+                    >
+                      <span className="flex items-center gap-2">
+                        <span className="inline-flex size-4 items-center justify-center">
+                          <Base.RadioItemIndicator>
+                            <Icon icon={Check} name="check" />
+                          </Base.RadioItemIndicator>
+                        </span>
+                        {item.label}
+                      </span>
+                    </Base.RadioItem>
+                  ))}
+                </Base.RadioGroup>
+              </Base.Group>
             ))}
           </Base.Popup>
         </Base.Positioner>

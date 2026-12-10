@@ -1,0 +1,187 @@
+import { useEffect, useRef, useState } from "react";
+import { useData } from "../data/context";
+import { AdminError } from "../data/errors";
+import { contentTypeOf, siteOf, useSchema, type SchemaDescription } from "../data/schema";
+import { pickLabel, t, useLanguage, type Language } from "../i18n";
+import { AlertDialog } from "../ui/AlertDialog";
+import { Button } from "../ui/Button";
+import { Checkbox } from "../ui/Checkbox";
+import { Link } from "../ui/Link";
+import { useToasts } from "../ui/Toast";
+import { runAction } from "./actions";
+import { useAdminRouter } from "./adminRouter";
+
+/** One leaf and site that references the subtree, with the field paths. */
+interface UsageRow {
+  leaf: string;
+  site: string;
+  title: string;
+  content_type: string;
+  paths: readonly { field_path: string }[];
+}
+
+/** The label of a field path's first field, or the path itself. */
+export function fieldPathLabel(
+  schema: SchemaDescription | null,
+  contentType: string,
+  path: string,
+  language: Language,
+): string {
+  const first = path.split(/[.[]/)[0] ?? path;
+  const field = (schema === null ? null : contentTypeOf(schema, contentType))?.fields.find(
+    (candidate) => candidate.handle === first,
+  );
+  return field === undefined ? path : pickLabel(field.label, language);
+}
+
+/**
+ * Moving a leaf and its subtree to the trash: the confirmation, with the number of child items
+ * and a required checkbox when there are any; or, when something outside the subtree uses it, the
+ * places that use it and only "Close".
+ */
+export function DeleteLeafDialog({
+  open,
+  onClose,
+  leaf,
+  title,
+  groupName,
+  onDeleted,
+}: {
+  open: boolean;
+  onClose: () => void;
+  leaf: string;
+  title: string;
+  groupName: string;
+  onDeleted: (leaf: string) => void;
+}) {
+  const data = useData();
+  const schema = useSchema();
+  const language = useLanguage();
+  const toasts = useToasts();
+  const router = useAdminRouter();
+  const [check, setCheck] = useState<{ childCount: number; blocking: readonly UsageRow[] } | null>(
+    null,
+  );
+  const [confirmed, setConfirmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+
+  // The dialog is mounted when it opens, so its state starts empty.
+  useEffect(() => {
+    if (!open) return undefined;
+    let active = true;
+    data
+      .read("leaf_delete_check", { leaf })
+      .then((result) => {
+        if (active) setCheck({ childCount: result.child_count, blocking: result.blocking });
+      })
+      .catch(() => {
+        if (active) setCheck({ childCount: 0, blocking: [] });
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, data, leaf]);
+
+  const remove = async () => {
+    if (busy) return;
+    setBusy(true);
+    let inUse = false;
+    const result = await runAction({
+      data,
+      toasts,
+      perform: async () => {
+        try {
+          return await data.dispatch("leaf_delete", { leaf });
+        } catch (error) {
+          if (error instanceof AdminError && error.kind === "in_use") inUse = true;
+          throw error;
+        }
+      },
+    });
+    setBusy(false);
+    if (inUse) {
+      // Something started to use the subtree since the dialog opened: show where.
+      const again = await data.read("leaf_delete_check", { leaf }).catch(() => null);
+      if (again !== null) setCheck({ childCount: again.child_count, blocking: again.blocking });
+      return;
+    }
+    if (result === undefined) return;
+    toasts.success(t("leaf.trash.done", { title }), {
+      label: t("trash.view"),
+      onClick: () => {
+        void router.navigate("/admin/trash");
+      },
+    });
+    onClose();
+    onDeleted(leaf);
+  };
+
+  const blocked = check !== null && check.blocking.length > 0;
+  const childCount = check?.childCount ?? 0;
+  const siteName = (handle: string): string =>
+    (schema === null ? null : siteOf(schema, handle))?.site.name ?? handle;
+
+  return (
+    <AlertDialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      title={blocked ? t("leaf.cantDelete", { title }) : t("leaf.trash.title", { title })}
+      initialFocus={cancelRef}
+      {...(blocked || check === null
+        ? {}
+        : { description: t("leaf.trash.text", { title, group: groupName }) })}
+      body={
+        check === null ? (
+          <p aria-busy="true" className="text-base text-muted" />
+        ) : blocked ? (
+          <div className="flex flex-col gap-2">
+            <p className="text-base font-medium text-text">{t("leaf.usedIn")}</p>
+            <ul className="flex flex-col gap-1">
+              {check.blocking.flatMap((row) =>
+                row.paths.map((path) => (
+                  <li key={`${row.leaf}-${row.site}-${path.field_path}`}>
+                    <Link to={`/admin/sites/${row.site}/leaves/${row.leaf}`}>
+                      {`${row.title === "" ? t("common.untitled") : row.title} · ${siteName(row.site)} · ${fieldPathLabel(schema, row.content_type, path.field_path, language)}`}
+                    </Link>
+                  </li>
+                )),
+              )}
+            </ul>
+          </div>
+        ) : childCount > 0 ? (
+          <div className="flex flex-col gap-3">
+            <p className="text-base text-text">{t("leaf.trash.children", { n: childCount })}</p>
+            <Checkbox checked={confirmed} onCheckedChange={setConfirmed}>
+              {t("leaf.trash.confirmChildren", { n: childCount })}
+            </Checkbox>
+          </div>
+        ) : undefined
+      }
+    >
+      {blocked ? (
+        <Button ref={cancelRef} onClick={onClose}>
+          {t("common.close")}
+        </Button>
+      ) : (
+        <>
+          <Button ref={cancelRef} onClick={onClose}>
+            {t("common.cancel")}
+          </Button>
+          <Button
+            variant="danger"
+            busy={busy}
+            disabled={check === null || (childCount > 0 && !confirmed)}
+            onClick={() => {
+              void remove();
+            }}
+          >
+            {t("common.moveToTrash")}
+          </Button>
+        </>
+      )}
+    </AlertDialog>
+  );
+}

@@ -1,0 +1,71 @@
+import type { APIRequestContext, Page } from "./fixture.ts";
+import { actAs, expect, loginAs, test } from "./fixture.ts";
+
+/** The Given of AC-ACCT-01: `ada` switched her admin language to Nederlands. */
+async function adaInDutch(page: Page, request: APIRequestContext): Promise<void> {
+  await actAs(request, "ada", "account_update", { admin_language: "nl" });
+  await loginAs(page, "ada");
+}
+
+function row(page: Page, title: string) {
+  return page
+    .getByRole("table")
+    .getByRole("rowgroup")
+    .nth(1)
+    .getByRole("row")
+    .filter({ has: page.getByRole("link", { name: title, exact: true }) });
+}
+
+test("AC-I18N-02 the News panel in Dutch", async ({ page }) => {
+  await loginAs(page, "tess");
+  await page.goto("/admin/sites/demo-nl/panels/news");
+  await expect(page.getByRole("heading", { level: 1, name: "Nieuws" })).toBeVisible();
+
+  const headers = page.getByRole("columnheader");
+  await expect(headers.nth(1)).toHaveText("Titel");
+  await expect(headers.nth(2)).toHaveText("Status");
+  await expect(headers.nth(3)).toHaveText("Publicatiedatum");
+  await expect(headers.nth(4)).toHaveText("Categorie");
+  const hello = row(page, "Hallo Oxleaf");
+  await expect(hello).toContainText("Gepubliceerd");
+  await expect(hello).toContainText("21 nov 2026, 09:30");
+  await expect(page.getByText("1–20 van 25")).toBeVisible();
+});
+
+test("AC-I18N-07 English content in the Dutch admin uses Dutch statuses and dates", async ({
+  page,
+  request,
+}) => {
+  await adaInDutch(page, request);
+  await page.goto("/admin/sites/demo-en/panels/news");
+  await expect(page.getByRole("heading", { level: 1, name: "Nieuws" })).toBeVisible();
+
+  const hello = row(page, "Hello Oxleaf");
+  await expect(hello).toContainText("Gewijzigd");
+  await expect(hello).toContainText("21 nov 2026, 09:30");
+});
+
+test("AC-I18N-09 add buttons interpolate the type without grammatical gender", async ({
+  page,
+  request,
+}) => {
+  await adaInDutch(page, request);
+  await page.goto("/admin/sites/demo-en/panels/news");
+  await expect(page.getByRole("heading", { level: 1, name: "Nieuws" })).toBeVisible();
+  const add = page.getByRole("button", { name: "Artikel toevoegen" });
+  await expect(add).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Nieuw/ })).toHaveCount(0);
+
+  await add.click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Artikel toevoegen");
+
+  await page.goto("/admin/sites/demo-en/panels/categories");
+  await expect(page.getByRole("heading", { level: 1, name: "Categorieën" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Categorie toevoegen" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Nieuw/ })).toHaveCount(0);
+
+  await page.goto("/admin/sites/demo-en/panels/pages");
+  await expect(page.getByRole("heading", { level: 1, name: "Pagina's" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Pagina toevoegen" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Nieuw/ })).toHaveCount(0);
+});

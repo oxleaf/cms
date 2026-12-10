@@ -1,8 +1,15 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { screenErrorView } from "../data/errors";
-import { t } from "../i18n";
-import { useAdminRouter } from "./adminRouter";
+import { useSchema } from "../data/schema";
+import { t, useLanguage } from "../i18n";
+import { Breadcrumbs } from "../ui/Breadcrumbs";
+import { useAdminRouter, type ScreenState } from "./adminRouter";
+import { crumbsFor } from "./crumbs";
+import { useCurrentSite } from "./currentSite";
 import { Crash, ErrorBoundary } from "./ErrorBoundary";
+import { recordScreen } from "./history";
+import { NavigationContext, RouteAnnouncer } from "./ScreenHeading";
+import { Sidebar } from "./Sidebar";
 import { UserMenu } from "./UserMenu";
 import { ChunkLoadError, type ViewComponent } from "./views";
 
@@ -25,18 +32,65 @@ function isPublic(screen: string | null): boolean {
   return screen !== null && screen.startsWith("auth.");
 }
 
+/** What identifies a screen for focus management: the screen and its path parameters. */
+function screenKey(screen: ScreenState): string {
+  const kind = screen.error === null ? "view" : "error";
+  return `${kind}|${screen.screen ?? ""}|${JSON.stringify(screen.params)}`;
+}
+
 /**
- * The global layout: the skip link, the main navigation, the header with the user menu, and
- * `main`, which holds the current screen. The public sign-in screens get `main` alone.
+ * Counts the in-app navigations to another screen (or other path parameters): a change of the
+ * query alone keeps focus, the first screen of the document is not counted.
  */
-export function Shell({ navigation }: { navigation?: ReactNode }) {
+function useNavigationCount(screen: ScreenState): number {
+  const key = screenKey(screen);
+  const [state, setState] = useState({ key, seq: 0, first: screen.screen === null });
+  if (state.key !== key) {
+    // Storing what the previous render saw: React re-renders at once with the new state.
+    setState({
+      key,
+      seq: state.first ? state.seq : state.seq + 1,
+      first: screen.screen === null,
+    });
+  }
+  return state.seq;
+}
+
+/** The header: the breadcrumbs and the user menu. */
+function Header() {
+  const router = useAdminRouter();
+  const screen = router.useScreen();
+  const schema = useSchema();
+  const place = useCurrentSite();
+  const language = useLanguage();
+  return (
+    <header className="sticky top-0 z-10 flex h-12 items-center justify-between gap-4 border-b border-border-default bg-surface px-4">
+      <Breadcrumbs
+        label={t("nav.breadcrumbs")}
+        items={crumbsFor(screen, schema, place, language)}
+      />
+      <UserMenu />
+    </header>
+  );
+}
+
+/**
+ * The global layout: the skip link, the main navigation, the header with the breadcrumbs and the
+ * user menu, and `main`, which holds the current screen. The public sign-in screens get `main`
+ * alone.
+ */
+export function Shell() {
   const router = useAdminRouter();
   const screen = router.useScreen();
   const pending = router.usePending();
+  const seq = useNavigationCount(screen);
+  useEffect(() => {
+    if (screen.screen !== null) recordScreen(window.location.pathname + window.location.search);
+  }, [screen]);
 
   let content: ReactNode;
   if (pending) {
-    content = <div aria-busy="true" />;
+    content = <div aria-busy="true" className="flex flex-col gap-3" />;
   } else if (screen.error !== null) {
     content = <LazyView view={ERROR_VIEWS[screenErrorView(screen.error.kind)]} props={{}} />;
   } else if (screen.view !== null) {
@@ -62,28 +116,29 @@ export function Shell({ navigation }: { navigation?: ReactNode }) {
   }
 
   return (
-    <div className="flex min-h-screen bg-bg text-text">
-      <a
-        href="#main"
-        className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-surface focus:px-3 focus:py-2"
-      >
-        {t("nav.skip")}
-      </a>
-      <nav
-        aria-label={t("nav.main")}
-        className="flex w-60 shrink-0 flex-col border-r border-border-default bg-surface"
-      >
-        {navigation}
-      </nav>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-12 items-center justify-end gap-2 border-b border-border-default bg-surface px-4">
-          <UserMenu />
-        </header>
-        <main id="main" tabIndex={-1} className="flex-1 p-6 outline-none">
-          {content}
-        </main>
+    <NavigationContext.Provider value={seq}>
+      <div className="flex min-h-screen bg-bg text-text">
+        <a
+          href="#main"
+          onClick={(event) => {
+            // Focus moves without a change of the URL, which the router would treat as a visit.
+            event.preventDefault();
+            document.getElementById("main")?.focus();
+          }}
+          className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-surface focus:px-3 focus:py-2"
+        >
+          {t("nav.skip")}
+        </a>
+        <Sidebar />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <Header />
+          <main id="main" tabIndex={-1} className="flex-1 p-6 outline-none">
+            {content}
+          </main>
+        </div>
+        <RouteAnnouncer />
       </div>
-    </div>
+    </NavigationContext.Provider>
   );
 }
 

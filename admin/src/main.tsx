@@ -6,6 +6,7 @@ import { createViewLoader } from "./app/views";
 import { readBoot } from "./data/boot";
 import { createDataClient } from "./data/client";
 import { AdminError } from "./data/errors";
+import { toSchema, type SchemaDescription } from "./data/schema";
 import { createScreenFetcher } from "./data/screens";
 import { fetchTransport } from "./data/transport";
 import { createSessionStore } from "./data/session";
@@ -53,6 +54,16 @@ const { router, adapter, afterDispatch } = createAppRouter({
 
 const data = createDataClient({ transport: fetchTransport, onVersion: observe, afterDispatch });
 const session = createSessionStore(boot.session);
+// With a session, the schema description is read before the first screen renders: every panel,
+// label and column comes from it. Without it the shell still renders, without panels.
+let schema: SchemaDescription | null = null;
+if (session.get() !== null) {
+  try {
+    schema = toSchema(await data.read("schema_describe", {}));
+  } catch {
+    schema = null;
+  }
+}
 
 const root = document.getElementById("oxleaf-admin");
 if (root !== null) {
@@ -63,6 +74,7 @@ if (root !== null) {
         adapter={adapter}
         data={data}
         session={session}
+        schema={schema}
         loadView={createViewLoader({ storage: window.sessionStorage, location: window.location })}
       />
     </StrictMode>,

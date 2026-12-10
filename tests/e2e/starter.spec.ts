@@ -1,7 +1,7 @@
 // The starter kit with its own demo content (the project `starter-seed`).
 
 import { strings } from "../../fixtures/starter/resources/js/strings.ts";
-import { expect, test } from "./fixture.ts";
+import { expect, FIXTURE_PASSWORD, test } from "./fixture.ts";
 
 /** The ten paths of the demo content on each site, with the leaf's title there. */
 const PAGES: Record<"en" | "nl", Array<[path: string, title: string]>> = {
@@ -106,4 +106,25 @@ test("AC-STARTER-17 the language switch and the not-found page", async ({ page }
   expect(response?.status()).toBe(404);
   await expect(page.locator("h1")).toHaveText(strings.nl["notFound.title"]);
   await expect(page.locator('nav[aria-label="Main menu"]')).toHaveCount(1);
+});
+
+test("AC-STARTER-18 the administrator signs in and sees the starter kit's panels", async ({
+  page,
+}) => {
+  await page.goto("/admin/login");
+  await page.getByLabel("Email").fill("admin@oxleaf.test");
+  await page.getByLabel("Password").fill(FIXTURE_PASSWORD);
+  await page.getByLabel("Password").press("Enter");
+  await expect(page).toHaveURL(/\/admin\/sites\//);
+
+  await page.goto("/admin/sites/en/panels/pages");
+
+  const tree = page.getByRole("tree", { name: "Pages" });
+  await expect(
+    tree.getByRole("treeitem", { name: "Welcome to Oxleaf", exact: true }),
+  ).toBeVisible();
+  const sidebar = page.getByRole("navigation", { name: "Main" });
+  for (const name of ["Pages", "News", "Categories", "Main menu", "Settings"]) {
+    await expect(sidebar.getByRole("link", { name, exact: true })).toBeVisible();
+  }
 });
