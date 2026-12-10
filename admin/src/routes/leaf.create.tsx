@@ -1,25 +1,28 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { siteAccess } from "../app/access";
-import { runAction } from "../app/actions";
 import { useAdminRouter } from "../app/adminRouter";
 import { useCurrentSite } from "../app/currentSite";
 import { previousScreen } from "../app/history";
 import { panelUrl } from "../app/panelQuery";
 import { ScreenHeading } from "../app/ScreenHeading";
 import type { ViewProps } from "../app/views";
-import { DataContext } from "../data/context";
-import { AdminError, fieldProblems } from "../data/errors";
-import { contentTypeOf, fieldOf, useSchema } from "../data/schema";
-import { useSession } from "../data/session";
+import { useData } from "../data/context";
+import {
+  contentTypeOf,
+  useSchema,
+  type ContentTypeDescription,
+  type SchemaDescription,
+} from "../data/schema";
+import { useSession, useSessionStore } from "../data/session";
+import { controlId } from "../form/Field";
 import { useUnsavedGuard } from "../form/guard";
-import { slugify } from "../form/slug";
-import { pickLabel, t, tMessage, useLanguage } from "../i18n";
+import { LeafFormView } from "../form/LeafFormView";
+import { createLeafForm, useFormState, useLeafForm, type LeafForm } from "../form/model";
+import { SlugField } from "../form/SlugField";
+import { blankFields } from "../form/blank";
+import { pickLabel, t, useLanguage } from "../i18n";
 import { Button } from "../ui/Button";
-import { TextInput } from "../ui/TextInput";
 import { useToasts } from "../ui/Toast";
-
-/** The slug's field path in a server problem. */
-const SLUG_PATH = "@slug";
 
 interface ParentSummary {
   leaf: string;
@@ -27,136 +30,89 @@ interface ParentSummary {
   path: string | null;
 }
 
-/**
- * The view `leaf.create`: a new leaf of a content type under a parent, on the current site. The
- * slug follows the title until it is edited by hand. "Save" creates the leaf as a draft on this
- * site only and opens it.
- */
-export default function View({ props }: ViewProps) {
+function Guard({ form, title }: { form: LeafForm; title: string }) {
+  const dirty = useFormState(form, (state) => state.dirty);
+  return useUnsavedGuard(dirty, title);
+}
+
+function Creator({
+  schema,
+  type,
+  site,
+  parent,
+  props,
+}: {
+  schema: SchemaDescription;
+  type: ContentTypeDescription;
+  site: string;
+  parent: ParentSummary | null;
+  props: Record<string, unknown>;
+}) {
   const router = useAdminRouter();
-  const screen = router.useScreen();
-  const schema = useSchema();
+  const data = useData();
   const session = useSession();
+  const sessionStore = useSessionStore();
   const language = useLanguage();
   const place = useCurrentSite();
-  const data = useContext(DataContext);
   const toasts = useToasts();
-  const site = screen.params["site"] ?? "";
-  const contentType = typeof props["content_type"] === "string" ? props["content_type"] : "";
-  const parent = (props["parent"] ?? null) as ParentSummary | null;
+  const typeLabel = pickLabel(type.label, language);
   const breadcrumb = (props["breadcrumb"] ?? {}) as { panel?: string | null };
-  const type = schema === null ? null : contentTypeOf(schema, contentType);
-  const typeLabel = type === null ? "" : pickLabel(type.label, language);
-  const titleField = fieldOf(type, type?.title ?? "title");
-  const titleLabel =
-    titleField === null ? t("leaf.create.titleField") : pickLabel(titleField.label, language);
-  const routable = type?.routable ?? true;
-
-  const [title, setTitle] = useState("");
-  const [slug, setSlug] = useState("");
-  const [slugEdited, setSlugEdited] = useState(false);
-  const [errors, setErrors] = useState<{
-    title: string | null;
-    slug: string | null;
-    other: readonly string[];
-  }>({
-    title: null,
-    slug: null,
-    other: [],
-  });
-  const [busy, setBusy] = useState(false);
-  const titleRef = useRef<HTMLInputElement>(null);
-
-  const dirty = title !== "" || slug !== "";
-  const guardDialog = useUnsavedGuard(dirty, title === "" ? t("common.untitled") : title);
   const mayPublish = siteAccess(session, site)?.leaf_actions.includes("publish") ?? false;
 
-  useEffect(() => {
-    titleRef.current?.focus();
-  }, []);
+  const [values] = useState(() => ({ slug: "", fields: blankFields(type) }));
+  const form = useLeafForm(values, (api) =>
+    createLeafForm({
+      schema,
+      contentType: type.handle,
+      values,
+      baseVersion: null,
+      site,
+      parent: parent?.leaf ?? null,
+      data,
+      toasts,
+      followSlug: true,
+      texts: {
+        saveFailed: () => t("toast.saveFailed"),
+        denied: () => t("error.actionDenied"),
+        created: () => t("toast.created", { type: typeLabel }),
+        published: () => t("toast.published", { site: place?.site.name ?? site }),
+      },
+      navigate: async (to, opts) => {
+        router.setGuard(null);
+        await router.navigate(to, opts);
+      },
+      refreshSession: () => (sessionStore === null ? undefined : sessionStore.refresh(data)),
+      api,
+    }),
+  );
+  const title = useTitle(form, type.title);
 
-  const save = async (publish: boolean) => {
-    if (busy || data === null) return;
-    setBusy(true);
-    const fields: Record<string, unknown> = { [type?.title ?? "title"]: title };
-    let created: { leaf: string; version: number } | null = null;
-    try {
-      created = await data.dispatch("leaf_create", {
-        site,
-        parent: parent?.leaf ?? null,
-        content_type: contentType,
-        fields,
-        ...(routable && slug !== "" ? { slug } : {}),
-      });
-    } catch (error) {
-      setBusy(false);
-      if (error instanceof AdminError && error.kind === "validation_failed") {
-        const next = {
-          title: null as string | null,
-          slug: null as string | null,
-          other: [] as string[],
-        };
-        for (const problem of fieldProblems(error)) {
-          const text = tMessage(problem.key, problem.args);
-          if (problem.path === SLUG_PATH) next.slug = text;
-          else if (problem.path === (type?.title ?? "title")) next.title = text;
-          else next.other.push(text);
-        }
-        setErrors(next);
-        return;
-      }
-      await runAction({
-        data,
-        toasts,
-        perform: () => Promise.reject(error instanceof Error ? error : new Error(String(error))),
-      });
-      return;
-    }
-    const made = created;
-    router.setGuard(null);
-    toasts.success(t("toast.created", { type: typeLabel }));
-    if (publish) {
-      const result = await runAction({
-        data,
-        toasts,
-        perform: () =>
-          data.dispatch("leaf_publish", {
-            leaf: made.leaf,
-            site,
-            base_version: made.version,
-          }),
-      });
-      if (result !== undefined)
-        toasts.success(t("toast.published", { site: place?.site.name ?? site }));
-    }
-    setBusy(false);
-    await router.navigate(`/admin/sites/${site}/leaves/${made.leaf}`, { replace: true });
-  };
+  // The title takes focus once the screen is shown.
+  useEffect(() => {
+    document.getElementById(controlId([{ field: type.title }]))?.focus();
+  }, [type.title]);
 
   // Mod+S saves, wherever focus is on the screen.
-  const saveRef = useRef(save);
-  saveRef.current = save;
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.getModifierState("AltGraph")) return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
-        void saveRef.current(false);
+        void form.saveNow();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, []);
+  }, [form]);
 
+  const busy = useFormState(form, (state) => state.save.phase === "saving");
   const cancelTarget =
     previousScreen() ??
     (breadcrumb.panel === null || breadcrumb.panel === undefined
       ? `/admin/sites/${site}`
       : panelUrl(site, breadcrumb.panel));
-  const parentPath = parent?.path ?? "";
-  const path = `${parentPath === "/" ? "" : parentPath}/${slug}`;
   const heading = t("leaf.create.title", { type: typeLabel });
 
   return (
@@ -181,7 +137,7 @@ export default function View({ props }: ViewProps) {
           variant={mayPublish ? "secondary" : "primary"}
           busy={busy}
           onClick={() => {
-            void save(false);
+            void form.saveNow();
           }}
         >
           {t("leaf.save")}
@@ -191,66 +147,68 @@ export default function View({ props }: ViewProps) {
             variant="primary"
             busy={busy}
             onClick={() => {
-              void save(true);
+              void form.publish();
             }}
           >
             {t("leaf.saveAndPublish")}
           </Button>
         ) : null}
       </div>
-      {errors.other.length > 0 ? (
-        <ul
-          role="alert"
-          className="flex flex-col gap-1 rounded-md border border-danger p-3 text-base text-danger"
-        >
-          {errors.other.map((text) => (
-            <li key={text}>{text}</li>
-          ))}
-        </ul>
-      ) : null}
       <div className="flex flex-col gap-6 lg:flex-row">
-        <form
-          className="flex max-w-3xl flex-1 flex-col gap-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void save(false);
-          }}
-        >
-          <TextInput
-            ref={titleRef}
-            label={titleLabel}
-            value={title}
-            error={errors.title}
-            onChange={(event) => {
-              const value = event.target.value;
-              setTitle(value);
-              if (!slugEdited) setSlug(slugify(value));
-              if (errors.title !== null) setErrors({ ...errors, title: null });
-            }}
+        <div className="flex max-w-3xl min-w-0 flex-1 flex-col">
+          <LeafFormView
+            form={form}
+            title={title === "" ? t("common.untitled") : title}
+            readOnly={false}
+            editShared
+            groupName={place?.group.name ?? ""}
+            leaf={null}
           />
-        </form>
+        </div>
         <aside aria-label={t("leaf.details")} className="flex w-full flex-col gap-4 lg:w-80">
           <div className="rounded-lg border border-border-default bg-surface p-4">
             <p className="text-base text-muted">{t("leaf.notSaved")}</p>
           </div>
-          {routable ? (
+          {type.routable ? (
             <div className="flex flex-col gap-2 rounded-lg border border-border-default bg-surface p-4">
-              <TextInput
-                label={t("leaf.slug")}
-                value={slug}
-                error={errors.slug}
-                onChange={(event) => {
-                  setSlug(event.target.value);
-                  setSlugEdited(true);
-                  if (errors.slug !== null) setErrors({ ...errors, slug: null });
-                }}
-              />
-              <p className="text-sm text-muted">{path}</p>
+              <SlugField form={form} parentPath={parent?.path ?? ""} disabled={false} />
             </div>
           ) : null}
         </aside>
       </div>
-      {guardDialog}
+      <Guard form={form} title={title === "" ? t("common.untitled") : title} />
     </section>
+  );
+}
+
+/** The title the user typed, for the guard's text. */
+function useTitle(form: LeafForm, titleHandle: string): string {
+  const value = useFormState(form, () => form.values.fields[titleHandle]);
+  return typeof value === "string" ? value : "";
+}
+
+/**
+ * The view `leaf.create`: a new leaf of a content type under a parent, on the current site. The
+ * slug follows the title until it is edited by hand. "Save" creates the leaf as a draft on this
+ * site only and opens it.
+ */
+export default function View({ props }: ViewProps) {
+  const router = useAdminRouter();
+  const screen = router.useScreen();
+  const schema = useSchema();
+  const site = screen.params["site"] ?? "";
+  const contentType = typeof props["content_type"] === "string" ? props["content_type"] : "";
+  const parent = (props["parent"] ?? null) as ParentSummary | null;
+  const type = schema === null ? null : contentTypeOf(schema, contentType);
+  if (schema === null || type === null) return <section />;
+  return (
+    <Creator
+      key={`${site}/${contentType}/${parent?.leaf ?? ""}`}
+      schema={schema}
+      type={type}
+      site={site}
+      parent={parent}
+      props={props}
+    />
   );
 }

@@ -118,6 +118,22 @@ impl SchemaDescription {
         check.document(def, Some(document), &read);
         Ok(check.problems)
     }
+
+    /// The problems of both tiers of a document taken as the input of a new write: every field is
+    /// normalized as `apply` normalizes it, so a value that the read form would replace with its
+    /// default (a fraction in an integer field) is still reported. In document order. The admin
+    /// validates its form values the same way in the browser, so its vectors use this.
+    pub(crate) fn input_problems(
+        &self,
+        content_type: &str,
+        input: &Fields,
+        refs: &dyn RefLookup,
+    ) -> Result<Vec<Problem>, SchemaError> {
+        let def = self.known(content_type)?;
+        let mut check = Check::new(self, refs, Tiers::BOTH);
+        check.document(def, None, input);
+        Ok(check.problems)
+    }
 }
 
 /// The tiers a walk reports.

@@ -15,6 +15,8 @@ mod adata;
 mod admin_support;
 #[path = "ac/afold.rs"]
 mod afold;
+#[path = "ac/aform.rs"]
+mod aform;
 #[path = "ac/ai18n.rs"]
 mod ai18n;
 /// The test files and phrases of the asset ACs, shared by the modules of every prefix.

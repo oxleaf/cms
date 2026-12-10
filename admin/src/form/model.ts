@@ -1,11 +1,794 @@
-// The form model of a leaf. The edit screen builds exactly one leaf form.
+// The leaf form: TanStack Form holds the values, this module the rest of the model (the document
+// the edits are based on, dirty tracking, problems and when they show, the save machine and the
+// local backup). Every form of the admin is built here.
 
-/** A leaf form over the props of the edit screen. */
-export interface LeafForm {
-  readonly leaf: unknown;
+import { FormApi, useForm } from "@tanstack/react-form";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { AdminData } from "../data/client";
+import { AdminError, fieldProblems } from "../data/errors";
+import { contentTypeOf, type SchemaDescription } from "../data/schema";
+import { equal } from "../lib/equal";
+import { BACKUP_INTERVAL_MS } from "../lib/timing";
+import type { BackupRecord, BackupStore } from "./backup";
+import { formatFieldPath, isSlugPath, parseFieldPath, toFormName } from "./paths";
+import { addToRefStore, createRefStore, type RefSeed, type RefStore } from "./refs";
+import type { FieldPath, LeafFormValues, Problem, Tier } from "./types";
+import { slugify } from "./slug";
+import { validate } from "./validation";
+
+export type { FieldPath, Fields, LeafFormValues, PathSegment, Problem } from "./types";
+export { SLUG_PATH } from "./types";
+
+export type SaveState =
+  | { phase: "idle" }
+  | { phase: "dirty" }
+  | { phase: "saving"; automatic: boolean }
+  | { phase: "saved"; at: string }
+  | { phase: "failed" };
+
+/** Which tiers of problems show without a blur: raised by a failed save or publish attempt. */
+export type RevealLevel = "none" | "save" | "publish";
+
+/** The state of a form outside its values, replaced as a whole on every change. */
+export interface FormState {
+  dirty: boolean;
+  save: SaveState;
+  reveal: RevealLevel;
+  /** The client problems of the current values plus the server problems still standing. */
+  problems: readonly Problem[];
+  /** The string paths of the fields that lost focus once. */
+  blurred: ReadonlySet<string>;
+  /** The action whose error summary shows, while it lists something. */
+  summary: "save" | "publish" | null;
+  /** Grows each time the summary should take focus. */
+  summaryFocus: number;
+  baseVersion: number | null;
+  /** The backup offered for restoring, when the form loaded one. */
+  offer: BackupRecord | null;
 }
 
-/** Creates the form of the leaf the edit screen shows. */
-export function createLeafForm(leaf: unknown): LeafForm {
-  return { leaf };
+/** Where the form's toasts go. */
+export interface FormToasts {
+  success(text: string): void;
+  error(text: string): void;
+  persistent(text: string, retry?: () => void): void;
+}
+
+/** The texts of the toasts, so this module needs no translations. */
+export interface FormTexts {
+  saved: () => string;
+  noChanges: () => string;
+  saveFailed: () => string;
+  denied: () => string;
+  created?: () => string;
+  published?: () => string;
+}
+
+/** What the re-sign-in dialog decides. */
+export type ReauthChoice = "retry" | "signOut";
+
+export interface LeafFormOptions {
+  schema: SchemaDescription;
+  contentType: string;
+  /** The loaded document. */
+  values: LeafFormValues;
+  /** The version the document was loaded at; `null` for a new leaf. */
+  baseVersion: number | null;
+  site: string;
+  /** The leaf; `null` or absent for a new leaf. */
+  leaf?: string | null;
+  /** Where a new leaf is created. */
+  parent?: string | null;
+  data?: AdminData | null;
+  refs?: RefSeed;
+  toasts?: FormToasts;
+  texts?: Partial<FormTexts>;
+  /** Navigates after a new leaf was created. */
+  navigate?: (to: string, opts?: { replace?: boolean }) => Promise<void> | void;
+  /** Reloads the screen's props after a write. */
+  reload?: () => Promise<void> | void;
+  /** The re-sign-in flow, after a write answered `unauthenticated`. */
+  reauthenticate?: () => Promise<ReauthChoice>;
+  /** The conflict flow, after a write answered `stale_version`. */
+  onStale?: (error: AdminError) => void;
+  /** The trashed dialog, after a write answered `trashed`. */
+  onTrashed?: (error: AdminError) => void;
+  /** Reads the session again after `permission_denied`. */
+  refreshSession?: () => Promise<void> | void;
+  /** The signed-in user, for the backup. */
+  user?: string | null;
+  /** The local backup; only the form of an existing leaf keeps one. */
+  backup?: BackupStore | Promise<BackupStore | null> | null;
+  /** The browser clock. */
+  now?: () => Date;
+  /** The TanStack Form instance, when a component created it. */
+  api?: LeafFormApi;
+  /** A new leaf: the slug follows the title until it is edited by hand. */
+  followSlug?: boolean;
+}
+
+export type LeafFormApi = FormApi<
+  LeafFormValues,
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  unknown
+>;
+
+const DEFAULT_TEXTS: FormTexts = {
+  saved: () => "Changes saved",
+  noChanges: () => "No changes to save",
+  saveFailed: () => "Couldn't save. Your changes are still here.",
+  denied: () => "You don't have permission to do this.",
+};
+
+/** The leaf form. */
+export interface LeafForm {
+  readonly api: LeafFormApi;
+  readonly schema: SchemaDescription;
+  readonly contentType: string;
+  readonly site: string;
+  readonly leaf: string | null;
+  readonly refs: RefStore;
+  readonly values: LeafFormValues;
+  readonly base: LeafFormValues;
+  readonly baseVersion: number | null;
+  readonly dirty: boolean;
+  readonly problems: readonly Problem[];
+  readonly save: SaveState;
+  readonly reveal: RevealLevel;
+  getState: () => FormState;
+  subscribe: (listener: () => void) => () => void;
+  /** Sets the value at a TanStack Form name. */
+  setValue(name: string, value: unknown): void;
+  /** Appends an item to the array at a TanStack Form name (TanStack Form's array method). */
+  pushItem(name: string, item: unknown): void;
+  /** The slug edited by hand: on a new leaf it stops following the title. */
+  setSlug(slug: string): void;
+  /** The value at a TanStack Form name. */
+  getValue(name: string): unknown;
+  /** A field lost focus. */
+  blur(path: FieldPath): void;
+  /** "Save" and Mod+S. Resolves `true` when the document was saved. */
+  saveNow(): Promise<boolean>;
+  /** "Publish" and "Save and publish". Resolves `true` when the leaf was published. */
+  publish(): Promise<boolean>;
+  /** The input of the write a save would dispatch. */
+  toSaveInput(): Record<string, unknown> & { fields: Record<string, unknown>; slug?: string };
+  /** "Restore" on the backup banner. */
+  restoreBackup(): void;
+  /** "Discard" on the backup banner. */
+  discardBackup(): void;
+  /** The form's changes are thrown away ("Discard changes" in the leave guard). */
+  discardChanges(): void;
+  /** Asks the server for summaries of references the store does not know. */
+  resolveRefs(): Promise<void>;
+  /** Resolves once the local backup was looked up (and offered when there is one). */
+  ready(): Promise<void>;
+  /** Stops timers and subscriptions. */
+  destroy(): void;
+}
+
+function references(form: { schema: SchemaDescription; contentType: string }, fields: unknown) {
+  const leaves = new Set<string>();
+  const assets = new Set<string>();
+  const type = contentTypeOf(form.schema, form.contentType);
+  const visit = (
+    descriptions: readonly {
+      handle: string;
+      type: string;
+      options: Readonly<Record<string, unknown>>;
+    }[],
+    object: unknown,
+  ) => {
+    if (typeof object !== "object" || object === null || Array.isArray(object)) return;
+    const record = object as Record<string, unknown>;
+    for (const field of descriptions) {
+      const value = record[field.handle];
+      if (field.type === "relation") {
+        for (const id of Array.isArray(value) ? value : [value])
+          if (typeof id === "string") leaves.add(id);
+      } else if (field.type === "asset") {
+        for (const id of Array.isArray(value) ? value : [value])
+          if (typeof id === "string") assets.add(id);
+      } else if (field.type === "link") {
+        const link = value as { type?: unknown; leaf?: unknown } | null;
+        if (link?.type === "page" && typeof link.leaf === "string") leaves.add(link.leaf);
+      } else if (field.type === "struct") {
+        const group = form.schema.schema.groups?.find((g) => g.handle === field.options["group"]);
+        visit(group?.fields ?? [], value);
+      } else if ((field.type === "blocks" || field.type === "list") && Array.isArray(value)) {
+        for (const item of value as unknown[]) {
+          if (typeof item !== "object" || item === null) continue;
+          const itemType = (item as Record<string, unknown>)["_type"];
+          const itemFields =
+            field.type === "list"
+              ? form.schema.schema.groups?.find((g) => g.handle === field.options["group"])?.fields
+              : form.schema.schema.blocks?.find((b) => b.handle === itemType)?.fields;
+          visit(itemFields ?? [], item);
+        }
+      }
+    }
+  };
+  visit(type?.fields ?? [], fields);
+  return { leaves: [...leaves], assets: [...assets] };
+}
+
+/** The value at a TanStack Form name in `values`. */
+export function valueAt(values: LeafFormValues, name: string): unknown {
+  let current: unknown = values;
+  for (const part of name.replace(/\[(\d+)\]/g, ".$1").split(".")) {
+    if (typeof current !== "object" || current === null) return undefined;
+    current = (current as Record<string, unknown>)[part];
+  }
+  return current;
+}
+
+interface ServerProblem {
+  problem: Problem;
+  /** The TanStack Form name of its field, or `null` when the path does not resolve. */
+  name: string | null;
+  /** The value at the path when the problem arrived. */
+  value: unknown;
+}
+
+/** Creates a leaf form over a loaded document. */
+export function createLeafForm(options: LeafFormOptions): LeafForm {
+  const api: LeafFormApi =
+    options.api ??
+    new FormApi<
+      LeafFormValues,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      unknown
+    >({
+      defaultValues: options.values,
+    });
+  const unmount = options.api === undefined ? api.mount() : () => {};
+  const texts: FormTexts = { ...DEFAULT_TEXTS, ...options.texts };
+  const now = options.now ?? (() => new Date());
+  const refs = createRefStore(options.refs);
+  const leaf = options.leaf ?? null;
+
+  let base: LeafFormValues = options.values;
+  let baseVersion = options.baseVersion;
+  let server: ServerProblem[] = [];
+  let clientProblems = validate(options.schema, options.contentType, api.state.values, refs);
+  let state: FormState = {
+    dirty: false,
+    save: { phase: "idle" },
+    reveal: "none",
+    problems: clientProblems,
+    blurred: new Set(),
+    summary: null,
+    summaryFocus: 0,
+    baseVersion,
+    offer: null,
+  };
+  const listeners = new Set<() => void>();
+  let lastValues = api.state.values;
+  let destroyed = false;
+  let slugEdited = false;
+  const titleName = `fields.${contentTypeOf(options.schema, options.contentType)?.title ?? "title"}`;
+
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
+
+  /** Server problems first dropped when their value changed or a client problem says the same. */
+  const merged = (): Problem[] => {
+    const extra = server
+      .map((entry) => entry.problem)
+      .filter(
+        (problem) =>
+          !clientProblems.some(
+            (client) =>
+              client.key === problem.key &&
+              formatFieldPath(client.path) === formatFieldPath(problem.path),
+          ),
+      );
+    return [...clientProblems, ...extra];
+  };
+
+  /** Whether the summary of `action` still lists something. */
+  const summaryLists = (
+    problems: readonly Problem[],
+    action: "save" | "publish",
+    next: FormState,
+  ): boolean =>
+    problems.some(
+      (problem) => summaryTiers(action).includes(problem.tier) && isVisible(next, problem),
+    );
+
+  const update = (patch: Partial<FormState>) => {
+    let next: FormState = { ...state, ...patch };
+    if (next.summary !== null && !summaryLists(next.problems, next.summary, next)) {
+      next = { ...next, summary: null };
+    }
+    state = next;
+    notify();
+  };
+
+  // --- the local backup ---
+  let backup: BackupStore | null = null;
+  let backupTimer: ReturnType<typeof setInterval> | null = null;
+  let lastWritten: LeafFormValues | null = null;
+  const backupReady: Promise<BackupStore | null> =
+    leaf === null || options.user === undefined || options.user === null
+      ? Promise.resolve(null)
+      : Promise.resolve(options.backup ?? null).catch(() => null);
+
+  const backupKey = (): [string, string, string, number] | null =>
+    leaf === null || options.user === undefined || options.user === null || baseVersion === null
+      ? null
+      : [options.user, leaf, options.site, baseVersion];
+
+  const writeBackup = () => {
+    const key = backupKey();
+    if (backup === null || key === null) return;
+    const values = api.state.values;
+    if (lastWritten === values) return;
+    lastWritten = values;
+    backup
+      .write({
+        key,
+        base_version: key[3],
+        base,
+        values,
+        saved_at: now().toISOString(),
+        admin_version: "",
+      })
+      .catch(() => {
+        backup = null;
+      });
+  };
+
+  const deleteBackup = () => {
+    lastWritten = null;
+    if (backup === null || leaf === null || options.user === undefined || options.user === null)
+      return;
+    backup.remove(options.user, leaf, options.site).catch(() => {
+      backup = null;
+    });
+  };
+
+  const syncBackupTimer = () => {
+    if (state.dirty && backup !== null && backupTimer === null) {
+      backupTimer = setInterval(writeBackup, BACKUP_INTERVAL_MS);
+    } else if (!state.dirty && backupTimer !== null) {
+      clearInterval(backupTimer);
+      backupTimer = null;
+    }
+  };
+
+  const onPageHide = () => {
+    if (state.dirty) writeBackup();
+  };
+  if (typeof window !== "undefined") window.addEventListener("pagehide", onPageHide);
+
+  const initialized: Promise<void> = backupReady.then(async (store) => {
+    if (
+      destroyed ||
+      store === null ||
+      leaf === null ||
+      options.user === undefined ||
+      options.user === null
+    )
+      return;
+    backup = store;
+    try {
+      const record = await store.find(options.user, leaf, options.site);
+      if (destroyed || record === null) return;
+      if (equal(record.values, api.state.values)) {
+        await store.remove(options.user, leaf, options.site);
+      } else if (!state.dirty) {
+        update({ offer: record });
+      }
+    } catch {
+      backup = null;
+    } finally {
+      if (!destroyed) syncBackupTimer();
+    }
+  });
+
+  // --- values ---
+  const onValues = () => {
+    const values = api.state.values;
+    if (values === lastValues) return;
+    lastValues = values;
+    const dirty = !equal(values, base);
+    clientProblems = validate(options.schema, options.contentType, values, refs);
+    server = server.filter(
+      (entry) => entry.name === null || equal(valueAt(values, entry.name), entry.value),
+    );
+    let save = state.save;
+    if (dirty && save.phase !== "saving" && save.phase !== "dirty") save = { phase: "dirty" };
+    if (!dirty && save.phase === "dirty") save = { phase: "idle" };
+    const wasDirty = state.dirty;
+    update({ dirty, save, problems: merged(), offer: dirty ? null : state.offer });
+    if (wasDirty && !dirty) deleteBackup();
+    syncBackupTimer();
+  };
+  const subscription = api.store.subscribe(onValues);
+
+  const setBase = (next: LeafFormValues, version: number | null) => {
+    base = next;
+    baseVersion = version;
+    const dirty = !equal(api.state.values, base);
+    update({ dirty, baseVersion });
+    syncBackupTimer();
+  };
+
+  const toSaveInput = () => {
+    const values = api.state.values;
+    if (leaf === null) {
+      const input: Record<string, unknown> & { fields: Record<string, unknown>; slug?: string } = {
+        site: options.site,
+        parent: options.parent ?? null,
+        content_type: options.contentType,
+        fields: values.fields,
+      };
+      if (values.slug !== "") input.slug = values.slug;
+      return input;
+    }
+    const input: Record<string, unknown> & { fields: Record<string, unknown>; slug?: string } = {
+      leaf,
+      site: options.site,
+      base_version: baseVersion,
+      fields: values.fields,
+    };
+    if (values.slug !== "") input.slug = values.slug;
+    return input;
+  };
+
+  const attachServerProblems = (error: AdminError, tier: Tier) => {
+    const values = api.state.values;
+    server = fieldProblems(error).map((entry) => {
+      const path = parseFieldPath(entry.path);
+      const name = isSlugPath(path) ? "slug" : toFormName(path, values);
+      const problem: Problem = {
+        path,
+        key: entry.key,
+        args: { ...entry.args },
+        tier,
+        origin: "server",
+      };
+      return { problem, name, value: name === null ? undefined : valueAt(values, name) };
+    });
+  };
+
+  /** The leaf a create made, until the form navigates to it. */
+  let created: { leaf: string; version: number } | null = null;
+
+  const openCreated = async () => {
+    if (created === null) return;
+    await options.navigate?.(`/admin/sites/${options.site}/leaves/${created.leaf}`, {
+      replace: true,
+    });
+  };
+
+  /** Dispatches the save of the current values; resolves `true` on success. */
+  const dispatchSave = async (retried = false): Promise<boolean> => {
+    const data = options.data;
+    if (data === null || data === undefined) return false;
+    const sent = api.state.values;
+    const input = toSaveInput();
+    update({ save: { phase: "saving", automatic: false } });
+    let output: { version?: number; leaf?: string };
+    try {
+      output =
+        leaf === null
+          ? ((await data.dispatch("leaf_create", input as never)) as {
+              version?: number;
+              leaf?: string;
+            })
+          : ((await data.dispatch("leaf_update", input as never)) as { version?: number });
+    } catch (error) {
+      const failure =
+        error instanceof AdminError ? error : new AdminError("internal", 0, String(error));
+      return saveFailed(failure, retried);
+    }
+    server = [];
+    base = sent;
+    baseVersion = typeof output.version === "number" ? output.version : baseVersion;
+    const dirty = !equal(api.state.values, base);
+    update({
+      dirty,
+      baseVersion,
+      problems: merged(),
+      save: { phase: "saved", at: now().toISOString() },
+    });
+    if (dirty) update({ save: { phase: "dirty" } });
+    else deleteBackup();
+    syncBackupTimer();
+    if (leaf === null) {
+      if (options.texts?.created !== undefined) options.toasts?.success(options.texts.created());
+      created =
+        typeof output.leaf === "string" ? { leaf: output.leaf, version: baseVersion ?? 0 } : null;
+    } else {
+      options.toasts?.success(texts.saved());
+      await options.reload?.();
+    }
+    return true;
+  };
+
+  const saveFailed = async (failure: AdminError, retried: boolean): Promise<boolean> => {
+    switch (failure.kind) {
+      case "validation_failed":
+        attachServerProblems(failure, "save");
+        update({
+          save: { phase: "failed" },
+          problems: merged(),
+          summary: "save",
+          summaryFocus: state.summaryFocus + 1,
+        });
+        return false;
+      case "stale_version":
+        update({ save: { phase: "failed" } });
+        options.onStale?.(failure);
+        return false;
+      case "trashed":
+        update({ save: { phase: "failed" } });
+        options.onTrashed?.(failure);
+        return false;
+      case "unauthenticated": {
+        update({ save: { phase: "failed" } });
+        if (retried || options.reauthenticate === undefined) return false;
+        const choice = await options.reauthenticate();
+        return choice === "retry" ? dispatchSave(true) : false;
+      }
+      case "permission_denied":
+        options.toasts?.error(texts.denied());
+        update({ save: { phase: "failed" } });
+        await options.refreshSession?.();
+        return false;
+      default:
+        options.toasts?.persistent(texts.saveFailed(), () => {
+          void form.saveNow();
+        });
+        update({ save: { phase: "failed" } });
+        return false;
+    }
+  };
+
+  const reveal = (level: RevealLevel): RevealLevel =>
+    level === "publish" || state.reveal === "publish"
+      ? "publish"
+      : level === "save" || state.reveal === "save"
+        ? "save"
+        : "none";
+
+  const form: LeafForm = {
+    api,
+    schema: options.schema,
+    contentType: options.contentType,
+    site: options.site,
+    leaf,
+    refs,
+    get values() {
+      return api.state.values;
+    },
+    get base() {
+      return base;
+    },
+    get baseVersion() {
+      return baseVersion;
+    },
+    get dirty() {
+      return state.dirty;
+    },
+    get problems() {
+      return state.problems;
+    },
+    get save() {
+      return state.save;
+    },
+    get reveal() {
+      return state.reveal;
+    },
+    getState: () => state,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    setValue(name, value) {
+      api.setFieldValue(name as never, value as never);
+      if (options.followSlug === true && !slugEdited && name === titleName) {
+        api.setFieldValue("slug", slugify(typeof value === "string" ? value : ""));
+      }
+    },
+    pushItem(name, item) {
+      api.pushFieldValue(name as never, item as never);
+    },
+    setSlug(slug) {
+      slugEdited = true;
+      api.setFieldValue("slug", slug);
+    },
+    getValue(name) {
+      return valueAt(api.state.values, name);
+    },
+    blur(path) {
+      const key = formatFieldPath(path);
+      if (state.blurred.has(key)) return;
+      update({ blurred: new Set([...state.blurred, key]) });
+    },
+    async saveNow() {
+      if (state.save.phase === "saving") return false;
+      if (clientProblems.some((problem) => problem.tier === "save")) {
+        update({ reveal: reveal("save"), summary: "save", summaryFocus: state.summaryFocus + 1 });
+        return false;
+      }
+      if (!state.dirty && leaf !== null) {
+        options.toasts?.success(texts.noChanges());
+        return false;
+      }
+      const saved = await dispatchSave();
+      if (saved) await openCreated();
+      return saved;
+    },
+    async publish() {
+      if (state.save.phase === "saving") return false;
+      if (clientProblems.length > 0) {
+        update({ reveal: "publish", summary: "publish", summaryFocus: state.summaryFocus + 1 });
+        return false;
+      }
+      if ((state.dirty || leaf === null) && !(await dispatchSave())) return false;
+      const data = options.data;
+      const target = leaf ?? created?.leaf ?? null;
+      if (data === null || data === undefined || baseVersion === null || target === null)
+        return false;
+      try {
+        await data.dispatch("leaf_publish", {
+          leaf: target,
+          site: options.site,
+          base_version: baseVersion,
+        });
+      } catch (error) {
+        const failure =
+          error instanceof AdminError ? error : new AdminError("internal", 0, String(error));
+        if (failure.kind === "validation_failed") {
+          attachServerProblems(failure, "publish");
+          update({ problems: merged(), summary: "publish", summaryFocus: state.summaryFocus + 1 });
+        } else if (failure.kind === "stale_version") options.onStale?.(failure);
+        else if (failure.kind === "permission_denied") options.toasts?.error(texts.denied());
+        else options.toasts?.persistent(texts.saveFailed());
+        await openCreated();
+        return false;
+      }
+      if (options.texts?.published !== undefined)
+        options.toasts?.success(options.texts.published());
+      if (leaf === null) await openCreated();
+      else await options.reload?.();
+      return true;
+    },
+    toSaveInput,
+    restoreBackup() {
+      const record = state.offer;
+      if (record === null) return;
+      api.setFieldValue("slug", record.values.slug, { dontUpdateMeta: true });
+      api.setFieldValue("fields", record.values.fields, { dontUpdateMeta: true });
+      update({ offer: null });
+      setBase(record.base, record.base_version);
+      void form.resolveRefs();
+    },
+    discardBackup() {
+      update({ offer: null });
+      deleteBackup();
+    },
+    discardChanges() {
+      deleteBackup();
+    },
+    async resolveRefs() {
+      const data = options.data;
+      if (data === null || data === undefined) return;
+      const found = references(form, api.state.values.fields);
+      const leaves = found.leaves.filter((id) => !refs.leaves.has(id));
+      const assets = found.assets.filter((id) => !refs.assets.has(id));
+      if (leaves.length === 0 && assets.length === 0) return;
+      try {
+        const answer = await data.read("ref_summaries", { site: options.site, leaves, assets });
+        addToRefStore(refs, answer);
+        clientProblems = validate(options.schema, options.contentType, api.state.values, refs);
+        update({ problems: merged() });
+      } catch {
+        // The rows show the identifiers until the next load.
+      }
+    },
+    ready: () => initialized,
+    destroy() {
+      destroyed = true;
+      subscription.unsubscribe();
+      unmount();
+      if (backupTimer !== null) clearInterval(backupTimer);
+      backupTimer = null;
+      if (typeof window !== "undefined") window.removeEventListener("pagehide", onPageHide);
+      listeners.clear();
+    },
+  };
+  return form;
+}
+
+/** The tiers a summary lists: the save tier after a save attempt, both after a publish attempt. */
+export function summaryTiers(action: "save" | "publish"): readonly Tier[] {
+  return action === "save" ? ["save"] : ["save", "publish"];
+}
+
+/**
+ * Whether a problem shows inline, counts on its tab and block header and marks its field invalid:
+ * a server problem always; a client problem once its field lost focus, or when the reveal level
+ * covers its tier.
+ */
+export function isVisible(state: FormState, problem: Problem): boolean {
+  if (problem.origin === "server") return true;
+  if (state.reveal === "publish") return true;
+  if (state.reveal === "save" && problem.tier === "save") return true;
+  return state.blurred.has(formatFieldPath(problem.path));
+}
+
+/** The entries of the error summary: the visible problems of the attempted action. */
+export function summaryProblems(state: FormState): Problem[] {
+  if (state.summary === null) return [];
+  const tiers = summaryTiers(state.summary);
+  return state.problems.filter(
+    (problem) => tiers.includes(problem.tier) && isVisible(state, problem),
+  );
+}
+
+/** A selected part of the form's state; the component renders again only when it changes. */
+export function useFormState<T>(form: LeafForm, select: (state: FormState) => T): T {
+  return useSyncExternalStore(form.subscribe, () => select(form.getState()));
+}
+
+/**
+ * The leaf form of a component: TanStack Form's instance from `useForm` over the loaded values,
+ * handed once to `create`; destroyed when the component unmounts.
+ */
+export function useLeafForm(
+  values: LeafFormValues,
+  create: (api: LeafFormApi) => LeafForm,
+): LeafForm {
+  const api = useForm<
+    LeafFormValues,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    unknown
+  >({ defaultValues: values });
+  const [form] = useState(() => create(api));
+  const alive = useRef(false);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      // A remount in the same commit (React's strict mode) keeps the form.
+      queueMicrotask(() => {
+        if (!alive.current) form.destroy();
+      });
+    };
+  }, [form]);
+  return form;
 }

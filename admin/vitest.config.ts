@@ -57,6 +57,10 @@ export default defineConfig({
             "@base-ui/react/tabs",
             "@base-ui/react/toast",
             "@base-ui/react/tooltip",
+            "@tanstack/react-form",
+            "@dnd-kit/core",
+            "@dnd-kit/sortable",
+            "@dnd-kit/utilities",
           ],
         },
         test: {

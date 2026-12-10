@@ -21,6 +21,10 @@ const boot = readBoot(document);
 applyTheme(boot.theme);
 await setLanguage(boot.language);
 
+// Local backups of unsaved edits older than seven days go at boot, in a chunk of their own so the
+// first screen does not wait for it; this never fails.
+void import("./form/backup").then(({ expireBackups }) => expireBackups()).catch(() => undefined);
+
 const watcher = createVersionWatcher(boot.admin_version);
 const observe = (version: string | null) => {
   watcher.observe(version);

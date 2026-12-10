@@ -27,6 +27,12 @@ export interface FieldDescription {
   options: Readonly<Record<string, unknown>>;
 }
 
+/** A tab of a content type's edit form. */
+export interface TabDescription {
+  handle: string;
+  label: Labels;
+}
+
 /** One content type. */
 export interface ContentTypeDescription {
   handle: string;
@@ -37,6 +43,31 @@ export interface ContentTypeDescription {
   routable: boolean;
   title: string;
   fields: readonly FieldDescription[];
+  /** The tabs of the form, in declared order; empty when the type has none. */
+  tabs?: readonly TabDescription[];
+}
+
+/** One block type. */
+export interface BlockDescription {
+  handle: string;
+  label: Labels;
+  label_plural: Labels;
+  help: Labels | null;
+  icon: string | null;
+  fields: readonly FieldDescription[];
+}
+
+/** One field group: the fields of an embedded struct or of a list item. */
+export interface GroupDescription {
+  handle: string;
+  label: Labels;
+  fields: readonly FieldDescription[];
+}
+
+/** What every rich text field shares: the mark order and the allowed URL schemes. */
+export interface RichTextCatalog {
+  mark_order: readonly string[];
+  url_schemes: readonly string[];
 }
 
 export type PanelKind = "list" | "tree" | "single";
@@ -62,6 +93,9 @@ export interface PanelSection {
 
 interface SchemaBody {
   content_types?: readonly ContentTypeDescription[];
+  blocks?: readonly BlockDescription[];
+  groups?: readonly GroupDescription[];
+  rich_text?: RichTextCatalog;
   panels?: readonly { site_group: string; sections: readonly PanelSection[] }[];
 }
 
@@ -110,6 +144,22 @@ export function contentTypeOf(
 ): ContentTypeDescription | null {
   if (handle === null || handle === undefined) return null;
   return schema.schema.content_types?.find((type) => type.handle === handle) ?? null;
+}
+
+/** A string option of a field (`group` of a struct or list); the empty string when absent. */
+export function stringOption(field: FieldDescription, name: string): string {
+  const value = field.options[name];
+  return typeof value === "string" ? value : "";
+}
+
+/** The block type with this handle. */
+export function blockOf(schema: SchemaDescription, handle: string): BlockDescription | null {
+  return schema.schema.blocks?.find((block) => block.handle === handle) ?? null;
+}
+
+/** The field group with this handle. */
+export function groupOf(schema: SchemaDescription, handle: string): GroupDescription | null {
+  return schema.schema.groups?.find((group) => group.handle === handle) ?? null;
 }
 
 /** The sections of a site group's panels, in declared order. */

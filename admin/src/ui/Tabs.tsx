@@ -5,6 +5,10 @@ export interface Tab<V extends string> {
   value: V;
   label: string;
   panel: ReactNode;
+  /** The accessible name when it says more than the label ("SEO, 1 problem"). */
+  name?: string;
+  /** A small count after the label. */
+  badge?: ReactNode;
 }
 
 /** Tabs with their panels. */
@@ -32,9 +36,18 @@ export function Tabs<V extends string>({
           <Base.Tab
             key={tab.value}
             value={tab.value}
-            className="h-9 border-b-2 border-transparent text-base text-muted data-active:border-accent data-active:text-text"
+            aria-label={tab.name}
+            className="inline-flex h-9 items-center gap-1.5 border-b-2 border-transparent text-base text-muted data-active:border-accent data-active:text-text"
           >
             {tab.label}
+            {tab.badge === undefined || tab.badge === null ? null : (
+              <span
+                aria-hidden="true"
+                className="rounded-sm bg-danger-subtle px-1.5 text-xs font-medium text-danger"
+              >
+                {tab.badge}
+              </span>
+            )}
           </Base.Tab>
         ))}
       </Base.List>

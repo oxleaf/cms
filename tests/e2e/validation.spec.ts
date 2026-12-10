@@ -1,0 +1,73 @@
+import type { Page } from "./fixture.ts";
+import { actions, expect, ids, loginAs, setFault, test } from "./fixture.ts";
+
+const HELLO = `/admin/sites/demo-en/leaves/${ids["leaf.helloOxleaf"]}`;
+
+/** AC-VAL-04's steps: a meta title over its maximum, saved from the Content tab. */
+async function saveTooLongMetaTitle(page: Page): Promise<void> {
+  await page.goto(HELLO);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Hello Oxleaf");
+  await page.getByRole("tab", { name: "SEO" }).click();
+  await page.getByLabel("Meta title").fill("a".repeat(61));
+  await page.getByRole("tab", { name: "Content" }).click();
+  await page.keyboard.press("ControlOrMeta+S");
+}
+
+test("AC-VAL-04 a save-blocking problem on another tab is summarized and counted on its tab", async ({
+  page,
+  request,
+}) => {
+  await loginAs(page, "ada");
+  const before = (await actions(request)).length;
+  await saveTooLongMetaTitle(page);
+
+  await expect(page.getByRole("heading", { level: 2, name: "1 problem to fix" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "SEO, 1 problem" })).toBeVisible();
+  expect((await actions(request)).length).toBe(before);
+});
+
+test("AC-VAL-05 a summary link opens the field's tab and focuses the field", async ({ page }) => {
+  await loginAs(page, "ada");
+  await saveTooLongMetaTitle(page);
+
+  await page.getByRole("link", { name: "SEO › Meta title: Use 60 characters or fewer." }).click();
+
+  await expect(page.getByRole("tab", { name: /^SEO/ })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByLabel("Meta title")).toBeFocused();
+});
+
+test("AC-VAL-07 the summary disappears as soon as the problem is fixed", async ({ page }) => {
+  await loginAs(page, "ada");
+  await saveTooLongMetaTitle(page);
+  await expect(page.getByRole("heading", { level: 2, name: "1 problem to fix" })).toBeVisible();
+
+  await page.getByRole("tab", { name: "SEO, 1 problem" }).click();
+  await page.getByLabel("Meta title").fill("a".repeat(20));
+
+  await expect(page.getByRole("heading", { level: 2, name: "1 problem to fix" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "SEO", exact: true })).toBeVisible();
+});
+
+test("AC-VAL-08 a problem the server finds is shown on its field and in the summary", async ({
+  page,
+  request,
+}) => {
+  await loginAs(page, "ada");
+  await page.goto(HELLO);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Hello Oxleaf");
+  await setFault(request, {
+    target: "leaf.save",
+    validationError: { field: "title", key: "validation.maxLength", args: { max: 120 } },
+  });
+  await page.getByRole("textbox", { name: "Title" }).fill("Hello Oxleaf again");
+
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+
+  const title = page.getByRole("textbox", { name: "Title" });
+  await expect(title).toHaveAttribute("aria-invalid", "true");
+  await expect(title).toHaveAccessibleDescription(/Use 120 characters or fewer\./);
+  await expect(
+    page.getByRole("link", { name: "Title: Use 120 characters or fewer." }),
+  ).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Save failed" })).toBeVisible();
+});

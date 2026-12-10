@@ -1,0 +1,103 @@
+import type { Page } from "./fixture.ts";
+import { expect, FIXTURE_NOW, ids, loginAs, test } from "./fixture.ts";
+
+const HELLO = `/admin/sites/demo-en/leaves/${ids["leaf.helloOxleaf"]}`;
+
+async function openHello(page: Page): Promise<void> {
+  await page.goto(HELLO);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Hello Oxleaf");
+}
+
+function sidebarPages(page: Page) {
+  return page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: "Pages", exact: true });
+}
+
+test("AC-GUARD-01 leaving a dirty form asks first; Stay keeps the edit", async ({ page }) => {
+  await loginAs(page, "ada");
+  await openHello(page);
+  await page.getByRole("textbox", { name: "Title" }).fill("Hello Oxleaf, edited");
+
+  await sidebarPages(page).click();
+  const dialog = page.getByRole("alertdialog", { name: "Leave without saving?" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Stay" })).toBeFocused();
+  await dialog.getByRole("button", { name: "Stay" }).click();
+  await expect(page).toHaveURL(new RegExp(`${HELLO}$`));
+  await expect(page.getByRole("textbox", { name: "Title" })).toHaveValue("Hello Oxleaf, edited");
+
+  await sidebarPages(page).click();
+  await page
+    .getByRole("alertdialog", { name: "Leave without saving?" })
+    .getByRole("button", { name: "Discard changes" })
+    .click();
+  await expect(page).toHaveURL(/\/admin\/sites\/demo-en\/panels\/pages$/);
+});
+
+test("AC-GUARD-02 a form whose edit was typed back leaves without asking", async ({ page }) => {
+  await loginAs(page, "ada");
+  await openHello(page);
+  const title = page.getByRole("textbox", { name: "Title" });
+  await title.fill("Changed");
+  await title.fill("Hello Oxleaf");
+
+  await sidebarPages(page).click();
+
+  await expect(page).toHaveURL(/\/admin\/sites\/demo-en\/panels\/pages$/);
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Pages");
+});
+
+test("AC-GUARD-03 reloading a dirty form asks the browser's own question", async ({ page }) => {
+  await loginAs(page, "ada");
+  await openHello(page);
+  await page.getByRole("textbox", { name: "Title" }).fill("Hello Oxleaf, edited");
+  const types: string[] = [];
+  page.on("dialog", (dialog) => {
+    types.push(dialog.type());
+    void dialog.accept();
+  });
+
+  await page.reload();
+
+  expect(types).toContain("beforeunload");
+});
+
+/** AC-GUARD-04's steps: an edit kept in the local backup, then a reload. */
+async function backupAndReload(page: Page): Promise<void> {
+  await page.clock.install({ time: FIXTURE_NOW });
+  await loginAs(page, "ada");
+  await openHello(page);
+  await page.getByRole("textbox", { name: "Title" }).fill("Backup test");
+  await page.clock.runFor(2500);
+  page.on("dialog", (dialog) => {
+    void dialog.accept();
+  });
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Hello Oxleaf");
+}
+
+test("AC-GUARD-04 an unsaved edit survives a reload and can be restored", async ({ page }) => {
+  await backupAndReload(page);
+
+  await expect(page.getByText("You have unsaved changes from 13:00 on this device.")).toBeVisible();
+  await page.getByRole("button", { name: "Restore" }).click();
+  await expect(page.getByRole("textbox", { name: "Title" })).toHaveValue("Backup test");
+  await expect(page.getByRole("status").filter({ hasText: "Unsaved changes" })).toBeVisible();
+});
+
+test("AC-GUARD-05 Discard drops the backup for good", async ({ page }) => {
+  await backupAndReload(page);
+  await expect(page.getByText("You have unsaved changes from 13:00 on this device.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
+
+  await expect(page.getByRole("textbox", { name: "Title" })).toHaveValue("Hello Oxleaf");
+  await expect(page.getByText("You have unsaved changes from 13:00 on this device.")).toHaveCount(
+    0,
+  );
+  await openHello(page);
+  await expect(page.getByRole("textbox", { name: "Title" })).toHaveValue("Hello Oxleaf");
+  await expect(page.getByText(/You have unsaved changes from/)).toHaveCount(0);
+});

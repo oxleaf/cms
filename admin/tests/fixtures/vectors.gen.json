@@ -350,7 +350,17 @@
     },
     {
       "content_type": "article",
-      "expected": [],
+      "expected": [
+        {
+          "args": {
+            "max": 60,
+            "min": 1
+          },
+          "key": "validation.intRange",
+          "path": "reading_time",
+          "tier": "save"
+        }
+      ],
       "fields": {
         "author_email": "ada@oxleaf.test",
         "body": {

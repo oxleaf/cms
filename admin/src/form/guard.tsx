@@ -9,7 +9,7 @@ import { Button } from "../ui/Button";
  * leaving the document asks the browser's own question. Both are removed as soon as the form is
  * clean. Returns the guard's dialog, which the form renders.
  */
-export function useUnsavedGuard(dirty: boolean, title: string): ReactNode {
+export function useUnsavedGuard(dirty: boolean, title: string, onDiscard?: () => void): ReactNode {
   const router = useAdminRouter();
   const [pending, setPending] = useState<((leave: boolean) => void) | null>(null);
   const stayRef = useRef<HTMLButtonElement>(null);
@@ -36,6 +36,7 @@ export function useUnsavedGuard(dirty: boolean, title: string): ReactNode {
   }, [dirty, router]);
 
   const answer = (leave: boolean) => {
+    if (leave) onDiscard?.();
     pending?.(leave);
     setPending(null);
   };

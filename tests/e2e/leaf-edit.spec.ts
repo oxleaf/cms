@@ -1,0 +1,129 @@
+import type { Page } from "./fixture.ts";
+import {
+  actions,
+  clearFaults,
+  expect,
+  FIXTURE_NOW,
+  ids,
+  loginAs,
+  setFault,
+  test,
+} from "./fixture.ts";
+
+const HELLO = `/admin/sites/demo-en/leaves/${ids["leaf.helloOxleaf"]}`;
+const SERVICES = `/admin/sites/demo-en/leaves/${ids["leaf.services"]}`;
+
+/** Opens an edit screen and waits until its form is there. */
+async function openEditor(page: Page, url: string, heading: string): Promise<void> {
+  await page.goto(url);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(heading);
+}
+
+function saveState(page: Page, text: string) {
+  return page.getByRole("status").filter({ hasText: text });
+}
+
+test("AC-EDIT-01 the edit screen shows the leaf's title, status, tabs and details", async ({
+  page,
+}) => {
+  await loginAs(page, "ada");
+  await openEditor(page, HELLO, "Hello Oxleaf");
+
+  await expect(page.getByRole("main").getByText("Changed", { exact: true })).toBeVisible();
+  const tabs = page.getByRole("tablist", { name: "Sections" });
+  await expect(tabs.getByRole("tab")).toHaveText(["Content", "SEO"]);
+  await expect(tabs.getByRole("tab", { name: "Content" })).toHaveAttribute("aria-selected", "true");
+  const details = page.getByRole("complementary", { name: "Details" });
+  await expect(details.getByText("Live since 21 Nov 2026, 09:30")).toBeVisible();
+  await expect(details.getByText("History (3)")).toBeVisible();
+});
+
+test("AC-EDIT-03 Mod+S saves the draft, shows the time and adds a revision", async ({ page }) => {
+  await page.clock.setFixedTime(FIXTURE_NOW);
+  await loginAs(page, "ada");
+  await openEditor(page, HELLO, "Hello Oxleaf");
+  const title = page.getByRole("textbox", { name: "Title" });
+  await title.click();
+  await title.press("End");
+  await title.pressSequentially(" today");
+  await expect(saveState(page, "Unsaved changes")).toBeVisible();
+
+  await page.keyboard.press("ControlOrMeta+S");
+
+  await expect(page.getByRole("status").filter({ hasText: "Changes saved" })).toBeVisible({
+    timeout: 1000,
+  });
+  await expect(saveState(page, "Saved at 13:00")).toBeVisible();
+  await expect(page.getByRole("main").getByText("Changed", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("complementary", { name: "Details" }).getByText("History (4)"),
+  ).toBeVisible();
+});
+
+test("AC-EDIT-04 Save on an unchanged form says so and dispatches nothing", async ({
+  page,
+  request,
+}) => {
+  await loginAs(page, "ada");
+  await openEditor(page, SERVICES, "Services");
+  const before = (await actions(request)).length;
+
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+
+  await expect(page.getByRole("status").filter({ hasText: "No changes to save" })).toBeVisible();
+  expect((await actions(request)).length).toBe(before);
+});
+
+test("AC-EDIT-06 a failed save keeps the edit and offers Try again", async ({ page, request }) => {
+  await loginAs(page, "ada");
+  await openEditor(page, HELLO, "Hello Oxleaf");
+  await setFault(request, { target: "leaf.save", status: 500 });
+  const title = page.getByRole("textbox", { name: "Title" });
+  await title.fill("Hello Oxleaf, edited");
+
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+
+  const alert = page
+    .getByRole("alert")
+    .filter({ hasText: "Couldn't save. Your changes are still here." });
+  await expect(alert).toBeVisible();
+  await expect(saveState(page, "Save failed")).toBeVisible();
+  await expect(title).toHaveValue("Hello Oxleaf, edited");
+  await clearFaults(request);
+  await alert.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Changes saved" })).toBeVisible();
+});
+
+test("AC-EDIT-08 a viewer sees the leaf read-only without Save", async ({ page }) => {
+  await loginAs(page, "tess");
+  await openEditor(page, HELLO, "Hello Oxleaf");
+
+  await expect(
+    page.getByText("Je kunt dit item op English bekijken, maar niet bewerken."),
+  ).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Titel" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Opslaan", exact: true })).toHaveCount(0);
+});
+
+test("AC-EDIT-13 the tab in the URL is selected", async ({ page }) => {
+  await loginAs(page, "ada");
+  await openEditor(page, `${HELLO}?tab=seo`, "Hello Oxleaf");
+
+  await expect(page.getByRole("tab", { name: "SEO" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByLabel("Meta title")).toHaveValue("Hello Oxleaf");
+});
+
+test("AC-EDIT-14 a panel-limited editor edits leaves of her panel and is refused others", async ({
+  page,
+}) => {
+  await loginAs(page, "nora");
+  await openEditor(page, HELLO, "Hello Oxleaf");
+  await expect(page.getByRole("textbox", { name: "Title" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
+
+  const response = await page.goto(`/admin/sites/demo-en/leaves/${ids["leaf.about"]}`);
+  expect(response?.status()).toBe(403);
+  await expect(
+    page.getByRole("heading", { name: "You don't have access to this page" }),
+  ).toBeVisible();
+});

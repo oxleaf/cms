@@ -288,7 +288,8 @@ async fn vectors(inputs: &Value) -> laravel::Result<Value> {
 }
 
 /// One validation vector: the document snapshot with the patch applied, and the problems the
-/// validator reports for it.
+/// validator reports for it taken as the input of a write, both tiers (what the admin checks in
+/// the browser before it sends the document).
 async fn validation_vector(vector: &Value) -> laravel::Result<Value> {
     let name = vector["document"].as_str().unwrap_or_default();
     let (leaf, site) = name.split_once('@').unwrap_or((name, ""));
@@ -311,7 +312,7 @@ async fn validation_vector(vector: &Value) -> laravel::Result<Value> {
                     .map_err(|error| laravel::Error::msg(error.to_string()))?;
             runtime
                 .schema
-                .problems(&content_type, &stored, &known)
+                .input_problems(&content_type, &stored, &known)
                 .unwrap_or_default()
         }
         Err(_) => Vec::new(),

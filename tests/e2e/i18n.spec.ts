@@ -1,5 +1,5 @@
 import type { APIRequestContext, Page } from "./fixture.ts";
-import { actAs, expect, loginAs, test } from "./fixture.ts";
+import { actAs, expect, ids, loginAs, test } from "./fixture.ts";
 
 /** The Given of AC-ACCT-01: `ada` switched her admin language to Nederlands. */
 async function adaInDutch(page: Page, request: APIRequestContext): Promise<void> {
@@ -68,4 +68,31 @@ test("AC-I18N-09 add buttons interpolate the type without grammatical gender", a
   await expect(page.getByRole("heading", { level: 1, name: "Pagina's" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Pagina toevoegen" })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Nieuw/ })).toHaveCount(0);
+});
+
+test("AC-I18N-04 the error summary and field messages are Dutch for a Dutch user", async ({
+  page,
+}) => {
+  await loginAs(page, "tess");
+  await page.goto(`/admin/sites/demo-nl/leaves/${ids["leaf.helloOxleaf"]}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Hallo Oxleaf");
+  const summary = page.getByRole("textbox", { name: "Samenvatting" });
+
+  await summary.fill("a".repeat(301));
+  await page.getByRole("button", { name: "Opslaan", exact: true }).click();
+
+  await expect(
+    page.getByRole("heading", { level: 2, name: "1 probleem op te lossen" }),
+  ).toBeVisible();
+  await expect(summary).toHaveAccessibleDescription(/Gebruik maximaal 300 tekens\./);
+});
+
+test("AC-I18N-08 a field without a label shows its humanized handle in Dutch too", async ({
+  page,
+}) => {
+  await loginAs(page, "tess");
+  await page.goto(`/admin/sites/demo-nl/leaves/${ids["leaf.settings"]}`);
+
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Instellingen");
+  await expect(page.getByRole("textbox", { name: "Site name" })).toBeVisible();
 });

@@ -79,7 +79,9 @@ test("AC-CREATE-05 a slug taken by a sibling is shown at the slug field", async 
   await page.getByLabel("Slug").fill("hello-oxleaf");
   await page.getByRole("button", { name: "Save", exact: true }).click();
 
-  await expect(page.getByText("Another item at this level already uses this URL.")).toBeVisible();
+  await expect(
+    page.getByText("Another item at this level already uses this URL.", { exact: true }),
+  ).toBeVisible();
   await expect(page.getByLabel("Slug")).toHaveAccessibleDescription(
     "Another item at this level already uses this URL.",
   );
