@@ -202,7 +202,9 @@ export function PreviewPane({
             title={t("preview.frame", { title })}
             referrerPolicy="no-referrer"
             // The page needs its scripts (client merge) and its own origin, which both ends of the
-            // preview messages check; the sandbox still keeps it from navigating the admin.
+            // preview messages check. On another origin the sandbox also keeps it from navigating
+            // the admin or opening dialogs over it; on the admin's own origin the page can reach
+            // the admin's document, so the sandbox isolates nothing there (admin-architecture 8.2).
             // oxlint-disable-next-line react/iframe-missing-sandbox
             sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
             className="block h-full w-full border-0"

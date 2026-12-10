@@ -17,6 +17,9 @@ import { extractReferences } from "./refs";
 
 export type PreviewPhase = "closed" | "loading" | "ready" | "unavailable";
 
+/** The most identifiers one `refs_resolve` read takes, leaves and assets together (delivery.md 13.8). */
+const MAX_REFS = 200;
+
 export type PreviewMode = "client-merge" | "autosave-reload";
 
 /** What `preview_url` gave for the current load. */
@@ -137,6 +140,8 @@ export function createPreviewController(options: PreviewControllerOptions): Prev
   const assetRefs = new Map<string, AssetRef | null>();
   const queued = { leaves: new Set<string>(), assets: new Set<string>() };
   let resolving = false;
+  // A read failed: nothing more is asked until the next load.
+  let refsHeld = false;
   // The resolution started when the pane opened has not answered yet.
   let initialPending = false;
 
@@ -178,11 +183,12 @@ export function createPreviewController(options: PreviewControllerOptions): Prev
   };
 
   const flushRefs = async (): Promise<void> => {
-    if (resolving || (queued.leaves.size === 0 && queued.assets.size === 0)) return;
-    const leaves = [...queued.leaves];
-    const assets = [...queued.assets];
-    queued.leaves.clear();
-    queued.assets.clear();
+    if (resolving || refsHeld || (queued.leaves.size === 0 && queued.assets.size === 0)) return;
+    // One read at a time, of at most MAX_REFS identifiers; the rest waits for the next one.
+    const leaves = [...queued.leaves].slice(0, MAX_REFS);
+    const assets = [...queued.assets].slice(0, MAX_REFS - leaves.length);
+    for (const id of leaves) queued.leaves.delete(id);
+    for (const id of assets) queued.assets.delete(id);
     resolving = true;
     let added = false;
     try {
@@ -203,7 +209,11 @@ export function createPreviewController(options: PreviewControllerOptions): Prev
         assetRefs.set(id, ref);
       }
     } catch {
-      // Nothing is cached: the identifiers are asked for again after the next change.
+      // Nothing is cached, and nothing more is asked until the next load: a read that fails
+      // again is not repeated on every change.
+      refsHeld = true;
+      queued.leaves.clear();
+      queued.assets.clear();
     } finally {
       resolving = false;
     }
@@ -342,6 +352,10 @@ export function createPreviewController(options: PreviewControllerOptions): Prev
     },
     load() {
       if (!open) return;
+      if (refsHeld) {
+        refsHeld = false;
+        if (clientMerge()) requestRefs();
+      }
       loads += 1;
       const current = loads;
       readyTimer = stopTimer(readyTimer);
@@ -376,6 +390,7 @@ export function createPreviewController(options: PreviewControllerOptions): Prev
     close() {
       if (!open) return;
       open = false;
+      refsHeld = false;
       loads += 1;
       readyTimer = stopTimer(readyTimer);
       updateTimer = stopTimer(updateTimer);

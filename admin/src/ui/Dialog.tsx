@@ -47,7 +47,9 @@ export function Dialog({
     >
       <Base.Portal>
         <Base.Backdrop className="fixed inset-0 z-40 bg-overlay" />
+        {/* `data-modal` tells the screens' window shortcuts that a dialog is open (lib/shortcuts). */}
         <Base.Popup
+          data-modal=""
           {...(initialFocus === undefined
             ? {}
             : {

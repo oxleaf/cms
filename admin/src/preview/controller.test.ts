@@ -19,6 +19,8 @@ const SITE_ORIGIN = "http://site.test";
 const FIRST_REFS_MS = 300;
 /** How long it takes to answer for a reference added later. */
 const LATER_REFS_MS = 400;
+/** How long each read of a stubbed `refs_resolve` for many references takes. */
+const CHUNK_REFS_MS = 50;
 /** How long a slow stubbed `leaf_update` takes. */
 const SLOW_SAVE_MS = 2000;
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -709,4 +711,95 @@ test("AC-APREV-24 without an answer to the first resolution the first update lea
   const props = message["props"] as { fields: unknown; refs: unknown };
   expect(props.fields).toEqual(form.values.fields);
   expect(props.refs).toEqual({ leaves: {}, assets: {} });
+});
+
+/** A leaf identifier of a test reference, `n` from 1 up. */
+function testLeaf(n: number): string {
+  return `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+}
+
+test("a leaf with more than 200 references resolves them in reads of at most 200, one at a time", async () => {
+  let inFlight = 0;
+  let mostInFlight = 0;
+  // Like the server (delivery.md 13.8): more than 200 identifiers is refused; every other read
+  // resolves after a while.
+  const setupResult = setup({
+    refs_resolve: (input) => {
+      const { leaves, assets } = input as { leaves: string[]; assets: string[] };
+      if (leaves.length + assets.length > 200) {
+        return Promise.reject(new AdminError("invalid_input", 422, "At most 200 identifiers."));
+      }
+      inFlight += 1;
+      mostInFlight = Math.max(mostInFlight, inFlight);
+      return new Promise((resolve) => {
+        setTimeout(() => {
+          inFlight -= 1;
+          resolve({
+            leaves: Object.fromEntries(leaves.map((leaf) => [leaf, { id: leaf, fields: {} }])),
+            assets: Object.fromEntries(assets.map((asset) => [asset, { id: asset }])),
+          });
+        }, CHUNK_REFS_MS);
+      });
+    },
+  });
+  const { controller, data, form, frame } = setupResult;
+  // About us names one leaf and two assets; 198 Call to action blocks add a leaf each: 201.
+  const blocks = form.values.fields["blocks"] as unknown[];
+  const extra = Array.from({ length: 198 }, (_, index) => ({
+    _type: "cta",
+    _uid: testLeaf(1000 + index),
+    label: `Link ${String(index)}`,
+    link: { type: "page", leaf: testLeaf(index + 1), text: null },
+  }));
+  form.setValue("fields.blocks", [...blocks, ...extra]);
+
+  controller.open();
+  await vi.advanceTimersByTimeAsync(100);
+  setupResult.ready();
+  await vi.advanceTimersByTimeAsync(1000);
+
+  const calls = reads(data, "refs_resolve").map(
+    (call) => call.input as { leaves: string[]; assets: string[] },
+  );
+  expect(calls.length).toBeGreaterThanOrEqual(2);
+  for (const call of calls)
+    expect(call.leaves.length + call.assets.length).toBeLessThanOrEqual(200);
+  expect(mostInFlight).toBe(1);
+  const asked = calls.flatMap((call) => [...call.leaves, ...call.assets]);
+  expect(asked).toHaveLength(201);
+  expect(new Set(asked).size).toBe(201);
+  const last = frame.posted.at(-1)?.message["props"] as {
+    refs: { leaves: Record<string, unknown>; assets: Record<string, unknown> };
+  };
+  expect(Object.keys(last.refs.leaves)).toHaveLength(199);
+  expect(Object.keys(last.refs.assets)).toHaveLength(2);
+});
+
+test("after a failed refs_resolve the preview asks again on its next load, not on every change", async () => {
+  const setupResult = setup({
+    refs_resolve: () => Promise.reject(new AdminError("internal", 500, "Internal error.")),
+  });
+  const { controller, data, form, frame } = setupResult;
+  controller.open();
+  await vi.advanceTimersByTimeAsync(100);
+  setupResult.ready();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(reads(data, "refs_resolve")).toHaveLength(1);
+  // The first update leaves without references rather than waiting for them.
+  expect(frame.posted).toHaveLength(1);
+
+  for (let change = 1; change <= 5; change += 1) {
+    setTitle(form, `About us ${String(change)}`);
+    await vi.advanceTimersByTimeAsync(200);
+  }
+  expect(frame.posted).toHaveLength(6);
+  expect(reads(data, "refs_resolve")).toHaveLength(1);
+
+  // "Refresh preview" loads the frame again and asks once more.
+  controller.load();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(reads(data, "refs_resolve")).toHaveLength(2);
+  setTitle(form, "About us 6");
+  await vi.advanceTimersByTimeAsync(200);
+  expect(reads(data, "refs_resolve")).toHaveLength(2);
 });

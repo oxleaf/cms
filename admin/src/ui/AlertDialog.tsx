@@ -34,7 +34,9 @@ export function AlertDialog({
     >
       <Base.Portal>
         <Base.Backdrop className="fixed inset-0 z-40 bg-overlay" />
+        {/* `data-modal` tells the screens' window shortcuts that a dialog is open (lib/shortcuts). */}
         <Base.Popup
+          data-modal=""
           {...(initialFocus === undefined ? {} : { initialFocus })}
           {...(finalFocus === undefined ? {} : { finalFocus: () => finalFocus() ?? true })}
           className="fixed top-1/2 left-1/2 z-40 max-h-[85vh] w-full max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl bg-surface-raised p-6 text-text shadow-modal"

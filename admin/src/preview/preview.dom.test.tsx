@@ -76,7 +76,15 @@ test("AC-APREV-02 the pane opens from its stored state, keeps its width in range
 
   const region = await screen.findByRole("region", { name: "Preview" });
   expect(stub.navigations).toEqual([{ to: `${path}?preview=1`, opts: { replace: true } }]);
-  expect(region.querySelector('iframe[title="Preview of About us"]')).not.toBeNull();
+  const iframe = region.querySelector('iframe[title="Preview of About us"]');
+  if (!(iframe instanceof HTMLIFrameElement)) throw new Error("no preview frame");
+  expect([...iframe.sandbox].sort()).toEqual([
+    "allow-forms",
+    "allow-popups",
+    "allow-popups-to-escape-sandbox",
+    "allow-same-origin",
+    "allow-scripts",
+  ]);
   expect(screen.getByRole("button", { name: "Preview" }).getAttribute("aria-pressed")).toBe("true");
   const separator = screen.getByRole("separator", { name: "Resize preview" });
   expect(separator.getAttribute("aria-valuenow")).toBe("60");

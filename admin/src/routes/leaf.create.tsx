@@ -21,6 +21,7 @@ import { createLeafForm, useFormState, useLeafForm, type LeafForm } from "../for
 import { SlugField } from "../form/SlugField";
 import { blankFields } from "../form/blank";
 import { pickLabel, t, useLanguage } from "../i18n";
+import { isShortcut, modalOpen } from "../lib/shortcuts";
 import { Button } from "../ui/Button";
 import { useToasts } from "../ui/Toast";
 
@@ -92,14 +93,12 @@ function Creator({
     document.getElementById(controlId([{ field: type.title }]))?.focus();
   }, [type.title]);
 
-  // Mod+S saves, wherever focus is on the screen.
+  // Mod+S saves, wherever focus is on the screen; a dialog over the screen keeps the key from it.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.getModifierState("AltGraph")) return;
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
-        event.preventDefault();
-        void form.saveNow();
-      }
+      if (!isShortcut(event, "s")) return;
+      event.preventDefault();
+      if (!modalOpen()) void form.saveNow();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {

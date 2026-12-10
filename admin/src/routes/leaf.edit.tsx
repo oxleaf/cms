@@ -33,6 +33,7 @@ import { SlugField } from "../form/SlugField";
 import type { RefSeed } from "../form/refs";
 import { pickLabel, t, tMessage, useLanguage } from "../i18n";
 import { formatTime } from "../i18n/format";
+import { isShortcut, modalOpen } from "../lib/shortcuts";
 import { createPreviewController } from "../preview/controller";
 import {
   deviceOf,
@@ -289,15 +290,13 @@ function Editor({
     }
   }, [conflict, doc.draft, doc.version, form, savePhase]);
 
-  // Mod+S saves, wherever focus is on the screen.
+  // Mod+S saves, wherever focus is on the screen; a dialog over the screen keeps the key from it.
   useEffect(() => {
     if (readOnly) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.getModifierState("AltGraph")) return;
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
-        event.preventDefault();
-        void form.saveNow();
-      }
+      if (!isShortcut(event, "s")) return;
+      event.preventDefault();
+      if (!modalOpen()) void form.saveNow();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
@@ -377,8 +376,7 @@ function Editor({
   });
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || !event.altKey) return;
-      if (event.code !== "KeyP" && event.key.toLowerCase() !== "p") return;
+      if (!isShortcut(event, "p", true) || modalOpen()) return;
       event.preventDefault();
       togglePreview.current();
     };
