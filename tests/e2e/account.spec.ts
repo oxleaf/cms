@@ -1,5 +1,30 @@
 import { expect, FIXTURE_PASSWORD, loginAs, test } from "./fixture.ts";
 
+test("AC-ACCT-01 the admin language switches at once and stays after a reload", async ({
+  page,
+}) => {
+  await loginAs(page, "ada");
+  await page.goto("/admin/account");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Account settings");
+
+  await page.getByRole("combobox", { name: "Admin language" }).click();
+  await page.getByRole("option", { name: "Nederlands", exact: true }).click();
+
+  await expect(page.locator("html")).toHaveAttribute("lang", "nl");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Accountinstellingen");
+  await expect(
+    page.getByRole("region", { name: "Meldingen" }).getByText("Voorkeuren opgeslagen"),
+  ).toBeVisible();
+  const sidebar = page.getByRole("navigation", { name: "Hoofdnavigatie" });
+  await expect(sidebar.getByRole("link", { name: "Bestanden", exact: true })).toBeVisible();
+  await expect(sidebar.getByRole("link", { name: "Assets", exact: true })).toHaveCount(0);
+
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("lang", "nl");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Accountinstellingen");
+  await expect(sidebar.getByRole("link", { name: "Bestanden", exact: true })).toBeVisible();
+});
+
 test("AC-ACCT-02 the theme applies at once, survives a reload and System follows the browser", async ({
   page,
 }) => {

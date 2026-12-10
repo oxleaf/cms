@@ -1,7 +1,7 @@
 import { Menu as Base } from "@base-ui/react/menu";
 import { clsx } from "clsx";
 import { Check, ChevronRight } from "lucide-react";
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { Icon } from "./Icon";
 
 export interface MenuItem {
@@ -10,6 +10,8 @@ export interface MenuItem {
   onSelect?: () => void;
   /** Shown but not available (`aria-disabled`). */
   disabled?: boolean;
+  /** Why the item is not available: its accessible description. */
+  description?: string;
   /** The items of a submenu. */
   children?: readonly MenuItem[];
 }
@@ -22,10 +24,26 @@ const ITEM =
   "flex cursor-default items-center justify-between gap-3 px-3 py-1.5 text-base outline-none data-disabled:text-muted data-highlighted:bg-accent-subtle";
 
 function Items({ items }: { items: readonly MenuItem[] }) {
-  return items.map((item) =>
+  const baseId = useId();
+  return items.map((item, index) =>
     item.children === undefined ? (
-      <Base.Item key={item.label} disabled={item.disabled} onClick={item.onSelect} className={ITEM}>
-        {item.label}
+      <Base.Item
+        key={item.label}
+        disabled={item.disabled}
+        onClick={item.onSelect}
+        aria-describedby={item.description === undefined ? undefined : `${baseId}-${String(index)}`}
+        className={ITEM}
+      >
+        {item.description === undefined ? (
+          item.label
+        ) : (
+          <span className="flex flex-col">
+            {item.label}
+            <span id={`${baseId}-${String(index)}`} aria-hidden="true" className="text-sm">
+              {item.description}
+            </span>
+          </span>
+        )}
       </Base.Item>
     ) : (
       <Base.SubmenuRoot key={item.label}>

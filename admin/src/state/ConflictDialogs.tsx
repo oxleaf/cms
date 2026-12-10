@@ -58,7 +58,8 @@ export function ConflictBanner({ conflict }: { conflict: LeafConflict }) {
   );
 }
 
-function FieldList({
+/** One list of the conflict dialog: its heading and the labels of the fields under it. */
+export function FieldList({
   id,
   title,
   keys,

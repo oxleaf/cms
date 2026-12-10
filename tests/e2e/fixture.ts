@@ -30,6 +30,7 @@ export type {
   FrameLocator,
   Locator,
   Page,
+  Request,
   TestInfo,
 } from "@playwright/test";
 

@@ -55,3 +55,35 @@ export function addToRefStore(store: RefStore, seed: RefSeed): void {
   for (const [id, value] of entries<LeafSummary>(seed.leaves)) store.leaves.set(id, value);
   for (const [id, value] of entries<AssetSummary>(seed.assets)) store.assets.set(id, value);
 }
+
+/** An asset as `asset_list`, `asset_get` and the asset actions return it, as far as a summary reads it. */
+interface AssetLike {
+  id: string;
+  filename: string;
+  folder?: string;
+  kind?: string;
+  media_type?: string;
+  width?: number | null;
+  height?: number | null;
+  url?: string;
+  thumbnail_url?: string | null;
+  meta?: Readonly<Record<string, { alt?: string; title?: string } | undefined>>;
+}
+
+/** The summary of an asset on a site, as `ref_summaries` gives it. */
+export function assetSummaryOf(asset: AssetLike, site: string): AssetSummary {
+  const meta = asset.meta?.[site];
+  return {
+    asset: asset.id,
+    filename: asset.filename,
+    folder: asset.folder,
+    kind: asset.kind,
+    media_type: asset.media_type,
+    width: asset.width ?? null,
+    height: asset.height ?? null,
+    url: asset.url,
+    thumbnail_url: asset.thumbnail_url ?? null,
+    alt: meta?.alt ?? null,
+    title: meta?.title ?? null,
+  };
+}

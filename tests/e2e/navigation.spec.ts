@@ -60,6 +60,26 @@ test("AC-NAV-05 switching the site on an edit screen opens the same leaf and kee
   await expect(heading(page)).toHaveText("Over ons");
 });
 
+test("AC-NAV-06 switching to a site of another group opens its first panel and its panels", async ({
+  page,
+}) => {
+  await loginAs(page, "ada");
+  await page.goto("/admin/sites/demo-en/panels/news");
+  await expect(heading(page)).toHaveText("News");
+
+  await switcher(page).click();
+  await page.getByRole("menuitemradio", { name: "Brand B · en" }).click();
+
+  await expect(page).toHaveURL(/\/admin\/sites\/brand-b-en\/panels\/pages$/);
+  await expect(heading(page)).toHaveText("Pages");
+  const links = sidebar(page).getByRole("link");
+  await expect(links.filter({ hasText: "Assets" })).toHaveCount(1);
+  const names = await links.evaluateAll((elements) =>
+    elements.map((element) => element.getAttribute("aria-label") ?? element.textContent?.trim()),
+  );
+  expect(names.slice(0, names.indexOf("Assets"))).toEqual(["Pages", "News", "Settings"]);
+});
+
 test("AC-NAV-07 the site switcher lists only the sites the user may access", async ({ page }) => {
   await loginAs(page, "tess");
   await page.goto("/admin");

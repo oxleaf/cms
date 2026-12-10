@@ -16,7 +16,7 @@ import { runAction } from "./actions";
 import { useAdminRouter } from "./adminRouter";
 
 /** One leaf and site that references the subtree, with the field paths. */
-interface UsageRow {
+export interface UsageRow {
   leaf: string;
   site: string;
   title: string;
@@ -32,7 +32,10 @@ function passesItem(path: string): boolean {
 }
 
 /** The usage rows with the documents their labels need, read with `leaf_get`. */
-async function withDocuments(data: AdminData, rows: readonly UsageRow[]): Promise<UsageRow[]> {
+export async function withDocuments(
+  data: AdminData,
+  rows: readonly UsageRow[],
+): Promise<UsageRow[]> {
   return Promise.all(
     rows.map(async (row) => {
       if (!row.paths.some((path) => passesItem(path.field_path))) return row;

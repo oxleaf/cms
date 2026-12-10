@@ -1,5 +1,7 @@
-import { lazy, Suspense, useMemo } from "react";
+import { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react";
 import { pickLabel, t, useLanguage } from "../../i18n";
+import { AssetPicker } from "../asset/AssetPicker";
+import { assetSummaryOf } from "../refs";
 import { hasUnsupportedContent, profileOf, richTextCatalog } from "../../richtext/profile";
 import { richTextPlain } from "../blocks/summary";
 import { useControlProps, useFieldValue, useFormContext, useRenderProbe } from "../Field";
@@ -32,6 +34,24 @@ export function RichTextField(props: FieldProps) {
   const language = useLanguage();
   const profile = useMemo(() => profileOf(props.field), [props.field]);
   const { markOrder, schemes } = useMemo(() => richTextCatalog(form.schema), [form.schema]);
+  // "Image" opens the asset picker for images; the editor waits for the chosen asset.
+  const [picking, setPicking] = useState(false);
+  const answer = useRef<((asset: string | null) => void) | null>(null);
+  const settle = (asset: string | null) => {
+    answer.current?.(asset);
+    answer.current = null;
+    setPicking(false);
+  };
+  // Stable while the form is, so the editor is not built again; it reads the store when called.
+  const imageThumbnail = useCallback(
+    (asset: string) => {
+      const summary = form.refs.assets.get(asset);
+      const src = typeof summary?.thumbnail_url === "string" ? summary.thumbnail_url : null;
+      const alt = typeof summary?.alt === "string" ? summary.alt : "";
+      return { src, alt: alt === "" ? (summary?.filename ?? "") : alt };
+    },
+    [form],
+  );
 
   if (hasUnsupportedContent(value, profile)) {
     return (
@@ -79,6 +99,30 @@ export function RichTextField(props: FieldProps) {
           control.onBlur();
         }}
         registerFlush={form.beforeSave}
+        onPickImage={() =>
+          new Promise<string | null>((resolve) => {
+            answer.current = resolve;
+            setPicking(true);
+          })
+        }
+        imageThumbnail={imageThumbnail}
+      />
+      <AssetPicker
+        open={picking}
+        onClose={() => {
+          settle(null);
+        }}
+        title={t("relation.choose", { label: t("richtext.image") })}
+        site={form.site}
+        accept={["image"]}
+        multiple={false}
+        capacity={null}
+        onPick={(assets) => {
+          const asset = assets[0];
+          if (asset === undefined) return;
+          form.addRefs({ assets: { [asset.id]: assetSummaryOf(asset, form.site) } });
+          settle(asset.id);
+        }}
       />
     </Suspense>
   );

@@ -58,6 +58,16 @@ const FIXED: Readonly<Record<string, Parameters<typeof t>[0]>> = {
   trash: "nav.trash",
 };
 
+/** The crumbs of a folder path, one per segment, each a link to its folder in the library. */
+function folderTrail(folder: string): (Crumb & { path: string })[] {
+  if (folder === "") return [];
+  const segments = folder.split("/");
+  return segments.map((segment, index) => {
+    const path = segments.slice(0, index + 1).join("/");
+    return { label: segment, path, to: `/admin/assets?folder=${encodeURIComponent(path)}` };
+  });
+}
+
 /** The breadcrumbs of the current screen; none on an error screen. */
 export function crumbsFor(
   screen: ScreenState,
@@ -109,9 +119,22 @@ export function crumbsFor(
     const label = type === null ? "" : pickLabel(type.label, language);
     return [...trail, ...parentCrumb, { label: t("leaf.create.title", { type: label }) }];
   }
+  if (screen.screen === "assets") {
+    const folder = screen.query["folder"] ?? "";
+    if (folder === "") return [{ label: t("nav.assets") }];
+    return [{ label: t("nav.assets"), to: "/admin/assets" }, ...folderTrail(folder)];
+  }
   if (screen.screen === "asset.detail") {
-    const asset = (props["asset"] ?? {}) as { filename?: string };
-    return [{ label: t("nav.assets"), to: "/admin/assets" }, { label: asset.filename ?? "" }];
+    const asset = (props["asset"] ?? {}) as { filename?: string; folder?: string };
+    const trail = folderTrail(asset.folder ?? "").map((crumb) => ({
+      label: crumb.label,
+      to: `/admin/assets?folder=${encodeURIComponent(crumb.path)}`,
+    }));
+    return [
+      { label: t("nav.assets"), to: "/admin/assets" },
+      ...trail,
+      { label: asset.filename ?? "" },
+    ];
   }
   const fixed = FIXED[screen.screen];
   return fixed === undefined ? [] : [{ label: t(fixed) }];

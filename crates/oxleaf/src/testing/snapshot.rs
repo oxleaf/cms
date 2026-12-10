@@ -534,8 +534,17 @@ pub(crate) fn write_directory(root: &Path) -> std::io::Result<()> {
 /// Restores the asset disk at `root` from `<root>.snapshot/`: it gets exactly the snapshot's
 /// files, and none when there is no snapshot directory.
 pub(crate) fn restore_directory(root: &Path) -> std::io::Result<()> {
-    remove_dir(root)?;
+    // The directory itself stays: the framework's local disk keeps a handle to its root, which
+    // would point at a deleted directory if the root were removed and created again.
     std::fs::create_dir_all(root)?;
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            remove_dir(&entry.path())?;
+        } else {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
     let snapshot = beside(root);
     if snapshot.is_dir() {
         copy_dir(&snapshot, root)?;
@@ -582,6 +591,18 @@ mod tests {
         assert_eq!(quoted("a\"b"), "\"a\"\"b\"");
     }
 
+    /// The identity of a directory, which changes when it is removed and created again.
+    #[cfg(unix)]
+    fn inode(path: &Path) -> u64 {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(path).expect("the directory").ino()
+    }
+
+    #[cfg(not(unix))]
+    fn inode(_path: &Path) -> u64 {
+        0
+    }
+
     #[test]
     fn the_asset_disk_gets_exactly_the_snapshot_files_back() {
         let base = crate::testing::paths::harness_subdirectory("tmp")
@@ -593,7 +614,9 @@ mod tests {
         write_directory(&root).expect("the snapshot is written");
         std::fs::write(root.join("assets/one/logo.png"), b"changed").expect("a file");
         std::fs::write(root.join("new.txt"), b"new").expect("a file");
+        let before = inode(&root);
         restore_directory(&root).expect("the disk is restored");
+        assert_eq!(inode(&root), before, "the root directory itself is kept");
 
         assert_eq!(
             std::fs::read(root.join("assets/one/logo.png")).expect("the file"),

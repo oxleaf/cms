@@ -239,9 +239,11 @@ impl Read for UploadUrl {
             }
         };
         let expires_at = now + URL_LIFETIME;
+        // The framework checks the expiry against its own clock, so it also sets it from that
+        // clock: a test-mode app may hold Oxleaf's clock at another time than the framework's.
         let url = laravel::url::temporary_signed_route(
             super::endpoint::upload,
-            expires_at,
+            URL_LIFETIME,
             upload.as_uuid(),
         )
         .map_err(|error| {

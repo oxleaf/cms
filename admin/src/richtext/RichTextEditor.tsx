@@ -24,7 +24,7 @@ import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } fro
 import { t, type MessageKey } from "../i18n";
 import { Icon } from "../ui/Icon";
 import { Toolbar, ToolbarToggle } from "../ui/Toolbar";
-import { buildExtensions } from "./extensions";
+import { buildExtensions, type ImageThumbnail } from "./extensions";
 import { LinkEditorContext, type LinkAnswer } from "./linkEditor";
 import { LinkPopover } from "./LinkPopover";
 import { EMPTY_DOC, isBlankDoc, linkOfMark, withLinkObjects } from "./normalize";
@@ -49,6 +49,10 @@ export interface RichTextEditorProps {
   onBlur: () => void;
   /** Registers what writes a scheduled document now, before a save; returns its removal. */
   registerFlush?: (flush: () => void) => () => void;
+  /** "Image": opens the asset picker for images; resolves with the chosen asset, or `null`. */
+  onPickImage?: () => Promise<string | null>;
+  /** What an image node shows for its asset. */
+  imageThumbnail?: ImageThumbnail;
 }
 
 const CONTROLS: Readonly<Record<ControlName, { key: MessageKey; icon: LucideIcon; name: string }>> =
@@ -102,10 +106,10 @@ function attributes(props: Wiring): Record<string, string> {
 
 /** The editor, its toolbar and its link popover. */
 export default function RichTextEditor(props: RichTextEditorProps) {
-  const { profile, markOrder, schemes } = props;
+  const { profile, markOrder, schemes, imageThumbnail } = props;
   const extensions = useMemo(
-    () => buildExtensions(profile, markOrder, schemes),
-    [profile, markOrder, schemes],
+    () => buildExtensions(profile, markOrder, schemes, imageThumbnail ?? null),
+    [profile, markOrder, schemes, imageThumbnail],
   );
   const reflected = useRef<unknown>(props.value);
   const editorRef = useRef<Editor | null>(null);
@@ -221,7 +225,7 @@ export default function RichTextEditor(props: RichTextEditorProps) {
     [editor, writes],
   );
 
-  const controls = useMemo(() => controlsOf(profile).filter((name) => name !== "image"), [profile]);
+  const controls = useMemo(() => controlsOf(profile), [profile]);
   const pressed = useEditorState({
     editor,
     selector: ({ editor: state }) =>
@@ -279,8 +283,18 @@ export default function RichTextEditor(props: RichTextEditorProps) {
         setLinkOpen(true);
         break;
       }
-      case "image":
+      case "image": {
+        const pick = props.onPickImage;
+        if (pick === undefined) break;
+        void pick().then((asset) => {
+          if (asset === null) {
+            editor.commands.focus();
+            return;
+          }
+          editor.chain().focus().insertContent({ type: "image", attrs: { asset } }).run();
+        });
         break;
+      }
     }
   };
 

@@ -99,11 +99,15 @@ interface SchemaBody {
   panels?: readonly { site_group: string; sections: readonly PanelSection[] }[];
 }
 
+/** The asset settings of `schema_describe`: the upload limits, file types and transforms. */
+export type AssetSettings = ReadSchemaDescribeOutput.AssetsConfigJson;
+
 /** What `schema_describe` returns. */
 export interface SchemaDescription {
   site_groups: readonly SiteGroupView[];
   capabilities: readonly string[];
   schema: SchemaBody;
+  assets?: AssetSettings;
 }
 
 /** Narrows the output of `schema_describe` to what the admin reads. */
@@ -112,6 +116,7 @@ export function toSchema(output: ReadSchemaDescribeOutput.Root): SchemaDescripti
     site_groups: output.site_groups,
     capabilities: output.capabilities,
     schema: output.schema,
+    assets: output.assets,
   };
 }
 

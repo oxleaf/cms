@@ -87,15 +87,23 @@ export const OxleafLink = Mark.create<LinkOptions>({
   },
 });
 
+/** What the editor shows for an image's asset: its thumbnail and alt text, from the form. */
+export type ImageThumbnail = (asset: string) => { src: string | null; alt: string };
+
 /**
  * The `image` node: an asset reference, without URL, alt text or size. A pasted `img` is dropped;
- * an image enters only through the picker.
+ * an image enters only through the picker. The editor shows the asset's thumbnail from the form's
+ * reference store (`thumbnail`).
  */
-export const OxleafImage = Node.create({
+export const OxleafImage = Node.create<{ thumbnail: ImageThumbnail | null }>({
   name: "image",
   group: "block",
   atom: true,
   draggable: true,
+
+  addOptions() {
+    return { thumbnail: null };
+  },
 
   addAttributes() {
     return { asset: { default: null, rendered: false } };
@@ -119,6 +127,26 @@ export const OxleafImage = Node.create({
       },
     ];
   },
+
+  addNodeView() {
+    const thumbnail = this.options.thumbnail;
+    return ({ node }) => {
+      const asset = String(node.attrs["asset"] ?? "");
+      const dom = document.createElement("figure");
+      dom.setAttribute("data-oxleaf-image", asset);
+      dom.className =
+        "my-2 h-16 w-24 overflow-hidden rounded-md border border-border-default bg-surface-sunken";
+      const shown = thumbnail?.(asset);
+      if (shown?.src !== null && shown?.src !== undefined) {
+        const img = document.createElement("img");
+        img.src = shown.src;
+        img.alt = shown.alt;
+        img.className = "h-full w-full object-cover";
+        dom.append(img);
+      }
+      return { dom };
+    };
+  },
 });
 
 /**
@@ -129,6 +157,7 @@ export function buildExtensions(
   profile: RichTextProfile,
   markOrder: readonly string[],
   schemes: readonly string[],
+  thumbnail: ImageThumbnail | null = null,
 ): AnyExtension[] {
   const priority = (mark: string): number => {
     const index = markOrder.indexOf(mark);
@@ -156,7 +185,7 @@ export function buildExtensions(
     extensions.push(ListItem);
   }
   if (nodes.has("blockquote")) extensions.push(Blockquote);
-  if (nodes.has("image")) extensions.push(OxleafImage);
+  if (nodes.has("image")) extensions.push(OxleafImage.configure({ thumbnail }));
   if (nodes.has("hardBreak")) extensions.push(HardBreak);
   return extensions;
 }
