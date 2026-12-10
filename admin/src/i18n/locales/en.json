@@ -1,0 +1,13 @@
+{
+  "common.tryAgain": "Try again",
+  "error.actionDenied": "You don't have permission to do this.",
+  "error.actionFailed": "Something went wrong. Try again.",
+  "error.crash": "Something went wrong. Reload the page to continue.",
+  "error.denied": "You don't have access to this page",
+  "error.home": "Go to the admin home",
+  "error.load": "Couldn't load this page.",
+  "error.notAllowed": "This item can't be created here",
+  "error.notFound": "Page not found",
+  "error.rateLimited": "Too many requests. Try again in {seconds} seconds.",
+  "nav.main": "Main"
+}

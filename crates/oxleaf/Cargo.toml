@@ -7,9 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-# The UX fixture's asset files and the asset tests' committed files are test data, not part of the
-# published crate.
-exclude = ["tests/fixtures/ux/assets", "tests/fixtures/files"]
+# The published crate: the sources, the migrations and the built admin bundle, so a site that
+# installs it from crates.io needs no Node to get the admin. Tests, benchmarks and their fixture
+# files are not part of it.
+include = ["src/**", "database/**", "admin-dist/**", "build.rs", "README.md", "LICENSE"]
 keywords = ["cms", "laravel", "content", "inertia", "mcp"]
 
 [lib]

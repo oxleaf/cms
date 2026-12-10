@@ -2368,10 +2368,14 @@ async fn ac_ident_53_the_admin_guard_works_without_auth_wiring_in_the_app() {
     // The kit makes no `with_auth` call: the provider registers the guard.
     let app = mini_note::builder()
         .routing(|routing| {
+            // The admin's host serves `/admin/...`, so the route sits in its route domain, beside
+            // the admin's own routes, where the more specific path wins.
             routing.routes(|router| {
-                router
-                    .get("/admin/whoami", whoami)
-                    .middleware(Authenticate::via::<AdminSessions>());
+                router.domain("localhost").group(|router| {
+                    router
+                        .get("/admin/whoami", whoami)
+                        .middleware(Authenticate::via::<AdminSessions>());
+                });
             });
         })
         .build()
@@ -2407,13 +2411,18 @@ async fn ac_ident_54_the_session_cookie_is_encrypted_on_the_wire_and_reads_back_
     let app = mini_note::builder()
         .routing(move |routing| {
             let set = Arc::clone(&set);
+            // The admin's host serves `/admin/...`, so the routes sit in its route domain, beside
+            // the admin's own routes, where the more specific path wins.
             routing.web(move |router| {
-                router.get("/admin/cookie/set", move || {
-                    let cookie = set.get().cloned().expect("the test signed in first");
-                    async move { Response::new("set").with_header("set-cookie", cookie) }
-                });
-                router.get("/admin/cookie/read", |request: Request| async move {
-                    request.cookie("oxleaf_session").unwrap_or_default()
+                let set = Arc::clone(&set);
+                router.domain("localhost").group(move |router| {
+                    router.get("/admin/cookie/set", move || {
+                        let cookie = set.get().cloned().expect("the test signed in first");
+                        async move { Response::new("set").with_header("set-cookie", cookie) }
+                    });
+                    router.get("/admin/cookie/read", |request: Request| async move {
+                        request.cookie("oxleaf_session").unwrap_or_default()
+                    });
                 });
             });
         })

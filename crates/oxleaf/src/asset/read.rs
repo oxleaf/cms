@@ -303,3 +303,29 @@ fn sort(rows: &mut [AssetRow], key: SortKey, descending: bool) {
             .then_with(|| path_key(&a.folder).cmp(&path_key(&b.folder)))
     });
 }
+
+/// The rows of `asset_list` of the assets with these identifiers that exist and are not in the
+/// trash, as `principal` sees them, without the capability `assets.view`: the admin's summaries
+/// of the assets a form references (`ref_summaries`).
+///
+/// # Errors
+///
+/// The storage errors of the reads.
+pub(crate) async fn summaries(
+    runtime: &crate::action::Runtime,
+    principal: &crate::action::Principal,
+    ids: &[AssetId],
+) -> Result<Vec<AssetView>, Error> {
+    let mut exec = runtime.reader.exec();
+    let mut found = Vec::new();
+    for id in ids {
+        if let Some(row) = rows::by_id(&exec, *id)
+            .await?
+            .filter(|row| row.trashed_at.is_none())
+        {
+            found.push(row);
+        }
+    }
+    let viewer = Viewer::of(&runtime.access, principal, &runtime.sites).await?;
+    view::views(&mut exec, &viewer, found).await
+}

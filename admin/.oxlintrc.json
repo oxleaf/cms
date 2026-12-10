@@ -1,0 +1,319 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "react", "oxc", "import", "unicorn"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error"
+  },
+  "ignorePatterns": ["src/data/contract.gen.ts"],
+  "options": {
+    "typeAware": true
+  },
+  "rules": {
+    "typescript/no-explicit-any": "error",
+    "typescript/ban-ts-comment": [
+      "error",
+      {
+        "ts-expect-error": "allow-with-description",
+        "ts-ignore": true,
+        "ts-nocheck": true
+      }
+    ],
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/no-unsafe-argument": "error",
+    "typescript/no-unsafe-assignment": "error",
+    "typescript/no-unsafe-call": "error",
+    "typescript/no-unsafe-member-access": "error",
+    "typescript/no-unsafe-return": "error",
+    "typescript/no-non-null-assertion": "error",
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "error",
+    "no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          {
+            "name": "@base-ui/react",
+            "message": "Import Base UI only in src/ui/."
+          },
+          {
+            "name": "@tanstack/react-router",
+            "message": "Import TanStack Router only in src/app/ and src/data/."
+          },
+          {
+            "name": "@tanstack/react-query",
+            "message": "Import TanStack Query only in src/app/ and src/data/."
+          },
+          {
+            "name": "@inertiajs/react",
+            "message": "Import Inertia only in src/app/ and src/data/."
+          },
+          {
+            "name": "@tanstack/react-form",
+            "message": "Import TanStack Form only in src/form/."
+          }
+        ],
+        "patterns": [
+          {
+            "group": ["@tiptap/*"],
+            "message": "Import Tiptap only in src/richtext/."
+          },
+          {
+            "group": ["@brand/*"],
+            "message": "Import brand files only in src/ui/."
+          }
+        ]
+      }
+    ],
+    "no-restricted-globals": [
+      "error",
+      {
+        "name": "fetch",
+        "message": "Call fetch only in src/data/transport.ts."
+      },
+      {
+        "name": "XMLHttpRequest",
+        "message": "Use XMLHttpRequest only in src/data/upload.ts."
+      },
+      {
+        "name": "WebSocket",
+        "message": "The admin opens no WebSocket."
+      },
+      {
+        "name": "EventSource",
+        "message": "The admin opens no EventSource."
+      },
+      {
+        "name": "indexedDB",
+        "message": "Use indexedDB only in src/form/backup.ts."
+      }
+    ],
+    "react/react-in-jsx-scope": "off",
+    "typescript/no-unsafe-type-assertion": "off",
+    "import/no-unassigned-import": "off",
+    "react/hooks": "off",
+    "unicorn/no-array-sort": "off"
+  },
+  "overrides": [
+    {
+      "files": ["src/ui/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "@tanstack/react-router",
+                "message": "Import TanStack Router only in src/app/ and src/data/."
+              },
+              {
+                "name": "@tanstack/react-query",
+                "message": "Import TanStack Query only in src/app/ and src/data/."
+              },
+              {
+                "name": "@inertiajs/react",
+                "message": "Import Inertia only in src/app/ and src/data/."
+              },
+              {
+                "name": "@tanstack/react-form",
+                "message": "Import TanStack Form only in src/form/."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["@tiptap/*"],
+                "message": "Import Tiptap only in src/richtext/."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/app/**", "src/data/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "@base-ui/react",
+                "message": "Import Base UI only in src/ui/."
+              },
+              {
+                "name": "@tanstack/react-form",
+                "message": "Import TanStack Form only in src/form/."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["@tiptap/*"],
+                "message": "Import Tiptap only in src/richtext/."
+              },
+              {
+                "group": ["@brand/*"],
+                "message": "Import brand files only in src/ui/."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/form/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "@base-ui/react",
+                "message": "Import Base UI only in src/ui/."
+              },
+              {
+                "name": "@tanstack/react-router",
+                "message": "Import TanStack Router only in src/app/ and src/data/."
+              },
+              {
+                "name": "@tanstack/react-query",
+                "message": "Import TanStack Query only in src/app/ and src/data/."
+              },
+              {
+                "name": "@inertiajs/react",
+                "message": "Import Inertia only in src/app/ and src/data/."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["@tiptap/*"],
+                "message": "Import Tiptap only in src/richtext/."
+              },
+              {
+                "group": ["@brand/*"],
+                "message": "Import brand files only in src/ui/."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/richtext/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "@base-ui/react",
+                "message": "Import Base UI only in src/ui/."
+              },
+              {
+                "name": "@tanstack/react-router",
+                "message": "Import TanStack Router only in src/app/ and src/data/."
+              },
+              {
+                "name": "@tanstack/react-query",
+                "message": "Import TanStack Query only in src/app/ and src/data/."
+              },
+              {
+                "name": "@inertiajs/react",
+                "message": "Import Inertia only in src/app/ and src/data/."
+              },
+              {
+                "name": "@tanstack/react-form",
+                "message": "Import TanStack Form only in src/form/."
+              }
+            ],
+            "patterns": [
+              {
+                "group": ["@brand/*"],
+                "message": "Import brand files only in src/ui/."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/data/transport.ts"],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "XMLHttpRequest",
+            "message": "Use XMLHttpRequest only in src/data/upload.ts."
+          },
+          {
+            "name": "WebSocket",
+            "message": "The admin opens no WebSocket."
+          },
+          {
+            "name": "EventSource",
+            "message": "The admin opens no EventSource."
+          },
+          {
+            "name": "indexedDB",
+            "message": "Use indexedDB only in src/form/backup.ts."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/data/upload.ts"],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "fetch",
+            "message": "Call fetch only in src/data/transport.ts."
+          },
+          {
+            "name": "WebSocket",
+            "message": "The admin opens no WebSocket."
+          },
+          {
+            "name": "EventSource",
+            "message": "The admin opens no EventSource."
+          },
+          {
+            "name": "indexedDB",
+            "message": "Use indexedDB only in src/form/backup.ts."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/form/backup.ts"],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "fetch",
+            "message": "Call fetch only in src/data/transport.ts."
+          },
+          {
+            "name": "XMLHttpRequest",
+            "message": "Use XMLHttpRequest only in src/data/upload.ts."
+          },
+          {
+            "name": "WebSocket",
+            "message": "The admin opens no WebSocket."
+          },
+          {
+            "name": "EventSource",
+            "message": "The admin opens no EventSource."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["**/*.test.ts", "**/*.test.tsx", "tests/**"],
+      "rules": {
+        "no-restricted-globals": "off",
+        "no-restricted-imports": "off"
+      }
+    }
+  ]
+}

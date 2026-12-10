@@ -305,3 +305,51 @@ async fn ac_route_06_a_path_of_a_leaf_in_the_trash_is_not_found() {
 
     assert_eq!(response.status, 404, "{}", response.text());
 }
+
+/// The starter app renders with the Inertia adapter, so the kit's app does too.
+#[cfg(feature = "inertia")]
+#[laravel::test]
+async fn ac_route_20_no_anonymous_client_gets_leaf_props_as_data() {
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .renderer(oxleaf::render::inertia::renderer())
+        .build()
+        .await;
+    let about = app.id("leaf.about").to_string();
+
+    let read = app
+        .request("POST", "/admin/api/reads/leaf_get")
+        .json(json!({ "leaf": about, "site": "demo-en" }))
+        .send()
+        .await;
+    let mcp = app
+        .request("POST", "/mcp")
+        .header("accept", "application/json, text/event-stream")
+        .header("mcp-protocol-version", "2026-07-28")
+        .json(json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": { "name": "leaf_get", "arguments": { "leaf": about, "site": "demo-en" } },
+        }))
+        .send()
+        .await;
+    let page = app
+        .request("GET", "/about")
+        .site("demo-en")
+        .header("accept", "application/json")
+        .send()
+        .await;
+
+    for response in [&read, &mcp] {
+        assert_eq!(response.status, 401, "{}", response.text());
+        assert!(!response.text().contains("About us"), "{}", response.text());
+    }
+    assert_eq!(page.status, 200, "{}", page.text());
+    assert!(
+        page.header("content-type")
+            .is_some_and(|value| value.starts_with("text/html")),
+        "{:?}",
+        page.header("content-type")
+    );
+}

@@ -45,6 +45,8 @@ pub(crate) struct Kit {
     pub(crate) reset_hooks: Vec<ResetHook>,
     /// The registration of the fixture `OXLEAF_FIXTURE` names; it takes the place of the app's own.
     pub(crate) fixture_registration: OnceLock<Oxleaf>,
+    /// The admin bundle the app serves instead of the embedded one.
+    pub(crate) admin_bundle: Option<crate::admin::AdminBundle>,
 }
 
 /// Something to empty on a reset that lives outside the app's container: the test kit's

@@ -1,0 +1,7 @@
+@import "tailwindcss";
+
+/* The sign-in logo: the lockup that matches the theme, chosen in CSS so the first paint is right. */
+[data-theme="dark"] [data-brand="logo-light"],
+[data-theme="light"] [data-brand="logo-dark"] {
+  display: none;
+}

@@ -1,0 +1,920 @@
+{
+  "richtext": [
+    {
+      "canonical": {
+        "content": [
+          {
+            "content": [
+              {
+                "marks": [
+                  {
+                    "type": "bold"
+                  }
+                ],
+                "text": "ab",
+                "type": "text"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ],
+        "type": "doc"
+      },
+      "id": "R01",
+      "input": {
+        "content": [
+          {
+            "content": [
+              {
+                "marks": [
+                  {
+                    "type": "bold"
+                  }
+                ],
+                "text": "a",
+                "type": "text"
+              },
+              {
+                "marks": [
+                  {
+                    "type": "bold"
+                  }
+                ],
+                "text": "b",
+                "type": "text"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ],
+        "type": "doc"
+      }
+    },
+    {
+      "canonical": {
+        "content": [
+          {
+            "content": [
+              {
+                "marks": [
+                  {
+                    "type": "bold"
+                  },
+                  {
+                    "type": "italic"
+                  }
+                ],
+                "text": "a",
+                "type": "text"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ],
+        "type": "doc"
+      },
+      "id": "R02",
+      "input": {
+        "content": [
+          {
+            "content": [
+              {
+                "marks": [
+                  {
+                    "type": "italic"
+                  },
+                  {
+                    "type": "bold"
+                  }
+                ],
+                "text": "a",
+                "type": "text"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ],
+        "type": "doc"
+      }
+    },
+    {
+      "canonical": {
+        "content": [
+          {
+            "content": [
+              {
+                "marks": [
+                  {
+                    "type": "bold"
+                  },
+                  {
+                    "type": "italic"
+                  }
+                ],
+                "text": "a",
+                "type": "text"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ],
+        "type": "doc"
+      },
+      "id": "R03",
+      "input": {
+        "content": [
+          {
+            "content": [
+              {
+                "marks": [
+                  {
+                    "type": "bold"
+                  },
+                  {
+                    "type": "italic"
+                  },
+                  {
+                    "type": "bold"
+                  }
+                ],
+                "text": "a",
+                "type": "text"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ],
+        "type": "doc"
+      }
+    },
+    {
+      "canonical": {
+        "content": [
+          {
+            "content": [
+              {
+                "text": "a",
+                "type": "text"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ],
+        "type": "doc"
+      },
+      "id": "R04",
+      "input": {
+        "content": [
+          {
+            "content": [
+              {
+                "text": "a",
+                "type": "text"
+              },
+              {
+                "text": "",
+                "type": "text"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ],
+        "type": "doc"
+      }
+    },
+    {
+      "canonical": {
+        "content": [
+          {
+            "content": [
+              {
+                "text": "Welcome to Oxleaf.",
+                "type": "text"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ],
+        "type": "doc"
+      },
+      "id": "R05",
+      "input": {
+        "content": [
+          {
+            "content": [
+              {
+                "text": "Welcome to Oxleaf.",
+                "type": "text"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ],
+        "type": "doc"
+      }
+    }
+  ],
+  "slugs": [
+    {
+      "expected": "hello-oxleaf",
+      "input": "Hello Oxleaf"
+    },
+    {
+      "expected": "categorieen",
+      "input": "Categorieën"
+    },
+    {
+      "expected": "release-notes-0-1",
+      "input": "Release notes 0.1"
+    },
+    {
+      "expected": "spring-campaign",
+      "input": "  Spring -- campaign!  "
+    },
+    {
+      "expected": "creme-brulee",
+      "input": "Crème brûlée"
+    },
+    {
+      "expected": "a-b",
+      "input": "A & B"
+    }
+  ],
+  "validation": [
+    {
+      "content_type": "article",
+      "expected": [
+        {
+          "args": {
+            "max": 300
+          },
+          "key": "validation.maxLength",
+          "path": "summary",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "author_email": "ada@oxleaf.test",
+        "body": {
+          "content": [
+            {
+              "content": [
+                {
+                  "text": "Welcome to Oxleaf.",
+                  "type": "text"
+                }
+              ],
+              "type": "paragraph"
+            }
+          ],
+          "type": "doc"
+        },
+        "category": "74250dfc-f878-5b92-a556-081a30c2a3e3",
+        "cta": null,
+        "featured": true,
+        "format": "standard",
+        "hero_image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+        "published_at": "2026-11-21T08:30:00Z",
+        "reading_time": 3,
+        "related": [
+          "1e2ff927-74cc-54d2-b2bc-12792e317e7f"
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "Hello Oxleaf",
+          "no_index": false,
+          "og_image": null
+        },
+        "summary": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "tags": [
+          "news"
+        ],
+        "title": "Hello Oxleaf"
+      },
+      "id": "V01",
+      "slug": "hello-oxleaf"
+    },
+    {
+      "content_type": "article",
+      "expected": [
+        {
+          "args": {
+            "max": 60,
+            "min": 1
+          },
+          "key": "validation.intRange",
+          "path": "reading_time",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "author_email": "ada@oxleaf.test",
+        "body": {
+          "content": [
+            {
+              "content": [
+                {
+                  "text": "Welcome to Oxleaf.",
+                  "type": "text"
+                }
+              ],
+              "type": "paragraph"
+            }
+          ],
+          "type": "doc"
+        },
+        "category": "74250dfc-f878-5b92-a556-081a30c2a3e3",
+        "cta": null,
+        "featured": true,
+        "format": "standard",
+        "hero_image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+        "published_at": "2026-11-21T08:30:00Z",
+        "reading_time": 61,
+        "related": [
+          "1e2ff927-74cc-54d2-b2bc-12792e317e7f"
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "Hello Oxleaf",
+          "no_index": false,
+          "og_image": null
+        },
+        "summary": "Updated by the content agent.",
+        "tags": [
+          "news"
+        ],
+        "title": "Hello Oxleaf"
+      },
+      "id": "V02",
+      "slug": "hello-oxleaf"
+    },
+    {
+      "content_type": "article",
+      "expected": [],
+      "fields": {
+        "author_email": "ada@oxleaf.test",
+        "body": {
+          "content": [
+            {
+              "content": [
+                {
+                  "text": "Welcome to Oxleaf.",
+                  "type": "text"
+                }
+              ],
+              "type": "paragraph"
+            }
+          ],
+          "type": "doc"
+        },
+        "category": "74250dfc-f878-5b92-a556-081a30c2a3e3",
+        "cta": null,
+        "featured": true,
+        "format": "standard",
+        "hero_image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+        "published_at": "2026-11-21T08:30:00Z",
+        "reading_time": 2.5,
+        "related": [
+          "1e2ff927-74cc-54d2-b2bc-12792e317e7f"
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "Hello Oxleaf",
+          "no_index": false,
+          "og_image": null
+        },
+        "summary": "Updated by the content agent.",
+        "tags": [
+          "news"
+        ],
+        "title": "Hello Oxleaf"
+      },
+      "id": "V03",
+      "slug": "hello-oxleaf"
+    },
+    {
+      "content_type": "article",
+      "expected": [
+        {
+          "args": {},
+          "key": "validation.email",
+          "path": "author_email",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "author_email": "not-an-email",
+        "body": {
+          "content": [
+            {
+              "content": [
+                {
+                  "text": "Welcome to Oxleaf.",
+                  "type": "text"
+                }
+              ],
+              "type": "paragraph"
+            }
+          ],
+          "type": "doc"
+        },
+        "category": "74250dfc-f878-5b92-a556-081a30c2a3e3",
+        "cta": null,
+        "featured": true,
+        "format": "standard",
+        "hero_image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+        "published_at": "2026-11-21T08:30:00Z",
+        "reading_time": 3,
+        "related": [
+          "1e2ff927-74cc-54d2-b2bc-12792e317e7f"
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "Hello Oxleaf",
+          "no_index": false,
+          "og_image": null
+        },
+        "summary": "Updated by the content agent.",
+        "tags": [
+          "news"
+        ],
+        "title": "Hello Oxleaf"
+      },
+      "id": "V04",
+      "slug": "hello-oxleaf"
+    },
+    {
+      "content_type": "article",
+      "expected": [
+        {
+          "args": {
+            "max": 60
+          },
+          "key": "validation.maxLength",
+          "path": "seo.meta_title",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "author_email": "ada@oxleaf.test",
+        "body": {
+          "content": [
+            {
+              "content": [
+                {
+                  "text": "Welcome to Oxleaf.",
+                  "type": "text"
+                }
+              ],
+              "type": "paragraph"
+            }
+          ],
+          "type": "doc"
+        },
+        "category": "74250dfc-f878-5b92-a556-081a30c2a3e3",
+        "cta": null,
+        "featured": true,
+        "format": "standard",
+        "hero_image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+        "published_at": "2026-11-21T08:30:00Z",
+        "reading_time": 3,
+        "related": [
+          "1e2ff927-74cc-54d2-b2bc-12792e317e7f"
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "no_index": false,
+          "og_image": null
+        },
+        "summary": "Updated by the content agent.",
+        "tags": [
+          "news"
+        ],
+        "title": "Hello Oxleaf"
+      },
+      "id": "V05",
+      "slug": "hello-oxleaf"
+    },
+    {
+      "content_type": "page",
+      "expected": [
+        {
+          "args": {
+            "max": 80
+          },
+          "key": "validation.maxLength",
+          "path": "blocks.e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0.heading",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "blocks": [
+          {
+            "_type": "hero",
+            "_uid": "e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0",
+            "heading": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+            "subheading": "A fast CMS for agencies"
+          },
+          {
+            "_type": "text",
+            "_uid": "4979750a-c81a-58f7-b280-cdf23f330dff",
+            "body": {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "text": "We are a small team building a fast CMS.",
+                      "type": "text"
+                    }
+                  ],
+                  "type": "paragraph"
+                }
+              ],
+              "type": "doc"
+            }
+          },
+          {
+            "_type": "columns",
+            "_uid": "ada903d5-f67d-5a7c-af48-536fbb4fcf14",
+            "columns": [
+              {
+                "_type": "column",
+                "_uid": "1adc4cf2-5cf3-53e3-bc1e-461142e0fa8c",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "38cf0d92-28b1-5855-89ba-467cce939a5a",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "text": "Column one",
+                              "type": "text"
+                            }
+                          ],
+                          "type": "paragraph"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  }
+                ]
+              },
+              {
+                "_type": "column",
+                "_uid": "0e7db29f-47f0-5664-9a52-6747bca25101",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "e1bc2d37-a6bc-5ecd-956a-f86845dadaac",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "text": "Column two",
+                              "type": "text"
+                            }
+                          ],
+                          "type": "paragraph"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  },
+                  {
+                    "_type": "image",
+                    "_uid": "bd2d13d0-1c00-5d6d-973c-752262949d89",
+                    "caption": "",
+                    "image": "8db98931-66d8-504e-b71a-e38570f9c512"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "_type": "quote",
+            "_uid": "fed8b475-a53e-5b29-8cce-47ce4abde181",
+            "author": "Ada",
+            "quote": "Fast to run, fast to ship."
+          },
+          {
+            "_type": "cta",
+            "_uid": "c6b4db03-ec93-59cb-aa5f-821c688416dd",
+            "label": "Contact us",
+            "link": {
+              "leaf": "1551e97b-9dde-51af-a767-328945716c16",
+              "text": null,
+              "type": "page"
+            }
+          }
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "",
+          "no_index": false,
+          "og_image": null
+        },
+        "title": "About us"
+      },
+      "id": "V06",
+      "slug": "about"
+    },
+    {
+      "content_type": "article",
+      "expected": [
+        {
+          "args": {},
+          "key": "validation.required",
+          "path": "category",
+          "tier": "publish"
+        }
+      ],
+      "fields": {
+        "author_email": null,
+        "body": {
+          "content": [
+            {
+              "type": "paragraph"
+            }
+          ],
+          "type": "doc"
+        },
+        "category": null,
+        "cta": null,
+        "featured": false,
+        "format": "standard",
+        "hero_image": null,
+        "published_at": "2026-12-05T09:00:00Z",
+        "reading_time": null,
+        "related": [],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "",
+          "no_index": false,
+          "og_image": null
+        },
+        "summary": "",
+        "tags": [],
+        "title": "Release notes 0.1"
+      },
+      "id": "V07",
+      "slug": "release-notes-0-1"
+    },
+    {
+      "content_type": "page",
+      "expected": [
+        {
+          "args": {
+            "block": "column",
+            "min": 2
+          },
+          "key": "blocks.min",
+          "path": "blocks.ada903d5-f67d-5a7c-af48-536fbb4fcf14.columns",
+          "tier": "publish"
+        }
+      ],
+      "fields": {
+        "blocks": [
+          {
+            "_type": "hero",
+            "_uid": "e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0",
+            "heading": "About Oxleaf",
+            "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+            "subheading": "A fast CMS for agencies"
+          },
+          {
+            "_type": "text",
+            "_uid": "4979750a-c81a-58f7-b280-cdf23f330dff",
+            "body": {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "text": "We are a small team building a fast CMS.",
+                      "type": "text"
+                    }
+                  ],
+                  "type": "paragraph"
+                }
+              ],
+              "type": "doc"
+            }
+          },
+          {
+            "_type": "columns",
+            "_uid": "ada903d5-f67d-5a7c-af48-536fbb4fcf14",
+            "columns": [
+              {
+                "_type": "column",
+                "_uid": "1adc4cf2-5cf3-53e3-bc1e-461142e0fa8c",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "38cf0d92-28b1-5855-89ba-467cce939a5a",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "text": "Column one",
+                              "type": "text"
+                            }
+                          ],
+                          "type": "paragraph"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "_type": "quote",
+            "_uid": "fed8b475-a53e-5b29-8cce-47ce4abde181",
+            "author": "Ada",
+            "quote": "Fast to run, fast to ship."
+          },
+          {
+            "_type": "cta",
+            "_uid": "c6b4db03-ec93-59cb-aa5f-821c688416dd",
+            "label": "Contact us",
+            "link": {
+              "leaf": "1551e97b-9dde-51af-a767-328945716c16",
+              "text": null,
+              "type": "page"
+            }
+          }
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "",
+          "no_index": false,
+          "og_image": null
+        },
+        "title": "About us"
+      },
+      "id": "V08",
+      "slug": "about"
+    },
+    {
+      "content_type": "article",
+      "expected": [],
+      "fields": {
+        "author_email": "ada@oxleaf.test",
+        "body": {
+          "content": [
+            {
+              "content": [
+                {
+                  "text": "Welcome to Oxleaf.",
+                  "type": "text"
+                }
+              ],
+              "type": "paragraph"
+            }
+          ],
+          "type": "doc"
+        },
+        "category": "74250dfc-f878-5b92-a556-081a30c2a3e3",
+        "cta": null,
+        "featured": true,
+        "format": "standard",
+        "hero_image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+        "published_at": "2026-11-21T08:30:00Z",
+        "reading_time": 3,
+        "related": [
+          "1e2ff927-74cc-54d2-b2bc-12792e317e7f"
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "Hello Oxleaf",
+          "no_index": false,
+          "og_image": null
+        },
+        "summary": "Updated by the content agent.",
+        "tags": [
+          "news"
+        ],
+        "title": "Hello Oxleaf"
+      },
+      "id": "V09",
+      "slug": "hello-oxleaf"
+    },
+    {
+      "content_type": "article",
+      "expected": [
+        {
+          "args": {},
+          "key": "validation.required",
+          "path": "title",
+          "tier": "publish"
+        }
+      ],
+      "fields": {
+        "author_email": "ada@oxleaf.test",
+        "body": {
+          "content": [
+            {
+              "content": [
+                {
+                  "text": "Welcome to Oxleaf.",
+                  "type": "text"
+                }
+              ],
+              "type": "paragraph"
+            }
+          ],
+          "type": "doc"
+        },
+        "category": "74250dfc-f878-5b92-a556-081a30c2a3e3",
+        "cta": null,
+        "featured": true,
+        "format": "standard",
+        "hero_image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+        "published_at": "2026-11-21T08:30:00Z",
+        "reading_time": 3,
+        "related": [
+          "1e2ff927-74cc-54d2-b2bc-12792e317e7f"
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "Hello Oxleaf",
+          "no_index": false,
+          "og_image": null
+        },
+        "summary": "Updated by the content agent.",
+        "tags": [
+          "news"
+        ],
+        "title": ""
+      },
+      "id": "V10",
+      "slug": "hello-oxleaf"
+    },
+    {
+      "content_type": "article",
+      "expected": [
+        {
+          "args": {},
+          "key": "validation.required",
+          "path": "title",
+          "tier": "publish"
+        },
+        {
+          "args": {
+            "max": 300
+          },
+          "key": "validation.maxLength",
+          "path": "summary",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "author_email": "ada@oxleaf.test",
+        "body": {
+          "content": [
+            {
+              "content": [
+                {
+                  "text": "Welcome to Oxleaf.",
+                  "type": "text"
+                }
+              ],
+              "type": "paragraph"
+            }
+          ],
+          "type": "doc"
+        },
+        "category": "74250dfc-f878-5b92-a556-081a30c2a3e3",
+        "cta": null,
+        "featured": true,
+        "format": "standard",
+        "hero_image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+        "published_at": "2026-11-21T08:30:00Z",
+        "reading_time": 3,
+        "related": [
+          "1e2ff927-74cc-54d2-b2bc-12792e317e7f"
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "Hello Oxleaf",
+          "no_index": false,
+          "og_image": null
+        },
+        "summary": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "tags": [
+          "news"
+        ],
+        "title": ""
+      },
+      "id": "V11",
+      "slug": "hello-oxleaf"
+    }
+  ]
+}

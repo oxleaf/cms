@@ -1,0 +1,160 @@
+{
+  "validation": [
+    {
+      "id": "V01",
+      "document": "leaf.helloOxleaf@demo-en",
+      "patch": [
+        { "op": "set", "path": [{ "field": "summary" }], "value": { "repeat": "a", "times": 301 } }
+      ]
+    },
+    {
+      "id": "V02",
+      "document": "leaf.helloOxleaf@demo-en",
+      "patch": [{ "op": "set", "path": [{ "field": "reading_time" }], "value": 61 }]
+    },
+    {
+      "id": "V03",
+      "document": "leaf.helloOxleaf@demo-en",
+      "patch": [{ "op": "set", "path": [{ "field": "reading_time" }], "value": 2.5 }]
+    },
+    {
+      "id": "V04",
+      "document": "leaf.helloOxleaf@demo-en",
+      "patch": [{ "op": "set", "path": [{ "field": "author_email" }], "value": "not-an-email" }]
+    },
+    {
+      "id": "V05",
+      "document": "leaf.helloOxleaf@demo-en",
+      "patch": [
+        {
+          "op": "set",
+          "path": [{ "field": "seo" }, { "field": "meta_title" }],
+          "value": { "repeat": "a", "times": 61 }
+        }
+      ]
+    },
+    {
+      "id": "V06",
+      "document": "leaf.about@demo-en",
+      "patch": [
+        {
+          "op": "set",
+          "path": [{ "field": "blocks" }, { "uid": "uid.aboutHero" }, { "field": "heading" }],
+          "value": { "repeat": "a", "times": 81 }
+        }
+      ]
+    },
+    { "id": "V07", "document": "leaf.releaseNotes@demo-en", "patch": [] },
+    {
+      "id": "V08",
+      "document": "leaf.about@demo-en",
+      "patch": [
+        {
+          "op": "remove_at",
+          "path": [{ "field": "blocks" }, { "uid": "uid.aboutColumns" }, { "field": "columns" }],
+          "index": 1
+        }
+      ]
+    },
+    { "id": "V09", "document": "leaf.helloOxleaf@demo-en", "patch": [] },
+    {
+      "id": "V10",
+      "document": "leaf.helloOxleaf@demo-en",
+      "patch": [{ "op": "set", "path": [{ "field": "title" }], "value": "" }]
+    },
+    {
+      "id": "V11",
+      "document": "leaf.helloOxleaf@demo-en",
+      "patch": [
+        { "op": "set", "path": [{ "field": "summary" }], "value": { "repeat": "a", "times": 301 } },
+        { "op": "set", "path": [{ "field": "title" }], "value": "" }
+      ]
+    }
+  ],
+  "richtext": [
+    {
+      "id": "R01",
+      "profile": "article.body",
+      "input": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              { "type": "text", "text": "a", "marks": [{ "type": "bold" }] },
+              { "type": "text", "text": "b", "marks": [{ "type": "bold" }] }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "R02",
+      "profile": "article.body",
+      "input": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              { "type": "text", "text": "a", "marks": [{ "type": "italic" }, { "type": "bold" }] }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "R03",
+      "profile": "article.body",
+      "input": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "a",
+                "marks": [{ "type": "bold" }, { "type": "italic" }, { "type": "bold" }]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "R04",
+      "profile": "article.body",
+      "input": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              { "type": "text", "text": "a" },
+              { "type": "text", "text": "" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "R05",
+      "profile": "article.body",
+      "input": {
+        "type": "doc",
+        "content": [
+          { "type": "paragraph", "content": [{ "type": "text", "text": "Welcome to Oxleaf." }] }
+        ]
+      }
+    }
+  ],
+  "slugs": [
+    "Hello Oxleaf",
+    "Categorieën",
+    "Release notes 0.1",
+    "  Spring -- campaign!  ",
+    "Crème brûlée",
+    "A & B"
+  ]
+}

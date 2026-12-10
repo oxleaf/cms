@@ -1908,13 +1908,17 @@ async fn a_session_carrying_request_is_signed_in_and_names_the_admin_origin_on_a
     let app = TestApp::builder()
         .fixture(Fixture::Ux)
         .routing(|routing| {
+            // The admin's host serves `/admin/...`, so the routes sit in its route domain, beside
+            // the admin's own routes, where the more specific path wins.
             routing.routes(|router| {
-                router
-                    .get("/admin/whoami", signed_in_as)
-                    .middleware(Authenticate::via::<AdminSessions>());
-                router
-                    .post("/admin/whoami", signed_in_as)
-                    .middleware(Authenticate::via::<AdminSessions>());
+                router.domain("localhost").group(|router| {
+                    router
+                        .get("/admin/whoami", signed_in_as)
+                        .middleware(Authenticate::via::<AdminSessions>());
+                    router
+                        .post("/admin/whoami", signed_in_as)
+                        .middleware(Authenticate::via::<AdminSessions>());
+                });
             });
         })
         .build()
@@ -2095,4 +2099,25 @@ async fn ac_harn_40_run_scheduler_runs_the_scheduled_publish_of_spring() {
         .await
         .expect("ada reads spring");
     assert_eq!(detail["status"], "published", "{detail:#}");
+}
+
+#[laravel::test]
+async fn ac_harn_34_a_session_request_reaches_the_admin_transport() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let signed_in = app
+        .as_user("paula")
+        .request("POST", "/admin/api/reads/session_get")
+        .json(json!({}))
+        .send()
+        .await;
+    let guest = app
+        .request("POST", "/admin/api/reads/session_get")
+        .json(json!({}))
+        .send()
+        .await;
+
+    assert_eq!(signed_in.status, 200, "{}", signed_in.text());
+    assert_eq!(guest.status, 401, "{}", guest.text());
+    assert_eq!(guest.json()["error"]["kind"], "unauthenticated");
 }

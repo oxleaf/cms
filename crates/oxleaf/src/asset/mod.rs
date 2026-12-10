@@ -80,6 +80,7 @@ pub use self::folder::{
 pub use self::generate::GenerateTransforms;
 pub(crate) use self::generate::{TransformsReport, TransformsRun, run_transforms};
 pub use self::import::{ImportAsset, ImportDerivatives, ImportTrashed, import};
+pub(crate) use self::read::summaries as asset_summaries;
 pub use self::read::{AssetGet, AssetList, AssetPage};
 pub use self::resolve::{ImageSource, ResolvedAsset, ResolvedTransform, resolve};
 pub use self::rows::{AssetState, lookup};

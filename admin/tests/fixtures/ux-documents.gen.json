@@ -1,0 +1,2388 @@
+{
+  "leaf.about@demo-en": {
+    "can": [
+      "view",
+      "edit",
+      "publish",
+      "delete",
+      "move"
+    ],
+    "content_type": "page",
+    "draft": {
+      "revision": 2,
+      "updated_at": "2026-11-10T09:00:00Z",
+      "updated_by": {
+        "kind": "user",
+        "name": "Ada Admin",
+        "user": "122e79d8-c9d2-54ad-bf36-a4d5a86547af"
+      }
+    },
+    "enabled": true,
+    "fields": {
+      "blocks": [
+        {
+          "_type": "hero",
+          "_uid": "e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0",
+          "heading": "About Oxleaf",
+          "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+          "subheading": "A fast CMS for agencies"
+        },
+        {
+          "_type": "text",
+          "_uid": "4979750a-c81a-58f7-b280-cdf23f330dff",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "We are a small team building a fast CMS.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "columns",
+          "_uid": "ada903d5-f67d-5a7c-af48-536fbb4fcf14",
+          "columns": [
+            {
+              "_type": "column",
+              "_uid": "1adc4cf2-5cf3-53e3-bc1e-461142e0fa8c",
+              "content": [
+                {
+                  "_type": "text",
+                  "_uid": "38cf0d92-28b1-5855-89ba-467cce939a5a",
+                  "body": {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Column one",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "doc"
+                  }
+                }
+              ]
+            },
+            {
+              "_type": "column",
+              "_uid": "0e7db29f-47f0-5664-9a52-6747bca25101",
+              "content": [
+                {
+                  "_type": "text",
+                  "_uid": "e1bc2d37-a6bc-5ecd-956a-f86845dadaac",
+                  "body": {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Column two",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "doc"
+                  }
+                },
+                {
+                  "_type": "image",
+                  "_uid": "bd2d13d0-1c00-5d6d-973c-752262949d89",
+                  "caption": "",
+                  "image": "8db98931-66d8-504e-b71a-e38570f9c512"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "_type": "quote",
+          "_uid": "fed8b475-a53e-5b29-8cce-47ce4abde181",
+          "author": "Ada",
+          "quote": "Fast to run, fast to ship."
+        },
+        {
+          "_type": "cta",
+          "_uid": "c6b4db03-ec93-59cb-aa5f-821c688416dd",
+          "label": "Contact us",
+          "link": {
+            "leaf": "1551e97b-9dde-51af-a767-328945716c16",
+            "text": null,
+            "type": "page"
+          }
+        }
+      ],
+      "seo": {
+        "meta_description": "",
+        "meta_title": "",
+        "no_index": false,
+        "og_image": null
+      },
+      "title": "About us"
+    },
+    "has_children": true,
+    "leaf": "350ab8c9-b717-58f4-a47e-aec78bb8e198",
+    "live": {
+      "published_at": "2026-11-10T09:05:00Z",
+      "revision": 2
+    },
+    "localizations": [
+      {
+        "disabled_via": null,
+        "path": "/about",
+        "site": "demo-en",
+        "slug": "about",
+        "state": "enabled",
+        "status": "published",
+        "url": "http://localhost:8000/about"
+      },
+      {
+        "disabled_via": null,
+        "path": "/over-ons",
+        "site": "demo-nl",
+        "slug": "over-ons",
+        "state": "enabled",
+        "status": "changed",
+        "url": "http://localhost:8000/nl/over-ons"
+      }
+    ],
+    "parent": "70ad2391-95fc-5408-8a3f-4204513ba477",
+    "path": "/about",
+    "problems": [],
+    "publish_at": null,
+    "schedule": null,
+    "site": "demo-en",
+    "site_group": "demo",
+    "slug": "about",
+    "status": "published",
+    "title": "About us",
+    "title_site": "demo-en",
+    "unpublish_at": null,
+    "updated_at": "2026-11-10T09:00:00Z",
+    "url": "http://localhost:8000/about",
+    "variant": "draft",
+    "version": 1
+  },
+  "leaf.about@demo-nl": {
+    "can": [
+      "view",
+      "edit",
+      "publish",
+      "delete",
+      "move"
+    ],
+    "content_type": "page",
+    "draft": {
+      "revision": 3,
+      "updated_at": "2026-11-10T09:10:00Z",
+      "updated_by": {
+        "kind": "user",
+        "name": "Ada Admin",
+        "user": "122e79d8-c9d2-54ad-bf36-a4d5a86547af"
+      }
+    },
+    "enabled": true,
+    "fields": {
+      "blocks": [
+        {
+          "_type": "hero",
+          "_uid": "e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0",
+          "heading": "Over Oxleaf",
+          "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+          "subheading": "Een snel CMS voor bureaus"
+        },
+        {
+          "_type": "text",
+          "_uid": "4979750a-c81a-58f7-b280-cdf23f330dff",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Wij zijn een klein team dat een snel CMS bouwt.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "columns",
+          "_uid": "ada903d5-f67d-5a7c-af48-536fbb4fcf14",
+          "columns": [
+            {
+              "_type": "column",
+              "_uid": "1adc4cf2-5cf3-53e3-bc1e-461142e0fa8c",
+              "content": [
+                {
+                  "_type": "text",
+                  "_uid": "38cf0d92-28b1-5855-89ba-467cce939a5a",
+                  "body": {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Kolom één",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "doc"
+                  }
+                }
+              ]
+            },
+            {
+              "_type": "column",
+              "_uid": "0e7db29f-47f0-5664-9a52-6747bca25101",
+              "content": [
+                {
+                  "_type": "text",
+                  "_uid": "e1bc2d37-a6bc-5ecd-956a-f86845dadaac",
+                  "body": {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Kolom twee",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "doc"
+                  }
+                },
+                {
+                  "_type": "image",
+                  "_uid": "bd2d13d0-1c00-5d6d-973c-752262949d89",
+                  "caption": "",
+                  "image": "8db98931-66d8-504e-b71a-e38570f9c512"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "_type": "quote",
+          "_uid": "fed8b475-a53e-5b29-8cce-47ce4abde181",
+          "author": "Ada",
+          "quote": "Snel in gebruik, snel live."
+        },
+        {
+          "_type": "cta",
+          "_uid": "c6b4db03-ec93-59cb-aa5f-821c688416dd",
+          "label": "Neem contact op",
+          "link": {
+            "leaf": "1551e97b-9dde-51af-a767-328945716c16",
+            "text": null,
+            "type": "page"
+          }
+        }
+      ],
+      "seo": {
+        "meta_description": "",
+        "meta_title": "",
+        "no_index": false,
+        "og_image": null
+      },
+      "title": "Over ons"
+    },
+    "has_children": true,
+    "leaf": "350ab8c9-b717-58f4-a47e-aec78bb8e198",
+    "live": {
+      "published_at": "2026-11-10T09:05:00Z",
+      "revision": 2
+    },
+    "localizations": [
+      {
+        "disabled_via": null,
+        "path": "/about",
+        "site": "demo-en",
+        "slug": "about",
+        "state": "enabled",
+        "status": "published",
+        "url": "http://localhost:8000/about"
+      },
+      {
+        "disabled_via": null,
+        "path": "/over-ons",
+        "site": "demo-nl",
+        "slug": "over-ons",
+        "state": "enabled",
+        "status": "changed",
+        "url": "http://localhost:8000/nl/over-ons"
+      }
+    ],
+    "parent": "70ad2391-95fc-5408-8a3f-4204513ba477",
+    "path": "/over-ons",
+    "problems": [],
+    "publish_at": null,
+    "schedule": null,
+    "site": "demo-nl",
+    "site_group": "demo",
+    "slug": "over-ons",
+    "status": "changed",
+    "title": "Over ons",
+    "title_site": "demo-nl",
+    "unpublish_at": null,
+    "updated_at": "2026-11-10T09:10:00Z",
+    "url": "http://localhost:8000/nl/over-ons",
+    "variant": "draft",
+    "version": 2
+  },
+  "leaf.helloOxleaf@demo-en": {
+    "can": [
+      "view",
+      "edit",
+      "publish",
+      "delete",
+      "move"
+    ],
+    "content_type": "article",
+    "draft": {
+      "revision": 3,
+      "updated_at": "2026-11-27T07:15:00Z",
+      "updated_by": {
+        "kind": "token",
+        "name": "Paula Publisher",
+        "token": "0433f904-0000-553c-b795-d8a7151578a0",
+        "token_name": "Content agent",
+        "user": "7edc80e3-d52d-5236-bef7-6aee3e251ef5"
+      }
+    },
+    "enabled": true,
+    "fields": {
+      "author_email": "ada@oxleaf.test",
+      "body": {
+        "content": [
+          {
+            "content": [
+              {
+                "text": "Welcome to Oxleaf.",
+                "type": "text"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ],
+        "type": "doc"
+      },
+      "category": "74250dfc-f878-5b92-a556-081a30c2a3e3",
+      "cta": null,
+      "featured": true,
+      "format": "standard",
+      "hero_image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+      "published_at": "2026-11-21T08:30:00Z",
+      "reading_time": 3,
+      "related": [
+        "1e2ff927-74cc-54d2-b2bc-12792e317e7f"
+      ],
+      "seo": {
+        "meta_description": "",
+        "meta_title": "Hello Oxleaf",
+        "no_index": false,
+        "og_image": null
+      },
+      "summary": "Updated by the content agent.",
+      "tags": [
+        "news"
+      ],
+      "title": "Hello Oxleaf"
+    },
+    "has_children": false,
+    "leaf": "98a463e7-743c-59b7-af1a-f0024e3e1a5a",
+    "live": {
+      "published_at": "2026-11-21T08:30:00Z",
+      "revision": 2
+    },
+    "localizations": [
+      {
+        "disabled_via": null,
+        "path": "/news/hello-oxleaf",
+        "site": "demo-en",
+        "slug": "hello-oxleaf",
+        "state": "enabled",
+        "status": "changed",
+        "url": "http://localhost:8000/news/hello-oxleaf"
+      },
+      {
+        "disabled_via": null,
+        "path": "/nieuws/hallo-oxleaf",
+        "site": "demo-nl",
+        "slug": "hallo-oxleaf",
+        "state": "enabled",
+        "status": "published",
+        "url": "http://localhost:8000/nl/nieuws/hallo-oxleaf"
+      }
+    ],
+    "parent": "3985f250-3f76-5b27-80a9-3eb2dc65169e",
+    "path": "/news/hello-oxleaf",
+    "problems": [],
+    "publish_at": null,
+    "schedule": null,
+    "site": "demo-en",
+    "site_group": "demo",
+    "slug": "hello-oxleaf",
+    "status": "changed",
+    "title": "Hello Oxleaf",
+    "title_site": "demo-en",
+    "unpublish_at": null,
+    "updated_at": "2026-11-27T07:15:00Z",
+    "url": "http://localhost:8000/news/hello-oxleaf",
+    "variant": "draft",
+    "version": 2
+  },
+  "leaf.helloOxleaf@demo-nl": {
+    "can": [
+      "view",
+      "edit",
+      "publish",
+      "delete",
+      "move"
+    ],
+    "content_type": "article",
+    "draft": {
+      "revision": 2,
+      "updated_at": "2026-11-10T09:00:00Z",
+      "updated_by": {
+        "kind": "user",
+        "name": "Ada Admin",
+        "user": "122e79d8-c9d2-54ad-bf36-a4d5a86547af"
+      }
+    },
+    "enabled": true,
+    "fields": {
+      "author_email": null,
+      "body": {
+        "content": [
+          {
+            "content": [
+              {
+                "text": "Welkom bij Oxleaf.",
+                "type": "text"
+              }
+            ],
+            "type": "paragraph"
+          }
+        ],
+        "type": "doc"
+      },
+      "category": "74250dfc-f878-5b92-a556-081a30c2a3e3",
+      "cta": null,
+      "featured": true,
+      "format": "standard",
+      "hero_image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+      "published_at": "2026-11-21T08:30:00Z",
+      "reading_time": null,
+      "related": [
+        "1e2ff927-74cc-54d2-b2bc-12792e317e7f"
+      ],
+      "seo": {
+        "meta_description": "",
+        "meta_title": "Hallo Oxleaf",
+        "no_index": false,
+        "og_image": null
+      },
+      "summary": "Ons eerste artikel.",
+      "tags": [],
+      "title": "Hallo Oxleaf"
+    },
+    "has_children": false,
+    "leaf": "98a463e7-743c-59b7-af1a-f0024e3e1a5a",
+    "live": {
+      "published_at": "2026-11-10T09:05:00Z",
+      "revision": 2
+    },
+    "localizations": [
+      {
+        "disabled_via": null,
+        "path": "/news/hello-oxleaf",
+        "site": "demo-en",
+        "slug": "hello-oxleaf",
+        "state": "enabled",
+        "status": "changed",
+        "url": "http://localhost:8000/news/hello-oxleaf"
+      },
+      {
+        "disabled_via": null,
+        "path": "/nieuws/hallo-oxleaf",
+        "site": "demo-nl",
+        "slug": "hallo-oxleaf",
+        "state": "enabled",
+        "status": "published",
+        "url": "http://localhost:8000/nl/nieuws/hallo-oxleaf"
+      }
+    ],
+    "parent": "3985f250-3f76-5b27-80a9-3eb2dc65169e",
+    "path": "/nieuws/hallo-oxleaf",
+    "problems": [],
+    "publish_at": null,
+    "schedule": null,
+    "site": "demo-nl",
+    "site_group": "demo",
+    "slug": "hallo-oxleaf",
+    "status": "published",
+    "title": "Hallo Oxleaf",
+    "title_site": "demo-nl",
+    "unpublish_at": null,
+    "updated_at": "2026-11-10T09:00:00Z",
+    "url": "http://localhost:8000/nl/nieuws/hallo-oxleaf",
+    "variant": "draft",
+    "version": 1
+  },
+  "leaf.home@demo-en": {
+    "can": [
+      "view",
+      "edit",
+      "publish",
+      "delete",
+      "move"
+    ],
+    "content_type": "page",
+    "draft": {
+      "revision": 2,
+      "updated_at": "2026-11-10T09:00:00Z",
+      "updated_by": {
+        "kind": "user",
+        "name": "Ada Admin",
+        "user": "122e79d8-c9d2-54ad-bf36-a4d5a86547af"
+      }
+    },
+    "enabled": true,
+    "fields": {
+      "blocks": [],
+      "seo": {
+        "meta_description": "",
+        "meta_title": "",
+        "no_index": false,
+        "og_image": null
+      },
+      "title": "Home"
+    },
+    "has_children": true,
+    "leaf": "70ad2391-95fc-5408-8a3f-4204513ba477",
+    "live": {
+      "published_at": "2026-11-10T09:05:00Z",
+      "revision": 2
+    },
+    "localizations": [
+      {
+        "disabled_via": null,
+        "path": "/",
+        "site": "demo-en",
+        "slug": "",
+        "state": "enabled",
+        "status": "published",
+        "url": "http://localhost:8000/"
+      },
+      {
+        "disabled_via": null,
+        "path": "/",
+        "site": "demo-nl",
+        "slug": "",
+        "state": "enabled",
+        "status": "published",
+        "url": "http://localhost:8000/nl/"
+      }
+    ],
+    "parent": null,
+    "path": "/",
+    "problems": [],
+    "publish_at": null,
+    "schedule": null,
+    "site": "demo-en",
+    "site_group": "demo",
+    "slug": "",
+    "status": "published",
+    "title": "Home",
+    "title_site": "demo-en",
+    "unpublish_at": null,
+    "updated_at": "2026-11-10T09:00:00Z",
+    "url": "http://localhost:8000/",
+    "variant": "draft",
+    "version": 1
+  },
+  "leaf.longPage@demo-en": {
+    "can": [
+      "view",
+      "edit",
+      "publish",
+      "delete",
+      "move"
+    ],
+    "content_type": "page",
+    "draft": {
+      "revision": 2,
+      "updated_at": "2026-11-10T09:00:00Z",
+      "updated_by": {
+        "kind": "user",
+        "name": "Ada Admin",
+        "user": "122e79d8-c9d2-54ad-bf36-a4d5a86547af"
+      }
+    },
+    "enabled": true,
+    "fields": {
+      "blocks": [
+        {
+          "_type": "text",
+          "_uid": "e674ba56-3120-50db-a5ab-69818aecf9db",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 01",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "ec3f6100-e032-541a-8954-9c14763c35e7",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 02",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "9cf3705a-ad00-569b-b6dd-9317fc826063",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 03",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "5241831c-9edf-5842-9812-5372d4da1033",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 04",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "columns",
+          "_uid": "aed922b3-dc51-594d-b38a-a02d14ef84de",
+          "columns": [
+            {
+              "_type": "column",
+              "_uid": "278aa7b9-458e-50ae-af84-91c10e2e620a",
+              "content": [
+                {
+                  "_type": "text",
+                  "_uid": "9512e4d6-2c3e-5892-9d4e-be02481f3c64",
+                  "body": {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Column 01 left",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "doc"
+                  }
+                }
+              ]
+            },
+            {
+              "_type": "column",
+              "_uid": "88148359-5fbd-5840-98d5-7ad6895a2e2a",
+              "content": [
+                {
+                  "_type": "text",
+                  "_uid": "71cb95e9-91e1-5a0a-9dd9-27a384c0f176",
+                  "body": {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Column 01 right",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "doc"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "_type": "image",
+          "_uid": "5843b293-9ca5-5a5a-a24c-57bf84cbebcb",
+          "caption": "",
+          "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1"
+        },
+        {
+          "_type": "text",
+          "_uid": "45f20728-6e0c-5438-b2f9-6baaffb6d534",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 05",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "b5f48792-0895-5e49-b6a8-30248e6cc7fe",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 06",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "f6a42fdc-6e3e-5f2f-9792-c4c3b52cf5ce",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 07",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "c911e5b3-5898-5b86-a3d8-e25da6a19b51",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 08",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "columns",
+          "_uid": "38f97ad5-cc99-5ba0-866c-d85f02d9d440",
+          "columns": [
+            {
+              "_type": "column",
+              "_uid": "38f01292-6dee-5b80-98b1-eda4d72ec581",
+              "content": [
+                {
+                  "_type": "text",
+                  "_uid": "499caf8e-b8e9-5124-8097-32c59eec23bc",
+                  "body": {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Column 02 left",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "doc"
+                  }
+                }
+              ]
+            },
+            {
+              "_type": "column",
+              "_uid": "305a97f0-eb21-5b96-a48b-75c56abe409b",
+              "content": [
+                {
+                  "_type": "text",
+                  "_uid": "772d06b7-9c0a-5323-bb1b-9c60cc78fced",
+                  "body": {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Column 02 right",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "doc"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "_type": "image",
+          "_uid": "44c9d818-fa0c-5ddd-a062-4039b4ea0080",
+          "caption": "",
+          "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1"
+        },
+        {
+          "_type": "text",
+          "_uid": "33135c7b-b6d3-5a33-9bbf-4cc3d3563eb0",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 09",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "2e49dd0a-2b78-523c-9596-dfaa1f05316b",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 10",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "4648137c-6214-509d-998f-ea29fe1bc2d8",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 11",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "22be85ba-e89a-5d38-8360-348f33f98fc0",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 12",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "columns",
+          "_uid": "fb8ef4bb-f36e-5b4c-a73b-e818b4573a0f",
+          "columns": [
+            {
+              "_type": "column",
+              "_uid": "f87b8fe9-8579-539d-9e02-b8734ba97176",
+              "content": [
+                {
+                  "_type": "text",
+                  "_uid": "aa27b8da-8399-5887-b11b-c144a6ffeac7",
+                  "body": {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Column 03 left",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "doc"
+                  }
+                }
+              ]
+            },
+            {
+              "_type": "column",
+              "_uid": "cf03be82-46ee-595d-8b81-11b4f7350a4a",
+              "content": [
+                {
+                  "_type": "text",
+                  "_uid": "67cfb506-62b4-5314-a5e2-b1334211c054",
+                  "body": {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Column 03 right",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "doc"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "_type": "image",
+          "_uid": "f82d9f9c-1118-5fd4-8f8c-78f0542e2a9f",
+          "caption": "",
+          "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1"
+        },
+        {
+          "_type": "text",
+          "_uid": "63f4d0f9-65ed-5f9f-8d6b-232fda18f20e",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 13",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "5e52bc3c-0bf5-5e39-a435-56547d071f2a",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 14",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "bce68c45-e2d9-5b67-badd-63414d211875",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 15",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "f24207a5-c98c-5f8f-80cf-772c30b82241",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 16",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "columns",
+          "_uid": "f1bfccfb-668a-550a-9223-bc5a495a6b60",
+          "columns": [
+            {
+              "_type": "column",
+              "_uid": "8da2b9c6-e273-5994-847f-68d3ccec7288",
+              "content": [
+                {
+                  "_type": "text",
+                  "_uid": "e54d2bbc-7f3a-5889-8e37-69bbcd59a0c7",
+                  "body": {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Column 04 left",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "doc"
+                  }
+                }
+              ]
+            },
+            {
+              "_type": "column",
+              "_uid": "39e93573-a7b1-5fcc-a543-e364ca813318",
+              "content": [
+                {
+                  "_type": "text",
+                  "_uid": "bed7b383-7c2d-5d92-acfd-16c1d1995267",
+                  "body": {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Column 04 right",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "doc"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "_type": "image",
+          "_uid": "46be4fb5-68ac-5ca9-bbe0-c4e1ebd6a638",
+          "caption": "",
+          "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1"
+        },
+        {
+          "_type": "text",
+          "_uid": "e8df58a3-b069-57fc-9f11-94593a568452",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 17",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "6ccd95c6-cb1d-54ca-866a-f06e1381072e",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 18",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "75652b9c-0ce2-5bd5-9b6d-2c482a3251ad",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 19",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "24db78f9-ddb7-50df-b5db-5a111bbfbad6",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 20",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "columns",
+          "_uid": "e77afba4-c3e7-5dd0-a232-083a0f7f62b1",
+          "columns": [
+            {
+              "_type": "column",
+              "_uid": "b7425cf8-a619-5c05-a58b-ea55a5e36168",
+              "content": [
+                {
+                  "_type": "text",
+                  "_uid": "fd7ba770-8ad4-5b66-9ae8-69ce4d0cda40",
+                  "body": {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Column 05 left",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "doc"
+                  }
+                }
+              ]
+            },
+            {
+              "_type": "column",
+              "_uid": "b3bc8ac0-d771-5a94-9f6e-c2d3b260993f",
+              "content": [
+                {
+                  "_type": "text",
+                  "_uid": "9a251e67-f7aa-5746-8fdc-13e6d84e55bf",
+                  "body": {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Column 05 right",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "doc"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "_type": "image",
+          "_uid": "6013afbd-2cc5-5791-9fed-135abf92700b",
+          "caption": "",
+          "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1"
+        },
+        {
+          "_type": "text",
+          "_uid": "1bf363fe-a0dc-5e23-98e7-5198b4840941",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 21",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "d4137850-7822-5666-ba2b-cc68a192f8da",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 22",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "bede9ecf-d23f-5e5f-8440-fdcc2bd8953a",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 23",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "2d3f8783-83cb-5dab-9bcd-c3553fc0fa8e",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 24",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "columns",
+          "_uid": "09e29f03-7686-5897-b735-66c307206802",
+          "columns": [
+            {
+              "_type": "column",
+              "_uid": "121c72bc-d69e-5a0b-b639-f5b48db974b1",
+              "content": [
+                {
+                  "_type": "text",
+                  "_uid": "07834316-2945-593b-973a-0603bd183e45",
+                  "body": {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Column 06 left",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "doc"
+                  }
+                }
+              ]
+            },
+            {
+              "_type": "column",
+              "_uid": "311d2cf4-9df5-55cf-b09e-fb17c6586973",
+              "content": [
+                {
+                  "_type": "text",
+                  "_uid": "eda0275c-e97e-54b2-9c5a-3581d4cb49bb",
+                  "body": {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Column 06 right",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "doc"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "_type": "image",
+          "_uid": "4085195b-04dc-5b17-879c-20c74c22df4a",
+          "caption": "",
+          "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1"
+        },
+        {
+          "_type": "text",
+          "_uid": "40468b2f-5164-5817-a408-cf8994b511c3",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 25",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "d69fcb85-3330-5f7a-9b51-03baf0fc0fde",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 26",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "adc07809-95a1-5a43-8fdc-78cafe8ebfc8",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 27",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "fd1eb4c5-ed8b-5533-a6fb-7dab057814d6",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 28",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "columns",
+          "_uid": "c7166215-1ffd-554a-94a6-1a82f6a18e6a",
+          "columns": [
+            {
+              "_type": "column",
+              "_uid": "cce8d787-501a-513d-a3f6-1932f6a0a65a",
+              "content": [
+                {
+                  "_type": "text",
+                  "_uid": "bce00034-9b4f-53f8-96e7-cb69827b8c9f",
+                  "body": {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Column 07 left",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "doc"
+                  }
+                }
+              ]
+            },
+            {
+              "_type": "column",
+              "_uid": "206d8120-10db-5bb5-af20-cf019cc76ae0",
+              "content": [
+                {
+                  "_type": "text",
+                  "_uid": "92506926-2795-575e-a483-5933769221ee",
+                  "body": {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Column 07 right",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "doc"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "_type": "image",
+          "_uid": "f44e9092-d71d-53df-ad4f-3a5595712842",
+          "caption": "",
+          "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1"
+        },
+        {
+          "_type": "text",
+          "_uid": "958645f5-6d0a-5f2e-aef3-50559bfd5c3e",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 29",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "154fb9dc-95c1-5b0e-a0a8-04190a8bb85f",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 30",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "311ae0b6-20f4-556a-bafe-dd391723668c",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 31",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "4f4a73fa-c61d-54a2-87dd-579a1193e463",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 32",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "columns",
+          "_uid": "1c76614f-e8b3-508b-b2b9-5a13bcd3bb74",
+          "columns": [
+            {
+              "_type": "column",
+              "_uid": "c0f5eb5b-b7c6-5ad3-bafd-5dbe2524d5d5",
+              "content": [
+                {
+                  "_type": "text",
+                  "_uid": "092caece-8334-514a-9928-21b24f7ba1ac",
+                  "body": {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Column 08 left",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "doc"
+                  }
+                }
+              ]
+            },
+            {
+              "_type": "column",
+              "_uid": "515c3e22-03e7-57d0-9f5d-04eab8d459e8",
+              "content": [
+                {
+                  "_type": "text",
+                  "_uid": "c84a58c0-8985-5a7d-866a-057ae8a622d5",
+                  "body": {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Column 08 right",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "doc"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "_type": "image",
+          "_uid": "31e6db5b-e947-5b07-9497-5204d42ffb92",
+          "caption": "",
+          "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1"
+        },
+        {
+          "_type": "text",
+          "_uid": "dcb234d8-f2be-51d3-b4f2-80daf0f69e73",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 33",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "42a2ed6c-6868-5c13-bdad-dd9f0222d11c",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 34",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "3d785b68-32ba-51bc-ac4e-7e4c7ce147c6",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 35",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "980067fb-429f-5df0-886d-5dd6c075009e",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 36",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "columns",
+          "_uid": "106123c4-d765-5b8b-b30d-dd1b110e9afe",
+          "columns": [
+            {
+              "_type": "column",
+              "_uid": "d61a37f2-bac8-5e37-b5a3-4681438ccd82",
+              "content": [
+                {
+                  "_type": "text",
+                  "_uid": "b17ab37e-2dd6-5af6-b2de-7e75c2c8686a",
+                  "body": {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Column 09 left",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "doc"
+                  }
+                }
+              ]
+            },
+            {
+              "_type": "column",
+              "_uid": "aa481716-b589-57b6-9546-9167f732c6d2",
+              "content": [
+                {
+                  "_type": "text",
+                  "_uid": "da1f3e2f-7a2c-5f5e-9342-f27c6a98682d",
+                  "body": {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Column 09 right",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "doc"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "_type": "image",
+          "_uid": "45c2cf1c-7790-5138-9aeb-8999964eb031",
+          "caption": "",
+          "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1"
+        },
+        {
+          "_type": "text",
+          "_uid": "9bc9b539-5a2d-5049-a648-377eb61a568b",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 37",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "5b948546-dcc2-511e-bb68-470a1a3fc797",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 38",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "a7ab50a4-c96a-5c99-8192-17922de248d1",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 39",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "text",
+          "_uid": "10ef2445-e322-5af5-acf6-35dafa7c87ee",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "Paragraph 40",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "columns",
+          "_uid": "1f2e4e60-b535-5cb7-a1b4-209bd9720b93",
+          "columns": [
+            {
+              "_type": "column",
+              "_uid": "e5ba803f-20da-5b69-8a7f-d577fa313817",
+              "content": [
+                {
+                  "_type": "text",
+                  "_uid": "69b8ba65-818e-5b76-9e60-3764bba78b75",
+                  "body": {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Column 10 left",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "doc"
+                  }
+                }
+              ]
+            },
+            {
+              "_type": "column",
+              "_uid": "e34f6fe2-b30e-5ffd-b971-c251223ce57e",
+              "content": [
+                {
+                  "_type": "text",
+                  "_uid": "bd953338-7a4a-5492-83f4-2a30bdb66abe",
+                  "body": {
+                    "content": [
+                      {
+                        "content": [
+                          {
+                            "text": "Column 10 right",
+                            "type": "text"
+                          }
+                        ],
+                        "type": "paragraph"
+                      }
+                    ],
+                    "type": "doc"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "_type": "image",
+          "_uid": "69cae44d-20e5-5731-9106-ddf255c2ad3d",
+          "caption": "",
+          "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1"
+        }
+      ],
+      "seo": {
+        "meta_description": "",
+        "meta_title": "",
+        "no_index": false,
+        "og_image": null
+      },
+      "title": "Long page"
+    },
+    "has_children": false,
+    "leaf": "ff6baedd-8ad6-5471-a0d5-32327ec9c815",
+    "live": {
+      "published_at": "2026-11-10T09:05:00Z",
+      "revision": 2
+    },
+    "localizations": [
+      {
+        "disabled_via": null,
+        "path": "/long-page",
+        "site": "demo-en",
+        "slug": "long-page",
+        "state": "enabled",
+        "status": "published",
+        "url": "http://localhost:8000/long-page"
+      },
+      {
+        "disabled_via": null,
+        "path": null,
+        "site": "demo-nl",
+        "slug": null,
+        "state": "absent",
+        "status": "disabled",
+        "url": null
+      }
+    ],
+    "parent": "70ad2391-95fc-5408-8a3f-4204513ba477",
+    "path": "/long-page",
+    "problems": [],
+    "publish_at": null,
+    "schedule": null,
+    "site": "demo-en",
+    "site_group": "demo",
+    "slug": "long-page",
+    "status": "published",
+    "title": "Long page",
+    "title_site": "demo-en",
+    "unpublish_at": null,
+    "updated_at": "2026-11-10T09:00:00Z",
+    "url": "http://localhost:8000/long-page",
+    "variant": "draft",
+    "version": 1
+  },
+  "leaf.mainMenu@demo-en": {
+    "can": [
+      "view",
+      "edit",
+      "publish",
+      "delete",
+      "move"
+    ],
+    "content_type": "menu",
+    "draft": {
+      "revision": 2,
+      "updated_at": "2026-11-10T09:00:00Z",
+      "updated_by": {
+        "kind": "user",
+        "name": "Ada Admin",
+        "user": "122e79d8-c9d2-54ad-bf36-a4d5a86547af"
+      }
+    },
+    "enabled": true,
+    "fields": {
+      "items": [
+        {
+          "_uid": "d2edb118-a1d0-5f79-9b4e-2b09ae1f69ba",
+          "label": "Home",
+          "link": {
+            "leaf": "70ad2391-95fc-5408-8a3f-4204513ba477",
+            "text": null,
+            "type": "page"
+          }
+        },
+        {
+          "_uid": "c60528c4-8a3d-56f6-b60b-81d4645e1523",
+          "label": "About us",
+          "link": {
+            "leaf": "350ab8c9-b717-58f4-a47e-aec78bb8e198",
+            "text": null,
+            "type": "page"
+          }
+        },
+        {
+          "_uid": "39e0aaba-5ca6-54f5-87cd-571a8551aa18",
+          "label": "News",
+          "link": {
+            "leaf": "3985f250-3f76-5b27-80a9-3eb2dc65169e",
+            "text": null,
+            "type": "page"
+          }
+        },
+        {
+          "_uid": "faf67afa-2bd9-53a7-88d9-c4791471936b",
+          "label": "Contact",
+          "link": {
+            "leaf": "1551e97b-9dde-51af-a767-328945716c16",
+            "text": null,
+            "type": "page"
+          }
+        }
+      ],
+      "title": "Main menu"
+    },
+    "has_children": false,
+    "leaf": "ba9bcf77-8d28-5e82-92a4-eb8db1c99a13",
+    "live": {
+      "published_at": "2026-11-10T09:05:00Z",
+      "revision": 2
+    },
+    "localizations": [
+      {
+        "disabled_via": null,
+        "path": "/_data/main-menu",
+        "site": "demo-en",
+        "slug": "main-menu",
+        "state": "enabled",
+        "status": "published",
+        "url": null
+      },
+      {
+        "disabled_via": null,
+        "path": "/_data/main-menu",
+        "site": "demo-nl",
+        "slug": "main-menu",
+        "state": "enabled",
+        "status": "published",
+        "url": null
+      }
+    ],
+    "parent": null,
+    "path": "/_data/main-menu",
+    "problems": [],
+    "publish_at": null,
+    "schedule": null,
+    "site": "demo-en",
+    "site_group": "demo",
+    "slug": "main-menu",
+    "status": "published",
+    "title": "Main menu",
+    "title_site": "demo-en",
+    "unpublish_at": null,
+    "updated_at": "2026-11-10T09:00:00Z",
+    "url": null,
+    "variant": "draft",
+    "version": 1
+  },
+  "leaf.releaseNotes@demo-en": {
+    "can": [
+      "view",
+      "edit",
+      "publish",
+      "delete",
+      "move"
+    ],
+    "content_type": "article",
+    "draft": {
+      "revision": 1,
+      "updated_at": "2026-11-10T09:00:00Z",
+      "updated_by": {
+        "kind": "user",
+        "name": "Ada Admin",
+        "user": "122e79d8-c9d2-54ad-bf36-a4d5a86547af"
+      }
+    },
+    "enabled": true,
+    "fields": {
+      "author_email": null,
+      "body": {
+        "content": [
+          {
+            "type": "paragraph"
+          }
+        ],
+        "type": "doc"
+      },
+      "category": null,
+      "cta": null,
+      "featured": false,
+      "format": "standard",
+      "hero_image": null,
+      "published_at": "2026-12-05T09:00:00Z",
+      "reading_time": null,
+      "related": [],
+      "seo": {
+        "meta_description": "",
+        "meta_title": "",
+        "no_index": false,
+        "og_image": null
+      },
+      "summary": "",
+      "tags": [],
+      "title": "Release notes 0.1"
+    },
+    "has_children": false,
+    "leaf": "aa1440dc-5003-5891-87d4-77d38c56be27",
+    "live": null,
+    "localizations": [
+      {
+        "disabled_via": null,
+        "path": "/news/release-notes-0-1",
+        "site": "demo-en",
+        "slug": "release-notes-0-1",
+        "state": "enabled",
+        "status": "draft",
+        "url": "http://localhost:8000/news/release-notes-0-1"
+      },
+      {
+        "disabled_via": null,
+        "path": null,
+        "site": "demo-nl",
+        "slug": null,
+        "state": "absent",
+        "status": "disabled",
+        "url": null
+      }
+    ],
+    "parent": "3985f250-3f76-5b27-80a9-3eb2dc65169e",
+    "path": "/news/release-notes-0-1",
+    "problems": [
+      {
+        "args": {},
+        "key": "validation.required",
+        "path": "category",
+        "tier": "publish"
+      }
+    ],
+    "publish_at": null,
+    "schedule": null,
+    "site": "demo-en",
+    "site_group": "demo",
+    "slug": "release-notes-0-1",
+    "status": "draft",
+    "title": "Release notes 0.1",
+    "title_site": "demo-en",
+    "unpublish_at": null,
+    "updated_at": "2026-11-10T09:00:00Z",
+    "url": "http://localhost:8000/news/release-notes-0-1",
+    "variant": "draft",
+    "version": 1
+  },
+  "leaf.services@demo-en": {
+    "can": [
+      "view",
+      "edit",
+      "publish",
+      "delete",
+      "move"
+    ],
+    "content_type": "page",
+    "draft": {
+      "revision": 3,
+      "updated_at": "2026-11-28T14:00:00Z",
+      "updated_by": {
+        "kind": "user",
+        "name": "Eddie Editor",
+        "user": "bf51c7bc-aba3-5afb-bbd5-92aaf07f0c55"
+      }
+    },
+    "enabled": true,
+    "fields": {
+      "blocks": [
+        {
+          "_type": "text",
+          "_uid": "27e6eade-a9ef-5a31-927f-d8d4d93e8f59",
+          "body": {
+            "content": [
+              {
+                "content": [
+                  {
+                    "text": "We design and build websites.",
+                    "type": "text"
+                  }
+                ],
+                "type": "paragraph"
+              }
+            ],
+            "type": "doc"
+          }
+        },
+        {
+          "_type": "quote",
+          "_uid": "fdf7df4c-d4ae-5c64-8164-3070dc2a18b0",
+          "author": "",
+          "quote": "Quality first."
+        }
+      ],
+      "seo": {
+        "meta_description": "",
+        "meta_title": "",
+        "no_index": false,
+        "og_image": null
+      },
+      "title": "Services"
+    },
+    "has_children": false,
+    "leaf": "5ff9c9a2-0024-50a4-9d35-c4f78c5e95c5",
+    "live": {
+      "published_at": "2026-11-20T09:30:00Z",
+      "revision": 2
+    },
+    "localizations": [
+      {
+        "disabled_via": null,
+        "path": "/services",
+        "site": "demo-en",
+        "slug": "services",
+        "state": "enabled",
+        "status": "changed",
+        "url": "http://localhost:8000/services"
+      },
+      {
+        "disabled_via": null,
+        "path": "/diensten",
+        "site": "demo-nl",
+        "slug": "diensten",
+        "state": "enabled",
+        "status": "published",
+        "url": "http://localhost:8000/nl/diensten"
+      }
+    ],
+    "parent": "70ad2391-95fc-5408-8a3f-4204513ba477",
+    "path": "/services",
+    "problems": [],
+    "publish_at": null,
+    "schedule": null,
+    "site": "demo-en",
+    "site_group": "demo",
+    "slug": "services",
+    "status": "changed",
+    "title": "Services",
+    "title_site": "demo-en",
+    "unpublish_at": null,
+    "updated_at": "2026-11-28T14:00:00Z",
+    "url": "http://localhost:8000/services",
+    "variant": "draft",
+    "version": 2
+  },
+  "leaf.settings@demo-en": {
+    "can": [
+      "view",
+      "edit",
+      "publish",
+      "delete",
+      "move"
+    ],
+    "content_type": "settings",
+    "draft": {
+      "revision": 2,
+      "updated_at": "2026-11-10T09:00:00Z",
+      "updated_by": {
+        "kind": "user",
+        "name": "Ada Admin",
+        "user": "122e79d8-c9d2-54ad-bf36-a4d5a86547af"
+      }
+    },
+    "enabled": true,
+    "fields": {
+      "contact_email": "hello@oxleaf.test",
+      "site_name": "Oxleaf Demo",
+      "social_links": [
+        {
+          "_uid": "4ce1c1f4-3589-5dab-ba22-c45b7598a464",
+          "link": {
+            "new_tab": false,
+            "text": null,
+            "type": "url",
+            "url": "https://github.com/oxleaf"
+          },
+          "network": "github"
+        }
+      ],
+      "title": "Settings"
+    },
+    "has_children": false,
+    "leaf": "5df3b12e-db22-56d5-8a7e-abc6c0628c24",
+    "live": {
+      "published_at": "2026-11-10T09:05:00Z",
+      "revision": 2
+    },
+    "localizations": [
+      {
+        "disabled_via": null,
+        "path": "/_data/settings",
+        "site": "demo-en",
+        "slug": "settings",
+        "state": "enabled",
+        "status": "published",
+        "url": null
+      },
+      {
+        "disabled_via": null,
+        "path": "/_data/settings",
+        "site": "demo-nl",
+        "slug": "settings",
+        "state": "enabled",
+        "status": "published",
+        "url": null
+      }
+    ],
+    "parent": null,
+    "path": "/_data/settings",
+    "problems": [],
+    "publish_at": null,
+    "schedule": null,
+    "site": "demo-en",
+    "site_group": "demo",
+    "slug": "settings",
+    "status": "published",
+    "title": "Settings",
+    "title_site": "demo-en",
+    "unpublish_at": null,
+    "updated_at": "2026-11-10T09:00:00Z",
+    "url": null,
+    "variant": "draft",
+    "version": 1
+  }
+}

@@ -1151,3 +1151,89 @@ async fn the_inertia_scaffold_boots_with_one_type_one_block_and_one_site() {
     assert_eq!(site.locale(), "en");
     assert_eq!(sites.sites().count(), 1);
 }
+
+#[laravel::test]
+async fn ac_install_01_a_configured_app_has_the_commands_and_the_admin() {
+    let app = harness_mini::builder().build().await;
+
+    let names = app.command_names();
+    let login = app
+        .request("GET", "/admin/login")
+        .admin_origin()
+        .send()
+        .await;
+
+    for command in [
+        "oxleaf:install",
+        "oxleaf:user",
+        "oxleaf:deploy",
+        "oxleaf:types",
+        "oxleaf:schema:diff",
+        "oxleaf:content:migrate",
+        "oxleaf:index:rebuild",
+        "oxleaf:leaf:update",
+        "oxleaf:mcp",
+    ] {
+        assert!(
+            names.iter().any(|name| name == command),
+            "{command}: {names:?}"
+        );
+    }
+    assert_ne!(login.status, 404, "{}", login.text());
+}
+
+#[laravel::test]
+async fn ac_install_02_the_installer_alone_has_no_admin_and_no_tables() {
+    let database = EmptyDatabase::create().await;
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_envs([
+            ("DB_CONNECTION", database.connection),
+            ("DATABASE_URL", database.url.as_str()),
+        ])
+        .with_providers(|providers| {
+            providers.add(OxleafServiceProvider::installer());
+        })
+        .create();
+    app.boot().await.expect("the app boots");
+
+    let names: Vec<String> = app
+        .scope(async || {
+            laravel::console::commands()
+                .get_subcommands()
+                .map(|command| command.get_name().to_owned())
+                .filter(|name| name.starts_with("oxleaf:"))
+                .collect()
+        })
+        .await;
+    let login = app.get("/admin/login").await;
+    let mcp = app.post("/mcp").await;
+    let migrate = app.command_args(["migrate", "--force"]).await;
+    let mut created = Vec::new();
+    for table in [
+        "oxleaf_leaves",
+        "oxleaf_users",
+        "oxleaf_sessions",
+        "oxleaf_assets",
+        "oxleaf_redirects",
+    ] {
+        if app
+            .scope(async || laravel::db::table(table).count().await)
+            .await
+            .is_ok()
+        {
+            created.push(table);
+        }
+    }
+    app.resolve::<laravel::db::DatabaseManager>()
+        .await
+        .shutdown()
+        .await;
+    database.remove().await;
+
+    assert_eq!(names, vec!["oxleaf:install".to_owned()]);
+    assert_eq!(login.status(), 404);
+    assert_eq!(mcp.status(), 404);
+    assert_eq!(migrate.exit_code(), 0, "{}", migrate.error_output());
+    assert!(created.is_empty(), "{created:?}");
+}

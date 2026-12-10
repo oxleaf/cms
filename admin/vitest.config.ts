@@ -1,0 +1,59 @@
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { playwright } from "@vitest/browser-playwright";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vitest/config";
+
+// When the gate `vitest` sets OXLEAF_HARNESS_REPORTS, the JSON report goes to vitest-admin.json
+// in that directory.
+const reports = process.env["OXLEAF_HARNESS_REPORTS"];
+
+export default defineConfig({
+  resolve: {
+    alias: { "@brand": resolve(fileURLToPath(new URL(".", import.meta.url)), "../docs/brand") },
+  },
+  test: {
+    reporters: reports
+      ? ["default", ["json", { outputFile: join(reports, "vitest-admin.json") }]]
+      : ["default"],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "unit",
+          environment: "node",
+          include: ["src/**/*.test.ts", "tests/**/*.test.ts"],
+          setupFiles: ["tests/setup.unit.ts"],
+        },
+      },
+      {
+        extends: true,
+        plugins: [react()],
+        // Prebundled before the first test, so no dependency is optimized again in the middle of a
+        // run (which would load a second copy of React).
+        optimizeDeps: {
+          include: [
+            "react",
+            "react-dom",
+            "react-dom/client",
+            "react/jsx-runtime",
+            "react/jsx-dev-runtime",
+            "@testing-library/react",
+            "intl-messageformat",
+          ],
+        },
+        test: {
+          name: "dom",
+          include: ["src/**/*.dom.test.tsx"],
+          browser: {
+            enabled: true,
+            headless: true,
+            screenshotFailures: false,
+            provider: playwright(),
+            instances: [{ browser: "chromium" }],
+          },
+        },
+      },
+    ],
+  },
+});

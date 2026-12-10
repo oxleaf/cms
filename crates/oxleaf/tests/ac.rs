@@ -4,8 +4,15 @@
 //! A test function that carries an AC ID is named `ac_<prefix>_<nn>_<words>`; tests of the kit
 //! itself carry none.
 
+#[path = "ac/abuild.rs"]
+mod abuild;
 #[path = "ac/action.rs"]
 mod action;
+#[path = "ac/adata.rs"]
+mod adata;
+/// The requests and the page state of the admin's routes, shared by the admin prefixes.
+#[path = "ac/admin_support.rs"]
+mod admin_support;
 #[path = "ac/afold.rs"]
 mod afold;
 /// The test files and phrases of the asset ACs, shared by the modules of every prefix.

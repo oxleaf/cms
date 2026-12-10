@@ -1,0 +1,13 @@
+{
+  "common.tryAgain": "Opnieuw proberen",
+  "error.actionDenied": "Je hebt geen rechten om dit te doen.",
+  "error.actionFailed": "Er ging iets mis. Probeer het opnieuw.",
+  "error.crash": "Er ging iets mis. Laad de pagina opnieuw om verder te gaan.",
+  "error.denied": "Je hebt geen toegang tot deze pagina",
+  "error.home": "Naar het beheer",
+  "error.load": "Deze pagina kon niet worden geladen.",
+  "error.notAllowed": "Dit item kan hier niet worden aangemaakt",
+  "error.notFound": "Pagina niet gevonden",
+  "error.rateLimited": "Te veel verzoeken. Probeer het over {seconds} seconden opnieuw.",
+  "nav.main": "Hoofdnavigatie"
+}

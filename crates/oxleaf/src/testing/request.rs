@@ -4,7 +4,7 @@
 //! global middleware, routing and error handling, without a socket. The kit sends nothing the test
 //! did not ask for, apart from the host and the content headers of a body.
 
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use laravel::axum::body::Body;
 use laravel::axum::extract::ConnectInfo;
@@ -32,6 +32,8 @@ pub struct TestRequest<'a> {
     /// The request header that carries the client's asset version: when the app answers `409`
     /// with the same header, the request is sent again with its value.
     asset_version: Option<&'static str>,
+    /// The client address the connection reports; the loopback address without it.
+    client_ip: Option<IpAddr>,
 }
 
 /// The user a session-carrying request signs in when it is sent.
@@ -77,6 +79,7 @@ impl<'a> TestRequest<'a> {
             content_length: true,
             session: None,
             asset_version: None,
+            client_ip: None,
         }
     }
 
@@ -113,6 +116,19 @@ impl<'a> TestRequest<'a> {
     /// origin.
     pub fn host(mut self, host: &str) -> Self {
         self.host = Host::Named(host.to_owned());
+        self
+    }
+
+    /// The client address the request comes from, which `request.ip()` reports for it.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `ip` is not an IPv4 or IPv6 address.
+    pub fn client_ip(mut self, ip: &str) -> Self {
+        self.client_ip = Some(
+            ip.parse()
+                .unwrap_or_else(|_| panic!("{ip:?} is not an IP address")),
+        );
         self
     }
 
@@ -230,6 +246,7 @@ impl<'a> TestRequest<'a> {
             headers: self.headers,
             body: self.body,
             content_length: self.content_length,
+            client_ip: self.client_ip.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST)),
         };
         let Some(version_header) = self.asset_version else {
             return wire.send(application, None).await;
@@ -255,6 +272,7 @@ struct Wire {
     headers: Vec<(String, String)>,
     body: Vec<u8>,
     content_length: bool,
+    client_ip: IpAddr,
 }
 
 impl Wire {
@@ -297,7 +315,7 @@ impl Wire {
         // What a server adds for every connection: where the request came from.
         request
             .extensions_mut()
-            .insert(ConnectInfo(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))));
+            .insert(ConnectInfo(SocketAddr::from((self.client_ip, 0))));
 
         let mut router = application.clone().into_router();
         let response = match router.call(request).await {

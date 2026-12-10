@@ -180,6 +180,14 @@ impl OxleafServiceProvider {
         self
     }
 
+    /// The admin bundle the app serves instead of the embedded one: the test kit's empty or
+    /// hand-made bundles.
+    #[cfg(feature = "testing")]
+    pub(crate) fn admin_bundle(mut self, bundle: crate::admin::AdminBundle) -> Self {
+        self.kit.admin_bundle = Some(bundle);
+        self
+    }
+
     /// Adds something a test-mode reset empties outside the container: the test kit's captured
     /// events.
     #[cfg(feature = "testing")]
@@ -437,6 +445,9 @@ impl ServiceProvider for OxleafServiceProvider {
         );
         app.commands().add::<command::InstallCommand>();
         #[cfg(feature = "testing")]
+        app.commands()
+            .add::<crate::admin::contract::ContractCommand>();
+        #[cfg(feature = "testing")]
         let observers = self.kit.observers.clone();
         #[cfg(not(feature = "testing"))]
         let observers = Vec::new();
@@ -474,6 +485,45 @@ impl ServiceProvider for OxleafServiceProvider {
 
         #[cfg(feature = "testing")]
         crate::testing::mode::register(app, &self.kit, &registration.seeds);
+
+        // The admin: its bundle, the shell document of every screen and its JSON transport, under
+        // `/admin` on the admin origin. Without a built bundle the documents answer 503 and the
+        // JSON endpoints still work.
+        if let Ok(registry) = sites {
+            #[cfg(feature = "testing")]
+            let bundle = self
+                .kit
+                .admin_bundle
+                .clone()
+                .unwrap_or_else(crate::admin::AdminBundle::embedded);
+            #[cfg(not(feature = "testing"))]
+            let bundle = crate::admin::AdminBundle::embedded();
+            let schema_json = schema
+                .as_ref()
+                .map(|description| description.to_json())
+                .unwrap_or_default();
+            let resources = known
+                .iter()
+                .map(|info| {
+                    (
+                        info.namespace,
+                        info.resources
+                            .iter()
+                            .map(crate::admin::resource::Resource::name)
+                            .collect(),
+                    )
+                })
+                .collect();
+            let poll_interval_ms = app.config().section::<OxleafConfig>().poll_interval_ms;
+            crate::admin::register(
+                app,
+                bundle,
+                &schema_json,
+                registry.admin_origin(),
+                poll_interval_ms,
+                resources,
+            );
+        }
 
         // On the admin origin a path under `/__oxleaf` that no route serves answers 404, whatever
         // the method, also where a site shares that origin; without test mode that includes the

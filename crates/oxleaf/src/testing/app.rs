@@ -294,6 +294,8 @@ pub struct TestAppBuilder {
     delivery: Vec<DeliveryOptions>,
     /// Server-side rendering through a stub sidecar.
     ssr_stub: bool,
+    /// The admin bundle to serve instead of the embedded one.
+    admin_bundle: Option<crate::admin::AdminBundle>,
 }
 
 #[derive(Clone)]
@@ -379,6 +381,7 @@ impl TestApp {
             without_renderer: false,
             delivery: Vec::new(),
             ssr_stub: false,
+            admin_bundle: None,
         }
     }
 
@@ -1109,6 +1112,13 @@ impl TestAppBuilder {
         self
     }
 
+    /// The admin bundle to serve (`AdminBundle::from_dir` on an empty or hand-made directory).
+    /// Default: the embedded one.
+    pub fn admin_bundle(mut self, bundle: crate::admin::AdminBundle) -> Self {
+        self.admin_bundle = Some(bundle);
+        self
+    }
+
     /// Switches the page adapter's server-side rendering on and points it at a stub sidecar of
     /// this app's own, which records the component of every page it is asked to render
     /// ([`TestApp::ssr_requests`]) and answers with the page object and an app element that names
@@ -1253,7 +1263,11 @@ impl TestAppBuilder {
         let events = Arc::new(Mutex::new(Vec::new()));
         let capture = Arc::clone(&events);
         let emptied = Arc::clone(&events);
-        let mut provider = OxleafServiceProvider::with_registration(registration)
+        let mut provider = OxleafServiceProvider::with_registration(registration);
+        if let Some(bundle) = self.admin_bundle.clone() {
+            provider = provider.admin_bundle(bundle);
+        }
+        let mut provider = provider
             .seeded(seed)
             .on_reset(Arc::new(move || {
                 emptied

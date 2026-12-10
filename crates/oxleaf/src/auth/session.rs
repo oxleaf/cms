@@ -96,8 +96,13 @@ impl RequestGuard for AdminSessions {
     type User = CurrentUser;
 
     /// `None` for every request [`authenticate`] answers with `Unauthenticated`; an error only
-    /// when the lookup itself fails, as the framework's contract for request guards has it.
+    /// when the lookup itself fails, as the framework's contract for request guards has it. On the
+    /// admin's own routes the front middleware has resolved the session already and hands it over
+    /// in the request, so it is not resolved twice.
     async fn user(&self, request: &Request) -> laravel::Result<Option<CurrentUser>> {
+        if let Some(current) = AdminSessions::resolved(request) {
+            return Ok(Some(current));
+        }
         match authenticate(request).await {
             Ok(current) => Ok(Some(current)),
             Err(error) if error.kind == ErrorKind::Unauthenticated => Ok(None),
@@ -232,13 +237,6 @@ tokio::task_local! {
 /// signatures stay free of transport types, so the session travels beside the principal: the
 /// `ActionCx` and `ReadCx` of the operation carry it. `session_get` reads the session from it, and
 /// `ChangePassword` keeps that session. An operation outside such a context has no session.
-#[cfg_attr(
-    not(feature = "testing"),
-    allow(
-        dead_code,
-        reason = "the test kit sets the context now; the admin's data transport sets it later"
-    )
-)]
 pub(crate) async fn as_signed_in<F: Future>(current: CurrentUser, operation: F) -> F::Output {
     SIGNED_IN.scope(current, operation).await
 }
@@ -413,10 +411,6 @@ fn session_cookie(token: &str, secure: bool) -> String {
 
 /// The `Set-Cookie` value that clears the session cookie on sign-out: no value, `Max-Age=0`, the
 /// same path and flags.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the admin's sign-out route sends it")
-)]
 pub(crate) fn cleared_cookie(admin_origin: &str) -> String {
     cookie("", 0, is_https(admin_origin))
 }

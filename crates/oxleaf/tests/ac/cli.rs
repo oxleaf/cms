@@ -183,6 +183,7 @@ async fn the_app_has_one_command_per_entry_with_cli_and_the_commands_of_this_sli
         oxleaf,
         [
             "oxleaf:account:update",
+            "oxleaf:admin:contract",
             "oxleaf:asset:create",
             "oxleaf:asset:delete",
             "oxleaf:asset:get",
@@ -2160,4 +2161,24 @@ async fn ac_cli_25_the_delete_command_exits_6_for_a_used_leaf() {
             .await
             .is_ok()
     );
+}
+
+#[laravel::test]
+async fn ac_cli_26_the_commands_of_other_areas_answer_help() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    for command in [
+        "oxleaf:storage:stats",
+        "oxleaf:assets:transforms",
+        "oxleaf:deploy",
+        "oxleaf:fixture:load",
+        "oxleaf:fixture:snapshot",
+        "oxleaf:fixture:reset",
+        "oxleaf:fixture:ids",
+        "oxleaf:admin:contract",
+    ] {
+        let output = app.bin("starter").args(&[command, "--help"]).run().await;
+
+        assert_eq!(output.exit_code, 0, "{command}: {}", output.stderr);
+    }
 }

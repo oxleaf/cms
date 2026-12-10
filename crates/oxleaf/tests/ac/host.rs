@@ -588,3 +588,77 @@ async fn a_request_sees_what_resolve_returns() {
     assert_eq!(body["locale"], json!("nl-BE"));
     assert_eq!(body["path"], json!(resolved.path));
 }
+
+#[laravel::test]
+async fn ac_host_17_the_admin_is_served_on_the_admin_origin_only() {
+    let app = Hosts::new()
+        .builder()
+        .env("OXLEAF_TEST_MODE", "1")
+        .build()
+        .await;
+    let has = |response: &TestResponse, name: &str| response.header(name).is_some();
+
+    let login = app
+        .request("GET", "/admin/login")
+        .host("alpha.test")
+        .send()
+        .await;
+    let mcp = app.request("POST", "/mcp").host("alpha.test").send().await;
+    let actions = app
+        .request("GET", "/__oxleaf/test/actions")
+        .host("alpha.test")
+        .send()
+        .await;
+    let same_origin = app
+        .request("POST", "/mcp")
+        .host("alpha.test")
+        .header("sec-fetch-site", "same-origin")
+        .send()
+        .await;
+    assert_eq!(login.status, 404, "{}", login.text());
+    assert_eq!(mcp.status, 404, "{}", mcp.text());
+    assert_eq!(actions.status, 404, "{}", actions.text());
+    assert_eq!(same_origin.status, 404, "{}", same_origin.text());
+    for response in [&mcp, &same_origin] {
+        assert!(
+            !has(response, "set-cookie") && !has(response, "www-authenticate"),
+            "{:?}",
+            response.headers
+        );
+    }
+
+    let login = app
+        .request("GET", "/admin/login")
+        .host("admin.test")
+        .send()
+        .await;
+    let mcp = app.request("POST", "/mcp").host("admin.test").send().await;
+    let actions = app
+        .request("GET", "/__oxleaf/test/actions")
+        .host("admin.test")
+        .send()
+        .await;
+    assert_eq!(login.status, 200, "{}", login.text());
+    assert_eq!(mcp.status, 401, "{}", mcp.text());
+    assert_eq!(actions.status, 200, "{}", actions.text());
+}
+
+#[laravel::test]
+async fn ac_host_18_a_site_on_another_host_answers_its_own_not_found_for_the_admin_path() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let other = app
+        .request("GET", "/admin/login")
+        .site("brand-b-en")
+        .send()
+        .await;
+    let admin = app
+        .request("GET", "/admin/login")
+        .site("demo-en")
+        .send()
+        .await;
+
+    assert_eq!(other.status, 404, "{}", other.text());
+    assert_eq!(other.header("x-test-page"), Some("NotFound"));
+    assert_eq!(admin.status, 200, "{}", admin.text());
+}

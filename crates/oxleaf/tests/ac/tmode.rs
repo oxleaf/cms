@@ -969,3 +969,83 @@ async fn ac_tmode_23_the_fixture_ids_endpoint_answers_the_committed_map() {
         app.id("leaf.about").to_string()
     );
 }
+
+/// The `oxleaf_session` cookie that `POST /__oxleaf/test/login` sets.
+async fn test_login(app: &TestApp, email: &str) -> (TestResponse, String) {
+    let response = post(app, "/__oxleaf/test/login", json!({ "email": email })).await;
+    let cookie = response
+        .header("set-cookie")
+        .and_then(|value| value.split(';').next())
+        .unwrap_or_default()
+        .to_owned();
+    (response, cookie)
+}
+
+/// `session_get` through the admin transport with a session cookie.
+async fn session_get(app: &TestApp, cookie: &str) -> TestResponse {
+    app.request("POST", "/admin/api/reads/session_get")
+        .header("cookie", cookie)
+        .header("origin", "http://localhost:8000")
+        .json(json!({}))
+        .send()
+        .await
+}
+
+#[laravel::test]
+async fn ac_tmode_06_a_reset_ends_the_sessions() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let (_, cookie) = test_login(&app, "ada@oxleaf.test").await;
+    assert_eq!(session_get(&app, &cookie).await.status, 200);
+
+    let reset = post(&app, "/__oxleaf/test/reset", json!({})).await;
+    assert_eq!(reset.status, 204, "{}", reset.text());
+    let after = session_get(&app, &cookie).await;
+
+    assert_eq!(after.status, 401, "{}", after.text());
+}
+
+#[laravel::test]
+async fn ac_tmode_10_the_test_login_cookie_signs_in_on_the_admin_transport() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let (login, cookie) = test_login(&app, " EDDIE@oxleaf.test ").await;
+    let session = session_get(&app, &cookie).await;
+
+    assert_eq!(login.status, 204, "{}", login.text());
+    assert!(cookie.starts_with("oxleaf_session="), "{cookie}");
+    assert_eq!(session.status, 200, "{}", session.text());
+    assert_eq!(session.json()["data"]["user"]["name"], "Eddie Editor");
+}
+
+#[laravel::test]
+async fn ac_tmode_22_a_validation_fault_rejects_one_save_through_the_transport() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    app.faults()
+        .set("leaf.save", crate::adata::max_length_fault(), 1)
+        .expect("a fault");
+    let doc = crate::admin_support::leaf(&app, "leaf.helloOxleaf", "demo-en").await;
+    let input = json!({
+        "leaf": app.id("leaf.helloOxleaf").to_string(),
+        "site": "demo-en",
+        "base_version": doc["version"],
+        "fields": doc["fields"],
+    });
+
+    let first = crate::admin_support::post(
+        &app,
+        Some("ada"),
+        "/admin/api/actions/leaf_update",
+        input.clone(),
+    )
+    .await;
+    crate::adata::assert_max_length_problem(&first);
+    assert_eq!(
+        crate::admin_support::leaf(&app, "leaf.helloOxleaf", "demo-en").await["version"],
+        doc["version"]
+    );
+    let second =
+        crate::admin_support::post(&app, Some("ada"), "/admin/api/actions/leaf_update", input)
+            .await;
+
+    assert_eq!(second.status, 200, "{}", second.text());
+}

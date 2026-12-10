@@ -36,7 +36,6 @@ pub(crate) use self::enable::{
 };
 pub use self::enable::{StartFrom, document_sites_of_subtree, enabled_sites_of_subtree};
 pub use self::error::{SiteConfigError, SiteConfigErrors};
-#[cfg(any(feature = "mcp", feature = "testing"))]
 pub(crate) use self::host::admin_routes;
 pub(crate) use self::host::reserve_oxleaf_paths;
 pub use self::host::{
