@@ -238,9 +238,14 @@ export function BulkTrashDialog({
       for (const row of rows) {
         try {
           const check = await data.read("leaf_delete_check", { leaf: row.leaf });
+          // `total` also counts the usages in leaves the user may not view, which `blocking`
+          // leaves out: a row with any usage is skipped.
           counts.set(
             row.leaf,
-            check.blocking.reduce((total, usage) => total + usage.paths.length, 0),
+            Math.max(
+              check.total,
+              check.blocking.reduce((total, usage) => total + usage.paths.length, 0),
+            ),
           );
         } catch {
           counts.set(row.leaf, 0);

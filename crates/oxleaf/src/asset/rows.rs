@@ -254,6 +254,22 @@ pub(crate) async fn by_id(exec: &Exec<'_>, id: AssetId) -> Result<Option<AssetRo
         .map_err(query_error)
 }
 
+/// [`by_id`], with the row locked until the transaction ends on Postgres, so no other transaction
+/// changes or deletes it between this read and the caller's writes (on SQLite the transaction holds
+/// the write lock already, and the builder leaves the lock out).
+pub(crate) async fn by_id_for_update(
+    exec: &Exec<'_>,
+    id: AssetId,
+) -> Result<Option<AssetRow>, Error> {
+    exec.table(ASSETS)
+        .map_err(storage)?
+        .filter(col("id").eq(id))
+        .lock_for_update()
+        .first()
+        .await
+        .map_err(query_error)
+}
+
 /// The library's assets (not in the trash), optionally only those directly in one folder (by its
 /// key) and of one kind.
 pub(crate) async fn library(

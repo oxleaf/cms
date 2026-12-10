@@ -1738,6 +1738,21 @@ async fn ac_fixt_06_the_library_assets_have_their_sizes_dimensions_and_derivativ
                     [&json!("card"), &json!("square"), &json!("wide")],
                     "{name}: {asset:#}"
                 );
+                // `asset_get` lists every registered transform whether or not a derivative was
+                // stored (`pending` without a row), so the Then needs the stored ones: each
+                // transform has at least one derivative, every one `ready` with a URL and a size.
+                for transform in asset["transforms"].as_array().expect("transforms") {
+                    let derivatives = transform["derivatives"].as_array().expect("derivatives");
+                    assert!(!derivatives.is_empty(), "{name}: {transform:#}");
+                    for derivative in derivatives {
+                        assert_eq!(derivative["state"], "ready", "{name}: {transform:#}");
+                        assert!(derivative["url"].is_string(), "{name}: {transform:#}");
+                        assert!(
+                            derivative["size"].as_u64().is_some_and(|size| size > 0),
+                            "{name}: {transform:#}"
+                        );
+                    }
+                }
             }
             None => {
                 assert_eq!(asset["width"], Value::Null, "{name}");

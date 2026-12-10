@@ -1,6 +1,6 @@
 //! The read `trash_list`: the trash items a principal may restore, newest first.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,7 @@ use super::TrashKind;
 use super::store::{self, TrashItem};
 use crate::action::{Error, ErrorData, ErrorKind, Permission, Read, ReadCx, ReadMeta};
 use crate::audit::ActorRef;
-use crate::auth::{Capability, LeafAction};
+use crate::auth::{Capability, LeafAction, Reach};
 use crate::id::LeafId;
 use crate::query::Page;
 
@@ -130,34 +130,76 @@ impl Read for TrashList {
         }
         let page = self.page.unwrap_or(1);
         let q = self.q.as_deref().map(str::to_lowercase);
-        let exec = cx.reader().exec();
-        let mut items = Vec::new();
-        for item in store::all_on(&exec).await? {
-            if self.kind.is_some_and(|kind| kind != item.kind)
-                || self
+        let wants = |kind: TrashKind| self.kind.is_none_or(|wanted| wanted == kind);
+
+        // Leaf items by site group, from the principal's assignments: a group where it may delete
+        // every leaf on every site needs no check per item, and one where it may delete none is
+        // left out; only the others are checked item by item.
+        let mut groups = Vec::new();
+        let mut checked = Vec::new();
+        if deletes_leaves && wants(TrashKind::Leaf) {
+            for group in cx.sites().groups() {
+                let handle = group.handle();
+                if self
                     .site_group
                     .as_deref()
-                    .is_some_and(|group| item.site_group.as_deref() != Some(group))
-                || q.as_deref().is_some_and(|q| !item.search_text.contains(q))
-            {
-                continue;
-            }
-            let allowed = match item.kind {
-                TrashKind::Asset => deletes_assets,
-                TrashKind::Leaf => deletes_leaves && may_restore(cx, &item).await?,
-            };
-            if allowed {
-                items.push(listed(cx, item).await?);
+                    .is_some_and(|wanted| wanted != handle)
+                {
+                    continue;
+                }
+                match cx
+                    .access()
+                    .group_reach(principal, LeafAction::Delete, handle)
+                    .await?
+                {
+                    Reach::All => groups.push(handle.to_owned()),
+                    Reach::Some => {
+                        groups.push(handle.to_owned());
+                        checked.push(handle.to_owned());
+                    }
+                    Reach::Nothing => {}
+                }
             }
         }
-        let total = items.len() as u64;
-        let skip = usize::try_from(u64::from(page - 1) * u64::from(PER_PAGE)).unwrap_or(usize::MAX);
+        let listing = store::Listing {
+            assets: deletes_assets && wants(TrashKind::Asset) && self.site_group.is_none(),
+            leaf_groups: &groups,
+            q: q.as_deref(),
+        };
+        let exec = cx.reader().exec();
+        let skip = u64::from(page - 1) * u64::from(PER_PAGE);
+        let (items, total) = if checked.is_empty() {
+            (
+                listing
+                    .items_on(&exec, skip, Some(u64::from(PER_PAGE)))
+                    .await?,
+                listing.count_on(&exec).await?,
+            )
+        } else {
+            let mut allowed = Vec::new();
+            for item in listing.items_on(&exec, 0, None).await? {
+                let needs_check = item.kind == TrashKind::Leaf
+                    && item
+                        .site_group
+                        .as_ref()
+                        .is_some_and(|group| checked.contains(group));
+                if !needs_check || may_restore(cx, &item).await? {
+                    allowed.push(item);
+                }
+            }
+            let total = allowed.len() as u64;
+            let skip = usize::try_from(skip).unwrap_or(usize::MAX);
+            (
+                allowed
+                    .into_iter()
+                    .skip(skip)
+                    .take(PER_PAGE as usize)
+                    .collect(),
+                total,
+            )
+        };
         Ok(Page {
-            items: items
-                .into_iter()
-                .skip(skip)
-                .take(PER_PAGE as usize)
-                .collect(),
+            items: listed(cx, items).await?,
             total,
             page,
             per_page: PER_PAGE,
@@ -178,31 +220,44 @@ async fn may_restore(cx: &ReadCx<'_>, item: &TrashItem) -> Result<bool, Error> {
     }
 }
 
-/// The list form of an item, with whether its parent blocks a restore.
-async fn listed(cx: &ReadCx<'_>, item: TrashItem) -> Result<TrashListItem, Error> {
-    let mut blocked_by = None;
-    if item.kind == TrashKind::Leaf
-        && let Some(parent) = item.parent
-        && crate::storage::place(&mut cx.reader().exec(), parent)
-            .await?
-            .is_some_and(|place| place.trashed_in.is_some())
-    {
-        let rows = cx.storage().localizations(parent).await?;
-        let (label, _) = super::labels(&rows);
-        blocked_by = Some(TrashBlockedBy { parent, label });
+/// The list form of a page of items, with whether each one's parent blocks a restore: one read of
+/// the parents' trash marks, and the labels of the parents that are in the trash.
+async fn listed(cx: &ReadCx<'_>, items: Vec<TrashItem>) -> Result<Vec<TrashListItem>, Error> {
+    let parents: Vec<LeafId> = items
+        .iter()
+        .filter(|item| item.kind == TrashKind::Leaf)
+        .filter_map(|item| item.parent)
+        .collect();
+    let trashed: HashSet<LeafId> = crate::storage::trash_marks(&mut cx.reader().exec(), &parents)
+        .await?
+        .into_iter()
+        .filter_map(|(leaf, mark)| mark.map(|_| leaf))
+        .collect();
+    let mut listed = Vec::with_capacity(items.len());
+    for item in items {
+        let mut blocked_by = None;
+        if item.kind == TrashKind::Leaf
+            && let Some(parent) = item.parent
+            && trashed.contains(&parent)
+        {
+            let rows = cx.storage().localizations(parent).await?;
+            let (label, _) = super::labels(&rows);
+            blocked_by = Some(TrashBlockedBy { parent, label });
+        }
+        listed.push(TrashListItem {
+            id: item.id,
+            kind: item.kind,
+            label: item.label,
+            titles: item.titles,
+            content_type: item.content_type,
+            site_group: item.site_group,
+            child_count: item.child_count,
+            trashed_by: item.by,
+            trashed_at: item.trashed_at,
+            purge_at: item.purge_at,
+            restorable: blocked_by.is_none(),
+            blocked_by,
+        });
     }
-    Ok(TrashListItem {
-        id: item.id,
-        kind: item.kind,
-        label: item.label,
-        titles: item.titles,
-        content_type: item.content_type,
-        site_group: item.site_group,
-        child_count: item.child_count,
-        trashed_by: item.by,
-        trashed_at: item.trashed_at,
-        purge_at: item.purge_at,
-        restorable: blocked_by.is_none(),
-        blocked_by,
-    })
+    Ok(listed)
 }

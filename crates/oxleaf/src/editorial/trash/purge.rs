@@ -109,17 +109,27 @@ impl Action for EmptyTrash {
             if gone.contains(&item.id) {
                 continue;
             }
-            let purged = purge_item(cx.tx(), item).await?;
+            // `None`: restored since the list was read; it stays out of the result.
+            let Some(purged) = purge_item(cx.tx(), item).await? else {
+                continue;
+            };
             gone.extend(purged.items.iter().map(|purged| purged.id));
             leaves.extend(purged.leaves);
         }
-        crate::delivery::redirects::remove_for_leaves(cx.tx(), &leaves).await?;
-        crate::editorial::presence::remove_leaves(cx.tx(), &leaves).await?;
         let purged: Vec<PurgedItem> = items
             .iter()
             .filter(|item| gone.contains(&item.id))
             .map(PurgedItem::from)
             .collect();
+        if purged.is_empty() {
+            // Every item was restored meanwhile: nothing changed.
+            return Ok(Outcome::unchanged(EmptiedTrash {
+                count: 0,
+                items: Vec::new(),
+            }));
+        }
+        crate::delivery::redirects::remove_for_leaves(cx.tx(), &leaves).await?;
+        crate::editorial::presence::remove_leaves(cx.tx(), &leaves).await?;
         let count = u32::try_from(purged.len()).unwrap_or(u32::MAX);
         let event = events::TrashEmptied {
             meta: EventMeta::new(Self::META.name, cx.principal(), cx.now()),
@@ -154,14 +164,25 @@ struct Purged {
 /// Purges one trash item inside `tx`: a leaf item with every leaf below it, nested trash items
 /// included, and their item rows; an asset item through `oxleaf::asset::purge`. The redirects and
 /// presence rows of the purged leaves are the caller's.
-async fn purge_item(tx: &mut Tx, item: &TrashItem) -> Result<Purged, Error> {
+///
+/// The item was read before the purge took its locks (the tree's row, the asset's row), so a
+/// restore may have committed in between. When the leaf or asset is no longer in the trash, the
+/// item is read again: gone means it was restored, and the answer is `None`, with nothing
+/// removed. An item that is still there while its leaf is not in the trash is a leftover record,
+/// which is removed.
+async fn purge_item(tx: &mut Tx, item: &TrashItem) -> Result<Option<Purged>, Error> {
     match item.kind {
         TrashKind::Leaf => {
             let leaf = LeafId::from_uuid(item.id).map_err(|_| internal("a nil trash item id"))?;
             let leaves = match tx.purge(leaf).await {
                 Ok(leaves) => leaves,
-                // Storage holds no such trash item any more: only the record is left.
-                Err(StorageError::NotFound { .. }) => Vec::new(),
+                Err(StorageError::NotFound { .. }) => {
+                    if store::get(tx, item.id).await?.is_none() {
+                        return Ok(None);
+                    }
+                    // Storage holds no such trash item any more: only the record is left.
+                    Vec::new()
+                }
                 Err(error) => return Err(error.into()),
             };
             store::remove(tx, item.id).await?;
@@ -172,16 +193,25 @@ async fn purge_item(tx: &mut Tx, item: &TrashItem) -> Result<Purged, Error> {
                 .collect();
             let mut items = vec![item.clone()];
             items.extend(store::remove_many(tx, &nested).await?);
-            Ok(Purged { items, leaves })
+            Ok(Some(Purged { items, leaves }))
         }
         TrashKind::Asset => {
             let asset = AssetId::from_uuid(item.id).map_err(|_| internal("a nil trash item id"))?;
-            crate::asset::purge(tx, asset).await?;
+            match crate::asset::purge(tx, asset).await {
+                Ok(_) => {}
+                Err(error)
+                    if matches!(error.kind, ErrorKind::NotFound | ErrorKind::Conflict)
+                        && store::get(tx, item.id).await?.is_none() =>
+                {
+                    return Ok(None);
+                }
+                Err(error) => return Err(error),
+            }
             store::remove(tx, item.id).await?;
-            Ok(Purged {
+            Ok(Some(Purged {
                 items: vec![item.clone()],
                 leaves: Vec::new(),
-            })
+            }))
         }
     }
 }
@@ -225,7 +255,9 @@ impl Action for PurgeTrashItem {
         let Some(item) = store::get(cx.tx(), self.item).await? else {
             return Ok(Outcome::unchanged(None));
         };
-        let purged = purge_item(cx.tx(), &item).await?;
+        let Some(purged) = purge_item(cx.tx(), &item).await? else {
+            return Ok(Outcome::unchanged(None));
+        };
         crate::delivery::redirects::remove_for_leaves(cx.tx(), &purged.leaves).await?;
         crate::editorial::presence::remove_leaves(cx.tx(), &purged.leaves).await?;
         let meta = EventMeta::new(Self::META.name, cx.principal(), cx.now());

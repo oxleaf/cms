@@ -52,6 +52,7 @@ pub struct Faults {
 struct State {
     operations: Vec<(DiskOp, String)>,
     fail_next: Vec<DiskOp>,
+    fail_next_on: Vec<(DiskOp, String)>,
     hold: Option<watch::Receiver<bool>>,
 }
 
@@ -73,6 +74,12 @@ impl Faults {
         self.lock().fail_next.push(op);
     }
 
+    /// The next operation of that kind on `key` fails with `Unavailable` without reaching the disk;
+    /// a rename is matched by the key it moves from.
+    pub fn fail_next_on(&self, op: DiskOp, key: &str) {
+        self.lock().fail_next_on.push((op, key.to_owned()));
+    }
+
     /// Puts wait until the returned hold is released or dropped.
     #[must_use]
     pub fn hold_puts(&self) -> PutHold {
@@ -91,7 +98,13 @@ impl Faults {
                 .iter()
                 .position(|pending| *pending == op)
                 .map(|at| state.fail_next.remove(at))
-                .is_some();
+                .is_some()
+                || state
+                    .fail_next_on
+                    .iter()
+                    .position(|(pending, on)| *pending == op && on == key)
+                    .map(|at| state.fail_next_on.remove(at))
+                    .is_some();
             let hold = match op {
                 DiskOp::Put => state.hold.clone(),
                 _ => None,
@@ -159,6 +172,18 @@ mod tests {
         );
         faults.clear();
         assert!(faults.operations().is_empty());
+    }
+
+    #[laravel::test]
+    async fn a_failure_on_a_key_is_for_the_next_operation_of_its_kind_on_that_key_only() {
+        let faults = Faults::default();
+        faults.fail_next_on(DiskOp::Rename, "b");
+
+        assert!(faults.pass(DiskOp::Rename, "a").await.is_ok());
+        assert!(faults.pass(DiskOp::Delete, "b").await.is_ok());
+        let failed = faults.pass(DiskOp::Rename, "b").await.expect_err("fails");
+        assert_eq!(failed.kind, ErrorKind::Unavailable);
+        assert!(faults.pass(DiskOp::Rename, "b").await.is_ok());
     }
 
     #[laravel::test]

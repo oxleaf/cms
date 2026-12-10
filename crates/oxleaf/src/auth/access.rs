@@ -91,6 +91,17 @@ pub struct PanelAccess {
     pub leaf_actions: Vec<LeafAction>,
 }
 
+/// Where in a site group a principal may perform a leaf action ([`Access::group_reach`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reach {
+    /// On every leaf, on every site of the group.
+    All,
+    /// On no leaf (also for a group without sites).
+    Nothing,
+    /// On the leaves a panel limit includes, or on some sites only: decided per leaf.
+    Some,
+}
+
 /// Which leaves of a site list reads return for a principal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ViewFilter {
@@ -709,6 +720,40 @@ impl Access {
             );
         }
         Ok(allowed)
+    }
+
+    /// Where in a site group the principal may perform a leaf action, read from its assignments
+    /// alone: on every leaf on every site of the group ([`Reach::All`]: an assignment without a
+    /// panel limit allows it on each site), on no leaf ([`Reach::Nothing`]), or only where a
+    /// panel limit or a site decides, which takes [`leaf`](Self::leaf) per leaf
+    /// ([`Reach::Some`]).
+    ///
+    /// # Errors
+    ///
+    /// `Internal` or `Unavailable` when the database fails.
+    pub(crate) async fn group_reach(
+        &self,
+        p: &Principal,
+        action: LeafAction,
+        group: &str,
+    ) -> Result<Reach, Error> {
+        let shared = self.shared();
+        let grants = match self.holder(p).await? {
+            Holder::Everything => return Ok(Reach::All),
+            Holder::Nothing => return Ok(Reach::Nothing),
+            Holder::Grants(grants) => grants,
+        };
+        let needs: Vec<Need<'_>> = group_sites(&shared.sites, group)
+            .iter()
+            .map(|site| need(&grants, action, site, &shared.sites))
+            .collect();
+        Ok(if needs.iter().all(|need| matches!(need, Need::No)) {
+            Reach::Nothing
+        } else if needs.iter().all(|need| matches!(need, Need::Yes)) {
+            Reach::All
+        } else {
+            Reach::Some
+        })
     }
 
     /// Whether the principal may perform a leaf action on a stored leaf on at least one site of

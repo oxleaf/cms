@@ -171,12 +171,13 @@ impl Action for RestoreAsset {
     }
 
     /// The asset exists (`NotFound`, also when purged) and is in the trash (`Conflict` with the
-    /// reason `not_in_trash`).
+    /// reason `not_in_trash`). The row stays locked until the commit, so a purge that runs at the
+    /// same moment either finds the asset restored or has removed it before this read.
     async fn validate(&self, cx: &mut ActionCx<'_>) -> Result<(), Error> {
         let id = self.asset;
         let row = cx
             .tx()
-            .scope(async |tx| rows::by_id(&tx.framework(), id).await)
+            .scope(async |tx| rows::by_id_for_update(&tx.framework(), id).await)
             .await?
             .ok_or_else(|| Error::not_found("asset", id.to_string()))?;
         if row.trashed_at.is_none() {
@@ -274,7 +275,9 @@ pub async fn purge(tx: &mut Tx, asset: AssetId) -> Result<PurgedAsset, Error> {
     let keys = tx
         .scope(async |tx| -> Result<(String, Vec<String>), Error> {
             let exec = tx.framework();
-            let row = rows::by_id(&exec, asset)
+            // Locked until the commit: a restore that commits first is seen here (`not_in_trash`),
+            // and one that comes later waits and then finds the asset gone.
+            let row = rows::by_id_for_update(&exec, asset)
                 .await?
                 .ok_or_else(|| Error::not_found("asset", asset.to_string()))?;
             if row.trashed_at.is_none() {
@@ -379,9 +382,23 @@ pub(crate) async fn trash_state(exec: &Exec<'_>, id: AssetId) -> Result<Option<T
         .map_err(query_error)
 }
 
+/// [`trash_state`], with the asset row locked until the transaction ends on Postgres (the builder
+/// leaves the lock out on SQLite, whose transaction holds the write lock already).
+pub(crate) async fn trash_state_for_update(
+    exec: &Exec<'_>,
+    id: AssetId,
+) -> Result<Option<TrashState>, Error> {
+    exec.table(ASSETS)?
+        .filter(col("id").eq(id))
+        .lock_for_update()
+        .first()
+        .await
+        .map_err(query_error)
+}
+
 /// Marks an asset row as trashed at `at` by `actor`: `trashed_at`, a trash token (`token`, or the
-/// kept one while the objects still sit under the trash prefix from an unfinished restore, else a
-/// new one), `version + 1`, `updated_by` and `updated_at`.
+/// kept one while objects may still sit under the trash prefix from a move that did not finish,
+/// else a new one), `version + 1`, `updated_by` and `updated_at`.
 pub(crate) async fn trash_row(
     tx: &mut Tx,
     row: &AssetRow,
@@ -396,10 +413,9 @@ pub(crate) async fn trash_row(
     };
     tx.scope(async |tx| -> Result<(), Error> {
         let exec = tx.framework();
-        let state = trash_state(&exec, id).await?;
-        let token = match state {
+        // A token that is still set means objects may be under its prefix (see `settle_on`).
+        let token = match trash_state(&exec, id).await? {
             Some(TrashState {
-                objects_in_trash: true,
                 trash_token: Some(kept),
                 ..
             }) => kept,
@@ -476,13 +492,21 @@ async fn move_after_commit(tx: &mut Tx, asset: AssetId) -> Result<(), Error> {
 /// Moves the objects of `asset` to where its state says they belong, then records it: under the
 /// trash prefix with `objects_in_trash` true for an asset in the trash, at the live keys with
 /// `objects_in_trash` false (and the token cleared) otherwise. Stops at the first disk error, which
-/// leaves the flag as it was for the sweep to try again; every move is idempotent.
+/// leaves the row as it was for the sweep to try again; every move is idempotent.
 pub(crate) async fn settle(asset: AssetId) -> Result<(), Error> {
     let storage = super::generate::storage().await?;
     settle_on(&*storage, asset).await
 }
 
 /// [`settle`] on the given storage.
+///
+/// The flag alone cannot say where the objects are: a move to the trash that stopped at its second
+/// object leaves the flag false with the original already under the trash prefix. So a set
+/// `trash_token` is what says that objects may be under the trash prefix: an asset in the library
+/// whose token is still set has its objects moved back (a move whose source is gone and whose
+/// target exists counts as done), and only then is the token cleared. The row is written only
+/// while it is still in the state the moves were made for; a delete or restore that committed
+/// meanwhile has registered a move of its own.
 pub(crate) async fn settle_on(storage: &dyn Storage, asset: AssetId) -> Result<(), Error> {
     let found = super::generate::write(storage, async |exec| -> Result<_, Error> {
         let Some(row) = rows::by_id(exec, asset).await? else {
@@ -497,13 +521,13 @@ pub(crate) async fn settle_on(storage: &dyn Storage, asset: AssetId) -> Result<(
     let Some((keys, state)) = found else {
         return Ok(());
     };
-    let trashed = state.trashed_at.is_some();
-    if state.objects_in_trash == trashed {
-        return Ok(());
-    }
     let Some(token) = state.trash_token.clone() else {
         return Ok(());
     };
+    let trashed = state.trashed_at.is_some();
+    if trashed && state.objects_in_trash {
+        return Ok(());
+    }
     let store = AssetStore::current().await;
     for live in &keys {
         let hidden = trash_key(&token, live);
@@ -514,14 +538,19 @@ pub(crate) async fn settle_on(storage: &dyn Storage, asset: AssetId) -> Result<(
         }
     }
     super::generate::write(storage, async |exec| -> Result<(), Error> {
-        let target = exec.table(ASSETS)?.filter(col("id").eq(asset));
+        let target = exec
+            .table(ASSETS)?
+            .filter(col("id").eq(asset))
+            .filter(col("trash_token").eq(token.as_str()));
         if trashed {
             target
+                .filter(col("trashed_at").is_not_null())
                 .update(values! { objects_in_trash: true })
                 .await
                 .map_err(query_error)?;
         } else {
             target
+                .filter(col("trashed_at").is_null())
                 .update(values! { objects_in_trash: false, trash_token: Option::<String>::None })
                 .await
                 .map_err(query_error)?;
@@ -531,11 +560,12 @@ pub(crate) async fn settle_on(storage: &dyn Storage, asset: AssetId) -> Result<(
     .await
 }
 
-/// The assets whose objects are not where their state says, oldest first, at most `limit`.
+/// The assets whose objects may not be where their state says, oldest first, at most `limit`: in
+/// the trash with the flag false, or in the library with a token still set (`settle_on`).
 pub(crate) async fn out_of_place(exec: &Exec<'_>, limit: u64) -> Result<Vec<AssetId>, Error> {
     exec.table(ASSETS)?
         .filter(
-            (col("trashed_at").is_null() & col("objects_in_trash").eq(true))
+            (col("trashed_at").is_null() & col("trash_token").is_not_null())
                 | (col("trashed_at").is_not_null() & col("objects_in_trash").eq(false)),
         )
         .order_by("created_at")

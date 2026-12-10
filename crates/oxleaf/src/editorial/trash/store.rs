@@ -5,7 +5,7 @@
 //! rows up on the app's connection. This is the only code that names the table besides its
 //! migration.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use laravel::db::{FromRow, col, values};
 use laravel::time::{SignedDuration, Timestamp};
@@ -20,6 +20,9 @@ use crate::storage::{Exec, StoredJson, Tx, database_error};
 
 /// The trash items' table.
 const TABLE: &str = "oxleaf_trash_items";
+
+/// The most ids one statement binds: well below the parameter limits of both databases.
+const CHUNK: usize = 1_000;
 
 /// How long an item stays in the trash: 30 days.
 pub(crate) const KEPT: SignedDuration = SignedDuration::from_secs(2_592_000);
@@ -151,21 +154,110 @@ pub(crate) async fn remove(tx: &mut Tx, id: Uuid) -> Result<bool, Error> {
 }
 
 /// Deletes the trash items of `ids` inside the scope of `tx`; returns the ones that were there, in
-/// the order of `ids`.
+/// the order of `ids`. One read, and one delete when it found items, per chunk of ids.
 ///
 /// # Errors
 ///
 /// The errors of the statements.
 pub(crate) async fn remove_many(tx: &mut Tx, ids: &[Uuid]) -> Result<Vec<TrashItem>, Error> {
-    let mut removed = Vec::new();
-    for id in ids {
-        if let Some(item) = get(tx, *id).await?
-            && remove(tx, *id).await?
-        {
-            removed.push(item);
+    let mut found: HashMap<Uuid, TrashItem> = HashMap::new();
+    for chunk in ids.chunks(CHUNK) {
+        let chunk = chunk.to_vec();
+        let items = tx
+            .scope(async |tx| -> Result<Vec<TrashItem>, Error> {
+                let exec = tx.framework();
+                let rows: Vec<ItemRow> = exec
+                    .table(TABLE)?
+                    .filter(col("id").is_in(chunk.clone()))
+                    .get()
+                    .await
+                    .map_err(query_error)?;
+                if !rows.is_empty() {
+                    exec.table(TABLE)?
+                        .filter(col("id").is_in(chunk))
+                        .delete()
+                        .await
+                        .map_err(query_error)?;
+                }
+                rows.into_iter().map(stored).collect()
+            })
+            .await?;
+        found.extend(items.into_iter().map(|item| (item.id, item)));
+    }
+    Ok(ids.iter().filter_map(|id| found.remove(id)).collect())
+}
+
+/// Which trash items `trash_list` reads: asset items or not, the leaf items of some site groups,
+/// and a text the search text contains.
+pub(crate) struct Listing<'a> {
+    /// Asset items are included.
+    pub(crate) assets: bool,
+    /// Leaf items of these site groups are included; none when empty.
+    pub(crate) leaf_groups: &'a [String],
+    /// Lowercased; matched as a substring of `search_text`, its wildcard characters escaped.
+    pub(crate) q: Option<&'a str>,
+}
+
+impl Listing<'_> {
+    /// The rows of the listing, without order; `None` when it can hold no item.
+    fn rows(&self, exec: &Exec<'_>) -> Result<Option<laravel::db::Builder>, Error> {
+        let assets = self
+            .assets
+            .then(|| col("kind").eq(TrashKind::Asset.as_str()));
+        let leaves = (!self.leaf_groups.is_empty()).then(|| {
+            col("kind").eq(TrashKind::Leaf.as_str())
+                & col("site_group").is_in(self.leaf_groups.to_vec())
+        });
+        let kept = match (assets, leaves) {
+            (Some(assets), Some(leaves)) => assets | leaves,
+            (Some(only), None) | (None, Some(only)) => only,
+            (None, None) => return Ok(None),
+        };
+        Ok(Some(
+            exec.table(TABLE)?
+                .filter(kept)
+                .when_some(self.q, |rows, q| {
+                    rows.filter(col("search_text").contains(q))
+                }),
+        ))
+    }
+
+    /// The number of items of the listing.
+    ///
+    /// # Errors
+    ///
+    /// The errors of the read.
+    pub(crate) async fn count_on(&self, exec: &Exec<'_>) -> Result<u64, Error> {
+        match self.rows(exec)? {
+            Some(rows) => rows.count().await.map_err(query_error),
+            None => Ok(0),
         }
     }
-    Ok(removed)
+
+    /// The items of the listing, newest first (`trashed_at` descending, then `seq` descending),
+    /// from `offset`, at most `limit`; every one when `limit` is `None`.
+    ///
+    /// # Errors
+    ///
+    /// The errors of the read.
+    pub(crate) async fn items_on(
+        &self,
+        exec: &Exec<'_>,
+        offset: u64,
+        limit: Option<u64>,
+    ) -> Result<Vec<TrashItem>, Error> {
+        let Some(rows) = self.rows(exec)? else {
+            return Ok(Vec::new());
+        };
+        let rows: Vec<ItemRow> = rows
+            .order_by(col("trashed_at").desc())
+            .order_by(col("seq").desc())
+            .when_some(limit, |rows, limit| rows.offset(offset).limit(limit))
+            .get()
+            .await
+            .map_err(query_error)?;
+        rows.into_iter().map(stored).collect()
+    }
 }
 
 /// Every trash item, newest first: `trashed_at` descending, then `seq` descending.

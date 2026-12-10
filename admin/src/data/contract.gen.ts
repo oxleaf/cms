@@ -3975,13 +3975,19 @@ export namespace ReadLeafDeleteCheckOutput {
    */
   export interface Root {
   /**
-   * The usages that would block the delete, as rows of `leaf_usages`, at most 50.
+   * The usages that would block the delete, as rows of `leaf_usages`: those in leaves you may
+   * view, at most 50.
    */
   blocking: UsageRow[]
   /**
    * The leaves below the leaf that would go to the trash with it.
    */
   child_count: number
+  /**
+   * Every usage that would block the delete, also those in leaves you may not view; the
+   * delete is blocked when it is above 0.
+   */
+  total: number
   }
   /**
    * One usage: a referencing leaf on the site of the referencing document.

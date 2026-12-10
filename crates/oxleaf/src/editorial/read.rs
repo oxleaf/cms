@@ -17,8 +17,10 @@ use super::Status;
 use super::lifecycle::{self, DraftInfo, Lifecycle, LiveInfo, ScheduleInfo};
 use super::refs::{self, KnownTargets};
 use super::schedule::store::{self, Schedule};
-use crate::action::{Error, ErrorData, ErrorKind, Handle, Permission, Read, ReadCx, ReadMeta};
-use crate::auth::{LeafAction, ViewFilter};
+use crate::action::{
+    Error, ErrorData, ErrorKind, Handle, Permission, Principal, Read, ReadCx, ReadMeta,
+};
+use crate::auth::{Access, LeafAction, ViewFilter};
 use crate::id::{AssetId, LeafId};
 use crate::query::{Load, OrderBy, OrderKey, Page, QuerySpec, ReadScope, SystemKey, TreeSet};
 use crate::schema::{ExcludedBranch, Fields, PanelKind, PanelRoot, Problem, RefTarget};
@@ -26,7 +28,8 @@ use crate::search::{LeafSearch, MatchTier};
 use crate::site::tree::{self, TreeRoot};
 use crate::site::{LocalizationState, Site};
 use crate::storage::{
-    LeafSummary as Stored, ParentRef, StorageRead, Usage, UsageQuery, UsageTarget, Variant, Version,
+    LeafSummary as Stored, ParentRef, StorageRead, Usage, UsageList, UsageQuery, UsageTarget,
+    Variant, Version,
 };
 
 /// What the reads of a leaf need to be listed and to run: `view` somewhere.
@@ -523,33 +526,59 @@ impl Read for LeafUsages {
         cx.access()
             .leaf_anywhere(principal, LeafAction::View, self.leaf)
             .await?;
-        let usages = storage
-            .usages(&UsageQuery {
-                target: UsageTarget::LeafSubtree(self.leaf),
-                limit: None,
-            })
-            .await?;
-        let pairs: Vec<(LeafId, &str)> = usages
-            .items
-            .iter()
-            .map(|usage| (usage.source.id, usage.source.site.as_str()))
-            .collect();
-        let allowed = cx
-            .access()
-            .allowed_each(principal, LeafAction::View, &pairs)
-            .await?;
-        let items = usages
-            .items
-            .iter()
-            .zip(allowed)
-            .filter(|(_, allowed)| *allowed)
-            .map(|(usage, _)| usage_row(usage))
-            .collect();
+        let usages = visible_usages(storage, cx.access(), principal, self.leaf, None).await?;
         Ok(UsageItems {
-            items,
+            items: usages.items.iter().map(usage_row).collect(),
             total: usages.total,
         })
     }
+}
+
+/// The usages of a leaf and its subtree as a principal sees them: what `leaf_usages` lists, and
+/// what the `InUse` error of `DeleteLeaf` and `leaf_delete_check` carry. The usages come from
+/// working drafts and live versions of leaves outside the subtree and outside the trash; the items
+/// are the ones in leaves the principal may view, in storage's order, at most `limit`; `total`
+/// counts every usage, the ones it may not view included.
+///
+/// # Errors
+///
+/// The storage errors of the reads.
+pub(crate) async fn visible_usages(
+    storage: &dyn StorageRead,
+    access: &Access,
+    principal: &Principal,
+    leaf: LeafId,
+    limit: Option<u32>,
+) -> Result<UsageList, Error> {
+    let usages = storage
+        .usages(&UsageQuery {
+            target: UsageTarget::LeafSubtree(leaf),
+            limit: None,
+        })
+        .await?;
+    let pairs: Vec<(LeafId, &str)> = usages
+        .items
+        .iter()
+        .map(|usage| (usage.source.id, usage.source.site.as_str()))
+        .collect();
+    let allowed = access
+        .allowed_each(principal, LeafAction::View, &pairs)
+        .await?;
+    let shown = limit.map_or(usize::MAX, |limit| {
+        usize::try_from(limit).unwrap_or(usize::MAX)
+    });
+    let items = usages
+        .items
+        .iter()
+        .zip(allowed)
+        .filter(|(_, allowed)| *allowed)
+        .map(|(usage, _)| usage.clone())
+        .take(shown)
+        .collect();
+    Ok(UsageList {
+        total: usages.total,
+        items,
+    })
 }
 
 /// The registered site with this handle.

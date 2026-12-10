@@ -96,9 +96,12 @@ export function DeleteLeafDialog({
   const language = useLanguage();
   const toasts = useToasts();
   const router = useAdminRouter();
-  const [check, setCheck] = useState<{ childCount: number; blocking: readonly UsageRow[] } | null>(
-    null,
-  );
+  // `total` counts every blocking usage; `blocking` holds only those in leaves the user may view.
+  const [check, setCheck] = useState<{
+    childCount: number;
+    blocking: readonly UsageRow[];
+    total: number;
+  } | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -111,10 +114,10 @@ export function DeleteLeafDialog({
       .read("leaf_delete_check", { leaf })
       .then(async (result) => {
         const blocking = await withDocuments(data, result.blocking);
-        if (active) setCheck({ childCount: result.child_count, blocking });
+        if (active) setCheck({ childCount: result.child_count, blocking, total: result.total });
       })
       .catch(() => {
-        if (active) setCheck({ childCount: 0, blocking: [] });
+        if (active) setCheck({ childCount: 0, blocking: [], total: 0 });
       });
     return () => {
       active = false;
@@ -143,7 +146,7 @@ export function DeleteLeafDialog({
       const again = await data.read("leaf_delete_check", { leaf }).catch(() => null);
       if (again !== null) {
         const blocking = await withDocuments(data, again.blocking);
-        setCheck({ childCount: again.child_count, blocking });
+        setCheck({ childCount: again.child_count, blocking, total: again.total });
       }
       return;
     }
@@ -158,7 +161,7 @@ export function DeleteLeafDialog({
     onDeleted(leaf);
   };
 
-  const blocked = check !== null && check.blocking.length > 0;
+  const blocked = check !== null && check.total > 0;
   const childCount = check?.childCount ?? 0;
   const siteName = (handle: string): string =>
     (schema === null ? null : siteOf(schema, handle))?.site.name ?? handle;

@@ -11,10 +11,10 @@ use crate::action::{
 };
 use crate::audit::{AuditTargetDraft, TargetKind};
 use crate::auth::{Access, LeafAction};
-use crate::editorial::read::{UsageRow, usage_row};
+use crate::editorial::read::{UsageRow, usage_row, visible_usages};
 use crate::editorial::schedule::store as schedules;
 use crate::id::LeafId;
-use crate::storage::{StorageError, StorageRead, Usage, UsageList, UsageQuery, UsageTarget};
+use crate::storage::{StorageError, StorageRead, Usage, UsageList};
 
 /// The leaf action both trash actions of a leaf need.
 pub(super) const DELETE: &[Permission] = &[Permission::Leaf(LeafAction::Delete)];
@@ -87,7 +87,8 @@ impl Action for DeleteLeaf {
         if let Some(item) = place.trashed_in {
             return Err(super::trashed_leaf(cx.tx(), self.leaf, item).await);
         }
-        let usages = blocking(cx.tx(), self.leaf).await?;
+        let (tx, access, principal, _) = cx.split();
+        let usages = blocking(&*tx, access, principal, self.leaf).await?;
         if usages.total > 0 {
             return Err(in_use(&usages));
         }
@@ -164,14 +165,15 @@ impl Action for DeleteLeaf {
 }
 
 /// The usages of `leaf`'s subtree that block its delete: references from working drafts and live
-/// versions of leaves outside the subtree and outside the trash, at most 50 rows with the total.
-async fn blocking(read: &dyn StorageRead, leaf: LeafId) -> Result<UsageList, Error> {
-    Ok(read
-        .usages(&UsageQuery {
-            target: UsageTarget::LeafSubtree(leaf),
-            limit: Some(USAGES_SHOWN),
-        })
-        .await?)
+/// versions of leaves outside the subtree and outside the trash, with the total of every one, and
+/// at most 50 rows of those in leaves the principal may view, as `leaf_usages` lists them.
+async fn blocking(
+    read: &dyn StorageRead,
+    access: &Access,
+    principal: &Principal,
+    leaf: LeafId,
+) -> Result<UsageList, Error> {
+    visible_usages(read, access, principal, leaf, Some(USAGES_SHOWN)).await
 }
 
 /// The `InUse` error of a delete that `usages` block: the rows of `leaf_usages` and the total.
@@ -202,8 +204,11 @@ fn in_use(usages: &UsageList) -> Error {
 pub struct DeleteCheck {
     /// The leaves below the leaf that would go to the trash with it.
     pub child_count: u32,
-    /// The usages that would block the delete, at most 50.
+    /// The usages that would block the delete in leaves the principal may view, at most 50.
     pub blocking: Vec<Usage>,
+    /// Every usage that would block the delete, also those in leaves the principal may not view;
+    /// the delete is blocked when it is above 0.
+    pub total: u64,
 }
 
 /// What a `DeleteLeaf` of `leaf` by `principal` would meet: the facts the admin's delete dialog
@@ -245,10 +250,11 @@ async fn checked(
     }
     access.subtree_delete(principal, leaf).await?;
     let members = crate::storage::subtree(&mut reader.exec(), leaf).await?;
-    let usages = blocking(read, leaf).await?;
+    let usages = blocking(read, access, principal, leaf).await?;
     Ok(DeleteCheck {
         child_count: u32::try_from(members.len().saturating_sub(1)).unwrap_or(u32::MAX),
         blocking: usages.items,
+        total: usages.total,
     })
 }
 
@@ -265,8 +271,12 @@ pub struct LeafDeleteCheck {
 pub struct DeleteCheckState {
     /// The leaves below the leaf that would go to the trash with it.
     pub child_count: u32,
-    /// The usages that would block the delete, as rows of `leaf_usages`, at most 50.
+    /// The usages that would block the delete, as rows of `leaf_usages`: those in leaves you may
+    /// view, at most 50.
     pub blocking: Vec<UsageRow>,
+    /// Every usage that would block the delete, also those in leaves you may not view; the
+    /// delete is blocked when it is above 0.
+    pub total: u64,
 }
 
 /// `leaf_delete_check`: exactly the authorization of `DeleteLeaf`.
@@ -296,6 +306,7 @@ impl Read for LeafDeleteCheck {
         Ok(DeleteCheckState {
             child_count: check.child_count,
             blocking: check.blocking.iter().map(usage_row).collect(),
+            total: check.total,
         })
     }
 }

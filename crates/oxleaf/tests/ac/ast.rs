@@ -2264,6 +2264,147 @@ async fn ac_ast_69_an_interrupted_move_is_finished_by_the_sweep() {
 }
 
 #[laravel::test]
+async fn a_restore_after_a_half_finished_move_to_the_trash_brings_every_object_back() {
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .fake_asset_disk()
+        .build()
+        .await;
+    let office = app.id("asset.office").to_string();
+    let live = crate::bin::live_keys(&app, &office).await;
+    assert!(live.len() >= 2, "the original and a derivative: {live:?}");
+    // The move to the trash stops at the second object: the original is under the trash prefix,
+    // the others are still at their live keys.
+    app.asset_faults()
+        .fail_next_on(oxleaf::asset::testing::DiskOp::Rename, &live[1]);
+    crate::bin::asset_delete(&app.as_user("ada"), &office)
+        .await
+        .expect("the delete succeeds");
+    let token = crate::bin::trash_columns(&app, &office)
+        .await
+        .expect("the row")["trash_token"]
+        .as_str()
+        .expect("a token")
+        .to_owned();
+    let original = crate::bin::hidden(&token, &live[0]);
+    assert!(
+        crate::assets_support::size_of(&app, &original)
+            .await
+            .is_some(),
+        "{original}"
+    );
+
+    crate::bin::asset_restore(&app.as_user("ada"), &office)
+        .await
+        .expect("the restore succeeds");
+    app.run_scheduler().await;
+
+    for key in &live {
+        assert!(
+            crate::assets_support::size_of(&app, key).await.is_some(),
+            "{key} is back"
+        );
+        let hidden = crate::bin::hidden(&token, key);
+        assert_eq!(
+            crate::assets_support::size_of(&app, &hidden).await,
+            None,
+            "{hidden}"
+        );
+    }
+    let row = crate::bin::trash_columns(&app, &office)
+        .await
+        .expect("the row");
+    assert!(!crate::assets_support::truthy(&row["objects_in_trash"]));
+    assert_eq!(row["trash_token"], Value::Null);
+}
+
+#[laravel::test]
+async fn a_derivative_finished_while_its_asset_goes_to_the_trash_leaves_no_object_at_a_live_key() {
+    use laravel::testing::RunsJobs as _;
+    let app = TestApp::fixture(Fixture::Ux).await;
+    if app.db() != oxleaf::testing::Db::Postgres {
+        // On SQLite a write transaction holds the database's write lock from its start, so no
+        // delete commits between the job's look at the trash and its rows.
+        return;
+    }
+    let banner = app.id("asset.unusedBanner").to_string();
+    let version = crate::bin::asset_get(&app, &banner)
+        .await
+        .expect("the banner")["version"]
+        .clone();
+    app.as_user("ada")
+        .dispatch_json(
+            "asset_update",
+            json!({ "asset": banner, "base_version": version, "focal_point": { "x": 10, "y": 50 } }),
+        )
+        .await
+        .expect("ada moves the focal point");
+    let rows = crate::assets_support::derivative_rows(&app, &banner).await;
+    assert!(
+        rows.iter().any(|row| row["state"] == "pending"),
+        "{rows:#?}"
+    );
+    // The job's last step writes the derivative rows: hold them, so the job waits there.
+    let connection = app.database().connection().await;
+    let hold = crate::bin::open_write(
+        &connection,
+        &[format!(
+            "UPDATE oxleaf_asset_derivatives SET state = state WHERE asset_id = '{banner}'"
+        )],
+    )
+    .await;
+    let asset = banner.parse().expect("an asset id");
+    let ada = app.as_user("ada");
+    let waiting = &app;
+
+    let (job, deleted) = tokio::join!(
+        app.app()
+            .job(oxleaf::asset::GenerateTransforms { asset })
+            .attempt(1),
+        async move {
+            assert!(
+                crate::bin::waited_for_locks(waiting, 1).await,
+                "the job never reached its rows"
+            );
+            let delete = crate::bin::asset_delete(&ada, &banner);
+            tokio::pin!(delete);
+            // The delete either commits at once or waits for the job.
+            let deleted = tokio::select! {
+                deleted = &mut delete => Some(deleted),
+                _ = crate::bin::waited_for_locks(waiting, 2) => None,
+            };
+            hold.commit().await.expect("the rows are let go");
+            match deleted {
+                Some(deleted) => deleted,
+                None => delete.await,
+            }
+        }
+    );
+    connection.close().await;
+    job.assert_succeeded();
+    deleted.expect("the delete succeeds");
+    app.run_scheduler().await;
+
+    let banner = app.id("asset.unusedBanner").to_string();
+    let row = crate::bin::trash_columns(&app, &banner)
+        .await
+        .expect("the row");
+    assert!(crate::assets_support::truthy(&row["objects_in_trash"]));
+    let rows = crate::assets_support::derivative_rows(&app, &banner).await;
+    assert!(
+        rows.iter().all(|row| row["state"] != "pending"),
+        "{rows:#?}"
+    );
+    for key in crate::bin::live_keys(&app, &banner).await {
+        assert_eq!(
+            crate::assets_support::size_of(&app, &key).await,
+            None,
+            "{key}"
+        );
+    }
+}
+
+#[laravel::test]
 async fn ac_ast_70_four_actions_take_an_asset_and_none_destroys_one() {
     let app = TestApp::fixture(Fixture::Ux).await;
     let registry = app.resolve::<oxleaf::action::ActionRegistry>();

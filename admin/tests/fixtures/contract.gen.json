@@ -7269,7 +7269,7 @@
         "description": "What `leaf_delete_check` returns.",
         "properties": {
           "blocking": {
-            "description": "The usages that would block the delete, as rows of `leaf_usages`, at most 50.",
+            "description": "The usages that would block the delete, as rows of `leaf_usages`: those in leaves you may\nview, at most 50.",
             "items": {
               "$ref": "#/$defs/UsageRow"
             },
@@ -7279,11 +7279,17 @@
             "description": "The leaves below the leaf that would go to the trash with it.",
             "minimum": 0,
             "type": "integer"
+          },
+          "total": {
+            "description": "Every usage that would block the delete, also those in leaves you may not view; the\ndelete is blocked when it is above 0.",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "child_count",
-          "blocking"
+          "blocking",
+          "total"
         ],
         "title": "DeleteCheckState",
         "type": "object"

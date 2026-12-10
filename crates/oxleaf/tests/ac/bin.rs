@@ -1049,6 +1049,59 @@ async fn ac_bin_34_the_check_before_a_delete_reads_without_writing() {
 }
 
 #[laravel::test]
+async fn a_blocked_delete_shows_only_the_usages_in_leaves_the_principal_may_view() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    // Nora may delete pages but view nothing outside the Pages panel: `leaf.contact` is used by
+    // `leaf.about` (Pages) and by `leaf.mainMenu` (the Main menu panel) on both sites.
+    reassign(
+        &app,
+        "user.nora",
+        json!({ "site_group": "demo" }),
+        json!(["pages"]),
+    )
+    .await;
+    let about = vec![
+        (id("leaf.about"), "demo-en".to_owned()),
+        (id("leaf.about"), "demo-nl".to_owned()),
+    ];
+
+    let error = delete_as(&app, "nora", "leaf.contact")
+        .await
+        .expect_err("contact is used");
+    let check = app
+        .as_user("nora")
+        .read_json("leaf_delete_check", json!({ "leaf": id("leaf.contact") }))
+        .await
+        .expect("nora checks the delete");
+    let usages = app
+        .as_user("nora")
+        .read_json("leaf_usages", json!({ "leaf": id("leaf.contact") }))
+        .await
+        .expect("nora reads the usages");
+
+    let (mut rows, total) = in_use(&error);
+    rows.sort();
+    assert_eq!(rows, about, "{error:?}");
+    assert_eq!(total, 4);
+    let mut blocking: Vec<(String, String)> = check["blocking"]
+        .as_array()
+        .expect("blocking")
+        .iter()
+        .map(|row| {
+            (
+                row["leaf"].as_str().expect("a leaf").to_owned(),
+                row["site"].as_str().expect("a site").to_owned(),
+            )
+        })
+        .collect();
+    blocking.sort();
+    assert_eq!(blocking, about, "{check:#}");
+    assert_eq!(check["total"], 4, "{check:#}");
+    // The same rows as `leaf_usages`, in the same order.
+    assert_eq!(check["blocking"], usages["items"], "{check:#} {usages:#}");
+}
+
+#[laravel::test]
 async fn a_trashed_leaf_carries_who_trashed_it_on_every_write() {
     let app = TestApp::fixture(Fixture::Ux).await;
 
@@ -1086,6 +1139,268 @@ async fn an_empty_trash_changes_nothing() {
     assert_eq!(again, json!({ "count": 0, "items": [] }));
     assert_eq!(audit_count(&app).await, before);
     assert_eq!(app.write_log().len(), logged);
+}
+
+/// The sessions of the app's Postgres database that wait for a lock.
+async fn lock_waiters(app: &TestApp) -> u64 {
+    app.database()
+        .query(
+            "SELECT count(*) AS waiting FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            &[],
+        )
+        .await[0]["waiting"]
+        .as_u64()
+        .expect("a count")
+}
+
+/// Waits up to ten seconds until at least `n` sessions of the app's Postgres database wait for a
+/// lock; whether they did.
+pub(crate) async fn waited_for_locks(app: &TestApp, n: u64) -> bool {
+    for _ in 0..500 {
+        if lock_waiters(app).await >= n {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    false
+}
+
+/// Runs `statements` in a transaction of their own connection and leaves it open: a write that
+/// another transaction has to wait for until the caller commits it.
+pub(crate) async fn open_write(
+    connection: &laravel::db::Connection,
+    statements: &[String],
+) -> laravel::db::Transaction<'static> {
+    let mut open = connection.begin().await.expect("a transaction");
+    for statement in statements {
+        open.query(laravel::db::AssertSqlSafe(statement.clone()))
+            .statement()
+            .await
+            .unwrap_or_else(|error| panic!("{statement}: {error:#}"));
+    }
+    open
+}
+
+#[laravel::test]
+async fn the_purge_job_leaves_an_asset_alone_that_a_restore_committed_meanwhile() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    if app.db() != oxleaf::testing::Db::Postgres {
+        // On SQLite a write transaction holds the database's write lock from its start, so no
+        // restore commits between a purge's read and its delete.
+        return;
+    }
+    let banner = id("asset.oldBanner");
+    let token = trash_columns(&app, &banner).await.expect("the row")["trash_token"]
+        .as_str()
+        .expect("a token")
+        .to_owned();
+    let objects = live_keys(&app, &banner).await;
+    // The asset's purge time has come; a restore has written its row and removed its trash item,
+    // and commits once the purge waits for it.
+    app.clock()
+        .set("2026-12-20T10:00:00Z".parse().expect("a time"));
+    let connection = app.database().connection().await;
+    let restore = open_write(
+        &connection,
+        &[
+            format!(
+                "UPDATE oxleaf_assets SET trashed_at = NULL, version = version + 1 \
+                 WHERE id = '{banner}'"
+            ),
+            format!("DELETE FROM oxleaf_trash_items WHERE id = '{banner}'"),
+        ],
+    )
+    .await;
+
+    let waiting = &app;
+    let (_, waited) = tokio::join!(app.run_scheduler(), async move {
+        let waited = waited_for_locks(waiting, 1).await;
+        restore.commit().await.expect("the restore commits");
+        waited
+    });
+    connection.close().await;
+
+    assert!(waited, "the purge never reached the asset");
+    let row = trash_columns(&app, &banner)
+        .await
+        .expect("the restored asset keeps its row");
+    assert_eq!(row["trashed_at"], Value::Null);
+    // The sweep of the next run brings the objects back to their live keys, as after a restore.
+    app.run_scheduler().await;
+    for live in &objects {
+        assert!(
+            crate::assets_support::size_of(&app, live).await.is_some(),
+            "{live}"
+        );
+        let hidden = hidden(&token, live);
+        assert_eq!(
+            crate::assets_support::size_of(&app, &hidden).await,
+            None,
+            "{hidden}"
+        );
+    }
+    assert!(events_named(&app, "AssetPurged").is_empty());
+    let purged = app
+        .as_user("ada")
+        .read_json("audit_list", json!({ "action": "purged" }))
+        .await
+        .expect("the audit log");
+    assert!(
+        items(&purged)
+            .iter()
+            .all(|entry| entry["target"]["label"] != "old-banner.jpg"),
+        "{purged:#}"
+    );
+}
+
+#[laravel::test]
+async fn emptying_the_trash_skips_a_leaf_that_a_restore_committed_meanwhile() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    if app.db() != oxleaf::testing::Db::Postgres {
+        // On SQLite a write transaction holds the database's write lock from its start, so no
+        // restore commits between the read of a trash item and its purge.
+        return;
+    }
+    let promo = id("leaf.oldPromo");
+    // A restore of `leaf.oldPromo` holds its tree and has taken the leaf out of the trash.
+    let connection = app.database().connection().await;
+    let restore = open_write(
+        &connection,
+        &[
+            "UPDATE oxleaf_trees SET tree_version = tree_version + 1 WHERE site_group = 'demo'"
+                .to_owned(),
+            format!(
+                "UPDATE oxleaf_localizations SET trashed = FALSE WHERE leaf_id IN \
+                 (SELECT id FROM oxleaf_leaves WHERE trashed_in = '{promo}')"
+            ),
+            format!("UPDATE oxleaf_leaves SET trashed_in = NULL WHERE trashed_in = '{promo}'"),
+            format!("DELETE FROM oxleaf_trash_items WHERE id = '{promo}'"),
+        ],
+    )
+    .await;
+
+    let ada = app.as_user("ada");
+    let waiting = &app;
+    let (emptied, waited) = tokio::join!(ada.dispatch_json("trash_empty", json!({})), async move {
+        let waited = waited_for_locks(waiting, 1).await;
+        restore.commit().await.expect("the restore commits");
+        waited
+    });
+    connection.close().await;
+
+    assert!(waited, "the purge never reached the tree");
+    let emptied = emptied.expect("the trash is emptied");
+    assert_eq!(
+        emptied,
+        json!({
+            "count": 1,
+            "items": [{ "id": id("asset.oldBanner"), "kind": "asset", "label": "old-banner.jpg" }],
+        })
+    );
+    let rows = app
+        .database()
+        .query(
+            "SELECT id FROM oxleaf_leaves WHERE id = $1",
+            &[Value::from(promo.clone())],
+        )
+        .await;
+    assert_eq!(rows.len(), 1, "the restored leaf is kept");
+    let event = events_named(&app, "TrashEmptied");
+    assert_eq!(event.len(), 1);
+    assert_eq!(event[0]["count"], 1, "{event:?}");
+}
+
+/// Counts every statement the app's database runs from now on.
+async fn statements(app: &TestApp) -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
+    let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = std::sync::Arc::clone(&count);
+    app.app()
+        .resolve::<laravel::db::DatabaseManager>()
+        .await
+        .listen(move |_| {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+    count
+}
+
+/// How many statements `run` made the app's database run.
+async fn statements_of<T>(
+    count: &std::sync::atomic::AtomicUsize,
+    run: impl std::future::Future<Output = T>,
+) -> (usize, T) {
+    let before = count.load(std::sync::atomic::Ordering::SeqCst);
+    let value = run.await;
+    (
+        count.load(std::sync::atomic::Ordering::SeqCst) - before,
+        value,
+    )
+}
+
+#[laravel::test]
+async fn a_trash_list_page_costs_the_same_however_many_items_the_trash_holds() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let count = statements(&app).await;
+    let (small, listed) = statements_of(&count, trash_list_as(&app, "ada", json!({}))).await;
+    assert_eq!(listed.expect("ada lists the trash")["total"], 2);
+    for n in 1..=20 {
+        delete_as(&app, "paula", &format!("leaf.generated{n:02}"))
+            .await
+            .unwrap_or_else(|error| panic!("paula deletes generated{n:02}: {error}"));
+    }
+
+    let (large, listed) = statements_of(&count, trash_list_as(&app, "ada", json!({}))).await;
+
+    assert_eq!(listed.expect("ada lists the trash")["total"], 22);
+    assert!(small > 0, "the statements are counted");
+    assert_eq!(large, small, "statements for 22 items against 2");
+}
+
+#[laravel::test]
+async fn purging_a_subtree_costs_the_same_however_many_leaves_it_holds() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    app.as_user("ada")
+        .dispatch_json("trash_empty", json!({}))
+        .await
+        .expect("the fixture's trash is emptied");
+    let count = statements(&app).await;
+    // A page with `children` child pages, moved to the trash as one item.
+    let trashed_with = async |title: &str, children: u32| {
+        let parent = create_page(&app, "paula", "leaf.home", title).await;
+        for n in 1..=children {
+            app.as_user("paula")
+                .dispatch_json(
+                    "leaf_create",
+                    json!({
+                        "site": "demo-en",
+                        "content_type": "page",
+                        "parent": parent,
+                        "fields": { "title": format!("{title} {n}") },
+                    }),
+                )
+                .await
+                .unwrap_or_else(|error| panic!("paula creates {title} {n}: {error}"));
+        }
+        delete_as(&app, "paula", &parent).await.expect("deleted");
+    };
+    trashed_with("Small", 1).await;
+    let (small, emptied) = statements_of(
+        &count,
+        app.as_user("ada").dispatch_json("trash_empty", json!({})),
+    )
+    .await;
+    assert_eq!(emptied.expect("emptied")["count"], 1);
+    trashed_with("Large", 10).await;
+
+    let (large, emptied) = statements_of(
+        &count,
+        app.as_user("ada").dispatch_json("trash_empty", json!({})),
+    )
+    .await;
+
+    assert_eq!(emptied.expect("emptied")["count"], 1);
+    assert!(small > 0, "the statements are counted");
+    assert_eq!(large, small, "statements for 11 leaves against 2");
 }
 
 /// `DeleteAsset` of an asset (a symbolic name of the UX fixture or an id) as `acting`.
