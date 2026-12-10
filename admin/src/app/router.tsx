@@ -117,6 +117,14 @@ export interface AppRouterOptions {
   initialError?: { screen: ScreenName | null; error: AdminError };
 }
 
+/** The parameters of `/sites/{site}/leaves/{leafId}/revisions/{n}` under `/admin`, or `null`. */
+export function revisionsWithNumber(path: string): Record<string, string> | null {
+  const match = /^sites\/([^/]+)\/leaves\/([^/]+)\/revisions\/([^/]+)$/.exec(path);
+  if (match === null) return null;
+  const [, site = "", leafId = "", n = ""] = match;
+  return { site, leafId, n };
+}
+
 /** The route tree: an `/admin` route with one child per screen and a catch-all for `not_found`. */
 export function buildRouteTree(
   load: (
@@ -139,10 +147,19 @@ export function buildRouteTree(
         component: Outlet,
       }),
     );
+  // The revisions screen's second URL, `/revisions/{n}`, is not a row of the screen table of its
+  // own: the catch-all route resolves it before it falls back to the not-found screen.
   const notFound = createRoute({
     getParentRoute: () => admin,
     path: "$",
-    loader: () => load("not_found", {}, {}),
+    validateSearch: stringRecord,
+    loaderDeps: ({ search }) => ({ search }),
+    loader: ({ params, deps }) => {
+      const second = revisionsWithNumber(stringRecord(params)["_splat"] ?? "");
+      return second === null
+        ? load("not_found", {}, {})
+        : load("leaf.revisions", second, deps.search);
+    },
     component: Outlet,
   });
   return root.addChildren([admin.addChildren([...children, notFound])]);
@@ -204,8 +221,9 @@ export function createAppRouter(options: AppRouterOptions) {
     } catch (failure) {
       if (failure instanceof AdminError) {
         if (failure.kind === "unauthenticated") {
+          const here = router.history.location;
           options.location.assign(
-            `/admin/login?redirect=${encodeURIComponent(window.location.pathname + window.location.search)}`,
+            `/admin/login?redirect=${encodeURIComponent(here.pathname + here.search)}`,
           );
         }
         current = { screen, view: "", params, query, props: {} };

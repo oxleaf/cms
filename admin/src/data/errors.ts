@@ -138,11 +138,14 @@ export function usages(error: AdminError): readonly unknown[] {
   return Array.isArray(list) ? list : [];
 }
 
-/** Who moved the item to the trash, and when. */
+/** Who moved the item to the trash, and when: the error's `trashed_by` and `trashed_at`. */
 export function trashInfo(error: AdminError): { actor: unknown; at: string | null } | null {
   if (error.kind !== "trashed") return null;
-  const at = error.payload["at"];
-  return { actor: error.payload["actor"] ?? null, at: typeof at === "string" ? at : null };
+  const at = error.payload["trashed_at"] ?? error.payload["at"];
+  return {
+    actor: error.payload["trashed_by"] ?? error.payload["actor"] ?? null,
+    at: typeof at === "string" ? at : null,
+  };
 }
 
 /** The retry delay of a `rate_limited` error, in seconds. */

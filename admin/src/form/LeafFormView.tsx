@@ -67,7 +67,7 @@ function ErrorSummary({
       ? t("validation.summaryPublish", { n: problems.length })
       : t("validation.summary", { n: problems.length });
   const entry = (problem: Problem) => {
-    const message = tMessage(problem.key, argsOf(problem));
+    const message = tMessage(problem.key, argsOf(problem, form.schema));
     const resolves = isSlugPath(problem.path) || toFormName(problem.path, form.values) !== null;
     const labels = isSlugPath(problem.path)
       ? [t("leaf.slug")]

@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useData } from "../data/context";
+import { messageArgs } from "../form/messages";
 import { runBulk } from "../data/bulk";
 import { contentTypeOf, useSchema } from "../data/schema";
 import { pickLabel, t, tMessage, useLanguage } from "../i18n";
@@ -64,11 +65,7 @@ export function BulkPublishDialog({
             const first = problem.path.split(/[.[]/)[0] ?? problem.path;
             const field = type?.fields.find((candidate) => candidate.handle === first);
             const label = field === undefined ? problem.path : pickLabel(field.label, language);
-            const args: Record<string, string | number> = {};
-            for (const [name, value] of Object.entries(problem.args)) {
-              if (typeof value === "string" || typeof value === "number") args[name] = value;
-            }
-            return `${label}: ${tMessage(problem.key, args)}`;
+            return `${label}: ${tMessage(problem.key, messageArgs(problem.key, problem.args, schema))}`;
           });
           loaded.push({ row, version: doc.version, problems });
         } catch {

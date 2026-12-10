@@ -29,7 +29,7 @@ test("AC-EDIT-01 the edit screen shows the leaf's title, status, tabs and detail
   await loginAs(page, "ada");
   await openEditor(page, HELLO, "Hello Oxleaf");
 
-  await expect(page.getByRole("main").getByText("Changed", { exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByText("Changed", { exact: true }).first()).toBeVisible();
   const tabs = page.getByRole("tablist", { name: "Sections" });
   await expect(tabs.getByRole("tab")).toHaveText(["Content", "SEO"]);
   await expect(tabs.getByRole("tab", { name: "Content" })).toHaveAttribute("aria-selected", "true");
@@ -54,7 +54,7 @@ test("AC-EDIT-03 Mod+S saves the draft, shows the time and adds a revision", asy
     timeout: 1000,
   });
   await expect(saveState(page, "Saved at 13:00")).toBeVisible();
-  await expect(page.getByRole("main").getByText("Changed", { exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByText("Changed", { exact: true }).first()).toBeVisible();
   await expect(
     page.getByRole("complementary", { name: "Details" }).getByText("History (4)"),
   ).toBeVisible();
@@ -149,4 +149,87 @@ test("AC-EDIT-10 a leaf in use can't be deleted, and the dialog lists where it i
     ].sort(),
   );
   await expect(dialog.getByRole("button")).toHaveText(["Close"]);
+});
+
+test("AC-EDIT-02 a change makes the form unsaved and the publish button saves first", async ({
+  page,
+}) => {
+  await loginAs(page, "ada");
+  await openEditor(page, HELLO, "Hello Oxleaf");
+  const title = page.getByRole("textbox", { name: "Title" });
+
+  await title.click();
+  await title.press("End");
+  await title.pressSequentially(" today");
+
+  await expect(saveState(page, "Unsaved changes")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save and publish" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Publish", exact: true })).toHaveCount(0);
+});
+
+test("AC-EDIT-05 saving a published page makes it Changed", async ({ page }) => {
+  await loginAs(page, "ada");
+  await openEditor(page, `/admin/sites/demo-en/leaves/${ids["leaf.about"]}`, "About us");
+  await expect(
+    page.getByRole("main").getByText("Published", { exact: true }).first(),
+  ).toBeVisible();
+
+  await page
+    .getByRole("group", { name: "Quote: Fast to run, fast to ship.", exact: true })
+    .getByRole("textbox", { name: "Quote" })
+    .fill("Fast and calm.");
+  await page.keyboard.press("ControlOrMeta+S");
+
+  await expect(page.getByRole("status").filter({ hasText: "Changes saved" })).toBeVisible();
+  await expect(page.getByRole("main").getByText("Changed", { exact: true }).first()).toBeVisible();
+});
+
+test("AC-EDIT-07 an editor saves but sees no publish controls", async ({ page }) => {
+  await loginAs(page, "eddie");
+  await openEditor(page, SERVICES, "Services");
+
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Publish", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "More publish options" })).toHaveCount(0);
+  await expect(page.getByRole("complementary", { name: "Details" })).toContainText(
+    "You can save changes. Someone with publish rights must publish them.",
+  );
+});
+
+test("AC-EDIT-12 publishing a changed slug creates a redirect and says so", async ({
+  page,
+  request,
+}) => {
+  await loginAs(page, "paula");
+  await openEditor(page, SERVICES, "Services");
+  await page.getByLabel("Slug").fill("what-we-do");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Changes saved" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+
+  await expect(
+    page
+      .getByRole("region", { name: "Notifications" })
+      .getByText("Published on English. 1 redirect created.", { exact: true }),
+  ).toBeVisible();
+  const response = await request.get("/services", { maxRedirects: 0 });
+  expect(response.status()).toBe(301);
+  expect(new URL(response.headers()["location"] ?? "", "http://x").pathname).toBe("/what-we-do");
+});
+
+test("AC-EDIT-15 an editor's More actions offer History and Copy from site only", async ({
+  page,
+}) => {
+  await loginAs(page, "eddie");
+  await openEditor(page, SERVICES, "Services");
+
+  await page.getByRole("button", { name: "More actions" }).click();
+
+  const menu = page.getByRole("menu");
+  await expect(menu.getByRole("menuitem", { name: "History" })).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: "Copy from site…" })).toBeVisible();
+  for (const name of ["Move…", "Delete", "Activity"]) {
+    await expect(menu.getByRole("menuitem", { name })).toHaveCount(0);
+  }
 });

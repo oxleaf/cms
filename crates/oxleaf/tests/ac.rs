@@ -24,6 +24,8 @@ mod ai18n;
 mod assets_support;
 #[path = "ac/ast.rs"]
 mod ast;
+#[path = "ac/astate.rs"]
+mod astate;
 #[path = "ac/atheme.rs"]
 mod atheme;
 #[path = "ac/atok.rs"]

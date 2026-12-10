@@ -25,6 +25,7 @@ export { expect } from "@playwright/test";
 export type {
   APIRequestContext,
   APIResponse,
+  Browser,
   BrowserContext,
   FrameLocator,
   Locator,
@@ -351,6 +352,38 @@ export async function actAs(
     throw new Error(`${action} as ${user} answered ${response.status()}: ${JSON.stringify(body)}`);
   }
   return body.data;
+}
+
+/**
+ * Saves a leaf's working draft on a site as another fixture user, in the given request context
+ * (not the page's): reads `leaf_get` and dispatches `leaf_update` with its version and the fields
+ * `change` returns. For setting up a concurrent write, never instead of the step an AC checks.
+ */
+export async function updateAs(
+  request: APIRequestContext,
+  user: FixtureUser,
+  leaf: string,
+  site: string,
+  change: (fields: Record<string, unknown>) => Record<string, unknown>,
+): Promise<void> {
+  const login = await request.post("/__oxleaf/test/login", {
+    data: { email: `${user}@oxleaf.test` },
+  });
+  expect(login.status(), `POST /__oxleaf/test/login as ${user}`).toBe(204);
+  const read = await request.post("/admin/api/reads/leaf_get", {
+    data: { leaf, site },
+    headers: { Origin: new URL(login.url()).origin },
+  });
+  expect(read.status(), "leaf_get").toBe(200);
+  const doc = (
+    (await read.json()) as { data: { version: number; fields: Record<string, unknown> } }
+  ).data;
+  await actAs(request, user, "leaf_update", {
+    leaf,
+    site,
+    base_version: doc.version,
+    fields: change(doc.fields),
+  });
 }
 
 /** The MCP protocol revision the client speaks. */

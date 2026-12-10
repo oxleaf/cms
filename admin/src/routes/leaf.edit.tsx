@@ -1,46 +1,47 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
+import { hasCapability } from "../app/access";
 import { useAdminRouter } from "../app/adminRouter";
 import { useCurrentSite } from "../app/currentSite";
+import { CopyFromSiteDialog } from "../app/CopyFromSiteDialog";
 import { DeleteLeafDialog } from "../app/DeleteLeafDialog";
+import { accessOf, holds, type LeafDoc } from "../app/leafDoc";
+import {
+  PublishControls,
+  ScheduleDialog,
+  StatusCard,
+  UnpublishDialog,
+  type ScheduleProblems,
+  type ScheduleTimes,
+} from "../app/LeafWorkflow";
 import { panelUrl } from "../app/panelQuery";
 import { ScreenHeading } from "../app/ScreenHeading";
+import { EnableDialog, enableKept, SitesCard, sourceSites } from "../app/SitesCard";
 import type { ViewProps } from "../app/views";
+import type { AdminData } from "../data/client";
 import { useData } from "../data/context";
-import { siteOf, useSchema, type SchemaDescription } from "../data/schema";
-import { useSession, useSessionStore } from "../data/session";
+import { AdminError, fieldProblems, retryAfterSeconds, trashInfo } from "../data/errors";
+import { contentTypeOf, panelOf, siteOf, useSchema, type SchemaDescription } from "../data/schema";
+import { useSession, useSessionStore, type SessionStore } from "../data/session";
 import { backups } from "../form/backup";
 import { useUnsavedGuard } from "../form/guard";
 import { LeafFormView } from "../form/LeafFormView";
 import { createLeafForm, useFormState, useLeafForm, type LeafForm } from "../form/model";
 import { SlugField } from "../form/SlugField";
 import type { RefSeed } from "../form/refs";
-import type { Fields } from "../form/types";
-import { t } from "../i18n";
-import { formatDateTime, formatTime } from "../i18n/format";
+import { pickLabel, t, tMessage, useLanguage } from "../i18n";
+import { formatTime } from "../i18n/format";
+import { pollInterval } from "../state/config";
+import { conflictHandlers, createLeafConflict, type LeafConflict } from "../state/conflict";
+import { AlsoHere, ConflictBanner, ConflictDialogs } from "../state/ConflictDialogs";
+import { createLeafPresence } from "../state/presence";
 import { Banner } from "../ui/Banner";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Link } from "../ui/Link";
-import { Menu } from "../ui/Menu";
-import { StatusBadge, type Status } from "../ui/StatusBadge";
-import { useToasts } from "../ui/Toast";
-
-/** The part of `leaf_get` the screen reads. */
-interface LeafDoc {
-  leaf: string;
-  title: string;
-  status: Status;
-  content_type: string;
-  slug: string | null;
-  path: string | null;
-  url: string | null;
-  version: number;
-  fields: Fields;
-  live: { published_at: string } | null;
-  publish_at: string | null;
-  localizations: readonly { site: string; state: "absent" | "enabled" | "disabled" }[];
-}
+import { Menu, type MenuItem } from "../ui/Menu";
+import { StatusBadge } from "../ui/StatusBadge";
+import { useToasts, type Toasts } from "../ui/Toast";
 
 /** The `refs` prop: the summaries of the references in the working draft. */
 function refsOf(value: unknown): RefSeed {
@@ -96,17 +97,57 @@ function Guard({ form, title }: { form: LeafForm; title: string }) {
   });
 }
 
+/**
+ * What a failed workflow action shows: the conflict flow for `stale_version`, the trashed dialog
+ * for `trashed`, else a toast. A failure is never shown as a success.
+ */
+function failureHandler(
+  toasts: Toasts,
+  conflict: LeafConflict | null,
+  data: AdminData,
+  sessionStore: SessionStore | null,
+) {
+  return (error: unknown) => {
+    const failure =
+      error instanceof AdminError ? error : new AdminError("internal", 0, String(error));
+    switch (failure.kind) {
+      case "stale_version":
+        void conflict?.stale(failure);
+        return;
+      case "trashed": {
+        const info = trashInfo(failure);
+        conflict?.trashed({ actor: info?.actor ?? null, at: info?.at ?? null });
+        return;
+      }
+      case "permission_denied":
+        toasts.error(t("error.actionDenied"));
+        void sessionStore?.refresh(data);
+        return;
+      case "rate_limited":
+        toasts.error(t("error.rateLimited", { seconds: retryAfterSeconds(failure) ?? 0 }));
+        return;
+      case "unauthenticated":
+        return;
+      default:
+        toasts.persistent(t("error.actionFailed"));
+    }
+  };
+}
+
 /** The leaf's form with its frame: action bar, aside, banners. Mounted once per leaf and site. */
 function Editor({
   doc,
   site,
   schema,
   props,
+  onReload,
 }: {
   doc: LeafDoc;
   site: string;
   schema: SchemaDescription;
   props: Record<string, unknown>;
+  /** The form is created again from the screen's new props (after a copy from another site). */
+  onReload: () => void;
 }) {
   const router = useAdminRouter();
   const screen = router.useScreen();
@@ -114,20 +155,37 @@ function Editor({
   const session = useSession();
   const sessionStore = useSessionStore();
   const toasts = useToasts();
+  const language = useLanguage();
   const place = siteOf(schema, site);
-  const access = (props["access"] ?? {}) as Readonly<Record<string, readonly string[] | undefined>>;
-  const actions = access[site] ?? [];
-  const mayEdit = actions.includes("edit");
-  const readOnly = !mayEdit && !actions.includes("translate");
-  const mayPublish = actions.includes("publish");
-  const mayDelete = actions.includes("delete");
+  const siteName = place?.site.name ?? site;
+  const access = accessOf(props);
+  const mayEdit = holds(access, site, "edit");
+  const mayTranslate = holds(access, site, "translate");
+  const readOnly = !mayEdit && !mayTranslate;
+  const mayPublish = holds(access, site, "publish");
+  const mayDelete = holds(access, site, "delete");
   const [backupStore] = useState(() => (readOnly ? null : backups()));
   const [deleting, setDeleting] = useState(false);
+  const [copying, setCopying] = useState(false);
+  const [workflowDialog, setWorkflowDialog] = useState<"schedule" | "unpublish" | null>(null);
+  const [scheduleFocus, setScheduleFocus] = useState<"menu" | "card">("menu");
   const breadcrumb = (props["breadcrumb"] ?? {}) as { panel?: string | null };
+  const contentType = contentTypeOf(schema, doc.content_type);
+  const [conflict] = useState(() =>
+    createLeafConflict({
+      data,
+      order: contentType?.fields.map((field) => field.handle) ?? [],
+      toasts,
+      onLoaded: () => {
+        void router.reload();
+      },
+    }),
+  );
+  const onFailure = failureHandler(toasts, conflict, data, sessionStore);
 
-  const [values] = useState(() => ({ slug: doc.slug ?? "", fields: doc.fields }));
-  const form = useLeafForm(values, (api) =>
-    createLeafForm({
+  const [values] = useState(() => ({ slug: doc.slug ?? "", fields: doc.fields ?? {} }));
+  const form = useLeafForm(values, (api) => {
+    const created = createLeafForm({
       schema,
       contentType: doc.content_type,
       values,
@@ -142,19 +200,49 @@ function Editor({
         noChanges: () => t("toast.noChanges"),
         saveFailed: () => t("toast.saveFailed"),
         denied: () => t("error.actionDenied"),
+        published: (output) => {
+          const redirects =
+            typeof output["redirects_created"] === "number" ? output["redirects_created"] : 0;
+          return redirects > 0
+            ? t("toast.publishedRedirects", { site: siteName, n: redirects })
+            : t("toast.published", { site: siteName });
+        },
       },
-      onStale: () => {
-        toasts.error(t("error.kind.staleVersion"));
-      },
-      onTrashed: () => {
-        toasts.error(t("error.kind.trashed"));
-      },
+      ...conflictHandlers(conflict),
       refreshSession: () => (sessionStore === null ? undefined : sessionStore.refresh(data)),
       user: session?.user.id ?? null,
       backup: backupStore,
       api,
-    }),
+    });
+    conflict.attach(created);
+    return created;
+  });
+
+  // Presence: who else has the leaf open, and whether its draft changed or went to the trash.
+  const [presence] = useState(() =>
+    createLeafPresence({ form, conflict, data, intervalMs: pollInterval() }),
   );
+  useEffect(() => {
+    presence.start();
+    return () => {
+      presence.stop();
+    };
+  }, [presence]);
+
+  // Props read again (after a save or another write) that show another version than the form's:
+  // someone wrote in between. A reload during a save is checked once the save settled.
+  const savePhase = useFormState(form, (state) => state.save.phase);
+  const checkedVersion = useRef(doc.version);
+  useEffect(() => {
+    if (savePhase === "saving" || doc.version === checkedVersion.current) return;
+    checkedVersion.current = doc.version;
+    if (doc.version !== null && doc.version !== form.baseVersion) {
+      void conflict.newerVersion({
+        actor: doc.draft?.updated_by ?? null,
+        at: doc.draft?.updated_at ?? null,
+      });
+    }
+  }, [conflict, doc.draft, doc.version, form, savePhase]);
 
   // Mod+S saves, wherever focus is on the screen.
   useEffect(() => {
@@ -181,23 +269,148 @@ function Editor({
     window.history.replaceState(window.history.state, "", url);
   };
 
+  const dirty = useFormState(form, (state) => state.dirty);
+  const hasProblems = useFormState(form, (state) => state.problems.length > 0);
   const title = doc.title === "" ? t("common.untitled") : doc.title;
-  const siteName = place?.site.name ?? site;
   const revisionCount = typeof props["revision_count"] === "number" ? props["revision_count"] : 0;
-  const routable =
-    schema.schema.content_types?.find((type) => type.handle === doc.content_type)?.routable ?? true;
+  const routable = contentType?.routable ?? true;
   const parentPath =
     doc.path === null || doc.slug === null
       ? null
       : doc.path.slice(0, Math.max(0, doc.path.length - doc.slug.length - 1)) || "/";
+  const panel =
+    breadcrumb.panel === null || breadcrumb.panel === undefined || place === null
+      ? null
+      : panelOf(schema, place.group.handle, breadcrumb.panel);
+  const sources = sourceSites(doc, access, site);
 
-  let statusText: string;
-  if ((doc.status === "published" || doc.status === "changed") && doc.live !== null) {
-    statusText = t("leaf.liveSince", { date: formatDateTime(doc.live.published_at) });
-  } else if (doc.status === "scheduled" && doc.publish_at !== null) {
-    statusText = t("leaf.publishes", { date: formatDateTime(doc.publish_at) });
-  } else {
-    statusText = t("leaf.notPublished", { site: siteName });
+  const publishing = useRef(false);
+  const publish = () => {
+    if (publishing.current) return;
+    publishing.current = true;
+    void form.publish().finally(() => {
+      publishing.current = false;
+    });
+  };
+
+  const openSchedule = (from: "menu" | "card") => {
+    // "Save and schedule…" checks the whole form first, as "Save and publish" does.
+    if (form.getState().problems.some((problem) => problem.origin === "client")) {
+      void form.saveThen(() => Promise.resolve());
+      return;
+    }
+    setScheduleFocus(from);
+    setWorkflowDialog("schedule");
+  };
+
+  const schedule = async (times: ScheduleTimes): Promise<ScheduleProblems | null> => {
+    try {
+      await form.saveThen(async (baseVersion) => {
+        await data.dispatch("leaf_schedule", {
+          leaf: doc.leaf,
+          site,
+          base_version: baseVersion,
+          ...(times.publish_at === null ? {} : { publish_at: times.publish_at }),
+          ...(times.unpublish_at === null ? {} : { unpublish_at: times.unpublish_at }),
+        });
+      });
+    } catch (error) {
+      if (error instanceof AdminError && error.kind === "validation_failed") {
+        const found: ScheduleProblems = {};
+        for (const problem of fieldProblems(error)) {
+          if (problem.path === "@publish_at") found.publish = tMessage(problem.key, problem.args);
+          if (problem.path === "@unpublish_at")
+            found.unpublish = tMessage(problem.key, problem.args);
+        }
+        if (found.publish !== undefined || found.unpublish !== undefined) return found;
+      }
+      setWorkflowDialog(null);
+      onFailure(error);
+      return null;
+    }
+    setWorkflowDialog(null);
+    return null;
+  };
+
+  const unpublish = async () => {
+    try {
+      await data.dispatch("leaf_unpublish", {
+        leaf: doc.leaf,
+        site,
+        base_version: form.baseVersion ?? 0,
+      });
+    } catch (error) {
+      setWorkflowDialog(null);
+      onFailure(error);
+      return;
+    }
+    setWorkflowDialog(null);
+    toasts.success(t("toast.unpublished", { site: siteName }));
+  };
+
+  const cancelSchedule = async () => {
+    try {
+      await data.dispatch("leaf_unschedule", {
+        leaf: doc.leaf,
+        site,
+        base_version: form.baseVersion ?? 0,
+      });
+    } catch (error) {
+      onFailure(error);
+      return;
+    }
+    toasts.success(t("toast.scheduleCancelled"));
+  };
+
+  const updateScheduled = async () => {
+    const current = doc.schedule;
+    if (current === null) return;
+    try {
+      await form.saveThen(async (baseVersion) => {
+        await data.dispatch("leaf_schedule", {
+          leaf: doc.leaf,
+          site,
+          base_version: baseVersion,
+          ...(current.publish_at === null ? {} : { publish_at: current.publish_at }),
+          ...(current.unpublish_at === null ? {} : { unpublish_at: current.unpublish_at }),
+        });
+      });
+    } catch (error) {
+      onFailure(error);
+    }
+  };
+
+  const moreItems: MenuItem[] = [
+    {
+      label: t("leaf.history"),
+      onSelect: () => {
+        void router.navigate(`/admin/sites/${site}/leaves/${doc.leaf}/revisions`);
+      },
+    },
+  ];
+  if (hasCapability(session, "audit.view")) {
+    moreItems.push({
+      label: t("leaf.activity"),
+      onSelect: () => {
+        void router.navigate(`/admin/audit?leaf=${doc.leaf}`);
+      },
+    });
+  }
+  if ((mayEdit || mayTranslate) && sources.length > 0) {
+    moreItems.push({
+      label: t("sites.copyFrom"),
+      onSelect: () => {
+        setCopying(true);
+      },
+    });
+  }
+  if (mayDelete) {
+    moreItems.push({
+      label: t("leaf.delete"),
+      onSelect: () => {
+        setDeleting(true);
+      },
+    });
   }
 
   return (
@@ -206,11 +419,12 @@ function Editor({
         <ScreenHeading title={title} />
         <StatusBadge status={doc.status} />
         <span className="text-base text-muted">{siteName}</span>
+        <AlsoHere presence={presence} />
         <span className="flex-1" />
         <SaveStateText form={form} />
         {readOnly ? null : (
           <Button
-            variant="primary"
+            variant={mayPublish ? "secondary" : "primary"}
             onClick={() => {
               void form.saveNow();
             }}
@@ -218,6 +432,22 @@ function Editor({
             {t("leaf.save")}
           </Button>
         )}
+        {mayPublish && !readOnly ? (
+          <PublishControls
+            doc={doc}
+            dirty={dirty}
+            onPublish={publish}
+            onSchedule={() => {
+              openSchedule("menu");
+            }}
+            onUnpublish={() => {
+              setWorkflowDialog("unpublish");
+            }}
+            onCancelSchedule={() => {
+              void cancelSchedule();
+            }}
+          />
+        ) : null}
         <Menu
           label={t("leaf.more")}
           trigger={
@@ -226,28 +456,12 @@ function Editor({
               <Icon icon={ChevronDown} name="chevron-down" />
             </>
           }
-          items={[
-            {
-              label: t("leaf.history"),
-              onSelect: () => {
-                void router.navigate(`/admin/sites/${site}/leaves/${doc.leaf}/revisions`);
-              },
-            },
-            ...(mayDelete
-              ? [
-                  {
-                    label: t("leaf.delete"),
-                    onSelect: () => {
-                      setDeleting(true);
-                    },
-                  },
-                ]
-              : []),
-          ]}
+          items={moreItems}
         />
       </div>
       {readOnly ? <Banner>{t("leaf.readOnly", { site: siteName })}</Banner> : null}
       <BackupBanner form={form} />
+      <ConflictBanner conflict={conflict} />
       <div className="flex flex-col gap-6 lg:flex-row">
         <div className="flex max-w-3xl min-w-0 flex-1 flex-col">
           <LeafFormView
@@ -262,12 +476,21 @@ function Editor({
           />
         </div>
         <aside aria-label={t("leaf.details")} className="flex w-full flex-col gap-4 lg:w-80">
-          <div className="flex flex-col gap-2 rounded-lg border border-border-default bg-surface p-4">
-            <p className="text-base text-text">{statusText}</p>
-            {mayPublish || readOnly ? null : (
-              <p className="text-sm text-muted">{t("leaf.noPublishRights")}</p>
-            )}
-          </div>
+          <StatusCard
+            doc={doc}
+            siteName={siteName}
+            mayPublish={mayPublish}
+            readOnly={readOnly}
+            onChangeSchedule={() => {
+              openSchedule("card");
+            }}
+            onCancelSchedule={() => {
+              void cancelSchedule();
+            }}
+            onUpdateScheduled={() => {
+              void updateScheduled();
+            }}
+          />
           {routable ? (
             <div className="flex flex-col gap-2 rounded-lg border border-border-default bg-surface p-4">
               <SlugField form={form} parentPath={parentPath} disabled={readOnly} />
@@ -283,12 +506,74 @@ function Editor({
               ) : null}
             </div>
           ) : null}
+          <SitesCard
+            site={site}
+            access={access}
+            hasProblems={hasProblems}
+            options={{ doc, title, data, toasts, schema, onError: onFailure }}
+          />
           <Link to={`/admin/sites/${site}/leaves/${doc.leaf}/revisions`}>
             {t("leaf.historyCount", { n: revisionCount })}
           </Link>
         </aside>
       </div>
       <Guard form={form} title={title} />
+      <ConflictDialogs
+        conflict={conflict}
+        form={form}
+        schema={schema}
+        language={language}
+        panel={panel === null ? null : pickLabel(panel.label, language)}
+        onGoToPanel={() => {
+          router.setGuard(null);
+          if (panel !== null) void router.navigate(panelUrl(site, panel.handle));
+        }}
+      />
+      {mayPublish ? (
+        <>
+          <UnpublishDialog
+            open={workflowDialog === "unpublish"}
+            title={title}
+            siteName={siteName}
+            onClose={() => {
+              setWorkflowDialog(null);
+            }}
+            onConfirm={unpublish}
+          />
+          <ScheduleDialog
+            open={workflowDialog === "schedule"}
+            initial={{
+              publish_at: doc.schedule?.publish_at ?? null,
+              unpublish_at: doc.schedule?.unpublish_at ?? null,
+            }}
+            publishRequired={!(doc.status === "published" && !dirty)}
+            onClose={() => {
+              setWorkflowDialog(null);
+            }}
+            onSubmit={schedule}
+            {...(scheduleFocus === "card" ? { finalFocus: () => null } : {})}
+          />
+        </>
+      ) : null}
+      {copying ? (
+        <CopyFromSiteDialog
+          open
+          leaf={doc.leaf}
+          site={site}
+          sources={sources}
+          baseVersion={form.baseVersion}
+          dirty={dirty}
+          data={data}
+          schema={schema}
+          onStale={(error) => {
+            void conflict.stale(error);
+          }}
+          onClose={(changed) => {
+            setCopying(false);
+            if (changed) onReload();
+          }}
+        />
+      ) : null}
       {mayDelete ? (
         <DeleteLeafDialog
           open={deleting}
@@ -313,6 +598,83 @@ function Editor({
 }
 
 /**
+ * The edit screen on a site where the leaf is not enabled: the title from the first site that has
+ * one, "Disabled", and "Enable on {site}" for publishers.
+ */
+function DisabledState({
+  doc,
+  site,
+  schema,
+  props,
+}: {
+  doc: LeafDoc;
+  site: string;
+  schema: SchemaDescription;
+  props: Record<string, unknown>;
+}) {
+  const data = useData();
+  const toasts = useToasts();
+  const sessionStore = useSessionStore();
+  const [enabling, setEnabling] = useState(false);
+  const access = accessOf(props);
+  const siteName = siteOf(schema, site)?.site.name ?? site;
+  const elsewhere = doc.localizations.find(
+    (entry) => entry.state === "enabled" && entry.site !== site,
+  );
+  const elsewhereName =
+    elsewhere === undefined ? null : (siteOf(schema, elsewhere.site)?.site.name ?? null);
+  const title = doc.title === "" ? t("common.untitled") : doc.title;
+  const own = doc.localizations.find((entry) => entry.site === site);
+  const options = {
+    doc,
+    title,
+    data,
+    toasts,
+    schema,
+    onError: failureHandler(toasts, null, data, sessionStore),
+  };
+  return (
+    <section data-view="leaf.edit" data-loaded="yes" className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center gap-3 border-b border-border-default pb-3">
+        <ScreenHeading title={title} />
+        <StatusBadge status={doc.status} />
+        <span className="text-base text-muted">{siteName}</span>
+      </div>
+      <div className="flex flex-col items-start gap-2">
+        <p className="text-base text-text">{t("sites.notEnabled", { site: siteName })}</p>
+        {holds(access, site, "publish") ? (
+          <Button
+            variant="primary"
+            onClick={() => {
+              if (own?.state === "disabled") void enableKept(options, site);
+              else setEnabling(true);
+            }}
+          >
+            {t("sites.enable", { site: siteName })}
+          </Button>
+        ) : null}
+        {elsewhere === undefined || elsewhereName === null ? null : (
+          <Link to={`/admin/sites/${elsewhere.site}/leaves/${doc.leaf}`}>
+            {t("sites.openVersion", { site: elsewhereName })}
+          </Link>
+        )}
+      </div>
+      {enabling ? (
+        <EnableDialog
+          open
+          site={site}
+          sources={sourceSites(doc, access, site)}
+          options={options}
+          onClose={() => {
+            setEnabling(false);
+          }}
+        />
+      ) : null}
+    </section>
+  );
+}
+
+/**
  * The view `leaf.edit`: the one leaf form of the edit screen, under its action bar with the
  * title, the status and the site. On a site where the leaf is not enabled it shows that instead.
  */
@@ -321,36 +683,25 @@ export default function View({ props }: ViewProps) {
   const place = useCurrentSite();
   const router = useAdminRouter();
   const screen = router.useScreen();
+  const [generation, setGeneration] = useState(0);
   const site = screen.params["site"] ?? place?.site.handle ?? "";
   const doc = props["leaf"] as LeafDoc | undefined;
   if (doc === undefined || schema === null) {
     return <section data-view="leaf.edit" data-loaded="no" />;
   }
-  const siteName = place?.site.name ?? "";
   if (doc.status === "disabled") {
-    const elsewhere = doc.localizations.find(
-      (entry) => entry.state === "enabled" && entry.site !== site,
-    );
-    const elsewhereName =
-      elsewhere === undefined ? null : (siteOf(schema, elsewhere.site)?.site.name ?? null);
-    const title = doc.title === "" ? t("common.untitled") : doc.title;
-    return (
-      <section data-view="leaf.edit" data-loaded="yes" className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center gap-3 border-b border-border-default pb-3">
-          <ScreenHeading title={title} />
-          <StatusBadge status={doc.status} />
-          <span className="text-base text-muted">{siteName}</span>
-        </div>
-        <div className="flex flex-col items-start gap-2">
-          <p className="text-base text-text">{t("sites.notEnabled", { site: siteName })}</p>
-          {elsewhere === undefined || elsewhereName === null ? null : (
-            <Link to={`/admin/sites/${elsewhere.site}/leaves/${doc.leaf}`}>
-              {t("sites.openVersion", { site: elsewhereName })}
-            </Link>
-          )}
-        </div>
-      </section>
-    );
+    return <DisabledState doc={doc} site={site} schema={schema} props={props} />;
   }
-  return <Editor key={`${doc.leaf}@${site}`} doc={doc} site={site} schema={schema} props={props} />;
+  return (
+    <Editor
+      key={`${doc.leaf}@${site}#${generation}`}
+      doc={doc}
+      site={site}
+      schema={schema}
+      props={props}
+      onReload={() => {
+        setGeneration((value) => value + 1);
+      }}
+    />
+  );
 }

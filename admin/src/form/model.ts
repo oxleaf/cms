@@ -52,6 +52,11 @@ export interface FormState {
   revealSeq: number;
   /** The path revealed last. */
   revealed: FieldPath | null;
+  /**
+   * Grows whenever the base version changes or a save starts: a presence answer sent before it
+   * changed is dropped.
+   */
+  epoch: number;
 }
 
 /** Where the form's toasts go. */
@@ -68,7 +73,8 @@ export interface FormTexts {
   saveFailed: () => string;
   denied: () => string;
   created?: () => string;
-  published?: () => string;
+  /** The toast of a publish, from the output of `PublishLeaf`. */
+  published?: (output: Readonly<Record<string, unknown>>) => string;
 }
 
 /** What the re-sign-in dialog decides. */
@@ -169,6 +175,20 @@ export interface LeafForm {
   saveNow(): Promise<boolean>;
   /** "Publish" and "Save and publish". Resolves `true` when the leaf was published. */
   publish(): Promise<boolean>;
+  /**
+   * Runs `action` with the base version after the save of "Save and …" ("Save and schedule…"):
+   * validates both tiers and saves a dirty form first, as `publish` does. Resolves `false` when
+   * nothing ran.
+   */
+  saveThen(action: (baseVersion: number) => Promise<void>): Promise<boolean>;
+  /** A newer version was loaded: `values = base = loaded`, the save state `idle`. */
+  loadDocument(values: LeafFormValues, version: number): void;
+  /** "Merge changes": the merged values over their document, which becomes the base. */
+  mergeWith(values: LeafFormValues, theirs: LeafFormValues, version: number): void;
+  /** "Overwrite with mine": their document becomes the base, then the values are saved. */
+  overwriteWith(theirs: LeafFormValues, version: number): Promise<boolean>;
+  /** "Discard mine": their document is loaded and the local backup deleted. */
+  discardMine(theirs: LeafFormValues, version: number): void;
   /** The input of the write a save would dispatch. */
   toSaveInput(): Record<string, unknown> & { fields: Record<string, unknown>; slug?: string };
   /** "Restore" on the backup banner. */
@@ -255,6 +275,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
     refsVersion: 0,
     revealSeq: 0,
     revealed: null,
+    epoch: 0,
   };
   const listeners = new Set<() => void>();
   const flushers = new Set<() => void>();
@@ -407,11 +428,18 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
   const subscription = api.store.subscribe(onValues);
 
   const setBase = (next: LeafFormValues, version: number | null) => {
+    const changed = version !== baseVersion;
     base = next;
     baseVersion = version;
     const dirty = !equal(api.state.values, base);
-    update({ dirty, baseVersion });
+    update({ dirty, baseVersion, epoch: changed ? state.epoch + 1 : state.epoch });
     syncBackupTimer();
+  };
+
+  /** Replaces the values without touching the fields' meta (blur state, focus). */
+  const setValues = (values: LeafFormValues) => {
+    api.setFieldValue("slug", values.slug, { dontUpdateMeta: true });
+    api.setFieldValue("fields", values.fields, { dontUpdateMeta: true });
   };
 
   const toSaveInput = () => {
@@ -468,7 +496,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
     if (data === null || data === undefined) return false;
     const sent = api.state.values;
     const input = toSaveInput();
-    update({ save: { phase: "saving", automatic: false } });
+    update({ save: { phase: "saving", automatic: false }, epoch: state.epoch + 1 });
     let output: { version?: number; leaf?: string };
     try {
       output =
@@ -492,6 +520,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
       baseVersion,
       problems: merged(),
       save: { phase: "saved", at: now().toISOString() },
+      epoch: state.epoch + 1,
     });
     if (dirty) update({ save: { phase: "dirty" } });
     else deleteBackup();
@@ -637,12 +666,13 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
       const target = leaf ?? created?.leaf ?? null;
       if (data === null || data === undefined || baseVersion === null || target === null)
         return false;
+      let output: Readonly<Record<string, unknown>>;
       try {
-        await data.dispatch("leaf_publish", {
+        output = (await data.dispatch("leaf_publish", {
           leaf: target,
           site: options.site,
           base_version: baseVersion,
-        });
+        })) as unknown as Readonly<Record<string, unknown>>;
       } catch (error) {
         const failure =
           error instanceof AdminError ? error : new AdminError("internal", 0, String(error));
@@ -656,10 +686,55 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
         return false;
       }
       if (options.texts?.published !== undefined)
-        options.toasts?.success(options.texts.published());
+        options.toasts?.success(options.texts.published(output));
       if (leaf === null) await openCreated();
       else await options.reload?.();
       return true;
+    },
+    async saveThen(action) {
+      if (state.save.phase === "saving") return false;
+      flushAll();
+      if (clientProblems.length > 0) {
+        update({ reveal: "publish", summary: "publish", summaryFocus: state.summaryFocus + 1 });
+        return false;
+      }
+      if ((state.dirty || leaf === null) && !(await dispatchSave())) return false;
+      if (baseVersion === null) return false;
+      await action(baseVersion);
+      return true;
+    },
+    loadDocument(values, version) {
+      server = [];
+      base = values;
+      const changed = version !== baseVersion;
+      baseVersion = version;
+      setValues(values);
+      update({
+        dirty: !equal(api.state.values, base),
+        baseVersion,
+        save: { phase: "idle" },
+        reveal: "none",
+        summary: null,
+        problems: merged(),
+        offer: null,
+        epoch: changed ? state.epoch + 1 : state.epoch,
+      });
+      syncBackupTimer();
+      void form.resolveRefs();
+    },
+    mergeWith(values, theirs, version) {
+      setBase(theirs, version);
+      setValues(values);
+      void form.resolveRefs();
+    },
+    async overwriteWith(theirs, version) {
+      if (state.save.phase === "saving") return false;
+      setBase(theirs, version);
+      return dispatchSave();
+    },
+    discardMine(theirs, version) {
+      form.loadDocument(theirs, version);
+      deleteBackup();
     },
     toSaveInput,
     restoreBackup() {

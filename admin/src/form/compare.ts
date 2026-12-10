@@ -26,6 +26,8 @@ export type FieldDiff =
         marker: "added" | "removed" | "moved" | "changed" | "same";
         block: string;
         summary: string;
+        /** For a `changed` row: the word diff of the item's text values, from → to. */
+        parts?: { op: "equal" | "del" | "ins"; text: string }[];
       }[];
     }
   | { kind: "group"; label: string; fields: FieldDiff[] };
@@ -42,12 +44,50 @@ function textOf(field: FieldDescription, value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-function textDiff(label: string, from: string, to: string): FieldDiff {
-  const parts = diffWordsWithSpace(from, to).map((change) => ({
+function wordDiff(from: string, to: string): { op: "equal" | "del" | "ins"; text: string }[] {
+  return diffWordsWithSpace(from, to).map((change) => ({
     op: change.added ? ("ins" as const) : change.removed ? ("del" as const) : ("equal" as const),
     text: change.value,
   }));
-  return { kind: "text", label, parts };
+}
+
+function textDiff(label: string, from: string, to: string): FieldDiff {
+  return { kind: "text", label, parts: wordDiff(from, to) };
+}
+
+/**
+ * The text values of a block or list item, depth-first through its nested blocks, lists and
+ * structs, one per line: what a changed row's word diff compares.
+ */
+function itemText(
+  item: Json,
+  fields: readonly FieldDescription[],
+  schema: SchemaDescription,
+): string {
+  const lines: string[] = [];
+  const visit = (value: Json, list: readonly FieldDescription[]) => {
+    for (const field of list) {
+      const entry = value[field.handle];
+      if (field.type === "text" || field.type === "email" || field.type === "rich-text") {
+        const text = textOf(field, entry);
+        if (text !== "") lines.push(text);
+      } else if (field.type === "struct") {
+        const group = groupOf(schema, stringOption(field, "group"));
+        if (isObject(entry) && group !== null) visit(entry, group.fields);
+      } else if (field.type === "blocks" || field.type === "list") {
+        const group = field.type === "list" ? groupOf(schema, stringOption(field, "group")) : null;
+        for (const nested of itemsOf(entry)) {
+          const nestedFields =
+            field.type === "list"
+              ? (group?.fields ?? [])
+              : (blockOf(schema, String(nested["_type"]))?.fields ?? []);
+          visit(nested, nestedFields);
+        }
+      }
+    }
+  };
+  visit(item, fields);
+  return lines.join("\n");
 }
 
 function leafTitle(id: unknown, refs: RefStore): string {
@@ -181,6 +221,8 @@ function blocksDiff(
       summary: blockSummary(item as StoredBlock, schema, refs),
     };
   };
+  const fieldsOf = (item: StoredItem): readonly FieldDescription[] =>
+    list ? (group?.fields ?? []) : (blockOf(schema, String(item["_type"]))?.fields ?? []);
 
   const fromIndex = new Map(before.map((item, index) => [item["_uid"], index]));
   const toIndex = new Map(after.map((item, index) => [item["_uid"], index]));
@@ -192,9 +234,17 @@ function blocksDiff(
   const rows: Row[] = after.map((item) => {
     const old = fromIndex.get(item["_uid"]);
     let marker: Row["marker"] = "added";
-    if (old !== undefined) {
-      if (!equal(before[old], item)) marker = "changed";
+    const previous = old === undefined ? undefined : before[old];
+    if (previous !== undefined) {
+      if (!equal(previous, item)) marker = "changed";
       else marker = inOrder.has(item["_uid"]) ? "same" : "moved";
+    }
+    if (marker === "changed" && previous !== undefined) {
+      const parts = wordDiff(
+        itemText(previous, fieldsOf(previous), schema),
+        itemText(item, fieldsOf(item), schema),
+      );
+      return { marker, uid: item["_uid"], ...describe(item), parts };
     }
     return { marker, uid: item["_uid"], ...describe(item) };
   });

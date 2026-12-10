@@ -96,3 +96,14 @@ test("AC-I18N-08 a field without a label shows its humanized handle in Dutch too
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Instellingen");
   await expect(page.getByRole("textbox", { name: "Site name" })).toBeVisible();
 });
+
+test("AC-I18N-05 the status card of a Dutch draft is Dutch", async ({ page }) => {
+  await loginAs(page, "tess");
+  await page.goto(`/admin/sites/demo-nl/leaves/${ids["leaf.spring"]}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lenteactie");
+
+  await expect(page.getByRole("main").getByText("Concept", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Details" })).toContainText(
+    "Niet gepubliceerd op Nederlands",
+  );
+});

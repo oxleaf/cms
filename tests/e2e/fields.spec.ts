@@ -154,7 +154,7 @@ test("AC-FIELD-15 a shared field saved on one site changes the other site's draf
     "aria-checked",
     "false",
   );
-  await expect(page.getByRole("main").getByText("Changed", { exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByText("Changed", { exact: true }).first()).toBeVisible();
 });
 
 test("AC-FIELD-16 a list of structs shows its items, its count and its maximum", async ({
@@ -282,4 +282,52 @@ test("AC-FIELD-12 an internal link in rich text is a reference that blocks delet
   await page.getByRole("menuitem", { name: "Delete" }).click();
   const dialog = page.getByRole("alertdialog", { name: "Contact can't be deleted" });
   await expect(dialog.getByRole("link", { name: "Hello Oxleaf · English · Body" })).toBeVisible();
+});
+
+test("AC-FIELD-05 a date and time is entered in the browser's time zone and stored in UTC", async ({
+  page,
+}) => {
+  await loginAs(page, "ada");
+  await openEditor(page, HELLO, "Hello Oxleaf");
+  const publishedAt = page.getByLabel("Published at");
+  await expect(publishedAt).toHaveValue("2026-11-21T09:30");
+
+  await publishedAt.fill("2026-12-03T10:15");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Changes saved" })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByLabel("Published at")).toHaveValue("2026-12-03T10:15");
+  await page.goto("/admin/sites/demo-en/panels/news");
+  const row = page
+    .getByRole("table")
+    .getByRole("row")
+    .filter({ has: page.getByRole("link", { name: "Hello Oxleaf", exact: true }) });
+  await expect(row).toContainText("3 Dec 2026, 10:15");
+});
+
+test("AC-FIELD-14 a translator sees shared fields marked and locked", async ({ page }) => {
+  await loginAs(page, "tess");
+  await openEditor(page, `/admin/sites/demo-nl/leaves/${ids["leaf.helloOxleaf"]}`, "Hallo Oxleaf");
+  const help = "Gedeeld met alle sites in Oxleaf Demo. Je kunt gedeelde velden niet bewerken.";
+
+  const publishedAt = page.getByLabel("Publicatiedatum");
+  const { described, heading } = await publishedAt.evaluate((element) => {
+    const ids = (element.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
+    const label = document.getElementById(`${element.id}-label`);
+    return {
+      described: ids.map((id) => document.getElementById(id)?.textContent ?? "").join(" "),
+      // The badge sits beside the field's label.
+      heading: label?.parentElement?.textContent ?? "",
+    };
+  });
+  expect(described.replace(/\s+/g, " ")).toContain(help);
+  expect(heading).toContain("Publicatiedatum");
+  expect(heading).toContain("Gedeeld");
+  // The single relation is a group: its legend, the badge and the help text are inside it.
+  const category = page.getByRole("group", { name: "Categorie", exact: true });
+  await expect(category.getByText("Gedeeld", { exact: true })).toBeVisible();
+  await expect(category.getByText(help)).toBeVisible();
+  await expect(page.getByLabel("Publicatiedatum")).toBeDisabled();
+  await expect(page.getByRole("textbox", { name: "Titel" })).toBeEditable();
 });

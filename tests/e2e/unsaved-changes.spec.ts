@@ -1,5 +1,5 @@
 import type { Page } from "./fixture.ts";
-import { expect, FIXTURE_NOW, ids, loginAs, test } from "./fixture.ts";
+import { expect, FIXTURE_NOW, FIXTURE_PASSWORD, ids, loginAs, test } from "./fixture.ts";
 
 const HELLO = `/admin/sites/demo-en/leaves/${ids["leaf.helloOxleaf"]}`;
 
@@ -132,4 +132,28 @@ test("AC-GUARD-05 Discard drops the backup for good", async ({ page }) => {
   await openHello(page);
   await expect(page.getByRole("textbox", { name: "Title" })).toHaveValue("Hello Oxleaf");
   await expect(page.getByText(/You have unsaved changes from/)).toHaveCount(0);
+});
+
+test("AC-GUARD-06 an expired session asks for the password and the save goes through after it", async ({
+  page,
+}) => {
+  await loginAs(page, "ada");
+  await openHello(page);
+  await page.getByRole("textbox", { name: "Title" }).fill("Hello Oxleaf, after a new sign-in");
+  await page.context().clearCookies();
+
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+
+  const dialog = page.getByRole("dialog", { name: "Your session has expired" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("ada@oxleaf.test");
+  await dialog.getByLabel("Password").fill(FIXTURE_PASSWORD);
+  await dialog.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Changes saved" })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+
+  await page.reload();
+  await expect(page.getByRole("textbox", { name: "Title" })).toHaveValue(
+    "Hello Oxleaf, after a new sign-in",
+  );
 });

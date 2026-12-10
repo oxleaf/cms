@@ -4,9 +4,11 @@ import { DataContext } from "../data/context";
 import { SchemaContext, type SchemaDescription } from "../data/schema";
 import { SessionContext, type SessionStore } from "../data/session";
 import { useLanguage } from "../i18n";
+import type { Reauth } from "../state/reauth";
 import { ToastProvider, ToastRegion } from "../ui/Toast";
 import type { AdminRouter } from "./adminRouter";
 import { RouterContext } from "./adminRouter";
+import { ReauthHost } from "./ReauthHost";
 import { Shell, ViewLoaderContext, type LoadView } from "./Shell";
 
 /**
@@ -20,6 +22,7 @@ export function App({
   data,
   session,
   schema = null,
+  reauth = null,
 }: {
   router: AnyRouter;
   adapter: AdminRouter;
@@ -27,6 +30,8 @@ export function App({
   data: AdminData;
   session: SessionStore;
   schema?: SchemaDescription | null;
+  /** The re-sign-in flow of the data client. */
+  reauth?: Reauth | null;
 }) {
   // Reading the language makes a switch render the whole tree again.
   useLanguage();
@@ -39,6 +44,7 @@ export function App({
               <ToastProvider>
                 <RouterProvider router={router} />
                 <Shell />
+                <ReauthHost reauth={reauth} />
                 <ToastRegion />
               </ToastProvider>
             </ViewLoaderContext.Provider>

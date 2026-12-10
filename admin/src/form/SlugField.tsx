@@ -27,7 +27,7 @@ export function SlugField({
   const messages = useFormState(form, (state) =>
     state.problems
       .filter((problem) => isSlugPath(problem.path) && isVisible(state, problem))
-      .map((problem) => tMessage(problem.key, argsOf(problem)))
+      .map((problem) => tMessage(problem.key, argsOf(problem, form.schema)))
       .join("\u0000"),
   );
   const errors = messages === "" ? [] : messages.split("\u0000");

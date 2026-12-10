@@ -50,7 +50,7 @@ test("AC-CREATE-03 saving creates a draft and opens it", async ({ page }) => {
   await createDraftIdea(page);
 
   await expect(page.getByRole("status").filter({ hasText: "Article created" })).toBeVisible();
-  await expect(page.getByRole("main").getByText("Draft", { exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByText("Draft", { exact: true }).first()).toBeVisible();
   await page.goto("/admin/sites/demo-en/panels/news?q=Draft%20idea");
   const rows = page.getByRole("table").getByRole("rowgroup").nth(1).getByRole("row");
   await expect(rows).toHaveCount(1);

@@ -14,11 +14,12 @@ import {
   type FocusEvent,
   type ReactNode,
 } from "react";
-import type { FieldDescription } from "../data/schema";
+import type { FieldDescription, SchemaDescription } from "../data/schema";
 import { pickLabel, t, tMessage, useLanguage } from "../i18n";
 import { Badge } from "../ui/Badge";
 import { Icon } from "../ui/Icon";
 import { isVisible, useFormState, valueAt, type LeafForm } from "./model";
+import { messageArgs } from "./messages";
 import { formatFieldPath, parseFieldPath } from "./paths";
 import { codePoints } from "./validation/rules";
 import { fieldRegistry, type FieldProps } from "./registry";
@@ -136,15 +137,16 @@ function messagesAt(form: LeafForm, path: FieldPath): string {
     .getState()
     .problems.filter((problem: Problem) => formatFieldPath(problem.path) === key)
     .filter((problem) => isVisible(form.getState(), problem))
-    .map((problem) => tMessage(problem.key, argsOf(problem)))
+    .map((problem) => tMessage(problem.key, argsOf(problem, form.schema)))
     .join("\u0000");
 }
 
-/** Arguments as the translation function takes them; `null` becomes an empty string. */
-export function argsOf(problem: Problem): Record<string, string | number> {
-  return Object.fromEntries(
-    Object.entries(problem.args).map(([name, value]) => [name, value ?? ""]),
-  );
+/** The arguments of a form problem's message. */
+export function argsOf(
+  problem: Problem,
+  schema: SchemaDescription | null = null,
+): Record<string, string | number> {
+  return messageArgs(problem.key, problem.args, schema);
 }
 
 function Counter({

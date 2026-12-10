@@ -284,3 +284,18 @@ test("AC-LINK-04 only the selected link type is stored", async ({ page }) => {
   await link().getByRole("radio", { name: "Email" }).click();
   await expect(link().getByRole("textbox", { name: "Email address" })).toHaveValue("");
 });
+
+test("AC-REL-01 a single relation shows its leaf with path and status, Change and Remove", async ({
+  page,
+}) => {
+  await loginAs(page, "ada");
+  await openEditor(page, HELLO, "Hello Oxleaf");
+
+  const category = field(page, "Category");
+  const row = category.getByText("Product", { exact: true });
+  await expect(row).toBeVisible();
+  await expect(category).toContainText("/categories/product");
+  await expect(category).toContainText("Published");
+  await expect(category.getByRole("button", { name: "Change" })).toBeVisible();
+  await expect(category.getByRole("button", { name: "Remove" })).toBeVisible();
+});

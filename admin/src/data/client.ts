@@ -1,5 +1,6 @@
 // The data client: feature code talks to the server only through it.
 
+import type { Reauth } from "../state/reauth";
 import type { Contract } from "./contract.gen";
 import { AdminError, parseResponse } from "./errors";
 import type { Transport } from "./transport";
@@ -115,15 +116,32 @@ export interface DataClientOptions {
   afterDispatch?: (action: string) => Promise<void> | void;
   /** Runs for an `unauthenticated` error, with the call's choice of what happens next. */
   onUnauthenticated?: (mode: "dialog" | "redirect" | "ignore") => void;
+  /**
+   * The re-sign-in flow: an action or read that answers `unauthenticated` in the mode `dialog`
+   * waits for it and is retried once, so its promise stays pending meanwhile.
+   */
+  reauth?: Reauth;
+}
+
+const successListeners = new Set<() => void>();
+
+/**
+ * Runs `listener` after every call of a data client that succeeded; returns the function that
+ * removes it. Presence polling resumes on it after an expired session.
+ */
+export function subscribeCallSuccess(listener: () => void): () => void {
+  successListeners.add(listener);
+  return () => {
+    successListeners.delete(listener);
+  };
 }
 
 /** The data client over a transport. */
 export function createDataClient(options: DataClientOptions): AdminData {
-  const call = async (
+  const attempt = async (
     path: string,
     body: unknown,
     opts: CallOptions | undefined,
-    mode: "dialog" | "redirect" | "ignore",
   ): Promise<unknown> => {
     let response;
     try {
@@ -132,11 +150,26 @@ export function createDataClient(options: DataClientOptions): AdminData {
       throw new AdminError("network", 0, cause instanceof Error ? cause.message : String(cause));
     }
     options.onVersion?.(response.adminVersion);
+    const data = parseResponse(response.status, response.text);
+    for (const listener of successListeners) listener();
+    return data;
+  };
+
+  const call = async (
+    path: string,
+    body: unknown,
+    opts: CallOptions | undefined,
+    mode: "dialog" | "redirect" | "ignore",
+  ): Promise<unknown> => {
     try {
-      return parseResponse(response.status, response.text);
+      return await attempt(path, body, opts);
     } catch (error) {
       if (error instanceof AdminError && error.kind === "unauthenticated") {
-        options.onUnauthenticated?.(opts?.onUnauthenticated ?? mode);
+        const chosen = opts?.onUnauthenticated ?? mode;
+        if (chosen === "dialog" && options.reauth !== undefined) {
+          return options.reauth.enqueue(() => attempt(path, body, opts));
+        }
+        options.onUnauthenticated?.(chosen);
       }
       throw error;
     }

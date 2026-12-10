@@ -1,0 +1,335 @@
+// The conflict flow of a form: a newer version arrives (by a poll, a reload or a stale answer), the
+// conflict dialog compares three documents (what the edits were based on, the form, theirs), and
+// the trashed dialog keeps the edits downloadable when the item went to the trash meanwhile.
+
+import type { AdminData } from "../data/client";
+import type { ReadLeafGetOutput } from "../data/contract.gen";
+import { AdminError, staleInfo, trashInfo } from "../data/errors";
+import type { Fields } from "../form/types";
+import type { LeafForm, LeafFormOptions } from "../form/model";
+import { t } from "../i18n";
+import { equal } from "../lib/equal";
+
+/** The values a conflict compares: the fields of a document and, for a leaf, its slug. */
+export interface ConflictValues {
+  slug?: string;
+  fields: Fields;
+}
+
+/** The top-level field handles each side changed, plus `_slug` for the slug. */
+export interface ConflictView {
+  both: string[];
+  onlyTheirs: string[];
+  onlyMine: string[];
+}
+
+/** The key of the slug in a conflict view. */
+export const SLUG_KEY = "_slug";
+
+function valueOf(values: ConflictValues, key: string): unknown {
+  return key === SLUG_KEY ? values.slug : values.fields[key];
+}
+
+/**
+ * Which top-level fields (and the slug) changed on each side since `base`. A blocks field, a list
+ * or an embedded struct counts as one field. The lists follow `order` (the schema's field order)
+ * and then the remaining keys as they first appear; the slug comes last.
+ */
+export function classify(
+  base: ConflictValues,
+  mine: ConflictValues,
+  theirs: ConflictValues,
+  order: readonly string[] = [],
+): ConflictView {
+  const keys: string[] = [];
+  const add = (key: string) => {
+    if (key !== SLUG_KEY && !keys.includes(key)) keys.push(key);
+  };
+  for (const key of order) add(key);
+  for (const values of [base, mine, theirs]) for (const key of Object.keys(values.fields)) add(key);
+  if (base.slug !== undefined || mine.slug !== undefined || theirs.slug !== undefined) {
+    keys.push(SLUG_KEY);
+  }
+  const view: ConflictView = { both: [], onlyTheirs: [], onlyMine: [] };
+  for (const key of keys) {
+    const before = valueOf(base, key);
+    const byMe = !equal(valueOf(mine, key), before);
+    const byThem = !equal(valueOf(theirs, key), before);
+    if (byMe && byThem) view.both.push(key);
+    else if (byThem) view.onlyTheirs.push(key);
+    else if (byMe) view.onlyMine.push(key);
+  }
+  return view;
+}
+
+/** Their document with every field of `both` and `onlyMine` taken from mine: mine win. */
+export function merge<V extends ConflictValues>(mine: V, theirs: V, view: ConflictView): V {
+  const fields: Fields = { ...theirs.fields };
+  let slug = theirs.slug;
+  for (const key of [...view.both, ...view.onlyMine]) {
+    if (key === SLUG_KEY) slug = mine.slug;
+    else if (key in mine.fields) fields[key] = mine.fields[key];
+    else delete fields[key];
+  }
+  const out = { ...theirs, fields };
+  if (slug !== undefined) out.slug = slug;
+  return out;
+}
+
+/** How an actor is named: "Paula Publisher", or "Content agent (Paula Publisher)" for a token. */
+export function actorLabel(
+  actor: unknown,
+  texts: { token: (token: string, owner: string) => string; system: () => string },
+): string {
+  if (typeof actor !== "object" || actor === null) return "";
+  const { kind, name, token_name: tokenName, namespace } = actor as Record<string, unknown>;
+  const owner = typeof name === "string" ? name : "";
+  if (kind === "token") return texts.token(typeof tokenName === "string" ? tokenName : "", owner);
+  if (kind === "system") return texts.system();
+  if (kind === "extension") return typeof namespace === "string" ? namespace : texts.system();
+  return owner;
+}
+
+/** An actor as the admin names it, in the active language. */
+export function actorName(actor: unknown): string {
+  return actorLabel(actor, {
+    token: (token, owner) => t("actor.token", { token, owner }),
+    system: () => t("actor.system"),
+  });
+}
+
+/** The JSON file "Download my changes" offers: the form's state, built in the browser. */
+export function changesFile(input: {
+  leaf: string;
+  site: string;
+  contentType: string;
+  baseVersion: number | null;
+  values: ConflictValues;
+  savedAt: string;
+}): { name: string; json: string } {
+  const slug = input.values.slug ?? "";
+  const body = {
+    leaf: input.leaf,
+    site: input.site,
+    content_type: input.contentType,
+    base_version: input.baseVersion,
+    saved_at: input.savedAt,
+    slug,
+    fields: input.values.fields,
+  };
+  return {
+    name: `${slug === "" ? input.leaf : slug}-${input.site}-changes.json`,
+    json: `${JSON.stringify(body, null, 2)}\n`,
+  };
+}
+
+/** Who saved the newer version, and when. */
+export interface Newer {
+  actor: unknown;
+  at: string | null;
+}
+
+/** Their document, as `leaf_get` returned it. */
+export interface Theirs {
+  values: ConflictValues & { slug: string };
+  version: number;
+  actor: unknown;
+  at: string | null;
+}
+
+export type ConflictDialog =
+  | { phase: "loading"; newer: Newer }
+  | { phase: "failed"; newer: Newer }
+  | { phase: "ready"; newer: Newer; theirs: Theirs; view: ConflictView };
+
+export interface LeafConflictState {
+  /** The banner of a dirty form: someone saved a newer version. */
+  banner: Newer | null;
+  dialog: ConflictDialog | null;
+  /** The trashed dialog. */
+  trashed: Newer | null;
+}
+
+export interface LeafConflictOptions {
+  /** The form; or `attach` it once it exists. */
+  form?: LeafForm;
+  data: AdminData;
+  /** The schema's field order of the content type, for the lists of the dialog. */
+  order?: readonly string[];
+  /** Where "Updated with changes by {actor}." and "Merged. Review and save." go. */
+  toasts?: { success(text: string): void };
+  /** The screen's props should be read again (the badge, the status card). */
+  onLoaded?: () => void;
+}
+
+export interface LeafConflict {
+  getState: () => LeafConflictState;
+  subscribe: (listener: () => void) => () => void;
+  /** A poll, a reload or a stale publish of a clean form reported another version. */
+  newerVersion(newer: Newer): Promise<void>;
+  /** A save or publish answered `stale_version`. */
+  stale(error: AdminError): Promise<void>;
+  /** A save answered `trashed`, or a poll reported the leaf in the trash. */
+  trashed(newer: Newer): void;
+  /** "Review now", or a stale save of a dirty form: fetches theirs and opens the dialog. */
+  openDialog(newer?: Newer): Promise<void>;
+  merge(): void;
+  overwrite(): Promise<void>;
+  discard(): void;
+  /** "Cancel" or Escape: nothing changes. */
+  cancel(): void;
+  /** The form whose conflicts this flow handles, when it was created after the flow. */
+  attach(form: LeafForm): void;
+}
+
+function documentOf(doc: ReadLeafGetOutput.Root): Theirs {
+  return {
+    values: { slug: doc.slug ?? "", fields: doc.fields ?? {} },
+    version: doc.version ?? 0,
+    actor: doc.draft?.updated_by ?? null,
+    at: doc.draft?.updated_at ?? null,
+  };
+}
+
+const isTrashed = (error: unknown) =>
+  error instanceof AdminError && (error.kind === "not_found" || error.kind === "trashed");
+
+/** The conflict flow of a leaf form. */
+export function createLeafConflict(options: LeafConflictOptions): LeafConflict {
+  const { data } = options;
+  let attached: LeafForm | null = options.form ?? null;
+  const formOf = (): LeafForm => {
+    if (attached === null) throw new Error("No form is attached to the conflict flow.");
+    return attached;
+  };
+  let state: LeafConflictState = { banner: null, dialog: null, trashed: null };
+  const listeners = new Set<() => void>();
+  const update = (patch: Partial<LeafConflictState>) => {
+    state = { ...state, ...patch };
+    for (const listener of listeners) listener();
+  };
+  const busy = () => formOf().getState().save.phase === "saving";
+
+  const fetchTheirs = async (): Promise<Theirs> => {
+    const form = formOf();
+    return documentOf(await data.read("leaf_get", { leaf: form.leaf ?? "", site: form.site }));
+  };
+
+  const controller: LeafConflict = {
+    getState: () => state,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    async newerVersion(newer) {
+      const form = formOf();
+      if (state.trashed !== null) return;
+      if (form.dirty || busy()) {
+        if (state.dialog === null && state.banner?.at !== newer.at) update({ banner: newer });
+        return;
+      }
+      let theirs: Theirs;
+      try {
+        theirs = await fetchTheirs();
+      } catch (error) {
+        if (isTrashed(error)) controller.trashed(newer);
+        return;
+      }
+      // Typing during the read made the form dirty: the edits stay, the banner tells.
+      if (form.dirty || busy()) {
+        if (theirs.version !== form.baseVersion && state.dialog === null) update({ banner: newer });
+        return;
+      }
+      if (theirs.version === form.baseVersion) return;
+      form.loadDocument(theirs.values, theirs.version);
+      update({ banner: null });
+      options.toasts?.success(
+        t("conflict.updated", { actor: actorName(newer.actor ?? theirs.actor) }),
+      );
+      options.onLoaded?.();
+    },
+    async stale(error) {
+      const form = formOf();
+      const info = staleInfo(error);
+      const newer: Newer = { actor: info?.actor ?? null, at: info?.at ?? null };
+      if (!form.dirty && !busy()) {
+        await controller.newerVersion(newer);
+        return;
+      }
+      await controller.openDialog(newer);
+    },
+    trashed(newer) {
+      update({ trashed: newer, dialog: null, banner: null });
+    },
+    async openDialog(given) {
+      const newer = given ?? state.banner ?? { actor: null, at: null };
+      update({ dialog: { phase: "loading", newer } });
+      let theirs: Theirs;
+      try {
+        theirs = await fetchTheirs();
+      } catch (error) {
+        if (isTrashed(error)) {
+          const info = error instanceof AdminError ? trashInfo(error) : null;
+          controller.trashed(info === null ? newer : { actor: info.actor, at: info.at });
+        } else update({ dialog: { phase: "failed", newer } });
+        return;
+      }
+      const form = formOf();
+      const view = classify(form.base, form.values, theirs.values, options.order);
+      update({
+        dialog: {
+          phase: "ready",
+          newer: { actor: newer.actor ?? theirs.actor, at: newer.at ?? theirs.at },
+          theirs,
+          view,
+        },
+      });
+    },
+    merge() {
+      const dialog = state.dialog;
+      if (dialog?.phase !== "ready") return;
+      const form = formOf();
+      const merged = merge(form.values, dialog.theirs.values, dialog.view);
+      form.mergeWith(merged, dialog.theirs.values, dialog.theirs.version);
+      update({ dialog: null, banner: null });
+      options.toasts?.success(t("conflict.merged"));
+    },
+    async overwrite() {
+      const dialog = state.dialog;
+      if (dialog?.phase !== "ready") return;
+      update({ dialog: null, banner: null });
+      await formOf().overwriteWith(dialog.theirs.values, dialog.theirs.version);
+    },
+    discard() {
+      const dialog = state.dialog;
+      if (dialog?.phase !== "ready") return;
+      formOf().discardMine(dialog.theirs.values, dialog.theirs.version);
+      update({ dialog: null, banner: null });
+      options.onLoaded?.();
+    },
+    cancel() {
+      update({ dialog: null });
+    },
+    attach(form) {
+      attached = form;
+    },
+  };
+  return controller;
+}
+
+/** The options of a leaf form that hand `stale_version` and `trashed` to its conflict flow. */
+export function conflictHandlers(
+  conflict: LeafConflict,
+): Required<Pick<LeafFormOptions, "onStale" | "onTrashed">> {
+  return {
+    onStale: (error) => {
+      void conflict.stale(error);
+    },
+    onTrashed: (error) => {
+      const info = trashInfo(error);
+      conflict.trashed({ actor: info?.actor ?? null, at: info?.at ?? null });
+    },
+  };
+}

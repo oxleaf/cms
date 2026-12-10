@@ -4,7 +4,7 @@ import { App } from "./app/App";
 import { createAppRouter, createBrowserHistory, createQueryClient } from "./app/router";
 import { createViewLoader } from "./app/views";
 import { readBoot } from "./data/boot";
-import { createDataClient } from "./data/client";
+import { createDataClient, type AdminData } from "./data/client";
 import { AdminError } from "./data/errors";
 import { toSchema, type SchemaDescription } from "./data/schema";
 import { createScreenFetcher } from "./data/screens";
@@ -12,6 +12,8 @@ import { fetchTransport } from "./data/transport";
 import { createSessionStore } from "./data/session";
 import { createVersionWatcher } from "./data/version";
 import { setLanguage } from "./i18n";
+import { setPollInterval } from "./state/config";
+import { createReauth } from "./state/reauth";
 import { applyTheme } from "./ui/theme";
 import "./ui/theme.css";
 
@@ -56,14 +58,34 @@ const { router, adapter, afterDispatch } = createAppRouter({
         }),
 });
 
-const data = createDataClient({ transport: fetchTransport, onVersion: observe, afterDispatch });
+setPollInterval(boot.poll_interval_ms);
 const session = createSessionStore(boot.session);
+// The client and the re-sign-in flow need each other: the flow signs in through the client, and
+// the client hands it the calls that answered `unauthenticated`.
+let data: AdminData | null = null;
+const reauth = createReauth({
+  signIn: (input) => {
+    if (data === null) return Promise.reject(new AdminError("internal", 0, "No data client."));
+    return data.session("session_reauth", input);
+  },
+  onSignedIn: (ctx) => {
+    session.set(ctx as Parameters<typeof session.set>[0]);
+  },
+  location: window.location,
+});
+const client = createDataClient({
+  transport: fetchTransport,
+  onVersion: observe,
+  afterDispatch,
+  reauth,
+});
+data = client;
 // With a session, the schema description is read before the first screen renders: every panel,
 // label and column comes from it. Without it the shell still renders, without panels.
 let schema: SchemaDescription | null = null;
 if (session.get() !== null) {
   try {
-    schema = toSchema(await data.read("schema_describe", {}));
+    schema = toSchema(await client.read("schema_describe", {}));
   } catch {
     schema = null;
   }
@@ -76,8 +98,9 @@ if (root !== null) {
       <App
         router={router}
         adapter={adapter}
-        data={data}
+        data={client}
         session={session}
+        reauth={reauth}
         schema={schema}
         loadView={createViewLoader({ storage: window.sessionStorage, location: window.location })}
       />
