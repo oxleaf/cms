@@ -9194,17 +9194,194 @@
         "type": "object"
       },
       "output": {
+        "$defs": {
+          "AssetKind": {
+            "description": "An asset type; wire form `image`, `document`, `video`, `other`.",
+            "enum": [
+              "image",
+              "document",
+              "video",
+              "other"
+            ],
+            "type": "string"
+          },
+          "AssetRefSummary": {
+            "description": "What a form shows of a referenced asset on a site: the file facts of the asset's `asset_list`\nrow, with its alt text and title on that site only, so every principal who may use the site\nsees the same summary.",
+            "properties": {
+              "alt": {
+                "description": "The alt text on the site; `null` when the row has no texts for the site.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "asset": {
+                "description": "The asset's identifier (`id` of the row).",
+                "format": "uuid",
+                "type": "string"
+              },
+              "filename": {
+                "description": "The normalized filename, with its extension.",
+                "type": "string"
+              },
+              "folder": {
+                "description": "The folder path; `\"\"` for the root.",
+                "type": "string"
+              },
+              "height": {
+                "description": "Display pixels; `null` when unknown.",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "$ref": "#/$defs/AssetKind",
+                "description": "The asset kind."
+              },
+              "media_type": {
+                "description": "The media type of the file.",
+                "type": "string"
+              },
+              "thumbnail_url": {
+                "description": "The URL of the asset's thumbnail; `null` for a file that is no image.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "title": {
+                "description": "The title on the site; `null` when the row has no texts for the site.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "url": {
+                "description": "The public URL of the original.",
+                "type": "string"
+              },
+              "width": {
+                "description": "Display pixels; `null` when unknown.",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "asset",
+              "filename",
+              "folder",
+              "kind",
+              "media_type",
+              "width",
+              "height",
+              "url",
+              "thumbnail_url",
+              "alt",
+              "title"
+            ],
+            "type": "object"
+          },
+          "LeafRefSummary": {
+            "description": "What a form shows of a referenced leaf on a site: these members of the leaf's `leaf_search`\nhit on the site, which a picker's hit has too.",
+            "properties": {
+              "content_type": {
+                "description": "The handle of the leaf's content type.",
+                "type": "string"
+              },
+              "leaf": {
+                "description": "The leaf's identifier.",
+                "format": "uuid",
+                "type": "string"
+              },
+              "path": {
+                "description": "The current path; `null` without a document on the site.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "site": {
+                "description": "The handle of the site the summary is about.",
+                "type": "string"
+              },
+              "site_group": {
+                "description": "The handle of the leaf's site group.",
+                "type": "string"
+              },
+              "slug": {
+                "description": "The current slug; `null` without a document on the site.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "status": {
+                "$ref": "#/$defs/Status",
+                "description": "The status of the leaf on the site."
+              },
+              "title": {
+                "description": "The working draft's title on the site; without a document there, the title on the first\nsite of the group where the leaf has one.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "leaf",
+              "site",
+              "site_group",
+              "content_type",
+              "title",
+              "slug",
+              "path",
+              "status"
+            ],
+            "type": "object"
+          },
+          "Status": {
+            "description": "The status of a leaf on a site. Its wire form is lowercase.\n\nThe precedence: `Disabled` when the leaf is not enabled on the site; else `Scheduled` when a\npublish is scheduled; else `Draft` without a live version; else `Published` when the working\ndraft equals the live version; else `Changed`.",
+            "enum": [
+              "draft",
+              "published",
+              "changed",
+              "scheduled",
+              "disabled"
+            ],
+            "type": "string"
+          }
+        },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "description": "The output of `ref_summaries`: per identifier its summary, or `null` for one that is unknown,\npurged, in the trash or of another site group.",
         "properties": {
           "assets": {
-            "additionalProperties": true,
-            "description": "A row of `asset_list` per asset identifier, or `null`.",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssetRefSummary"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "description": "The summary of each asset identifier, or `null`.",
             "type": "object"
           },
           "leaves": {
-            "additionalProperties": true,
-            "description": "A hit of `leaf_search` per leaf identifier, or `null`.",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LeafRefSummary"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "description": "The summary of each leaf identifier, or `null`.",
             "type": "object"
           }
         },

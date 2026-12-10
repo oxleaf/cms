@@ -296,6 +296,8 @@ pub struct TestAppBuilder {
     ssr_stub: bool,
     /// The admin bundle to serve instead of the embedded one.
     admin_bundle: Option<crate::admin::AdminBundle>,
+    /// The app removes the framework's global `SecurityHeaders` middleware.
+    without_security_headers: bool,
 }
 
 #[derive(Clone)]
@@ -382,6 +384,7 @@ impl TestApp {
             delivery: Vec::new(),
             ssr_stub: false,
             admin_bundle: None,
+            without_security_headers: false,
         }
     }
 
@@ -1119,6 +1122,14 @@ impl TestAppBuilder {
         self
     }
 
+    /// Removes the framework's global `SecurityHeaders` middleware, as an app does whose proxy sets
+    /// the security headers or that moves the middleware into the `web` and `api` groups
+    /// (`laravel-rust-0.3.0/docs/middleware.md`, "Security headers").
+    pub fn without_security_headers(mut self) -> Self {
+        self.without_security_headers = true;
+        self
+    }
+
     /// Switches the page adapter's server-side rendering on and points it at a stub sidecar of
     /// this app's own, which records the component of every page it is asked to render
     /// ([`TestApp::ssr_requests`]) and answers with the page object and an app element that names
@@ -1297,6 +1308,7 @@ impl TestAppBuilder {
                 asset_disk: self.asset_disk,
                 providers: self.providers,
                 page_middleware,
+                security_headers: !self.without_security_headers,
             },
         )
         // Boot check 1 is the framework's: a refused variable stops the app's creation with its
@@ -1526,6 +1538,8 @@ struct AppParts {
     providers: Vec<AppProvider>,
     /// Whether the app runs the page adapter's middleware in its `web` group.
     page_middleware: bool,
+    /// Whether the framework's global `SecurityHeaders` middleware stays in the app.
+    security_headers: bool,
 }
 
 impl AppParts {
@@ -1538,6 +1552,7 @@ impl AppParts {
             asset_disk: AssetDisk::Default,
             providers: Vec::new(),
             page_middleware: false,
+            security_headers: true,
         }
     }
 }
@@ -1603,6 +1618,7 @@ fn create(
         asset_disk,
         providers: app_providers,
         page_middleware,
+        security_headers,
     } = parts;
     Application::configure()
         .for_testing(&directory.0)
@@ -1630,6 +1646,9 @@ fn create(
         .with_middleware(move |middleware, _| {
             if page_middleware {
                 crate::render::kit::add_page_middleware(middleware);
+            }
+            if !security_headers {
+                middleware.remove::<laravel::http::middleware::SecurityHeaders>();
             }
         })
         .with_events(move |events, _| {

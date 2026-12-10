@@ -55,6 +55,23 @@ pub enum ErrorKind {
 }
 
 impl ErrorKind {
+    /// Every error kind, in the order of its declaration (and of `row`).
+    pub const ALL: [ErrorKind; 13] = [
+        ErrorKind::InvalidInput,
+        ErrorKind::Unauthenticated,
+        ErrorKind::PermissionDenied,
+        ErrorKind::NotFound,
+        ErrorKind::StaleVersion,
+        ErrorKind::InUse,
+        ErrorKind::Conflict,
+        ErrorKind::Trashed,
+        ErrorKind::ValidationFailed,
+        ErrorKind::NotAllowedHere,
+        ErrorKind::RateLimited,
+        ErrorKind::Unavailable,
+        ErrorKind::Internal,
+    ];
+
     /// The wire form, snake case: `"stale_version"`.
     #[must_use]
     pub fn wire(&self) -> &'static str {

@@ -926,6 +926,9 @@ pub enum PanelKind {
 }
 
 impl PanelKind {
+    /// The three panel kinds, in their canonical order.
+    pub const ALL: [PanelKind; 3] = [PanelKind::List, PanelKind::Tree, PanelKind::Single];
+
     /// The wire form: `list`, `tree` or `single`.
     #[must_use]
     pub const fn wire(self) -> &'static str {
@@ -939,9 +942,7 @@ impl PanelKind {
     /// The panel kind of a wire form; `None` for any other text.
     #[must_use]
     pub fn from_wire(wire: &str) -> Option<PanelKind> {
-        [PanelKind::List, PanelKind::Tree, PanelKind::Single]
-            .into_iter()
-            .find(|kind| kind.wire() == wire)
+        PanelKind::ALL.into_iter().find(|kind| kind.wire() == wire)
     }
 }
 

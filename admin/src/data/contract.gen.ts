@@ -5158,17 +5158,107 @@ export namespace ReadRefSummariesOutput {
    */
   export interface Root {
   /**
-   * A row of `asset_list` per asset identifier, or `null`.
+   * The summary of each asset identifier, or `null`.
    */
   assets: {
-  [k: string]: unknown | undefined
+  [k: string]: AssetRefSummary | null | undefined
   }
   /**
-   * A hit of `leaf_search` per leaf identifier, or `null`.
+   * The summary of each leaf identifier, or `null`.
    */
   leaves: {
-  [k: string]: unknown | undefined
+  [k: string]: LeafRefSummary | null | undefined
   }
+  }
+  /**
+   * What a form shows of a referenced asset on a site: the file facts of the asset's `asset_list`
+   * row, with its alt text and title on that site only, so every principal who may use the site
+   * sees the same summary.
+   */
+  export interface AssetRefSummary {
+  /**
+   * The alt text on the site; `null` when the row has no texts for the site.
+   */
+  alt: (string | null)
+  /**
+   * The asset's identifier (`id` of the row).
+   */
+  asset: string
+  /**
+   * The normalized filename, with its extension.
+   */
+  filename: string
+  /**
+   * The folder path; `""` for the root.
+   */
+  folder: string
+  /**
+   * Display pixels; `null` when unknown.
+   */
+  height: (number | null)
+  /**
+   * The asset kind.
+   */
+  kind: ("image" | "document" | "video" | "other")
+  /**
+   * The media type of the file.
+   */
+  media_type: string
+  /**
+   * The URL of the asset's thumbnail; `null` for a file that is no image.
+   */
+  thumbnail_url: (string | null)
+  /**
+   * The title on the site; `null` when the row has no texts for the site.
+   */
+  title: (string | null)
+  /**
+   * The public URL of the original.
+   */
+  url: string
+  /**
+   * Display pixels; `null` when unknown.
+   */
+  width: (number | null)
+  }
+  /**
+   * What a form shows of a referenced leaf on a site: these members of the leaf's `leaf_search`
+   * hit on the site, which a picker's hit has too.
+   */
+  export interface LeafRefSummary {
+  /**
+   * The handle of the leaf's content type.
+   */
+  content_type: string
+  /**
+   * The leaf's identifier.
+   */
+  leaf: string
+  /**
+   * The current path; `null` without a document on the site.
+   */
+  path: (string | null)
+  /**
+   * The handle of the site the summary is about.
+   */
+  site: string
+  /**
+   * The handle of the leaf's site group.
+   */
+  site_group: string
+  /**
+   * The current slug; `null` without a document on the site.
+   */
+  slug: (string | null)
+  /**
+   * The status of the leaf on the site.
+   */
+  status: ("draft" | "published" | "changed" | "scheduled" | "disabled")
+  /**
+   * The working draft's title on the site; without a document there, the title on the first
+   * site of the group where the leaf has one.
+   */
+  title: string
   }
 }
 

@@ -5,16 +5,33 @@ use serde_json::Value;
 
 use super::bundle::{BundleFacts, STATIC_BASE};
 
+/// The policy of every document answer: no framing by another origin, scripts from the admin's
+/// own origin only (the shell has no inline script; the boot payload is a JSON element, which
+/// does not run), no plugins and no `<base>`. The admin sets it itself, so it holds also in an
+/// app that removes the framework's global `SecurityHeaders` middleware.
+pub(crate) const CONTENT_SECURITY_POLICY: &str =
+    "frame-ancestors 'self'; script-src 'self'; object-src 'none'; base-uri 'none'";
+
 /// The text of a request for a document while the bundle is missing.
 pub(crate) const NOT_BUILT: &str =
     "The Oxleaf admin bundle is not built. Run: pnpm --filter @oxleaf/admin build";
 
 /// The 503 of a document request without a built bundle.
 pub(crate) fn not_built() -> Response {
-    Response::new(NOT_BUILT)
-        .with_status(503)
-        .with_header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
+    with_document_headers(
+        Response::new(NOT_BUILT)
+            .with_status(503)
+            .with_header(header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+    )
+}
+
+/// The headers of every document answer: no caching, and the framing and script policy.
+fn with_document_headers(response: Response) -> Response {
+    response
         .with_header(header::CACHE_CONTROL, "no-store")
+        .with_header(header::X_FRAME_OPTIONS, "SAMEORIGIN")
+        .with_header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .with_header(header::CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY)
 }
 
 /// The shell with this status, admin language, theme and boot payload.
@@ -72,10 +89,11 @@ pub(crate) fn document(
     html.push_str("<script type=\"application/json\" id=\"oxleaf-boot\">");
     html.push_str(&boot_json(boot));
     html.push_str("</script>\n</body>\n</html>\n");
-    Response::new(html)
-        .with_status(status)
-        .with_header(header::CONTENT_TYPE, "text/html; charset=utf-8")
-        .with_header(header::CACHE_CONTROL, "no-store")
+    with_document_headers(
+        Response::new(html)
+            .with_status(status)
+            .with_header(header::CONTENT_TYPE, "text/html; charset=utf-8"),
+    )
 }
 
 /// The URL of a bundle file.

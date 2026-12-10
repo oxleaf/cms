@@ -318,13 +318,13 @@ pub(crate) async fn summaries(
 ) -> Result<Vec<AssetView>, Error> {
     let mut exec = runtime.reader.exec();
     let mut found = Vec::new();
-    for id in ids {
-        if let Some(row) = rows::by_id(&exec, *id)
-            .await?
-            .filter(|row| row.trashed_at.is_none())
-        {
-            found.push(row);
-        }
+    for chunk in ids.chunks(rows::IDS_PER_STATEMENT) {
+        found.extend(
+            rows::by_ids(&exec, chunk)
+                .await?
+                .into_iter()
+                .filter(|row| row.trashed_at.is_none()),
+        );
     }
     let viewer = Viewer::of(&runtime.access, principal, &runtime.sites).await?;
     view::views(&mut exec, &viewer, found).await

@@ -6,8 +6,8 @@ import type { LeafSummary } from "../refs";
 
 const STATUSES: readonly string[] = ["draft", "published", "changed", "scheduled", "disabled"];
 
-/** A leaf summary's status, when it names one. */
-export function statusOf(summary: LeafSummary | null | undefined): Status | null {
+/** The status of a leaf summary or of a picker's row, when it names one. */
+export function statusOf(summary: { readonly status?: unknown } | null | undefined): Status | null {
   const status = summary?.status;
   return typeof status === "string" && STATUSES.includes(status) ? (status as Status) : null;
 }

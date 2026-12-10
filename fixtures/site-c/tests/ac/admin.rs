@@ -1,10 +1,10 @@
-//! The admin on site C, for what the UX fixture has no example of. These tests carry no AC ID.
+//! The admin on site C, for what the UX fixture has no example of.
 
 use laravel::hash::Password;
 use oxleaf::testing::{FIXTURE_PASSWORD, TestApp};
 use serde_json::{Value, json};
 
-use crate::support::seeded;
+use crate::support::{leaf, seeded};
 
 /// The `Cookie` value of an admin session of the seed's administrator, `casey`.
 async fn casey_cookie(app: &TestApp) -> String {
@@ -55,9 +55,9 @@ async fn panel_props(app: &TestApp, cookie: &str, panel: &str) -> Value {
 }
 
 /// A list panel on `/_data` adds its items at the data root, and one on a routable path under
-/// the leaf at that path (admin-architecture.md 4.3; review finding RV-049).
+/// the leaf at that path (admin-architecture.md 4.3; review findings RV-049 and RV-060).
 #[laravel::test]
-async fn a_list_panel_on_the_data_root_adds_its_items_there() {
+async fn ac_adata_49_a_list_panel_on_the_data_root_adds_its_items_there() {
     let app = seeded().await;
     let cookie = casey_cookie(&app).await;
 
@@ -65,9 +65,5 @@ async fn a_list_panel_on_the_data_root_adds_its_items_there() {
     let events = panel_props(&app, &cookie, "events").await;
 
     assert_eq!(authors["parent"], json!({ "root": "data" }));
-    assert!(
-        events["parent"]["leaf"].is_string(),
-        "events: {}",
-        events["parent"]
-    );
+    assert_eq!(events["parent"], json!({ "leaf": leaf("north", "events") }));
 }

@@ -64,6 +64,8 @@ pub(crate) use self::read::ReadEntries;
 pub use self::read::{Read, ReadCx, ReadEntry, ReadMeta, ReadRegistry};
 pub use self::registry::{ActionEntry, ActionRegistry};
 pub use self::schema::Handle;
+#[cfg(feature = "testing")]
+pub(crate) use self::schema::output_schema;
 pub use self::write_log::{WriteLog, WriteLogEntry};
 /// The target of an audit entry as it is stored: `oxleaf::audit::AuditTargetDraft`.
 pub use crate::audit::AuditTargetDraft;

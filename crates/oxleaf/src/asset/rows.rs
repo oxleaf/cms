@@ -254,6 +254,23 @@ pub(crate) async fn by_id(exec: &Exec<'_>, id: AssetId) -> Result<Option<AssetRo
         .map_err(query_error)
 }
 
+/// The most assets one statement of [`by_ids`] names.
+pub(crate) const IDS_PER_STATEMENT: usize = 1_000;
+
+/// The asset rows with these identifiers, in the library or in the trash, in no particular order;
+/// one statement for at most [`IDS_PER_STATEMENT`] identifiers.
+pub(crate) async fn by_ids(exec: &Exec<'_>, ids: &[AssetId]) -> Result<Vec<AssetRow>, Error> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    exec.table(ASSETS)
+        .map_err(storage)?
+        .filter(col("id").is_in(ids.to_vec()))
+        .get()
+        .await
+        .map_err(query_error)
+}
+
 /// [`by_id`], with the row locked until the transaction ends on Postgres, so no other transaction
 /// changes or deletes it between this read and the caller's writes (on SQLite the transaction holds
 /// the write lock already, and the builder leaves the lock out).

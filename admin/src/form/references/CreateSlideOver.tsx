@@ -164,8 +164,8 @@ function SlideOverForm({
     try {
       const answer = await data.read("ref_summaries", { site, leaves: [leaf], assets: [] });
       const summary = answer.leaves[leaf];
-      if (typeof summary === "object" && summary !== null) {
-        row = { ...row, ...(summary as Partial<PickedLeaf>), leaf };
+      if (summary !== null && summary !== undefined) {
+        row = { ...row, ...summary, leaf };
       }
     } catch {
       // The row shows what the form knows.

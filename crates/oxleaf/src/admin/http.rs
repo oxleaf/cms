@@ -298,6 +298,7 @@ fn json_response(state: &AdminState, status: u16, body: &Value) -> Response {
         .with_status(status)
         .with_header(header::CONTENT_TYPE, "application/json")
         .with_header(header::CACHE_CONTROL, "no-store")
+        .with_header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .with_header(VERSION_HEADER, state.admin_version.as_str())
 }
 
@@ -443,6 +444,7 @@ async fn load_cx(state: &AdminState, current: CurrentUser) -> Result<LoadCx, Err
             .map_err(|_| Error::internal())?
             .into(),
         resources: state.resources.clone(),
+        summary: tokio::sync::OnceCell::new(),
     })
 }
 

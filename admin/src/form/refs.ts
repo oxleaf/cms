@@ -1,24 +1,20 @@
 // The reference store of a form: what it shows for referenced leaves and assets.
 
-/** What a form shows for a referenced leaf: one hit of `leaf_search` on the form's site. */
-export interface LeafSummary {
-  leaf?: string;
-  title?: string;
-  content_type?: string;
-  path?: string | null;
-  status?: string;
-  [key: string]: unknown;
-}
+import type { Contract } from "../data/contract.gen";
 
-/** What a form shows for a referenced asset: one row of `asset_list`. */
-export interface AssetSummary {
-  asset?: string;
-  filename?: string;
-  kind?: string;
-  thumbnail_url?: string | null;
-  alt?: string | null;
-  [key: string]: unknown;
-}
+type RefSummariesOutput = Contract["reads"]["ref_summaries"]["output"];
+
+/**
+ * What a form shows for a referenced leaf: its summary from `ref_summaries`, the members of the
+ * leaf's `leaf_search` hit on the form's site that a picker's hit has too.
+ */
+export type LeafSummary = NonNullable<RefSummariesOutput["leaves"][string]>;
+
+/**
+ * What a form shows for a referenced asset: its summary from `ref_summaries`, the file facts of its
+ * `asset_list` row with the alt text and title on the form's site ({@link assetSummaryOf}).
+ */
+export type AssetSummary = NonNullable<RefSummariesOutput["assets"][string]>;
 
 /**
  * One store per form. `null` means a missing item: the identifier is unknown, purged, in the trash
@@ -60,12 +56,12 @@ export function addToRefStore(store: RefStore, seed: RefSeed): void {
 interface AssetLike {
   id: string;
   filename: string;
-  folder?: string;
-  kind?: string;
-  media_type?: string;
+  folder: string;
+  kind: AssetSummary["kind"];
+  media_type: string;
   width?: number | null;
   height?: number | null;
-  url?: string;
+  url: string;
   thumbnail_url?: string | null;
   meta?: Readonly<Record<string, { alt?: string; title?: string } | undefined>>;
 }

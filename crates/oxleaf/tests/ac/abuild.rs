@@ -471,3 +471,79 @@ async fn ac_abuild_32_the_favicons_are_the_brand_files() {
         }
     }
 }
+
+/// The framing and content headers of a shell document or of the 503 text answer.
+fn assert_admin_document_headers(response: &TestResponse, what: &str) {
+    assert_eq!(
+        response.header("x-frame-options"),
+        Some("SAMEORIGIN"),
+        "{what}"
+    );
+    assert_eq!(
+        response.header("x-content-type-options"),
+        Some("nosniff"),
+        "{what}"
+    );
+    let policy = response
+        .header("content-security-policy")
+        .unwrap_or_default();
+    let directives: Vec<&str> = policy
+        .split(';')
+        .map(str::trim)
+        .filter(|directive| !directive.is_empty())
+        .collect();
+    for directive in [
+        "frame-ancestors 'self'",
+        "script-src 'self'",
+        "object-src 'none'",
+        "base-uri 'none'",
+    ] {
+        assert!(
+            directives.contains(&directive),
+            "{what}: {directive} is missing from {policy:?}"
+        );
+    }
+}
+
+#[laravel::test]
+async fn ac_abuild_33_the_admin_sets_its_own_framing_and_script_policy() {
+    oxleaf::testing::skip_unless_db!(Db::Sqlite);
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .without_security_headers()
+        .build()
+        .await;
+    let empty = std::env::temp_dir().join(format!(
+        "oxleaf-empty-bundle-headers-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&empty).expect("a directory");
+    let unbuilt = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .admin_bundle(AdminBundle::from_dir(&empty))
+        .without_security_headers()
+        .build()
+        .await;
+
+    let login = get(&app, None, "/admin/login").await;
+    let account = get(&app, Some("ada"), "/admin/account").await;
+    let missing = get(&app, Some("ada"), "/admin/does-not-exist").await;
+    let not_built = get(&unbuilt, None, "/admin/login").await;
+    let read = post(&app, Some("ada"), "/admin/api/reads/session_get", json!({})).await;
+
+    assert_eq!(login.status, 200, "{}", login.text());
+    assert_eq!(account.status, 200, "{}", account.text());
+    assert_eq!(missing.status, 404, "{}", missing.text());
+    assert_eq!(not_built.status, 503, "{}", not_built.text());
+    for (what, response) in [
+        ("login", &login),
+        ("account", &account),
+        ("not found", &missing),
+        ("not built", &not_built),
+    ] {
+        assert_admin_document_headers(response, what);
+    }
+    assert_eq!(read.status, 200, "{}", read.text());
+    assert_eq!(read.header("x-content-type-options"), Some("nosniff"));
+    std::fs::remove_dir_all(&empty).expect("removed");
+}

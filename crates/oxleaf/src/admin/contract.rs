@@ -149,7 +149,7 @@ async fn contract() -> laravel::Result<Value> {
         super::refs::NAME.to_owned(),
         json!({
             "input": schema_of::<super::refs::RefSummaries>(),
-            "output": schema_of::<super::refs::RefSummariesOutput>(),
+            "output": crate::action::output_schema::<super::refs::RefSummariesOutput>(),
         }),
     );
     let mut message_keys: Vec<&str> = crate::schema::MESSAGE_KEYS
@@ -173,28 +173,19 @@ fn schema_of<T: schemars::JsonSchema>() -> Value {
     serde_json::to_value(schemars::schema_for!(T)).unwrap_or(Value::Null)
 }
 
-/// The enumerations of the admin's contract, by name.
+/// The enumerations of the admin's contract, by name, each from its Rust type: from the type's JSON
+/// Schema where it has one, which lists every variant by construction, else from the type's `ALL`
+/// constant, which its `from_wire` reads with. A new variant so reaches the contract, and the gate
+/// `generated` fails until the client's generated files follow.
 fn enums() -> Value {
-    use crate::action::ErrorKind;
-    use crate::auth::{Capability, LeafAction};
-    let error_kinds: Vec<&str> = [
-        ErrorKind::InvalidInput,
-        ErrorKind::Unauthenticated,
-        ErrorKind::PermissionDenied,
-        ErrorKind::NotFound,
-        ErrorKind::StaleVersion,
-        ErrorKind::InUse,
-        ErrorKind::Conflict,
-        ErrorKind::Trashed,
-        ErrorKind::ValidationFailed,
-        ErrorKind::NotAllowedHere,
-        ErrorKind::RateLimited,
-        ErrorKind::Unavailable,
-        ErrorKind::Internal,
-    ]
-    .iter()
-    .map(ErrorKind::wire)
-    .collect();
+    use crate::action::{ErrorKind, Source};
+    use crate::audit::ActorKind;
+    use crate::auth::{AdminLanguage, Capability, LeafAction, Theme, UserStatus};
+    use crate::delivery::redirects::RedirectOrigin;
+    use crate::delivery::{PreviewMode, RedirectStatus};
+    use crate::editorial::{RevisionEvent, Status, TrashKind};
+    use crate::schema::{AssetKind, FieldType, LinkType, PanelKind, Tier};
+    let error_kinds: Vec<&str> = ErrorKind::ALL.iter().map(ErrorKind::wire).collect();
     let leaf_actions: Vec<Value> = LeafAction::ALL.iter().map(|action| json!(action)).collect();
     let capabilities: Vec<Value> = Capability::ALL
         .iter()
@@ -204,28 +195,60 @@ fn enums() -> Value {
         .iter()
         .map(|code| code.as_str().to_owned())
         .collect();
+    // The redirect type is the number 301 or 302 on the wire; the contract lists it as text.
+    let redirect_types: Vec<String> = wire_forms::<RedirectStatus>()
+        .iter()
+        .map(Value::to_string)
+        .collect();
     json!({
-        "status": ["draft", "published", "changed", "scheduled", "disabled"],
-        "revision_event": ["created", "updated", "published", "unpublished", "scheduled", "restored", "copied"],
-        "validation_tier": ["save", "publish"],
-        "panel_kind": ["list", "tree", "single"],
-        "field_type": ["text", "rich-text", "number", "boolean", "date-time", "email", "select", "multi-select", "relation", "asset", "link", "blocks", "struct", "list"],
-        "link_type": ["page", "url", "email", "phone"],
-        "user_status": ["invited", "active", "deactivated"],
-        "redirect_origin": ["automatic", "manual"],
-        "redirect_type": ["301", "302"],
-        "trash_kind": ["leaf", "asset"],
-        "asset_type": ["image", "document", "video", "other"],
-        "preview_mode": ["client-merge", "autosave-reload"],
-        "admin_language": ["en", "nl"],
-        "theme": ["system", "light", "dark"],
+        "status": wire_forms::<Status>(),
+        "revision_event": wire_forms::<RevisionEvent>(),
+        "validation_tier": wire_forms::<Tier>(),
+        "panel_kind": PanelKind::ALL.map(PanelKind::wire),
+        "field_type": FieldType::ALL.map(FieldType::wire),
+        "link_type": LinkType::ALL.map(LinkType::wire),
+        "user_status": wire_forms::<UserStatus>(),
+        "redirect_origin": wire_forms::<RedirectOrigin>(),
+        "redirect_type": redirect_types,
+        "trash_kind": wire_forms::<TrashKind>(),
+        "asset_type": wire_forms::<AssetKind>(),
+        "preview_mode": wire_forms::<PreviewMode>(),
+        "admin_language": wire_forms::<AdminLanguage>(),
+        "theme": wire_forms::<Theme>(),
         "error_kind": error_kinds,
         "leaf_action": leaf_actions,
         "capability": capabilities,
-        "source": ["admin", "cli", "mcp", "scheduler", "extension"],
-        "actor_kind": ["user", "token", "system", "extension"],
+        "source": wire_forms::<Source>(),
+        "actor_kind": wire_forms::<ActorKind>(),
         "audit_code": audit_codes,
     })
+}
+
+/// The values of an enumeration's JSON Schema, in declaration order: its `enum` list, or the
+/// `const` or `enum` of each member of its `oneOf` or `anyOf` (schemars writes one member per
+/// variant with a doc comment).
+fn wire_forms<T: schemars::JsonSchema>() -> Vec<Value> {
+    fn collect(schema: &Value, forms: &mut Vec<Value>) {
+        if let Some(values) = schema.get("enum").and_then(Value::as_array) {
+            forms.extend(values.iter().cloned());
+        }
+        if let Some(value) = schema.get("const") {
+            forms.push(value.clone());
+        }
+        for key in ["oneOf", "anyOf"] {
+            for member in schema
+                .get(key)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                collect(member, forms);
+            }
+        }
+    }
+    let mut forms = Vec::new();
+    collect(&schema_of::<T>(), &mut forms);
+    forms
 }
 
 /// `schema_describe` as `ada`.
@@ -386,4 +409,90 @@ fn walk<'a>(mut value: &'a mut Value, path: &[Value]) -> Option<&'a mut Value> {
         }
     }
     Some(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::Serialize;
+    use serde::de::DeserializeOwned;
+
+    use super::*;
+
+    /// The wire forms of `T` read back as `T` and serialize to themselves.
+    fn reads_back<T: Serialize + DeserializeOwned + schemars::JsonSchema>(name: &str) {
+        let forms = wire_forms::<T>();
+        assert!(!forms.is_empty(), "{name}: no wire forms");
+        for form in &forms {
+            let value: T = serde_json::from_value(form.clone())
+                .unwrap_or_else(|error| panic!("{name}: {form} does not read back: {error}"));
+            assert_eq!(
+                serde_json::to_value(value).ok().as_ref(),
+                Some(form),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_wire_forms_of_a_schema_are_every_variant() {
+        /// With doc comments: schemars writes `oneOf` with one `const` per variant.
+        #[derive(Serialize, schemars::JsonSchema)]
+        #[serde(rename_all = "kebab-case")]
+        enum Documented {
+            /// One.
+            One,
+            /// Two words.
+            TwoWords,
+            /// Three.
+            Three,
+        }
+        #[derive(Serialize, schemars::JsonSchema)]
+        #[serde(rename_all = "lowercase")]
+        enum Plain {
+            Up,
+            Down,
+        }
+        let _ = [Documented::One, Documented::TwoWords, Documented::Three];
+        let _ = [Plain::Up, Plain::Down];
+
+        assert_eq!(
+            wire_forms::<Documented>(),
+            [json!("one"), json!("two-words"), json!("three")]
+        );
+        assert_eq!(wire_forms::<Plain>(), [json!("up"), json!("down")]);
+    }
+
+    #[test]
+    fn the_contract_enumerations_are_the_wire_forms_of_their_types() {
+        use crate::action::Source;
+        use crate::audit::ActorKind;
+        use crate::auth::{AdminLanguage, Theme, UserStatus};
+        use crate::delivery::redirects::RedirectOrigin;
+        use crate::editorial::{RevisionEvent, Status, TrashKind};
+        use crate::schema::{AssetKind, Tier};
+
+        reads_back::<Status>("status");
+        reads_back::<RevisionEvent>("revision_event");
+        reads_back::<Tier>("validation_tier");
+        reads_back::<UserStatus>("user_status");
+        reads_back::<RedirectOrigin>("redirect_origin");
+        reads_back::<TrashKind>("trash_kind");
+        reads_back::<AssetKind>("asset_type");
+        reads_back::<AdminLanguage>("admin_language");
+        reads_back::<Theme>("theme");
+        reads_back::<Source>("source");
+        reads_back::<ActorKind>("actor_kind");
+        let enums = enums();
+        assert_eq!(enums["redirect_type"], json!(["301", "302"]));
+        assert_eq!(
+            enums["preview_mode"],
+            json!(["client-merge", "autosave-reload"])
+        );
+        assert_eq!(enums["panel_kind"], json!(["list", "tree", "single"]));
+        for (name, list) in enums.as_object().into_iter().flatten() {
+            let values = list.as_array().cloned().unwrap_or_default();
+            assert!(!values.is_empty(), "{name}");
+            assert!(values.iter().all(Value::is_string), "{name}: {list}");
+        }
+    }
 }

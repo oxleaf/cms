@@ -35,6 +35,8 @@ pub(crate) struct LoadCx {
     pub(crate) runtime: Arc<Runtime>,
     /// The registered extensions' namespaces and their resources' names.
     pub(crate) resources: Vec<(&'static str, Vec<&'static str>)>,
+    /// The principal's access summary, computed once per load when a step first needs it.
+    pub(crate) summary: tokio::sync::OnceCell<AccessSummary>,
 }
 
 /// The parameters of one load.
@@ -65,13 +67,16 @@ impl Request<'_> {
 }
 
 /// Runs the screen's loader: first its fault, then the loader. A loader runs inside the session
-/// context of the request.
+/// context of the request. A partial reload (`only`) records no use: the full load of the screen
+/// did.
 pub(crate) async fn load(cx: &LoadCx, request: &Request<'_>) -> Result<Loaded, Failure> {
     if let Some(target) = request.screen.fault {
         faults::apply(target).await?;
     }
     let loaded = run(cx, request).await?;
-    record_use(cx, request, &loaded).await;
+    if request.only.is_none() {
+        record_use(cx, request, &loaded).await;
+    }
     Ok(loaded)
 }
 
@@ -189,8 +194,11 @@ impl LoadCx {
         self.reads.run_json(&self.principal, name, input).await
     }
 
-    async fn summary(&self) -> AccessSummary {
-        self.runtime.access.summary(&self.principal).await
+    /// The principal's access summary, computed by the first step of the load that asks.
+    async fn summary(&self) -> &AccessSummary {
+        self.summary
+            .get_or_init(|| self.runtime.access.summary(&self.principal))
+            .await
     }
 }
 
@@ -506,54 +514,59 @@ async fn leaf_create(cx: &LoadCx, request: &Request<'_>) -> Result<Loaded, Error
     let Some(def) = cx.runtime.schema.content_type(content_type) else {
         return Err(not_here());
     };
+    // The parent as storage holds it, without a view check: whether the principal may create the
+    // leaf there is `Access::leaf_at`'s to decide, also for a parent no panel of theirs includes,
+    // such as the leaf at a list panel's path for an editor limited to that panel.
     let parent = match request.query("parent") {
         Some(parent) => {
             let Ok(id) = parent.parse::<LeafId>() else {
                 return Err(not_here());
             };
-            let found = cx
-                .read("leaf_get", json!({ "leaf": id.to_string(), "site": site }))
-                .await;
-            let parent_doc = match found {
-                Ok(doc) => doc,
-                Err(error) if error.kind == ErrorKind::PermissionDenied => return Err(error),
-                Err(_) => return Err(not_here()),
+            let in_group = |group: &str| {
+                cx.runtime
+                    .sites
+                    .group_of(site)
+                    .is_some_and(|of| of.handle() == group)
             };
-            let parent_type = parent_doc["content_type"].as_str().unwrap_or_default();
+            let place = match crate::storage::place(&mut cx.runtime.reader.exec(), id).await? {
+                Some(place)
+                    if place.trashed_in.is_none()
+                        && in_group(&place.site_group)
+                        && place.document_sites().any(|on| on == site) =>
+                {
+                    place
+                }
+                _ => return Err(not_here()),
+            };
             let mixed = cx
                 .runtime
                 .schema
-                .content_type(parent_type)
+                .content_type(&place.content_type)
                 .is_some_and(|parent_def| parent_def.routable != def.routable);
             if mixed
                 || !cx
                     .runtime
                     .schema
-                    .allows_child(ParentKind::Leaf(parent_type), content_type)
+                    .allows_child(ParentKind::Leaf(&place.content_type), content_type)
             {
                 return Err(not_here());
             }
-            Some((id, parent_doc))
+            Some(id)
         }
         None => None,
     };
     cx.runtime
         .access
-        .leaf_at(
-            &cx.principal,
-            LeafAction::Edit,
-            parent.as_ref().map(|(id, _)| *id),
-            content_type,
-            site,
-        )
+        .leaf_at(&cx.principal, LeafAction::Edit, parent, content_type, site)
         .await?;
     let mut props = Map::new();
     props.insert("content_type".into(), json!(content_type));
-    let parent_summary = match &parent {
-        Some((id, _)) => {
+    let parent_summary = match parent {
+        Some(id) => {
             let refs = super::refs::summarize(
                 &cx.runtime,
                 &cx.principal,
+                cx.summary().await,
                 &super::refs::RefSummaries {
                     site: site.to_owned(),
                     leaves: vec![id.to_string()],
@@ -566,9 +579,20 @@ async fn leaf_create(cx: &LoadCx, request: &Request<'_>) -> Result<Loaded, Error
         None => Value::Null,
     };
     props.insert("parent".into(), parent_summary);
-    let breadcrumb = match &parent {
-        Some((id, doc)) => breadcrumb(cx, *id, site, doc).await?,
-        None => json!({ "panel": null, "ancestors": [] }),
+    let unplaced = || json!({ "panel": null, "ancestors": [] });
+    let breadcrumb = match parent {
+        Some(id) => {
+            let crumbs = breadcrumb(cx, id, site, &Value::Null).await?;
+            // Only a panel the principal may view on the site names the way there.
+            let summary = cx.summary().await;
+            let viewable = crumbs["panel"].as_str().is_some_and(|panel| {
+                summary.sites.iter().any(|entry| {
+                    entry.site == site && entry.panels.iter().any(|held| held.panel == panel)
+                })
+            });
+            if viewable { crumbs } else { unplaced() }
+        }
+        None => unplaced(),
     };
     props.insert("breadcrumb".into(), breadcrumb);
     Ok(view("leaf.create", props))
@@ -635,26 +659,22 @@ async fn access(cx: &LoadCx, leaf: LeafId, site: &str) -> Result<Value, Error> {
         .group_of(site)
         .map(|group| group.handle().to_owned())
         .unwrap_or_default();
-    let summary = cx.summary().await;
-    let mut out = Map::new();
-    for entry in summary
+    let sites: Vec<&str> = cx
+        .summary()
+        .await
         .sites
         .iter()
         .filter(|entry| entry.site_group == group)
-    {
-        let mut actions = Vec::new();
-        for action in LeafAction::ALL {
-            if cx
-                .runtime
-                .access
-                .leaf(&cx.principal, action, leaf, &entry.site)
-                .await
-                .is_ok()
-            {
-                actions.push(json!(action));
-            }
-        }
-        out.insert(entry.site.clone(), Value::Array(actions));
+        .map(|entry| entry.site.as_str())
+        .collect();
+    let held = cx
+        .runtime
+        .access
+        .leaf_actions_on(&cx.principal, leaf, &sites)
+        .await?;
+    let mut out = Map::new();
+    for (site, actions) in sites.into_iter().zip(held) {
+        out.insert(site.to_owned(), json!(actions));
     }
     Ok(Value::Object(out))
 }
@@ -701,6 +721,7 @@ async fn refs_of(cx: &LoadCx, site: &str, doc: &Value) -> Result<Value, Error> {
     super::refs::summarize(
         &cx.runtime,
         &cx.principal,
+        cx.summary().await,
         &super::refs::RefSummaries {
             site: site.to_owned(),
             leaves,
@@ -833,6 +854,7 @@ async fn leaf_revisions(cx: &LoadCx, request: &Request<'_>) -> Result<Loaded, Er
             super::refs::summarize(
                 &cx.runtime,
                 &cx.principal,
+                cx.summary().await,
                 &super::refs::RefSummaries {
                     site: site.to_owned(),
                     leaves,

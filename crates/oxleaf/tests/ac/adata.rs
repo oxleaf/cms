@@ -1,5 +1,6 @@
 //! ADATA: the admin's data contract and its transport.
 
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use oxleaf::action::{ActionRegistry, Actor, ReadRegistry, Source};
@@ -1170,4 +1171,396 @@ async fn ac_adata_46_no_framework_session_and_no_csrf_token() {
             .is_none()
     );
     assert_eq!(session.status, 200, "{}", session.text());
+}
+
+/// The SQL of every query the app runs from now on (a listener cannot be removed).
+async fn query_log(app: &TestApp) -> Arc<Mutex<Vec<String>>> {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let writing = Arc::clone(&log);
+    app.scope(async move || {
+        laravel::db::listen(move |query| {
+            writing
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(query.sql.clone());
+        });
+    })
+    .await;
+    log
+}
+
+/// The queries of `log` from `from` on whose SQL contains `text`.
+fn queries_since(log: &Mutex<Vec<String>>, from: usize, text: &str) -> usize {
+    log.lock().unwrap_or_else(PoisonError::into_inner)[from..]
+        .iter()
+        .filter(|sql| sql.contains(text))
+        .count()
+}
+
+fn log_len(log: &Mutex<Vec<String>>) -> usize {
+    log.lock().unwrap_or_else(PoisonError::into_inner).len()
+}
+
+/// A panel-limited editor opens the create screen of their own list panel: whether the leaf may
+/// be created there decides, not whether the user may view the parent (review finding RV-051).
+/// It carries no AC ID.
+#[laravel::test]
+async fn a_panel_limited_editor_opens_the_create_screen_of_their_list_panel() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let news = id(&app, "leaf.news");
+    let home = id(&app, "leaf.home");
+
+    let article = get(
+        &app,
+        Some("nora"),
+        &format!("/admin/sites/demo-en/leaves/new?type=article&parent={news}"),
+    )
+    .await;
+    let settings = get(
+        &app,
+        Some("nora"),
+        &format!("/admin/sites/demo-en/leaves/new?type=settings&parent={news}"),
+    )
+    .await;
+    let page_under_home = get(
+        &app,
+        Some("nora"),
+        &format!("/admin/sites/demo-en/leaves/new?type=page&parent={home}"),
+    )
+    .await;
+
+    assert_eq!(article.status, 200, "{}", article.text());
+    let state = page(&article);
+    assert_eq!(state["view"], "leaf.create");
+    assert_eq!(state["props"]["content_type"], "article");
+    assert_eq!(state["props"]["parent"]["leaf"], news);
+    assert_eq!(state["props"]["parent"]["title"], "News");
+    assert_eq!(settings.status, 422, "{}", settings.text());
+    assert_eq!(page(&settings)["error"]["kind"], "not_allowed_here");
+    assert_eq!(page_under_home.status, 403, "{}", page_under_home.text());
+    assert_eq!(page(&page_under_home)["error"]["kind"], "permission_denied");
+}
+
+#[laravel::test]
+async fn ac_adata_47_a_list_panel_names_where_it_adds_and_its_filter_options() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let ada = get(&app, Some("ada"), "/admin/sites/demo-en/panels/news").await;
+    let nora = get(&app, Some("nora"), "/admin/sites/demo-en/panels/news").await;
+    let brand_b = get(&app, Some("ada"), "/admin/sites/brand-b-en/panels/news").await;
+    let nora_brand_b = get(&app, Some("nora"), "/admin/sites/brand-b-en/panels/news").await;
+
+    for (user, response) in [("ada", &ada), ("nora", &nora)] {
+        assert_eq!(response.status, 200, "{user}: {}", response.text());
+        let state = page(response);
+        assert_eq!(state["view"], "panel.list", "{user}");
+        let props = &state["props"];
+        assert_eq!(
+            props["parent"],
+            json!({ "leaf": id(&app, "leaf.news") }),
+            "{user}"
+        );
+        let filters: Vec<&String> = props["filter_options"]
+            .as_object()
+            .map(|options| options.keys().collect())
+            .unwrap_or_default();
+        assert_eq!(filters, ["category"], "{user}: {props:#}");
+        let titles: Vec<&str> = props["filter_options"]["category"]["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item["title"].as_str())
+            .collect();
+        assert_eq!(titles, ["Community", "Engineering", "Product"], "{user}");
+    }
+    assert_eq!(brand_b.status, 200, "{}", brand_b.text());
+    let props = page(&brand_b)["props"].clone();
+    assert_eq!(props["parent"], json!({ "leaf": id(&app, "leaf.bNews") }));
+    assert_eq!(items(&props["rows"]), Vec::<Value>::new(), "{props:#}");
+    assert_eq!(props["rows"]["total"], 0);
+    assert_eq!(nora_brand_b.status, 403, "{}", nora_brand_b.text());
+    assert_eq!(page(&nora_brand_b)["error"]["kind"], "permission_denied");
+}
+
+#[laravel::test]
+async fn ac_adata_48_a_tree_panel_loads_its_root_with_its_children_or_matches() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let plain = get(&app, Some("ada"), "/admin/sites/demo-en/panels/pages").await;
+    let searched = get(
+        &app,
+        Some("ada"),
+        "/admin/sites/demo-en/panels/pages?q=team",
+    )
+    .await;
+    let nora = get(&app, Some("nora"), "/admin/sites/demo-en/panels/pages").await;
+
+    assert_eq!(plain.status, 200, "{}", plain.text());
+    let state = page(&plain);
+    assert_eq!(state["view"], "panel.tree");
+    let root = &state["props"]["root"];
+    assert_eq!(root["item"]["leaf"], id(&app, "leaf.home"), "{root:#}");
+    let children: Vec<String> = items(&root["children"])
+        .iter()
+        .filter_map(|item| item["leaf"].as_str().map(str::to_owned))
+        .collect();
+    for name in [
+        "leaf.about",
+        "leaf.services",
+        "leaf.contact",
+        "leaf.spring",
+        "leaf.longPage",
+    ] {
+        assert!(children.contains(&id(&app, name)), "{name}: {root:#}");
+    }
+    assert!(!children.contains(&id(&app, "leaf.team")), "{root:#}");
+    for (name, panel) in [("leaf.news", "news"), ("leaf.categories", "categories")] {
+        let row = items(&root["children"])
+            .into_iter()
+            .find(|item| item["leaf"] == id(&app, name));
+        assert_eq!(
+            row.map(|row| row["children_panel"].clone()),
+            Some(json!(panel)),
+            "{name}: {root:#}"
+        );
+    }
+    assert!(
+        items(&root["children"])
+            .iter()
+            .all(|item| item.get("matched").is_none()),
+        "{root:#}"
+    );
+    assert_eq!(searched.status, 200, "{}", searched.text());
+    let root = page(&searched)["props"]["root"].clone();
+    assert_eq!(root["item"]["leaf"], id(&app, "leaf.home"), "{root:#}");
+    let matches = items(&root["children"]);
+    let matched = |name: &str| {
+        matches
+            .iter()
+            .find(|item| item["leaf"] == id(&app, name))
+            .map(|item| item["matched"].clone())
+    };
+    assert_eq!(matched("leaf.team"), Some(json!(true)), "{root:#}");
+    assert_eq!(matched("leaf.about"), Some(json!(false)), "{root:#}");
+    assert!(
+        matches
+            .iter()
+            .filter(|item| item["matched"] == json!(true))
+            .all(|item| item["leaf"] == id(&app, "leaf.team")),
+        "{root:#}"
+    );
+    assert_eq!(nora.status, 403, "{}", nora.text());
+    assert_eq!(page(&nora)["error"]["kind"], "permission_denied");
+}
+
+/// A partial reload of a screen (`only`) records neither the leaf nor the site again: the full
+/// load did (review finding RV-026). It carries no AC ID.
+#[laravel::test]
+async fn a_partial_reload_records_no_recent_leaf() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let team = format!("/admin/sites/demo-en/leaves/{}", id(&app, "leaf.team"));
+    assert_eq!(get(&app, Some("ada"), &team).await.status, 200);
+
+    let reload = post(
+        &app,
+        Some("ada"),
+        "/admin/api/screens/leaf.edit",
+        json!({ "params": { "site": "demo-nl", "leafId": id(&app, "leaf.about") }, "query": {}, "only": ["leaf"] }),
+    )
+    .await;
+    let session = post(&app, Some("ada"), "/admin/api/reads/session_get", json!({})).await;
+
+    assert_eq!(reload.status, 200, "{}", reload.text());
+    let state = &session.json()["data"]["ui_state"];
+    assert_eq!(state["last_site"], "demo-en", "{state}");
+    assert_eq!(
+        state["recent_leaves"][0]["leaf"],
+        id(&app, "leaf.team"),
+        "{state}"
+    );
+}
+
+/// The `access` prop of the edit screen reads the principal's assignments twice (the access
+/// summary and the actions on the leaf), not once per site and action (review finding RV-026).
+/// It carries no AC ID.
+#[laravel::test]
+async fn the_edit_screen_reads_the_assignments_once_for_every_site_and_action() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let log = query_log(&app).await;
+    let body = |only: Value| json!({ "params": { "site": "demo-en", "leafId": id(&app, "leaf.helloOxleaf") }, "query": {}, "only": only });
+
+    // The app's first request reads what later requests find cached; it is not measured.
+    let first = post(
+        &app,
+        Some("nora"),
+        "/admin/api/screens/leaf.edit",
+        body(json!(["leaf"])),
+    )
+    .await;
+    assert_eq!(first.status, 200, "{}", first.text());
+    let start = log_len(&log);
+    let without = post(
+        &app,
+        Some("nora"),
+        "/admin/api/screens/leaf.edit",
+        body(json!(["leaf"])),
+    )
+    .await;
+    let baseline = queries_since(&log, start, "oxleaf_role_assignments");
+    let start = log_len(&log);
+    let with = post(
+        &app,
+        Some("nora"),
+        "/admin/api/screens/leaf.edit",
+        body(json!(["leaf", "access"])),
+    )
+    .await;
+    let reads = queries_since(&log, start, "oxleaf_role_assignments");
+
+    assert_eq!(without.status, 200, "{}", without.text());
+    assert_eq!(with.status, 200, "{}", with.text());
+    let access = &with.json()["data"]["props"]["access"];
+    for site in ["demo-en", "demo-nl"] {
+        let actions = access[site].as_array().cloned().unwrap_or_default();
+        assert!(actions.contains(&json!("edit")), "{site}: {access}");
+    }
+    assert!(
+        reads <= baseline + 2,
+        "{reads} assignment reads with access, {baseline} without"
+    );
+}
+
+/// `ref_summaries` reads the leaves and the assets in a fixed number of queries, however many it
+/// summarizes (review finding RV-026). It carries no AC ID.
+#[laravel::test]
+async fn reference_summaries_cost_the_same_queries_for_one_or_many() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let log = query_log(&app).await;
+    let summarize = |leaves: &[&str], assets: &[&str]| {
+        json!({
+            "site": "demo-en",
+            "leaves": leaves.iter().map(|name| id(&app, name)).collect::<Vec<_>>(),
+            "assets": assets.iter().map(|name| id(&app, name)).collect::<Vec<_>>(),
+        })
+    };
+
+    // The app's first request reads what later requests find cached; it is not measured.
+    let first = post(
+        &app,
+        Some("ada"),
+        "/admin/api/reads/ref_summaries",
+        summarize(&["leaf.contact"], &["asset.heroMountains"]),
+    )
+    .await;
+    assert_eq!(first.status, 200, "{}", first.text());
+    let start = log_len(&log);
+    let one = post(
+        &app,
+        Some("ada"),
+        "/admin/api/reads/ref_summaries",
+        summarize(&["leaf.contact"], &["asset.heroMountains"]),
+    )
+    .await;
+    let one_count = log_len(&log) - start;
+    let start = log_len(&log);
+    let many = post(
+        &app,
+        Some("ada"),
+        "/admin/api/reads/ref_summaries",
+        summarize(
+            &[
+                "leaf.contact",
+                "leaf.about",
+                "leaf.services",
+                "leaf.team",
+                "leaf.home",
+            ],
+            &["asset.heroMountains", "asset.teamAda"],
+        ),
+    )
+    .await;
+    let many_count = log_len(&log) - start;
+
+    assert_eq!(one.status, 200, "{}", one.text());
+    assert_eq!(many.status, 200, "{}", many.text());
+    let data = many.json()["data"].clone();
+    assert_eq!(data["leaves"][id(&app, "leaf.team")]["title"], "Team");
+    assert_eq!(
+        data["assets"][id(&app, "asset.teamAda")]["filename"],
+        "ada.jpg"
+    );
+    assert_eq!(
+        many_count, one_count,
+        "{many_count} queries for five leaves and two assets, {one_count} for one of each"
+    );
+}
+
+/// The JSON Schema an entry of a `ref_summaries` output member declares: the definition its
+/// `additionalProperties` refers to, beside `null`.
+fn summary_schema<'a>(contract: &'a Value, member: &str) -> &'a Value {
+    let output = &contract["reads"]["ref_summaries"]["output"];
+    let entry = &output["properties"][member]["additionalProperties"];
+    let reference = entry["anyOf"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(std::iter::once(entry))
+        .find_map(|schema| schema["$ref"].as_str())
+        .unwrap_or_else(|| panic!("{member}: no definition in {entry}"));
+    let name = reference.rsplit('/').next().unwrap_or_default();
+    &output["$defs"][name]
+}
+
+/// The members of an object, sorted.
+fn member_names(value: &Value) -> Vec<String> {
+    let mut names: Vec<String> = value
+        .as_object()
+        .map(|object| object.keys().cloned().collect())
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+/// The entries of `ref_summaries` have exactly the members its generated schema declares, all of
+/// them required, so the admin's types describe what the read answers (review finding RV-027).
+/// It carries no AC ID.
+#[laravel::test]
+async fn reference_summaries_have_the_shape_their_schema_declares() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text = std::fs::read_to_string(root.join("admin/tests/fixtures/contract.gen.json"))
+        .expect("the generated contract");
+    let contract: Value = serde_json::from_str(&text).expect("JSON");
+
+    let answer = post(
+        &app,
+        Some("ada"),
+        "/admin/api/reads/ref_summaries",
+        json!({
+            "site": "demo-en",
+            "leaves": [id(&app, "leaf.contact")],
+            "assets": [id(&app, "asset.heroMountains")],
+        }),
+    )
+    .await;
+
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let data = answer.json()["data"].clone();
+    for (member, entry) in [
+        ("leaves", &data["leaves"][id(&app, "leaf.contact")]),
+        ("assets", &data["assets"][id(&app, "asset.heroMountains")]),
+    ] {
+        let schema = summary_schema(&contract, member);
+        let declared = member_names(&schema["properties"]);
+        assert!(!declared.is_empty(), "{member}: {schema}");
+        assert_eq!(member_names(entry), declared, "{member}: {entry}");
+        let mut required: Vec<String> = schema["required"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|name| name.as_str().map(str::to_owned))
+            .collect();
+        required.sort();
+        assert_eq!(required, declared, "{member}: {schema}");
+    }
 }

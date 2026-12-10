@@ -620,43 +620,79 @@ impl Access {
         leaf: LeafId,
         site: &str,
     ) -> Result<Vec<LeafAction>, Error> {
+        Ok(self
+            .leaf_actions_on(p, leaf, &[site])
+            .await?
+            .pop()
+            .unwrap_or_default())
+    }
+
+    /// [`leaf_actions`](Self::leaf_actions) on each of `sites`, in their order: the principal's
+    /// assignments, the leaf's place and the panels that include it are read once for all of them.
+    ///
+    /// # Errors
+    ///
+    /// `Internal` or `Unavailable` when the database fails.
+    pub(crate) async fn leaf_actions_on(
+        &self,
+        p: &Principal,
+        leaf: LeafId,
+        sites: &[&str],
+    ) -> Result<Vec<Vec<LeafAction>>, Error> {
+        let none = || vec![Vec::new(); sites.len()];
         let shared = self.shared();
-        let Some(group) = shared.sites.group_of(site) else {
-            return Ok(Vec::new());
-        };
+        if sites
+            .iter()
+            .all(|site| shared.sites.group_of(site).is_none())
+        {
+            return Ok(none());
+        }
         let holder = self.holder(p).await?;
         let grants = match &holder {
-            Holder::Nothing => return Ok(Vec::new()),
+            Holder::Nothing => return Ok(none()),
             Holder::Everything => None,
             Holder::Grants(grants) => Some(grants.as_slice()),
         };
         let Some(place) = crate::storage::place(&mut self.reader.exec(), leaf).await? else {
-            return Ok(Vec::new());
+            return Ok(none());
         };
-        if place.site_group != group.handle() {
-            return Ok(Vec::new());
-        }
-        let Some(grants) = grants else {
-            return Ok(LeafAction::ALL.to_vec());
+        let Some(group) = shared.sites.group(&place.site_group) else {
+            return Ok(none());
         };
         let mut panels = Panels::new(shared, group.handle());
         let leaf_place = place.place();
-        let mut held = Vec::new();
-        for action in LeafAction::ALL {
-            if panels
-                .allows(
-                    &mut self.reader.exec(),
-                    grants,
-                    action,
-                    site,
-                    Some(&leaf_place),
-                )
-                .await?
-            {
-                held.push(action);
+        let mut held_on = Vec::with_capacity(sites.len());
+        for &site in sites {
+            let in_group = shared
+                .sites
+                .group_of(site)
+                .is_some_and(|of| of.handle() == group.handle());
+            if !in_group {
+                held_on.push(Vec::new());
+                continue;
             }
+            let Some(grants) = grants else {
+                held_on.push(LeafAction::ALL.to_vec());
+                continue;
+            };
+            let mut held = Vec::new();
+            for action in LeafAction::ALL {
+                if panels
+                    .allows(
+                        &mut self.reader.exec(),
+                        grants,
+                        action,
+                        site,
+                        Some(&leaf_place),
+                    )
+                    .await?
+                {
+                    held.push(action);
+                }
+            }
+            held_on.push(held);
         }
-        Ok(held)
+        Ok(held_on)
     }
 
     /// For each pair of a stored leaf and a site, whether [`leaf`](Self::leaf) would allow the

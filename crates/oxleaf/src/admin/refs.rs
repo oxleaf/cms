@@ -1,19 +1,25 @@
 //! `ref_summaries`: what a form shows for the leaves and assets it references. An admin-only read,
 //! served by R3 and composed of public reads of the owning modules; it is no MCP tool or command.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
-use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::action::{Error, ErrorData, ErrorKind, Principal, Runtime};
+use crate::auth::AccessSummary;
+use crate::editorial::Status;
 use crate::id::{AssetId, LeafId};
+use crate::schema::AssetKind;
 
 /// The name of the read.
 pub(crate) const NAME: &str = "ref_summaries";
 
 /// At most this many identifiers together.
 const MAX_IDS: usize = 200;
+
+/// The most leaves one statement reads (the limit of a query's `ids`).
+const IDS_PER_STATEMENT: usize = 1_000;
 
 /// The input of `ref_summaries`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -31,12 +37,64 @@ pub(crate) struct RefSummaries {
 
 /// The output of `ref_summaries`: per identifier its summary, or `null` for one that is unknown,
 /// purged, in the trash or of another site group.
-#[derive(Debug, serde::Serialize, schemars::JsonSchema)]
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 pub(crate) struct RefSummariesOutput {
-    /// A hit of `leaf_search` per leaf identifier, or `null`.
-    pub(crate) leaves: BTreeMap<String, Option<Value>>,
-    /// A row of `asset_list` per asset identifier, or `null`.
-    pub(crate) assets: BTreeMap<String, Option<Value>>,
+    /// The summary of each leaf identifier, or `null`.
+    pub(crate) leaves: BTreeMap<String, Option<LeafRefSummary>>,
+    /// The summary of each asset identifier, or `null`.
+    pub(crate) assets: BTreeMap<String, Option<AssetRefSummary>>,
+}
+
+/// What a form shows of a referenced leaf on a site: these members of the leaf's `leaf_search`
+/// hit on the site, which a picker's hit has too.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub(crate) struct LeafRefSummary {
+    /// The leaf's identifier.
+    pub(crate) leaf: LeafId,
+    /// The handle of the site the summary is about.
+    pub(crate) site: String,
+    /// The handle of the leaf's site group.
+    pub(crate) site_group: String,
+    /// The handle of the leaf's content type.
+    pub(crate) content_type: String,
+    /// The working draft's title on the site; without a document there, the title on the first
+    /// site of the group where the leaf has one.
+    pub(crate) title: String,
+    /// The current slug; `null` without a document on the site.
+    pub(crate) slug: Option<String>,
+    /// The current path; `null` without a document on the site.
+    pub(crate) path: Option<String>,
+    /// The status of the leaf on the site.
+    pub(crate) status: Status,
+}
+
+/// What a form shows of a referenced asset on a site: the file facts of the asset's `asset_list`
+/// row, with its alt text and title on that site only, so every principal who may use the site
+/// sees the same summary.
+#[derive(Debug, Serialize, schemars::JsonSchema)]
+pub(crate) struct AssetRefSummary {
+    /// The asset's identifier (`id` of the row).
+    pub(crate) asset: AssetId,
+    /// The normalized filename, with its extension.
+    pub(crate) filename: String,
+    /// The folder path; `""` for the root.
+    pub(crate) folder: String,
+    /// The asset kind.
+    pub(crate) kind: AssetKind,
+    /// The media type of the file.
+    pub(crate) media_type: String,
+    /// Display pixels; `null` when unknown.
+    pub(crate) width: Option<u32>,
+    /// Display pixels; `null` when unknown.
+    pub(crate) height: Option<u32>,
+    /// The public URL of the original.
+    pub(crate) url: String,
+    /// The URL of the asset's thumbnail; `null` for a file that is no image.
+    pub(crate) thumbnail_url: Option<String>,
+    /// The alt text on the site; `null` when the row has no texts for the site.
+    pub(crate) alt: Option<String>,
+    /// The title on the site; `null` when the row has no texts for the site.
+    pub(crate) title: Option<String>,
 }
 
 /// Runs the read as `principal`.
@@ -61,11 +119,14 @@ pub(crate) async fn run(
             "At most 200 identifiers can be summarized at once.",
         ));
     }
-    summarize(runtime, principal, &input).await
+    let summary = runtime.access.summary(principal).await;
+    summarize(runtime, principal, &summary, &input).await
 }
 
 /// The summaries of every identifier of `input`, without the limit of the read: the screen
-/// loaders summarize every reference of a document, which may hold more than 200.
+/// loaders summarize every reference of a document, which may hold more than 200. `summary` is
+/// the principal's access summary, which a loader computes once per load. The leaves and the
+/// assets are read in a fixed number of statements, however many there are.
 ///
 /// # Errors
 ///
@@ -74,9 +135,9 @@ pub(crate) async fn run(
 pub(crate) async fn summarize(
     runtime: &Runtime,
     principal: &Principal,
+    summary: &AccessSummary,
     input: &RefSummaries,
 ) -> Result<Value, Error> {
-    let summary = runtime.access.summary(principal).await;
     let allowed = summary
         .sites
         .iter()
@@ -96,14 +157,28 @@ pub(crate) async fn summarize(
         ));
     }
 
-    let mut leaves = BTreeMap::new();
-    for id in &input.leaves {
-        let summary = match id.parse::<LeafId>() {
-            Ok(leaf) => leaf_summary(runtime, leaf, &input.site).await?,
-            Err(_) => None,
-        };
-        leaves.insert(id.clone(), summary);
-    }
+    let found = leaf_summaries(runtime, &input.leaves, &input.site).await?;
+    let leaves = input
+        .leaves
+        .iter()
+        .map(|id| {
+            let summary = id
+                .parse::<LeafId>()
+                .ok()
+                .and_then(|leaf| found.get(&leaf))
+                .map(|head| LeafRefSummary {
+                    leaf: head.id,
+                    site: head.site.clone(),
+                    site_group: head.site_group.clone(),
+                    content_type: head.content_type.clone(),
+                    title: head.title.clone(),
+                    slug: head.slug.clone(),
+                    path: head.path.clone(),
+                    status: head.status,
+                });
+            (id.clone(), summary)
+        })
+        .collect();
 
     let ids: Vec<AssetId> = input
         .assets
@@ -111,66 +186,68 @@ pub(crate) async fn summarize(
         .filter_map(|id| id.parse::<AssetId>().ok())
         .collect();
     let views = crate::asset::asset_summaries(runtime, principal, &ids).await?;
-    let mut found: Map<String, Value> = Map::new();
-    for view in views {
-        let value = serde_json::to_value(&view).map_err(|_| Error::internal())?;
-        found.insert(view.id.to_string(), asset_summary(&value, &input.site));
-    }
-    let mut assets = BTreeMap::new();
-    for id in &input.assets {
-        let key = id
-            .parse::<AssetId>()
-            .map(|asset| asset.to_string())
-            .unwrap_or_default();
-        assets.insert(id.clone(), found.get(&key).cloned());
-    }
-    Ok(json!(RefSummariesOutput { leaves, assets }))
+    let mut by_id: HashMap<AssetId, crate::asset::AssetView> =
+        views.into_iter().map(|view| (view.id, view)).collect();
+    let assets = input
+        .assets
+        .iter()
+        .map(|id| {
+            let summary = id
+                .parse::<AssetId>()
+                .ok()
+                .and_then(|asset| by_id.remove(&asset))
+                .map(|view| asset_summary(view, &input.site));
+            (id.clone(), summary)
+        })
+        .collect::<BTreeMap<String, Option<AssetRefSummary>>>();
+    serde_json::to_value(RefSummariesOutput { leaves, assets }).map_err(|_| Error::internal())
 }
 
-/// What a form shows of an asset on a site: the row's file facts, and its alt text and title on
-/// that site only, so every principal who may use the site sees the same summary.
-fn asset_summary(row: &Value, site: &str) -> Value {
-    let meta = &row["meta"][site];
-    json!({
-        "asset": row["id"],
-        "filename": row["filename"],
-        "folder": row["folder"],
-        "kind": row["kind"],
-        "media_type": row["media_type"],
-        "width": row["width"],
-        "height": row["height"],
-        "url": row["url"],
-        "thumbnail_url": row["thumbnail_url"],
-        "alt": meta.get("alt").cloned().unwrap_or(Value::Null),
-        "title": meta.get("title").cloned().unwrap_or(Value::Null),
-    })
+/// The working-draft summaries on `site` of the leaves of `ids` that exist, are not in the trash
+/// and belong to the site's group (placeholders included), by leaf.
+async fn leaf_summaries(
+    runtime: &Runtime,
+    ids: &[String],
+    site: &str,
+) -> Result<HashMap<LeafId, crate::storage::LeafSummary>, Error> {
+    let mut leaves: Vec<LeafId> = Vec::new();
+    for leaf in ids.iter().filter_map(|id| id.parse::<LeafId>().ok()) {
+        if !leaves.contains(&leaf) {
+            leaves.push(leaf);
+        }
+    }
+    let mut found = HashMap::new();
+    for chunk in leaves.chunks(IDS_PER_STATEMENT) {
+        let page = runtime
+            .storage
+            .find(&crate::editorial::summaries_of(site, chunk.to_vec()))
+            .await?;
+        found.extend(page.summaries.into_iter().map(|head| (head.id, head)));
+    }
+    Ok(found)
 }
 
-/// The summary of a leaf on a site, `None` when it is unknown, purged, in the trash or of another
-/// group.
-async fn leaf_summary(runtime: &Runtime, leaf: LeafId, site: &str) -> Result<Option<Value>, Error> {
-    let place = crate::storage::place(&mut runtime.reader.exec(), leaf).await?;
-    let Some(place) = place else {
-        return Ok(None);
+/// What a form shows of an asset on a site.
+fn asset_summary(view: crate::asset::AssetView, site: &str) -> AssetRefSummary {
+    let text = |name: &str| {
+        view.meta
+            .get(site)
+            .and_then(|meta| meta.get(name))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
     };
-    let same_group = runtime
-        .sites
-        .group_of(site)
-        .is_some_and(|group| group.handle() == place.site_group);
-    if place.trashed_in.is_some() || !same_group {
-        return Ok(None);
+    let (alt, title) = (text("alt"), text("title"));
+    AssetRefSummary {
+        asset: view.id,
+        filename: view.filename,
+        folder: view.folder,
+        kind: view.kind,
+        media_type: view.media_type,
+        width: view.width,
+        height: view.height,
+        url: view.url,
+        thumbnail_url: view.thumbnail_url,
+        alt,
+        title,
     }
-    let Some(head) = runtime.storage.head(leaf, site).await? else {
-        return Ok(None);
-    };
-    Ok(Some(json!({
-        "leaf": head.id,
-        "site": head.site,
-        "site_group": head.site_group,
-        "content_type": head.content_type,
-        "title": head.title,
-        "slug": head.slug,
-        "path": head.path,
-        "status": head.status,
-    })))
 }
