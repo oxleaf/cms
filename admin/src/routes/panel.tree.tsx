@@ -14,6 +14,7 @@ import { useCurrentSite } from "../app/currentSite";
 import { DeleteLeafDialog } from "../app/DeleteLeafDialog";
 import { MoveDialog, type MoveStart, type Position, type TreeLeaf } from "../app/MoveDialog";
 import { searchOf } from "../app/panelQuery";
+import { MORE, appendPage, nextPage, remaining, type Level as TreeLevel } from "../app/treeLevels";
 import { ScreenHeading } from "../app/ScreenHeading";
 import { runAction } from "../app/actions";
 import type { ViewProps } from "../app/views";
@@ -47,6 +48,9 @@ interface RootProp {
   item: TreeRow | null;
   children: Page<TreeRow> | null;
 }
+
+/** One loaded level of this tree. */
+type Level = TreeLevel<TreeRow>;
 
 /** The stored expand state of a tree panel; `null` when nothing is stored. */
 function readExpanded(key: string): string[] | null {
@@ -89,9 +93,10 @@ function hasChildren(row: TreeRow): boolean {
 }
 
 /** The loaded levels that come with a `root`: the root's children. */
-function initialCache(root: RootProp, searching: boolean): ReadonlyMap<string, readonly TreeRow[]> {
+function initialCache(root: RootProp, searching: boolean): ReadonlyMap<string, Level> {
   if (searching || root.item === null) return new Map();
-  return new Map([[root.item.leaf, root.children?.items ?? []]]);
+  const items = root.children?.items ?? [];
+  return new Map([[root.item.leaf, { items, total: root.children?.total ?? items.length }]]);
 }
 
 /** The view `panel.tree`: a subtree of the group's leaf tree, browsed and reorganised. */
@@ -131,11 +136,7 @@ export default function View({ props }: ViewProps) {
     [cacheState, root, searching],
   );
   const setCache = useCallback(
-    (
-      update: (
-        previous: ReadonlyMap<string, readonly TreeRow[]>,
-      ) => ReadonlyMap<string, readonly TreeRow[]>,
-    ) => {
+    (update: (previous: ReadonlyMap<string, Level>) => ReadonlyMap<string, Level>) => {
       setCacheState((previous) => ({
         root,
         map: update(previous.root === root ? previous.map : initialCache(root, searching)),
@@ -167,8 +168,11 @@ export default function View({ props }: ViewProps) {
         );
       return { byId: rows, childrenOf: kids };
     }
-    for (const list of cache.values()) for (const row of list) rows.set(row.leaf, row);
-    return { byId: rows, childrenOf: (id: string): readonly TreeRow[] => cache.get(id) ?? [] };
+    for (const level of cache.values()) for (const row of level.items) rows.set(row.leaf, row);
+    return {
+      byId: rows,
+      childrenOf: (id: string): readonly TreeRow[] => cache.get(id)?.items ?? [],
+    };
   }, [rootRow, root, searching, cache]);
 
   const nodes = useMemo(() => {
@@ -197,9 +201,25 @@ export default function View({ props }: ViewProps) {
         labelledBy: `tree-title-${row.leaf}`,
       });
       if (state === true) {
+        // The size of a level is its number of children, also before all of them are loaded.
+        const total = searching
+          ? kids.length
+          : Math.max(cache.get(row.leaf)?.total ?? 0, kids.length);
         kids.forEach((kid, index) => {
-          visit(kid, level + 1, index + 1, kids.length, row.leaf);
+          visit(kid, level + 1, index + 1, total, row.leaf);
         });
+        if (total > kids.length) {
+          out.push({
+            id: `${MORE}${row.leaf}`,
+            level: level + 1,
+            posinset: kids.length + 1,
+            setsize: total,
+            parentId: row.leaf,
+            expanded: undefined,
+            busy: false,
+            labelledBy: `tree-title-${MORE}${row.leaf}`,
+          });
+        }
       }
     };
     visit(rootRow, 1, 1, 1, null);
@@ -220,7 +240,9 @@ export default function View({ props }: ViewProps) {
       data
         .read("tree_list", { site, panel: handle, parent: id })
         .then((page) => {
-          setCache((previous) => new Map(previous).set(id, page.items));
+          setCache((previous) =>
+            new Map(previous).set(id, { items: page.items, total: page.total }),
+          );
         })
         .catch(() => {
           pending.delete(id);
@@ -243,6 +265,40 @@ export default function View({ props }: ViewProps) {
       writeExpanded(storageKey, next);
       return next;
     });
+  };
+
+  // "Show {n} more": the next page of a level, appended. Resolves to the rows it added.
+  const loadMore = async (parent: string): Promise<readonly TreeRow[]> => {
+    const level = cache.get(parent);
+    if (data === null || level === undefined) return [];
+    try {
+      const page = await data.read("tree_list", {
+        site,
+        panel: handle,
+        parent,
+        page: nextPage(level),
+      });
+      const known = new Set(level.items.map((row) => row.leaf));
+      setCache((previous) => {
+        const current = previous.get(parent) ?? level;
+        return new Map(previous).set(parent, appendPage(current, page));
+      });
+      return page.items.filter((row) => !known.has(row.leaf));
+    } catch {
+      toasts.error(t("error.actionFailed"));
+      return [];
+    }
+  };
+  const openNode = (id: string) => {
+    if (id.startsWith(MORE)) {
+      const parent = id.slice(MORE.length);
+      void loadMore(parent).then((added) => {
+        const [first] = added;
+        if (first !== undefined) requestFocus(first.leaf);
+      });
+      return;
+    }
+    open(id);
   };
 
   // Search: 250 ms after the last keystroke; clearing it restores the stored expand state.
@@ -334,6 +390,8 @@ export default function View({ props }: ViewProps) {
       const index = siblings.findIndex((sibling) => sibling.leaf === row.leaf);
       const previous = siblings[index - 1];
       const next = siblings[index + 1];
+      const level = row.parent === null ? undefined : cache.get(row.parent);
+      const moreFollow = level !== undefined && level.total > level.items.length;
       items.push(
         { label: t("tree.move"), onSelect: () => setMoving({ row, start: null }) },
         {
@@ -345,9 +403,16 @@ export default function View({ props }: ViewProps) {
         },
         {
           label: t("tree.moveDown"),
-          disabled: next === undefined,
+          disabled: next === undefined && !moreFollow,
           onSelect: () => {
             if (next !== undefined) void reorder(row, { after: next.leaf });
+            else if (moreFollow && row.parent !== null) {
+              // The next sibling is on the level's next page: load it, then move after it.
+              void loadMore(row.parent).then((added) => {
+                const [first] = added;
+                if (first !== undefined) void reorder(row, { after: first.leaf });
+              });
+            }
           },
         },
       );
@@ -516,11 +581,32 @@ export default function View({ props }: ViewProps) {
     firstType === undefined || schema === null
       ? ""
       : pickLabel(contentTypeOf(schema, firstType)?.label_plural ?? { en: "" }, language);
-  const matches = searching
+  // `total` of a search counts every match (actions.md 8.7); the page shows the first of them.
+  const shownMatches = searching
     ? (root.children?.items ?? []).filter((row) => row.matched === true).length
     : 0;
+  const matches = searching ? Math.max(root.children?.total ?? 0, shownMatches) : 0;
 
   const renderRow = (node: TreeNode) => {
+    if (node.id.startsWith(MORE)) {
+      const level = cache.get(node.id.slice(MORE.length));
+      return (
+        <div
+          className="flex h-9 items-center rounded-md pr-2 hover:bg-surface-sunken"
+          style={{ paddingLeft: `${String((node.level - 1) * 20 + 4 + 28)}px` }}
+        >
+          <span
+            id={`tree-title-${node.id}`}
+            className="cursor-pointer text-accent"
+            onClick={() => {
+              openNode(node.id);
+            }}
+          >
+            {t("tree.showMore", { n: level === undefined ? 0 : remaining(level) })}
+          </span>
+        </div>
+      );
+    }
     const row = byId.get(node.id);
     if (row === undefined) return null;
     const title = titleOf(row);
@@ -617,9 +703,9 @@ export default function View({ props }: ViewProps) {
           activeId={active}
           onActiveChange={setActive}
           onToggle={toggle}
-          onOpen={open}
+          onOpen={openNode}
           onMenu={(id) => {
-            setMenuFor(id);
+            if (!id.startsWith(MORE)) setMenuFor(id);
           }}
           renderRow={renderRow}
           focusRequest={focusRequest}
@@ -636,6 +722,9 @@ export default function View({ props }: ViewProps) {
           />
         )}
       </div>
+      {searching && matches > shownMatches ? (
+        <p className="text-base text-muted">{t("tree.searchCapped")}</p>
+      ) : null}
       {emptySubtree ? (
         <div className="flex flex-col items-start gap-3">
           <p className="text-base text-text">{t("list.empty", { plural: firstPlural })}</p>

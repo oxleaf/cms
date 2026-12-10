@@ -386,6 +386,8 @@
   "tree.open": "Openen",
   "tree.openIn": "Openen in {panel}",
   "tree.orderSaved": "Volgorde opgeslagen.",
+  "tree.searchCapped": "De eerste 100 staan hier. Verfijn de zoekopdracht om de rest te zien.",
+  "tree.showMore": "Nog {n} tonen",
   "userStatus.active": "Actief",
   "userStatus.deactivated": "Gedeactiveerd",
   "userStatus.invited": "Uitgenodigd",

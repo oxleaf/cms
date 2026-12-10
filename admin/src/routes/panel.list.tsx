@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, Plus } from "lucide-react";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { mayInPanel } from "../app/access";
+import { addPlace, createUrl as createUrlAt } from "../app/addPlace";
 import { useAdminRouter } from "../app/adminRouter";
 import {
   BulkPublishDialog,
@@ -163,7 +164,7 @@ export default function View({ props }: ViewProps) {
     schema === null || place === null ? null : panelOf(schema, place.group.handle, handle);
   const type = schema === null ? null : contentTypeOf(schema, panel?.content_type);
   const rows = useMemo(() => (props["rows"] ?? NO_ROWS) as Page<ListRow>, [props]);
-  const parent = typeof props["parent"] === "string" ? props["parent"] : null;
+  const parent = addPlace(props["parent"]);
   const filterOptions = useMemo(
     () =>
       (props["filter_options"] ?? NO_OPTIONS) as Readonly<
@@ -303,7 +304,7 @@ export default function View({ props }: ViewProps) {
   const mayCreate = parent !== null && mayInPanel(session, site, handle, "edit");
   const mayPublish = mayInPanel(session, site, handle, "publish");
   const mayDelete = mayInPanel(session, site, handle, "delete");
-  const createUrl = `/admin/sites/${site}/leaves/new?type=${panel?.content_type ?? ""}&parent=${parent ?? ""}`;
+  const createUrl = parent === null ? "" : createUrlAt(site, panel?.content_type ?? "", parent);
   const addLabel = t("list.add", { type: typeLabel });
   const addButton = (
     <Button

@@ -597,6 +597,45 @@ async fn ac_adata_18_the_edit_screen_loads_everything_the_form_needs() {
     assert!(!props["refs"]["assets"][id(&app, "asset.heroMountains")].is_null());
 }
 
+/// A document with more references than the read `ref_summaries` takes at once still opens: the
+/// screen loaders summarize every reference (review finding RV-019). It carries no AC ID.
+#[laravel::test]
+async fn the_edit_screen_opens_a_document_with_more_than_200_references() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let mut input = update_input(&app, "leaf.helloOxleaf", "demo-en", "Hello Oxleaf").await;
+    // 201 page links to leaves that do not exist: a draft may hold them (content-model.md), and
+    // each counts as a reference to summarize.
+    let paragraphs: Vec<Value> = (0..201u32)
+        .map(|n| {
+            json!({
+                "type": "paragraph",
+                "content": [{
+                    "type": "text",
+                    "text": "a",
+                    "marks": [{
+                        "type": "link",
+                        "attrs": { "type": "page", "leaf": format!("00000000-0000-4000-8000-{n:012}") }
+                    }]
+                }]
+            })
+        })
+        .collect();
+    input["fields"]["body"] = json!({ "type": "doc", "content": paragraphs });
+    let saved = post(&app, Some("ada"), "/admin/api/actions/leaf_update", input).await;
+    assert_eq!(saved.status, 200, "{}", saved.text());
+    let path = format!(
+        "/admin/sites/demo-en/leaves/{}",
+        id(&app, "leaf.helloOxleaf")
+    );
+
+    let response = get(&app, Some("ada"), &path).await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    let refs = page(&response)["props"]["refs"]["leaves"].clone();
+    let count = refs.as_object().map_or(0, serde_json::Map::len);
+    assert!(count > 200, "{count} leaf summaries");
+}
+
 #[laravel::test]
 async fn ac_adata_19_a_screen_error_has_the_status_of_its_kind() {
     let app = TestApp::fixture(Fixture::Ux).await;

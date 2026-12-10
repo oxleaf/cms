@@ -61,6 +61,21 @@ pub(crate) async fn run(
             "At most 200 identifiers can be summarized at once.",
         ));
     }
+    summarize(runtime, principal, &input).await
+}
+
+/// The summaries of every identifier of `input`, without the limit of the read: the screen
+/// loaders summarize every reference of a document, which may hold more than 200.
+///
+/// # Errors
+///
+/// `PermissionDenied` when the principal holds no leaf action on the site; the errors of the
+/// reads it is composed of.
+pub(crate) async fn summarize(
+    runtime: &Runtime,
+    principal: &Principal,
+    input: &RefSummaries,
+) -> Result<Value, Error> {
     let summary = runtime.access.summary(principal).await;
     let allowed = summary
         .sites

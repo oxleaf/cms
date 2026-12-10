@@ -386,6 +386,8 @@
   "tree.open": "Open",
   "tree.openIn": "Open in {panel}",
   "tree.orderSaved": "Order saved.",
+  "tree.searchCapped": "Showing the first 100. Refine the search to see the rest.",
+  "tree.showMore": "Show {n} more",
   "userStatus.active": "Active",
   "userStatus.deactivated": "Deactivated",
   "userStatus.invited": "Invited",

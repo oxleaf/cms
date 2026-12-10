@@ -401,17 +401,22 @@ async fn panel(cx: &LoadCx, request: &Request<'_>) -> Result<Loaded, Error> {
         PanelKind::List => {
             let mut props = Map::new();
             if request.wants("parent") {
+                // Where "Add {content type}" creates the new leaf: the leaf at the panel's path,
+                // the data root for a panel on `/_data`, or nowhere when the path names no leaf.
                 let parent = match def.from.as_deref() {
+                    Some("/_data") => json!({ "root": "data" }),
                     Some(path) => {
                         let paths =
                             crate::site::panel_paths::load(&mut cx.runtime.reader.exec(), &group)
                                 .await?;
                         use crate::schema::PanelPaths as _;
-                        paths.leaf_at(&group, path).map(|leaf| leaf.to_string())
+                        paths
+                            .leaf_at(&group, path)
+                            .map_or(Value::Null, |leaf| json!({ "leaf": leaf.to_string() }))
                     }
-                    None => None,
+                    None => Value::Null,
                 };
-                props.insert("parent".into(), json!(parent));
+                props.insert("parent".into(), parent);
             }
             if request.wants("rows") {
                 let mut input = json!({ "site": site, "panel": handle });
@@ -546,10 +551,14 @@ async fn leaf_create(cx: &LoadCx, request: &Request<'_>) -> Result<Loaded, Error
     props.insert("content_type".into(), json!(content_type));
     let parent_summary = match &parent {
         Some((id, _)) => {
-            let refs = super::refs::run(
+            let refs = super::refs::summarize(
                 &cx.runtime,
                 &cx.principal,
-                json!({ "site": site, "leaves": [id.to_string()], "assets": [] }),
+                &super::refs::RefSummaries {
+                    site: site.to_owned(),
+                    leaves: vec![id.to_string()],
+                    assets: Vec::new(),
+                },
             )
             .await?;
             refs["leaves"][id.to_string()].clone()
@@ -689,10 +698,14 @@ async fn breadcrumb(cx: &LoadCx, leaf: LeafId, site: &str, _doc: &Value) -> Resu
 /// `ref_summaries` for every reference of a document's fields.
 async fn refs_of(cx: &LoadCx, site: &str, doc: &Value) -> Result<Value, Error> {
     let (leaves, assets) = references(cx, doc);
-    super::refs::run(
+    super::refs::summarize(
         &cx.runtime,
         &cx.principal,
-        json!({ "site": site, "leaves": leaves, "assets": assets }),
+        &super::refs::RefSummaries {
+            site: site.to_owned(),
+            leaves,
+            assets,
+        },
     )
     .await
 }
@@ -817,10 +830,14 @@ async fn leaf_revisions(cx: &LoadCx, request: &Request<'_>) -> Result<Loaded, Er
         );
         props.insert(
             "refs".into(),
-            super::refs::run(
+            super::refs::summarize(
                 &cx.runtime,
                 &cx.principal,
-                json!({ "site": site, "leaves": leaves, "assets": assets }),
+                &super::refs::RefSummaries {
+                    site: site.to_owned(),
+                    leaves,
+                    assets,
+                },
             )
             .await?,
         );
