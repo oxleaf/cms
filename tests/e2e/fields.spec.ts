@@ -125,6 +125,25 @@ test("AC-FIELD-08 a multi-select is a group of checkboxes", async ({ page }) => 
   await expect(tags.getByRole("checkbox", { name: "Guide" })).not.toBeChecked();
 });
 
+test("AC-FIELD-09 Mod+B makes the selected word bold", async ({ page }) => {
+  await loginAs(page, "ada");
+  await openEditor(page, HELLO, "Hello Oxleaf");
+  const body = page.getByRole("textbox", { name: "Body" });
+  await body.getByText("Welcome to Oxleaf.").dblclick({ position: { x: 12, y: 10 } });
+  await expect
+    .poll(() => page.evaluate(() => window.getSelection()?.toString().trim()))
+    .toBe("Welcome");
+
+  await page.keyboard.press("ControlOrMeta+B");
+
+  await expect(
+    page
+      .getByRole("toolbar", { name: "Formatting for Body" })
+      .getByRole("button", { name: "Bold" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(body.locator("strong")).toHaveText("Welcome");
+});
+
 test("AC-FIELD-13 an embedded struct is a group of its fields", async ({ page }) => {
   await loginAs(page, "ada");
   await openEditor(page, `${HELLO}?tab=seo`, "Hello Oxleaf");

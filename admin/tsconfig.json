@@ -15,7 +15,8 @@
     "noEmit": true,
     "skipLibCheck": true,
     "paths": {
-      "@brand/*": ["../docs/brand/*"]
+      "@brand/*": ["../docs/brand/*"],
+      "@oxleaf/core": ["../packages/core/src/index.ts"]
     }
   },
   "include": ["src", "tests", "vite.config.ts", "vitest.config.ts"]

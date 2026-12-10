@@ -45,6 +45,8 @@ export interface ContentTypeDescription {
   fields: readonly FieldDescription[];
   /** The tabs of the form, in declared order; empty when the type has none. */
   tabs?: readonly TabDescription[];
+  /** What the preview shows: the leaf's own page, the page at `path`, or nothing. */
+  preview?: { target: "own" | "path" | "none"; path: string | null };
 }
 
 /** One block type. */

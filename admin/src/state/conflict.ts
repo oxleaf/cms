@@ -319,13 +319,20 @@ export function createLeafConflict(options: LeafConflictOptions): LeafConflict {
   return controller;
 }
 
-/** The options of a leaf form that hand `stale_version` and `trashed` to its conflict flow. */
+/**
+ * The options of a leaf form that hand `stale_version` and `trashed` to its conflict flow. A stale
+ * autosave shows the banner of a newer version instead of the dialog.
+ */
 export function conflictHandlers(
   conflict: LeafConflict,
-): Required<Pick<LeafFormOptions, "onStale" | "onTrashed">> {
+): Required<Pick<LeafFormOptions, "onStale" | "onStaleAutosave" | "onTrashed">> {
   return {
     onStale: (error) => {
       void conflict.stale(error);
+    },
+    onStaleAutosave: (error) => {
+      const info = staleInfo(error);
+      void conflict.newerVersion({ actor: info?.actor ?? null, at: info?.at ?? null });
     },
     onTrashed: (error) => {
       const info = trashInfo(error);

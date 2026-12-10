@@ -127,7 +127,7 @@ function Creator({
         >
           {t("common.cancel")}
         </Button>
-        <Button disabled aria-describedby="create-preview-reason">
+        <Button aria-disabled aria-describedby="create-preview-reason">
           {t("leaf.preview")}
         </Button>
         <span id="create-preview-reason" className="sr-only">

@@ -11,6 +11,8 @@ export interface RouterStub {
   startNavigation(to: string): void;
   finishNavigation(screen?: Partial<ScreenState>): void;
   reloads: (readonly string[] | undefined)[];
+  /** Every `navigate` call, oldest first. */
+  navigations: { to: string; opts?: { replace?: boolean } }[];
   /** What `reload` does after it is recorded. */
   onReload?: () => void;
   /** What `screenProps` answers; `null` by default. */
@@ -45,6 +47,7 @@ export function createRouterStub(initial: Partial<ScreenState> = {}): RouterStub
   };
   const stub: RouterStub = {
     reloads: [],
+    navigations: [],
     setScreen(next) {
       screen = { ...screen, ...next };
       notify();
@@ -59,7 +62,10 @@ export function createRouterStub(initial: Partial<ScreenState> = {}): RouterStub
       notify();
     },
     router: {
-      navigate: () => Promise.resolve(),
+      navigate: (to, opts) => {
+        stub.navigations.push(opts === undefined ? { to } : { to, opts });
+        return Promise.resolve();
+      },
       reload: (only) => {
         stub.reloads.push(only);
         stub.onReload?.();

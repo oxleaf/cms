@@ -250,6 +250,7 @@ export function createAppRouter(options: AppRouterOptions) {
     routerNavigate: async (to, opts) => {
       await router.navigate({ href: to, replace: opts.replace === true });
     },
+    currentPath: () => router.history.location.pathname,
   });
 
   const reload = async (only?: readonly string[]) => {

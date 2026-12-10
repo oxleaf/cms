@@ -62,6 +62,30 @@ test("AC-ADET-02 Used in lists one link per leaf and site with its field paths",
   ]);
 });
 
+test("AC-ADET-03 the focal point moves with the arrow keys and is saved", async ({ page }) => {
+  await loginAs(page, "ada");
+  await openDetail(page, HERO, "hero-mountains.jpg");
+  const x = page.getByRole("spinbutton", { name: "Focal point X (%)" });
+  const y = page.getByRole("spinbutton", { name: "Focal point Y (%)" });
+  await expect(x).toHaveValue("50");
+  await expect(y).toHaveValue("40");
+
+  await page.getByRole("button", { name: "Move focal point" }).focus();
+  for (let press = 0; press < 3; press += 1) await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Shift+ArrowDown");
+
+  await expect(x).toHaveValue("53");
+  await expect(y).toHaveValue("50");
+  const card = page.getByRole("figure").filter({ hasText: "card (600 × 400)" }).locator("img");
+  await expect(card).toHaveCSS("object-position", "53% 50%");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(toast(page, "Asset saved")).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("hero-mountains.jpg");
+  await expect(x).toHaveValue("53");
+  await expect(y).toHaveValue("50");
+});
+
 test("AC-ADET-04 clicking the image sets the focal point there", async ({ page }) => {
   await loginAs(page, "ada");
   await openDetail(page, HERO, "hero-mountains.jpg");

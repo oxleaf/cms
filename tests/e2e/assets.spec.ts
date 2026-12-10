@@ -185,6 +185,32 @@ test("AC-ASSET-06 the type filter lists the documents", async ({ page }) => {
   await expect(cardNames(page)).toHaveText(["price-list.pdf"]);
 });
 
+test("AC-ASSET-07 the list view is a table of the assets with their facts", async ({ page }) => {
+  await loginAs(page, "ada");
+  await openLibrary(page);
+
+  const list = page.getByRole("radiogroup", { name: "View" }).getByRole("radio", { name: "List" });
+  await list.click();
+  await expect(list).toBeChecked();
+
+  const table = page.getByRole("table");
+  await expect(table.getByRole("columnheader")).toHaveText([
+    "Preview",
+    "Filename",
+    "Folder",
+    "Type",
+    "Size",
+    "Dimensions",
+    "Alt text (English)",
+    "Uploaded",
+  ]);
+  const hero = table
+    .getByRole("row")
+    .filter({ has: page.getByRole("link", { name: "hero-mountains.jpg", exact: true }) });
+  await expect(hero).toContainText("2400 × 1600");
+  await expect(hero).toContainText("412 KB");
+});
+
 test("AC-ASSET-08 two files upload with progress, one PUT each with the whole file, and appear", async ({
   page,
 }) => {

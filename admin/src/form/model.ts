@@ -11,6 +11,7 @@ import { extractReferences } from "../preview/refs";
 import { equal } from "../lib/equal";
 import { BACKUP_INTERVAL_MS } from "../lib/timing";
 import type { BackupRecord, BackupStore } from "./backup";
+import { newUid } from "./blocks/ops";
 import { formatFieldPath, isSlugPath, parseFieldPath, toFormName } from "./paths";
 import { addToRefStore, createRefStore, type RefSeed, type RefStore } from "./refs";
 import type { FieldPath, LeafFormValues, Problem, Tier } from "./types";
@@ -80,6 +81,12 @@ export interface FormTexts {
 /** What the re-sign-in dialog decides. */
 export type ReauthChoice = "retry" | "signOut";
 
+/**
+ * What an autosave did: `saved` the draft; found a save in flight (`busy`), a save-blocking
+ * problem (`blocked`) or nothing to save (`clean`); or the save `failed`.
+ */
+export type AutosaveResult = "saved" | "busy" | "blocked" | "clean" | "failed";
+
 export interface LeafFormOptions {
   schema: SchemaDescription;
   contentType: string;
@@ -104,6 +111,8 @@ export interface LeafFormOptions {
   reauthenticate?: () => Promise<ReauthChoice>;
   /** The conflict flow, after a write answered `stale_version`. */
   onStale?: (error: AdminError) => void;
+  /** The conflict flow's banner, after an autosave answered `stale_version`. */
+  onStaleAutosave?: (error: AdminError) => void;
   /** The trashed dialog, after a write answered `trashed`. */
   onTrashed?: (error: AdminError) => void;
   /** Reads the session again after `permission_denied`. */
@@ -175,6 +184,18 @@ export interface LeafForm {
   saveNow(): Promise<boolean>;
   /** "Publish" and "Save and publish". Resolves `true` when the leaf was published. */
   publish(): Promise<boolean>;
+  /**
+   * One autosave of the autosave-and-reload preview: saves a dirty form without a toast, as part of
+   * the open autosave run (one is opened when none is), so the saves of a run share one revision.
+   * A save-blocking problem is revealed inline and nothing is sent.
+   */
+  autosave(): Promise<AutosaveResult>;
+  /** Ends the open autosave run: the next autosave starts a new one. */
+  endAutosaveRun(): void;
+  /** An asset this form references was updated (its alt text, say). */
+  assetUpdated(asset: string): void;
+  /** Runs `listener` with the asset after each `assetUpdated`; returns the function that removes it. */
+  onAssetUpdated(listener: (asset: string) => void): () => void;
   /**
    * Runs `action` with the base version after the save of "Save and …" ("Save and schedule…"):
    * validates both tiers and saves a dirty form first, as `publish` does. Resolves `false` when
@@ -284,6 +305,8 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
   };
   let lastValues = api.state.values;
   let destroyed = false;
+  let autosaveRun: string | null = null;
+  const assetListeners = new Set<(asset: string) => void>();
   let slugEdited = false;
   const titleName = `fields.${contentTypeOf(options.schema, options.contentType)?.title ?? "title"}`;
 
@@ -490,13 +513,17 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
     });
   };
 
-  /** Dispatches the save of the current values; resolves `true` on success. */
-  const dispatchSave = async (retried = false): Promise<boolean> => {
+  /**
+   * Dispatches the save of the current values; resolves `true` on success. `run` makes it an
+   * autosave of that run: no toast, and the run identifier goes with the input.
+   */
+  const dispatchSave = async (retried = false, run: string | null = null): Promise<boolean> => {
     const data = options.data;
     if (data === null || data === undefined) return false;
     const sent = api.state.values;
-    const input = toSaveInput();
-    update({ save: { phase: "saving", automatic: false }, epoch: state.epoch + 1 });
+    const input: Record<string, unknown> = toSaveInput();
+    if (run !== null) input["autosave_run"] = run;
+    update({ save: { phase: "saving", automatic: run !== null }, epoch: state.epoch + 1 });
     let output: { version?: number; leaf?: string };
     try {
       output =
@@ -509,7 +536,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
     } catch (error) {
       const failure =
         error instanceof AdminError ? error : new AdminError("internal", 0, String(error));
-      return saveFailed(failure, retried);
+      return saveFailed(failure, retried, run);
     }
     server = [];
     base = sent;
@@ -531,26 +558,36 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
         typeof output.leaf === "string" ? { leaf: output.leaf, version: baseVersion ?? 0 } : null;
       if (created !== null) options.onCreated?.(created.leaf);
     } else {
-      options.toasts?.success(texts.saved());
+      if (run === null) options.toasts?.success(texts.saved());
       await options.reload?.();
     }
     return true;
   };
 
-  const saveFailed = async (failure: AdminError, retried: boolean): Promise<boolean> => {
+  const saveFailed = async (
+    failure: AdminError,
+    retried: boolean,
+    run: string | null,
+  ): Promise<boolean> => {
     switch (failure.kind) {
       case "validation_failed":
         attachServerProblems(failure, "save");
-        update({
-          save: { phase: "failed" },
-          problems: merged(),
-          summary: "save",
-          summaryFocus: state.summaryFocus + 1,
-        });
+        // An autosave shows the problems inline and leaves focus where the user types.
+        update(
+          run === null
+            ? {
+                save: { phase: "failed" },
+                problems: merged(),
+                summary: "save",
+                summaryFocus: state.summaryFocus + 1,
+              }
+            : { save: { phase: "failed" }, problems: merged() },
+        );
         return false;
       case "stale_version":
         update({ save: { phase: "failed" } });
-        options.onStale?.(failure);
+        if (run === null) options.onStale?.(failure);
+        else options.onStaleAutosave?.(failure);
         return false;
       case "trashed":
         update({ save: { phase: "failed" } });
@@ -560,7 +597,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
         update({ save: { phase: "failed" } });
         if (retried || options.reauthenticate === undefined) return false;
         const choice = await options.reauthenticate();
-        return choice === "retry" ? dispatchSave(true) : false;
+        return choice === "retry" ? dispatchSave(true, run) : false;
       }
       case "permission_denied":
         options.toasts?.error(texts.denied());
@@ -641,6 +678,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
     },
     async saveNow() {
       if (state.save.phase === "saving") return false;
+      autosaveRun = null;
       flushAll();
       if (clientProblems.some((problem) => problem.tier === "save")) {
         update({ reveal: reveal("save"), summary: "save", summaryFocus: state.summaryFocus + 1 });
@@ -656,6 +694,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
     },
     async publish() {
       if (state.save.phase === "saving") return false;
+      autosaveRun = null;
       flushAll();
       if (clientProblems.length > 0) {
         update({ reveal: "publish", summary: "publish", summaryFocus: state.summaryFocus + 1 });
@@ -691,8 +730,32 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
       else await options.reload?.();
       return true;
     },
+    async autosave() {
+      if (state.save.phase === "saving") return "busy";
+      flushAll();
+      if (clientProblems.some((problem) => problem.tier === "save")) {
+        update({ reveal: reveal("save") });
+        return "blocked";
+      }
+      if (!state.dirty || leaf === null) return "clean";
+      autosaveRun ??= newUid();
+      return (await dispatchSave(false, autosaveRun)) ? "saved" : "failed";
+    },
+    endAutosaveRun() {
+      autosaveRun = null;
+    },
+    assetUpdated(asset) {
+      for (const listener of assetListeners) listener(asset);
+    },
+    onAssetUpdated(listener) {
+      assetListeners.add(listener);
+      return () => {
+        assetListeners.delete(listener);
+      };
+    },
     async saveThen(action) {
       if (state.save.phase === "saving") return false;
+      autosaveRun = null;
       flushAll();
       if (clientProblems.length > 0) {
         update({ reveal: "publish", summary: "publish", summaryFocus: state.summaryFocus + 1 });
@@ -704,6 +767,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
       return true;
     },
     loadDocument(values, version) {
+      autosaveRun = null;
       server = [];
       base = values;
       const changed = version !== baseVersion;
@@ -723,12 +787,14 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
       void form.resolveRefs();
     },
     mergeWith(values, theirs, version) {
+      autosaveRun = null;
       setBase(theirs, version);
       setValues(values);
       void form.resolveRefs();
     },
     async overwriteWith(theirs, version) {
       if (state.save.phase === "saving") return false;
+      autosaveRun = null;
       setBase(theirs, version);
       return dispatchSave();
     },
@@ -790,6 +856,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
       backupTimer = null;
       if (typeof window !== "undefined") window.removeEventListener("pagehide", onPageHide);
       listeners.clear();
+      assetListeners.clear();
     },
   };
   return form;

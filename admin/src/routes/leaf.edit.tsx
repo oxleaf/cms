@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { clsx } from "clsx";
+import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { ChevronDown } from "lucide-react";
 import { hasCapability } from "../app/access";
 import { useAdminRouter } from "../app/adminRouter";
@@ -31,6 +32,15 @@ import { SlugField } from "../form/SlugField";
 import type { RefSeed } from "../form/refs";
 import { pickLabel, t, tMessage, useLanguage } from "../i18n";
 import { formatTime } from "../i18n/format";
+import { createPreviewController } from "../preview/controller";
+import {
+  deviceOf,
+  previewAvailability,
+  readPaneState,
+  writePaneState,
+  type PreviewDevice,
+} from "../preview/pane";
+import { PreviewPane, PreviewSplitter } from "../preview/PreviewPane";
 import { pollInterval } from "../state/config";
 import { conflictHandlers, createLeafConflict, type LeafConflict } from "../state/conflict";
 import { AlsoHere, ConflictBanner, ConflictDialogs } from "../state/ConflictDialogs";
@@ -229,6 +239,22 @@ function Editor({
     };
   }, [presence]);
 
+  // The live preview of this leaf on this site.
+  const [preview] = useState(() =>
+    createPreviewController({ data, form, conflict, mayEdit: !readOnly }),
+  );
+  const previewAlive = useRef(false);
+  useEffect(() => {
+    previewAlive.current = true;
+    return () => {
+      previewAlive.current = false;
+      // A remount in the same commit (React's strict mode) keeps the controller.
+      queueMicrotask(() => {
+        if (!previewAlive.current) preview.destroy();
+      });
+    };
+  }, [preview]);
+
   // Props read again (after a save or another write) that show another version than the form's:
   // someone wrote in between. A reload during a save is checked once the save settled.
   const savePhase = useFormState(form, (state) => state.save.phase);
@@ -268,6 +294,79 @@ function Editor({
     url.searchParams.set("tab", next);
     window.history.replaceState(window.history.state, "", url);
   };
+
+  // The preview pane: open when the URL asks for it or the user left it open, if there is a page.
+  const user = session?.user.id ?? "";
+  const availability = previewAvailability(contentType ?? { routable: true }, true);
+  const previewReasonId = useId();
+  const previewHref = (open: boolean, device: PreviewDevice) => {
+    const params = new URLSearchParams();
+    if (tab !== null) params.set("tab", tab);
+    if (open) {
+      params.set("preview", "1");
+      if (device !== "full") params.set("device", device);
+    }
+    const query = params.toString();
+    return `/admin/sites/${site}/leaves/${doc.leaf}${query === "" ? "" : `?${query}`}`;
+  };
+  const [pane, setPane] = useState(() => {
+    const stored = readPaneState(user);
+    return {
+      open: availability === "ok" && (screen.query["preview"] === "1" || stored.open),
+      width: stored.width,
+      device: deviceOf(screen.query["device"]),
+    };
+  });
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const splitRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  // The URL is corrected once on mount, so it says whether the pane is open.
+  const [urlFix] = useState(() =>
+    pane.open === (screen.query["preview"] === "1") ? null : previewHref(pane.open, pane.device),
+  );
+  useEffect(() => {
+    if (urlFix !== null) void router.navigate(urlFix, { replace: true });
+  }, [router, urlFix]);
+  useEffect(() => {
+    if (pane.open) preview.open();
+    else preview.close();
+  }, [preview, pane.open]);
+
+  const setPreviewOpen = (open: boolean) => {
+    if (open && availability !== "ok") return;
+    setPane((current) => ({ ...current, open }));
+    if (!open) setDetailsOpen(false);
+    writePaneState(user, { open, width: pane.width });
+    void router.navigate(previewHref(open, pane.device), { replace: true });
+  };
+  const resizePreview = (width: number) => {
+    setPane((current) => ({ ...current, width }));
+    writePaneState(user, { open: pane.open, width });
+  };
+  const chooseDevice = (device: PreviewDevice) => {
+    setPane((current) => ({ ...current, device }));
+    void router.navigate(previewHref(true, device), { replace: true });
+  };
+
+  // Mod+Alt+P opens and closes the preview.
+  const togglePreview = useRef(() => {});
+  useEffect(() => {
+    togglePreview.current = () => {
+      setPreviewOpen(!pane.open);
+    };
+  });
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || !event.altKey) return;
+      if (event.code !== "KeyP" && event.key.toLowerCase() !== "p") return;
+      event.preventDefault();
+      togglePreview.current();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
 
   const dirty = useFormState(form, (state) => state.dirty);
   const hasProblems = useFormState(form, (state) => state.problems.length > 0);
@@ -416,12 +515,49 @@ function Editor({
   return (
     <section data-view="leaf.edit" data-loaded="yes" className="flex flex-col gap-4">
       <div className="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-border-default bg-bg pb-3">
+        {pane.open ? (
+          <a
+            href="#preview"
+            className="text-base text-accent underline-offset-2 hover:underline"
+            onClick={(event) => {
+              event.preventDefault();
+              frameRef.current?.focus();
+            }}
+          >
+            {t("preview.skip")}
+          </a>
+        ) : null}
         <ScreenHeading title={title} />
         <StatusBadge status={doc.status} />
         <span className="text-base text-muted">{siteName}</span>
         <AlsoHere presence={presence} />
         <span className="flex-1" />
         <SaveStateText form={form} />
+        <Button
+          aria-pressed={availability === "ok" ? pane.open : undefined}
+          aria-disabled={availability === "ok" ? undefined : true}
+          aria-describedby={availability === "ok" ? undefined : previewReasonId}
+          onClick={() => {
+            if (availability === "ok") setPreviewOpen(!pane.open);
+          }}
+        >
+          {t("leaf.preview")}
+        </Button>
+        {availability === "ok" ? null : (
+          <span id={previewReasonId} className="sr-only">
+            {t(availability === "no-target" ? "preview.noTarget" : "leaf.create.previewReason")}
+          </span>
+        )}
+        {pane.open ? (
+          <Button
+            aria-expanded={detailsOpen}
+            onClick={() => {
+              setDetailsOpen((open) => !open);
+            }}
+          >
+            {t("leaf.details")}
+          </Button>
+        ) : null}
         {readOnly ? null : (
           <Button
             variant={mayPublish ? "secondary" : "primary"}
@@ -462,8 +598,16 @@ function Editor({
       {readOnly ? <Banner>{t("leaf.readOnly", { site: siteName })}</Banner> : null}
       <BackupBanner form={form} />
       <ConflictBanner conflict={conflict} />
-      <div className="flex flex-col gap-6 lg:flex-row">
-        <div className="flex max-w-3xl min-w-0 flex-1 flex-col">
+      <div
+        ref={splitRef}
+        className={clsx("flex", pane.open ? "items-start" : "flex-col gap-6 lg:flex-row")}
+      >
+        <div
+          className={clsx(
+            "flex min-w-0 flex-1 flex-col",
+            pane.open ? "max-xl:hidden xl:pr-3" : "max-w-3xl",
+          )}
+        >
           <LeafFormView
             form={form}
             tab={tab}
@@ -475,7 +619,44 @@ function Editor({
             leaf={doc.leaf}
           />
         </div>
-        <aside aria-label={t("leaf.details")} className="flex w-full flex-col gap-4 lg:w-80">
+        {pane.open ? (
+          <>
+            <PreviewSplitter
+              width={pane.width}
+              container={splitRef}
+              onResize={resizePreview}
+              className="sticky top-24 h-[calc(100vh-8rem)] max-xl:hidden"
+            />
+            <PreviewPane
+              controller={preview}
+              title={title}
+              device={pane.device}
+              liveUrl={
+                doc.url !== null && (doc.status === "published" || doc.status === "changed")
+                  ? doc.url
+                  : null
+              }
+              onDevice={chooseDevice}
+              onClose={() => {
+                setPreviewOpen(false);
+              }}
+              frameRef={frameRef}
+              className="sticky top-24 h-[calc(100vh-8rem)] w-full flex-none xl:ml-3 xl:w-(--preview-width)"
+              style={{ "--preview-width": `${pane.width}%` } as CSSProperties}
+            />
+          </>
+        ) : null}
+        <aside
+          aria-label={t("leaf.details")}
+          className={clsx(
+            "flex flex-col gap-4",
+            !pane.open && "w-full lg:w-80",
+            pane.open &&
+              (detailsOpen
+                ? "fixed top-24 right-6 bottom-6 z-20 w-80 overflow-y-auto rounded-lg border border-border-default bg-bg p-4 shadow-lg"
+                : "hidden"),
+          )}
+        >
           <StatusCard
             doc={doc}
             siteName={siteName}

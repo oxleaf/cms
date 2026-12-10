@@ -16,6 +16,28 @@ test("AC-HARN-53 a page fetched without JavaScript was rendered by the SSR sidec
   await expect(page.locator("h1")).toHaveText("About us");
 });
 
+test(
+  "AC-HARN-51 a signed-in admin sees the live About page with its blocks and three menu links",
+  { tag: "@renderer" },
+  async ({ page }) => {
+    await loginAs(page, "ada");
+
+    await page.goto("/about");
+
+    await expect(page.locator("h1")).toHaveCount(1);
+    await expect(page.locator("h1")).toHaveText("About us");
+    await expect(page.locator("[data-oxleaf-block]")).toHaveCount(10);
+    await expect(
+      page.locator(`[data-oxleaf-uid="${ids["uid.aboutQuote"] ?? ""}"]`),
+    ).toHaveJSProperty("tagName", "BLOCKQUOTE");
+    await expect(page.getByRole("navigation", { name: "Main menu" }).getByRole("link")).toHaveText([
+      "Home",
+      "About us",
+      "News",
+    ]);
+  },
+);
+
 test("AC-HARN-54 an agent with an unknown token is refused and writes nothing", async ({
   request,
   baseURL,

@@ -255,6 +255,7 @@ export function AssetField(props: FieldProps) {
         }}
         onSaved={(asset) => {
           form.addRefs({ assets: { [asset.id]: assetSummaryOf(asset, form.site) } });
+          form.assetUpdated(asset.id);
         }}
       />
     </>

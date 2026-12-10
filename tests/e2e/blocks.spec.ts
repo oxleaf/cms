@@ -270,6 +270,50 @@ test("AC-BLOCK-11 a field of 60 blocks starts with every block collapsed", async
   await expect(field.getByText("60 of 80", { exact: true })).toBeVisible();
 });
 
+test("AC-BLOCK-12 Duplicate puts a copy below with its own _uid, also in the preview and after a save", async ({
+  page,
+}) => {
+  await loginAs(page, "ada");
+  await openEditor(page, ABOUT, "About us");
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  const frame = page.getByTitle(/^Preview of /).contentFrame();
+  await expect(frame.locator("html")).toHaveAttribute("data-oxleaf-preview", "ready");
+
+  await block(page, QUOTE).getByRole("button", { name: "Actions for Quote" }).first().click();
+  await page.getByRole("menuitem", { name: "Duplicate" }).click();
+
+  await expect(block(page, QUOTE)).toHaveCount(2);
+  await expectOrder(page, [HERO, TEXT, COLUMNS, CTA]);
+  const quotes = await block(page, QUOTE).all();
+  const [original, copy] = quotes;
+  if (original === undefined || copy === undefined) throw new Error("two quote blocks");
+  const top = async (locator: Locator) => (await locator.boundingBox())?.y ?? 0;
+  expect(await top(original)).toBeGreaterThan(await top(block(page, COLUMNS)));
+  expect(await top(copy)).toBeGreaterThan(await top(original));
+  expect(await top(copy)).toBeLessThan(await top(block(page, CTA)));
+  await expect(blocksField(page).getByText("6 of 80", { exact: true })).toBeVisible();
+  await expect(copy.getByRole("button", { name: "Reorder Quote" })).toBeFocused();
+  const quoteUids = () =>
+    frame
+      .locator('[data-oxleaf-block="quote"]')
+      .evaluateAll((elements) =>
+        elements.map((element) => element.getAttribute("data-oxleaf-uid")),
+      );
+  await expect(frame.locator('[data-oxleaf-block="quote"]')).toHaveCount(2, { timeout: 500 });
+  const previewed = await quoteUids();
+  expect(new Set(previewed).size).toBe(2);
+
+  await page.keyboard.press("ControlOrMeta+S");
+  await expect(page.getByRole("status").filter({ hasText: "Changes saved" })).toBeVisible();
+  await page.reload();
+  await expect(page).toHaveURL(/[?&]preview=1(&|$)/);
+  await expect(frame.locator("html")).toHaveAttribute("data-oxleaf-preview", "ready");
+  await expect(frame.locator('[data-oxleaf-block="quote"]')).toHaveCount(2);
+  const saved = await quoteUids();
+  expect(new Set(saved).size).toBe(2);
+  expect(saved).toEqual(previewed);
+});
+
 test("AC-BLOCK-13 Remove takes a block out with Undo, and focus moves to the next block", async ({
   page,
 }) => {

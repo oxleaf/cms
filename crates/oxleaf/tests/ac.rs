@@ -19,6 +19,8 @@ mod afold;
 mod aform;
 #[path = "ac/ai18n.rs"]
 mod ai18n;
+#[path = "ac/aprev.rs"]
+mod aprev;
 /// The test files and phrases of the asset ACs, shared by the modules of every prefix.
 #[path = "ac/assets_support.rs"]
 mod assets_support;

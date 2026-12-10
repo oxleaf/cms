@@ -32,6 +32,21 @@ test("AC-I18N-02 the News panel in Dutch", async ({ page }) => {
   await expect(page.getByText("1–20 van 25")).toBeVisible();
 });
 
+test("AC-I18N-03 the edit screen of a Dutch translator is Dutch", async ({ page }) => {
+  await loginAs(page, "tess");
+  await page.goto(`/admin/sites/demo-nl/leaves/${ids["leaf.about"]}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Over ons");
+
+  await expect(page.getByRole("button", { name: "Opslaan", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Voorbeeld", exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("main").getByText("Gewijzigd", { exact: true }).first(),
+  ).toBeVisible();
+  const blocks = page.getByRole("group", { name: "Blokken", exact: true });
+  await expect(blocks.getByRole("button", { name: "Alles inklappen" }).first()).toBeVisible();
+  await expect(blocks.getByRole("button", { name: "Blok toevoegen" }).last()).toBeVisible();
+});
+
 test("AC-I18N-07 English content in the Dutch admin uses Dutch statuses and dates", async ({
   page,
   request,
