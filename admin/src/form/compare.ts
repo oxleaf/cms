@@ -26,8 +26,13 @@ export type FieldDiff =
         marker: "added" | "removed" | "moved" | "changed" | "same";
         block: string;
         summary: string;
-        /** For a `changed` row: the word diff of the item's text values, from → to. */
+        /**
+         * For a `changed` row whose text values changed: their word diff, from → to. Without it
+         * the row shows `fromSummary` on the old side and `summary` on the new side.
+         */
         parts?: { op: "equal" | "del" | "ins"; text: string }[];
+        /** For a `changed` row without `parts`: the item's summary in `from`. */
+        fromSummary?: string;
       }[];
     }
   | { kind: "group"; label: string; fields: FieldDiff[] };
@@ -244,6 +249,15 @@ function blocksDiff(
         itemText(previous, fieldsOf(previous), schema),
         itemText(item, fieldsOf(item), schema),
       );
+      // Only an asset, relation, link, number or the like changed: the summaries say what.
+      if (parts.every((part) => part.op === "equal")) {
+        return {
+          marker,
+          uid: item["_uid"],
+          ...describe(item),
+          fromSummary: describe(previous).summary,
+        };
+      }
       return { marker, uid: item["_uid"], ...describe(item), parts };
     }
     return { marker, uid: item["_uid"], ...describe(item) };

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { test as base, expect } from "@playwright/test";
-import type { APIRequestContext, Page } from "@playwright/test";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import {
   appEnvironment,
   baseEnvironment,
@@ -564,6 +564,20 @@ export async function setFault(request: APIRequestContext, fault: FaultInput): P
 export async function clearFaults(request: APIRequestContext): Promise<void> {
   const response = await request.delete("/__oxleaf/test/faults");
   expect(response.status(), "DELETE /__oxleaf/test/faults").toBe(204);
+}
+
+/**
+ * The status badge of a leaf screen's action bar, by its text. The action bar is the `group` named
+ * by the screen's `h1` (admin-ux.md 5.7), so a badge of the Sites card, the status card or a
+ * reference row never matches (7.2: a status badge inside a located container). It is found behind
+ * an open modal dialog too, which hides the page from the accessibility tree but not from view.
+ */
+export function statusBadge(page: Page, text: string): Locator {
+  return page
+    .getByRole("main", { includeHidden: true })
+    .getByRole("group", { includeHidden: true })
+    .filter({ has: page.getByRole("heading", { level: 1, includeHidden: true }) })
+    .getByText(text, { exact: true });
 }
 
 /** The axe run every admin screen passes. */

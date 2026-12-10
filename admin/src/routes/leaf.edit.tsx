@@ -6,6 +6,7 @@ import { useAdminRouter } from "../app/adminRouter";
 import { useCurrentSite } from "../app/currentSite";
 import { CopyFromSiteDialog } from "../app/CopyFromSiteDialog";
 import { DeleteLeafDialog } from "../app/DeleteLeafDialog";
+import { failureHandler } from "../app/failure";
 import { accessOf, holds, type LeafDoc } from "../app/leafDoc";
 import {
   PublishControls,
@@ -15,15 +16,15 @@ import {
   type ScheduleProblems,
   type ScheduleTimes,
 } from "../app/LeafWorkflow";
+import { MoveDialog, type TreeLeaf } from "../app/MoveDialog";
 import { panelUrl } from "../app/panelQuery";
 import { ScreenHeading } from "../app/ScreenHeading";
 import { EnableDialog, enableKept, SitesCard, sourceSites } from "../app/SitesCard";
 import type { ViewProps } from "../app/views";
-import type { AdminData } from "../data/client";
 import { useData } from "../data/context";
-import { AdminError, fieldProblems, retryAfterSeconds, trashInfo } from "../data/errors";
+import { AdminError, fieldProblems } from "../data/errors";
 import { contentTypeOf, panelOf, siteOf, useSchema, type SchemaDescription } from "../data/schema";
-import { useSession, useSessionStore, type SessionStore } from "../data/session";
+import { useSession, useSessionStore } from "../data/session";
 import { backups } from "../form/backup";
 import { useUnsavedGuard } from "../form/guard";
 import { LeafFormView } from "../form/LeafFormView";
@@ -42,7 +43,7 @@ import {
 } from "../preview/pane";
 import { PreviewPane, PreviewSplitter } from "../preview/PreviewPane";
 import { pollInterval } from "../state/config";
-import { conflictHandlers, createLeafConflict, type LeafConflict } from "../state/conflict";
+import { conflictHandlers, createLeafConflict } from "../state/conflict";
 import { AlsoHere, ConflictBanner, ConflictDialogs } from "../state/ConflictDialogs";
 import { createLeafPresence } from "../state/presence";
 import { Banner } from "../ui/Banner";
@@ -51,7 +52,7 @@ import { Icon } from "../ui/Icon";
 import { Link } from "../ui/Link";
 import { Menu, type MenuItem } from "../ui/Menu";
 import { StatusBadge } from "../ui/StatusBadge";
-import { useToasts, type Toasts } from "../ui/Toast";
+import { useToasts } from "../ui/Toast";
 
 /** The `refs` prop: the summaries of the references in the working draft. */
 function refsOf(value: unknown): RefSeed {
@@ -108,59 +109,72 @@ function Guard({ form, title }: { form: LeafForm; title: string }) {
 }
 
 /**
- * What a failed workflow action shows: the conflict flow for `stale_version`, the trashed dialog
- * for `trashed`, else a toast. A failure is never shown as a success.
+ * "Move…" of the edit screen: the move dialog of the leaf's tree panel (UX 5.4), offering the
+ * panel's root and its children before anything is typed.
  */
-function failureHandler(
-  toasts: Toasts,
-  conflict: LeafConflict | null,
-  data: AdminData,
-  sessionStore: SessionStore | null,
-) {
-  return (error: unknown) => {
-    const failure =
-      error instanceof AdminError ? error : new AdminError("internal", 0, String(error));
-    switch (failure.kind) {
-      case "stale_version":
-        void conflict?.stale(failure);
-        return;
-      case "trashed": {
-        const info = trashInfo(failure);
-        conflict?.trashed({ actor: info?.actor ?? null, at: info?.at ?? null });
-        return;
-      }
-      case "permission_denied":
-        toasts.error(t("error.actionDenied"));
-        void sessionStore?.refresh(data);
-        return;
-      case "rate_limited":
-        toasts.error(t("error.rateLimited", { seconds: retryAfterSeconds(failure) ?? 0 }));
-        return;
-      case "unauthenticated":
-        return;
-      default:
-        toasts.persistent(t("error.actionFailed"));
-    }
-  };
+function MoveLeafDialog({
+  doc,
+  site,
+  panel,
+  onClose,
+}: {
+  doc: LeafDoc;
+  site: string;
+  panel: string;
+  onClose: () => void;
+}) {
+  const data = useData();
+  const [candidates, setCandidates] = useState<readonly TreeLeaf[]>([]);
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      const top = await data.read("tree_list", { site, panel });
+      const root = top.items[0];
+      const children =
+        root === undefined
+          ? []
+          : (await data.read("tree_list", { site, panel, parent: root.leaf })).items;
+      if (alive) setCandidates([...top.items, ...children]);
+    };
+    // Without them the options come from the search.
+    load().catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [data, site, panel]);
+  return (
+    <MoveDialog
+      open
+      onClose={onClose}
+      leaf={{
+        leaf: doc.leaf,
+        title: doc.title,
+        content_type: doc.content_type,
+        path: doc.path,
+        parent: doc.parent,
+      }}
+      site={site}
+      panel={panel}
+      candidates={candidates}
+      onMoved={() => undefined}
+    />
+  );
 }
 
 /**
  * The leaf's form with its frame: action bar, aside, banners. The shell mounts the view once per
- * leaf and site; a new generation creates the form again.
+ * leaf and site.
  */
 function Editor({
   doc,
   site,
   schema,
   props,
-  onReload,
 }: {
   doc: LeafDoc;
   site: string;
   schema: SchemaDescription;
   props: Record<string, unknown>;
-  /** The form is created again from the screen's new props (after a copy from another site). */
-  onReload: () => void;
 }) {
   const router = useAdminRouter();
   const screen = router.useScreen();
@@ -177,9 +191,11 @@ function Editor({
   const readOnly = !mayEdit && !mayTranslate;
   const mayPublish = holds(access, site, "publish");
   const mayDelete = holds(access, site, "delete");
+  const mayMove = holds(access, site, "move");
   const [backupStore] = useState(() => (readOnly ? null : backups()));
   const [deleting, setDeleting] = useState(false);
   const [copying, setCopying] = useState(false);
+  const [moving, setMoving] = useState(false);
   const [workflowDialog, setWorkflowDialog] = useState<"schedule" | "unpublish" | null>(null);
   const [scheduleFocus, setScheduleFocus] = useState<"menu" | "card">("menu");
   const breadcrumb = (props["breadcrumb"] ?? {}) as { panel?: string | null };
@@ -194,7 +210,7 @@ function Editor({
       },
     }),
   );
-  const onFailure = failureHandler(toasts, conflict, data, sessionStore);
+  const onFailure = failureHandler(toasts, conflict, data, sessionStore, () => router.reload());
 
   const [values] = useState(() => ({ slug: doc.slug ?? "", fields: doc.fields ?? {} }));
   const form = useLeafForm(values, (api) => {
@@ -302,6 +318,7 @@ function Editor({
   const user = session?.user.id ?? "";
   const availability = previewAvailability(contentType ?? { routable: true }, true);
   const previewReasonId = useId();
+  const headingId = useId();
   const previewHref = (open: boolean, device: PreviewDevice) => {
     const params = new URLSearchParams();
     if (tab !== null) params.set("tab", tab);
@@ -506,6 +523,16 @@ function Editor({
       },
     });
   }
+  // A leaf of a tree panel moves in that panel's tree; the home leaf never moves.
+  const treePanel = panel !== null && panel.kind === "tree" ? panel.handle : null;
+  if (mayMove && treePanel !== null && doc.parent !== null) {
+    moreItems.push({
+      label: t("tree.move"),
+      onSelect: () => {
+        setMoving(true);
+      },
+    });
+  }
   if (mayDelete) {
     moreItems.push({
       label: t("leaf.delete"),
@@ -517,7 +544,11 @@ function Editor({
 
   return (
     <section data-view="leaf.edit" data-loaded="yes" className="flex flex-col gap-4">
-      <div className="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-border-default bg-bg pb-3">
+      <div
+        role="group"
+        aria-labelledby={headingId}
+        className="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-border-default bg-bg pb-3"
+      >
         {pane.open ? (
           <a
             href="#preview"
@@ -530,7 +561,7 @@ function Editor({
             {t("preview.skip")}
           </a>
         ) : null}
-        <ScreenHeading title={title} />
+        <ScreenHeading id={headingId} title={title} />
         <StatusBadge status={doc.status} />
         <span className="text-base text-muted">{siteName}</span>
         <AlsoHere presence={presence} />
@@ -694,6 +725,7 @@ function Editor({
             site={site}
             access={access}
             hasProblems={hasProblems}
+            dirty={dirty}
             options={{ doc, title, data, toasts, schema, onError: onFailure }}
           />
           <Link to={`/admin/sites/${site}/leaves/${doc.leaf}/revisions`}>
@@ -752,9 +784,19 @@ function Editor({
           onStale={(error) => {
             void conflict.stale(error);
           }}
-          onClose={(changed) => {
+          ownWrite={(write, versionOf) => conflict.ownWrite(write, versionOf)}
+          onClose={() => {
             setCopying(false);
-            if (changed) onReload();
+          }}
+        />
+      ) : null}
+      {moving && treePanel !== null ? (
+        <MoveLeafDialog
+          doc={doc}
+          site={site}
+          panel={treePanel}
+          onClose={() => {
+            setMoving(false);
           }}
         />
       ) : null}
@@ -797,6 +839,7 @@ function DisabledState({
   props: Record<string, unknown>;
 }) {
   const data = useData();
+  const router = useAdminRouter();
   const toasts = useToasts();
   const sessionStore = useSessionStore();
   const [enabling, setEnabling] = useState(false);
@@ -809,18 +852,23 @@ function DisabledState({
     elsewhere === undefined ? null : (siteOf(schema, elsewhere.site)?.site.name ?? null);
   const title = doc.title === "" ? t("common.untitled") : doc.title;
   const own = doc.localizations.find((entry) => entry.site === site);
+  const headingId = useId();
   const options = {
     doc,
     title,
     data,
     toasts,
     schema,
-    onError: failureHandler(toasts, null, data, sessionStore),
+    onError: failureHandler(toasts, null, data, sessionStore, () => router.reload()),
   };
   return (
     <section data-view="leaf.edit" data-loaded="yes" className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-3 border-b border-border-default pb-3">
-        <ScreenHeading title={title} />
+      <div
+        role="group"
+        aria-labelledby={headingId}
+        className="flex flex-wrap items-center gap-3 border-b border-border-default pb-3"
+      >
+        <ScreenHeading id={headingId} title={title} />
         <StatusBadge status={doc.status} />
         <span className="text-base text-muted">{siteName}</span>
       </div>
@@ -867,7 +915,6 @@ export default function View({ props }: ViewProps) {
   const place = useCurrentSite();
   const router = useAdminRouter();
   const screen = router.useScreen();
-  const [generation, setGeneration] = useState(0);
   const site = screen.params["site"] ?? place?.site.handle ?? "";
   const doc = props["leaf"] as LeafDoc | undefined;
   if (doc === undefined || schema === null) {
@@ -876,16 +923,5 @@ export default function View({ props }: ViewProps) {
   if (doc.status === "disabled") {
     return <DisabledState doc={doc} site={site} schema={schema} props={props} />;
   }
-  return (
-    <Editor
-      key={generation}
-      doc={doc}
-      site={site}
-      schema={schema}
-      props={props}
-      onReload={() => {
-        setGeneration((value) => value + 1);
-      }}
-    />
-  );
+  return <Editor doc={doc} site={site} schema={schema} props={props} />;
 }

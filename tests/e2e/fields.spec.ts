@@ -1,5 +1,5 @@
 import type { Page } from "./fixture.ts";
-import { expect, ids, loginAs, test } from "./fixture.ts";
+import { expect, ids, loginAs, statusBadge, test } from "./fixture.ts";
 
 const HELLO = `/admin/sites/demo-en/leaves/${ids["leaf.helloOxleaf"]}`;
 const MENU = `/admin/sites/demo-en/leaves/${ids["leaf.mainMenu"]}`;
@@ -173,7 +173,7 @@ test("AC-FIELD-15 a shared field saved on one site changes the other site's draf
     "aria-checked",
     "false",
   );
-  await expect(page.getByRole("main").getByText("Changed", { exact: true }).first()).toBeVisible();
+  await expect(statusBadge(page, "Changed")).toBeVisible();
 });
 
 test("AC-FIELD-16 a list of structs shows its items, its count and its maximum", async ({

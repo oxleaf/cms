@@ -53,6 +53,49 @@ test("AC-AFORM-33 the compare view aligns blocks by _uid and marks moves by the 
   expect(entries.find((entry) => entry.field === "seo")?.changed).toBe(false);
 });
 
+test("a changed block without a changed text keeps both summaries, and a changed text keeps its word diff", () => {
+  const image = blockOf(uxSchema, "image");
+  if (image === null) throw new Error("image");
+  const from = structuredClone(uxDocument("leaf.about@demo-en").fields);
+  const photo = { ...newBlock(image), image: id("asset.office"), caption: "" };
+  from["blocks"] = [...(from["blocks"] as StoredBlock[]), photo];
+  const to = structuredClone(from);
+  const blocks = to["blocks"] as StoredBlock[];
+  const swapped = blocks.find((block) => block["_uid"] === photo["_uid"]);
+  const text = blocks.find((block) => block["_uid"] === id("uid.aboutText"));
+  if (swapped === undefined || text === undefined) throw new Error("blocks");
+  swapped["image"] = id("asset.teamAda");
+  text["body"] = {
+    type: "doc",
+    content: [
+      {
+        type: "paragraph",
+        content: [{ type: "text", text: "We are a small team building a calm CMS." }],
+      },
+    ],
+  };
+  const refs = createRefStore({
+    assets: {
+      [id("asset.office")]: { filename: "office.jpg" },
+      [id("asset.teamAda")]: { filename: "team-ada.jpg" },
+    },
+  });
+
+  const entries = compareDocuments(from, to, uxSchema, "page", refs, "en");
+  const blocksEntry = entries.find((entry) => entry.field === "blocks");
+  if (blocksEntry?.diff.kind !== "blocks") throw new Error("blocks is a blocks diff");
+  const changed = blocksEntry.diff.rows.filter((row) => row.marker === "changed");
+  expect(changed.map((row) => row.block)).toEqual(["Text", "Image"]);
+  const [textRow, imageRow] = changed;
+  expect(textRow?.parts?.filter((part) => part.op !== "equal")).toEqual([
+    { op: "del", text: "fast" },
+    { op: "ins", text: "calm" },
+  ]);
+  expect(imageRow?.parts).toBeUndefined();
+  expect(imageRow?.fromSummary).toBe("office.jpg");
+  expect(imageRow?.summary).toBe("team-ada.jpg");
+});
+
 test("AC-AFORM-34 texts are word diffs and references show their titles", () => {
   const to = uxDocument("leaf.helloOxleaf@demo-en").fields;
   const from = {

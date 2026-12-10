@@ -57,10 +57,13 @@ export function ScreenHeading({
   title,
   children,
   className,
+  id,
 }: {
   title: string;
   children?: ReactNode;
   className?: string;
+  /** The heading's DOM id, for a container named by it. */
+  id?: string;
 }) {
   const seq = useContext(NavigationContext);
   const screen = useAdminRouter().useScreen();
@@ -83,6 +86,7 @@ export function ScreenHeading({
   return (
     <h1
       ref={ref}
+      id={id}
       tabIndex={-1}
       className={className ?? "text-xl font-semibold text-text outline-none"}
     >

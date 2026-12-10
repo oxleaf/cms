@@ -1,5 +1,5 @@
 import type { Page } from "./fixture.ts";
-import { actions, expect, ids, loginAs, setFault, test } from "./fixture.ts";
+import { actions, expect, ids, loginAs, setFault, statusBadge, test } from "./fixture.ts";
 
 const HELLO = `/admin/sites/demo-en/leaves/${ids["leaf.helloOxleaf"]}`;
 
@@ -111,7 +111,7 @@ test("AC-VAL-01 Publish with an empty required field shows the publish summary a
       true,
     );
   }).toPass({ timeout: 3000 });
-  await expect(page.getByRole("main").getByText("Draft", { exact: true }).first()).toBeVisible();
+  await expect(statusBadge(page, "Draft")).toBeVisible();
   await expect(
     page.getByRole("region", { name: "Notifications" }).getByText("Published on English"),
   ).toHaveCount(0);

@@ -209,3 +209,52 @@ test("AC-ASTATE-20 a stale publish of a clean form takes the newer version and p
   expect(data.calls.filter((call) => call.name === "leaf_publish")).toHaveLength(1);
   form.destroy();
 });
+
+test("a dialog closed while their version is still being read stays closed", async () => {
+  const version = uxDocument("leaf.services@demo-en").version;
+  const { mine, theirs } = cases();
+  const reads: { resolve: (doc: unknown) => void; reject: (error: unknown) => void }[] = [];
+  const data = createDataStub({
+    leaf_get: () =>
+      new Promise((resolve, reject) => {
+        reads.push({ resolve, reject });
+      }),
+  });
+  const conflict = createLeafConflict({ data });
+  const form = leafForm("leaf.services@demo-en", { data, ...conflictHandlers(conflict) });
+  conflict.attach(form);
+  await form.ready();
+  form.setValue("fields", mine.fields);
+  const answer = {
+    ...uxDocument("leaf.services@demo-en"),
+    fields: theirs.fields,
+    version: version + 1,
+  };
+
+  // Escape during the read, then the read answers.
+  const first = conflict.openDialog({ actor: EDDIE, at: AT });
+  expect(conflict.getState().dialog?.phase).toBe("loading");
+  conflict.cancel();
+  reads[0]?.resolve(answer);
+  await first;
+  expect(conflict.getState().dialog).toBeNull();
+
+  // Escape during the read, then the read fails.
+  const second = conflict.openDialog({ actor: EDDIE, at: AT });
+  conflict.cancel();
+  reads[1]?.reject(new AdminError("internal", 500, "failed"));
+  await second;
+  expect(conflict.getState().dialog).toBeNull();
+
+  // Opened again during the first read: the later request's answer is the one shown.
+  const third = conflict.openDialog({ actor: EDDIE, at: AT });
+  const fourth = conflict.openDialog({ actor: EDDIE, at: AT });
+  reads[3]?.resolve(answer);
+  await fourth;
+  expect(conflict.getState().dialog?.phase).toBe("ready");
+  reads[2]?.reject(new AdminError("internal", 500, "failed"));
+  await third;
+  expect(conflict.getState().dialog?.phase).toBe("ready");
+  expect(form.values.fields).toEqual(mine.fields);
+  form.destroy();
+});

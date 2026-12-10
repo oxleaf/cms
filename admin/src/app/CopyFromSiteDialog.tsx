@@ -18,7 +18,8 @@ type Phase =
 /**
  * "Copy content from another site": `TranslateLeaf` into the current site's working draft, from a
  * source site and with "only empty fields" or "all translatable fields". A dirty form must be saved
- * first. After "Close" the screen shows the new draft.
+ * first. The copy runs as the user's own write, so the form takes the new draft behind the result
+ * without the toast of someone else's save.
  */
 export function CopyFromSiteDialog({
   open,
@@ -31,6 +32,7 @@ export function CopyFromSiteDialog({
   schema,
   onClose,
   onStale,
+  ownWrite,
 }: {
   open: boolean;
   leaf: string;
@@ -41,14 +43,14 @@ export function CopyFromSiteDialog({
   dirty: boolean;
   data: AdminData;
   schema: SchemaDescription;
-  /** `changed` is true when the copy wrote the working draft. */
-  onClose: (changed: boolean) => void;
+  onClose: () => void;
   onStale: (error: AdminError) => void;
+  /** Runs the copy as the user's own write of the working draft (`LeafConflict.ownWrite`). */
+  ownWrite: <T>(write: () => Promise<T>, versionOf: (result: T) => number | null) => Promise<T>;
 }) {
   const [source, setSource] = useState(sources[0] ?? "");
   const [mode, setMode] = useState<"fill_empty" | "replace">("fill_empty");
   const [phase, setPhase] = useState<Phase>({ kind: "form" });
-  const [changed, setChanged] = useState(false);
   const [wasOpen, setWasOpen] = useState(open);
   const reasonId = useId();
   if (open !== wasOpen) {
@@ -57,7 +59,6 @@ export function CopyFromSiteDialog({
       setSource(sources[0] ?? "");
       setMode("fill_empty");
       setPhase({ kind: "form" });
-      setChanged(false);
     }
   }
   const sourceName = siteOf(schema, source)?.site.name ?? source;
@@ -65,14 +66,23 @@ export function CopyFromSiteDialog({
   const copy = async () => {
     setPhase({ kind: "running" });
     try {
-      const output = (await data.dispatch("leaf_translate", {
-        leaf,
-        site,
-        source,
-        mode,
-        base_version: baseVersion ?? 0,
-      })) as { fields_copied?: number; blocks_added?: number; changed?: boolean };
-      setChanged(output.changed === true);
+      const output = await ownWrite(
+        () =>
+          data.dispatch("leaf_translate", {
+            leaf,
+            site,
+            source,
+            mode,
+            base_version: baseVersion ?? 0,
+          }) as Promise<{
+            fields_copied?: number;
+            blocks_added?: number;
+            changed?: boolean;
+            version?: number;
+          }>,
+        (result) =>
+          result.changed === true && typeof result.version === "number" ? result.version : null,
+      );
       setPhase({
         kind: "done",
         fields: output.fields_copied ?? 0,
@@ -80,7 +90,7 @@ export function CopyFromSiteDialog({
       });
     } catch (error) {
       if (error instanceof AdminError && error.kind === "stale_version") {
-        onClose(false);
+        onClose();
         onStale(error);
         return;
       }
@@ -89,7 +99,7 @@ export function CopyFromSiteDialog({
   };
 
   const close = () => {
-    if (phase.kind !== "running") onClose(changed);
+    if (phase.kind !== "running") onClose();
   };
 
   return (

@@ -167,6 +167,13 @@ export interface LeafConflict {
   subscribe: (listener: () => void) => () => void;
   /** A poll, a reload or a stale publish of a clean form reported another version. */
   newerVersion(newer: Newer): Promise<void>;
+  /**
+   * Runs the user's own write of the working draft outside the form (a copy from another site),
+   * whose result gives the new version (`null`: nothing was written). While it runs, another
+   * version is not taken in; afterwards the form takes the newest version, without the toast of
+   * someone else's save when that is the write's own version.
+   */
+  ownWrite<T>(write: () => Promise<T>, versionOf: (result: T) => number | null): Promise<T>;
   /** A save or publish answered `stale_version`. */
   stale(error: AdminError): Promise<void>;
   /** A save answered `trashed`, or a poll reported the leaf in the trash. */
@@ -209,6 +216,11 @@ export function createLeafConflict(options: LeafConflictOptions): LeafConflict {
     for (const listener of listeners) listener();
   };
   const busy = () => formOf().getState().save.phase === "saving";
+  // The user's own writes outside the form: how many run, the last version one wrote, and whether
+  // another version was reported meanwhile.
+  let ownWrites = 0;
+  let ownVersion: number | null = null;
+  let missed = false;
 
   const fetchTheirs = async (): Promise<Theirs> => {
     const form = formOf();
@@ -226,6 +238,10 @@ export function createLeafConflict(options: LeafConflictOptions): LeafConflict {
     async newerVersion(newer) {
       const form = formOf();
       if (state.trashed !== null) return;
+      if (ownWrites > 0) {
+        missed = true;
+        return;
+      }
       if (form.dirty || busy()) {
         if (state.dialog === null && state.banner?.at !== newer.at) update({ banner: newer });
         return;
@@ -245,10 +261,31 @@ export function createLeafConflict(options: LeafConflictOptions): LeafConflict {
       if (theirs.version === form.baseVersion) return;
       form.loadDocument(theirs.values, theirs.version);
       update({ banner: null });
+      // The user's own write: nobody else changed it, and the screen's props were read with it.
+      if (theirs.version === ownVersion) return;
       options.toasts?.success(
         t("conflict.updated", { actor: actorName(newer.actor ?? theirs.actor) }),
       );
       options.onLoaded?.();
+    },
+    async ownWrite(write, versionOf) {
+      ownWrites += 1;
+      let wrote = false;
+      try {
+        const result = await write();
+        const version = versionOf(result);
+        if (version !== null) {
+          ownVersion = version;
+          wrote = true;
+        }
+        return result;
+      } finally {
+        ownWrites -= 1;
+        if (ownWrites === 0 && (wrote || missed)) {
+          missed = false;
+          void controller.newerVersion({ actor: null, at: null });
+        }
+      }
     },
     async stale(error) {
       const form = formOf();
@@ -265,7 +302,11 @@ export function createLeafConflict(options: LeafConflictOptions): LeafConflict {
     },
     async openDialog(given) {
       const newer = given ?? state.banner ?? { actor: null, at: null };
-      update({ dialog: { phase: "loading", newer } });
+      const loading: ConflictDialog = { phase: "loading", newer };
+      update({ dialog: loading });
+      // Cancel (Escape) closed the dialog during the read, or a later request took its place: this
+      // read's answer no longer opens or changes a dialog.
+      const closed = () => state.dialog !== loading;
       let theirs: Theirs;
       try {
         theirs = await fetchTheirs();
@@ -273,9 +314,10 @@ export function createLeafConflict(options: LeafConflictOptions): LeafConflict {
         if (isTrashed(error)) {
           const info = error instanceof AdminError ? trashInfo(error) : null;
           controller.trashed(info === null ? newer : { actor: info.actor, at: info.at });
-        } else update({ dialog: { phase: "failed", newer } });
+        } else if (!closed()) update({ dialog: { phase: "failed", newer } });
         return;
       }
+      if (closed()) return;
       const form = formOf();
       const view = classify(form.base, form.values, theirs.values, options.order);
       update({

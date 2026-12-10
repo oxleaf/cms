@@ -1,12 +1,13 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useAdminRouter } from "../app/adminRouter";
+import { failureHandler } from "../app/failure";
 import { accessOf, holds, type LeafDoc } from "../app/leafDoc";
 import { ScreenHeading } from "../app/ScreenHeading";
 import type { ViewProps } from "../app/views";
 import { useData } from "../data/context";
 import type { ReadRevisionListOutput } from "../data/contract.gen";
-import { AdminError } from "../data/errors";
 import { siteOf, useSchema, type SchemaDescription } from "../data/schema";
+import { useSessionStore } from "../data/session";
 import type { FieldDiff } from "../form/compare";
 import { createRefStore, type RefSeed } from "../form/refs";
 import type { Fields } from "../form/types";
@@ -130,12 +131,16 @@ function DiffRows({ diff }: { diff: FieldDiff }): ReactNode {
       {diff.rows.map((row, index) => {
         const marker = row.marker === "same" ? "" : t(MARKERS[row.marker]);
         const text = t("revisions.blockRow", { block: row.block, summary: row.summary });
+        const old =
+          row.fromSummary === undefined
+            ? text
+            : t("revisions.blockRow", { block: row.block, summary: row.fromSummary });
         return (
           <tr key={`${row.block}-${index}`} className="align-top">
             <td className="py-1 pr-3 pl-4 text-sm text-muted">{marker}</td>
             <td className="py-1 pr-3 whitespace-pre-wrap">
               {row.marker === "added" ? null : row.parts === undefined ? (
-                text
+                old
               ) : (
                 <>
                   {`${row.block}: `}
@@ -253,6 +258,7 @@ export default function View({ props }: ViewProps) {
   const screen = router.useScreen();
   const data = useData();
   const toasts = useToasts();
+  const sessionStore = useSessionStore();
   const language = useLanguage();
   const [restoring, setRestoring] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -309,11 +315,9 @@ export default function View({ props }: ViewProps) {
     } catch (error) {
       setBusy(false);
       setRestoring(false);
-      toasts.persistent(
-        error instanceof AdminError && error.kind === "permission_denied"
-          ? t("error.actionDenied")
-          : t("error.actionFailed"),
-      );
+      // A draft saved since the screen loaded reads the screen again, so the list shows it and
+      // the restore can run again on the new version.
+      failureHandler(toasts, null, data, sessionStore, () => router.reload())(error);
       return;
     }
     setBusy(false);

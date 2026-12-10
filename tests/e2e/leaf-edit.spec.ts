@@ -7,6 +7,7 @@ import {
   ids,
   loginAs,
   setFault,
+  statusBadge,
   test,
 } from "./fixture.ts";
 
@@ -29,7 +30,7 @@ test("AC-EDIT-01 the edit screen shows the leaf's title, status, tabs and detail
   await loginAs(page, "ada");
   await openEditor(page, HELLO, "Hello Oxleaf");
 
-  await expect(page.getByRole("main").getByText("Changed", { exact: true }).first()).toBeVisible();
+  await expect(statusBadge(page, "Changed")).toBeVisible();
   const tabs = page.getByRole("tablist", { name: "Sections" });
   await expect(tabs.getByRole("tab")).toHaveText(["Content", "SEO"]);
   await expect(tabs.getByRole("tab", { name: "Content" })).toHaveAttribute("aria-selected", "true");
@@ -54,7 +55,7 @@ test("AC-EDIT-03 Mod+S saves the draft, shows the time and adds a revision", asy
     timeout: 1000,
   });
   await expect(saveState(page, "Saved at 13:00")).toBeVisible();
-  await expect(page.getByRole("main").getByText("Changed", { exact: true }).first()).toBeVisible();
+  await expect(statusBadge(page, "Changed")).toBeVisible();
   await expect(
     page.getByRole("complementary", { name: "Details" }).getByText("History (4)"),
   ).toBeVisible();
@@ -170,9 +171,7 @@ test("AC-EDIT-02 a change makes the form unsaved and the publish button saves fi
 test("AC-EDIT-05 saving a published page makes it Changed", async ({ page }) => {
   await loginAs(page, "ada");
   await openEditor(page, `/admin/sites/demo-en/leaves/${ids["leaf.about"]}`, "About us");
-  await expect(
-    page.getByRole("main").getByText("Published", { exact: true }).first(),
-  ).toBeVisible();
+  await expect(statusBadge(page, "Published")).toBeVisible();
 
   await page
     .getByRole("group", { name: "Quote: Fast to run, fast to ship.", exact: true })
@@ -181,7 +180,7 @@ test("AC-EDIT-05 saving a published page makes it Changed", async ({ page }) => 
   await page.keyboard.press("ControlOrMeta+S");
 
   await expect(page.getByRole("status").filter({ hasText: "Changes saved" })).toBeVisible();
-  await expect(page.getByRole("main").getByText("Changed", { exact: true }).first()).toBeVisible();
+  await expect(statusBadge(page, "Changed")).toBeVisible();
 });
 
 test("AC-EDIT-07 an editor saves but sees no publish controls", async ({ page }) => {
@@ -232,4 +231,28 @@ test("AC-EDIT-15 an editor's More actions offer History and Copy from site only"
   for (const name of ["Move…", "Delete", "Activity"]) {
     await expect(menu.getByRole("menuitem", { name })).toHaveCount(0);
   }
+});
+
+test("AC-EDIT-16 More actions › Move… moves the leaf from its edit screen", async ({ page }) => {
+  const team = `/admin/sites/demo-en/leaves/${ids["leaf.team"]}`;
+  await loginAs(page, "paula");
+  await openEditor(page, team, "Team");
+
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menu").getByRole("menuitem", { name: "Move…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Move Team" });
+  await dialog.getByRole("combobox", { name: "New parent" }).fill("Home");
+  await page.getByRole("option", { name: /^Home\b/ }).click();
+  await expect(dialog.getByRole("combobox", { name: "Position" })).toHaveText(/Last child/);
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(dialog.getByRole("listitem")).toHaveText(["English: /about/team → /team"]);
+  await dialog.getByRole("button", { name: "Move", exact: true }).click();
+
+  await expect(
+    page.getByRole("status").filter({ hasText: "Team moved. 1 redirect created." }),
+  ).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`${team}$`));
+  await expect(
+    page.getByRole("complementary", { name: "Details" }).getByText("/team", { exact: true }),
+  ).toBeVisible();
 });

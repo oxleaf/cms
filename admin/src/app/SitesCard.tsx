@@ -1,7 +1,7 @@
 // A leaf on the sites of its group: the Sites card of the Details aside, with a switch per site
 // for publishers, and the dialogs that enable and disable the leaf on a site.
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { AdminData } from "../data/client";
 import { siteOf, type SchemaDescription } from "../data/schema";
 import { t } from "../i18n";
@@ -151,22 +151,29 @@ export function EnableDialog({
   );
 }
 
-/** "Disable {title} on {site}?": the leaf and its descendants answer 404 there; content is kept. */
+/**
+ * "Disable {title} on {site}?": the leaf and its descendants answer 404 there; content is kept.
+ * `saveFirst`: the site is the current one and the form has unsaved changes, which the disabled
+ * state would drop, so "Disable" is disabled with "Save your changes first." (as "Copy" is, UX 5.15).
+ */
 function DisableDialog({
   open,
   site,
   options,
   onClose,
   switchId,
+  saveFirst,
 }: {
   open: boolean;
   site: string;
   options: SiteSwitchOptions;
   onClose: () => void;
   switchId: string;
+  saveFirst: boolean;
 }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
+  const reasonId = useId();
   const name = siteName(options.schema, site);
   const disable = async () => {
     setBusy(true);
@@ -189,14 +196,21 @@ function DisableDialog({
       initialFocus={cancelRef}
       finalFocus={() => document.getElementById(switchId)}
     >
+      {saveFirst ? (
+        <span id={reasonId} className="self-center text-sm text-muted">
+          {t("copy.saveFirst")}
+        </span>
+      ) : null}
       <Button ref={cancelRef} onClick={onClose}>
         {t("common.cancel")}
       </Button>
       <Button
         variant="danger"
         busy={busy}
+        aria-disabled={saveFirst ? true : undefined}
+        aria-describedby={saveFirst ? reasonId : undefined}
         onClick={() => {
-          void disable();
+          if (!saveFirst) void disable();
         }}
       >
         {t("sites.disable.confirm")}
@@ -218,12 +232,15 @@ export function SitesCard({
   site,
   access,
   hasProblems,
+  dirty,
   options,
 }: {
   site: string;
   access: LeafAccess;
   /** The current site's draft has problems that block publishing. */
   hasProblems: boolean;
+  /** The current site's form has unsaved changes. */
+  dirty: boolean;
   options: SiteSwitchOptions;
 }) {
   const { doc, schema } = options;
@@ -286,6 +303,7 @@ export function SitesCard({
         site={disabling.site}
         options={options}
         switchId={switchIdOf(disabling.site)}
+        saveFirst={dirty && disabling.site === site}
         onClose={() => {
           setDisabling((current) => ({ ...current, open: false }));
         }}

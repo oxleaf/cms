@@ -1,5 +1,5 @@
 import type { APIRequestContext, Page } from "./fixture.ts";
-import { actAs, expect, ids, loginAs, test } from "./fixture.ts";
+import { actAs, expect, ids, loginAs, statusBadge, test } from "./fixture.ts";
 
 /** The Given of AC-ACCT-01: `ada` switched her admin language to Nederlands. */
 async function adaInDutch(page: Page, request: APIRequestContext): Promise<void> {
@@ -39,9 +39,7 @@ test("AC-I18N-03 the edit screen of a Dutch translator is Dutch", async ({ page 
 
   await expect(page.getByRole("button", { name: "Opslaan", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Voorbeeld", exact: true })).toBeVisible();
-  await expect(
-    page.getByRole("main").getByText("Gewijzigd", { exact: true }).first(),
-  ).toBeVisible();
+  await expect(statusBadge(page, "Gewijzigd")).toBeVisible();
   const blocks = page.getByRole("group", { name: "Blokken", exact: true });
   await expect(blocks.getByRole("button", { name: "Alles inklappen" }).first()).toBeVisible();
   await expect(blocks.getByRole("button", { name: "Blok toevoegen" }).last()).toBeVisible();
@@ -117,7 +115,7 @@ test("AC-I18N-05 the status card of a Dutch draft is Dutch", async ({ page }) =>
   await page.goto(`/admin/sites/demo-nl/leaves/${ids["leaf.spring"]}`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lenteactie");
 
-  await expect(page.getByRole("main").getByText("Concept", { exact: true }).first()).toBeVisible();
+  await expect(statusBadge(page, "Concept")).toBeVisible();
   await expect(page.getByRole("complementary", { name: "Details" })).toContainText(
     "Niet gepubliceerd op Nederlands",
   );

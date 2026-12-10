@@ -6,6 +6,7 @@ import {
   loginAs,
   runScheduler,
   setAppClock,
+  statusBadge as badge,
   test,
   updateAs,
 } from "./fixture.ts";
@@ -15,11 +16,6 @@ const leafUrl = (name: string, site = "demo-en") => `/admin/sites/${site}/leaves
 async function openEditor(page: Page, url: string, heading: string): Promise<void> {
   await page.goto(url);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(heading);
-}
-
-/** The status badge of the action bar: the first status text in `main`, before the form. */
-function badge(page: Page, text: string) {
-  return page.getByRole("main").getByText(text, { exact: true }).first();
 }
 
 function toast(page: Page, text: string) {

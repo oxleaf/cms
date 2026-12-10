@@ -1,5 +1,5 @@
 import type { Page } from "./fixture.ts";
-import { expect, ids, loginAs, test } from "./fixture.ts";
+import { expect, ids, loginAs, statusBadge, test } from "./fixture.ts";
 
 const SERVICES = `/admin/sites/demo-en/leaves/${ids["leaf.services"]}`;
 const HELLO = `/admin/sites/demo-en/leaves/${ids["leaf.helloOxleaf"]}`;
@@ -127,21 +127,26 @@ test("AC-REV-06 restoring a revision replaces the draft and goes back to the edi
   await expect(
     page.getByRole("region", { name: "Notifications" }).getByText("Revision #2 restored"),
   ).toBeVisible();
-  await expect(
-    page.getByRole("main").getByText("Published", { exact: true }).first(),
-  ).toBeVisible();
+  await expect(statusBadge(page, "Published")).toBeVisible();
   await page.goto(`${SERVICES}/revisions`);
   await expect(revisions(page).getByRole("link").first()).toHaveText("#4 · Restored from #2");
 });
 
 test("AC-REV-07 a viewer sees the history but cannot restore", async ({ page }) => {
+  // Revision #2 is not the working draft, so only the permission can hide its Restore button.
   await loginAs(page, "tess");
-  await page.goto(`${HELLO}/revisions`);
+  await page.goto(`${HELLO}/revisions/2`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Geschiedenis van Hello Oxleaf");
+  await expect(page.getByRole("heading", { name: "#1 vergeleken met #2" })).toBeVisible();
 
   await expect(page.getByRole("list", { name: "Revisies" })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Revisie #\d+ terugzetten/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Restore revision/ })).toHaveCount(0);
+
+  // The same screen offers the button to a user with `edit` there.
+  await loginAs(page, "ada");
+  await openHistory(page, `${HELLO}/revisions/2`, "Hello Oxleaf");
+  await expect(page.getByRole("button", { name: "Restore revision #2" })).toBeVisible();
 });
 
 test("AC-REV-08 a leaf with one revision says so", async ({ page }) => {

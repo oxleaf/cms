@@ -11,6 +11,7 @@ import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { Icon } from "../ui/Icon";
 import { Menu, type MenuItem } from "../ui/Menu";
+import { StatusBadge } from "../ui/StatusBadge";
 import { TextInput } from "../ui/TextInput";
 import { PUBLISH_MENU_ID, type LeafDoc } from "./leafDoc";
 
@@ -241,8 +242,9 @@ export function ScheduleDialog({
 }
 
 /**
- * The status card of the Details aside: when the leaf went live, will go live or is unpublished,
- * the scheduled unpublish, and the warning that the scheduled snapshot misses the latest changes.
+ * The status card of the Details aside: the status badge, when the leaf went live, will go live or
+ * is unpublished, the scheduled unpublish, and the warning that the scheduled snapshot misses the
+ * latest changes.
  */
 export function StatusCard({
   doc,
@@ -277,6 +279,7 @@ export function StatusCard({
     doc.schedule.snapshot_is_current === false;
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border-default bg-surface p-4">
+      <StatusBadge status={doc.status} />
       <p className="text-base text-text">{text}</p>
       {unpublishAt === null ? null : (
         <p className="text-sm text-muted">

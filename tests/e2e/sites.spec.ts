@@ -1,15 +1,20 @@
 import type { Page } from "./fixture.ts";
-import { agent, expect, FIXTURE_AGENT_TOKEN, ids, loginAs, setFault, test } from "./fixture.ts";
+import {
+  agent,
+  expect,
+  FIXTURE_AGENT_TOKEN,
+  ids,
+  loginAs,
+  setFault,
+  statusBadge as badge,
+  test,
+} from "./fixture.ts";
 
 const leafUrl = (name: string, site = "demo-en") => `/admin/sites/${site}/leaves/${ids[name]}`;
 
 async function openEditor(page: Page, url: string, heading: string): Promise<void> {
   await page.goto(url);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(heading);
-}
-
-function badge(page: Page, text: string) {
-  return page.getByRole("main").getByText(text, { exact: true }).first();
 }
 
 /** A toast, in the English or the Dutch admin. */
@@ -191,6 +196,12 @@ test("AC-SITE-09 copying only empty fields adds back a block that exists only in
       expect(tops[index]).toBeGreaterThan(tops[index - 1] ?? 0);
     }
   }).toPass({ timeout: 5000 });
+  // The copy is the user's own write: the form takes it without the toast of someone else's save.
+  await expect(
+    page
+      .getByRole("region", { name: "Meldingen" })
+      .getByText(/^(Bijgewerkt met wijzigingen van|Updated with changes by) /),
+  ).toHaveCount(0);
   await page.goto(`${leafUrl("leaf.about", "demo-nl")}/revisions`);
   const first = page.getByRole("list", { name: "Revisies" }).getByRole("listitem").first();
   await expect(first).toContainText("#5 · Gekopieerd van English");

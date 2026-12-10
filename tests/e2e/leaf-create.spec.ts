@@ -1,5 +1,5 @@
 import type { Page } from "./fixture.ts";
-import { actAs, expect, ids, loginAs, test } from "./fixture.ts";
+import { actAs, expect, ids, loginAs, statusBadge, test } from "./fixture.ts";
 
 const NEW_ARTICLE = `/admin/sites/demo-en/leaves/new?type=article&parent=${ids["leaf.news"]}`;
 
@@ -50,7 +50,7 @@ test("AC-CREATE-03 saving creates a draft and opens it", async ({ page }) => {
   await createDraftIdea(page);
 
   await expect(page.getByRole("status").filter({ hasText: "Article created" })).toBeVisible();
-  await expect(page.getByRole("main").getByText("Draft", { exact: true }).first()).toBeVisible();
+  await expect(statusBadge(page, "Draft")).toBeVisible();
   await page.goto("/admin/sites/demo-en/panels/news?q=Draft%20idea");
   const rows = page.getByRole("table").getByRole("rowgroup").nth(1).getByRole("row");
   await expect(rows).toHaveCount(1);
@@ -68,7 +68,7 @@ test("AC-CREATE-04 a new leaf is disabled on the group's other sites", async ({ 
 
   await expect(page).toHaveURL(/\/admin\/sites\/demo-nl\/leaves\//);
   await expect(page.getByText("This item isn't enabled on Nederlands.")).toBeVisible();
-  await expect(page.getByRole("main").getByText("Disabled", { exact: true })).toBeVisible();
+  await expect(statusBadge(page, "Disabled")).toBeVisible();
 });
 
 test("AC-CREATE-05 a slug taken by a sibling is shown at the slug field", async ({ page }) => {
@@ -138,10 +138,7 @@ test("AC-CREATE-08 Save and publish creates and publishes an article with a cate
 
   await expect(page.getByRole("status").filter({ hasText: "Published on English" })).toBeVisible();
   await expect(page).toHaveURL(/\/admin\/sites\/demo-en\/leaves\/[0-9a-f-]{36}$/);
-  // The action bar's badge comes before the form, where the category row has a badge too.
-  await expect(
-    page.getByRole("main").getByText("Published", { exact: true }).first(),
-  ).toBeVisible();
+  await expect(statusBadge(page, "Published")).toBeVisible();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Launch");
 });
 
