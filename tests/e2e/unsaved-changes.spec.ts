@@ -64,6 +64,36 @@ test("AC-GUARD-03 reloading a dirty form asks the browser's own question", async
   expect(types).toContain("beforeunload");
 });
 
+/** The number of records in the local backup's store. */
+function backupCount(page: Page): Promise<number> {
+  return page.evaluate(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        const open = indexedDB.open("oxleaf-admin");
+        open.onerror = () => {
+          reject(new Error("the backup database does not open"));
+        };
+        open.onsuccess = () => {
+          const db = open.result;
+          if (!db.objectStoreNames.contains("backups")) {
+            db.close();
+            resolve(0);
+            return;
+          }
+          const count = db.transaction("backups").objectStore("backups").count();
+          count.onsuccess = () => {
+            db.close();
+            resolve(count.result);
+          };
+          count.onerror = () => {
+            db.close();
+            reject(new Error("the backups do not count"));
+          };
+        };
+      }),
+  );
+}
+
 /** AC-GUARD-04's steps: an edit kept in the local backup, then a reload. */
 async function backupAndReload(page: Page): Promise<void> {
   await page.clock.install({ time: FIXTURE_NOW });
@@ -97,6 +127,8 @@ test("AC-GUARD-05 Discard drops the backup for good", async ({ page }) => {
   await expect(page.getByText("You have unsaved changes from 13:00 on this device.")).toHaveCount(
     0,
   );
+  // The record is deleted in the background: the store is empty before the leaf is opened again.
+  await expect.poll(() => backupCount(page)).toBe(0);
   await openHello(page);
   await expect(page.getByRole("textbox", { name: "Title" })).toHaveValue("Hello Oxleaf");
   await expect(page.getByText(/You have unsaved changes from/)).toHaveCount(0);

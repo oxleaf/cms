@@ -13,13 +13,16 @@ export function SlugField({
   form,
   parentPath,
   disabled,
+  idPrefix = "",
 }: {
   form: LeafForm;
+  /** Prefixes the input's id, when a second form shares the page. */
+  idPrefix?: string;
   /** The path of the parent on this site, for the resulting path; `null` hides it. */
   parentPath: string | null;
   disabled: boolean;
 }) {
-  const id = controlId(SLUG_PATH);
+  const id = controlId(SLUG_PATH, idPrefix);
   const slug = useStore(form.api.store, (state) => state.values.slug);
   const messages = useFormState(form, (state) =>
     state.problems

@@ -1,0 +1,434 @@
+import { Editor } from "@tiptap/core";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { contentTypeOf, fieldOf, type SchemaDescription } from "../data/schema";
+import { createLeafForm, type LeafForm } from "../form/model";
+import { LeafFormView } from "../form/LeafFormView";
+import { validate } from "../form/validation";
+import { setMessages, t } from "../i18n";
+import english from "../i18n/locales/en.json";
+import { extractReferences } from "../preview/refs";
+import { createDataStub } from "../../tests/stubs/data";
+import { FormProviders } from "../../tests/stubs/providers";
+import { id, uxDocument, uxSchema, vectors, type DocumentName } from "../../tests/ux";
+import { buildExtensions } from "./extensions";
+import { LinkEditorContext, type LinkEditorOverride } from "./linkEditor";
+import { normalizeDoc } from "./normalize";
+import { profileNodes, profileOf, richTextCatalog } from "./profile";
+
+beforeAll(() => {
+  setMessages("en", english);
+});
+
+beforeEach(() => {
+  localStorage.clear();
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Control";
+
+/** How long an untouched editor is watched for a write. */
+const UNTOUCHED_MS = 100;
+
+/** The next animation frame, after which the field has written what the editor holds. */
+function frame(): Promise<void> {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => {
+      resolve();
+    });
+  });
+}
+
+function bodyProfile(schema: SchemaDescription = uxSchema) {
+  const field = fieldOf(contentTypeOf(schema, "article"), "body");
+  if (field === null) throw new Error("no article.body");
+  return profileOf(field);
+}
+
+/** A form on a document snapshot, with its fields changed by `patch`. */
+function formOn(
+  name: DocumentName,
+  options: {
+    schema?: SchemaDescription;
+    patch?: (fields: Record<string, unknown>) => void;
+    data?: ReturnType<typeof createDataStub>;
+  } = {},
+): LeafForm {
+  const doc = uxDocument(name);
+  options.patch?.(doc.fields);
+  return createLeafForm({
+    schema: options.schema ?? uxSchema,
+    contentType: doc.content_type,
+    values: { slug: doc.slug ?? "", fields: doc.fields },
+    baseVersion: doc.version,
+    site: doc.site,
+    leaf: doc.leaf,
+    data: options.data ?? null,
+  });
+}
+
+function renderForm(
+  form: LeafForm,
+  options: {
+    schema?: SchemaDescription;
+    data?: ReturnType<typeof createDataStub>;
+    linkEditor?: LinkEditorOverride;
+  } = {},
+) {
+  const view: ReactNode = (
+    <LeafFormView
+      form={form}
+      title="Form"
+      readOnly={false}
+      editShared
+      groupName="Oxleaf Demo"
+      leaf={form.leaf}
+    />
+  );
+  return render(
+    <FormProviders
+      {...(options.data === undefined ? {} : { data: options.data })}
+      schema={options.schema ?? uxSchema}
+    >
+      {options.linkEditor === undefined ? (
+        view
+      ) : (
+        <LinkEditorContext.Provider value={options.linkEditor}>{view}</LinkEditorContext.Provider>
+      )}
+    </FormProviders>,
+  );
+}
+
+/** The editable area of a rich text field, once its editor has loaded. */
+async function editable(name: string, within_: HTMLElement = document.body): Promise<HTMLElement> {
+  return within(within_).findByRole("textbox", { name });
+}
+
+/** The editor behind an editable area. */
+function editorOf(element: HTMLElement): Editor {
+  const editor = (element as HTMLElement & { editor?: Editor }).editor;
+  if (editor === undefined) throw new Error("no editor on the element");
+  return editor;
+}
+
+/**
+ * Types `text` at the selection the way the editor receives typed characters: through its text
+ * input handlers (where input rules run), else as an insertion.
+ */
+function typeInto(editor: Editor, text: string): void {
+  for (const character of text) {
+    const { from, to } = editor.state.selection;
+    const insert = () => editor.state.tr.insertText(character, from, to);
+    const handled = editor.view.someProp("handleTextInput", (handler) =>
+      handler(editor.view, from, to, character, insert),
+    );
+    if (handled !== true) editor.view.dispatch(insert());
+  }
+}
+
+/** Selects the first occurrence of `text` in the editor's document. */
+function select(editor: Editor, text: string): void {
+  let from = -1;
+  editor.state.doc.descendants((node, pos) => {
+    if (from >= 0 || !node.isText) return from < 0;
+    const at = node.text?.indexOf(text) ?? -1;
+    if (at >= 0) from = pos + at;
+    return false;
+  });
+  if (from < 0) throw new Error(`no ${text}`);
+  editor.commands.setTextSelection({ from, to: from + text.length });
+  editor.view.focus();
+}
+
+test("AC-AFORM-35 the editor's nodes and marks are the profile's, and the toolbar shows its controls in order", async () => {
+  const profile = bodyProfile();
+  const { markOrder, schemes } = richTextCatalog(uxSchema);
+  const editor = new Editor({
+    element: document.createElement("div"),
+    extensions: buildExtensions(profile, markOrder, schemes),
+  });
+  expect(Object.keys(editor.schema.nodes).sort()).toEqual(profileNodes(profile).sort());
+  expect(Object.keys(editor.schema.marks).sort()).toEqual([...profile.marks].sort());
+  editor.destroy();
+
+  const form = formOn("leaf.helloOxleaf@demo-en");
+  renderForm(form);
+  await editable("Body");
+  const toolbar = screen.getByRole("toolbar", { name: "Formatting for Body" });
+  expect(
+    within(toolbar)
+      .getAllByRole("button")
+      .map((button) => button.getAttribute("aria-label")),
+  ).toEqual([
+    "Bold",
+    "Italic",
+    "Heading 2",
+    "Heading 3",
+    "Bulleted list",
+    "Numbered list",
+    "Quote",
+    "Link",
+  ]);
+  form.destroy();
+});
+
+test("AC-AFORM-36 a profile without headings and links offers neither, and typed or pasted content has neither", async () => {
+  const schema = structuredClone(uxSchema);
+  const body = fieldOf(contentTypeOf(schema, "article"), "body");
+  if (body === null) throw new Error("no article.body");
+  const options = body.options as Record<string, unknown>;
+  options["nodes"] = (options["nodes"] as string[]).filter((node) => node !== "heading");
+  options["marks"] = (options["marks"] as string[]).filter((mark) => mark !== "link");
+  options["heading_levels"] = [];
+  options["link_types"] = [];
+  const form = formOn("leaf.helloOxleaf@demo-en", { schema });
+  renderForm(form, { schema });
+  const area = await editable("Body");
+  const toolbar = screen.getByRole("toolbar", { name: "Formatting for Body" });
+  for (const name of ["Heading 2", "Heading 3", "Link"]) {
+    expect(within(toolbar).queryByRole("button", { name })).toBeNull();
+  }
+
+  const editor = editorOf(area);
+  editor.commands.focus("end");
+  editor.commands.enter();
+  typeInto(editor, "## Title");
+  const html =
+    '<h2>Big</h2><p>ok <a href="https://example.com">link</a> <script>alert(1)</script></p>';
+  const clipboard = new DataTransfer();
+  clipboard.setData("text/html", html);
+  clipboard.setData("text/plain", "Big ok link");
+  area.dispatchEvent(
+    new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true }),
+  );
+  await frame();
+  await frame();
+
+  const value = JSON.stringify(form.getValue("fields.body"));
+  expect(value).not.toContain('"type":"heading"');
+  expect(value).not.toContain('"type":"link"');
+  const text = editor.getText();
+  expect(text).toContain("## Title");
+  expect(text).toContain("Big");
+  expect(text).toContain("ok link");
+  expect(text).not.toContain("alert(1)");
+  expect(area.querySelector("script")).toBeNull();
+  form.destroy();
+});
+
+test("AC-AFORM-37 Mod+B makes the selection bold, in the profile's mark order, and again makes the form clean", async () => {
+  const form = formOn("leaf.helloOxleaf@demo-en");
+  renderForm(form);
+  const area = await editable("Body");
+  const editor = editorOf(area);
+  select(editor, "Welcome");
+  await userEvent.keyboard(`{${MOD}>}b{/${MOD}}`);
+  await frame();
+
+  expect(screen.getByRole("button", { name: "Bold" }).getAttribute("aria-pressed")).toBe("true");
+  const doc = normalizeDoc(form.getValue("fields.body")) as {
+    content: { content: { text: string; marks?: unknown[] }[] }[];
+  };
+  const paragraph = doc.content[0]?.content ?? [];
+  expect(paragraph[0]).toEqual({ type: "text", text: "Welcome", marks: [{ type: "bold" }] });
+  expect(paragraph[1]).toEqual({ type: "text", text: " to Oxleaf." });
+  expect(form.getState().dirty).toBe(true);
+
+  await userEvent.keyboard(`{${MOD}>}b{/${MOD}}`);
+  await frame();
+  expect(form.getState().dirty).toBe(false);
+  form.destroy();
+});
+
+test("AC-AFORM-38 normalizeDoc gives each rich text vector its canonical document", () => {
+  expect(vectors.richtext.length).toBeGreaterThanOrEqual(5);
+  for (const vector of vectors.richtext) {
+    expect(normalizeDoc(vector.input), vector.id).toEqual(vector.canonical);
+  }
+});
+
+test("AC-AFORM-40 an untouched editor writes nothing, and typing and deleting a character leaves the form clean", async () => {
+  for (const vector of vectors.richtext) {
+    const form = formOn("leaf.helloOxleaf@demo-en", {
+      patch: (fields) => {
+        fields["body"] = structuredClone(vector.canonical);
+      },
+    });
+    const loaded = form.getValue("fields.body");
+    renderForm(form);
+    const area = await editable("Body");
+    await new Promise((resolve) => setTimeout(resolve, UNTOUCHED_MS));
+    expect(form.getValue("fields.body"), vector.id).toBe(loaded);
+    expect(form.getState().dirty, vector.id).toBe(false);
+
+    editorOf(area).commands.focus("end");
+    await userEvent.keyboard("x");
+    await frame();
+    expect(form.getState().dirty, vector.id).toBe(true);
+    await userEvent.keyboard("{Backspace}");
+    await frame();
+    expect(normalizeDoc(form.getValue("fields.body")), vector.id).toEqual(vector.canonical);
+    expect(form.getState().dirty, vector.id).toBe(false);
+    form.destroy();
+    cleanup();
+  }
+});
+
+test("AC-AFORM-41 an emptied editor writes the empty value, and an emptied required text is a publish problem", async () => {
+  const article = formOn("leaf.helloOxleaf@demo-en");
+  renderForm(article);
+  const area = await editable("Body");
+  editorOf(area).commands.focus("end");
+  await userEvent.keyboard(`{${MOD}>}a{/${MOD}}{Backspace}`);
+  await frame();
+  const defaultBody = fieldOf(contentTypeOf(uxSchema, "article"), "body")?.default;
+  expect(form_value(article)).toEqual(defaultBody);
+  article.destroy();
+  cleanup();
+
+  const about = formOn("leaf.about@demo-en");
+  renderForm(about);
+  const group = screen.getByRole("group", {
+    name: "Text: We are a small team building a fast CMS.",
+  });
+  const text = await editable("Body", group);
+  editorOf(text).commands.focus("end");
+  await userEvent.keyboard(`{${MOD}>}a{/${MOD}}{Backspace}`);
+  await frame();
+  const problems = validate(uxSchema, "page", about.values, about.refs).filter(
+    (problem) =>
+      problem.path.length === 3 &&
+      "uid" in (problem.path[1] ?? {}) &&
+      (problem.path[1] as { uid: string }).uid === id("uid.aboutText"),
+  );
+  expect(problems).toHaveLength(1);
+  expect(problems[0]?.key).toBe("validation.required");
+  expect(problems[0]?.tier).toBe("publish");
+  expect(problems[0]?.path[2]).toEqual({ field: "body" });
+  about.destroy();
+});
+
+function form_value(form: LeafForm): unknown {
+  return form.getValue("fields.body");
+}
+
+test("AC-AFORM-42 an internal link from the link editor is a leaf reference on the selection", async () => {
+  const contact = id("leaf.contact");
+  const data = createDataStub({
+    ref_summaries: () =>
+      Promise.resolve({
+        leaves: { [contact]: { leaf: contact, title: "Contact", path: "/contact" } },
+        assets: {},
+      }),
+  });
+  const form = formOn("leaf.helloOxleaf@demo-en", { data });
+  const linkEditor: LinkEditorOverride = () =>
+    Promise.resolve({ action: "apply", link: { type: "page", leaf: contact } });
+  renderForm(form, { data, linkEditor });
+  const area = await editable("Body");
+  select(editorOf(area), "Welcome");
+  await userEvent.click(screen.getByRole("button", { name: "Link" }));
+  await frame();
+  await frame();
+
+  const doc = form.getValue("fields.body") as {
+    content: {
+      content: { text: string; marks?: { type: string; attrs?: Record<string, unknown> }[] }[];
+    }[];
+  };
+  const welcome = doc.content[0]?.content.find((node) => node.text === "Welcome");
+  const link = welcome?.marks?.find((mark) => mark.type === "link");
+  expect(link).toBeDefined();
+  const values = Object.values(link?.attrs ?? {});
+  expect(values).toContain(contact);
+  expect(
+    values.some(
+      (entry) => typeof entry === "string" && (entry.startsWith("http") || entry.startsWith("/")),
+    ),
+  ).toBe(false);
+  expect(extractReferences(form.values.fields, uxSchema, "article").leaves).toContain(contact);
+  await waitFor(() => {
+    expect(
+      data.calls.some(
+        (call) =>
+          call.name === "ref_summaries" &&
+          ((call.input as { leaves?: string[] }).leaves ?? []).includes(contact),
+      ),
+    ).toBe(true);
+  });
+  form.destroy();
+});
+
+test("AC-AFORM-43 content the profile no longer allows makes the field read only and keeps its value", async () => {
+  const callout = {
+    type: "callout",
+    content: [{ type: "paragraph", content: [{ type: "text", text: "Note" }] }],
+  };
+  const form = formOn("leaf.helloOxleaf@demo-en", {
+    patch: (fields) => {
+      (fields["body"] as { content: unknown[] }).content.push(callout);
+    },
+  });
+  const loaded = JSON.stringify(form.getValue("fields.body"));
+  renderForm(form);
+  await userEvent.type(screen.getByRole("textbox", { name: "Title" }), "!");
+
+  expect(screen.queryByRole("textbox", { name: "Body" })).toBeNull();
+  expect(screen.getByText(t("richtext.unsupported"))).toBeTruthy();
+  expect(screen.getByText("Note")).toBeTruthy();
+  expect(JSON.stringify(form.toSaveInput().fields["body"])).toBe(loaded);
+  form.destroy();
+});
+
+test("AC-AFORM-44 a burst of transactions in one frame is one write", async () => {
+  const form = formOn("leaf.helloOxleaf@demo-en");
+  renderForm(form);
+  const area = await editable("Body");
+  const editor = editorOf(area);
+  editor.commands.focus("end");
+  await frame();
+  const spy = vi.spyOn(form.api, "setFieldValue");
+  const typed = "abcdefghijklmnopqrst";
+  for (const character of typed) editor.view.dispatch(editor.state.tr.insertText(character));
+  await frame();
+  await frame();
+
+  expect(spy).toHaveBeenCalledTimes(1);
+  const written = spy.mock.calls[0]?.[1];
+  const text = (written as { content: { content?: { text?: string }[] }[] }).content
+    .flatMap((block) => block.content ?? [])
+    .map((node) => node.text ?? "")
+    .join("");
+  expect(text.endsWith(typed)).toBe(true);
+  spy.mockRestore();
+  form.destroy();
+});
+
+test("AC-AFORM-45 a value replaced from outside becomes the editor's content without a write", async () => {
+  const form = formOn("leaf.helloOxleaf@demo-en");
+  renderForm(form);
+  const area = await editable("Body");
+  const spy = vi.spyOn(form.api, "setFieldValue");
+  const agent = {
+    type: "doc",
+    content: [{ type: "paragraph", content: [{ type: "text", text: "Agent edit" }] }],
+  };
+  form.setValue("fields.body", agent);
+  const dirty = form.getState().dirty;
+  await waitFor(() => {
+    expect(area.textContent).toBe("Agent edit");
+  });
+  await frame();
+  await frame();
+
+  expect(spy.mock.calls.filter(([name]) => name === "fields.body")).toHaveLength(1);
+  expect(form.getValue("fields.body")).toBe(agent);
+  expect(form.getState().dirty).toBe(dirty);
+  spy.mockRestore();
+  form.destroy();
+});

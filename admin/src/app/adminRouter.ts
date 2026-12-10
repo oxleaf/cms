@@ -27,6 +27,15 @@ export interface AdminRouter {
   navigate(to: string, opts?: { replace?: boolean }): Promise<void>;
   /** A partial reload of the current screen's props; all props without `only`. */
   reload(only?: readonly string[]): Promise<void>;
+  /**
+   * The props `only` of another screen, without navigating: a partial load of that screen. `null`
+   * when the screen redirects or its load fails.
+   */
+  screenProps(
+    screen: ScreenName,
+    params: Record<string, string>,
+    only: readonly string[],
+  ): Promise<Record<string, unknown> | null>;
   useScreen(): ScreenState;
   /** True once a navigation has been pending for 300 ms. */
   usePending(): boolean;

@@ -1,0 +1,213 @@
+// "Create new {type}" in a relation picker: the create form of a content type in a slide-over
+// stacked over the picker. "Create and select" creates the leaf and hands it to the picker;
+// closing a changed form asks "Discard changes?" first.
+
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useData } from "../../data/context";
+import { siteOf, useSchema, type ContentTypeDescription } from "../../data/schema";
+import { pickLabel, t, useLanguage } from "../../i18n";
+import { AlertDialog } from "../../ui/AlertDialog";
+import { Button } from "../../ui/Button";
+import { Dialog } from "../../ui/Dialog";
+import { useToasts } from "../../ui/Toast";
+import { blankFields } from "../blank";
+import { controlId } from "../Field";
+import { LeafFormView } from "../LeafFormView";
+import { createLeafForm, useFormState, useLeafForm, type LeafForm } from "../model";
+import { SlugField } from "../SlugField";
+import type { PickedLeaf } from "./RelationPicker";
+
+const ID_PREFIX = "slide-over-";
+
+/** The slide-over; its form is mounted while it is open. */
+export function CreateSlideOver({
+  open,
+  type,
+  site,
+  parent,
+  onCreated,
+  onCancel,
+}: {
+  open: boolean;
+  type: ContentTypeDescription;
+  site: string;
+  parent: string | null;
+  onCreated: (row: PickedLeaf) => void;
+  onCancel: () => void;
+}) {
+  const language = useLanguage();
+  const [asking, setAsking] = useState(false);
+  const formRef = useRef<LeafForm | null>(null);
+  const returnTo = useRef<HTMLElement | null>(null);
+
+  const requestClose = () => {
+    if (formRef.current?.getState().dirty === true) {
+      returnTo.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setAsking(true);
+    } else {
+      onCancel();
+    }
+  };
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) requestClose();
+      }}
+      title={t("leaf.create.title", { type: pickLabel(type.label, language) })}
+      variant="sheet"
+      initialFocus={() => document.getElementById(controlId([{ field: type.title }], ID_PREFIX))}
+    >
+      {open ? (
+        <SlideOverForm
+          type={type}
+          site={site}
+          parent={parent}
+          formRef={formRef}
+          onCreated={onCreated}
+          onCancel={requestClose}
+        />
+      ) : null}
+      <AlertDialog
+        open={asking}
+        onOpenChange={(next) => {
+          if (!next) setAsking(false);
+        }}
+        title={t("discard.title")}
+        finalFocus={() => returnTo.current}
+      >
+        <Button
+          onClick={() => {
+            setAsking(false);
+          }}
+        >
+          {t("discard.keep")}
+        </Button>
+        <Button
+          variant="danger"
+          onClick={() => {
+            setAsking(false);
+            onCancel();
+          }}
+        >
+          {t("discard.discard")}
+        </Button>
+      </AlertDialog>
+    </Dialog>
+  );
+}
+
+function SlideOverForm({
+  type,
+  site,
+  parent,
+  formRef,
+  onCreated,
+  onCancel,
+}: {
+  type: ContentTypeDescription;
+  site: string;
+  parent: string | null;
+  formRef: React.RefObject<LeafForm | null>;
+  onCreated: (row: PickedLeaf) => void;
+  onCancel: () => void;
+}) {
+  const data = useData();
+  const schema = useSchema();
+  const toasts = useToasts();
+  const language = useLanguage();
+  const typeLabel = pickLabel(type.label, language);
+  const created = useRef<string | null>(null);
+  const [values] = useState(() => ({ slug: "", fields: blankFields(type) }));
+  const form = useLeafForm(values, (api) =>
+    createLeafForm({
+      schema: schema ?? { site_groups: [], capabilities: [], schema: {} },
+      contentType: type.handle,
+      values,
+      baseVersion: null,
+      site,
+      parent,
+      data,
+      toasts,
+      followSlug: true,
+      texts: {
+        saveFailed: () => t("toast.saveFailed"),
+        denied: () => t("error.actionDenied"),
+        created: () => t("toast.created", { type: typeLabel }),
+      },
+      onCreated: (leaf) => {
+        created.current = leaf;
+      },
+      api,
+    }),
+  );
+  useEffect(() => {
+    formRef.current = form;
+  }, [form, formRef]);
+  const busy = useFormState(form, (state) => state.save.phase === "saving");
+  const title = useFormState(form, () => form.values.fields[type.title]);
+  const place = schema === null ? null : siteOf(schema, site);
+
+  const createAndSelect = async () => {
+    if (!(await form.saveNow())) return;
+    const leaf = created.current;
+    if (leaf === null) return;
+    let row: PickedLeaf = {
+      leaf,
+      title: typeof title === "string" ? title : "",
+      content_type: type.handle,
+      path: null,
+      status: "draft",
+    };
+    try {
+      const answer = await data.read("ref_summaries", { site, leaves: [leaf], assets: [] });
+      const summary = answer.leaves[leaf];
+      if (typeof summary === "object" && summary !== null) {
+        row = { ...row, ...(summary as Partial<PickedLeaf>), leaf };
+      }
+    } catch {
+      // The row shows what the form knows.
+    }
+    onCreated(row);
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+      event.preventDefault();
+      event.stopPropagation();
+      void createAndSelect();
+    }
+  };
+
+  return (
+    // The slide-over's own shortcut: Mod+Enter is "Create and select".
+    <div className="flex flex-col gap-4" onKeyDown={onKeyDown}>
+      <LeafFormView
+        form={form}
+        title={typeof title === "string" && title !== "" ? title : t("common.untitled")}
+        readOnly={false}
+        editShared
+        groupName={place?.group.name ?? ""}
+        leaf={null}
+        idPrefix={ID_PREFIX}
+      />
+      {type.routable ? (
+        <SlugField form={form} parentPath={null} disabled={false} idPrefix={ID_PREFIX} />
+      ) : null}
+      <div className="flex justify-end gap-2">
+        <Button onClick={onCancel}>{t("common.cancel")}</Button>
+        <Button
+          variant="primary"
+          busy={busy}
+          onClick={() => {
+            void createAndSelect();
+          }}
+        >
+          {t("relation.createAndSelect")}
+        </Button>
+      </div>
+    </div>
+  );
+}

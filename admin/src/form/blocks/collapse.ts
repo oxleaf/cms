@@ -38,6 +38,22 @@ export function writeCollapse(
   return state;
 }
 
+/** Records that the user collapsed or expanded several blocks at once. */
+export function writeCollapseMany(
+  key: string,
+  uids: readonly string[],
+  collapsed: boolean,
+): Record<string, boolean> {
+  const state = { ...readCollapse(key) };
+  for (const uid of uids) state[uid] = collapsed;
+  try {
+    localStorage.setItem(key, JSON.stringify(state));
+  } catch {
+    // Storage that is full or blocked: the state lasts until the field unmounts.
+  }
+  return state;
+}
+
 /** Whether a block is collapsed: its toggled state, else the default for a field of `count` blocks. */
 export function isCollapsed(
   state: Readonly<Record<string, boolean>>,

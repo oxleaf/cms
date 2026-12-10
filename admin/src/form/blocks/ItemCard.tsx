@@ -36,6 +36,10 @@ export function ItemCard({
   handle,
   nodeRef,
   style,
+  handleId,
+  actionsId,
+  menuFinalFocus,
+  before,
   children,
 }: {
   label: string;
@@ -47,6 +51,14 @@ export function ItemCard({
   handle?: DragHandle | null;
   nodeRef?: Ref<HTMLDivElement>;
   style?: CSSProperties;
+  /** The DOM id of the drag handle. */
+  handleId?: string;
+  /** The DOM id of the actions button. */
+  actionsId?: string;
+  /** Where focus goes when the actions menu closes; the actions button by default. */
+  menuFinalFocus?: () => HTMLElement | boolean | null;
+  /** Rendered first inside the card, such as a drop indicator. */
+  before?: ReactNode;
   children: ReactNode;
 }) {
   const hasProblems = useHasProblems(path);
@@ -56,12 +68,14 @@ export function ItemCard({
       style={style}
       role="group"
       aria-label={t("field.item", { label, summary })}
-      className="flex flex-col rounded-md border border-border-default bg-surface"
+      className="relative flex flex-col rounded-md border border-border-default bg-surface"
     >
+      {before}
       <div className="flex items-center gap-2 px-2 py-1.5">
         {handle === undefined || handle === null ? null : (
           <button
             ref={handle.ref}
+            id={handleId}
             type="button"
             {...handle.props}
             aria-label={t("field.reorder", { label })}
@@ -90,6 +104,10 @@ export function ItemCard({
             label={t("field.actionsFor", { label })}
             trigger={<Icon icon={MoreHorizontal} name="more-horizontal" />}
             items={actions}
+            {...(actionsId === undefined ? {} : { triggerId: actionsId })}
+            {...(menuFinalFocus === undefined
+              ? {}
+              : { finalFocus: () => menuFinalFocus() ?? true })}
           />
         )}
       </div>

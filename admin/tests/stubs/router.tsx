@@ -13,6 +13,12 @@ export interface RouterStub {
   reloads: (readonly string[] | undefined)[];
   /** What `reload` does after it is recorded. */
   onReload?: () => void;
+  /** What `screenProps` answers; `null` by default. */
+  screenProps?: (
+    screen: string,
+    params: Record<string, string>,
+    only: readonly string[],
+  ) => Record<string, unknown> | null;
 }
 
 const EMPTY: ScreenState = {
@@ -59,6 +65,8 @@ export function createRouterStub(initial: Partial<ScreenState> = {}): RouterStub
         stub.onReload?.();
         return Promise.resolve();
       },
+      screenProps: (target, params, only) =>
+        Promise.resolve(stub.screenProps?.(target, params, only) ?? null),
       useScreen: () => useSyncExternalStore(subscribe, () => screen),
       usePending: () => useDelayedFlag(useSyncExternalStore(subscribe, () => navigating)),
       setGuard: () => {},

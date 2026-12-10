@@ -12,6 +12,7 @@ export function AlertDialog({
   description,
   body,
   initialFocus,
+  finalFocus,
   children,
 }: {
   open: boolean;
@@ -20,6 +21,8 @@ export function AlertDialog({
   description?: string;
   body?: ReactNode;
   initialFocus?: RefObject<HTMLElement | null>;
+  /** Where focus goes when the dialog closes; the element focused before it opened by default. */
+  finalFocus?: () => HTMLElement | null;
   children: ReactNode;
 }) {
   return (
@@ -33,6 +36,7 @@ export function AlertDialog({
         <Base.Backdrop className="fixed inset-0 z-40 bg-overlay" />
         <Base.Popup
           {...(initialFocus === undefined ? {} : { initialFocus })}
+          {...(finalFocus === undefined ? {} : { finalFocus: () => finalFocus() ?? true })}
           className="fixed top-1/2 left-1/2 z-40 max-h-[85vh] w-full max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl bg-surface-raised p-6 text-text shadow-modal"
         >
           <Base.Title className="text-lg font-semibold">{title}</Base.Title>

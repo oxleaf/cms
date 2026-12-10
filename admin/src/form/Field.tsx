@@ -36,6 +36,8 @@ export interface FormContextValue {
   groupName: string;
   /** The leaf, for the collapse state of blocks; `null` on a new leaf. */
   leaf: string | null;
+  /** Prefixes the DOM ids of the form's controls, when a second form shares the page. */
+  idPrefix?: string;
 }
 
 export const FormContext = createContext<FormContextValue | null>(null);
@@ -70,9 +72,14 @@ const GROUP_TYPES: ReadonlySet<string> = new Set([
   "rich-text",
 ]);
 
-/** The DOM id of a field's control. */
-export function controlId(path: FieldPath): string {
-  return `field-${formatFieldPath(path).replace(/[^A-Za-z0-9_-]/g, "-")}`;
+/** The DOM id of a field's control; `prefix` tells the controls of a second form apart. */
+export function controlId(path: FieldPath, prefix = ""): string {
+  return `${prefix}field-${formatFieldPath(path).replace(/[^A-Za-z0-9_-]/g, "-")}`;
+}
+
+/** The DOM id of a field's control in the form being rendered. */
+export function useControlId(path: FieldPath): string {
+  return controlId(path, useContext(FormContext)?.idPrefix ?? "");
 }
 
 /** The value of a field from TanStack Form, and how to change it. */
@@ -179,7 +186,7 @@ function FieldShell({ field, name, path }: FieldShellProps) {
   const context = useFormContext();
   const { form } = context;
   const language = useLanguage();
-  const id = controlId(path);
+  const id = controlId(path, context.idPrefix ?? "");
   const disabledReason: FieldProps["disabledReason"] = context.readOnly
     ? "site"
     : field.shared && !context.editShared

@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useData } from "../data/context";
 import { AdminError } from "../data/errors";
-import { contentTypeOf, siteOf, useSchema, type SchemaDescription } from "../data/schema";
-import { pickLabel, t, useLanguage, type Language } from "../i18n";
+import { siteOf, useSchema, type SchemaDescription } from "../data/schema";
+import type { AdminData } from "../data/client";
+import { parseFieldPath } from "../form/paths";
+import type { Fields } from "../form/types";
+import { pathLabels } from "../form/validation/labels";
+import { t, useLanguage, type Language } from "../i18n";
 import { AlertDialog } from "../ui/AlertDialog";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
@@ -17,21 +21,51 @@ interface UsageRow {
   site: string;
   title: string;
   content_type: string;
-  paths: readonly { field_path: string }[];
+  paths: readonly { field_path: string; in_draft?: boolean }[];
+  /** The document the paths point into, when a path passes a block: its labels need the types. */
+  fields?: Fields;
 }
 
-/** The label of a field path's first field, or the path itself. */
-export function fieldPathLabel(
+/** Whether a field path passes a block or list item (a `_uid` segment). */
+function passesItem(path: string): boolean {
+  return parseFieldPath(path).some((segment) => "uid" in segment);
+}
+
+/** The usage rows with the documents their labels need, read with `leaf_get`. */
+async function withDocuments(data: AdminData, rows: readonly UsageRow[]): Promise<UsageRow[]> {
+  return Promise.all(
+    rows.map(async (row) => {
+      if (!row.paths.some((path) => passesItem(path.field_path))) return row;
+      const live = row.paths.every((path) => path.in_draft === false);
+      try {
+        const doc = await data.read("leaf_get", {
+          leaf: row.leaf,
+          site: row.site,
+          ...(live ? { variant: "live" as const } : {}),
+        });
+        return { ...row, fields: (doc as { fields?: Fields }).fields ?? {} };
+      } catch {
+        return row;
+      }
+    }),
+  );
+}
+
+/** A usage's field path as labels joined by " › ": "Blocks › Call to action › Link". */
+export function usageLabel(
   schema: SchemaDescription | null,
-  contentType: string,
+  row: UsageRow,
   path: string,
   language: Language,
 ): string {
-  const first = path.split(/[.[]/)[0] ?? path;
-  const field = (schema === null ? null : contentTypeOf(schema, contentType))?.fields.find(
-    (candidate) => candidate.handle === first,
-  );
-  return field === undefined ? path : pickLabel(field.label, language);
+  if (schema === null) return path;
+  return pathLabels(
+    parseFieldPath(path),
+    schema,
+    row.content_type,
+    language,
+    row.fields ?? {},
+  ).join(" › ");
 }
 
 /**
@@ -72,8 +106,9 @@ export function DeleteLeafDialog({
     let active = true;
     data
       .read("leaf_delete_check", { leaf })
-      .then((result) => {
-        if (active) setCheck({ childCount: result.child_count, blocking: result.blocking });
+      .then(async (result) => {
+        const blocking = await withDocuments(data, result.blocking);
+        if (active) setCheck({ childCount: result.child_count, blocking });
       })
       .catch(() => {
         if (active) setCheck({ childCount: 0, blocking: [] });
@@ -103,7 +138,10 @@ export function DeleteLeafDialog({
     if (inUse) {
       // Something started to use the subtree since the dialog opened: show where.
       const again = await data.read("leaf_delete_check", { leaf }).catch(() => null);
-      if (again !== null) setCheck({ childCount: again.child_count, blocking: again.blocking });
+      if (again !== null) {
+        const blocking = await withDocuments(data, again.blocking);
+        setCheck({ childCount: again.child_count, blocking });
+      }
       return;
     }
     if (result === undefined) return;
@@ -144,7 +182,7 @@ export function DeleteLeafDialog({
                 row.paths.map((path) => (
                   <li key={`${row.leaf}-${row.site}-${path.field_path}`}>
                     <Link to={`/admin/sites/${row.site}/leaves/${row.leaf}`}>
-                      {`${row.title === "" ? t("common.untitled") : row.title} · ${siteName(row.site)} · ${fieldPathLabel(schema, row.content_type, path.field_path, language)}`}
+                      {`${row.title === "" ? t("common.untitled") : row.title} · ${siteName(row.site)} · ${usageLabel(schema, row, path.field_path, language)}`}
                     </Link>
                   </li>
                 )),

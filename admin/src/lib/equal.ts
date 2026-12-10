@@ -1,11 +1,21 @@
 // Deep structural equality of JSON-like values: what decides whether a form is dirty.
 
+import { isRichTextDoc, normalizeDoc } from "../richtext/normalize";
+
 /**
  * Whether `a` and `b` are equal as data: objects by their own keys regardless of key order, a key
  * whose value is `undefined` equal to an absent key, arrays in order, primitives by `Object.is`.
- * Returns early on reference identity, so an untouched subtree costs one comparison.
+ * Two rich text documents are compared in their canonical form, so the editor's own form of a
+ * document equals the stored one. Returns early on reference identity, so an untouched subtree
+ * costs one comparison.
  */
 export function equal(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (isRichTextDoc(a) && isRichTextDoc(b)) return plainEqual(normalizeDoc(a), normalizeDoc(b));
+  return plainEqual(a, b);
+}
+
+function plainEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
   const aArray = Array.isArray(a);

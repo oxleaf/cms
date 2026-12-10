@@ -1,34 +1,69 @@
 import { Dialog as Base } from "@base-ui/react/dialog";
+import { clsx } from "clsx";
 import type { ReactNode, RefObject } from "react";
 
-/** A modal dialog with a title; `children` is its content and actions. */
+/** Why a dialog asks to close: Escape, a press outside it, or anything else (a close button). */
+export type CloseReason = "escape" | "outside" | "other";
+
+function reasonOf(details: { reason?: unknown } | undefined): CloseReason {
+  const reason = details?.reason;
+  if (reason === "escape-key") return "escape";
+  if (reason === "outside-press") return "outside";
+  return "other";
+}
+
+/**
+ * A modal dialog with a title; `children` is its content and actions. `variant` `sheet` slides in
+ * from the right edge (a slide-over) and is stacked over an open dialog. `onOpenChange` gets why it
+ * closes; focus moves to `initialFocus` on open and to `finalFocus` on close.
+ */
 export function Dialog({
   open,
   onOpenChange,
   title,
   description,
   initialFocus,
+  finalFocus,
+  variant = "center",
+  size = "md",
   children,
 }: {
   open: boolean;
-  onOpenChange: (open: boolean) => void;
+  onOpenChange: (open: boolean, reason: CloseReason) => void;
   title: string;
   description?: string;
-  initialFocus?: RefObject<HTMLElement | null>;
+  initialFocus?: RefObject<HTMLElement | null> | (() => HTMLElement | null);
+  finalFocus?: () => HTMLElement | null;
+  variant?: "center" | "sheet";
+  size?: "md" | "lg";
   children: ReactNode;
 }) {
   return (
     <Base.Root
       open={open}
-      onOpenChange={(next) => {
-        onOpenChange(next);
+      onOpenChange={(next, details) => {
+        onOpenChange(next, reasonOf(details));
       }}
     >
       <Base.Portal>
         <Base.Backdrop className="fixed inset-0 z-40 bg-overlay" />
         <Base.Popup
-          {...(initialFocus === undefined ? {} : { initialFocus })}
-          className="fixed top-1/2 left-1/2 z-40 max-h-[85vh] w-full max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl bg-surface-raised p-6 text-text shadow-modal"
+          {...(initialFocus === undefined
+            ? {}
+            : {
+                initialFocus:
+                  typeof initialFocus === "function" ? () => initialFocus() ?? true : initialFocus,
+              })}
+          {...(finalFocus === undefined ? {} : { finalFocus: () => finalFocus() ?? true })}
+          className={clsx(
+            "z-40 overflow-y-auto bg-surface-raised text-text shadow-modal",
+            variant === "sheet"
+              ? "fixed top-0 right-0 h-full w-full max-w-xl p-6"
+              : clsx(
+                  "fixed top-1/2 left-1/2 max-h-[85vh] w-full -translate-x-1/2 -translate-y-1/2 rounded-xl p-6",
+                  size === "lg" ? "max-w-2xl" : "max-w-md",
+                ),
+          )}
         >
           <Base.Title className="text-lg font-semibold">{title}</Base.Title>
           {description === undefined ? null : (

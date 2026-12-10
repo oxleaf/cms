@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { useAdminRouter } from "../app/adminRouter";
 import { useCurrentSite } from "../app/currentSite";
+import { DeleteLeafDialog } from "../app/DeleteLeafDialog";
+import { panelUrl } from "../app/panelQuery";
 import { ScreenHeading } from "../app/ScreenHeading";
 import type { ViewProps } from "../app/views";
 import { useData } from "../data/context";
@@ -17,7 +20,9 @@ import { t } from "../i18n";
 import { formatDateTime, formatTime } from "../i18n/format";
 import { Banner } from "../ui/Banner";
 import { Button } from "../ui/Button";
+import { Icon } from "../ui/Icon";
 import { Link } from "../ui/Link";
+import { Menu } from "../ui/Menu";
 import { StatusBadge, type Status } from "../ui/StatusBadge";
 import { useToasts } from "../ui/Toast";
 
@@ -115,7 +120,10 @@ function Editor({
   const mayEdit = actions.includes("edit");
   const readOnly = !mayEdit && !actions.includes("translate");
   const mayPublish = actions.includes("publish");
+  const mayDelete = actions.includes("delete");
   const [backupStore] = useState(() => (readOnly ? null : backups()));
+  const [deleting, setDeleting] = useState(false);
+  const breadcrumb = (props["breadcrumb"] ?? {}) as { panel?: string | null };
 
   const [values] = useState(() => ({ slug: doc.slug ?? "", fields: doc.fields }));
   const form = useLeafForm(values, (api) =>
@@ -210,6 +218,33 @@ function Editor({
             {t("leaf.save")}
           </Button>
         )}
+        <Menu
+          label={t("leaf.more")}
+          trigger={
+            <>
+              {t("leaf.more")}
+              <Icon icon={ChevronDown} name="chevron-down" />
+            </>
+          }
+          items={[
+            {
+              label: t("leaf.history"),
+              onSelect: () => {
+                void router.navigate(`/admin/sites/${site}/leaves/${doc.leaf}/revisions`);
+              },
+            },
+            ...(mayDelete
+              ? [
+                  {
+                    label: t("leaf.delete"),
+                    onSelect: () => {
+                      setDeleting(true);
+                    },
+                  },
+                ]
+              : []),
+          ]}
+        />
       </div>
       {readOnly ? <Banner>{t("leaf.readOnly", { site: siteName })}</Banner> : null}
       <BackupBanner form={form} />
@@ -254,6 +289,25 @@ function Editor({
         </aside>
       </div>
       <Guard form={form} title={title} />
+      {mayDelete ? (
+        <DeleteLeafDialog
+          open={deleting}
+          onClose={() => {
+            setDeleting(false);
+          }}
+          leaf={doc.leaf}
+          title={title}
+          groupName={place?.group.name ?? ""}
+          onDeleted={() => {
+            router.setGuard(null);
+            void router.navigate(
+              breadcrumb.panel === null || breadcrumb.panel === undefined
+                ? `/admin/sites/${site}`
+                : panelUrl(site, breadcrumb.panel),
+            );
+          }}
+        />
+      ) : null}
     </section>
   );
 }

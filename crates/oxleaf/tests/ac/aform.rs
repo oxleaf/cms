@@ -1,10 +1,10 @@
-//! AFORM: the admin's forms, the layer below them: the validation and slug vectors that the admin's
-//! own checks compare with.
+//! AFORM: the admin's forms, the layer below them: the validation, rich text and slug vectors that
+//! the admin's own checks compare with.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use oxleaf::testing::{Db, Fixture, TestApp};
+use oxleaf::testing::{Db, Fixture, TestApp, fixture_id};
 use serde_json::{Value, json};
 
 fn root() -> PathBuf {
@@ -164,5 +164,73 @@ fn ac_aform_26_the_slug_vectors_normalize_as_the_server_does() {
     );
     for (input, slug) in expected {
         assert_eq!(oxleaf::site::tree::slugify(input), slug, "{input}");
+    }
+}
+
+/// The working draft of `leaf.helloOxleaf` (`demo-en`) as `ada` reads it.
+async fn hello(app: &TestApp) -> Value {
+    app.as_user("ada")
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": fixture_id("leaf.helloOxleaf").to_string(), "site": "demo-en" }),
+        )
+        .await
+        .expect("ada reads Hello Oxleaf")
+}
+
+/// A paragraph of one text node, with `marks` when there are any.
+fn paragraph(text: &str, marks: &[&str]) -> Value {
+    let mut node = json!({ "type": "text", "text": text });
+    if !marks.is_empty() {
+        node["marks"] = marks
+            .iter()
+            .map(|mark| json!({ "type": mark }))
+            .collect::<Vec<_>>()
+            .into();
+    }
+    json!({ "type": "doc", "content": [{ "type": "paragraph", "content": [node] }] })
+}
+
+#[laravel::test]
+async fn ac_aform_39_the_rich_text_vectors_canonicalize_as_the_server_stores_them() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let inputs = inputs();
+    let vectors = inputs["richtext"].as_array().expect("rich text inputs");
+    let input = |id: &str| -> Value {
+        vectors
+            .iter()
+            .find(|vector| vector["id"] == id)
+            .unwrap_or_else(|| panic!("the vector {id}"))["input"]
+            .clone()
+    };
+    for vector in vectors {
+        assert_eq!(vector["profile"], "article.body", "{}", vector["id"]);
+    }
+    let expected: Vec<(&str, Value)> = vec![
+        ("R01", paragraph("ab", &["bold"])),
+        ("R02", paragraph("a", &["bold", "italic"])),
+        ("R03", paragraph("a", &["bold", "italic"])),
+        ("R04", paragraph("a", &[])),
+        ("R05", input("R05")),
+    ];
+    assert_eq!(vectors.len(), expected.len());
+
+    // The canonicalization of a write: `UpdateLeaf` stores the value of `article.body` in its
+    // canonical form, which `leaf_get` returns.
+    for (id, canonical) in expected {
+        let detail = hello(&app).await;
+        app.as_user("ada")
+            .dispatch_json(
+                "leaf_update",
+                json!({
+                    "leaf": fixture_id("leaf.helloOxleaf").to_string(),
+                    "site": "demo-en",
+                    "base_version": detail["version"],
+                    "fields": { "body": input(id) },
+                }),
+            )
+            .await
+            .unwrap_or_else(|error| panic!("{id}: {error}"));
+        assert_eq!(hello(&app).await["fields"]["body"], canonical, "{id}");
     }
 }

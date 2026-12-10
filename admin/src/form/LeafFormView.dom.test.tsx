@@ -6,6 +6,7 @@ import { AdminError } from "../data/errors";
 import { setMessages, t } from "../i18n";
 import english from "../i18n/locales/en.json";
 import { createDataStub } from "../../tests/stubs/data";
+import { FormProviders } from "../../tests/stubs/providers";
 import { id, leafForm, uxSchema } from "../../tests/ux";
 import { RenderProbeContext } from "./Field";
 import { LeafFormView } from "./LeafFormView";
@@ -49,17 +50,19 @@ function renderForm(form: LeafForm, tab?: string) {
     renders.push([name, component]);
   };
   const view = render(
-    <RenderProbeContext.Provider value={probe}>
-      <LeafFormView
-        form={form}
-        {...(tab === undefined ? {} : { tab })}
-        title="Form"
-        readOnly={false}
-        editShared
-        groupName="Oxleaf Demo"
-        leaf={form.leaf}
-      />
-    </RenderProbeContext.Provider>,
+    <FormProviders>
+      <RenderProbeContext.Provider value={probe}>
+        <LeafFormView
+          form={form}
+          {...(tab === undefined ? {} : { tab })}
+          title="Form"
+          readOnly={false}
+          editShared
+          groupName="Oxleaf Demo"
+          leaf={form.leaf}
+        />
+      </RenderProbeContext.Provider>
+    </FormProviders>,
   );
   return { renders, view };
 }
@@ -103,8 +106,9 @@ test("AC-AFORM-05 typing in Title renders only the Title field again", async () 
 test("AC-AFORM-11 a field of more than ten blocks starts collapsed; a collapse is remembered per block", async () => {
   const longPage = leafForm("leaf.longPage@demo-en");
   const long = renderForm(longPage);
+  // The blocks' own collapse buttons, not the field's "Collapse all" and "Expand all".
   const longBlocks = within(long.view.container).getAllByRole("button", {
-    name: /^(Expand|Collapse) /,
+    name: /^(Expand|Collapse) (?!all$)/,
   });
   expect(longBlocks).toHaveLength(60);
   for (const button of longBlocks) expect(button.getAttribute("aria-expanded")).toBe("false");
@@ -119,7 +123,7 @@ test("AC-AFORM-11 a field of more than ten blocks starts collapsed; a collapse i
     ).toBe("true");
   }
   expect(screen.getAllByRole("button", { name: "Collapse Text" }).length).toBeGreaterThan(0);
-  expect(screen.queryAllByRole("button", { name: /^Expand / })).toEqual([]);
+  expect(screen.queryAllByRole("button", { name: /^Expand (?!all$)/ })).toEqual([]);
   expect(screen.getByRole("textbox", { name: "Heading" })).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "Collapse Hero" }));
 

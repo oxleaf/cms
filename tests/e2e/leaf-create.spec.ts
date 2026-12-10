@@ -116,3 +116,31 @@ test("AC-CREATE-09 Cancel with a filled title asks before leaving", async ({ pag
   await expect(page.getByRole("alertdialog", { name: "Leave without saving?" })).toBeVisible();
   expect(page.url()).toContain("/leaves/new");
 });
+
+test("AC-CREATE-08 Save and publish creates and publishes an article with a category from the picker", async ({
+  page,
+}) => {
+  await loginAs(page, "paula");
+  await openNewArticle(page);
+  await page.getByLabel("Title").fill("Launch");
+  await page
+    .getByRole("group", { name: "Category", exact: true })
+    .getByRole("button", { name: "Choose category" })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Choose category" })
+    .getByRole("option", { name: "Product" })
+    .click();
+  await expect(page.getByRole("group", { name: "Category", exact: true })).toContainText("Product");
+  await page.getByLabel("Published at").fill("2026-12-01T10:00");
+
+  await page.getByRole("button", { name: "Save and publish" }).click();
+
+  await expect(page.getByRole("status").filter({ hasText: "Published on English" })).toBeVisible();
+  await expect(page).toHaveURL(/\/admin\/sites\/demo-en\/leaves\/[0-9a-f-]{36}$/);
+  // The action bar's badge comes before the form, where the category row has a badge too.
+  await expect(
+    page.getByRole("main").getByText("Published", { exact: true }).first(),
+  ).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Launch");
+});

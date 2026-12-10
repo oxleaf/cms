@@ -1,0 +1,162 @@
+// The editor's extensions, built from a rich text field's profile: a node or mark the profile does
+// not list is not registered, so its input rule, shortcut, paste rule and control do not exist.
+
+import { Mark, mergeAttributes, Node, type AnyExtension } from "@tiptap/core";
+import { Blockquote } from "@tiptap/extension-blockquote";
+import { Bold } from "@tiptap/extension-bold";
+import { Document } from "@tiptap/extension-document";
+import { HardBreak } from "@tiptap/extension-hard-break";
+import { Heading, type Level } from "@tiptap/extension-heading";
+import { Italic } from "@tiptap/extension-italic";
+import { BulletList, ListItem, OrderedList } from "@tiptap/extension-list";
+import { Paragraph } from "@tiptap/extension-paragraph";
+import { Text } from "@tiptap/extension-text";
+import { Dropcursor, Gapcursor, UndoRedo } from "@tiptap/extensions";
+import { validUrl } from "../form/validation/rules";
+import { linkOfMark } from "./normalize";
+import type { RichTextProfile } from "./profile";
+
+interface LinkOptions {
+  linkTypes: readonly string[];
+  schemes: readonly string[];
+}
+
+/** Every link member is an attribute; the field keeps only the members of the link's type. */
+const LINK_ATTRIBUTES = ["type", "leaf", "url", "new_tab", "email", "phone"] as const;
+
+/**
+ * The `link` mark: an internal link is a leaf reference without a URL; an external, email or
+ * phone link carries its checked value. It renders as an `a` without `href`, so a click selects
+ * instead of following. A pasted `a` keeps its link only when its `href` is a URL of an allowed
+ * scheme and the field allows `url` links.
+ */
+export const OxleafLink = Mark.create<LinkOptions>({
+  name: "link",
+  inclusive: false,
+
+  addOptions() {
+    return { linkTypes: [], schemes: ["http", "https"] };
+  },
+
+  addAttributes() {
+    return Object.fromEntries(
+      LINK_ATTRIBUTES.map((name) => [name, { default: null, rendered: false }]),
+    );
+  },
+
+  parseHTML() {
+    const allowed = (link: Record<string, unknown> | null): Record<string, unknown> | false =>
+      link !== null && this.options.linkTypes.includes(String(link["type"])) ? link : false;
+    return [
+      {
+        tag: "a[data-oxleaf-link]",
+        priority: 60,
+        getAttrs: (element) => {
+          try {
+            return allowed(linkOfMark(JSON.parse(element.getAttribute("data-oxleaf-link") ?? "")));
+          } catch {
+            return false;
+          }
+        },
+      },
+      {
+        tag: "a[href]",
+        getAttrs: (element) => {
+          const href = element.getAttribute("href") ?? "";
+          if (!validUrl(href, this.options.schemes)) return false;
+          return allowed({
+            type: "url",
+            url: href,
+            new_tab: element.getAttribute("target") === "_blank",
+          });
+        },
+      },
+    ];
+  },
+
+  renderHTML({ mark, HTMLAttributes }) {
+    const link = linkOfMark(mark.attrs);
+    return [
+      "a",
+      mergeAttributes(HTMLAttributes, {
+        "data-oxleaf-link": JSON.stringify(link ?? {}),
+        class: "text-accent underline",
+      }),
+      0,
+    ];
+  },
+});
+
+/**
+ * The `image` node: an asset reference, without URL, alt text or size. A pasted `img` is dropped;
+ * an image enters only through the picker.
+ */
+export const OxleafImage = Node.create({
+  name: "image",
+  group: "block",
+  atom: true,
+  draggable: true,
+
+  addAttributes() {
+    return { asset: { default: null, rendered: false } };
+  },
+
+  parseHTML() {
+    return [
+      {
+        tag: "figure[data-oxleaf-image]",
+        getAttrs: (element) => ({ asset: element.getAttribute("data-oxleaf-image") }),
+      },
+    ];
+  },
+
+  renderHTML({ node }) {
+    return [
+      "figure",
+      {
+        "data-oxleaf-image": String(node.attrs["asset"] ?? ""),
+        class: "my-2 h-16 w-24 rounded-md border border-border-default bg-surface-sunken",
+      },
+    ];
+  },
+});
+
+/**
+ * The extensions of an editor for `profile`. Mark priorities follow `markOrder` (its first mark
+ * the highest), so the editor lists a text node's marks in that order.
+ */
+export function buildExtensions(
+  profile: RichTextProfile,
+  markOrder: readonly string[],
+  schemes: readonly string[],
+): AnyExtension[] {
+  const priority = (mark: string): number => {
+    const index = markOrder.indexOf(mark);
+    return index < 0 ? 100 : 1000 - index;
+  };
+  const extensions: AnyExtension[] = [Document, Paragraph, Text, UndoRedo, Dropcursor, Gapcursor];
+  for (const mark of profile.marks) {
+    if (mark === "bold") extensions.push(Bold.extend({ priority: priority(mark) }));
+    else if (mark === "italic") extensions.push(Italic.extend({ priority: priority(mark) }));
+    else if (mark === "link") {
+      extensions.push(
+        OxleafLink.configure({ linkTypes: profile.link_types, schemes }).extend({
+          priority: priority(mark),
+        }),
+      );
+    }
+  }
+  const nodes = new Set(profile.nodes);
+  if (nodes.has("heading") && profile.heading_levels.length > 0) {
+    extensions.push(Heading.configure({ levels: profile.heading_levels as Level[] }));
+  }
+  if (nodes.has("bulletList")) extensions.push(BulletList);
+  if (nodes.has("orderedList")) extensions.push(OrderedList);
+  if (nodes.has("listItem") || nodes.has("bulletList") || nodes.has("orderedList")) {
+    extensions.push(ListItem);
+  }
+  if (nodes.has("blockquote")) extensions.push(Blockquote);
+  if (nodes.has("image")) extensions.push(OxleafImage);
+  if (nodes.has("hardBreak")) extensions.push(HardBreak);
+  return extensions;
+}

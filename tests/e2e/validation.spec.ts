@@ -71,3 +71,17 @@ test("AC-VAL-08 a problem the server finds is shown on its field and in the summ
   ).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "Save failed" })).toBeVisible();
 });
+
+test("AC-VAL-03 an empty required field does not block saving", async ({ page }) => {
+  await loginAs(page, "eddie");
+  await page.goto(`/admin/sites/demo-en/leaves/${ids["leaf.releaseNotes"]}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Release notes 0.1");
+  const title = page.getByRole("textbox", { name: "Title" });
+  await title.click();
+  await title.press("End");
+  await title.pressSequentially(" draft");
+
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+
+  await expect(page.getByRole("status").filter({ hasText: "Changes saved" })).toBeVisible();
+});

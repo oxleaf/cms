@@ -127,3 +127,26 @@ test("AC-EDIT-14 a panel-limited editor edits leaves of her panel and is refused
     page.getByRole("heading", { name: "You don't have access to this page" }),
   ).toBeVisible();
 });
+
+test("AC-EDIT-10 a leaf in use can't be deleted, and the dialog lists where it is used", async ({
+  page,
+}) => {
+  await loginAs(page, "paula");
+  await openEditor(page, `/admin/sites/demo-en/leaves/${ids["leaf.contact"]}`, "Contact");
+
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+
+  const dialog = page.getByRole("alertdialog", { name: "Contact can't be deleted" });
+  await expect(dialog).toBeVisible();
+  const links = await dialog.getByRole("link").allTextContents();
+  expect([...links].sort()).toEqual(
+    [
+      "Main menu · English · Items › Link",
+      "Hoofdmenu · Nederlands · Items › Link",
+      "About us · English · Blocks › Call to action › Link",
+      "Over ons · Nederlands · Blocks › Call to action › Link",
+    ].sort(),
+  );
+  await expect(dialog.getByRole("button")).toHaveText(["Close"]);
+});

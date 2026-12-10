@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { AdminData } from "../data/client";
 import { AdminError, fieldProblems } from "../data/errors";
 import { contentTypeOf, type SchemaDescription } from "../data/schema";
+import { extractReferences } from "../preview/refs";
 import { equal } from "../lib/equal";
 import { BACKUP_INTERVAL_MS } from "../lib/timing";
 import type { BackupRecord, BackupStore } from "./backup";
@@ -45,6 +46,12 @@ export interface FormState {
   baseVersion: number | null;
   /** The backup offered for restoring, when the form loaded one. */
   offer: BackupRecord | null;
+  /** Grows each time the reference store changes. */
+  refsVersion: number;
+  /** Grows each time a path is revealed (a summary link): its collapsed ancestors expand. */
+  revealSeq: number;
+  /** The path revealed last. */
+  revealed: FieldPath | null;
 }
 
 /** Where the form's toasts go. */
@@ -105,6 +112,8 @@ export interface LeafFormOptions {
   api?: LeafFormApi;
   /** A new leaf: the slug follows the title until it is edited by hand. */
   followSlug?: boolean;
+  /** A new leaf was created, with its identifier. */
+  onCreated?: (leaf: string) => void;
 }
 
 export type LeafFormApi = FormApi<
@@ -170,55 +179,19 @@ export interface LeafForm {
   discardChanges(): void;
   /** Asks the server for summaries of references the store does not know. */
   resolveRefs(): Promise<void>;
+  /** Adds summaries to the reference store (a row a picker returned). */
+  addRefs(seed: RefSeed): void;
+  /** Expands the collapsed blocks that hold `path` (a summary link opens it). */
+  revealPath(path: FieldPath): void;
+  /**
+   * Runs `flush` before every save and publish, so a control that writes its value later (the
+   * rich text editor, once per frame) has written it. Returns a function that removes it.
+   */
+  beforeSave: (flush: () => void) => () => void;
   /** Resolves once the local backup was looked up (and offered when there is one). */
   ready(): Promise<void>;
   /** Stops timers and subscriptions. */
   destroy(): void;
-}
-
-function references(form: { schema: SchemaDescription; contentType: string }, fields: unknown) {
-  const leaves = new Set<string>();
-  const assets = new Set<string>();
-  const type = contentTypeOf(form.schema, form.contentType);
-  const visit = (
-    descriptions: readonly {
-      handle: string;
-      type: string;
-      options: Readonly<Record<string, unknown>>;
-    }[],
-    object: unknown,
-  ) => {
-    if (typeof object !== "object" || object === null || Array.isArray(object)) return;
-    const record = object as Record<string, unknown>;
-    for (const field of descriptions) {
-      const value = record[field.handle];
-      if (field.type === "relation") {
-        for (const id of Array.isArray(value) ? value : [value])
-          if (typeof id === "string") leaves.add(id);
-      } else if (field.type === "asset") {
-        for (const id of Array.isArray(value) ? value : [value])
-          if (typeof id === "string") assets.add(id);
-      } else if (field.type === "link") {
-        const link = value as { type?: unknown; leaf?: unknown } | null;
-        if (link?.type === "page" && typeof link.leaf === "string") leaves.add(link.leaf);
-      } else if (field.type === "struct") {
-        const group = form.schema.schema.groups?.find((g) => g.handle === field.options["group"]);
-        visit(group?.fields ?? [], value);
-      } else if ((field.type === "blocks" || field.type === "list") && Array.isArray(value)) {
-        for (const item of value as unknown[]) {
-          if (typeof item !== "object" || item === null) continue;
-          const itemType = (item as Record<string, unknown>)["_type"];
-          const itemFields =
-            field.type === "list"
-              ? form.schema.schema.groups?.find((g) => g.handle === field.options["group"])?.fields
-              : form.schema.schema.blocks?.find((b) => b.handle === itemType)?.fields;
-          visit(itemFields ?? [], item);
-        }
-      }
-    }
-  };
-  visit(type?.fields ?? [], fields);
-  return { leaves: [...leaves], assets: [...assets] };
 }
 
 /** The value at a TanStack Form name in `values`. */
@@ -279,8 +252,15 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
     summaryFocus: 0,
     baseVersion,
     offer: null,
+    refsVersion: 0,
+    revealSeq: 0,
+    revealed: null,
   };
   const listeners = new Set<() => void>();
+  const flushers = new Set<() => void>();
+  const flushAll = () => {
+    for (const flush of flushers) flush();
+  };
   let lastValues = api.state.values;
   let destroyed = false;
   let slugEdited = false;
@@ -520,6 +500,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
       if (options.texts?.created !== undefined) options.toasts?.success(options.texts.created());
       created =
         typeof output.leaf === "string" ? { leaf: output.leaf, version: baseVersion ?? 0 } : null;
+      if (created !== null) options.onCreated?.(created.leaf);
     } else {
       options.toasts?.success(texts.saved());
       await options.reload?.();
@@ -631,6 +612,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
     },
     async saveNow() {
       if (state.save.phase === "saving") return false;
+      flushAll();
       if (clientProblems.some((problem) => problem.tier === "save")) {
         update({ reveal: reveal("save"), summary: "save", summaryFocus: state.summaryFocus + 1 });
         return false;
@@ -645,6 +627,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
     },
     async publish() {
       if (state.save.phase === "saving") return false;
+      flushAll();
       if (clientProblems.length > 0) {
         update({ reveal: "publish", summary: "publish", summaryFocus: state.summaryFocus + 1 });
         return false;
@@ -698,18 +681,30 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
     async resolveRefs() {
       const data = options.data;
       if (data === null || data === undefined) return;
-      const found = references(form, api.state.values.fields);
+      const found = extractReferences(api.state.values.fields, options.schema, options.contentType);
       const leaves = found.leaves.filter((id) => !refs.leaves.has(id));
       const assets = found.assets.filter((id) => !refs.assets.has(id));
       if (leaves.length === 0 && assets.length === 0) return;
       try {
         const answer = await data.read("ref_summaries", { site: options.site, leaves, assets });
-        addToRefStore(refs, answer);
-        clientProblems = validate(options.schema, options.contentType, api.state.values, refs);
-        update({ problems: merged() });
+        form.addRefs(answer);
       } catch {
         // The rows show the identifiers until the next load.
       }
+    },
+    addRefs(seed) {
+      addToRefStore(refs, seed);
+      clientProblems = validate(options.schema, options.contentType, api.state.values, refs);
+      update({ problems: merged(), refsVersion: state.refsVersion + 1 });
+    },
+    revealPath(path) {
+      update({ revealSeq: state.revealSeq + 1, revealed: path });
+    },
+    beforeSave(flush) {
+      flushers.add(flush);
+      return () => {
+        flushers.delete(flush);
+      };
     },
     ready: () => initialized,
     destroy() {

@@ -83,7 +83,7 @@ export function ListField(props: FieldProps) {
   useRenderProbe(props.name, "ListField");
   const { value, setValue } = useFieldValue(props);
   const control = useControlProps(props);
-  const { form } = useFormContext();
+  const { form, idPrefix } = useFormContext();
   const language = useLanguage();
   const group: GroupDescription | null = groupOf(form.schema, stringOption(props.field, "group"));
   const items = itemsOf(value);
@@ -120,7 +120,9 @@ export function ListField(props: FieldProps) {
 
   const firstFieldId = (path: FieldPath): string | null => {
     const first = group?.fields[0];
-    return first === undefined ? null : controlId(childPath(path, { field: first.handle }));
+    return first === undefined
+      ? null
+      : controlId(childPath(path, { field: first.handle }), idPrefix ?? "");
   };
 
   // A new item's first field takes focus once it is rendered.

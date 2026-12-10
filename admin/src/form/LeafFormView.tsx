@@ -1,7 +1,7 @@
 // The body of a leaf form: the "* Required" legend, the error summary and the fields, on the
 // content type's tabs when it has them.
 
-import { memo, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState, type MouseEvent } from "react";
 import { contentTypeOf, type FieldDescription } from "../data/schema";
 import { pickLabel, t, tMessage, useLanguage } from "../i18n";
 import { Tabs } from "../ui/Tabs";
@@ -37,12 +37,15 @@ function ErrorSummary({
   form,
   title,
   onOpen,
+  idPrefix,
 }: {
   form: LeafForm;
   title: string;
   onOpen: (path: FieldPath) => void;
+  idPrefix: string;
 }) {
   const language = useLanguage();
+  const headingId = useId();
   const action = useFormState(form, (state) => state.summary);
   const focus = useFormState(form, (state) => state.summaryFocus);
   const key = useFormState(form, (state) =>
@@ -77,16 +80,16 @@ function ErrorSummary({
       ref={ref}
       tabIndex={-1}
       role="region"
-      aria-labelledby="error-summary-heading"
+      aria-labelledby={headingId}
       className="flex flex-col gap-2 rounded-lg border border-danger bg-danger-subtle p-3 text-base text-text"
     >
-      <h2 id="error-summary-heading" className="text-base font-semibold text-danger">
+      <h2 id={headingId} className="text-base font-semibold text-danger">
         {heading}
       </h2>
       <ul className="flex flex-col gap-1">
         {problems.map((problem) => {
           const { text, resolves } = entry(problem);
-          const id = isSlugPath(problem.path) ? controlId(SLUG_PATH) : controlId(problem.path);
+          const id = controlId(isSlugPath(problem.path) ? SLUG_PATH : problem.path, idPrefix);
           return (
             <li key={`${formatFieldPath(problem.path)}|${problem.key}`}>
               {resolves ? (
@@ -146,6 +149,7 @@ export function LeafFormView({
   editShared,
   groupName,
   leaf,
+  idPrefix = "",
 }: LeafFormViewProps) {
   const language = useLanguage();
   const type = contentTypeOf(form.schema, form.contentType);
@@ -160,8 +164,8 @@ export function LeafFormView({
   const pendingFocus = useRef<FieldPath | null>(null);
   const [, setFocusRequest] = useState(0);
   const contextValue = useMemo<FormContextValue>(
-    () => ({ form, readOnly, editShared, groupName, leaf }),
-    [form, readOnly, editShared, groupName, leaf],
+    () => ({ form, readOnly, editShared, groupName, leaf, idPrefix }),
+    [form, readOnly, editShared, groupName, leaf, idPrefix],
   );
 
   const select = (next: string) => {
@@ -169,19 +173,35 @@ export function LeafFormView({
     onTabChange?.(next);
   };
 
-  // A field opened from the summary takes focus once its tab shows it.
+  // A field opened from the summary takes focus once its tab shows it and its collapsed blocks
+  // have expanded, which can take a few frames.
   useEffect(() => {
-    if (pendingFocus.current === null) return;
-    const element = document.getElementById(controlId(pendingFocus.current));
-    if (element === null) return;
-    pendingFocus.current = null;
-    element.scrollIntoView({ block: "center" });
-    element.focus();
+    const path = pendingFocus.current;
+    if (path === null) return undefined;
+    let frames = 0;
+    let handle = 0;
+    const attempt = () => {
+      if (pendingFocus.current !== path) return;
+      const element = document.getElementById(controlId(path, idPrefix));
+      if (element !== null) {
+        pendingFocus.current = null;
+        element.scrollIntoView({ block: "center" });
+        element.focus();
+        return;
+      }
+      frames += 1;
+      if (frames < 120) handle = requestAnimationFrame(attempt);
+    };
+    attempt();
+    return () => {
+      cancelAnimationFrame(handle);
+    };
   });
 
   const open = (path: FieldPath) => {
     const target = tabOf(fields, path);
     if (target !== null && target !== selected) select(target);
+    form.revealPath(path);
     pendingFocus.current = isSlugPath(path) ? SLUG_PATH : path;
     setFocusRequest((n) => n + 1);
   };
@@ -195,7 +215,7 @@ export function LeafFormView({
   return (
     <FormContext.Provider value={contextValue}>
       <div className="flex flex-col gap-4">
-        <ErrorSummary form={form} title={title} onOpen={open} />
+        <ErrorSummary form={form} title={title} onOpen={open} idPrefix={idPrefix} />
         {required ? <p className="text-sm text-muted">{t("form.requiredLegend")}</p> : null}
         {tabs.length === 0 || selected === null ? (
           <FieldList fields={fields} />

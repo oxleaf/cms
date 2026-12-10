@@ -1,25 +1,85 @@
-import { useFieldValue, useRenderProbe } from "../Field";
+import { lazy, Suspense, useMemo } from "react";
+import { pickLabel, t, useLanguage } from "../../i18n";
+import { hasUnsupportedContent, profileOf, richTextCatalog } from "../../richtext/profile";
 import { richTextPlain } from "../blocks/summary";
+import { useControlProps, useFieldValue, useFormContext, useRenderProbe } from "../Field";
 import type { FieldProps } from "../registry";
+import { richTextReferences } from "../validation/richtext";
+
+const RichTextEditor = lazy(() => import("../../richtext/RichTextEditor"));
+
+/** The document's text, read only, one paragraph per text block. */
+function PlainText({ value }: { value: unknown }) {
+  return richTextPlain(value)
+    .split("\n")
+    .map((text, index) => (
+      // Paragraphs have no identity of their own; their order is their identity.
+      <p key={`${String(index)}-${text}`}>{text}</p>
+    ));
+}
 
 /**
- * Rich text: the document's text, read only, until the editor loads. The form value stays the
- * loaded document, so a save of other fields sends it back unchanged.
+ * Rich text: a Tiptap editor configured from the field's profile, with its toolbar. Until the
+ * editor's chunk loads the field shows a skeleton; the form is usable meanwhile because the value
+ * does not depend on the editor. A document holding content the profile no longer allows is shown
+ * read only, and its value stays exactly as loaded.
  */
 export function RichTextField(props: FieldProps) {
   useRenderProbe(props.name, "RichTextField");
-  const { value } = useFieldValue(props);
-  const paragraphs = richTextPlain(value).split("\n");
+  const { value, setValue } = useFieldValue(props);
+  const control = useControlProps(props);
+  const { form } = useFormContext();
+  const language = useLanguage();
+  const profile = useMemo(() => profileOf(props.field), [props.field]);
+  const { markOrder, schemes } = useMemo(() => richTextCatalog(form.schema), [form.schema]);
+
+  if (hasUnsupportedContent(value, profile)) {
+    return (
+      <div
+        id={props.id}
+        tabIndex={-1}
+        className="flex flex-col gap-2 rounded-md border border-border-default px-3 py-2 text-base text-text"
+      >
+        <p className="text-sm text-muted">{t("richtext.unsupported")}</p>
+        <PlainText value={value} />
+      </div>
+    );
+  }
+
+  const onChange = (doc: unknown) => {
+    setValue(doc);
+    // A link the form has no summary for (an internal link just set) is looked up.
+    if (richTextReferences(doc).leaves.some((leaf) => !form.refs.leaves.has(leaf))) {
+      void form.resolveRefs();
+    }
+  };
+
   return (
-    <div
-      id={props.id}
-      tabIndex={-1}
-      className="flex flex-col gap-2 rounded-md border border-border-default px-3 py-2 text-base text-text"
+    <Suspense
+      fallback={
+        <div
+          aria-busy="true"
+          className="h-40 animate-pulse rounded-md border border-border-default bg-surface-sunken"
+        />
+      }
     >
-      {paragraphs.map((text, index) => (
-        // Paragraphs have no identity of their own; their order is their identity.
-        <p key={`${String(index)}-${text}`}>{text}</p>
-      ))}
-    </div>
+      <RichTextEditor
+        id={props.id}
+        label={pickLabel(props.field.label, language)}
+        describedBy={control["aria-describedby"]}
+        invalid={control["aria-invalid"] === true}
+        required={control["aria-required"] === true}
+        disabled={control.disabled}
+        profile={profile}
+        markOrder={markOrder}
+        schemes={schemes}
+        value={value}
+        onChange={onChange}
+        onBlur={() => {
+          control.onBlur();
+        }}
+        registerFlush={form.beforeSave}
+      />
+    </Suspense>
   );
 }

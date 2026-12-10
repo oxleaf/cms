@@ -59,10 +59,13 @@ export function Menu({
   triggerTabIndex,
   finalFocus,
   align = "end",
+  triggerId,
 }: {
   label: string;
   trigger: ReactNode;
   items: readonly MenuItem[];
+  /** The DOM id of the trigger button. */
+  triggerId?: string;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   triggerClassName?: string;
@@ -83,6 +86,7 @@ export function Menu({
           })}
     >
       <Base.Trigger
+        id={triggerId}
         aria-label={label}
         tabIndex={triggerTabIndex}
         className={triggerClassName ?? TRIGGER}

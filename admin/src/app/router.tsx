@@ -316,9 +316,23 @@ export function createAppRouter(options: AppRouterOptions) {
     );
   });
 
+  const screenProps = async (
+    screen: ScreenName,
+    params: Record<string, string>,
+    only: readonly string[],
+  ): Promise<Record<string, unknown> | null> => {
+    try {
+      const result = await fetchScreen({ screen, params, query: {}, only });
+      return result.kind === "view" ? result.props : null;
+    } catch {
+      return null;
+    }
+  };
+
   const adapter: AdminRouter = {
     navigate: (to, opts) => navigator.navigate(to, opts),
     reload,
+    screenProps,
     useScreen: () => useSyncExternalStore(subscribe, getState),
     usePending: () => useDelayedFlag(useSyncExternalStore(subscribe, () => navigating)),
     setGuard: (guard) => {

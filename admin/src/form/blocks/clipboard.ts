@@ -6,6 +6,9 @@ import { cloneWithNewUids } from "./ops";
 
 export const CLIPBOARD_KEY = "oxleaf.blockClipboard";
 
+/** Fired on the window when "Copy" changed the clipboard in this document. */
+const CHANGED = "oxleaf:block-clipboard";
+
 /** What "Copy" stores. */
 export interface ClipboardEntry {
   type: string;
@@ -20,6 +23,29 @@ export function copyBlock(block: StoredBlock, now: Date = new Date()): void {
     localStorage.setItem(CLIPBOARD_KEY, JSON.stringify(entry));
   } catch {
     // Storage that is full or blocked: nothing is copied.
+  }
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(CHANGED));
+}
+
+/** Calls `listener` when the clipboard changes, here or in another tab. */
+export function subscribeClipboard(listener: () => void): () => void {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === CLIPBOARD_KEY) listener();
+  };
+  window.addEventListener(CHANGED, listener);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener(CHANGED, listener);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+/** The clipboard's stored text, for comparing snapshots. */
+export function clipboardSnapshot(): string | null {
+  try {
+    return localStorage.getItem(CLIPBOARD_KEY);
+  } catch {
+    return null;
   }
 }
 

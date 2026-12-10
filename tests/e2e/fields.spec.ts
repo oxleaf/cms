@@ -10,6 +10,14 @@ async function openEditor(page: Page, url: string, heading: string): Promise<voi
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(heading);
 }
 
+/**
+ * Waits until the page has run the tasks it queued so far. A keyboard drag listens for its arrow
+ * keys only from a task it queues when the item is picked up.
+ */
+function settled(page: Page): Promise<void> {
+  return page.evaluate(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+}
+
 /** The item cards of the "Items" field. */
 function menuItems(page: Page) {
   return page.getByRole("group", { name: "Items" }).getByRole("group", { name: /^Menu item: / });
@@ -195,6 +203,7 @@ test("AC-FIELD-18 a list item moves with the keyboard and keeps focus", async ({
   await handle.focus();
   await page.keyboard.press("Space");
   await expect(announced("Menu item lifted. Position 4 of 4.")).toHaveCount(1);
+  await settled(page);
   await page.keyboard.press("ArrowUp");
   await expect(announced("Menu item moved to position 3 of 4.")).toHaveCount(1);
   await page.keyboard.press("Space");
@@ -208,4 +217,69 @@ test("AC-FIELD-18 a list item moves with the keyboard and keeps focus", async ({
       .getByRole("group", { name: "Menu item: Contact" })
       .getByRole("button", { name: "Reorder Menu item" }),
   ).toBeFocused();
+});
+
+test("AC-FIELD-10 typing ## and a space on a new line makes a heading", async ({ page }) => {
+  await loginAs(page, "ada");
+  await openEditor(page, HELLO, "Hello Oxleaf");
+  const body = page.getByRole("textbox", { name: "Body" });
+  const paragraph = body.getByText("Welcome to Oxleaf.");
+  const box = await paragraph.boundingBox();
+  if (box === null) throw new Error("no paragraph");
+  // A click past the end of the line puts the caret at its end.
+  await paragraph.click({ position: { x: box.width - 2, y: box.height / 2 } });
+
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("## Heading");
+
+  await expect(body.getByRole("heading", { level: 2 })).toHaveText("Heading");
+});
+
+test("AC-FIELD-11 the rich text toolbar moves focus with the arrow keys and Tab leaves it", async ({
+  page,
+}) => {
+  await loginAs(page, "ada");
+  await openEditor(page, HELLO, "Hello Oxleaf");
+  const toolbar = page.getByRole("toolbar", { name: "Formatting for Body" });
+  await toolbar.getByRole("button", { name: "Bold" }).focus();
+
+  await page.keyboard.press("ArrowRight");
+  await expect(toolbar.getByRole("button", { name: "Italic" })).toBeFocused();
+  await page.keyboard.press("Tab");
+
+  await expect(page.getByRole("textbox", { name: "Body" })).toBeFocused();
+});
+
+test("AC-FIELD-12 an internal link in rich text is a reference that blocks deleting its page", async ({
+  page,
+}) => {
+  await loginAs(page, "ada");
+  await openEditor(page, HELLO, "Hello Oxleaf");
+  const body = page.getByRole("textbox", { name: "Body" });
+  await body.getByText("Welcome to Oxleaf.").dblclick({ position: { x: 12, y: 10 } });
+  await expect
+    .poll(() => page.evaluate(() => window.getSelection()?.toString().trim()))
+    .toBe("Welcome");
+
+  await page
+    .getByRole("toolbar", { name: "Formatting for Body" })
+    .getByRole("button", { name: "Link" })
+    .click();
+  const popover = page.getByRole("dialog", { name: "Link" });
+  await popover.getByRole("radio", { name: "Page" }).click();
+  await popover.getByRole("button", { name: "Choose page" }).click();
+  const picker = page.getByRole("dialog", { name: "Choose page" });
+  await picker.getByRole("searchbox", { name: "Search" }).fill("contact");
+  await picker.getByRole("option", { name: "Contact" }).click();
+  await popover.getByRole("button", { name: "Apply" }).click();
+
+  await expect(body.locator("a", { hasText: "Welcome" })).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+S");
+  await expect(page.getByRole("status").filter({ hasText: "Changes saved" })).toBeVisible();
+
+  await openEditor(page, `/admin/sites/demo-en/leaves/${ids["leaf.contact"]}`, "Contact");
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Contact can't be deleted" });
+  await expect(dialog.getByRole("link", { name: "Hello Oxleaf · English · Body" })).toBeVisible();
 });
