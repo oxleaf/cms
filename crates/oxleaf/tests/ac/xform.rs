@@ -1100,6 +1100,32 @@ async fn ac_xform_34_a_second_request_only_redirects() {
 }
 
 #[laravel::test]
+async fn an_adhoc_size_generated_again_after_a_new_focal_point_survives_the_sweep() {
+    let app = lab().await;
+    let uploaded = uma_uploads(&app, "quad.jpg").await;
+    let id = uploaded.id().to_owned();
+    let url = adhoc_for(&app, &id, "lab-en", AdHoc::width(500)).await;
+    let first = location(&get_on(&app, "lab-en", &url).await);
+    // The new focal point removes every ad-hoc row and hands its object to the sweep.
+    moves_focal_point(&app, "uma", &id, 10, 10).await;
+
+    let again = location(&get_on(&app, "lab-en", &url).await);
+    app.run_scheduler().await;
+
+    // A width-only size keeps its key whatever the focal point: it was generated at the same key.
+    assert_eq!(again, first);
+    let rows = adhoc_rows(&app, &id).await;
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    assert_eq!(rows[0]["state"], "ready", "{:?}", rows[0]);
+    let key = format!("assets/{id}/{}", rows[0]["storage_key"].as_str().unwrap());
+    assert!(
+        size_of(&app, &key).await.is_some(),
+        "the sweep deleted {key}"
+    );
+    assert!(garbage(&app).await.is_empty());
+}
+
+#[laravel::test]
 async fn ac_xform_35_a_changed_spec_breaks_the_signature() {
     let app = lab().await;
     let uploaded = uma_uploads(&app, "quad.jpg").await;

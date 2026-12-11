@@ -15,6 +15,7 @@ use serde::Serialize;
 use super::engine::Rendered;
 use super::plan::{self, ImageFacts, Planned};
 use super::rows::{AssetRow, query_error};
+use super::sweep::GARBAGE;
 use super::transform::{Fit, OutputFormat, THUMBNAIL, Transform};
 use super::trash::{TrashState, trash_key, trash_state_for_update};
 use super::{AssetStore, FocalPoint};
@@ -151,7 +152,10 @@ pub(crate) enum RowWrite {
 /// trash and the rows: a delete that committed first is seen here, and one that comes later finds
 /// the rows `ready` and moves their objects itself. When the asset is in the trash, each `ready`
 /// object moves under its trash prefix before its row says it is ready, so no object of a trashed
-/// asset stays at a live key.
+/// asset stays at a live key. Otherwise each key it writes `ready` leaves the garbage table, so the
+/// sweep never deletes an object a row needs: a new focal point hands every ad-hoc key to the
+/// sweep, and an ad-hoc size whose crop does not follow the focal point is generated again at the
+/// same key.
 ///
 /// # Errors
 ///
@@ -186,6 +190,19 @@ pub(crate) async fn write_stored(
             RowWrite::Update => set_state(exec, asset, &planned.spec_hash, state, at).await?,
             RowWrite::Upsert => upsert_row(exec, asset, planned, state, at).await?,
         }
+    }
+    let kept: Vec<String> = stored
+        .iter()
+        .filter(|(_, state)| placed == Placed::Library && matches!(state, RowState::Ready(_)))
+        .map(|(planned, _)| derivative_key(asset, &planned.storage_key))
+        .collect();
+    if !kept.is_empty() {
+        exec.table(GARBAGE)
+            .map_err(Error::from)?
+            .filter(col("storage_key").is_in(kept))
+            .delete()
+            .await
+            .map_err(query_error)?;
     }
     Ok(placed)
 }

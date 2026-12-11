@@ -67,6 +67,9 @@ const HERO = {
   transforms: [],
 };
 
+/** The loader's `preview` of the hero image: its signed ad-hoc size fitted inside 1600 × 800. */
+const PREVIEW = `/__oxleaf/assets/i/${"a".repeat(43)}/${HERO.id}/w1600-h800-contain.jpg`;
+
 /** A usage of the hero image through a block on `count` pages, plus one plain field. */
 function usagesOn(count: number) {
   const pages = Array.from({ length: count }, (_, n) => ({
@@ -107,13 +110,13 @@ function renderDetail(
     screen: "asset.detail",
     view: "asset.detail",
     params: { assetId: HERO.id },
-    props: { asset: HERO, usages },
+    props: { asset: HERO, usages, preview: PREVIEW },
   });
   const store = createSessionStore(session);
   const tree = (current: Usages) => (
     <FormProviders data={data} router={stub.router}>
       <SessionContext.Provider value={store}>
-        <View props={{ asset: HERO, usages: current }} />
+        <View props={{ asset: HERO, usages: current, preview: PREVIEW }} />
       </SessionContext.Provider>
     </FormProviders>
   );
@@ -177,12 +180,14 @@ test("a delete refused because the asset came into use lists the usages read aft
   expect(documentReads(data)).toBe(0);
 });
 
-test("the focal point editor shows the bounded thumbnail, not the original file", () => {
+test("the focal point editor shows the bounded preview, not the original file or the thumbnail", () => {
   renderDetail(usagesOn(0));
 
   const image = within(screen.getByRole("group", { name: "Focal point" })).getByRole("img");
 
-  expect(image.getAttribute("src")).toBe(HERO.thumbnail_url);
+  expect(image.getAttribute("src")).toBe(PREVIEW);
+  expect(image.getAttribute("src")).not.toBe(HERO.url);
+  expect(image.getAttribute("src")).not.toBe(HERO.thumbnail_url);
 });
 
 test("a user without assets.edit gets the asset form without Save", () => {

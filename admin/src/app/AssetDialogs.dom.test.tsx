@@ -6,7 +6,7 @@ import { setMessages } from "../i18n";
 import english from "../i18n/locales/en.json";
 import { createDataStub, type Answer } from "../../tests/stubs/data";
 import { FormProviders } from "../../tests/stubs/providers";
-import { BulkTrashAssetsDialog, type SelectedAsset } from "./AssetDialogs";
+import { BulkTrashAssetsDialog, MoveAssetsDialog, type SelectedAsset } from "./AssetDialogs";
 
 beforeAll(() => {
   setMessages("en", english);
@@ -154,4 +154,43 @@ test("an asset whose usage read is refused shows the refusal under it without Tr
       .map((call) => (call.input as { asset: string }).asset),
   ).toEqual([OFFICE.id]);
   expect(usageReads(data)).toBe(2);
+});
+
+test("Move to folder keeps the selection it opened with: a reload that empties the selection still moves every asset it opened with", async () => {
+  const data = createDataStub({ asset_move: () => Promise.resolve({}) });
+  const onMoved = vi.fn();
+  const folders = [
+    { path: "archive", name: "archive", parent: "", asset_count: 0, folder_count: 0 },
+  ];
+  const tree = (selection: readonly SelectedAsset[]) => (
+    <FormProviders data={data}>
+      <MoveAssetsDialog
+        open
+        assets={selection}
+        folders={folders}
+        onClose={() => {}}
+        onMoved={onMoved}
+      />
+    </FormProviders>
+  );
+  const { rerender } = render(tree([OFFICE, BANNER]));
+  const user = userEvent.setup();
+  const dialog = await screen.findByRole("dialog", { name: "Move to folder" });
+  await user.click(within(dialog).getByRole("combobox", { name: "Folder" }));
+  await user.click(await screen.findByRole("option", { name: "archive" }));
+
+  // The library reloads while the dialog is open: its selection is of the old rows, so empty.
+  rerender(tree([]));
+  await user.click(within(dialog).getByRole("button", { name: "Move" }));
+
+  await vi.waitFor(() => {
+    expect(onMoved).toHaveBeenCalledTimes(1);
+  });
+  expect(data.calls.filter((call) => call.name === "asset_move").map((call) => call.input)).toEqual(
+    [
+      { asset: OFFICE.id, folder: "archive" },
+      { asset: BANNER.id, folder: "archive" },
+    ],
+  );
+  expect(await screen.findByText("Moved 2 assets to archive")).toBeTruthy();
 });

@@ -3,6 +3,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
+use image::{GenericImageView as _, ImageFormat};
 use oxleaf::action::{ActionRegistry, Actor, ReadRegistry, Source};
 use oxleaf::id::UserId;
 use oxleaf::testing::faults::{Fault, FaultValidationError};
@@ -10,6 +11,7 @@ use oxleaf::testing::{Db, FIXTURE_PASSWORD, Fixture, TestApp, TestResponse};
 use serde_json::{Value, json};
 
 use crate::admin_support::{get, id, kind, leaf, page, post, signed_in_cookie};
+use crate::assets_support::{adhoc_rows, bytes_of, decode, get_on, signed_path_matches};
 
 fn user(app: &TestApp, name: &str) -> UserId {
     UserId::from_uuid(app.id(&format!("user.{name}"))).expect("never nil")
@@ -472,6 +474,44 @@ async fn ac_adata_14_a_load_fault_fails_the_screen_once() {
         assert_eq!(page(&failed)["error"]["kind"], "internal", "{target}");
         assert_eq!(loaded.status, 200, "{target}: {}", loaded.text());
     }
+}
+
+#[laravel::test]
+async fn the_asset_detail_shows_an_image_fitted_in_1600_by_800_and_never_the_original() {
+    oxleaf::testing::skip_unless_db!(Db::Sqlite);
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let hero = id(&app, "asset.heroMountains");
+
+    let detail = get(&app, Some("ada"), &format!("/admin/assets/{hero}")).await;
+    let price_list = get(
+        &app,
+        Some("ada"),
+        &format!("/admin/assets/{}", id(&app, "asset.priceList")),
+    )
+    .await;
+
+    assert_eq!(detail.status, 200, "{}", detail.text());
+    let props = &page(&detail)["props"];
+    let preview = props["preview"].as_str().expect("a preview URL").to_owned();
+    assert!(
+        signed_path_matches(&preview, &hero, "w1600-h800-contain.jpg"),
+        "{preview}"
+    );
+    assert_ne!(props["asset"]["url"].as_str(), Some(preview.as_str()));
+    // The first request generates it: the 2400 x 1600 original fitted inside 1600 x 800.
+    let redirect = get_on(&app, "demo-en", &preview).await;
+    assert_eq!(redirect.status, 302, "{}", redirect.text());
+    let rows = adhoc_rows(&app, &hero).await;
+    assert_eq!(rows.len(), 1, "{rows:#?}");
+    let key = format!("assets/{hero}/{}", rows[0]["storage_key"].as_str().unwrap());
+    let image = decode(
+        &bytes_of(&app, &key).await.expect("the object"),
+        ImageFormat::Jpeg,
+    );
+    assert_eq!(image.dimensions(), (1200, 800));
+    // A document has no image to show.
+    assert_eq!(price_list.status, 200, "{}", price_list.text());
+    assert_eq!(page(&price_list)["props"]["preview"], Value::Null);
 }
 
 #[laravel::test]

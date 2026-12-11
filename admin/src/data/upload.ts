@@ -2,6 +2,7 @@
 // (without credentials), then `CreateAsset`. The bytes never pass through `/admin/api/`. The queue
 // of `src/app/uploads.ts` runs at most three files at once.
 
+import { UPLOAD_STALL_TIMEOUT_MS } from "../lib/timing";
 import type { AdminData, CallOptions } from "./client";
 import type { ActionAssetCreateOutput } from "./contract.gen";
 import { AdminError, fieldProblems } from "./errors";
@@ -85,7 +86,11 @@ function problemOfBody(text: string): UploadProblem | null {
   }
 }
 
-/** Sends one file with an `XMLHttpRequest`, which reports progress. */
+/**
+ * Sends one file with an `XMLHttpRequest`, which reports progress. Without progress for
+ * `UPLOAD_STALL_TIMEOUT_MS` (while the bytes go out, then while the answer is awaited) the request
+ * is aborted and fails: a stall, not a total time, so a large file on a slow line runs on.
+ */
 function put(
   target: UploadTarget,
   file: File,
@@ -93,20 +98,37 @@ function put(
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
+    let stall: ReturnType<typeof setTimeout> | null = null;
+    const watch = () => {
+      if (stall !== null) clearTimeout(stall);
+      stall = setTimeout(() => {
+        request.abort();
+      }, UPLOAD_STALL_TIMEOUT_MS);
+    };
+    const settle = (error: PutFailed | null) => {
+      if (stall !== null) clearTimeout(stall);
+      if (error === null) resolve();
+      else reject(error);
+    };
     request.open(target.method, target.url);
     request.withCredentials = false;
     request.setRequestHeader("Content-Type", target.media_type);
     request.upload.addEventListener("progress", (event) => {
+      watch();
       if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100));
     });
+    request.upload.addEventListener("load", watch);
     request.addEventListener("load", () => {
-      if (request.status >= 200 && request.status < 300) resolve();
-      else reject(new PutFailed(problemOfBody(request.responseText)));
+      if (request.status >= 200 && request.status < 300) settle(null);
+      else settle(new PutFailed(problemOfBody(request.responseText)));
     });
-    request.addEventListener("error", () => {
-      reject(new PutFailed(null));
-    });
+    for (const name of ["error", "abort", "timeout"] as const) {
+      request.addEventListener(name, () => {
+        settle(new PutFailed(null));
+      });
+    }
     request.send(file);
+    watch();
   });
 }
 

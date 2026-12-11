@@ -80,6 +80,22 @@ pub(crate) async fn load(cx: &LoadCx, request: &Request<'_>) -> Result<Loaded, F
     Ok(loaded)
 }
 
+/// The image the focal point editor of the asset detail shows: the original fitted inside
+/// [`DETAIL_PREVIEW`] through a signed ad-hoc URL (generated on its first request), never the
+/// original file of a transformable image; a plain image's original; `None` for any other asset.
+async fn detail_preview(cx: &LoadCx, asset: &str) -> Result<Option<String>, Error> {
+    let Ok(id) = asset.parse() else {
+        return Ok(None);
+    };
+    let (width, height) = DETAIL_PREVIEW;
+    let spec = crate::asset::AdHoc::size(width, height).fit(crate::asset::Fit::Contain);
+    crate::asset::adhoc_url_of(&cx.runtime, id, &spec).await
+}
+
+/// The box of the asset detail's image: twice the 800 x 400 CSS pixels that hold the focal point
+/// editor's image (at most 384 pixels high), so it stays sharp at density 2.
+const DETAIL_PREVIEW: (u32, u32) = (1600, 800);
+
 async fn run(cx: &LoadCx, request: &Request<'_>) -> Result<Loaded, Error> {
     match request.screen.name {
         "auth.login" | "auth.forgot" | "auth.reset" | "auth.invitation" | "account" => {
@@ -106,6 +122,10 @@ async fn run(cx: &LoadCx, request: &Request<'_>) -> Result<Loaded, Error> {
                     "asset".into(),
                     not_found_on_bad_id(cx.read("asset_get", json!({ "asset": asset })).await)?,
                 );
+                // Only with the asset, whose read checked that the principal may view it.
+                if request.wants("preview") {
+                    props.insert("preview".into(), json!(detail_preview(cx, asset).await?));
+                }
             }
             if request.wants("usages") {
                 props.insert(

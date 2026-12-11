@@ -171,8 +171,9 @@ export function batchDispatches(): () => Promise<void> {
 
 /**
  * The after-dispatch steps of one control's actions, held until `end`, which runs each client's
- * step once for all of them: an upload queue reloads the screen once it drained, while an action
- * dispatched elsewhere meanwhile reloads at once (unlike `batchDispatches`, which holds them all).
+ * step once for all of them: an upload queue reloads the screen at most once per interval and once
+ * it drained, while an action dispatched elsewhere meanwhile reloads at once (unlike
+ * `batchDispatches`, which holds them all).
  */
 export class DispatchBatch {
   readonly #held = new Map<(dispatched: readonly Dispatched[]) => Promise<void>, Dispatched[]>();

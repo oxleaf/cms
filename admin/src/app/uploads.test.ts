@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createDataStub } from "../../tests/stubs/data";
 import { createDataClient, type Dispatched } from "../data/client";
 import type { UploadSettings } from "../data/upload";
+import { UPLOAD_RELOAD_INTERVAL_MS, UPLOAD_STALL_TIMEOUT_MS } from "../lib/timing";
 import { createUploadQueue, type UploadQueue } from "./uploads";
 
 /** The asset settings of the UX fixture, as far as the browser checks them. */
@@ -12,7 +13,8 @@ const SETTINGS: UploadSettings = {
 
 /**
  * An `XMLHttpRequest` stand-in that records every PUT. A PUT finishes a moment later, fails when
- * its URL is in `failing`, and waits for `release()` while `holding` is set.
+ * its URL is in `failing`, and waits for `release()` while `holding` is set or its URL is in
+ * `holdingUrls`. `progress()` reports upload progress; `abort()` ends it with an `abort` event.
  */
 class FakeRequest {
   static open = 0;
@@ -25,14 +27,18 @@ class FakeRequest {
   }[] = [];
   static failing = new Set<string>();
   static holding = false;
+  static holdingUrls = new Set<string>();
   static held: (() => void)[] = [];
+  static requests: FakeRequest[] = [];
   static reset() {
     FakeRequest.open = 0;
     FakeRequest.most = 0;
     FakeRequest.sent = [];
     FakeRequest.failing = new Set();
     FakeRequest.holding = false;
+    FakeRequest.holdingUrls = new Set();
     FakeRequest.held = [];
+    FakeRequest.requests = [];
   }
   /** Finishes every held PUT. */
   static release() {
@@ -46,8 +52,15 @@ class FakeRequest {
   withCredentials = true;
   status = 0;
   responseText = "";
-  upload = { addEventListener: () => {} };
+  aborted = false;
+  #ended = false;
   #listeners = new Map<string, () => void>();
+  #uploadListeners = new Map<string, (event: ProgressEvent) => void>();
+  upload = {
+    addEventListener: (name: string, listener: (event: ProgressEvent) => void) => {
+      this.#uploadListeners.set(name, listener);
+    },
+  };
   open(method: string, url: string) {
     this.method = method;
     this.url = url;
@@ -58,9 +71,25 @@ class FakeRequest {
   addEventListener(name: string, listener: () => void) {
     this.#listeners.set(name, listener);
   }
+  /** Reports that `loaded` of `total` bytes were sent. */
+  progress(loaded: number, total: number) {
+    this.#uploadListeners.get("progress")?.({
+      lengthComputable: true,
+      loaded,
+      total,
+    } as ProgressEvent);
+  }
+  abort() {
+    if (this.#ended) return;
+    this.#ended = true;
+    this.aborted = true;
+    FakeRequest.open -= 1;
+    this.#listeners.get("abort")?.();
+  }
   send() {
     FakeRequest.open += 1;
     FakeRequest.most = Math.max(FakeRequest.most, FakeRequest.open);
+    FakeRequest.requests.push(this);
     FakeRequest.sent.push({
       url: this.url,
       method: this.method,
@@ -68,6 +97,8 @@ class FakeRequest {
       withCredentials: this.withCredentials,
     });
     const finish = () => {
+      if (this.#ended) return;
+      this.#ended = true;
       FakeRequest.open -= 1;
       if (FakeRequest.failing.has(this.url)) {
         this.#listeners.get("error")?.();
@@ -76,7 +107,7 @@ class FakeRequest {
         this.#listeners.get("load")?.();
       }
     };
-    if (FakeRequest.holding) FakeRequest.held.push(finish);
+    if (FakeRequest.holding || FakeRequest.holdingUrls.has(this.url)) FakeRequest.held.push(finish);
     else setTimeout(finish, 0);
   }
 }
@@ -126,6 +157,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -292,4 +324,79 @@ test("a drained upload queue reloads the screen once, and an action dispatched m
       ["asset_create", "asset_create", "asset_create", "asset_create"],
     ]);
   });
+});
+
+/** A data client over `answers` whose after-dispatch steps are recorded in `reloads`. */
+function reloadingClient(reloads: string[][]) {
+  const answers = uploadAnswers();
+  return createDataClient({
+    transport: async (path, body) => {
+      const name = path.split("/").pop() ?? "";
+      const respond =
+        name === "upload_url"
+          ? answers.upload_url
+          : name === "asset_create"
+            ? answers.asset_create
+            : () => Promise.resolve({ version: 2 });
+      return {
+        status: 200,
+        adminVersion: null,
+        text: JSON.stringify({ data: await respond(body) }),
+      };
+    },
+    afterDispatch: (dispatched: readonly Dispatched[]) => {
+      reloads.push(dispatched.map((done) => done.action));
+    },
+  });
+}
+
+test("while one PUT of the upload queue is held, the files already done reload the screen within the reload interval", async () => {
+  vi.useFakeTimers();
+  const reloads: string[][] = [];
+  const queue = createUploadQueue({ data: reloadingClient(reloads), settings: SETTINGS });
+  FakeRequest.holdingUrls.add(urlOf("u4"));
+  queue.add(["a.png", "b.png", "c.png", "d.png"].map(png), "images");
+  await vi.waitFor(() => {
+    expect(queue.getState().filter((row) => row.state === "done")).toHaveLength(3);
+    expect(FakeRequest.held).toHaveLength(1);
+  });
+
+  await vi.advanceTimersByTimeAsync(UPLOAD_RELOAD_INTERVAL_MS);
+
+  expect(reloads).toEqual([["asset_create", "asset_create", "asset_create"]]);
+  expect(queue.getState().map((row) => row.state)).toEqual(["done", "done", "done", "uploading"]);
+  // The held file reloads by itself once it is done and the queue drained.
+  FakeRequest.release();
+  await vi.waitFor(() => {
+    expect(reloads).toEqual([["asset_create", "asset_create", "asset_create"], ["asset_create"]]);
+  });
+});
+
+test("a PUT without progress for the stall timeout is aborted and its file fails, while one that keeps progressing runs on", async () => {
+  vi.useFakeTimers();
+  const data = createDataStub(uploadAnswers());
+  const queue = createUploadQueue({ data, settings: SETTINGS });
+  FakeRequest.holding = true;
+  queue.add([png("stalled.png"), png("slow.png")], "");
+  await vi.waitFor(() => {
+    expect(FakeRequest.requests).toHaveLength(2);
+  });
+  const [stalled, slow] = FakeRequest.requests;
+
+  // The slow file reports progress more often than the stall timeout, for longer than it.
+  for (let step = 1; step <= 4; step += 1) {
+    await vi.advanceTimersByTimeAsync(UPLOAD_STALL_TIMEOUT_MS / 2);
+    slow?.progress(step, 10);
+  }
+
+  expect(stalled?.aborted).toBe(true);
+  expect(slow?.aborted).toBe(false);
+  expect(queue.getState().map((row) => [row.file.name, row.state])).toEqual([
+    ["stalled.png", "failed"],
+    ["slow.png", "uploading"],
+  ]);
+  FakeRequest.release();
+  await settled(queue);
+  expect(queue.getState().map((row) => row.state)).toEqual(["failed", "done"]);
+  expect(data.calls.filter((call) => call.name === "asset_create")).toHaveLength(1);
 });

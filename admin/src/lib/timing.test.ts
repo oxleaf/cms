@@ -28,6 +28,8 @@ test("AC-ABUILD-27 every delay is a constant of timing.ts", () => {
     CHUNK_RELOAD_WINDOW_MS: 10000,
     PRESENCE_IDLE_MS: 600000,
     PRESENCE_HIDDEN_GRACE_MS: 120000,
+    UPLOAD_RELOAD_INTERVAL_MS: 2000,
+    UPLOAD_STALL_TIMEOUT_MS: 60000,
   });
   const literal = /\b(setTimeout|setInterval)\s*\(([\s\S]*?),\s*(\d+(?:\.\d+)?)\s*\)/g;
   const offenders: string[] = [];

@@ -1,6 +1,7 @@
 // A queue of uploads: each file is checked in the browser, then uploaded with at most three
 // transfers at once. Failed files can be tried again; finished rows can be cleared. The screen
-// reloads once the queue drained, not after every file.
+// reloads for the finished files together: at most once per `UPLOAD_RELOAD_INTERVAL_MS` while
+// files keep finishing, and once the queue drained, not after every file.
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { DispatchBatch, type AdminData } from "../data/client";
@@ -13,6 +14,7 @@ import {
   type UploadSettings,
   type UploadState,
 } from "../data/upload";
+import { UPLOAD_RELOAD_INTERVAL_MS } from "../lib/timing";
 
 /** One file of the queue. */
 export interface UploadRow {
@@ -59,8 +61,10 @@ export function createUploadQueue(initial: UploadQueueOptions): UploadQueue {
   let rows: UploadRow[] = [];
   let nextId = 1;
   let active = 0;
-  // The reloads after `CreateAsset` of the files running now, held until none runs or waits.
+  // The reloads after `CreateAsset` of the files running now, held until the reload interval
+  // passed or none runs or waits.
   let batch: DispatchBatch | null = null;
+  let flushTimer: ReturnType<typeof setTimeout> | null = null;
   const listeners = new Set<() => void>();
   const emit = () => {
     for (const listener of listeners) listener();
@@ -92,15 +96,29 @@ export function createUploadQueue(initial: UploadQueueOptions): UploadQueue {
       patch(row.id, { state: "failed", problem: outcome.problem });
     }
     pump();
-    drained();
+    if (!drained() && outcome.ok) flushSoon();
   };
 
-  /** Once no file runs or waits, the held reloads run, once for every file of the batch. */
-  const drained = () => {
-    if (active > 0 || rows.some((row) => row.state === "waiting")) return;
+  /**
+   * While other files still run, the reloads held so far run once the reload interval passed, so a
+   * slow or stalled file never keeps the finished ones out of the screen.
+   */
+  const flushSoon = () => {
+    flushTimer ??= setTimeout(() => {
+      flushTimer = null;
+      void batch?.end();
+    }, UPLOAD_RELOAD_INTERVAL_MS);
+  };
+
+  /** Once no file runs or waits, the held reloads run, once for every file still held. */
+  const drained = (): boolean => {
+    if (active > 0 || rows.some((row) => row.state === "waiting")) return false;
+    if (flushTimer !== null) clearTimeout(flushTimer);
+    flushTimer = null;
     const ending = batch;
     batch = null;
     void ending?.end();
+    return true;
   };
 
   const pump = () => {

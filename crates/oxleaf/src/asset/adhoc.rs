@@ -20,10 +20,11 @@ use base64ct::{Base64UrlUnpadded, Encoding as _};
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
-use super::plan::{self, Encoding};
+use super::plan::{self, Encoding, ImageFacts};
 use super::resolve::ResolvedAsset;
 use super::transform::{Fit, OutputFormat};
-use crate::action::{Error, ErrorData, ErrorKind};
+use super::{AssetStore, derivatives, original_key, rows};
+use crate::action::{Error, ErrorData, ErrorKind, Runtime};
 use crate::id::AssetId;
 use crate::schema::AssetKind;
 
@@ -155,7 +156,46 @@ pub fn adhoc_url(asset: &ResolvedAsset, spec: &AdHoc) -> Result<String, Error> {
     let Some(facts) = asset.image else {
         return Ok(asset.url.clone());
     };
-    let encoding = *plan::format_list(spec.format, &facts)
+    signed_size_url(asset.id, &facts, spec)
+}
+
+/// [`adhoc_url`] of the asset with this identifier, read from the library: the admin's way to a
+/// bounded image of an asset it shows (the asset detail). `None` for an asset that does not exist,
+/// is in the trash or is not an image.
+///
+/// # Errors
+///
+/// `InvalidInput` for a spec [`adhoc_url`] refuses; `Unavailable` when the asset disk gives no URL;
+/// the storage errors of the read; `Internal` when the app has no `APP_KEY`.
+pub(crate) async fn adhoc_url_of(
+    runtime: &Runtime,
+    id: AssetId,
+    spec: &AdHoc,
+) -> Result<Option<String>, Error> {
+    if let Some(problem) = spec.problem() {
+        return Err(Error::invalid_input("", "range", problem));
+    }
+    let exec = runtime.reader.exec();
+    let Some(row) = rows::by_id(&exec, id)
+        .await?
+        .filter(|row| row.trashed_at.is_none() && row.kind() == AssetKind::Image)
+    else {
+        return Ok(None);
+    };
+    match derivatives::image_facts(&row) {
+        Some(facts) => signed_size_url(id, &facts, spec).map(Some),
+        None => Ok(Some(
+            AssetStore::current()
+                .await
+                .url(&original_key(id, &row.storage_name))
+                .await?,
+        )),
+    }
+}
+
+/// The signed URL of an ad-hoc size of a transformable image.
+fn signed_size_url(id: AssetId, facts: &ImageFacts, spec: &AdHoc) -> Result<String, Error> {
+    let encoding = *plan::format_list(spec.format, facts)
         .last()
         .unwrap_or(&Encoding::Jpeg);
     let size = Spec::Size {
@@ -164,7 +204,7 @@ pub fn adhoc_url(asset: &ResolvedAsset, spec: &AdHoc) -> Result<String, Error> {
         contain: spec.fit == Some(Fit::Contain),
         quality: spec.quality,
     };
-    transform_url(asset.id, &size.canonical(encoding), encoding.extension())
+    transform_url(id, &size.canonical(encoding), encoding.extension())
 }
 
 /// The request a transform URL names.

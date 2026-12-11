@@ -36,8 +36,9 @@ const NO_USAGES: Usages = { total: 0, hidden: 0, items: [] };
 export default function View({ props }: ViewProps) {
   const asset = props["asset"] as AssetDoc | undefined;
   const usages = (props["usages"] ?? NO_USAGES) as Usages;
+  const preview = (props["preview"] ?? null) as string | null;
   if (asset === undefined) return null;
-  return <Detail asset={asset} usages={usages} />;
+  return <Detail asset={asset} usages={usages} preview={preview} />;
 }
 
 /**
@@ -70,7 +71,16 @@ function UsageLinks({ items }: { items: Usages["items"] }) {
   );
 }
 
-function Detail({ asset, usages }: { asset: AssetDoc; usages: Usages }) {
+function Detail({
+  asset,
+  usages,
+  preview,
+}: {
+  asset: AssetDoc;
+  usages: Usages;
+  /** The image of the focal point editor: the original fitted inside 1600 × 800 (4.3). */
+  preview: string | null;
+}) {
   const data = useData();
   const router = useAdminRouter();
   const session = useSession();
@@ -185,8 +195,8 @@ function Detail({ asset, usages }: { asset: AssetDoc; usages: Usages }) {
         <div>
           {image ? (
             <FocalPointEditor
-              // The built-in thumbnail (480 × 480, the whole image): the original can be 50 MB.
-              src={asset.thumbnail_url ?? asset.url}
+              // The screen's bounded preview, sharp at density 2: the original can be 50 MB.
+              src={preview ?? asset.thumbnail_url ?? asset.url}
               previewSrc={asset.thumbnail_url ?? asset.url}
               alt={asset.filename}
               value={focal}

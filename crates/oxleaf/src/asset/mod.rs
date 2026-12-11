@@ -69,6 +69,7 @@ mod view;
 
 use serde::{Deserialize, Serialize};
 
+pub(crate) use self::adhoc::adhoc_url_of;
 pub use self::adhoc::{AdHoc, adhoc_url};
 pub use self::config::{AssetConfig, AssetsConfigJson, FileType, FileTypeJson};
 pub(crate) use self::config::{AssetSettings, AssetSettingsError};

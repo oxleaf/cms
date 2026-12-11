@@ -26,3 +26,7 @@ export const CHUNK_RELOAD_WINDOW_MS = 10000;
 export const PRESENCE_IDLE_MS = 600000;
 /** Hidden for this long, the presence poller pauses until the next activity. */
 export const PRESENCE_HIDDEN_GRACE_MS = 120000;
+/** While files of an upload queue keep finishing, their held reloads run at most this often. */
+export const UPLOAD_RELOAD_INTERVAL_MS = 2000;
+/** A PUT of an upload that reports no progress for this long is aborted and its file fails. */
+export const UPLOAD_STALL_TIMEOUT_MS = 60000;

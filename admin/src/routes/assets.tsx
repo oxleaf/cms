@@ -151,7 +151,7 @@ export default function View({ props }: ViewProps) {
     .map((row) => ({ id: row.id, filename: row.filename }));
   const [dialog, setDialog] = useState<"move" | "trash" | "folder" | null>(null);
 
-  // Uploads go into the folder shown; the screen reloads after each new asset.
+  // Uploads go into the folder shown; finished files reload the screen together (uploads.ts).
   const { queue, rows: uploads } = useUploadQueue({
     data,
     settings: schema?.assets ?? null,

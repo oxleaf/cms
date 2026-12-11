@@ -149,10 +149,13 @@ function NewFolderForm({
   );
 }
 
-/** "Move to folder…": a combobox "Folder", then one `MoveAsset` per asset. */
+/**
+ * "Move to folder…": a combobox "Folder", then one `MoveAsset` per asset. It keeps the selection
+ * it opened with, whatever its parent renders meanwhile.
+ */
 export function MoveAssetsDialog({
   open,
-  assets,
+  assets: selected,
   folders,
   onClose,
   onMoved,
@@ -165,6 +168,8 @@ export function MoveAssetsDialog({
 }) {
   const data = useData();
   const toasts = useToasts();
+  // The dialog is mounted when it opens: the selection of that moment.
+  const [assets] = useState(selected);
   const [target, setTarget] = useState<ComboboxOption | null>(null);
   const [busy, setBusy] = useState(false);
 
