@@ -14,6 +14,7 @@ import {
   type SchemaDescription,
 } from "../data/schema";
 import { useSession, useSessionStore } from "../data/session";
+import { useVersionWatcher } from "../data/version";
 import { controlId } from "../form/Field";
 import { useUnsavedGuard } from "../form/guard";
 import { LeafFormView } from "../form/LeafFormView";
@@ -56,6 +57,7 @@ function Creator({
   const language = useLanguage();
   const place = useCurrentSite();
   const toasts = useToasts();
+  const watcher = useVersionWatcher();
   const typeLabel = pickLabel(type.label, language);
   const breadcrumb = (props["breadcrumb"] ?? {}) as { panel?: string | null };
   const mayPublish = siteAccess(session, site)?.leaf_actions.includes("publish") ?? false;
@@ -83,6 +85,7 @@ function Creator({
         await router.navigate(to, opts);
       },
       refreshSession: () => (sessionStore === null ? undefined : sessionStore.refresh(data)),
+      schemaStale: () => watcher?.isStale() === true,
       api,
     }),
   );

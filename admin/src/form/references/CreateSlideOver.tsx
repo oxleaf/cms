@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useData } from "../../data/context";
 import { siteOf, useSchema, type ContentTypeDescription } from "../../data/schema";
+import { useVersionWatcher } from "../../data/version";
 import { pickLabel, t, useLanguage } from "../../i18n";
 import { AlertDialog } from "../../ui/AlertDialog";
 import { Button } from "../../ui/Button";
@@ -118,6 +119,7 @@ function SlideOverForm({
   const schema = useSchema();
   const toasts = useToasts();
   const language = useLanguage();
+  const watcher = useVersionWatcher();
   const typeLabel = pickLabel(type.label, language);
   const created = useRef<string | null>(null);
   const [values] = useState(() => ({ slug: "", fields: blankFields(type) }));
@@ -140,6 +142,7 @@ function SlideOverForm({
       onCreated: (leaf) => {
         created.current = leaf;
       },
+      schemaStale: () => watcher?.isStale() === true,
       api,
     }),
   );

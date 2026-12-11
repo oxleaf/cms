@@ -1,4 +1,6 @@
 import { beforeAll, expect, test } from "vitest";
+import { createVersionWatcher } from "../data/version";
+import { createDataStub } from "../../tests/stubs/data";
 import { createLeafForm } from "./model";
 import { formatFieldPath } from "./paths";
 import { createRefStore } from "./refs";
@@ -64,6 +66,52 @@ test("AC-AFORM-04 keys the schema does not know stay in the values and are left 
   expectedHero["heading"] = "New";
   expect(input.fields).toEqual(expected);
   form.destroy();
+});
+
+test("while the admin version is stale, the save keeps keys of blocks and list items the description lacks", async () => {
+  // A deploy added a field the tab's description does not know; documents read since carry it.
+  const watcher = createVersionWatcher("aaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbb");
+  watcher.observe("aaaaaaaaaaaaaaaa.cccccccccccccccc");
+  const about = uxDocument("leaf.about@demo-en");
+  const hero = (about.fields["blocks"] as Record<string, unknown>[])[0];
+  if (hero === undefined) throw new Error("hero");
+  hero["eyebrow"] = "Written by an agent";
+  const menu = uxDocument("leaf.mainMenu@demo-en");
+  const item = (menu.fields["items"] as Record<string, unknown>[])[0];
+  if (item === undefined) throw new Error("item");
+  item["badge"] = "New";
+  const data = createDataStub({ leaf_update: () => Promise.resolve({ version: 99 }) });
+  const forms = [about, menu].map((doc) =>
+    createLeafForm({
+      schema: uxSchema,
+      contentType: doc.content_type,
+      values: { slug: doc.slug ?? "", fields: doc.fields },
+      baseVersion: doc.version,
+      site: doc.site,
+      leaf: doc.leaf,
+      data,
+      schemaStale: () => watcher.isStale(),
+    }),
+  );
+  const [aboutForm, menuForm] = forms;
+  if (aboutForm === undefined || menuForm === undefined) throw new Error("forms");
+  aboutForm.setValue("fields.title", "About us, edited");
+  menuForm.setValue("fields.items[1].label", "About");
+
+  expect(
+    (aboutForm.toSaveInput().fields["blocks"] as Record<string, unknown>[])[0]?.["eyebrow"],
+  ).toBe("Written by an agent");
+  expect((menuForm.toSaveInput().fields["items"] as Record<string, unknown>[])[0]?.["badge"]).toBe(
+    "New",
+  );
+  expect(await aboutForm.saveNow()).toBe(true);
+  expect(await menuForm.saveNow()).toBe(true);
+  const sent = data.calls
+    .filter((call) => call.name === "leaf_update")
+    .map((call) => (call.input as { fields: Record<string, Record<string, unknown>[]> }).fields);
+  expect(sent[0]?.["blocks"]?.[0]?.["eyebrow"]).toBe("Written by an agent");
+  expect(sent[1]?.["items"]?.[0]?.["badge"]).toBe("New");
+  for (const form of forms) form.destroy();
 });
 
 test("AC-AFORM-12 typing a value back or reordering keys makes the form clean again", () => {

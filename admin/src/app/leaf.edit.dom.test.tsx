@@ -2,6 +2,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 import { SessionContext, createSessionStore } from "../data/session";
+import { VersionContext, createVersionWatcher, type VersionWatcher } from "../data/version";
 import { setMessages } from "../i18n";
 import english from "../i18n/locales/en.json";
 import { createDataStub, type Answer } from "../../tests/stubs/data";
@@ -53,6 +54,7 @@ function renderEditScreen(
   doc: DocumentSnapshot,
   access: Record<string, string[]>,
   answers: (reload: (next: DocumentSnapshot) => void) => Record<string, Answer> = () => ({}),
+  watcher: VersionWatcher | null = null,
 ) {
   const session = createSessionStore(ADA);
   const holder = { reload: (_next: DocumentSnapshot) => {} };
@@ -70,9 +72,11 @@ function renderEditScreen(
   });
   const ui = (current: Record<string, unknown>) => (
     <FormProviders data={data} router={stub.router}>
-      <SessionContext.Provider value={session}>
-        <View props={current} />
-      </SessionContext.Provider>
+      <VersionContext.Provider value={watcher}>
+        <SessionContext.Provider value={session}>
+          <View props={current} />
+        </SessionContext.Provider>
+      </VersionContext.Provider>
     </FormProviders>
   );
   const view = render(ui(props));
@@ -168,6 +172,30 @@ test("disabling the current site while the form has unsaved changes asks to save
     leaf: uxDocument("leaf.services@demo-en").leaf,
     site: "demo-nl",
   });
+});
+
+test("after a response from another admin version, Save keeps a block key the tab's description lacks", async () => {
+  const doc = uxDocument("leaf.about@demo-en");
+  const hero = (doc.fields["blocks"] as Record<string, unknown>[])[0];
+  if (hero === undefined) throw new Error("hero");
+  hero["eyebrow"] = "Written by an agent";
+  const watcher = createVersionWatcher("aaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbb");
+  const { data } = renderEditScreen(
+    doc,
+    { "demo-en": ALL },
+    () => ({ leaf_update: () => Promise.resolve({ version: doc.version + 1 }) }),
+    watcher,
+  );
+  watcher.observe("aaaaaaaaaaaaaaaa.cccccccccccccccc");
+  await userEvent.type(screen.getByRole("textbox", { name: "Title" }), " edited");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => {
+    expect(data.calls.filter((call) => call.name === "leaf_update")).toHaveLength(1);
+  });
+  const input = data.calls.find((call) => call.name === "leaf_update")?.input as {
+    fields: Record<string, Record<string, unknown>[]>;
+  };
+  expect(input.fields["blocks"]?.[0]?.["eyebrow"]).toBe("Written by an agent");
 });
 
 test("More actions offers Move… for a leaf of a tree panel to a user with move, and only to such a user", async () => {

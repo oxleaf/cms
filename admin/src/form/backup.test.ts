@@ -10,6 +10,7 @@ import {
   BACKUP_STORE,
   expireBackups,
   openBackups,
+  type BackupKey,
   type BackupRecord,
   type BackupStore,
 } from "./backup";
@@ -50,12 +51,13 @@ function records(factory: IDBFactory): Promise<BackupRecord[]> {
 function counting(store: BackupStore): BackupStore & { writes: number } {
   const counted = {
     writes: 0,
-    write: (entry: BackupRecord) => {
+    write: (entry: BackupRecord, keep?: BackupKey | null) => {
       counted.writes += 1;
-      return store.write(entry);
+      return store.write(entry, keep);
     },
     find: store.find.bind(store),
     remove: store.remove.bind(store),
+    delete: store.delete.bind(store),
     expire: store.expire.bind(store),
   };
   return counted;
@@ -173,17 +175,120 @@ test("an edit while a backup is offered keeps the offer and the stored record", 
   await vi.advanceTimersByTimeAsync(2500);
   await settle();
   expect(form.getState().offer?.saved_at).toBe("2026-12-01T11:00:00Z");
-  expect(await records(factory)).toEqual([offered]);
+  const stored = await records(factory);
+  expect(stored).toContainEqual(offered);
+  expect(stored).toHaveLength(2);
 
-  // Typing the title back makes the form clean, and still deletes nothing.
+  // Typing the title back makes the form clean: its own record goes, the offered one stays.
   form.setValue("fields.title", "Hello Oxleaf");
   await vi.advanceTimersByTimeAsync(2500);
   await settle();
   expect(form.getState().offer?.saved_at).toBe("2026-12-01T11:00:00Z");
   expect(await records(factory)).toEqual([offered]);
 
+  // "Restore" makes the offered record the form's own backup.
   form.restoreBackup();
   expect(form.values.fields["title"]).toBe("Backup test");
+  await settle();
+  const restored = await records(factory);
+  expect(restored).toHaveLength(1);
+  expect(restored[0]?.values).toEqual(offered.values);
+  expect(restored[0]?.base_version).toBe(version - 1);
+  form.destroy();
+});
+
+/** A backup of `ada` for Hello Oxleaf at the loaded version, so it holds the form's own key. */
+async function offeredAtLoadedVersion() {
+  const factory = new IDBFactory();
+  const store = await openBackups(factory);
+  if (store === null) throw new Error("no store");
+  const version = uxDocument("leaf.helloOxleaf@demo-en").version;
+  const offered = record("ada", "leaf.helloOxleaf", version, "Backup test", "2026-12-01T11:00:00Z");
+  await store.write(offered);
+  return { factory, store, version, offered };
+}
+
+test("edits made while a backup is offered are backed up apart from the offered record", async () => {
+  const { factory, store, version, offered } = await offeredAtLoadedVersion();
+  vi.useFakeTimers(TIMERS);
+  const form = leafForm("leaf.helloOxleaf@demo-en", { user: id("user.ada"), backup: store });
+  await form.ready();
+  expect(form.getState().offer?.saved_at).toBe(offered.saved_at);
+
+  form.setValue("fields.title", "Typed meanwhile");
+  await vi.advanceTimersByTimeAsync(2500);
+  await settle();
+  const stored = await records(factory);
+  expect(stored).toHaveLength(2);
+  expect(stored).toContainEqual(offered);
+  const own = stored.find((entry) => entry.saved_at !== offered.saved_at);
+  expect(own?.values.fields["title"]).toBe("Typed meanwhile");
+  expect(own?.base_version).toBe(version);
+  expect(form.getState().offer?.saved_at).toBe(offered.saved_at);
+
+  // A later edit replaces the form's own record, never the offered one.
+  form.setValue("fields.title", "Typed meanwhile, twice");
+  await vi.advanceTimersByTimeAsync(2500);
+  await settle();
+  const later = await records(factory);
+  expect(later).toHaveLength(2);
+  expect(later).toContainEqual(offered);
+
+  // "Discard" on the banner removes the offered record only: the form's own backup stays.
+  form.discardBackup();
+  await settle();
+  const left = await records(factory);
+  expect(left).toHaveLength(1);
+  expect(left[0]?.values.fields["title"]).toBe("Typed meanwhile, twice");
+  expect(form.getState().offer).toBeNull();
+  form.destroy();
+});
+
+test.each([
+  {
+    name: "an explicit save",
+    finish: async (form: ReturnType<typeof leafForm>) => {
+      expect(await form.saveNow()).toBe(true);
+    },
+  },
+  {
+    name: "an autosave run",
+    finish: async (form: ReturnType<typeof leafForm>) => {
+      expect(await form.autosave()).toBe("saved");
+    },
+  },
+  {
+    name: "Discard changes",
+    finish: (form: ReturnType<typeof leafForm>) => {
+      form.discardChanges();
+      return Promise.resolve();
+    },
+  },
+  {
+    name: "Discard mine",
+    finish: (form: ReturnType<typeof leafForm>) => {
+      const theirs = uxValues("leaf.helloOxleaf@demo-en");
+      theirs.fields["summary"] = "Their summary";
+      form.discardMine(theirs, (form.baseVersion ?? 0) + 1);
+      return Promise.resolve();
+    },
+  },
+])("$name while a backup is offered removes the form's own record only", async ({ finish }) => {
+  const { factory, store, version, offered } = await offeredAtLoadedVersion();
+  vi.useFakeTimers(TIMERS);
+  const data = createDataStub({ leaf_update: () => Promise.resolve({ version: version + 1 }) });
+  const form = leafForm("leaf.helloOxleaf@demo-en", { user: id("user.ada"), backup: store, data });
+  await form.ready();
+  form.setValue("fields.title", "Saved meanwhile");
+  await vi.advanceTimersByTimeAsync(2500);
+  await settle();
+  expect(await records(factory)).toHaveLength(2);
+
+  await finish(form);
+  await vi.advanceTimersByTimeAsync(2500);
+  await settle();
+  expect(form.getState().offer?.saved_at).toBe(offered.saved_at);
+  expect(await records(factory)).toEqual([offered]);
   form.destroy();
 });
 
@@ -216,7 +321,10 @@ test("a backup found after the user started typing is still offered", async () =
   expect(form.getState().offer?.saved_at).toBe("2026-12-01T11:00:00Z");
   await vi.advanceTimersByTimeAsync(2500);
   await settle();
-  expect(await records(factory)).toEqual([offered]);
+  const stored = await records(factory);
+  expect(stored).toHaveLength(2);
+  expect(stored).toContainEqual(offered);
+  expect(stored.map((entry) => entry.values.fields["title"])).toContain("Typed before the lookup");
   form.destroy();
 });
 

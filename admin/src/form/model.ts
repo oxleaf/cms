@@ -10,7 +10,7 @@ import { contentTypeOf, type SchemaDescription } from "../data/schema";
 import { extractReferences } from "../preview/refs";
 import { equal } from "../lib/equal";
 import { BACKUP_INTERVAL_MS } from "../lib/timing";
-import type { BackupRecord, BackupStore } from "./backup";
+import type { BackupKey, BackupRecord, BackupStore } from "./backup";
 import { newUid } from "./blocks/ops";
 import { knownFields } from "./known";
 import { formatFieldPath, isSlugPath, parseFieldPath, toFormName } from "./paths";
@@ -48,7 +48,7 @@ export interface FormState {
   baseVersion: number | null;
   /**
    * The backup offered for restoring, when the form loaded one. It stays until "Restore" or
-   * "Discard" (or a save that deletes it); while it is offered nothing is written over it.
+   * "Discard"; nothing else writes or deletes it, and the form's own record is kept apart from it.
    */
   offer: BackupRecord | null;
   /** The leaf a create form made; the form then creates nothing more and opens that leaf. */
@@ -127,6 +127,11 @@ export interface LeafFormOptions {
   user?: string | null;
   /** The local backup; only the form of an existing leaf keeps one. */
   backup?: BackupStore | Promise<BackupStore | null> | null;
+  /**
+   * Whether a response came from another admin version (the version watcher of 2.8): the schema
+   * description may then lack keys the server knows, so the save leaves no key out (5.1 rule 2).
+   */
+  schemaStale?: () => boolean;
   /** The browser clock. */
   now?: () => Date;
   /** The TanStack Form instance, when a component created it. */
@@ -214,7 +219,7 @@ export interface LeafForm {
   mergeWith(values: LeafFormValues, theirs: LeafFormValues, version: number): void;
   /** "Overwrite with mine": their document becomes the base, then the values are saved. */
   overwriteWith(theirs: LeafFormValues, version: number): Promise<boolean>;
-  /** "Discard mine": their document is loaded and the local backup deleted. */
+  /** "Discard mine": their document is loaded and the form's own backup deleted. */
   discardMine(theirs: LeafFormValues, version: number): void;
   /** The input of the write a save would dispatch. */
   toSaveInput(): Record<string, unknown> & { fields: Record<string, unknown>; slug?: string };
@@ -223,8 +228,8 @@ export interface LeafForm {
   /** "Discard" on the backup banner. */
   discardBackup(): void;
   /**
-   * The form is left without saving ("Discard changes" in the leave guard): the local backup is
-   * deleted and none is written again. The values stay until the screen unmounts.
+   * The form is left without saving ("Discard changes" in the leave guard): the form's own backup
+   * is deleted and none is written again. The values stay until the screen unmounts.
    */
   discardChanges(): void;
   /** Asks the server for summaries of references the store does not know. */
@@ -372,37 +377,49 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
       ? Promise.resolve(null)
       : Promise.resolve(options.backup ?? null).catch(() => null);
 
-  const backupKey = (): [string, string, string, number] | null =>
-    leaf === null || options.user === undefined || options.user === null || baseVersion === null
-      ? null
-      : [options.user, leaf, options.site, baseVersion];
+  /**
+   * The key of the form's own record: set aside by a fifth part while the offered record holds the
+   * plain key, so a write never replaces the offered record (5.7).
+   */
+  const ownKey = (): BackupKey | null => {
+    const user = options.user;
+    if (leaf === null || user === undefined || user === null || baseVersion === null) return null;
+    const plain: BackupKey = [user, leaf, options.site, baseVersion];
+    return state.offer !== null && equal(state.offer.key, plain)
+      ? [user, leaf, options.site, baseVersion, 1]
+      : plain;
+  };
 
+  /** Writes the form's own record; the offered record is kept. */
   const writeBackup = () => {
-    const key = backupKey();
-    if (backup === null || key === null || discarded || state.offer !== null) return;
+    const key = ownKey();
+    if (backup === null || key === null || discarded) return;
     const values = api.state.values;
     if (lastWritten === values) return;
     lastWritten = values;
     backup
-      .write({
-        key,
-        base_version: key[3],
-        base,
-        values,
-        saved_at: now().toISOString(),
-        admin_version: "",
-      })
+      .write(
+        {
+          key,
+          base_version: key[3],
+          base,
+          values,
+          saved_at: now().toISOString(),
+          admin_version: "",
+        },
+        state.offer?.key ?? null,
+      )
       .catch(() => {
         backup = null;
       });
   };
 
-  const deleteBackup = () => {
+  /** Deletes the form's own record (and any other of this user, leaf and site but the offered one). */
+  const deleteOwnBackup = () => {
     lastWritten = null;
-    if (state.offer !== null) update({ offer: null });
     if (backup === null || leaf === null || options.user === undefined || options.user === null)
       return;
-    backup.remove(options.user, leaf, options.site).catch(() => {
+    backup.remove(options.user, leaf, options.site, state.offer?.key ?? null).catch(() => {
       backup = null;
     });
   };
@@ -462,8 +479,8 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
     if (!dirty && save.phase === "dirty") save = { phase: "idle" };
     const wasDirty = state.dirty;
     update({ dirty, save, problems: merged() });
-    // Clean by editing deletes the backup, except one still offered: only its banner removes it.
-    if (wasDirty && !dirty && state.offer === null) deleteBackup();
+    // Clean by editing deletes the form's own backup; an offered one only goes by its banner.
+    if (wasDirty && !dirty) deleteOwnBackup();
     syncBackupTimer();
   };
   const subscription = api.store.subscribe(onValues);
@@ -483,10 +500,17 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
     api.setFieldValue("fields", values.fields, { dontUpdateMeta: true });
   };
 
-  /** The input of the write; keys the schema description does not know are left out (5.1). */
+  /**
+   * The input of the write; keys the schema description does not know are left out while it is
+   * current (5.1 rule 2). A stale one may lack keys the server knows, which a block or list item
+   * would then lose, so the values go as they are.
+   */
   const toSaveInput = () => {
     const values = api.state.values;
-    const fields = knownFields(options.schema, options.contentType, values.fields);
+    const fields =
+      options.schemaStale?.() === true
+        ? values.fields
+        : knownFields(options.schema, options.contentType, values.fields);
     if (leaf === null) {
       const input: Record<string, unknown> & { fields: Record<string, unknown>; slug?: string } = {
         site: options.site,
@@ -579,7 +603,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
       epoch: state.epoch + 1,
     });
     if (dirty) update({ save: { phase: "dirty" } });
-    else deleteBackup();
+    else deleteOwnBackup();
     syncBackupTimer();
     if (leaf === null) {
       if (options.texts?.created !== undefined) options.toasts?.success(options.texts.created());
@@ -835,7 +859,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
     },
     discardMine(theirs, version) {
       form.loadDocument(theirs, version);
-      deleteBackup();
+      deleteOwnBackup();
     },
     toSaveInput,
     restoreBackup() {
@@ -845,17 +869,25 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
       api.setFieldValue("fields", record.values.fields, { dontUpdateMeta: true });
       update({ offer: null });
       setBase(record.base, record.base_version);
+      // The restored record is the form's own backup from now on: written under the form's key,
+      // which replaces it and deletes the others.
+      if (state.dirty) writeBackup();
+      else deleteOwnBackup();
       void form.resolveRefs();
     },
     discardBackup() {
+      const record = state.offer;
+      if (record === null) return;
       update({ offer: null });
-      deleteBackup();
+      backup?.delete(record.key).catch(() => {
+        backup = null;
+      });
     },
     discardChanges() {
       discarded = true;
       if (backupTimer !== null) clearInterval(backupTimer);
       backupTimer = null;
-      deleteBackup();
+      deleteOwnBackup();
     },
     async resolveRefs() {
       const data = options.data;

@@ -102,6 +102,7 @@ if (root !== null) {
         session={session}
         reauth={reauth}
         schema={schema}
+        watcher={watcher}
         loadView={createViewLoader({ storage: window.sessionStorage, location: window.location })}
       />
     </StrictMode>,

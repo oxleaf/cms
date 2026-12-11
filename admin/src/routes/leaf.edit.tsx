@@ -25,6 +25,7 @@ import { useData } from "../data/context";
 import { AdminError, fieldProblems } from "../data/errors";
 import { contentTypeOf, panelOf, siteOf, useSchema, type SchemaDescription } from "../data/schema";
 import { useSession, useSessionStore } from "../data/session";
+import { useVersionWatcher } from "../data/version";
 import { backups } from "../form/backup";
 import { useUnsavedGuard } from "../form/guard";
 import { LeafFormView } from "../form/LeafFormView";
@@ -184,6 +185,7 @@ function Editor({
   const sessionStore = useSessionStore();
   const toasts = useToasts();
   const language = useLanguage();
+  const watcher = useVersionWatcher();
   const place = siteOf(schema, site);
   const siteName = place?.site.name ?? site;
   const access = accessOf(props);
@@ -242,6 +244,7 @@ function Editor({
       refreshSession: () => (sessionStore === null ? undefined : sessionStore.refresh(data)),
       user: session?.user.id ?? null,
       backup: backupStore,
+      schemaStale: () => watcher?.isStale() === true,
       api,
     });
     conflict.attach(created);
