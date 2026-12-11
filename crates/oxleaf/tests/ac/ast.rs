@@ -384,6 +384,33 @@ async fn ac_ast_28_an_unknown_folder_is_not_found() {
 }
 
 #[laravel::test]
+async fn ac_ast_78_types_lists_the_assets_of_several_kinds_and_counts_only_those() {
+    let app = ux().await;
+
+    let documents = read(
+        &app,
+        "ada",
+        "asset_list",
+        json!({ "types": ["document", "video"] }),
+    )
+    .await;
+    let paged = read(
+        &app,
+        "ada",
+        "asset_list",
+        json!({ "types": ["image", "document"], "per_page": 2 }),
+    )
+    .await;
+    let empty = refused(&app, "ada", "asset_list", json!({ "types": [] })).await;
+
+    assert_eq!(documents["total"], 1, "{documents:#}");
+    assert_eq!(filenames(&documents), ["price-list.pdf"]);
+    assert_eq!(paged["total"], 5, "{paged:#}");
+    assert_eq!(filenames(&paged).len(), 2);
+    assert_eq!(empty, ErrorKind::InvalidInput);
+}
+
+#[laravel::test]
 async fn ac_ast_74_no_item_is_private_or_signed() {
     let app = ux().await;
 

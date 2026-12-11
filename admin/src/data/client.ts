@@ -72,6 +72,8 @@ export const SESSION_PATHS: Readonly<Record<SessionOp, string>> = {
 export interface CallOptions {
   signal?: AbortSignal;
   onUnauthenticated?: "dialog" | "redirect" | "ignore";
+  /** Holds a successful action's after-dispatch step in this batch until it ends. */
+  batch?: DispatchBatch;
 }
 
 type ActionInput<A extends ActionName> = Contract["actions"][A] extends { input: infer I }
@@ -150,8 +152,8 @@ const batchedFlushes = new Set<() => Promise<void>>();
 
 /**
  * Starts a batch: the after-dispatch step of every action that succeeds until the returned function
- * runs waits, and then runs once for all of them, so the current screen reloads once (a bulk run,
- * an upload queue). Batches nest: the step runs when the outermost one ends.
+ * runs waits, and then runs once for all of them, so the current screen reloads once (a bulk run).
+ * Batches nest: the step runs when the outermost one ends.
  */
 export function batchDispatches(): () => Promise<void> {
   batches += 1;
@@ -165,6 +167,29 @@ export function batchDispatches(): () => Promise<void> {
     batchedFlushes.clear();
     for (const flush of flushes) await flush();
   };
+}
+
+/**
+ * The after-dispatch steps of one control's actions, held until `end`, which runs each client's
+ * step once for all of them: an upload queue reloads the screen once it drained, while an action
+ * dispatched elsewhere meanwhile reloads at once (unlike `batchDispatches`, which holds them all).
+ */
+export class DispatchBatch {
+  readonly #held = new Map<(dispatched: readonly Dispatched[]) => Promise<void>, Dispatched[]>();
+
+  /** Holds `done` for the after-dispatch step `run` of its client. */
+  hold(run: (dispatched: readonly Dispatched[]) => Promise<void>, done: Dispatched): void {
+    const list = this.#held.get(run);
+    if (list === undefined) this.#held.set(run, [done]);
+    else list.push(done);
+  }
+
+  /** Runs every held step once, with its actions; a batch can be ended more than once. */
+  async end(): Promise<void> {
+    const held = [...this.#held];
+    this.#held.clear();
+    for (const [run, dispatched] of held) await run(dispatched);
+  }
 }
 
 /** The data client over a transport. */
@@ -232,7 +257,9 @@ export function createDataClient(options: DataClientOptions): AdminData {
       "dialog",
     );
     const done: Dispatched = { action: wireName, input };
-    if (batches > 0) {
+    if (opts?.batch !== undefined) {
+      opts.batch.hold(afterDispatch, done);
+    } else if (batches > 0) {
       held.push(done);
       batchedFlushes.add(flush);
     } else {

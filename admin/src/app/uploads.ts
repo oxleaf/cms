@@ -1,8 +1,9 @@
 // A queue of uploads: each file is checked in the browser, then uploaded with at most three
-// transfers at once. Failed files can be tried again; finished rows can be cleared.
+// transfers at once. Failed files can be tried again; finished rows can be cleared. The screen
+// reloads once the queue drained, not after every file.
 
 import { useEffect, useState, useSyncExternalStore } from "react";
-import type { AdminData } from "../data/client";
+import { DispatchBatch, type AdminData } from "../data/client";
 import {
   checkFile,
   MAX_PARALLEL_UPLOADS,
@@ -44,7 +45,7 @@ export interface UploadQueue {
   subscribe: (listener: () => void) => () => void;
   /** Adds files that go into `folder` ("" for the root). */
   add(files: readonly File[], folder: string): void;
-  /** "Try again": starts a failed file again from `upload_url`. */
+  /** "Try again": starts a failed file again from `upload_url`; any other row stays as it is. */
   retry(id: number): void;
   /** "Clear finished": removes the rows that are done or failed. */
   clearFinished(): void;
@@ -58,6 +59,8 @@ export function createUploadQueue(initial: UploadQueueOptions): UploadQueue {
   let rows: UploadRow[] = [];
   let nextId = 1;
   let active = 0;
+  // The reloads after `CreateAsset` of the files running now, held until none runs or waits.
+  let batch: DispatchBatch | null = null;
   const listeners = new Set<() => void>();
   const emit = () => {
     for (const listener of listeners) listener();
@@ -70,9 +73,16 @@ export function createUploadQueue(initial: UploadQueueOptions): UploadQueue {
 
   const run = async (row: UploadRow) => {
     active += 1;
-    const outcome = await uploadOne(options.data, row.file, row.folder, (state, progress) => {
-      patch(row.id, { state, progress });
-    });
+    batch ??= new DispatchBatch();
+    const outcome = await uploadOne(
+      options.data,
+      row.file,
+      row.folder,
+      (state, progress) => {
+        patch(row.id, { state, progress });
+      },
+      { batch },
+    );
     active -= 1;
     if (outcome.ok) {
       const renamedTo = outcome.renamedFrom === null ? null : outcome.asset.filename;
@@ -82,6 +92,15 @@ export function createUploadQueue(initial: UploadQueueOptions): UploadQueue {
       patch(row.id, { state: "failed", problem: outcome.problem });
     }
     pump();
+    drained();
+  };
+
+  /** Once no file runs or waits, the held reloads run, once for every file of the batch. */
+  const drained = () => {
+    if (active > 0 || rows.some((row) => row.state === "waiting")) return;
+    const ending = batch;
+    batch = null;
+    void ending?.end();
   };
 
   const pump = () => {
@@ -125,6 +144,8 @@ export function createUploadQueue(initial: UploadQueueOptions): UploadQueue {
       pump();
     },
     retry(id) {
+      // Only a failed row starts again: a second activation finds it running already.
+      if (!rows.some((row) => row.id === id && row.state === "failed")) return;
       patch(id, { state: "waiting", progress: 0, problem: null });
       pump();
     },

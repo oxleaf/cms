@@ -5718,6 +5718,14 @@
           "type": {
             "$ref": "#/$defs/AssetKind",
             "description": "The asset's kind."
+          },
+          "types": {
+            "description": "Several kinds, at least one: the assets whose kind is one of them. With `type`, both apply.",
+            "items": {
+              "$ref": "#/$defs/AssetKind"
+            },
+            "minItems": 1,
+            "type": "array"
           }
         },
         "required": [],

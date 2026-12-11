@@ -40,27 +40,41 @@ export default function View({ props }: ViewProps) {
   return <Detail asset={asset} usages={usages} />;
 }
 
-/** The usage rows of `asset_usages`, with the documents their labels need. */
-function useUsageRows(usages: Usages): UsageRow[] | null {
+/** Whether two answers of `asset_usages` list the same usages. */
+function sameUsages(first: Usages | null, second: Usages | null): boolean {
+  if (first === null || second === null) return first === second;
+  return (
+    first.total === second.total && JSON.stringify(first.items) === JSON.stringify(second.items)
+  );
+}
+
+/**
+ * The usage rows of `asset_usages`, with the documents their labels need; nothing is read for
+ * `null`. A reload that brings the same usages (after a save) reads no document again.
+ */
+function useUsageRows(usages: Usages | null): UsageRow[] | null {
   const data = useData();
-  const [rows, setRows] = useState<UsageRow[] | null>(null);
+  const [shown, setShown] = useState(usages);
+  if (shown !== usages && !sameUsages(shown, usages)) setShown(usages);
+  const [loaded, setLoaded] = useState<{ of: Usages; rows: UsageRow[] } | null>(null);
   useEffect(() => {
+    if (shown === null) return undefined;
     let active = true;
-    const plain: UsageRow[] = usages.items.map((item) => ({
+    const plain: UsageRow[] = shown.items.map((item) => ({
       leaf: item.leaf,
       site: item.site,
       title: item.title,
       content_type: item.content_type,
       paths: item.field_paths.map((path) => ({ field_path: path, in_draft: item.in_draft })),
     }));
-    void withDocuments(data, plain).then((loaded) => {
-      if (active) setRows(loaded);
+    void withDocuments(data, plain).then((rows) => {
+      if (active) setLoaded({ of: shown, rows });
     });
     return () => {
       active = false;
     };
-  }, [usages, data]);
-  return rows;
+  }, [shown, data]);
+  return shown !== null && loaded?.of === shown ? loaded.rows : null;
 }
 
 /** The links to the leaves that use an asset: "{title} · {site} · {field paths}". */
@@ -137,15 +151,19 @@ function Detail({ asset, usages }: { asset: AssetDoc; usages: Usages }) {
   );
 
   const [deleting, setDeleting] = useState<"confirm" | "blocked" | null>(null);
-  const [blocked, setBlocked] = useState<Usages>(usages);
+  // The "can't be deleted" dialog lists the rows of "Used in", unless a refused delete brought
+  // newer usages, whose rows are read only while it is open.
+  const [fresh, setFresh] = useState<Usages | null>(null);
   const [busy, setBusy] = useState(false);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const blockedRows = useUsageRows(blocked);
+  const freshRows = useUsageRows(deleting === "blocked" ? fresh : null);
+  const blocked = fresh ?? usages;
+  const blockedRows = fresh === null ? rows : freshRows;
 
   const startDelete = () => {
     if (usages.total > 0) {
-      setBlocked(usages);
+      setFresh(null);
       setDeleting("blocked");
     } else {
       setDeleting("confirm");
@@ -166,8 +184,7 @@ function Detail({ asset, usages }: { asset: AssetDoc; usages: Usages }) {
       });
     } catch (error) {
       if (error instanceof AdminError && error.kind === "in_use") {
-        const fresh = await data.read("asset_usages", { asset: asset.id }).catch(() => usages);
-        setBlocked(fresh);
+        setFresh(await data.read("asset_usages", { asset: asset.id }).catch(() => null));
         setDeleting("blocked");
       } else {
         setDeleting(null);
@@ -203,7 +220,8 @@ function Detail({ asset, usages }: { asset: AssetDoc; usages: Usages }) {
         <div>
           {image ? (
             <FocalPointEditor
-              src={asset.url}
+              // The built-in thumbnail (480 × 480, the whole image): the original can be 50 MB.
+              src={asset.thumbnail_url ?? asset.url}
               previewSrc={asset.thumbnail_url ?? asset.url}
               alt={asset.filename}
               value={focal}

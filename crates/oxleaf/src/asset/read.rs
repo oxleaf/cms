@@ -43,6 +43,10 @@ pub struct AssetList {
     /// The asset's kind.
     #[serde(default, rename = "type")]
     pub kind: Option<AssetKind>,
+    /// Several kinds, at least one: the assets whose kind is one of them. With `type`, both apply.
+    #[serde(default)]
+    #[schemars(length(min = 1))]
+    pub types: Option<Vec<AssetKind>>,
     /// A site handle: only images whose alt text on that site is empty.
     #[serde(default)]
     pub missing_alt: Option<String>,
@@ -122,6 +126,13 @@ impl Read for AssetList {
             ));
         }
         let (key, descending) = sort_of(self.sort.as_deref())?;
+        if self.types.as_ref().is_some_and(Vec::is_empty) {
+            return Err(Error::invalid_input(
+                "/types",
+                "minItems",
+                "types needs at least one kind.",
+            ));
+        }
         let viewer = Viewer::of(cx.access(), cx.principal(), cx.sites()).await?;
         if let Some(site) = &self.missing_alt {
             if cx.sites().site(site).is_none() {
@@ -169,6 +180,9 @@ impl Read for AssetList {
             _ => None,
         };
         let mut found = rows::library(&exec, folder_key.as_deref(), self.kind).await?;
+        if let Some(types) = &self.types {
+            found.retain(|row| types.contains(&row.kind()));
+        }
         if let Some(matches) = &matches {
             found.retain(|row| matches.contains(&row.id));
         }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type SubmitEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type SubmitEvent } from "react";
 import { useData } from "../data/context";
 import { AdminError, fieldProblems } from "../data/errors";
 import { runBulk } from "../data/bulk";
@@ -218,12 +218,14 @@ export function MoveAssetsDialog({
 }
 
 /**
- * "Delete" in the bulk bar: moves the selected assets to the trash. Assets in use are listed with
- * "Can't delete: used in {n} places" and skipped.
+ * "Delete" in the bulk bar: moves the selected assets to the trash. It keeps the selection it
+ * opened with, whatever its parent renders meanwhile. Assets in use are listed with "Can't delete:
+ * used in {n} places" and skipped; while the usages of an asset could not be read, it is unknown,
+ * not unused, and "Move to trash" waits for "Try again".
  */
 export function BulkTrashAssetsDialog({
   open,
-  assets,
+  assets: selected,
   onClose,
   onDone,
 }: {
@@ -235,32 +237,52 @@ export function BulkTrashAssetsDialog({
   const data = useData();
   const toasts = useToasts();
   const router = useAdminRouter();
-  const [usedIn, setUsedIn] = useState<ReadonlyMap<string, number> | null>(null);
+  // The dialog is mounted when it opens: the selection of that moment.
+  const [assets] = useState(selected);
+  // The usages of each asset; `null` for an asset whose read failed.
+  const [usedIn, setUsedIn] = useState<ReadonlyMap<string, number | null> | null>(null);
   const [busy, setBusy] = useState(false);
   const cancelRef = useRef<HTMLButtonElement>(null);
+
+  /** `known` with the usages of every asset it does not hold yet, read one after the other. */
+  const readUsages = useCallback(
+    async (known: ReadonlyMap<string, number | null>) => {
+      const counts = new Map(known);
+      for (const asset of assets) {
+        if (typeof counts.get(asset.id) === "number") continue;
+        try {
+          const usages = await data.read("asset_usages", { asset: asset.id });
+          counts.set(asset.id, usages.total);
+        } catch {
+          counts.set(asset.id, null);
+        }
+      }
+      return counts;
+    },
+    [assets, data],
+  );
 
   useEffect(() => {
     if (!open) return undefined;
     // `as boolean`: the cleanup sets it, which the narrowing of TypeScript does not see.
     let active = true as boolean;
-    void (async () => {
-      const counts = new Map<string, number>();
-      for (const asset of assets) {
-        try {
-          const usages = await data.read("asset_usages", { asset: asset.id });
-          counts.set(asset.id, usages.total);
-        } catch {
-          counts.set(asset.id, 0);
-        }
-      }
+    void readUsages(new Map()).then((counts) => {
       if (active) setUsedIn(counts);
-    })();
+    });
     return () => {
       active = false;
     };
-  }, [open, assets, data]);
+  }, [open, readUsages]);
 
-  const deletable = assets.filter((asset) => (usedIn?.get(asset.id) ?? 0) === 0);
+  /** "Try again": reads the usages that failed. */
+  const retry = async () => {
+    const known = usedIn ?? new Map<string, number | null>();
+    setUsedIn(null);
+    setUsedIn(await readUsages(known));
+  };
+
+  const unknown = usedIn !== null && assets.some((asset) => usedIn.get(asset.id) === null);
+  const deletable = assets.filter((asset) => usedIn?.get(asset.id) === 0);
 
   const remove = async () => {
     if (busy) return;
@@ -269,12 +291,15 @@ export function BulkTrashAssetsDialog({
       data.dispatch("asset_delete", { asset: asset.id }),
     );
     setBusy(false);
-    toasts.success(t("list.bulkTrash.done", { k: result.succeeded.length }), {
-      label: t("trash.view"),
-      onClick: () => {
-        void router.navigate("/admin/trash");
-      },
-    });
+    if (result.succeeded.length > 0) {
+      toasts.success(t("list.bulkTrash.done", { k: result.succeeded.length }), {
+        label: t("trash.view"),
+        onClick: () => {
+          void router.navigate("/admin/trash");
+        },
+      });
+    }
+    if (result.failed.length > 0) toasts.error(t("error.actionFailed"));
     onDone();
   };
 
@@ -288,21 +313,36 @@ export function BulkTrashAssetsDialog({
       description={t("assets.bulkTrash.text")}
       initialFocus={cancelRef}
       body={
-        <ul aria-busy={usedIn === null ? true : undefined} className="flex flex-col gap-2">
-          {assets.map((asset) => {
-            const count = usedIn?.get(asset.id) ?? 0;
-            return (
-              <li key={asset.id} className="flex flex-col">
-                <span className="text-base font-medium text-text">{asset.filename}</span>
-                {count > 0 ? (
-                  <span className="text-sm text-danger">
-                    {t("list.bulkTrash.skipped", { n: count })}
-                  </span>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
+        <div className="flex flex-col gap-3">
+          <ul aria-busy={usedIn === null ? true : undefined} className="flex flex-col gap-2">
+            {assets.map((asset) => {
+              const count = usedIn?.get(asset.id);
+              return (
+                <li key={asset.id} className="flex flex-col">
+                  <span className="text-base font-medium text-text">{asset.filename}</span>
+                  {typeof count === "number" && count > 0 ? (
+                    <span className="text-sm text-danger">
+                      {t("list.bulkTrash.skipped", { n: count })}
+                    </span>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+          {unknown ? (
+            <div role="alert" className="flex items-center justify-between gap-2">
+              <span className="text-sm text-danger">{t("error.actionFailed")}</span>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  void retry();
+                }}
+              >
+                {t("common.tryAgain")}
+              </Button>
+            </div>
+          ) : null}
+        </div>
       }
     >
       <Button ref={cancelRef} onClick={onClose}>
@@ -311,7 +351,7 @@ export function BulkTrashAssetsDialog({
       <Button
         variant="danger"
         busy={busy}
-        disabled={usedIn === null || deletable.length === 0}
+        disabled={usedIn === null || unknown || deletable.length === 0}
         onClick={() => {
           void remove();
         }}

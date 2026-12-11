@@ -3152,6 +3152,11 @@ export namespace ReadAssetGetOutput {
 
 export namespace ReadAssetListInput {
   /**
+   * An asset type; wire form `image`, `document`, `video`, `other`.
+   */
+  export type AssetKind = ("image" | "document" | "video" | "other")
+
+  /**
    * Lists the assets of the library: by folder, text, type or missing alt text on a site, sorted by created_at, filename or size, 50 per page. Needs the capability assets.view.
    */
   export interface Root {
@@ -3185,6 +3190,12 @@ export namespace ReadAssetListInput {
    * The asset's kind.
    */
   type?: ("image" | "document" | "video" | "other")
+  /**
+   * Several kinds, at least one: the assets whose kind is one of them. With `type`, both apply.
+   * 
+   * @minItems 1
+   */
+  types?: [AssetKind, ...(AssetKind)[]]
   }
 }
 

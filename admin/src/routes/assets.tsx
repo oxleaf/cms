@@ -189,8 +189,8 @@ export default function View({ props }: ViewProps) {
     if (result.failed.length > 0) toasts.error(t("error.actionFailed"));
   };
 
+  // "Delete folder" needs `assets.upload` (assets.md TC-ASSETS-07): without it, no folder menu.
   const folderActions = (row: FolderRow): readonly MenuItem[] => {
-    if (!mayUpload) return [];
     const empty = row.asset_count === 0 && row.folder_count === 0;
     return [
       {
@@ -302,7 +302,7 @@ export default function View({ props }: ViewProps) {
             folders={folders}
             selected={folder}
             onSelect={openFolder}
-            actions={folderActions}
+            {...(mayUpload ? { actions: folderActions } : {})}
             onDropAssets={(target, ids) => {
               void moveDropped(target, ids);
             }}

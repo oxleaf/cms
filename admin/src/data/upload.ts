@@ -1,19 +1,12 @@
 // Uploads: for each file the read `upload_url`, one PUT of the file to the signed URL it returns
-// (without credentials), then `CreateAsset`. The bytes never pass through `/admin/api/`. At most
-// three files transfer at once.
+// (without credentials), then `CreateAsset`. The bytes never pass through `/admin/api/`. The queue
+// of `src/app/uploads.ts` runs at most three files at once.
 
-import type { AdminData } from "./client";
+import type { AdminData, CallOptions } from "./client";
 import type { ActionAssetCreateOutput } from "./contract.gen";
 import { AdminError, fieldProblems } from "./errors";
 
 export type UploadState = "waiting" | "uploading" | "processing" | "done" | "failed";
-
-export interface UploadItem {
-  file: File;
-  state: UploadState;
-  /** 0 to 100 while the file transfers. */
-  progress: number;
-}
 
 /** An asset as `CreateAsset` returns it. */
 export type UploadedAsset = ActionAssetCreateOutput.Root["asset"];
@@ -133,13 +126,15 @@ export type UploadOutcome =
 
 /**
  * Uploads one file into `folder`: `upload_url`, the PUT, then `CreateAsset`. `onStep` sees each
- * state and the transfer's progress. A failed step dispatches nothing further.
+ * state and the transfer's progress; `createOptions` go with `CreateAsset` (the queue's batch). A
+ * failed step dispatches nothing further.
  */
 export async function uploadOne(
   data: AdminData,
   file: File,
   folder: string,
   onStep: (state: UploadState, progress: number) => void = () => {},
+  createOptions: CallOptions = {},
 ): Promise<UploadOutcome> {
   try {
     onStep("uploading", 0);
@@ -152,7 +147,7 @@ export async function uploadOne(
       onStep("uploading", percent);
     });
     onStep("processing", 100);
-    const created = await data.dispatch("asset_create", { upload: target.upload });
+    const created = await data.dispatch("asset_create", { upload: target.upload }, createOptions);
     return {
       ok: true,
       asset: created.asset,
@@ -161,51 +156,4 @@ export async function uploadOne(
   } catch (error) {
     return { ok: false, problem: problemOf(error) };
   }
-}
-
-/**
- * Runs `work` for every entry of `items`, at most `MAX_PARALLEL_UPLOADS` at a time, in order.
- */
-export async function inParallel<T>(
-  items: readonly T[],
-  work: (item: T) => Promise<void>,
-): Promise<void> {
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const item = items[next];
-      next += 1;
-      if (item !== undefined) await work(item);
-    }
-  };
-  await Promise.all(
-    Array.from({ length: Math.min(MAX_PARALLEL_UPLOADS, items.length) }, () => worker()),
-  );
-}
-
-/**
- * Uploads `files` into `folder`. `onChange` sees every state change; the promise resolves with
- * the items once every file is done or failed.
- */
-export async function uploadFiles(
-  data: AdminData,
-  files: readonly File[],
-  folder: string | null,
-  onChange: (items: readonly UploadItem[]) => void = () => {},
-): Promise<UploadItem[]> {
-  const items: UploadItem[] = files.map((file) => ({ file, state: "waiting", progress: 0 }));
-  const changed = () => {
-    onChange(items.map((item) => ({ ...item })));
-  };
-  await inParallel(items, async (item) => {
-    const outcome = await uploadOne(data, item.file, folder ?? "", (state, progress) => {
-      item.state = state;
-      item.progress = progress;
-      changed();
-    });
-    item.state = outcome.ok ? "done" : "failed";
-    if (outcome.ok) item.progress = 100;
-    changed();
-  });
-  return items;
 }

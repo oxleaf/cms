@@ -83,8 +83,8 @@ export function assetFieldLabel(key: string, schema: SchemaDescription | null): 
 /**
  * The form of an asset: "Filename" (the extension shown, not editable), "Folder", the fieldset
  * "Alt text" with one input per site the user may view (read only where the user may not write
- * it), "Credit" and "Save", with the conflict and trashed dialogs of 7.3. The focal point is
- * edited beside it on the asset detail.
+ * it), "Credit" and "Save" (only with `assets.edit`), with the conflict and trashed dialogs of
+ * 7.3. The focal point is edited beside it on the asset detail.
  */
 export function AssetMetaForm({
   form,
@@ -122,7 +122,7 @@ export function AssetMetaForm({
 
   const onSubmit = (event: SubmitEvent) => {
     event.preventDefault();
-    void form.save();
+    if (mayEdit) void form.save();
   };
 
   const error = (path: string, describedId: string) => {
@@ -231,11 +231,13 @@ export function AssetMetaForm({
           {error("credit", `${id}-credit-error`)}
         </div>
 
-        <div>
-          <Button type="submit" variant="primary" busy={saving}>
-            {t("leaf.save")}
-          </Button>
-        </div>
+        {mayEdit ? (
+          <div>
+            <Button type="submit" variant="primary" busy={saving}>
+              {t("leaf.save")}
+            </Button>
+          </div>
+        ) : null}
       </form>
       <ConflictDialogs
         conflict={form.conflict}

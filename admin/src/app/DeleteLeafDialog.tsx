@@ -31,27 +31,42 @@ function passesItem(path: string): boolean {
   return parseFieldPath(path).some((segment) => "uid" in segment);
 }
 
-/** The usage rows with the documents their labels need, read with `leaf_get`. */
+/** At most this many `leaf_get` reads for usage labels run at once. */
+const DOCUMENT_READS = 4;
+
+/** A usage row with the document its labels need: `leaf_get` when a path passes a block. */
+async function withDocument(data: AdminData, row: UsageRow): Promise<UsageRow> {
+  if (!row.paths.some((path) => passesItem(path.field_path))) return row;
+  const live = row.paths.every((path) => path.in_draft === false);
+  try {
+    const doc = await data.read("leaf_get", {
+      leaf: row.leaf,
+      site: row.site,
+      ...(live ? { variant: "live" as const } : {}),
+    });
+    return { ...row, fields: (doc as { fields?: Fields }).fields ?? {} };
+  } catch {
+    return row;
+  }
+}
+
+/** The usage rows with the documents their labels need, at most `DOCUMENT_READS` reads at once. */
 export async function withDocuments(
   data: AdminData,
   rows: readonly UsageRow[],
 ): Promise<UsageRow[]> {
-  return Promise.all(
-    rows.map(async (row) => {
-      if (!row.paths.some((path) => passesItem(path.field_path))) return row;
-      const live = row.paths.every((path) => path.in_draft === false);
-      try {
-        const doc = await data.read("leaf_get", {
-          leaf: row.leaf,
-          site: row.site,
-          ...(live ? { variant: "live" as const } : {}),
-        });
-        return { ...row, fields: (doc as { fields?: Fields }).fields ?? {} };
-      } catch {
-        return row;
-      }
-    }),
-  );
+  const out = [...rows];
+  let next = 0;
+  const worker = async () => {
+    while (next < rows.length) {
+      const index = next;
+      next += 1;
+      const row = rows[index];
+      if (row !== undefined) out[index] = await withDocument(data, row);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(DOCUMENT_READS, rows.length) }, worker));
+  return out;
 }
 
 /** A usage's field path as labels joined by " › ": "Blocks › Call to action › Link". */

@@ -62,6 +62,8 @@ export function reloadAfter(
       // The tree loads the children of every expanded item again under the new `root`.
       return view === "panel.tree" && TREE_ACTIONS.has(action) ? ["root"] : "all";
     case "asset.detail":
+      // `DeleteAsset`: the control navigates to the asset's folder in the library.
+      if (action === "asset_delete") return "none";
       return action === "asset_update" || action === "asset_move" ? ["asset", "usages"] : "all";
     case "user.detail":
       return USER_ACTIONS.has(action) ? ["user", "tokens"] : "all";

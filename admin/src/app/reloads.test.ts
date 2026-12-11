@@ -56,3 +56,8 @@ test("the reloads of several actions merge into one", () => {
   expect(mergeReloads(["root"], "all")).toBe("all");
   expect(mergeReloads("none", "none")).toBe("none");
 });
+
+test("moving the shown asset to the trash reloads nothing: the control goes to the library", () => {
+  expect(reloadAfter("asset_delete", { asset: "a" }, "asset.detail", "asset.detail")).toBe("none");
+  expect(reloadAfter("asset_delete", { asset: "a" }, "assets", "assets")).toBe("all");
+});

@@ -116,12 +116,17 @@ function PickerBody({
     const input: ReadAssetListInput.Root = { page: pageNumber, per_page: PER_PAGE };
     if (filters.folder !== null) input.folder = filters.folder;
     if (filters.q !== "") input.q = filters.q;
+    // "All types" of a field that accepts some kinds asks the server for those kinds, so the
+    // total counts only what the picker lists.
     if (filters.type !== ALL) input.type = filters.type as Kind;
+    else if (accepted.length < KINDS.length) {
+      const [first, ...rest] = accepted;
+      if (first !== undefined) input.types = [first, ...rest];
+    }
     try {
       const out = await data.read("asset_list", input);
       if (mine !== request.current) return [];
-      const rows =
-        filters.type === ALL ? out.items.filter((row) => accepted.includes(row.kind)) : out.items;
+      const rows = out.items;
       setPage((previous) => ({
         rows: append && previous !== null ? [...previous.rows, ...rows] : rows,
         total: out.total,
