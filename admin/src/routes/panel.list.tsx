@@ -332,6 +332,18 @@ export default function View({ props }: ViewProps) {
     else next["page"] = String(page);
     navigate(next);
   };
+  // A page past the last one (a stale `?page=` link, or a bulk delete that emptied the last page)
+  // has no rows to show: the list goes to its last page in place.
+  const pastEnd = rows.items.length === 0 && rows.total > 0 && rows.page > pages;
+  useEffect(() => {
+    if (!pastEnd) return;
+    const next = { ...query };
+    if (pages <= 1) delete next["page"];
+    else next["page"] = String(pages);
+    void router.navigate(`/admin/sites/${site}/panels/${handle}${searchOf(next)}`, {
+      replace: true,
+    });
+  }, [pastEnd, pages, query, router, site, handle]);
 
   const allSelected = rows.items.length > 0 && rows.items.every((row) => selected.has(row.leaf));
   const someSelected = rows.items.some((row) => selected.has(row.leaf));
@@ -437,7 +449,9 @@ export default function View({ props }: ViewProps) {
             {selected.size > 0 ? t("list.selected", { n: selected.size }) : ""}
           </div>
 
-          {rows.total === 0 ? (
+          {pastEnd ? (
+            <div aria-busy="true" className="flex flex-col gap-3" />
+          ) : rows.total === 0 ? (
             <div className="flex flex-col items-start gap-3 py-8">
               <p className="text-base text-text">
                 {t("list.filteredEmpty", { plural: pluralLabel })}

@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useData } from "../data/context";
+import { slugClashes } from "../data/errors";
 import { contentTypeOf, useSchema, siteOf } from "../data/schema";
 import { t } from "../i18n";
 import { PICKER_SEARCH_DEBOUNCE_MS } from "../lib/timing";
@@ -39,10 +40,14 @@ export interface MoveStart {
   position: Position;
 }
 
+/** The answer of `move_preview` for one parent and position: the changes, or why it failed. */
+type Preview = { key: string; changes: readonly UrlChange[] } | { key: string; failure: unknown };
+
 /**
  * The move dialog of a tree panel: choose the new parent and the position, see which URLs change,
  * then move. Invalid parents (the leaf, its descendants, parents whose type does not allow the
- * leaf's type) are never offered.
+ * leaf's type) are never offered. Until `move_preview` answered with the changes, "Move" stays
+ * disabled: a refusal shows its reason, a failed read the load error with "Try again".
  */
 export function MoveDialog({
   open,
@@ -73,9 +78,7 @@ export function MoveDialog({
   const [position, setPosition] = useState<Position>(start?.position ?? "last");
   const [found, setFound] = useState<readonly TreeLeaf[] | null>(null);
   const [searching, setSearching] = useState(false);
-  const [preview, setPreview] = useState<{ key: string; changes: readonly UrlChange[] } | null>(
-    null,
-  );
+  const [preview, setPreview] = useState<Preview | null>(null);
   const [step, setStep] = useState<"choose" | "impact">(
     start === undefined || start === null ? "choose" : "impact",
   );
@@ -153,26 +156,38 @@ export function MoveDialog({
   const parentId = parent?.leaf ?? null;
   const positionKey = JSON.stringify(position);
   const previewKey = parentId === null ? null : `${parentId}|${positionKey}`;
-  const changes = preview !== null && preview.key === previewKey ? preview.changes : null;
+  const current = preview !== null && preview.key === previewKey ? preview : null;
+  const changes = current !== null && "changes" in current ? current.changes : null;
+  const failed = current !== null && "failure" in current;
+  // The error `MoveLeaf` would fail with: a `slug_taken` refusal has a UX text and its paths.
+  const clashes = current !== null && "failure" in current ? slugClashes(current.failure) : null;
+  const readPreview = useCallback(
+    (key: string, to: string, at: Position): Promise<Preview> =>
+      data.read("move_preview", { leaf: leaf.leaf, parent: to, position: at }).then(
+        (result): Preview => ({ key, changes: result.changes }),
+        (failure: unknown): Preview => ({ key, failure }),
+      ),
+    [data, leaf.leaf],
+  );
   useEffect(() => {
     if (!open || parentId === null || previewKey === null) return undefined;
     let active = true;
-    data
-      .read("move_preview", {
-        leaf: leaf.leaf,
-        parent: parentId,
-        position: JSON.parse(positionKey) as Position,
-      })
-      .then((result) => {
-        if (active) setPreview({ key: previewKey, changes: result.changes });
-      })
-      .catch(() => {
-        if (active) setPreview({ key: previewKey, changes: [] });
-      });
+    void readPreview(previewKey, parentId, JSON.parse(positionKey) as Position).then((next) => {
+      if (active) setPreview(next);
+    });
     return () => {
       active = false;
     };
-  }, [data, open, leaf.leaf, parentId, positionKey, previewKey]);
+  }, [open, parentId, positionKey, previewKey, readPreview]);
+  /** "Try again": reads the impact of the chosen parent and position again. */
+  const retry = () => {
+    if (parentId === null || previewKey === null) return;
+    setPreview(null);
+    void readPreview(previewKey, parentId, position).then((next) => {
+      // A preview of a parent or position chosen meanwhile is newer: it stays.
+      setPreview((previous) => (previous === null || previous.key === next.key ? next : previous));
+    });
+  };
 
   useEffect(() => {
     if (step === "impact") impactRef.current?.focus();
@@ -212,6 +227,25 @@ export function MoveDialog({
     parent === null
       ? null
       : { value: parent.leaf, label: parent.title === "" ? t("common.untitled") : parent.title };
+  const failure = !failed ? null : clashes === null ? (
+    <div role="alert" className="flex items-center justify-between gap-2">
+      <span className="text-sm text-danger">{t("error.actionFailed")}</span>
+      <Button variant="ghost" onClick={retry}>
+        {t("common.tryAgain")}
+      </Button>
+    </div>
+  ) : (
+    <div role="alert" className="flex flex-col gap-1">
+      <p className="text-sm text-danger">{t("validation.slug.taken")}</p>
+      <ul className="flex flex-col gap-1 text-sm text-text">
+        {clashes.map((clash) => (
+          <li key={`${clash.site}-${clash.path}`}>
+            {siteName(clash.site)}: {clash.path}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 
   return (
     <Dialog
@@ -245,6 +279,7 @@ export function MoveDialog({
               setPosition(value);
             }}
           />
+          {failure}
           <div className="flex justify-end gap-2">
             <Button onClick={onClose}>{t("common.cancel")}</Button>
             <Button
@@ -287,6 +322,7 @@ export function MoveDialog({
               </p>
             )}
           </div>
+          {failure}
           <div className="flex justify-end gap-2">
             <Button
               variant="primary"

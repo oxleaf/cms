@@ -1,0 +1,104 @@
+import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { AdminError } from "../data/errors";
+import { setMessages } from "../i18n";
+import english from "../i18n/locales/en.json";
+import { createDataStub, type Answer } from "../../tests/stubs/data";
+import { FormProviders } from "../../tests/stubs/providers";
+import { id } from "../../tests/ux";
+import { DeleteLeafDialog } from "./DeleteLeafDialog";
+
+beforeAll(() => {
+  setMessages("en", english);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+function renderDialog(answers: Record<string, Answer>) {
+  const data = createDataStub(answers);
+  const onDeleted = vi.fn();
+  render(
+    <FormProviders data={data}>
+      <DeleteLeafDialog
+        open
+        onClose={() => {}}
+        leaf={id("leaf.about")}
+        title="About us"
+        groupName="Demo"
+        onDeleted={onDeleted}
+      />
+    </FormProviders>,
+  );
+  return { data, onDeleted };
+}
+
+const checks = (data: ReturnType<typeof createDataStub>) =>
+  data.calls.filter((call) => call.name === "leaf_delete_check").length;
+
+test("a failed delete check is unknown, never nothing to warn about: Move to trash stays disabled until Try again reads the child count", async () => {
+  let reads = 0;
+  const { data } = renderDialog({
+    leaf_delete_check: () => {
+      reads += 1;
+      return reads === 1
+        ? Promise.reject(new AdminError("network", 0, "offline"))
+        : Promise.resolve({ child_count: 1, blocking: [], total: 0 });
+    },
+  });
+  const dialog = await screen.findByRole("alertdialog", { name: "Move About us to the trash?" });
+
+  const alert = await within(dialog).findByRole("alert");
+  expect(alert.textContent).toContain("Something went wrong. Try again.");
+  expect(within(dialog).getByRole("button", { name: "Move to trash" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+
+  const user = userEvent.setup();
+  await user.click(within(alert).getByRole("button", { name: "Try again" }));
+
+  expect(await within(dialog).findByText("1 child item is moved to the trash too.")).toBeTruthy();
+  expect(within(dialog).queryByRole("alert")).toBeNull();
+  const confirm = within(dialog).getByRole("button", { name: "Move to trash" });
+  expect(confirm).toHaveProperty("disabled", true);
+  await user.click(
+    within(dialog).getByRole("checkbox", {
+      name: "I understand that 1 child item is moved to the trash too.",
+    }),
+  );
+  expect(confirm).toHaveProperty("disabled", false);
+  expect(checks(data)).toBe(2);
+});
+
+test("a delete refused as in use whose check then fails shows the load error instead of the old confirmation", async () => {
+  let reads = 0;
+  const { data, onDeleted } = renderDialog({
+    leaf_delete_check: () => {
+      reads += 1;
+      return reads === 1
+        ? Promise.resolve({ child_count: 0, blocking: [], total: 0 })
+        : Promise.reject(new AdminError("internal", 500, "boom"));
+    },
+    leaf_delete: () => Promise.reject(new AdminError("in_use", 409, "In use.")),
+  });
+  const dialog = await screen.findByRole("alertdialog", { name: "Move About us to the trash?" });
+  const confirm = within(dialog).getByRole("button", { name: "Move to trash" });
+  await vi.waitFor(() => {
+    expect(confirm).toHaveProperty("disabled", false);
+  });
+
+  await userEvent.setup().click(confirm);
+
+  const alert = await within(dialog).findByRole("alert");
+  expect(alert.textContent).toContain("Something went wrong. Try again.");
+  expect(within(dialog).getByRole("button", { name: "Move to trash" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  expect(checks(data)).toBe(2);
+  expect(onDeleted).not.toHaveBeenCalled();
+});

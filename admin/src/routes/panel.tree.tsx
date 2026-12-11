@@ -145,7 +145,13 @@ export default function View({ props }: ViewProps) {
     [root, searching],
   );
   const [active, setActive] = useState<string | null>(null);
-  const [menuFor, setMenuFor] = useState<string | null>(null);
+  const [menuFor, setMenuForState] = useState<string | null>(null);
+  // The row whose actions menu is open, set with it: a closing menu reads it when it returns focus.
+  const openMenu = useRef<string | null>(null);
+  const setMenuFor = (id: string | null) => {
+    openMenu.current = id;
+    setMenuForState(id);
+  };
   const [focusRequest, setFocusRequest] = useState<{ id: string; seq: number } | null>(null);
   const [moving, setMoving] = useState<{ row: TreeRow; start: MoveStart | null } | null>(null);
   const [deleting, setDeleting] = useState<TreeRow | null>(null);
@@ -301,9 +307,17 @@ export default function View({ props }: ViewProps) {
     open(id);
   };
 
-  // Search: 250 ms after the last keystroke; clearing it restores the stored expand state.
+  // Search: 250 ms after the last keystroke; clearing it restores the stored expand state. The
+  // field follows `q` when a navigation changes it (a sidebar link to this panel drops it).
   const [text, setText] = useState(q);
+  const sent = useRef(q);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (q !== sent.current) {
+      sent.current = q;
+      setText(q);
+    }
+  }, [q]);
   useEffect(
     () => () => {
       if (timer.current !== null) clearTimeout(timer.current);
@@ -315,6 +329,7 @@ export default function View({ props }: ViewProps) {
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = setTimeout(() => {
       timer.current = null;
+      sent.current = value.trim();
       const next = { ...query };
       if (value.trim() === "") delete next["q"];
       else next["q"] = value.trim();
@@ -406,17 +421,20 @@ export default function View({ props }: ViewProps) {
             setMoving({ row, start: null });
           },
         },
+        // A search shows only the matches and their ancestors, so the siblings next to a row are
+        // not known: reordering waits for the search to be cleared, as dragging does.
         {
           label: t("tree.moveUp"),
-          disabled: previous === undefined,
+          disabled: searching || previous === undefined,
           onSelect: () => {
-            if (previous !== undefined) void reorder(row, { before: previous.leaf });
+            if (!searching && previous !== undefined) void reorder(row, { before: previous.leaf });
           },
         },
         {
           label: t("tree.moveDown"),
-          disabled: next === undefined && !moreFollow,
+          disabled: searching || (next === undefined && !moreFollow),
           onSelect: () => {
+            if (searching) return;
             if (next !== undefined) void reorder(row, { after: next.leaf });
             else if (moreFollow && row.parent !== null) {
               // The next sibling is on the level's next page: load it, then move after it.
@@ -466,10 +484,22 @@ export default function View({ props }: ViewProps) {
     dragRef.current = next;
     setDrag(next);
   };
+  // Set when a drag ends, so the click of the same gesture does not open the row's leaf.
   const suppressClick = useRef(false);
   const wrapper = useRef<HTMLDivElement>(null);
+  // Removes the window listeners of the drag in progress; called when it ends and on unmount.
+  const endDragListeners = useRef<(() => void) | null>(null);
+  useEffect(
+    () => () => {
+      endDragListeners.current?.();
+    },
+    [],
+  );
 
   const onRowPointerDown = (row: TreeRow, event: ReactPointerEvent<HTMLDivElement>) => {
+    // A new gesture: a click it ends with is its own. When the previous drag ended away from a
+    // title, no click took the flag it left.
+    suppressClick.current = false;
     if (!canMove || searching || event.button !== 0 || row.leaf === rootRow?.leaf) return;
     if ((event.target as HTMLElement).closest("button, a") !== null) return;
     dragState.current = { leaf: row.leaf, x: event.clientX, y: event.clientY, moved: false };
@@ -518,9 +548,14 @@ export default function View({ props }: ViewProps) {
             : { top: position === "before" ? top - 1 : top + rect.height - 1, height: 2 },
       });
     };
-    const onUp = () => {
+    const stop = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      endDragListeners.current = null;
+    };
+    const onUp = () => {
+      stop();
       const state = dragState.current;
       const current = dragRef.current;
       dragState.current = null;
@@ -530,8 +565,17 @@ export default function View({ props }: ViewProps) {
         if (current !== null && current.valid && current.target !== null) drop(current);
       }
     };
+    // The browser took the pointer (a scroll, a system gesture): the drag ends without a drop.
+    const onCancel = () => {
+      stop();
+      dragState.current = null;
+      updateDrag(null);
+    };
+    endDragListeners.current?.();
+    endDragListeners.current = stop;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
   };
 
   const drop = (current: Drag) => {
@@ -685,8 +729,12 @@ export default function View({ props }: ViewProps) {
           }}
           triggerTabIndex={-1}
           triggerClassName="inline-flex size-7 items-center justify-center rounded-md text-muted hover:bg-surface-sunken data-popup-open:bg-surface-sunken"
+          // The popup leaves a frame after the menu closes. When another row's menu opened in
+          // that frame, focus stays there: taking it back would close that menu (focus-out).
           finalFocus={() =>
-            document.querySelector<HTMLElement>(`[data-tree-id="${row.leaf}"]`) ?? true
+            openMenu.current !== null && openMenu.current !== row.leaf
+              ? false
+              : (document.querySelector<HTMLElement>(`[data-tree-id="${row.leaf}"]`) ?? true)
           }
           trigger={<Icon icon={Ellipsis} name="ellipsis" />}
           items={menuItems(row)}

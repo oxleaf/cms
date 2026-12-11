@@ -160,6 +160,29 @@ export function conflictReason(error: AdminError): string | null {
   return typeof reason === "string" ? reason : null;
 }
 
+/** One URL path that a sibling already uses: an entry of a `slug_taken` conflict's `clashes`. */
+export interface SlugClash {
+  site: string;
+  path: string;
+}
+
+/**
+ * The clashes of a `conflict` error with reason `slug_taken` (multisite.md 4.3, check 10); `null`
+ * for any other error.
+ */
+export function slugClashes(error: unknown): SlugClash[] | null {
+  if (!(error instanceof AdminError) || error.kind !== "conflict") return null;
+  if (conflictReason(error) !== "slug_taken") return null;
+  const details = error.payload["details"];
+  const list = isRecord(details) ? details["clashes"] : undefined;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((entry: unknown) =>
+    isRecord(entry) && typeof entry["site"] === "string" && typeof entry["path"] === "string"
+      ? [{ site: entry["site"], path: entry["path"] }]
+      : [],
+  );
+}
+
 /** What a failed screen load shows. */
 export type ScreenErrorView = "sign_in" | "denied" | "not_found" | "not_allowed" | "load";
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useData } from "../data/context";
 import { AdminError } from "../data/errors";
 import { siteOf, useSchema, type SchemaDescription } from "../data/schema";
@@ -89,7 +89,8 @@ export function usageLabel(
 /**
  * Moving a leaf and its subtree to the trash: the confirmation, with the number of child items
  * and a required checkbox when there are any; or, when something outside the subtree uses it, the
- * places that use it and only "Close".
+ * places that use it and only "Close". While the check cannot be read, the dialog shows the load
+ * error with "Try again" and "Move to trash" stays disabled.
  */
 export function DeleteLeafDialog({
   open,
@@ -112,32 +113,36 @@ export function DeleteLeafDialog({
   const toasts = useToasts();
   const router = useAdminRouter();
   // `total` counts every blocking usage; `blocking` holds only those in leaves the user may view.
-  const [check, setCheck] = useState<{
-    childCount: number;
-    blocking: readonly UsageRow[];
-    total: number;
-  } | null>(null);
+  // `failed`: the check could not be read, so the dialog knows neither (admin-architecture 11.1).
+  const [check, setCheck] = useState<
+    { childCount: number; blocking: readonly UsageRow[]; total: number } | "failed" | null
+  >(null);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const cancelRef = useRef<HTMLButtonElement>(null);
+
+  /** The delete check with the documents its usage labels need, or "failed". */
+  const readCheck = useCallback(async () => {
+    try {
+      const result = await data.read("leaf_delete_check", { leaf });
+      const blocking = await withDocuments(data, result.blocking);
+      return { childCount: result.child_count, blocking, total: result.total };
+    } catch {
+      return "failed" as const;
+    }
+  }, [data, leaf]);
 
   // The dialog is mounted when it opens, so its state starts empty.
   useEffect(() => {
     if (!open) return undefined;
     let active = true;
-    data
-      .read("leaf_delete_check", { leaf })
-      .then(async (result) => {
-        const blocking = await withDocuments(data, result.blocking);
-        if (active) setCheck({ childCount: result.child_count, blocking, total: result.total });
-      })
-      .catch(() => {
-        if (active) setCheck({ childCount: 0, blocking: [], total: 0 });
-      });
+    void readCheck().then((result) => {
+      if (active) setCheck(result);
+    });
     return () => {
       active = false;
     };
-  }, [open, data, leaf]);
+  }, [open, readCheck]);
 
   const remove = async () => {
     if (busy) return;
@@ -159,11 +164,7 @@ export function DeleteLeafDialog({
     setBusy(false);
     if (inUse) {
       // Something started to use the subtree since the dialog opened: show where.
-      const again = await data.read("leaf_delete_check", { leaf }).catch(() => null);
-      if (again !== null) {
-        const blocking = await withDocuments(data, again.blocking);
-        setCheck({ childCount: again.child_count, blocking, total: again.total });
-      }
+      setCheck(await readCheck());
       return;
     }
     if (result === undefined) return;
@@ -177,8 +178,9 @@ export function DeleteLeafDialog({
     onDeleted(leaf);
   };
 
-  const blocked = check !== null && check.total > 0;
-  const childCount = check?.childCount ?? 0;
+  const loaded = check === null || check === "failed" ? null : check;
+  const blocked = loaded !== null && loaded.total > 0;
+  const childCount = loaded?.childCount ?? 0;
   const siteName = (handle: string): string =>
     (schema === null ? null : siteOf(schema, handle))?.site.name ?? handle;
 
@@ -190,12 +192,25 @@ export function DeleteLeafDialog({
       }}
       title={blocked ? t("leaf.cantDelete", { title }) : t("leaf.trash.title", { title })}
       initialFocus={cancelRef}
-      {...(blocked || check === null
+      {...(blocked || loaded === null
         ? {}
         : { description: t("leaf.trash.text", { title, group: groupName }) })}
       body={
         check === null ? (
           <p aria-busy="true" className="text-base text-muted" />
+        ) : check === "failed" ? (
+          <div role="alert" className="flex items-center justify-between gap-2">
+            <span className="text-sm text-danger">{t("error.actionFailed")}</span>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setCheck(null);
+                void readCheck().then(setCheck);
+              }}
+            >
+              {t("common.tryAgain")}
+            </Button>
+          </div>
         ) : blocked ? (
           <div className="flex flex-col gap-2">
             <p className="text-base font-medium text-text">{t("leaf.usedIn")}</p>
@@ -233,7 +248,7 @@ export function DeleteLeafDialog({
           <Button
             variant="danger"
             busy={busy}
-            disabled={check === null || (childCount > 0 && !confirmed)}
+            disabled={loaded === null || (childCount > 0 && !confirmed)}
             onClick={() => {
               void remove();
             }}

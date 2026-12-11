@@ -1,7 +1,7 @@
 // The dialogs of a list panel's bulk actions: publish, unpublish and move to the trash, one
 // action per item in row order.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useData } from "../data/context";
 import { messageArgs } from "../form/messages";
 import { runBulk } from "../data/bulk";
@@ -211,7 +211,8 @@ export function BulkUnpublishDialog({
 
 /**
  * "Move {n} items to the trash?": items whose subtree is used outside it are listed as "Can't
- * delete" and skipped.
+ * delete" and skipped. While the delete check of an item could not be read, it is unknown, not
+ * unused, and "Move to trash" waits for "Try again" (admin-architecture 11.1).
  */
 export function BulkTrashDialog({
   open,
@@ -227,17 +228,17 @@ export function BulkTrashDialog({
   const data = useData();
   const toasts = useToasts();
   const router = useAdminRouter();
-  const [usedIn, setUsedIn] = useState<ReadonlyMap<string, number> | null>(null);
+  // The blocking usages of each row; `null` for a row whose check failed.
+  const [usedIn, setUsedIn] = useState<ReadonlyMap<string, number | null> | null>(null);
   const [busy, setBusy] = useState(false);
   const cancelRef = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
-    if (!open) return undefined;
-    // `as boolean`: the cleanup sets it, which the narrowing of TypeScript does not see.
-    let active = true as boolean;
-    void (async () => {
-      const counts = new Map<string, number>();
+  /** `known` with the usages of every row it does not hold yet, read one after the other. */
+  const readUsages = useCallback(
+    async (known: ReadonlyMap<string, number | null>) => {
+      const counts = new Map(known);
       for (const row of rows) {
+        if (typeof counts.get(row.leaf) === "number") continue;
         try {
           const check = await data.read("leaf_delete_check", { leaf: row.leaf });
           // `total` also counts the usages in leaves the user may not view, which `blocking`
@@ -250,17 +251,35 @@ export function BulkTrashDialog({
             ),
           );
         } catch {
-          counts.set(row.leaf, 0);
+          counts.set(row.leaf, null);
         }
       }
+      return counts;
+    },
+    [rows, data],
+  );
+
+  useEffect(() => {
+    if (!open) return undefined;
+    // `as boolean`: the cleanup sets it, which the narrowing of TypeScript does not see.
+    let active = true as boolean;
+    void readUsages(new Map()).then((counts) => {
       if (active) setUsedIn(counts);
-    })();
+    });
     return () => {
       active = false;
     };
-  }, [open, rows, data]);
+  }, [open, readUsages]);
 
-  const deletable = rows.filter((row) => (usedIn?.get(row.leaf) ?? 0) === 0);
+  /** "Try again": reads the checks that failed. */
+  const retry = async () => {
+    const known = usedIn ?? new Map<string, number | null>();
+    setUsedIn(null);
+    setUsedIn(await readUsages(known));
+  };
+
+  const unknown = usedIn !== null && rows.some((row) => usedIn.get(row.leaf) === null);
+  const deletable = rows.filter((row) => usedIn?.get(row.leaf) === 0);
 
   const remove = async () => {
     if (busy) return;
@@ -288,21 +307,36 @@ export function BulkTrashDialog({
       description={t("list.bulkTrash.text", { group: groupName })}
       initialFocus={cancelRef}
       body={
-        <ul aria-busy={usedIn === null ? true : undefined} className="flex flex-col gap-2">
-          {rows.map((row) => {
-            const count = usedIn?.get(row.leaf) ?? 0;
-            return (
-              <li key={row.leaf} className="flex flex-col">
-                <span className="text-base font-medium text-text">{titleOf(row)}</span>
-                {count > 0 ? (
-                  <span className="text-sm text-danger">
-                    {t("list.bulkTrash.skipped", { n: count })}
-                  </span>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
+        <div className="flex flex-col gap-3">
+          <ul aria-busy={usedIn === null ? true : undefined} className="flex flex-col gap-2">
+            {rows.map((row) => {
+              const count = usedIn?.get(row.leaf);
+              return (
+                <li key={row.leaf} className="flex flex-col">
+                  <span className="text-base font-medium text-text">{titleOf(row)}</span>
+                  {typeof count === "number" && count > 0 ? (
+                    <span className="text-sm text-danger">
+                      {t("list.bulkTrash.skipped", { n: count })}
+                    </span>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+          {unknown ? (
+            <div role="alert" className="flex items-center justify-between gap-2">
+              <span className="text-sm text-danger">{t("error.actionFailed")}</span>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  void retry();
+                }}
+              >
+                {t("common.tryAgain")}
+              </Button>
+            </div>
+          ) : null}
+        </div>
       }
     >
       <Button ref={cancelRef} onClick={onClose}>
@@ -311,7 +345,7 @@ export function BulkTrashDialog({
       <Button
         variant="danger"
         busy={busy}
-        disabled={usedIn === null || deletable.length === 0}
+        disabled={usedIn === null || unknown || deletable.length === 0}
         onClick={() => {
           void remove();
         }}
