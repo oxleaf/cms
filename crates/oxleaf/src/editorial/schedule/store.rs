@@ -301,6 +301,40 @@ pub(crate) async fn due(exec: &Exec<'_>, now: Timestamp) -> Result<Vec<Schedule>
     rows.into_iter().map(stored).collect()
 }
 
+/// The earliest pending time of every schedule, a publish or an unpublish, read through `exec` (the
+/// app's connection; inside a transaction its task has open, the read joins it); `None` when the
+/// table holds no schedule. One statement, whose two subqueries each read one index of the table,
+/// so it costs the same however many schedules are pending. Not counted among storage's own
+/// statements, like every statement of this table.
+///
+/// # Errors
+///
+/// The errors of the read.
+pub(crate) async fn next_due(exec: &mut Exec<'_>) -> Result<Option<Timestamp>, Error> {
+    // Two scalar subqueries rather than `MIN(a), MIN(b)` of one scan: SQLite answers a lone
+    // `MIN` of an indexed column from the index, and two aggregates in one query from a scan.
+    const NEXT_DUE: &str = "SELECT (SELECT MIN(publish_at) FROM oxleaf_schedules) AS next_publish, \
+                            (SELECT MIN(unpublish_at) FROM oxleaf_schedules) AS next_unpublish";
+    let row: Option<NextDueRow> = exec
+        .uncounted()
+        .fetch_optional(NEXT_DUE, Vec::new())
+        .await
+        .map_err(Error::from)?;
+    Ok(
+        row.and_then(|row| match (row.next_publish, row.next_unpublish) {
+            (Some(publish), Some(unpublish)) => Some(publish.min(unpublish)),
+            (publish, unpublish) => publish.or(unpublish),
+        }),
+    )
+}
+
+/// The two earliest times of [`next_due`].
+#[derive(FromRow)]
+struct NextDueRow {
+    next_publish: Option<Timestamp>,
+    next_unpublish: Option<Timestamp>,
+}
+
 /// The schedules of the localizations `keys` (leaf and site), read through `exec` (the app's
 /// connection), batched: one statement per thousand leaves. A localization without a schedule has
 /// no entry.

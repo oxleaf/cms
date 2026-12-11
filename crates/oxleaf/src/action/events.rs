@@ -157,6 +157,10 @@ event! {
         redirects_created: u32,
         /// The scheduler published it at its scheduled time.
         scheduled: bool,
+        /// The time the schedule named; `null` when `scheduled` is false. The meta's `at` is when
+        /// the publish ran, which is later on a site nobody visited (D-COST-04).
+        #[serde(default)]
+        scheduled_for: Option<Timestamp>,
     }
 }
 
@@ -171,6 +175,10 @@ event! {
         revision: u32,
         /// The scheduler unpublished it at its scheduled time.
         scheduled: bool,
+        /// The time the schedule named; `null` when `scheduled` is false. The meta's `at` is when
+        /// the unpublish ran, which is later on a site nobody visited (D-COST-04).
+        #[serde(default)]
+        scheduled_for: Option<Timestamp>,
     }
 }
 

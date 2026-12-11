@@ -7,6 +7,8 @@
 mod fixt;
 #[path = "ac/harn.rs"]
 mod harn;
+#[path = "ac/hosting.rs"]
+mod hosting;
 #[path = "ac/inertia.rs"]
 mod inertia;
 #[path = "ac/schema.rs"]

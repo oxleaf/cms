@@ -3,10 +3,11 @@ import { createDataClient } from "../data/client";
 import type { Transport, TransportResponse } from "../data/transport";
 import { setMessages } from "../i18n";
 import english from "../i18n/locales/en.json";
+import { PRESENCE_HIDDEN_GRACE_MS, PRESENCE_IDLE_MS } from "../lib/timing";
 import { createDataStub } from "../../tests/stubs/data";
 import { createToastStub, id, leafForm, uxDocument } from "../../tests/ux";
 import { actorName, conflictHandlers, createLeafConflict } from "./conflict";
-import { createLeafPresence, startPresence } from "./presence";
+import { createLeafPresence, startPresence, type PresenceOptions } from "./presence";
 import { createReauth } from "./reauth";
 
 beforeAll(() => {
@@ -149,6 +150,120 @@ test("AC-ASTATE-08 a failed poll keeps the list, and an expired session pauses p
   expect(polls).toHaveLength(4);
   presence.stop();
   expect(lists.every((names) => names.length <= 1)).toBe(true);
+});
+
+/** A document whose visibility the test switches; `visibilitychange` fires on each switch. */
+function switchableDocument(initial: DocumentVisibilityState) {
+  const events = new EventTarget();
+  const page = {
+    visibilityState: initial,
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+  };
+  return {
+    visibility: page as NonNullable<PresenceOptions["visibility"]>,
+    set(next: DocumentVisibilityState) {
+      page.visibilityState = next;
+      events.dispatchEvent(new Event("visibilitychange"));
+    },
+  };
+}
+
+/** A poller with `poll_interval_ms` 1000 whose read stub settles at once; `starts` are the times
+ * (since its start) at which a poll started. */
+function pausablePoller(visibility: PresenceOptions["visibility"], activity: EventTarget) {
+  const t0 = Date.now();
+  const starts: number[] = [];
+  const data = createDataStub({
+    presence_poll: () => {
+      starts.push(Date.now() - t0);
+      return Promise.resolve(presenceAnswer(4));
+    },
+  });
+  const presence = startPresence({
+    data,
+    leaf: id("leaf.services"),
+    site: "demo-en",
+    intervalMs: 1000,
+    epoch: () => 0,
+    saving: () => false,
+    ...(visibility === undefined ? {} : { visibility }),
+    activity,
+  });
+  return { presence, starts, now: () => Date.now() - t0 };
+}
+
+/** Every 1000 ms from `first` up to `last`, both included. */
+function everySecond(first: number, last: number): number[] {
+  const times: number[] = [];
+  for (let at = first; at <= last; at += 1000) times.push(at);
+  return times;
+}
+
+test("AC-ASTATE-30 hidden for PRESENCE_HIDDEN_GRACE_MS the poller pauses and polls at once when the document is visible again", async () => {
+  vi.useFakeTimers();
+  const page = switchableDocument("visible");
+  const { presence, starts, now } = pausablePoller(page.visibility, new EventTarget());
+
+  await vi.advanceTimersByTimeAsync(2500);
+  expect(starts).toEqual([0, 1000, 2000]);
+  const hiddenAt = now();
+  page.set("hidden");
+  await vi.advanceTimersByTimeAsync(PRESENCE_HIDDEN_GRACE_MS + 5000);
+  const whileHidden = starts.filter((at) => at > hiddenAt);
+  const visibleAt = now();
+  page.set("visible");
+  await vi.advanceTimersByTimeAsync(1500);
+  presence.stop();
+
+  // Every 1000 ms while hidden for less than the grace, then none until visible.
+  const lastBeforePause = hiddenAt + PRESENCE_HIDDEN_GRACE_MS - 500;
+  expect(whileHidden).toEqual(everySecond(3000, lastBeforePause));
+  expect(starts.filter((at) => at >= visibleAt)).toEqual([visibleAt, visibleAt + 1000]);
+});
+
+test("AC-ASTATE-31 without activity for PRESENCE_IDLE_MS the poller pauses and polls at once on the next activity", async () => {
+  vi.useFakeTimers();
+  const activity = new EventTarget();
+  const { presence, starts, now } = pausablePoller(
+    switchableDocument("visible").visibility,
+    activity,
+  );
+
+  await vi.advanceTimersByTimeAsync(5000);
+  await vi.advanceTimersByTimeAsync(300);
+  const movedAt = now();
+  activity.dispatchEvent(new Event("pointermove"));
+  await vi.advanceTimersByTimeAsync(0);
+  const afterMove = starts.length;
+  await vi.advanceTimersByTimeAsync(PRESENCE_IDLE_MS + 5000);
+  const whileIdle = starts.filter((at) => at > movedAt);
+  const keyAt = now();
+  activity.dispatchEvent(new Event("keydown"));
+  await vi.advanceTimersByTimeAsync(1500);
+  presence.stop();
+
+  // The `pointermove` outside a pause started no poll of its own.
+  expect(afterMove).toBe(6);
+  expect(starts.slice(0, afterMove)).toEqual(everySecond(0, movedAt - 300));
+  // Every 1000 ms until PRESENCE_IDLE_MS had passed since the `pointermove`, then none.
+  expect(whileIdle).toEqual(everySecond(6000, movedAt + PRESENCE_IDLE_MS - 300));
+  expect(starts.filter((at) => at >= keyAt)).toEqual([keyAt, keyAt + 1000]);
+});
+
+test("AC-ASTATE-32 a poller mounted in a hidden document sends its first poll when the document becomes visible", async () => {
+  vi.useFakeTimers();
+  const page = switchableDocument("hidden");
+  const { presence, starts, now } = pausablePoller(page.visibility, new EventTarget());
+
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(starts).toEqual([]);
+  const visibleAt = now();
+  page.set("visible");
+  await vi.advanceTimersByTimeAsync(1500);
+  presence.stop();
+
+  expect(starts).toEqual([visibleAt, visibleAt + 1000]);
 });
 
 test("AC-ASTATE-11 a poll answer from before a save is dropped", async () => {

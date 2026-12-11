@@ -39,12 +39,41 @@ Assets live on the named volume mounted at `/app/storage/app/oxleaf-assets` in e
 2. Postgres 14 or newer (the `postgres` service), or SQLite on a persistent volume with `DATABASE_URL=sqlite://<path>?mode=rwc&synchronous=full`. SQLite runs in WAL mode with `synchronous` `NORMAL`, under which a power loss can roll back the last commits; the `-wal` and `-shm` files next to the database belong to it and to its backup.
 3. A public storage disk named `oxleaf-assets`: the volume, which the containers of one Docker host share, or an S3-compatible bucket (below). A deploy across several hosts needs the bucket.
 4. The deploy commands, run once per deploy from one instance: the `deploy` service.
-5. The scheduler, every minute: the `scheduler` service (`schedule:work`). Without it, scheduled content never goes live.
+5. The scheduler: the `scheduler` service (`schedule:work`). Oxleaf's tasks are due at minutes 0 to 2 of every hour; scheduled content goes live on the first request after its time without waiting for them (see Scheduled changes on the minute).
 6. A queue worker (`queue:work`) for the image derivatives, or `QUEUE_CONNECTION=sync`: the `worker` service.
 7. Node next to each web instance, only for Inertia SSR: in the image.
 8. Requests for every site domain and the admin domain routed to the app with their original `Host` header, through a proxy that terminates TLS, that the app trusts, and whose body limit admits an upload of 50 MiB (below).
 9. A mail transport for invitations and password resets: the `MAIL_` settings in `.env`.
 10. A cache store that every process of the site shares, for rate limits, scheduler locks and the queue restart signal: `CACHE_STORE=database`, set by Compose, or `redis`.
+
+## Scheduled changes on the minute
+
+Oxleaf's tasks (the trash purge, housekeeping, and scheduled publishing on a site nobody visits) are due at minutes 0 to 2 of every hour. Scheduled content does not wait for them: it goes live on the first request after its time. On a site that gets no request, the audit entry and the events of a scheduled change (and a webhook or a cache purge an app hangs on them) can come up to an hour later; each carries the time the schedule named.
+
+A host that never sleeps can run the job every minute at no cost. Add one task to the app's own schedule, in `src/console/mod.rs` (declared with `pub mod console;` in `src/lib.rs`):
+
+```rust
+use laravel::container::Inject;
+use laravel::schedule::{self, Schedule};
+use oxleaf::editorial::SchedulerRunner;
+
+#[schedule::tasks]
+fn schedule(schedule: &mut Schedule) {
+    schedule
+        .call(|runner: Inject<SchedulerRunner>| async move {
+            runner.run_job("schedule.run_due").await;
+        })
+        .name("app:schedule.run_due")
+        .every_minute()
+        .on_one_runner();
+}
+```
+
+Each due item still runs once, whichever task or request gets to it first.
+
+## The admin on its own domain
+
+In production, give the admin a domain of its own, such as `https://cms.example.com`, in `OXLEAF_ADMIN_URL`, and route it to the app like the site domains. On a domain it shares with a site, the scripts of that site's pages (an analytics tag or a chat widget in a template) run with the admin's origin, in the live preview and whenever a signed-in editor visits the site, and can act in the admin as that editor. Without the variable the admin is at `APP_URL`.
 
 ## A proxy in front
 
@@ -77,4 +106,4 @@ fn filesystems(env: &Env) -> Filesystems {
 }
 ```
 
-Declare the file with `mod filesystems;` in `src/config/mod.rs`, and `pub mod config;` in `src/lib.rs`. `S3Disk::from_env` reads `AWS_BUCKET`, `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT` (for a provider other than AWS) and `AWS_URL` (the bucket's public URL); set them in `.env`. The bucket must be publicly readable. Then remove `OXLEAF_ASSETS_LOCAL_ROOT` and the `assets` volume from `compose.yaml`.
+Declare the file with `mod filesystems;` in `src/config/mod.rs`, next to `mod database;`. `S3Disk::from_env` reads `AWS_BUCKET`, `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT` (for a provider other than AWS) and `AWS_URL` (the bucket's public URL); set them in `.env`. The bucket must be publicly readable. Then remove `OXLEAF_ASSETS_LOCAL_ROOT` and the `assets` volume from `compose.yaml`.

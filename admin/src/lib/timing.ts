@@ -22,3 +22,7 @@ export const PENDING_SKELETON_MS = 300;
 export const UI_STATE_DEBOUNCE_MS = 500;
 /** Within this window after a reload for a failed chunk, another failure shows the crash screen. */
 export const CHUNK_RELOAD_WINDOW_MS = 10000;
+/** Without activity for this long, the presence poller pauses until the next activity. */
+export const PRESENCE_IDLE_MS = 600000;
+/** Hidden for this long, the presence poller pauses until the next activity. */
+export const PRESENCE_HIDDEN_GRACE_MS = 120000;

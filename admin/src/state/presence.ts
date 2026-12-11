@@ -1,9 +1,11 @@
 // Presence polling while a leaf's edit screen is open: who else has it open, and whether its
-// working draft changed or went to the trash. One poll at a time; no socket, no event stream.
+// working draft changed or went to the trash. One poll at a time; no socket, no event stream. A
+// poller that nobody looks at pauses, so a forgotten tab lets the site and its database sleep.
 
 import { subscribeCallSuccess, type AdminData } from "../data/client";
 import { AdminError } from "../data/errors";
 import type { LeafForm } from "../form/model";
+import { PRESENCE_HIDDEN_GRACE_MS, PRESENCE_IDLE_MS } from "../lib/timing";
 import type { LeafConflict } from "./conflict";
 
 /** Another user who has the leaf open. */
@@ -36,9 +38,31 @@ export interface PresenceOptions {
   saving: () => boolean;
   /** An answer that applies: the "Also here" list was replaced before. Return `true` to stop. */
   onAnswer?: (answer: PresenceAnswer) => boolean;
-  /** The document whose visibility resumes polling; `document` by default. */
+  /** The document whose visibility pauses and resumes polling; `document` by default. */
   visibility?: Pick<Document, "addEventListener" | "removeEventListener" | "visibilityState">;
+  /** Where the user's activity is listened for; `window` by default. */
+  activity?: ActivityTarget;
 }
+
+/** The events of `window` the poller listens to for activity. */
+export interface ActivityTarget {
+  addEventListener: (
+    type: string,
+    listener: (event: Event) => void,
+    options?: AddEventListenerOptions,
+  ) => void;
+  removeEventListener: (
+    type: string,
+    listener: (event: Event) => void,
+    options?: EventListenerOptions,
+  ) => void;
+}
+
+/** The events on the window that count as activity, besides `pageshow` from the back/forward cache. */
+const ACTIVITY_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel", "focus"] as const;
+
+/** Activity is listened for in the capture phase, so no handler can hide it, and passively. */
+const LISTENING: AddEventListenerOptions = { capture: true, passive: true };
 
 export interface PresenceState {
   present: readonly PresentUser[];
@@ -71,9 +95,13 @@ function answerOf(value: unknown): PresenceAnswer {
 }
 
 /**
- * A presence poller. Once started, the first poll goes out at once and each next one an interval
- * after the previous settled. When the document becomes visible again and the last poll started
- * more than an interval ago, it polls at once. An expired session pauses polling until any other
+ * A presence poller. Once started, the first poll goes out at once, or, in a hidden document, when
+ * the document becomes visible; each next one an interval after the previous settled. A poll that
+ * is due is not sent, and no timer is set, once `PRESENCE_IDLE_MS` have passed since the last
+ * activity or the document has been hidden for `PRESENCE_HIDDEN_GRACE_MS`: the poller is dormant
+ * until the next activity, which polls at once (D-COST-05). Activity is the start, a pointer, key
+ * or wheel event on the window, the document becoming visible, the window gaining focus and a
+ * page restored from the back/forward cache. An expired session pauses polling until any other
  * call succeeds.
  */
 export function createPresence(options: PresenceOptions): Presence {
@@ -81,11 +109,17 @@ export function createPresence(options: PresenceOptions): Presence {
   const listeners = new Set<() => void>();
   let stopped = true;
   let paused = false;
+  /** A poll was due while the user was idle or the document hidden: none is sent until activity. */
+  let dormant = false;
   let inFlight: AbortController | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
-  let lastStart = Number.NEGATIVE_INFINITY;
+  let lastActivity = Number.NEGATIVE_INFINITY;
+  let hiddenSince: number | null = null;
   let unsubscribe: (() => void) | null = null;
   const visibility = options.visibility ?? (typeof document === "undefined" ? undefined : document);
+  const activity = options.activity ?? (typeof window === "undefined" ? undefined : window);
+
+  const isHidden = () => visibility?.visibilityState === "hidden";
 
   const schedule = () => {
     if (stopped || paused) return;
@@ -96,13 +130,21 @@ export function createPresence(options: PresenceOptions): Presence {
     }, options.intervalMs);
   };
 
+  /** Whether a poll that is due now waits for activity instead. */
+  const shouldRest = (now: number) =>
+    now - lastActivity >= PRESENCE_IDLE_MS ||
+    (hiddenSince !== null && now - hiddenSince >= PRESENCE_HIDDEN_GRACE_MS);
+
   const poll = () => {
     if (stopped || paused || inFlight !== null) return;
     if (timer !== null) {
       clearTimeout(timer);
       timer = null;
     }
-    lastStart = Date.now();
+    if (shouldRest(Date.now())) {
+      dormant = true;
+      return;
+    }
     const controller = new AbortController();
     inFlight = controller;
     const epoch = options.epoch();
@@ -133,9 +175,25 @@ export function createPresence(options: PresenceOptions): Presence {
       });
   };
 
-  const onVisible = () => {
-    if (visibility?.visibilityState !== "visible") return;
-    if (inFlight === null && Date.now() - lastStart > options.intervalMs) poll();
+  /** Activity: remembered; during a pause it polls at once and resumes the schedule. */
+  const onActivity = () => {
+    lastActivity = Date.now();
+    if (stopped || paused || !dormant) return;
+    dormant = false;
+    poll();
+  };
+
+  const onVisibilityChange = () => {
+    if (isHidden()) {
+      hiddenSince ??= Date.now();
+      return;
+    }
+    hiddenSince = null;
+    onActivity();
+  };
+
+  const onPageShow = (event: Event) => {
+    if ((event as PageTransitionEvent).persisted) onActivity();
   };
 
   const presence: Presence = {
@@ -150,22 +208,38 @@ export function createPresence(options: PresenceOptions): Presence {
       if (!stopped) return;
       stopped = false;
       paused = false;
-      visibility?.addEventListener("visibilitychange", onVisible);
+      lastActivity = Date.now();
+      visibility?.addEventListener("visibilitychange", onVisibilityChange);
+      for (const type of ACTIVITY_EVENTS) activity?.addEventListener(type, onActivity, LISTENING);
+      activity?.addEventListener("pageshow", onPageShow, LISTENING);
       unsubscribe = subscribeCallSuccess(() => {
         if (!paused || stopped) return;
         paused = false;
         schedule();
       });
+      if (isHidden()) {
+        // Mounted in a hidden document (a tab opened in the background): the first poll goes out
+        // when the document becomes visible.
+        hiddenSince = Date.now();
+        dormant = true;
+        return;
+      }
+      hiddenSince = null;
+      dormant = false;
       poll();
     },
     stop() {
       if (stopped) return;
       stopped = true;
+      dormant = false;
       inFlight?.abort();
       inFlight = null;
       if (timer !== null) clearTimeout(timer);
       timer = null;
-      visibility?.removeEventListener("visibilitychange", onVisible);
+      visibility?.removeEventListener("visibilitychange", onVisibilityChange);
+      for (const type of ACTIVITY_EVENTS)
+        activity?.removeEventListener(type, onActivity, LISTENING);
+      activity?.removeEventListener("pageshow", onPageShow, LISTENING);
       unsubscribe?.();
       unsubscribe = null;
     },
@@ -191,6 +265,7 @@ export function createLeafPresence(options: {
   data: AdminData;
   intervalMs: number;
   visibility?: PresenceOptions["visibility"];
+  activity?: PresenceOptions["activity"];
 }): Presence {
   const { form, conflict } = options;
   const presence = createPresence({
@@ -211,6 +286,7 @@ export function createLeafPresence(options: {
       return false;
     },
     ...(options.visibility === undefined ? {} : { visibility: options.visibility }),
+    ...(options.activity === undefined ? {} : { activity: options.activity }),
   });
   let unsubscribe: (() => void) | null = null;
   return {

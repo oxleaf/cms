@@ -2,9 +2,10 @@
 //! `oxleaf:<resource>:<verb>`.
 //!
 //! A command's clap definition takes every argument raw. Running it reads the entry from the
-//! [`Catalog`], parses the arguments (`args.rs`), resolves the actor and calls
-//! `Dispatcher::dispatch_json` or `ReadRegistry::run_json`; nothing else. It boots the app in
-//! console context, runs one operation in that process and exits with the code of the error kind.
+//! [`Catalog`], parses the arguments (`args.rs`), resolves the actor, runs the catch-up of
+//! scheduled changes and calls `Dispatcher::dispatch_json` or `ReadRegistry::run_json`; nothing
+//! else. It boots the app in console context, runs one operation in that process and exits with
+//! the code of the error kind.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -277,6 +278,11 @@ async fn run(operation: Operation, raw: &[String], console: &mut Console) -> lar
         Ok(None) => input,
         Err(error) => return Ok(output.error(console, &error)),
     };
+    // ...then the catch-up of scheduled changes, right before the one dispatch or read, so a
+    // schedule whose time has come is executed first (editorial-access.md 6.6). It runs on this
+    // task, in process too, and joins a transaction the caller has open; its failures go to the
+    // log, never to the output or the exit code.
+    crate::editorial::DueGate::catch_up_current().await;
     let result = match operation {
         Operation::Action(wire_name) => {
             let dispatcher: Arc<Dispatcher> = laravel::resolve::<Dispatcher>().await?.into();

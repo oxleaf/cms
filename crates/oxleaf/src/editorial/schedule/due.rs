@@ -30,7 +30,9 @@ use crate::editorial::{ExecutedJob, JobOutcome, RevisionEvent, ScheduledJob};
 use crate::id::RevisionId;
 use crate::schema::Problem;
 use crate::site::tree;
-use crate::storage::{DocKind, LeafSummary, NewRevision, PublishFrom, StorageRead as _, Variant};
+use crate::storage::{
+    DocKind, LeafSummary, NewRevision, PublishFrom, Stamp, StorageRead as _, Variant,
+};
 
 /// The job's name, and the `job` of its executed operations.
 pub(crate) const NAME: &str = "schedule.run_due";
@@ -42,7 +44,10 @@ const CANCELLED: &str = "cancelled_schedule";
 /// operation of a scheduled publish. Only the scheduler runs it; no client can call it.
 ///
 /// It claims the publish time, then validates the snapshot at both tiers. A valid snapshot becomes
-/// the live version, with the app clock's now as `published_at`; a slug that waits in it takes
+/// the live version with the scheduled time as `published_at` (D-COST-04): every read through a
+/// transport after that time sees it, because the catch-up runs first, so that is when it went
+/// live for a reader. The revision, the audit entry and the event keep the app clock's now, so a
+/// listener sees how late it ran. A slug that waits in it takes
 /// effect; a revision `published` is appended that the live version points to, and the working
 /// draft too when it pointed to the snapshot's revision. A snapshot with a problem, or whose slug
 /// a sibling took meanwhile, is removed instead and nothing goes live. The output is `None` when
@@ -146,8 +151,13 @@ impl Action for PublishScheduled {
 
         let recorded = record_publish(cx, &summary, &changes).await?;
         let redirects_created = recorded.count();
+        // The live copy's `published_at` and `written_at` are the scheduled time (storage.md 7.2).
+        let at_due = Stamp {
+            at: due,
+            ..stamp.clone()
+        };
         cx.tx()
-            .publish(leaf, &site, PublishFrom::Scheduled, stamp.clone())
+            .publish(leaf, &site, PublishFrom::Scheduled, at_due)
             .await?;
         let revision = cx
             .tx()
@@ -183,6 +193,7 @@ impl Action for PublishScheduled {
             revision,
             redirects_created,
             scheduled: true,
+            scheduled_for: Some(due),
         })];
         events.extend(recorded.events(&meta));
         let audit = AuditDraft {
@@ -311,6 +322,7 @@ impl Action for UnpublishScheduled {
             site: site.clone(),
             revision,
             scheduled: true,
+            scheduled_for: Some(due),
         })];
         events.extend(recorded.events(&meta));
         let audit = AuditDraft {
@@ -319,6 +331,7 @@ impl Action for UnpublishScheduled {
             site_group: Some(summary.site_group),
             details: json!({
                 "revision": revision,
+                "scheduled_for": crate::time::wire(due),
                 "redirects_created": redirects_created,
             }),
         };

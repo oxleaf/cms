@@ -219,7 +219,7 @@ pub(crate) enum ResetFailure {
 /// Restores the app to its fixture snapshot: every table, in one transaction; the asset disk; then
 /// the mailbox, the faults, the write log, the recorded queue jobs and what the reset hooks hold
 /// are emptied, the default cache store is flushed (which empties the `/mcp` rate-limit buckets),
-/// and the clock goes to the seed's now.
+/// the catch-up forgets its kept read, and the clock goes to the seed's now.
 pub(crate) async fn reset() -> Result<(), ResetFailure> {
     match restore().await {
         Ok(true) => Ok(()),
@@ -248,6 +248,10 @@ async fn restore() -> Result<bool, laravel::Error> {
         hook();
     }
     laravel::cache::flush().await?;
+    // The catch-up's kept read describes the schedules before the reset.
+    if let Some(gate) = crate::editorial::DueGate::current().await {
+        gate.forget();
+    }
     service::<TestClock>().await?.set(mode.now_after_reset());
     Ok(true)
 }

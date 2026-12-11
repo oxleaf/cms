@@ -186,6 +186,7 @@ impl Action for PublishLeaf {
             revision,
             redirects_created,
             scheduled: false,
+            scheduled_for: None,
         })];
         events.extend(recorded.events(&meta));
         let audit = AuditDraft {
@@ -323,6 +324,7 @@ impl Action for UnpublishLeaf {
             site: site.clone(),
             revision,
             scheduled: false,
+            scheduled_for: None,
         })];
         events.extend(recorded.events(&meta));
         let audit = AuditDraft {

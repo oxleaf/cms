@@ -1,9 +1,16 @@
 //! The scheduler runner.
 //!
 //! `OxleafServiceProvider` registers each job of [`OXLEAF_JOBS`] as its own framework task named
-//! `oxleaf:<job>`, every minute, on one runner when several instances exist; the task calls
-//! [`SchedulerRunner::run_job`]. The test kit's `TestApp::run_scheduler` and the test-mode endpoint
-//! of the scheduler call [`SchedulerRunner::run`].
+//! `oxleaf:<job>`, at minutes 0 to 2 of every hour (`cron("0-2 * * * *")`), on one runner when
+//! several instances exist; the task calls [`SchedulerRunner::run_job`]. No task runs more often,
+//! so a host that wakes a sleeping app for its tasks wakes it once an hour (D-COST-02). Scheduled
+//! publishing does not wait for the hourly task: the catch-up of each request, generated command
+//! and `oxleaf:mcp` tool call runs the job `schedule.run_due` first when something is due
+//! (`schedule/catch_up.rs`). The test kit's `TestApp::run_scheduler` and the test-mode endpoint of
+//! the scheduler call [`SchedulerRunner::run`].
+//!
+//! Every job selects what is due by "at or before now" alone, never by a window of time, so a
+//! slower cadence can delay an item and cannot skip one.
 //!
 //! A run reads the app clock once and runs every job at that time, in a fixed order:
 //! `schedule.run_due`, `trash.purge`, `auth.prune`, then the jobs of the other modules, in the

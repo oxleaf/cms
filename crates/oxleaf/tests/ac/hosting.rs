@@ -307,8 +307,39 @@ async fn ac_hosting_21_schedule_list_lists_one_oxleaf_task_per_job_of_the_runner
     assert!(!expected.is_empty(), "the runner has no job");
     assert_eq!(listed, expected, "{listing}");
     for task in oxleaf {
-        assert_eq!(task["expression"], "* * * * *", "{task}");
         assert_eq!(task["on_one_server"], true, "{task}");
+    }
+}
+
+/// The tasks of `schedule:list --json` whose description starts with `oxleaf:`.
+async fn oxleaf_tasks(app: &TestApp) -> Vec<Value> {
+    let output = app.command(&["schedule:list", "--json"]).await;
+    assert_eq!(output.exit_code, 0, "{}{}", output.stdout, output.stderr);
+    let listing = output
+        .stdout
+        .lines()
+        .find(|line| line.starts_with('['))
+        .unwrap_or_else(|| panic!("no JSON listing: {}", output.stdout));
+    let tasks: Vec<Value> = serde_json::from_str(listing).expect("the listing is JSON");
+    tasks
+        .into_iter()
+        .filter(|task| {
+            task["description"]
+                .as_str()
+                .is_some_and(|name| name.starts_with("oxleaf:"))
+        })
+        .collect()
+}
+
+#[laravel::test]
+async fn ac_hosting_26_every_oxleaf_task_runs_at_minutes_0_to_2_of_every_hour() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let tasks = oxleaf_tasks(&app).await;
+
+    assert!(!tasks.is_empty(), "no oxleaf: task");
+    for task in &tasks {
+        assert_eq!(task["expression"], "0-2 * * * *", "{task}");
     }
 }
 

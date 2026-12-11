@@ -835,7 +835,9 @@ impl TestApp {
 
     /// Runs a console command of this app, in the test's process:
     /// `app.command(&["migrate:status"])`. Its console captures the output, so a generated command
-    /// prints its compact forms whatever the test process's own streams are.
+    /// prints its compact forms whatever the test process's own streams are. A generated command
+    /// runs the catch-up of scheduled changes before its dispatch or read, as the binary does: a
+    /// test that moved the clock past a schedule has it executed first.
     pub async fn command(&self, argv: &[&str]) -> CommandOutput {
         let result =
             crate::cli::captured_output(self.inner.app.command_args(argv.iter().copied())).await;

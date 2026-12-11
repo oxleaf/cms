@@ -1,6 +1,7 @@
 //! The Oxleaf starter kit: a Laravel Rust app with Oxleaf and an Inertia Vue site.
 
 pub mod app;
+pub mod config;
 pub mod content;
 pub mod http;
 pub mod models;

@@ -23,7 +23,15 @@ use crate::editorial::SchedulerRunner;
 use crate::site::AdminOrigin;
 
 /// The path prefix of every test-mode endpoint.
-const PREFIX: &str = "/__oxleaf/test";
+pub(crate) const PREFIX: &str = "/__oxleaf/test";
+
+/// Whether `path` is under the test-mode endpoints. In test mode such a request skips the catch-up
+/// of scheduled changes, so the endpoints move the clock and run the scheduler without effects of
+/// their own (harness.md 5.6; editorial-access.md 6.6 rule 1).
+pub(crate) fn is_endpoint_path(path: &str) -> bool {
+    path.strip_prefix(PREFIX)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
 
 /// The warning line the boot writes when test mode is on.
 pub(crate) const WARNING: &str = "oxleaf: test mode is on; /__oxleaf/test endpoints are exposed";

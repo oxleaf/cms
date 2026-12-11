@@ -492,7 +492,8 @@ async fn the_framework_scheduler_runs_each_job_as_its_own_task_on_one_runner() {
                 .find(|task| task["description"] == "oxleaf:auth.prune")
         })
         .unwrap_or_else(|| panic!("no task oxleaf:auth.prune in {tasks}"));
-    assert_eq!(task["expression"], "* * * * *");
+    // Minutes 0 to 2 of every hour (D-COST-02); 13:00:01 is in that window.
+    assert_eq!(task["expression"], "0-2 * * * *");
     assert_eq!(task["on_one_server"], true);
 
     let ran = app.command(&["schedule:run"]).await;
@@ -688,6 +689,11 @@ async fn ac_tmode_01_without_test_mode_every_endpoint_answers_404_and_changes_no
         .env("OXLEAF_TEST_MODE", "0")
         .build()
         .await;
+    // Outside test mode the app reads the system clock, which follows the framework clock. The UX
+    // fixture's content is as of its now; at the real date its schedules may be due, and every
+    // request runs the catch-up (editorial-access.md 6.6), which would execute them. The
+    // framework clock stands at the fixture's now, so what changed could only be an endpoint's.
+    app.app().travel_to(at(FIXTURE_NOW));
     let requests = [
         ("POST", "/__oxleaf/test/reset", json!({})),
         (

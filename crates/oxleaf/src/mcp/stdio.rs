@@ -22,6 +22,8 @@
 //! 5. The time limit of `OXLEAF_MCP_TIMEOUT_MS` applies (`McpServer` runs every `tools/list` and
 //!    `tools/call` under it). The body limit and the rate limit are stages of the route `/mcp` and
 //!    do not apply.
+//! 6. Before each `tools/call`, after the token check, the command runs the catch-up of scheduled
+//!    changes (editorial-access.md 6.6), as the global middleware does for `/mcp`.
 //!
 //! The framework's request context does not follow `rmcp` into the tasks it spawns, so the handler
 //! holds the command's context and re-enters it.
@@ -263,6 +265,12 @@ impl Service<RoleServer> for StdioServer {
         context: RequestContext<RoleServer>,
     ) -> Result<ServerResult, McpError> {
         self.check_token().await?;
+        // Rule 6: a scheduled change whose time has come is executed before the call.
+        if matches!(request, ClientRequest::CallToolRequest(_)) {
+            self.server
+                .scoped(crate::editorial::DueGate::catch_up_current())
+                .await?;
+        }
         self.server.handle_request(request, context).await
     }
 

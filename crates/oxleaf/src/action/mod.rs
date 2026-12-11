@@ -71,8 +71,8 @@ pub use self::write_log::{WriteLog, WriteLogEntry};
 pub use crate::audit::AuditTargetDraft;
 
 pub(crate) use self::error::time_text;
-/// Test mode loads a seed under it.
-#[cfg(feature = "testing")]
+/// The catch-up of scheduled changes runs its read and job under it; test mode loads a seed under
+/// it.
 pub(crate) use self::event::CatchUnwind;
 pub(crate) use self::event::Emitter;
 #[cfg(feature = "testing")]

@@ -353,3 +353,23 @@ async fn ac_route_20_no_anonymous_client_gets_leaf_props_as_data() {
         page.header("content-type")
     );
 }
+
+#[laravel::test]
+async fn ac_route_22_a_due_scheduled_change_takes_effect_before_the_lookup() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    app.clock()
+        .set("2026-12-31T23:00:01Z".parse().expect("a time"));
+
+    let winter_sale = app
+        .request("HEAD", "/news/winter-sale")
+        .site("demo-en")
+        .send()
+        .await;
+    let spring = get(&app, "demo-en", "/spring-campaign").await;
+
+    // The scheduled unpublish ran before the lookup...
+    assert_eq!(winter_sale.status, 404, "{}", winter_sale.text());
+    // ...and the publish of 2026-12-08 ran on the first request.
+    assert_eq!(spring.status, 200, "{}", spring.text());
+    assert_eq!(body(&spring)["leaf"]["id"], json!(id("leaf.spring")));
+}

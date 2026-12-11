@@ -1,8 +1,11 @@
 //! Scheduled publishing: `ScheduleLeaf` sets when the working draft of a leaf on a site goes live,
 //! when its live version is removed, or both; `UnscheduleLeaf` cancels that. The schedule of a
 //! localization is one row of the schedule store; a scheduled publish also keeps a snapshot of the
-//! working draft, which is what goes live at the scheduled time.
+//! working draft, which is what goes live at the scheduled time. A due schedule is executed by the
+//! job `schedule.run_due` (`due.rs`), which the hourly framework task and the catch-up of each
+//! request, generated command and `oxleaf:mcp` tool call run (`catch_up.rs`).
 
+pub(crate) mod catch_up;
 pub(crate) mod due;
 pub(crate) mod store;
 
@@ -193,6 +196,17 @@ impl Action for ScheduleLeaf {
             },
         )
         .await?;
+        // The next due time the catch-up of this process keeps may be later than this schedule's:
+        // it forgets it once the schedule has committed (editorial-access.md 6.6 rule 3).
+        cx.tx()
+            .after_commit(|| async {
+                if let Some(gate) = catch_up::DueGate::current().await {
+                    gate.forget();
+                }
+                Ok(())
+            })
+            .await
+            .map_err(Error::from)?;
         let after = head(cx.tx(), leaf, &site).await?;
         let schedule = store::read(cx.tx(), leaf, &site)
             .await?

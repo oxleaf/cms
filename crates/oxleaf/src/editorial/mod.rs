@@ -22,7 +22,9 @@
 //! and [`RevisionGet`] (`revision_get`); presence, read with [`PresencePoll`] (`presence_poll`),
 //! which records a user as present and lists the other users who have the leaf open; and the
 //! [`SchedulerRunner`] with its list of jobs, among them `schedule.run_due`, which publishes and
-//! unpublishes what was scheduled once its time has come, as the user who scheduled it. There are
+//! unpublishes what was scheduled once its time has come, as the user who scheduled it, and the
+//! global middleware [`CatchUpSchedules`], which runs that job on the first request after a due
+//! time, so a scheduled change takes effect before anybody reads around it. There are
 //! no locks: every write of a working draft carries the version it was based on and is refused as
 //! stale when another write came first, a scheduled time is claimed by the one run that executes
 //! it, and presence is information only. Deleting a leaf moves it with its subtree to the
@@ -73,6 +75,8 @@ pub use self::revision::{
     record_revision,
 };
 pub use self::save::LeafSaved;
+pub use self::schedule::catch_up::CatchUpSchedules;
+pub(crate) use self::schedule::catch_up::DueGate;
 pub use self::schedule::{LeafScheduleState, ScheduleLeaf, UnscheduleLeaf};
 pub(crate) use self::scheduler::OXLEAF_JOBS;
 pub use self::scheduler::{ExecutedJob, JobOutcome, ScheduledJob, SchedulerRunner};

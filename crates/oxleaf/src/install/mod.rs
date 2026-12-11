@@ -399,6 +399,11 @@ impl ServiceProvider for OxleafServiceProvider {
             middleware.replace((TrustHosts::new(), HostResolver::new(Arc::clone(registry))));
         }
         middleware.remove::<TrustHosts>();
+        // The catch-up of scheduled changes, at the end of the global middleware: after
+        // `HostResolver`, so a refused host never reaches it, and before routing, so every request
+        // the app serves reads the state after every schedule whose time has come
+        // (editorial-access.md 6.6).
+        middleware.append(crate::editorial::CatchUpSchedules);
 
         // Exactly one `Arc<dyn Clock>`, registered as a finished instance so that
         // `oxleaf::clock::now()` can read it without waiting for a factory. Test mode replaces
@@ -622,6 +627,7 @@ impl ServiceProvider for OxleafServiceProvider {
             app.resolve::<crate::action::Dispatcher>().await?;
             app.resolve::<crate::action::ReadRegistry>().await?;
             app.resolve::<crate::editorial::SchedulerRunner>().await?;
+            app.resolve::<crate::editorial::DueGate>().await?;
             app.resolve::<crate::delivery::PropsBuilder>().await?;
             app.resolve::<crate::delivery::PreviewTokens>().await?;
             app.resolve::<crate::delivery::SiteHandler>().await?;
@@ -763,10 +769,21 @@ fn memory_cache_warning(config: &Config) -> Option<String> {
     })
 }
 
-/// One framework task per job of the scheduler runner, named `oxleaf:<job>`, every minute, on one
-/// runner when the instances share a cache store with locks. The framework runs due tasks
-/// concurrently, so a slow job does not delay another.
+/// One framework task per job of the scheduler runner, named `oxleaf:<job>`, at minutes 0, 1 and 2
+/// of every hour, on one runner when the instances share a cache store with locks. The framework
+/// runs due tasks concurrently, so a slow job does not delay another.
+///
+/// No task runs more often, so a host that wakes a sleeping app for its scheduled tasks wakes it
+/// once an hour (D-COST-01, D-COST-02). The window has three minutes because `schedule:work`
+/// starts its first `schedule:run` at the next minute boundary and `schedule:run` does not make up
+/// a minute it missed: a process started during minute 0 still runs the tasks, and a later run in
+/// the window finds nothing to do. Scheduled publishing does not wait for these tasks: the
+/// catch-up executes a due schedule on the first request after its time (editorial-access.md 6.5,
+/// 6.6).
 fn schedule_jobs(app: &mut Registrar) {
+    /// Minutes 0 to 2 of every hour.
+    const OXLEAF_TASKS_CRON: &str = "0-2 * * * *";
+
     use laravel::container::Inject;
     use laravel::time::ToSpan as _;
 
@@ -780,7 +797,7 @@ fn schedule_jobs(app: &mut Registrar) {
                 runner.run_job(name).await;
             })
             .name(format!("oxleaf:{name}"))
-            .every_minute()
+            .cron(OXLEAF_TASKS_CRON)
             .on_one_runner();
         if job.without_overlapping {
             task.without_overlapping_for(10.minutes());
