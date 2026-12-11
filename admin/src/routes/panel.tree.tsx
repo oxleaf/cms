@@ -361,7 +361,14 @@ export default function View({ props }: ViewProps) {
   };
 
   const menuItems = (row: TreeRow): MenuItem[] => {
-    const items: MenuItem[] = [{ label: t("tree.open"), onSelect: () => open(row.leaf) }];
+    const items: MenuItem[] = [
+      {
+        label: t("tree.open"),
+        onSelect: () => {
+          open(row.leaf);
+        },
+      },
+    ];
     const types = childTypes(row);
     if (canEdit && types.length > 0) {
       const [only] = types;
@@ -393,7 +400,12 @@ export default function View({ props }: ViewProps) {
       const level = row.parent === null ? undefined : cache.get(row.parent);
       const moreFollow = level !== undefined && level.total > level.items.length;
       items.push(
-        { label: t("tree.move"), onSelect: () => setMoving({ row, start: null }) },
+        {
+          label: t("tree.move"),
+          onSelect: () => {
+            setMoving({ row, start: null });
+          },
+        },
         {
           label: t("tree.moveUp"),
           disabled: previous === undefined,
@@ -418,7 +430,12 @@ export default function View({ props }: ViewProps) {
       );
     }
     if (canDelete && !isRoot)
-      items.push({ label: t("leaf.delete"), onSelect: () => setDeleting(row) });
+      items.push({
+        label: t("leaf.delete"),
+        onSelect: () => {
+          setDeleting(row);
+        },
+      });
     return items;
   };
 

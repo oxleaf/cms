@@ -117,6 +117,16 @@ function editorOf(element: HTMLElement): Editor {
 }
 
 /**
+ * Puts the cursor at the end of an editable area and waits for its focus: Tiptap moves the DOM
+ * focus in the next animation frame, and a key pressed before it does not reach the editor.
+ */
+async function focusEnd(area: HTMLElement): Promise<void> {
+  editorOf(area).commands.focus("end");
+  await frame();
+  expect(document.activeElement).toBe(area);
+}
+
+/**
  * Types `text` at the selection the way the editor receives typed characters: through its text
  * input handlers (where input rules run), else as an insertion.
  */
@@ -266,7 +276,7 @@ test("AC-AFORM-40 an untouched editor writes nothing, and typing and deleting a 
     expect(form.getValue("fields.body"), vector.id).toBe(loaded);
     expect(form.getState().dirty, vector.id).toBe(false);
 
-    editorOf(area).commands.focus("end");
+    await focusEnd(area);
     await userEvent.keyboard("x");
     await frame();
     expect(form.getState().dirty, vector.id).toBe(true);
@@ -283,7 +293,7 @@ test("AC-AFORM-41 an emptied editor writes the empty value, and an emptied requi
   const article = formOn("leaf.helloOxleaf@demo-en");
   renderForm(article);
   const area = await editable("Body");
-  editorOf(area).commands.focus("end");
+  await focusEnd(area);
   await userEvent.keyboard(`{${MOD}>}a{/${MOD}}{Backspace}`);
   await frame();
   const defaultBody = fieldOf(contentTypeOf(uxSchema, "article"), "body")?.default;
@@ -297,7 +307,7 @@ test("AC-AFORM-41 an emptied editor writes the empty value, and an emptied requi
     name: "Text: We are a small team building a fast CMS.",
   });
   const text = await editable("Body", group);
-  editorOf(text).commands.focus("end");
+  await focusEnd(text);
   await userEvent.keyboard(`{${MOD}>}a{/${MOD}}{Backspace}`);
   await frame();
   const problems = validate(uxSchema, "page", about.values, about.refs).filter(

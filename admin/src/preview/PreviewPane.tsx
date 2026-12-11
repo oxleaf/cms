@@ -192,7 +192,7 @@ export function PreviewPane({
               : {
                   width: deviceWidth,
                   height: scaled ? stage.height / scale : "100%",
-                  transform: scaled ? `scale(${scale})` : undefined,
+                  transform: scaled ? `scale(${String(scale)})` : undefined,
                   transformOrigin: "top left",
                 }
           }

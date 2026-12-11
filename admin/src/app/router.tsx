@@ -185,7 +185,9 @@ export function createAppRouter(options: AppRouterOptions) {
   ): Promise<ScreenData> => {
     const result: ScreenResult = await fetchScreen({ screen, params, query });
     if (result.kind === "redirect") {
-      throw redirect({ href: result.to, replace: result.replace });
+      // The router throws its redirect itself (a Response, which its loader follows).
+      redirect({ href: result.to, replace: result.replace, throw: true });
+      throw new Error("redirect did not throw");
     }
     return { screen, view: result.view, params, query, props: result.props };
   };
@@ -208,7 +210,7 @@ export function createAppRouter(options: AppRouterOptions) {
     params: Record<string, string>,
     query: Record<string, string>,
   ): Promise<ScreenData> =>
-    queryClient.fetchQuery({
+    queryClient.query({
       queryKey: screenKey(screen, params, query),
       queryFn: () => fetchInto(screen, params, query),
       gcTime: FORM_SCREENS.has(screen) ? 0 : QUERY_DEFAULTS.gcTime,
@@ -309,7 +311,7 @@ export function createAppRouter(options: AppRouterOptions) {
         return;
       }
       const result = await fetchScreen({ screen, params, query, only });
-      if (result.kind !== "view" || !latest() || current === null) return;
+      if (result.kind !== "view" || !latest()) return;
       const previous = queryClient.getQueryData<ScreenData>(key) ?? current;
       const merged = { ...previous, props: { ...previous.props, ...result.props } };
       queryClient.setQueryData(key, merged);

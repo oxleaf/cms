@@ -15,7 +15,9 @@ test("AC-ADATA-37 the palette's search is debounced and an older answer never wi
       started.push({ query, at: Date.now(), signal });
       const delay = query === "he" ? 300 : 50;
       return new Promise<string>((resolve) =>
-        setTimeout(() => resolve(`results of ${query}`), delay),
+        setTimeout(() => {
+          resolve(`results of ${query}`);
+        }, delay),
       );
     },
     onResults: (_query, results) => {

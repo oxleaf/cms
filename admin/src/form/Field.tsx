@@ -2,7 +2,7 @@
 // the label, the "*" of a required field, the "Shared" badge with its help text, the schema's help
 // text, the length counter, the visible problems, and the `aria-*` wiring of the control.
 
-import { useStore } from "@tanstack/react-form";
+import { useSelector } from "@tanstack/react-form";
 import { clsx } from "clsx";
 import { AlertCircle } from "lucide-react";
 import {
@@ -90,7 +90,7 @@ export function useFieldValue(props: FieldProps): {
 } {
   const { form } = useFormContext();
   const name = props.name;
-  const value = useStore(form.api.store, (state) => valueAt(state.values, name));
+  const value = useSelector(form.api.store, (state) => valueAt(state.values, name));
   const setValue = useCallback(
     (next: unknown) => {
       form.setValue(name, next);
@@ -160,7 +160,7 @@ function Counter({
   max: number;
   id: string;
 }) {
-  const length = useStore(form.api.store, (state) => {
+  const length = useSelector(form.api.store, (state) => {
     const value = valueAt(state.values, name);
     return typeof value === "string" ? codePoints(value) : 0;
   });

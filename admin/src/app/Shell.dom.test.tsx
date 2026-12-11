@@ -63,8 +63,9 @@ test("AC-ABUILD-26 a screen that throws shows error.crash in main while the navi
   expect(screen.getByRole("navigation", { name: "Main" })).toBeTruthy();
 
   throwing = false;
-  await act(async () => {
+  await act(() => {
     screen.getByRole("button", { name: "Try again" }).click();
+    return Promise.resolve();
   });
   expect(await screen.findByText("screen content")).toBeTruthy();
   expect(screen.queryByText("Something went wrong. Reload the page to continue.")).toBeNull();
@@ -116,8 +117,9 @@ test("AC-ADATA-41 Try again after a failed load reloads the screen in place", as
   mount(stub, { "test.users": Users });
 
   expect(await screen.findByText("Couldn't load this page.")).toBeTruthy();
-  await act(async () => {
+  await act(() => {
     screen.getByRole("button", { name: "Try again" }).click();
+    return Promise.resolve();
   });
 
   expect(await screen.findByText("the users screen")).toBeTruthy();
@@ -149,8 +151,9 @@ test("another screen of the same view mounts the view again, and a change of the
   });
   mount(stub, { "test.counter": Counter });
   const button = await screen.findByRole("button", { name: "clicked 0" });
-  await act(async () => {
+  await act(() => {
     button.click();
+    return Promise.resolve();
   });
   expect(await screen.findByRole("button", { name: "clicked 1" })).toBeTruthy();
 

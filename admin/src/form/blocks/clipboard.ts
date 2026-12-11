@@ -54,7 +54,7 @@ export function readClipboard(): ClipboardEntry | null {
   try {
     const raw = localStorage.getItem(CLIPBOARD_KEY);
     if (raw === null) return null;
-    const entry = JSON.parse(raw) as Partial<ClipboardEntry>;
+    const entry = JSON.parse(raw) as { type?: unknown; block?: unknown };
     if (typeof entry.type !== "string" || typeof entry.block !== "object" || entry.block === null)
       return null;
     return entry as ClipboardEntry;

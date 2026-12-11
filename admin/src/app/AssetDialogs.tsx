@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import { useData } from "../data/context";
 import { AdminError, fieldProblems } from "../data/errors";
 import { runBulk } from "../data/bulk";
@@ -90,7 +90,7 @@ function NewFolderForm({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const submit = async (event: FormEvent) => {
+  const submit = async (event: SubmitEvent) => {
     event.preventDefault();
     if (busy) return;
     const segment = name.trim();
@@ -241,7 +241,8 @@ export function BulkTrashAssetsDialog({
 
   useEffect(() => {
     if (!open) return undefined;
-    let active = true;
+    // `as boolean`: the cleanup sets it, which the narrowing of TypeScript does not see.
+    let active = true as boolean;
     void (async () => {
       const counts = new Map<string, number>();
       for (const asset of assets) {

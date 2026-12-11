@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type SubmitEvent } from "react";
 import { hasCapability } from "../../app/access";
 import { folderOptions } from "../../app/AssetDialogs";
 import { foldersOf, type FolderRow } from "../../app/FolderTree";
@@ -103,7 +103,7 @@ export function AssetMetaForm({ form, idPrefix }: { form: AssetForm; idPrefix?: 
   };
   const sites = siteLabels(schema, Object.keys(values.alt));
 
-  const onSubmit = (event: FormEvent) => {
+  const onSubmit = (event: SubmitEvent) => {
     event.preventDefault();
     void form.save();
   };

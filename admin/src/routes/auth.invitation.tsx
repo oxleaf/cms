@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type SubmitEvent } from "react";
 import { checkPair, fragmentToken, PasswordPair, problemOn, type PairErrors } from "../app/auth";
 import { signInTarget } from "../app/redirect";
 import { useAdminRouter } from "../app/adminRouter";
@@ -53,7 +53,7 @@ export default function View() {
     };
   }, [data, token]);
 
-  const submit = async (event: FormEvent) => {
+  const submit = async (event: SubmitEvent) => {
     event.preventDefault();
     if (busy || token === null) return;
     const checked = checkPair(values.password, values.confirm);

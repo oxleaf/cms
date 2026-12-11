@@ -26,6 +26,9 @@ export interface AutosaveRunner {
 export function createAutosaveRunner(options: AutosaveRunnerOptions): AutosaveRunner {
   const { form } = options;
   let active = false;
+  // Read after an await through this function: `stop()` can run meanwhile, which the narrowing of
+  // TypeScript does not see.
+  const isActive = (): boolean => active;
   let timer: ReturnType<typeof setTimeout> | null = null;
   // The timer fired during a save: it starts again once that save settled.
   let waitingForSave = false;
@@ -50,7 +53,7 @@ export function createAutosaveRunner(options: AutosaveRunnerOptions): AutosaveRu
     }
     if (newerKnown()) return;
     const result = await form.autosave();
-    if (result === "saved" && active) options.reload();
+    if (result === "saved" && isActive()) options.reload();
   };
 
   const start = () => {

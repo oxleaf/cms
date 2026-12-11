@@ -126,7 +126,7 @@ const PANEL = "/admin/sites/demo-en/panels";
 /** The app on `path` with a screen fetcher that records each request's screen and `only`. */
 async function recordingApp(path: string, view: string) {
   const requests: { screen: string; only: readonly string[] | undefined }[] = [];
-  let failure: unknown = null;
+  let failure: Error | null = null;
   const fetchScreen: ScreenFetcher = (request) => {
     requests.push({ screen: request.screen, only: request.only });
     if (failure !== null) return Promise.reject(failure);
@@ -146,7 +146,7 @@ async function recordingApp(path: string, view: string) {
     ...app,
     data,
     requests,
-    failWith: (error: unknown) => {
+    failWith: (error: Error) => {
       failure = error;
     },
   };

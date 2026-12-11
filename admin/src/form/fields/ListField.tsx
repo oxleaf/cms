@@ -248,13 +248,15 @@ export function ListField(props: FieldProps) {
             onMouseDown={(event) => {
               event.preventDefault();
             }}
-            onBlur={() => control.onBlur()}
+            onBlur={() => {
+              control.onBlur();
+            }}
           >
             {t("blocks.addType", { label })}
           </Button>
           {atMax ? (
             <p id={maxId} className="text-sm text-muted">
-              {t("blocks.max", { max: max ?? 0 })}
+              {t("blocks.max", { max })}
             </p>
           ) : null}
         </div>

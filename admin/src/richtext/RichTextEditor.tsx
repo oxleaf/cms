@@ -252,10 +252,9 @@ export default function RichTextEditor(props: RichTextEditorProps) {
   const controls = useMemo(() => controlsOf(profile), [profile]);
   const pressed = useEditorState({
     editor,
-    selector: ({ editor: state }) =>
-      controls.map((control) => (state === null ? false : isOn(state, control))).join(","),
+    selector: ({ editor: state }) => controls.map((control) => isOn(state, control)).join(","),
   });
-  const on = (pressed ?? "").split(",");
+  const on = pressed.split(",");
 
   const override = useContext(LinkEditorContext);
   const [linkOpen, setLinkOpen] = useState(false);

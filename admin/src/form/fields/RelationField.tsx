@@ -327,7 +327,7 @@ export function RelationField(props: FieldProps) {
           </Button>
           {atMax ? (
             <p id={maxId} className="text-sm text-muted">
-              {t("blocks.max", { max: max ?? 0 })}
+              {t("blocks.max", { max })}
             </p>
           ) : null}
         </div>

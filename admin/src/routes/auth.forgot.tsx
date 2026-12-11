@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { useDocumentTitle } from "../app/title";
 import { useData } from "../data/context";
 import { t } from "../i18n";
@@ -16,7 +16,7 @@ export default function View() {
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const submit = async (event: FormEvent) => {
+  const submit = async (event: SubmitEvent) => {
     event.preventDefault();
     if (busy) return;
     setBusy(true);

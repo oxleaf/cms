@@ -315,6 +315,9 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
   };
   let lastValues = api.state.values;
   let destroyed = false;
+  // Read after an await through this function: `destroy()` can run meanwhile, which the narrowing
+  // of TypeScript does not see.
+  const isDestroyed = (): boolean => destroyed;
   let autosaveRun: string | null = null;
   const assetListeners = new Set<(asset: string) => void>();
   let slugEdited = false;
@@ -430,7 +433,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
     backup = store;
     try {
       const record = await store.find(options.user, leaf, options.site);
-      if (destroyed || record === null) return;
+      if (isDestroyed() || record === null) return;
       // Compared with the loaded document: input typed before the lookup answered keeps the offer.
       if (equal(record.values, options.values)) {
         await store.remove(options.user, leaf, options.site);
@@ -440,7 +443,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
     } catch {
       backup = null;
     } finally {
-      if (!destroyed) syncBackupTimer();
+      if (!isDestroyed()) syncBackupTimer();
     }
   });
 

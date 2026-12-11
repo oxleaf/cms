@@ -1,12 +1,17 @@
 // Checks the bundle budgets of the built admin: sums the gzip sizes of the JavaScript files of each
 // measured graph and fails above a limit. The static graph of a view is the entry file plus every
 // file reachable through `imports` (not `dynamicImports`) from the entry and from the view's chunk.
+// It fails as well when the manifest lacks a chunk a budget measures, which would count as nothing.
+// The build output is `crates/oxleaf/admin-dist`, or the directory given as the first argument.
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const DIST = resolve(dirname(fileURLToPath(import.meta.url)), "../../crates/oxleaf/admin-dist");
+const DIST =
+  process.argv[2] === undefined
+    ? resolve(dirname(fileURLToPath(import.meta.url)), "../../crates/oxleaf/admin-dist")
+    : resolve(process.argv[2]);
 const KB = 1024;
 const manifest = JSON.parse(readFileSync(join(DIST, "manifest.json"), "utf8"));
 
@@ -21,9 +26,10 @@ function graph(keys) {
   const files = new Set();
   const seen = new Set();
   const visit = (key) => {
-    if (seen.has(key) || manifest[key] === undefined) return;
+    if (seen.has(key)) return;
     seen.add(key);
     const entry = manifest[key];
+    if (entry === undefined) throw new Error(`manifest.json has no key ${key}`);
     if (entry.file.endsWith(".js")) files.add(entry.file);
     for (const next of entry.imports ?? []) visit(next);
   };
@@ -33,7 +39,20 @@ function graph(keys) {
 
 const sum = (files) => [...files].reduce((total, file) => total + gzipSize(file), 0);
 const locale = "src/i18n/locales/en.json";
+// The richtext chunk of section 2.9: the module the rich text field loads with a dynamic import.
+const richtextKey = "src/richtext/RichTextEditor.tsx";
 const view = (name) => sum(graph(["src/main.tsx", `src/routes/${name}.tsx`, locale]));
+
+const missing = [
+  "src/main.tsx",
+  locale,
+  ...["auth.login", "panel.tree", "panel.list"].map((name) => `src/routes/${name}.tsx`),
+  richtextKey,
+].filter((key) => manifest[key] === undefined);
+if (missing.length > 0) {
+  console.log(`manifest.json lacks the measured chunks: ${missing.join(", ")}`);
+  process.exit(1);
+}
 
 function walk(dir) {
   return readdirSync(dir).flatMap((name) => {
@@ -42,7 +61,6 @@ function walk(dir) {
   });
 }
 
-const richtextKey = Object.keys(manifest).find((key) => key.startsWith("src/richtext/"));
 const b2Graph = new Set([
   ...graph(["src/main.tsx", "src/routes/panel.tree.tsx", locale]),
   ...graph(["src/main.tsx", "src/routes/panel.list.tsx", locale]),
@@ -58,9 +76,7 @@ const measured = [
   [
     "B3",
     "the richtext chunk beyond B2",
-    richtextKey === undefined
-      ? 0
-      : sum([...graph([richtextKey])].filter((file) => !b2Graph.has(file))),
+    sum([...graph([richtextKey])].filter((file) => !b2Graph.has(file))),
     220 * KB,
   ],
   [

@@ -339,7 +339,7 @@ test("AC-APREV-08 client merge never saves, and sends at most one update per cha
   // 20 changes over 5000 ms, some closer together than the debounce.
   const gaps = [100, 400, 50, 300, 200, 150, 500, 10, 290, 250];
   for (let change = 0; change < 20; change += 1) {
-    setTitle(form, `About us ${change}`);
+    setTitle(form, `About us ${String(change)}`);
     await vi.advanceTimersByTimeAsync(gaps[change % gaps.length] ?? 250);
   }
   await vi.advanceTimersByTimeAsync(1000);
@@ -411,7 +411,7 @@ test("AC-APREV-11 a new reference is resolved once, sent when known, and an unkn
         resolve({ leaves: { [services]: leafRef("leaf.services", "Services") }, assets: {} });
       }, LATER_REFS_MS);
     });
-  const link = `fields.blocks[${CTA_INDEX}].link`;
+  const link = `fields.blocks[${String(CTA_INDEX)}].link`;
   const setLink = (leaf: string) => {
     form.setValue(link, { type: "page", leaf, text: null });
   };

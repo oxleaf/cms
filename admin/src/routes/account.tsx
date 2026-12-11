@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type SubmitEvent } from "react";
 import { checkPair, problemOn } from "../app/auth";
 import { ScreenHeading } from "../app/ScreenHeading";
 import { useData } from "../data/context";
@@ -55,7 +55,7 @@ export default function View() {
 
   const refresh = () => store?.refresh(data) ?? Promise.resolve();
 
-  const saveProfile = async (event: FormEvent) => {
+  const saveProfile = async (event: SubmitEvent) => {
     event.preventDefault();
     if (savingName) return;
     setSavingName(true);
@@ -102,7 +102,7 @@ export default function View() {
     }
   };
 
-  const changePassword = async (event: FormEvent) => {
+  const changePassword = async (event: SubmitEvent) => {
     event.preventDefault();
     if (changingPassword) return;
     const pair = checkPair(passwords.next, passwords.confirm);

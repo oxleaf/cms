@@ -17,7 +17,13 @@ export function MultiSelectField(props: FieldProps) {
   const options = (props.field.options["options"] as readonly Option[] | undefined) ?? [];
   const chosen = Array.isArray(value) ? (value as readonly unknown[]) : [];
   return (
-    <div id={props.id} className="flex flex-col gap-1.5" onBlur={() => control.onBlur()}>
+    <div
+      id={props.id}
+      className="flex flex-col gap-1.5"
+      onBlur={() => {
+        control.onBlur();
+      }}
+    >
       {options.map((option) => (
         <Checkbox
           key={option.value}

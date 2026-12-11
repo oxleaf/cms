@@ -65,13 +65,17 @@ export function classify(
 /** Their document with every field of `both` and `onlyMine` taken from mine: mine win. */
 export function merge<V extends ConflictValues>(mine: V, theirs: V, view: ConflictView): V {
   const fields: Fields = { ...theirs.fields };
+  const removed = new Set<string>();
   let slug = theirs.slug;
   for (const key of [...view.both, ...view.onlyMine]) {
     if (key === SLUG_KEY) slug = mine.slug;
     else if (key in mine.fields) fields[key] = mine.fields[key];
-    else delete fields[key];
+    else removed.add(key);
   }
-  const out = { ...theirs, fields };
+  const out = {
+    ...theirs,
+    fields: Object.fromEntries(Object.entries(fields).filter(([key]) => !removed.has(key))),
+  };
   if (slug !== undefined) out.slug = slug;
   return out;
 }
@@ -237,12 +241,15 @@ export function createLeafConflict(options: LeafConflictOptions): LeafConflict {
     },
     async newerVersion(newer) {
       const form = formOf();
+      // A function, as typing can make the form dirty while the read below is pending, which the
+      // narrowing of TypeScript does not see.
+      const editing = () => form.dirty || busy();
       if (state.trashed !== null) return;
       if (ownWrites > 0) {
         missed = true;
         return;
       }
-      if (form.dirty || busy()) {
+      if (editing()) {
         if (state.dialog === null && state.banner?.at !== newer.at) update({ banner: newer });
         return;
       }
@@ -254,7 +261,7 @@ export function createLeafConflict(options: LeafConflictOptions): LeafConflict {
         return;
       }
       // Typing during the read made the form dirty: the edits stay, the banner tells.
-      if (form.dirty || busy()) {
+      if (editing()) {
         if (theirs.version !== form.baseVersion && state.dialog === null) update({ banner: newer });
         return;
       }

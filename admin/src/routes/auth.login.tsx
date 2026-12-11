@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type SubmitEvent } from "react";
 import { useAdminRouter } from "../app/adminRouter";
 import { forgetFlash, takeFlash, type Flash } from "../app/flash";
 import { signInTarget } from "../app/redirect";
@@ -35,7 +35,7 @@ export default function View() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const submit = async (event: FormEvent) => {
+  const submit = async (event: SubmitEvent) => {
     event.preventDefault();
     if (busy) return;
     setBusy(true);

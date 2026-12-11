@@ -207,7 +207,7 @@ test("AC-ASTATE-10 a newer version on a dirty form shows the banner and loads no
   const text = (form.values.fields["blocks"] as Record<string, unknown>[]).findIndex(
     (block) => block["_type"] === "text",
   );
-  form.setValue(`fields.blocks[${text}].body`, {
+  form.setValue(`fields.blocks[${String(text)}].body`, {
     type: "doc",
     content: [{ type: "paragraph", content: [{ type: "text", text: "Paula's text." }] }],
   });

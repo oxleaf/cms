@@ -56,7 +56,11 @@ function renderEditScreen(
 ) {
   const session = createSessionStore(ADA);
   const holder = { reload: (_next: DocumentSnapshot) => {} };
-  const data = createDataStub(answers((next) => holder.reload(next)));
+  const data = createDataStub(
+    answers((next) => {
+      holder.reload(next);
+    }),
+  );
   const props = propsOf(doc, access);
   const stub = createRouterStub({
     screen: "leaf.edit",

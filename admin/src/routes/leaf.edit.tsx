@@ -674,7 +674,7 @@ function Editor({
               }}
               frameRef={frameRef}
               className="sticky top-24 h-[calc(100vh-8rem)] w-full flex-none xl:ml-3 xl:w-(--preview-width)"
-              style={{ "--preview-width": `${pane.width}%` } as CSSProperties}
+              style={{ "--preview-width": `${String(pane.width)}%` } as CSSProperties}
             />
           </>
         ) : null}

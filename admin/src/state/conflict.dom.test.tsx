@@ -187,7 +187,7 @@ test("AC-ASTATE-16 Escape keeps everything, and the next stale save opens the di
   );
   const blocks = form.values.fields["blocks"] as Record<string, unknown>[];
   const text = blocks.findIndex((block) => block["_type"] === "text");
-  form.setValue(`fields.blocks[${text}].body`, {
+  form.setValue(`fields.blocks[${String(text)}].body`, {
     type: "doc",
     content: [{ type: "paragraph", content: [{ type: "text", text: "Paula's text." }] }],
   });

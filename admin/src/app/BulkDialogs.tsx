@@ -54,7 +54,8 @@ export function BulkPublishDialog({
   // The dialog is mounted when it opens, so its state starts empty.
   useEffect(() => {
     if (!open) return undefined;
-    let active = true;
+    // `as boolean`: the cleanup sets it, which the narrowing of TypeScript does not see.
+    let active = true as boolean;
     void (async () => {
       const loaded: PublishEntry[] = [];
       for (const row of rows) {
@@ -232,7 +233,8 @@ export function BulkTrashDialog({
 
   useEffect(() => {
     if (!open) return undefined;
-    let active = true;
+    // `as boolean`: the cleanup sets it, which the narrowing of TypeScript does not see.
+    let active = true as boolean;
     void (async () => {
       const counts = new Map<string, number>();
       for (const row of rows) {

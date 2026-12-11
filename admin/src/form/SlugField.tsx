@@ -1,4 +1,4 @@
-import { useStore } from "@tanstack/react-form";
+import { useSelector } from "@tanstack/react-form";
 import { AlertCircle } from "lucide-react";
 import { t, tMessage } from "../i18n";
 import { Icon } from "../ui/Icon";
@@ -23,7 +23,7 @@ export function SlugField({
   disabled: boolean;
 }) {
   const id = controlId(SLUG_PATH, idPrefix);
-  const slug = useStore(form.api.store, (state) => state.values.slug);
+  const slug = useSelector(form.api.store, (state) => state.values.slug);
   const messages = useFormState(form, (state) =>
     state.problems
       .filter((problem) => isSlugPath(problem.path) && isVisible(state, problem))

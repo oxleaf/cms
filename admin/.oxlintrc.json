@@ -17,7 +17,8 @@
       {
         "ts-expect-error": "allow-with-description",
         "ts-ignore": true,
-        "ts-nocheck": true
+        "ts-nocheck": true,
+        "minimumDescriptionLength": 10
       }
     ],
     "typescript/no-floating-promises": "error",
@@ -57,7 +58,27 @@
         ],
         "patterns": [
           {
-            "group": ["@tiptap/*"],
+            "group": ["@base-ui/react/**"],
+            "message": "Import Base UI only in src/ui/."
+          },
+          {
+            "group": ["@tanstack/react-router/**"],
+            "message": "Import TanStack Router only in src/app/ and src/data/."
+          },
+          {
+            "group": ["@tanstack/react-query/**"],
+            "message": "Import TanStack Query only in src/app/ and src/data/."
+          },
+          {
+            "group": ["@inertiajs/react/**"],
+            "message": "Import Inertia only in src/app/ and src/data/."
+          },
+          {
+            "group": ["@tanstack/react-form/**"],
+            "message": "Import TanStack Form only in src/form/."
+          },
+          {
+            "group": ["@tiptap/**"],
             "message": "Import Tiptap only in src/richtext/."
           },
           {
@@ -94,7 +115,53 @@
     "typescript/no-unsafe-type-assertion": "off",
     "import/no-unassigned-import": "off",
     "react/hooks": "off",
-    "unicorn/no-array-sort": "off"
+    "unicorn/no-array-sort": "off",
+    "no-array-constructor": "error",
+    "typescript/no-confusing-void-expression": "error",
+    "typescript/no-deprecated": "error",
+    "typescript/no-dynamic-delete": "error",
+    "typescript/no-empty-object-type": "error",
+    "typescript/no-invalid-void-type": "error",
+    "typescript/no-mixed-enums": "error",
+    "typescript/no-namespace": "error",
+    "typescript/no-require-imports": "error",
+    "typescript/no-unnecessary-condition": "error",
+    "typescript/no-unsafe-function-type": "error",
+    "typescript/only-throw-error": "error",
+    "typescript/prefer-literal-enum-member": "error",
+    "typescript/prefer-promise-reject-errors": "error",
+    "typescript/prefer-reduce-type-parameter": "error",
+    "typescript/prefer-return-this-type": "error",
+    "typescript/related-getter-setter-pairs": "error",
+    "typescript/require-await": "error",
+    "typescript/restrict-plus-operands": [
+      "error",
+      {
+        "allowAny": false,
+        "allowBoolean": false,
+        "allowNullish": false,
+        "allowNumberAndString": false,
+        "allowRegExp": false
+      }
+    ],
+    "typescript/restrict-template-expressions": [
+      "error",
+      {
+        "allowAny": false,
+        "allowBoolean": false,
+        "allowNever": false,
+        "allowNullish": false,
+        "allowNumber": false,
+        "allowRegExp": false
+      }
+    ],
+    "typescript/return-await": ["error", "error-handling-correctness-only"],
+    "typescript/unified-signatures": "error",
+    "typescript/use-unknown-in-catch-callback-variable": "error",
+    "no-var": "error",
+    "prefer-const": "error",
+    "prefer-rest-params": "error",
+    "prefer-spread": "error"
   },
   "overrides": [
     {
@@ -129,7 +196,23 @@
             ],
             "patterns": [
               {
-                "group": ["@tiptap/*"],
+                "group": ["@tanstack/react-router/**"],
+                "message": "Import TanStack Router only in src/app/ and src/data/."
+              },
+              {
+                "group": ["@tanstack/react-query/**"],
+                "message": "Import TanStack Query only in src/app/ and src/data/."
+              },
+              {
+                "group": ["@inertiajs/react/**"],
+                "message": "Import Inertia only in src/app/ and src/data/."
+              },
+              {
+                "group": ["@tanstack/react-form/**"],
+                "message": "Import TanStack Form only in src/form/."
+              },
+              {
+                "group": ["@tiptap/**"],
                 "message": "Import Tiptap only in src/richtext/."
               }
             ]
@@ -155,7 +238,15 @@
             ],
             "patterns": [
               {
-                "group": ["@tiptap/*"],
+                "group": ["@base-ui/react/**"],
+                "message": "Import Base UI only in src/ui/."
+              },
+              {
+                "group": ["@tanstack/react-form/**"],
+                "message": "Import TanStack Form only in src/form/."
+              },
+              {
+                "group": ["@tiptap/**"],
                 "message": "Import Tiptap only in src/richtext/."
               },
               {
@@ -193,7 +284,23 @@
             ],
             "patterns": [
               {
-                "group": ["@tiptap/*"],
+                "group": ["@base-ui/react/**"],
+                "message": "Import Base UI only in src/ui/."
+              },
+              {
+                "group": ["@tanstack/react-router/**"],
+                "message": "Import TanStack Router only in src/app/ and src/data/."
+              },
+              {
+                "group": ["@tanstack/react-query/**"],
+                "message": "Import TanStack Query only in src/app/ and src/data/."
+              },
+              {
+                "group": ["@inertiajs/react/**"],
+                "message": "Import Inertia only in src/app/ and src/data/."
+              },
+              {
+                "group": ["@tiptap/**"],
                 "message": "Import Tiptap only in src/richtext/."
               },
               {
@@ -234,6 +341,26 @@
               }
             ],
             "patterns": [
+              {
+                "group": ["@base-ui/react/**"],
+                "message": "Import Base UI only in src/ui/."
+              },
+              {
+                "group": ["@tanstack/react-router/**"],
+                "message": "Import TanStack Router only in src/app/ and src/data/."
+              },
+              {
+                "group": ["@tanstack/react-query/**"],
+                "message": "Import TanStack Query only in src/app/ and src/data/."
+              },
+              {
+                "group": ["@inertiajs/react/**"],
+                "message": "Import Inertia only in src/app/ and src/data/."
+              },
+              {
+                "group": ["@tanstack/react-form/**"],
+                "message": "Import TanStack Form only in src/form/."
+              },
               {
                 "group": ["@brand/*"],
                 "message": "Import brand files only in src/ui/."

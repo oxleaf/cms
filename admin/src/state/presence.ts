@@ -35,7 +35,7 @@ export interface PresenceOptions {
   epoch: () => number;
   saving: () => boolean;
   /** An answer that applies: the "Also here" list was replaced before. Return `true` to stop. */
-  onAnswer?: (answer: PresenceAnswer) => boolean | void;
+  onAnswer?: (answer: PresenceAnswer) => boolean;
   /** The document whose visibility resumes polling; `document` by default. */
   visibility?: Pick<Document, "addEventListener" | "removeEventListener" | "visibilityState">;
 }

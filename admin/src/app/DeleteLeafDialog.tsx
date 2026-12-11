@@ -127,7 +127,8 @@ export function DeleteLeafDialog({
   const remove = async () => {
     if (busy) return;
     setBusy(true);
-    let inUse = false;
+    // `as boolean`: `perform` sets it, which the narrowing of TypeScript does not see.
+    let inUse = false as boolean;
     const result = await runAction({
       data,
       toasts,

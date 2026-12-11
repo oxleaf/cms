@@ -39,7 +39,9 @@ test("AC-ATHEME-02 the token pairs reach their WCAG contrast in both themes", ()
     const check = (fg: string, bg: string, minimum: number) => {
       const value = ratio(token(values, fg), token(values, bg));
       if (value < minimum)
-        failures.push(`${theme}: ${fg} on ${bg} is ${value.toFixed(2)}:1, below ${minimum}:1`);
+        failures.push(
+          `${theme}: ${fg} on ${bg} is ${value.toFixed(2)}:1, below ${String(minimum)}:1`,
+        );
     };
     for (const fg of TEXT_TOKENS)
       for (const bg of ["bg", "surface", "surface-raised"]) check(fg, bg, 4.5);

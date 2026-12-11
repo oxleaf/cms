@@ -53,7 +53,7 @@ function numberOf(side: SideDoc | null, doc: LeafDoc): number | null {
 
 /** "#{n} · {event}", with "Restored from #{m}" and "Copied from {site}". */
 function eventText(revision: Revision, schema: SchemaDescription): string {
-  const detail = (revision.detail ?? {}) as Record<string, unknown>;
+  const detail = revision.detail;
   let event = tEnum("revision.event", revision.event);
   if (revision.event === "restored" && typeof detail["from_revision"] === "number") {
     event = t("revisions.restoredFrom", { m: detail["from_revision"] });
@@ -66,7 +66,7 @@ function eventText(revision: Revision, schema: SchemaDescription): string {
 
 function Parts({ parts, keep }: { parts: readonly Part[]; keep: "del" | "ins" }) {
   return parts.map((part, index) => {
-    const key = `${index}`;
+    const key = String(index);
     if (part.op === "equal") return <span key={key}>{part.text}</span>;
     if (part.op !== keep) return null;
     return keep === "del" ? <del key={key}>{part.text}</del> : <ins key={key}>{part.text}</ins>;
@@ -136,7 +136,7 @@ function DiffRows({ diff }: { diff: FieldDiff }): ReactNode {
             ? text
             : t("revisions.blockRow", { block: row.block, summary: row.fromSummary });
         return (
-          <tr key={`${row.block}-${index}`} className="align-top">
+          <tr key={`${row.block}-${String(index)}`} className="align-top">
             <td className="py-1 pr-3 pl-4 text-sm text-muted">{marker}</td>
             <td className="py-1 pr-3 whitespace-pre-wrap">
               {row.marker === "added" ? null : row.parts === undefined ? (
@@ -338,7 +338,10 @@ export default function View({ props }: ViewProps) {
                 key={revision.id}
                 className="flex flex-col gap-0.5 rounded-md border border-border-default p-2"
               >
-                <Link to={`${base}/${revision.number}`} aria-current={current ? "true" : undefined}>
+                <Link
+                  to={`${base}/${String(revision.number)}`}
+                  aria-current={current ? "true" : undefined}
+                >
                   {eventText(revision, schema)}
                 </Link>
                 <span className="text-sm text-muted">{formatDateTime(revision.at)}</span>
@@ -378,7 +381,7 @@ export default function View({ props }: ViewProps) {
                 const path =
                   value === "draft" || number === undefined || Number.isNaN(number)
                     ? base
-                    : `${base}/${number}`;
+                    : `${base}/${String(number)}`;
                 void router.navigate(
                   compareQuery === undefined ? path : `${path}?compare=${compareQuery}`,
                 );

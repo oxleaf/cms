@@ -55,7 +55,11 @@ test("AC-AFORM-22 a save sends the snapshot once; input typed meanwhile stays an
   const version = uxDocument("leaf.services@demo-en").version;
   const data = createDataStub({
     leaf_update: () =>
-      new Promise((resolve) => setTimeout(() => resolve({ version: version + 1 }), SERVER_MS)),
+      new Promise((resolve) =>
+        setTimeout(() => {
+          resolve({ version: version + 1 });
+        }, SERVER_MS),
+      ),
   });
   const form = leafForm("leaf.services@demo-en", { data });
   const phases: SaveState["phase"][] = [];

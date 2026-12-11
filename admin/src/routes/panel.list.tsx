@@ -241,11 +241,15 @@ export default function View({ props }: ViewProps) {
     });
   };
   const setFilter = (name: string, value: string | null) => {
-    const next = { ...query };
-    if (value === null || value === "") delete next[name];
-    else next[name] = value;
-    delete next["page"];
-    navigate(next);
+    // The filter keeps its place in the query; an empty one and the page leave it.
+    const next = { ...query, [name]: value ?? "" };
+    navigate(
+      Object.fromEntries(
+        Object.entries(next).filter(
+          ([key, current]) => key !== "page" && (key !== name || current !== ""),
+        ),
+      ),
+    );
   };
 
   // Search: 250 ms after the last keystroke, from page 1.

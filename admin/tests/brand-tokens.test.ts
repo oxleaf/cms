@@ -29,7 +29,7 @@ test("AC-ATHEME-11 the brand-exact tokens equal the brand colours within 2 per c
     for (const key of ["r", "g", "b"] as const) {
       const distance = Math.abs(channel(converted[key]) - channel(brand[key]));
       if (distance > 2)
-        failures.push(`${theme} ${name}: ${key} differs from ${hex} by ${distance}`);
+        failures.push(`${theme} ${name}: ${key} differs from ${hex} by ${String(distance)}`);
     }
   }
   expect(failures).toEqual([]);
