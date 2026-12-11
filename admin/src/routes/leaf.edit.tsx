@@ -45,7 +45,7 @@ import {
 import { PreviewPane, PreviewSplitter } from "../preview/PreviewPane";
 import { pollInterval } from "../state/config";
 import { conflictHandlers, createLeafConflict } from "../state/conflict";
-import { AlsoHere, ConflictBanner, ConflictDialogs } from "../state/ConflictDialogs";
+import { AlsoHere, ConflictBanner, LeafConflictDialogs } from "../state/ConflictDialogs";
 import { createLeafPresence } from "../state/presence";
 import { Banner } from "../ui/Banner";
 import { Button } from "../ui/Button";
@@ -732,15 +732,18 @@ function Editor({
         </aside>
       </div>
       <Guard form={form} title={title} />
-      <ConflictDialogs
+      <LeafConflictDialogs
         conflict={conflict}
         form={form}
         schema={schema}
         language={language}
-        panel={panel === null ? null : pickLabel(panel.label, language)}
-        onGoToPanel={() => {
+        goTo={panel === null ? siteName : pickLabel(panel.label, language)}
+        onGoTo={() => {
           router.setGuard(null);
-          if (panel !== null) void router.navigate(panelUrl(site, panel.handle));
+          // A leaf in no panel: its site, as after a delete.
+          void router.navigate(
+            panel === null ? `/admin/sites/${site}` : panelUrl(site, panel.handle),
+          );
         }}
       />
       {mayPublish ? (

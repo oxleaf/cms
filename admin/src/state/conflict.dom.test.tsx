@@ -13,7 +13,7 @@ import { createRouterStub } from "../../tests/stubs/router";
 import { createToastStub, id, leafForm, uxDocument, type DocumentName } from "../../tests/ux";
 import { setPollInterval } from "./config";
 import { conflictHandlers, createLeafConflict } from "./conflict";
-import { ConflictDialogs } from "./ConflictDialogs";
+import { LeafConflictDialogs } from "./ConflictDialogs";
 import { createLeafPresence } from "./presence";
 
 beforeAll(() => {
@@ -66,14 +66,27 @@ function presenceAnswer(version: number, trashed: { by: unknown; at: string } | 
   };
 }
 
-/** The edit screen of a document snapshot as `ada`, with the data stub's answers. */
-function renderEditScreen(name: DocumentName, answers: Record<string, Answer>) {
+/**
+ * The edit screen of a document snapshot as `ada`, with the data stub's answers; `panel: null`
+ * shows it as a leaf outside every panel.
+ */
+function renderEditScreen(
+  name: DocumentName,
+  answers: Record<string, Answer>,
+  options: { panel?: string | null } = {},
+) {
   const doc = uxDocument(name);
   const data = createDataStub(answers);
+  const panel =
+    options.panel === undefined
+      ? doc.content_type === "article"
+        ? "news"
+        : "pages"
+      : options.panel;
   const props = {
     leaf: doc,
     access: { "demo-en": ALL, "demo-nl": ALL },
-    breadcrumb: { panel: doc.content_type === "article" ? "news" : "pages", ancestors: [] },
+    breadcrumb: { panel, ancestors: [] },
     refs: {},
     revision_count: 3,
   };
@@ -175,13 +188,13 @@ test("AC-ASTATE-16 Escape keeps everything, and the next stale save opens the di
   conflict.attach(form);
   render(
     <FormProviders data={data}>
-      <ConflictDialogs
+      <LeafConflictDialogs
         conflict={conflict}
         form={form}
         schema={form.schema}
         language="en"
-        panel="Pages"
-        onGoToPanel={() => {}}
+        goTo="Pages"
+        onGoTo={() => {}}
       />
     </FormProviders>,
   );
@@ -319,4 +332,43 @@ test("AC-ASTATE-19 a poll that finds the leaf in the trash opens the trashed dia
 
   expect(navigate).toHaveBeenCalledWith("/admin/sites/demo-en/panels/pages");
   expect(screen.queryByRole("alertdialog", { name: t("guard.title") })).toBeNull();
+});
+
+test("the trashed dialog of a leaf outside every panel offers the way to its site", async () => {
+  const { navigate } = renderEditScreen(
+    "leaf.services@demo-en",
+    { presence_poll: () => Promise.resolve(presenceAnswer(0, { by: PAULA, at: AT })) },
+    { panel: null },
+  );
+
+  const dialog = await screen.findByRole("alertdialog", { name: t("conflict.trashed.title") });
+  expect(
+    within(dialog)
+      .getAllByRole("button")
+      .map((button) => button.textContent),
+  ).toEqual(["Download my changes", "Go to English"]);
+  await userEvent.click(within(dialog).getByRole("button", { name: "Go to English" }));
+
+  expect(navigate).toHaveBeenCalledWith("/admin/sites/demo-en");
+});
+
+test("a newer version whose read finds the leaf gone opens the trashed dialog without naming the last saver", async () => {
+  const doc = uxDocument("leaf.services@demo-en");
+  const { data } = renderEditScreen("leaf.services@demo-en", {
+    presence_poll: () => Promise.resolve(presenceAnswer(doc.version + 1)),
+    leaf_get: () =>
+      Promise.reject(
+        new AdminError("not_found", 404, "There is no leaf.", {
+          resource: "leaf",
+          id: doc.leaf,
+        }),
+      ),
+  });
+
+  const dialog = await screen.findByRole("alertdialog", { name: t("conflict.trashed.title") });
+
+  expect(data.calls.some((call) => call.name === "leaf_get")).toBe(true);
+  expect(dialog.textContent).not.toContain("Eddie Editor");
+  expect(dialog.textContent).toContain("Your changes can't be saved.");
+  expect(dialog.textContent).not.toContain("moved it to the trash at");
 });

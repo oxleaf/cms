@@ -258,3 +258,48 @@ test("a dialog closed while their version is still being read stays closed", asy
   expect(form.values.fields).toEqual(mine.fields);
   form.destroy();
 });
+
+test("a publish of a clean form that finds the leaf in the trash opens the trashed dialog, not the save-failed toast", async () => {
+  const paula = { kind: "user", user: "u-paula", name: "Paula Publisher" };
+  const data = createDataStub({
+    leaf_publish: () =>
+      Promise.reject(
+        new AdminError("trashed", 410, "trashed", { trashed_by: paula, trashed_at: AT }),
+      ),
+  });
+  const toasts = createToastStub();
+  const conflict = createLeafConflict({ data, toasts });
+  const form = leafForm("leaf.services@demo-en", { data, toasts, ...conflictHandlers(conflict) });
+  conflict.attach(form);
+
+  expect(await form.publish()).toBe(false);
+
+  expect(conflict.getState().trashed).toEqual({ actor: paula, at: AT });
+  expect(toasts.requested.filter((toast) => toast.kind !== "success")).toEqual([]);
+  form.destroy();
+});
+
+test("a read of their version that finds the leaf gone opens the trashed dialog without an actor", async () => {
+  const data = createDataStub({
+    leaf_get: () => Promise.reject(new AdminError("not_found", 404, "There is no leaf.")),
+  });
+  const first = createLeafConflict({ data });
+  const clean = leafForm("leaf.services@demo-en", { data, ...conflictHandlers(first) });
+  first.attach(clean);
+
+  await first.newerVersion({ actor: EDDIE, at: AT });
+
+  expect(first.getState().trashed).toEqual({ actor: null, at: null });
+  clean.destroy();
+
+  const second = createLeafConflict({ data });
+  const dirty = leafForm("leaf.services@demo-en", { data, ...conflictHandlers(second) });
+  second.attach(dirty);
+  dirty.setValue("fields.title", "Paula title");
+
+  await second.openDialog({ actor: EDDIE, at: AT });
+
+  expect(second.getState().trashed).toEqual({ actor: null, at: null });
+  expect(second.getState().dialog).toBeNull();
+  dirty.destroy();
+});

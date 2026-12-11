@@ -10,7 +10,7 @@ import type { ReadAssetUsagesOutput } from "../data/contract.gen";
 import { AdminError } from "../data/errors";
 import { siteOf, useSchema } from "../data/schema";
 import { useSession } from "../data/session";
-import { AssetMetaForm } from "../form/asset/AssetForm";
+import { AssetMetaForm, libraryUrl } from "../form/asset/AssetForm";
 import { FocalPointEditor, type CropPreview } from "../form/asset/FocalPoint";
 import {
   createAssetForm,
@@ -97,6 +97,7 @@ function Detail({ asset, usages }: { asset: AssetDoc; usages: Usages }) {
     createAssetForm({
       asset,
       data,
+      toasts,
       onSaved: () => {
         toasts.success(t("asset.saved"));
       },
@@ -156,10 +157,7 @@ function Detail({ asset, usages }: { asset: AssetDoc; usages: Usages }) {
     try {
       await data.dispatch("asset_delete", { asset: asset.id });
       setDeleting(null);
-      const folder = asset.folder;
-      await router.navigate(
-        folder === "" ? "/admin/assets" : `/admin/assets?folder=${encodeURIComponent(folder)}`,
-      );
+      await router.navigate(libraryUrl(asset.folder));
       toasts.success(t("asset.trash.done", { filename: asset.filename }), {
         label: t("trash.view"),
         onClick: () => {
@@ -226,7 +224,15 @@ function Detail({ asset, usages }: { asset: AssetDoc; usages: Usages }) {
         </div>
 
         <div className="flex flex-col gap-6">
-          <AssetMetaForm form={form} idPrefix="asset" />
+          <AssetMetaForm
+            form={form}
+            idPrefix="asset"
+            onGoToAssets={() => {
+              // The asset is in the trash: its edits cannot be saved, so nothing guards them.
+              router.setGuard(null);
+              void router.navigate(libraryUrl(asset.folder));
+            }}
+          />
 
           <Card className="flex flex-col gap-2">
             <h2 className="text-base font-semibold text-text">{t("asset.info")}</h2>

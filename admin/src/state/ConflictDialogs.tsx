@@ -11,8 +11,10 @@ import {
   actorName as nameOf,
   changesFile,
   SLUG_KEY,
+  type Conflict,
   type LeafConflict,
   type Newer,
+  type Theirs,
 } from "./conflict";
 import type { Presence } from "./presence";
 
@@ -34,12 +36,12 @@ export function offerDownload(name: string, json: string): void {
   }, 0);
 }
 
-function useConflictState(conflict: LeafConflict) {
+function useConflictState<T extends Theirs>(conflict: Conflict<T>) {
   return useSyncExternalStore(conflict.subscribe, conflict.getState);
 }
 
 /** "{actor} saved a newer version at {time}." with "Review now", while the form is dirty. */
-export function ConflictBanner({ conflict }: { conflict: LeafConflict }) {
+export function ConflictBanner<T extends Theirs>({ conflict }: { conflict: Conflict<T> }) {
   const { banner } = useConflictState(conflict);
   if (banner === null) return null;
   return (
@@ -91,37 +93,32 @@ export function FieldList({
 
 /**
  * The conflict dialog ("This item changed while you were editing") and the trashed dialog ("This
- * item was moved to the trash") of a leaf form.
+ * item was moved to the trash") of a form, over its conflict flow (7.3).
  */
-export function ConflictDialogs({
+export function ConflictDialogs<T extends Theirs>({
   conflict,
-  form,
-  schema,
-  language,
-  panel,
-  onGoToPanel,
+  label,
+  changes,
+  goTo,
+  onGoTo,
 }: {
-  conflict: LeafConflict;
-  form: LeafForm;
-  schema: SchemaDescription;
-  language: Language;
-  /** The name of the leaf's panel, for "Go to {panel}"; `null` without one. */
-  panel: string | null;
-  onGoToPanel: () => void;
+  conflict: Conflict<T>;
+  /** The label of a key of the dialog's lists. */
+  label: (key: string) => string;
+  /** The file "Download my changes" offers, built from the form. */
+  changes: () => { name: string; json: string };
+  /** The name in "Go to {name}", the trashed dialog's way out. */
+  goTo: string;
+  onGoTo: () => void;
 }) {
   const state = useConflictState(conflict);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const downloadRef = useRef<HTMLButtonElement>(null);
-  const fields = contentTypeOf(schema, form.contentType)?.fields ?? [];
-  const label = (key: string) => {
-    if (key === SLUG_KEY) return t("leaf.slug");
-    const field = fields.find((candidate) => candidate.handle === key);
-    return field === undefined ? key : pickLabel(field.label, language);
-  };
   const dialog = state.dialog;
   const newer = dialog?.newer ?? { actor: null, at: null };
   const actor = nameOf(newer.actor);
   const trashed = state.trashed;
+  const trashActor = trashed === null ? "" : nameOf(trashed.actor);
   return (
     <>
       <AlertDialog
@@ -209,33 +206,71 @@ export function ConflictDialogs({
         description={
           trashed === null
             ? ""
-            : t("conflict.trashed.text", { actor: nameOf(trashed.actor), time: timeOf(trashed) })
+            : trashActor === "" || trashed.at === null
+              ? // The read only said the item is gone: nobody is named.
+                t("conflict.trashed.textUnknown")
+              : t("conflict.trashed.text", { actor: trashActor, time: timeOf(trashed) })
         }
         initialFocus={downloadRef}
       >
         <Button
           ref={downloadRef}
           onClick={() => {
-            const file = changesFile({
-              leaf: form.leaf ?? "",
-              site: form.site,
-              contentType: form.contentType,
-              baseVersion: form.baseVersion,
-              values: form.values,
-              savedAt: new Date().toISOString(),
-            });
+            const file = changes();
             offerDownload(file.name, file.json);
           }}
         >
           {t("conflict.trashed.download")}
         </Button>
-        {panel === null ? null : (
-          <Button variant="primary" onClick={onGoToPanel}>
-            {t("conflict.trashed.goTo", { panel })}
-          </Button>
-        )}
+        <Button variant="primary" onClick={onGoTo}>
+          {t("conflict.trashed.goTo", { panel: goTo })}
+        </Button>
       </AlertDialog>
     </>
+  );
+}
+
+/** The conflict and trashed dialogs of a leaf form: field labels of its content type. */
+export function LeafConflictDialogs({
+  conflict,
+  form,
+  schema,
+  language,
+  goTo,
+  onGoTo,
+}: {
+  conflict: LeafConflict;
+  form: LeafForm;
+  schema: SchemaDescription;
+  language: Language;
+  /** The leaf's panel, or its site when it is in no panel: the name in "Go to {name}". */
+  goTo: string;
+  /** Leaves for that panel or site, without the unsaved-changes guard. */
+  onGoTo: () => void;
+}) {
+  const fields = contentTypeOf(schema, form.contentType)?.fields ?? [];
+  const label = (key: string) => {
+    if (key === SLUG_KEY) return t("leaf.slug");
+    const field = fields.find((candidate) => candidate.handle === key);
+    return field === undefined ? key : pickLabel(field.label, language);
+  };
+  return (
+    <ConflictDialogs
+      conflict={conflict}
+      label={label}
+      changes={() =>
+        changesFile({
+          leaf: form.leaf ?? "",
+          site: form.site,
+          contentType: form.contentType,
+          baseVersion: form.baseVersion,
+          values: form.values,
+          savedAt: new Date().toISOString(),
+        })
+      }
+      goTo={goTo}
+      onGoTo={onGoTo}
+    />
   );
 }
 

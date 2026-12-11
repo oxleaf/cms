@@ -229,6 +229,7 @@
   "conflict.trashed.download": "Download my changes",
   "conflict.trashed.goTo": "Go to {panel}",
   "conflict.trashed.text": "{actor} moved it to the trash at {time}. Your changes can't be saved.",
+  "conflict.trashed.textUnknown": "Your changes can't be saved.",
   "conflict.trashed.title": "This item was moved to the trash",
   "conflict.updated": "Updated with changes by {actor}.",
   "copy.failed": "Copy failed. Nothing was changed.",

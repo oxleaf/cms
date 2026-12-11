@@ -754,6 +754,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
           if (created !== null)
             handOverRefusedPublish(options.site, created.leaf, created.version, failure);
         } else if (failure.kind === "stale_version") options.onStale?.(failure);
+        else if (failure.kind === "trashed") options.onTrashed?.(failure);
         else if (failure.kind === "permission_denied") options.toasts?.error(texts.denied());
         else options.toasts?.persistent(texts.saveFailed());
         await openCreated();

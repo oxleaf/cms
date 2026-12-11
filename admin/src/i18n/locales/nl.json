@@ -229,6 +229,7 @@
   "conflict.trashed.download": "Mijn wijzigingen downloaden",
   "conflict.trashed.goTo": "Naar {panel}",
   "conflict.trashed.text": "{actor} heeft het om {time} naar de prullenbak verplaatst. Je wijzigingen kunnen niet worden opgeslagen.",
+  "conflict.trashed.textUnknown": "Je wijzigingen kunnen niet worden opgeslagen.",
   "conflict.trashed.title": "Dit item is naar de prullenbak verplaatst",
   "conflict.updated": "Bijgewerkt met wijzigingen van {actor}.",
   "copy.failed": "Kopiëren mislukt. Er is niets gewijzigd.",

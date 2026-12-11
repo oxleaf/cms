@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type SubmitEvent } from "react";
+import { useEffect, useId, useState, type SubmitEvent } from "react";
 import { hasCapability } from "../../app/access";
 import { folderOptions } from "../../app/AssetDialogs";
 import { foldersOf, type FolderRow } from "../../app/FolderTree";
@@ -6,16 +6,23 @@ import { useData } from "../../data/context";
 import { useSchema, type SchemaDescription } from "../../data/schema";
 import { useSession } from "../../data/session";
 import { t, tMessage } from "../../i18n";
-import { formatTime } from "../../i18n/format";
-import { actorName } from "../../state/conflict";
-import { FieldList } from "../../state/ConflictDialogs";
-import { AlertDialog } from "../../ui/AlertDialog";
+import { ConflictDialogs } from "../../state/ConflictDialogs";
 import { Button } from "../../ui/Button";
 import { Combobox } from "../../ui/Combobox";
-import { useToasts } from "../../ui/Toast";
 import { INPUT } from "../fields/styles";
 import { messageArgs } from "../messages";
-import { ALT_PREFIX, splitFilename, useAssetFormState, type AssetForm } from "./model";
+import {
+  ALT_PREFIX,
+  assetChangesFile,
+  splitFilename,
+  useAssetFormState,
+  type AssetForm,
+} from "./model";
+
+/** The library at `folder` (the root for ""). */
+export function libraryUrl(folder: string): string {
+  return folder === "" ? "/admin/assets" : `/admin/assets?folder=${encodeURIComponent(folder)}`;
+}
 
 /** The folders of the library, read once. */
 export function useFolders(): readonly FolderRow[] {
@@ -76,9 +83,19 @@ export function assetFieldLabel(key: string, schema: SchemaDescription | null): 
 /**
  * The form of an asset: "Filename" (the extension shown, not editable), "Folder", the fieldset
  * "Alt text" with one input per site the user may view (read only where the user may not write
- * it), "Credit" and "Save". The focal point is edited beside it on the asset detail.
+ * it), "Credit" and "Save", with the conflict and trashed dialogs of 7.3. The focal point is
+ * edited beside it on the asset detail.
  */
-export function AssetMetaForm({ form, idPrefix }: { form: AssetForm; idPrefix?: string }) {
+export function AssetMetaForm({
+  form,
+  idPrefix,
+  onGoToAssets,
+}: {
+  form: AssetForm;
+  idPrefix?: string;
+  /** "Go to Assets" in the trashed dialog: leaves for the library. */
+  onGoToAssets: () => void;
+}) {
   const schema = useSchema();
   const session = useSession();
   const folders = useFolders();
@@ -220,85 +237,21 @@ export function AssetMetaForm({ form, idPrefix }: { form: AssetForm; idPrefix?: 
           </Button>
         </div>
       </form>
-      <AssetConflictDialog form={form} />
+      <ConflictDialogs
+        conflict={form.conflict}
+        label={(key) => assetFieldLabel(key, schema)}
+        changes={() => {
+          const state = form.getState();
+          return assetChangesFile({
+            asset: form.asset(),
+            baseVersion: state.baseVersion,
+            values: state.values,
+            savedAt: new Date().toISOString(),
+          });
+        }}
+        goTo={t("nav.assets")}
+        onGoTo={onGoToAssets}
+      />
     </>
-  );
-}
-
-/**
- * The conflict dialog of an asset form ("This item changed while you were editing"): the lists
- * "Changed by both of you" and "Changed only by {actor}", "Merge changes", "Overwrite with mine",
- * "Discard mine" and "Cancel".
- */
-export function AssetConflictDialog({ form }: { form: AssetForm }) {
-  const schema = useSchema();
-  const toasts = useToasts();
-  const conflict = useAssetFormState(form, (state) => state.conflict);
-  const cancelRef = useRef<HTMLButtonElement>(null);
-  const actor = conflict === null ? "" : actorName(conflict.actor);
-  const time = conflict?.at === null || conflict === null ? "" : formatTime(conflict.at);
-  const label = (key: string) => assetFieldLabel(key, schema);
-  return (
-    <AlertDialog
-      open={conflict !== null}
-      onOpenChange={(open) => {
-        if (!open) form.cancel();
-      }}
-      title={t("conflict.title")}
-      description={t("conflict.text", { actor, time })}
-      initialFocus={cancelRef}
-      body={
-        conflict === null ? undefined : (
-          <div className="flex flex-col gap-3">
-            <FieldList
-              id="asset-conflict-both"
-              title={t("conflict.both")}
-              keys={conflict.view.both}
-              label={label}
-            />
-            <FieldList
-              id="asset-conflict-theirs"
-              title={t("conflict.onlyTheirs", { actor })}
-              keys={conflict.view.onlyTheirs}
-              label={label}
-            />
-          </div>
-        )
-      }
-    >
-      <Button
-        variant="primary"
-        onClick={() => {
-          form.merge();
-          toasts.success(t("conflict.merged"));
-        }}
-      >
-        {t("conflict.merge")}
-      </Button>
-      <Button
-        onClick={() => {
-          void form.overwrite();
-        }}
-      >
-        {t("conflict.overwrite")}
-      </Button>
-      <Button
-        variant="danger"
-        onClick={() => {
-          form.discard();
-        }}
-      >
-        {t("conflict.discard")}
-      </Button>
-      <Button
-        ref={cancelRef}
-        variant="ghost"
-        onClick={() => {
-          form.cancel();
-        }}
-      >
-        {t("common.cancel")}
-      </Button>
-    </AlertDialog>
   );
 }
