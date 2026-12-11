@@ -9,7 +9,8 @@ which it is built. It describes the plan, not dates.
 
 - The CMS core: leaves (Oxleaf's entries), blocks, panels, assets and a trash with restore.
 - Drafts, revisions, publishing and scheduled publishing.
-- Multilingual content and multisite, with site groups.
+- Multilingual content and multisite, with site groups. A site can follow another site of its
+  group: new blocks and edits arrive there as a draft, and translations and local changes stay.
 - An admin in English and Dutch, with live preview beside the form.
 - Site renderers: Inertia Vue with a starter kit, Inertia React, and minijinja views.
 - Built in: rich text, an asset library with image transforms, SEO fields with a sitemap per
