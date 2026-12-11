@@ -207,6 +207,19 @@ export interface ResourceJson {
   detail: DetailJson | null;
 }
 
+/** A leaf slot: a tab or a card on the edit screen of the leaves of its content types. */
+export interface SlotJson {
+  handle: string;
+  kind: "tab" | "card";
+  label: TextJson;
+  content_types: readonly string[];
+  resource: string;
+  leaf_input: string;
+  site_input: string | null;
+  /** A card's rows; `null` for a tab. */
+  limit: number | null;
+}
+
 /** What `resource_describe` returns. */
 export interface ResourceDescription {
   resources: readonly ResourceJson[];
@@ -216,7 +229,7 @@ export interface ResourceDescription {
     heading: TextJson;
     items: readonly { resource: string; label: TextJson; path: string }[];
   }[];
-  slots: readonly unknown[];
+  slots: readonly SlotJson[];
   labels: {
     capabilities: Readonly<Record<string, TextJson>>;
     audit_codes: Readonly<Record<string, TextJson>>;

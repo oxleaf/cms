@@ -21,9 +21,19 @@ path = "src/main.rs"
 bench = false
 
 [features]
+# The app exists only as a fixture, so its default build is the test build: the workspace's builds
+# and tests name only Oxleaf's features, and still get the app's placeholder renderer.
+default = ["testing"]
 # The test kit and the test-mode endpoints; the gates build the binary with it.
 testing = ["oxleaf/testing"]
 
 [dependencies]
 laravel-rust = { workspace = true }
 oxleaf = { version = "=0.1.0", path = "../../crates/oxleaf", features = ["minijinja"] }
+# The fixture extension `Shop`, which the app registers with its provider.
+fixture-extension = { version = "=0.1.0", path = "../extension" }
+
+[dev-dependencies]
+# The tests run the app's binary against kit apps.
+oxleaf = { version = "=0.1.0", path = "../../crates/oxleaf", features = ["minijinja", "testing"] }
+serde_json = { workspace = true }

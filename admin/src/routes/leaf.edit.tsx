@@ -1,5 +1,14 @@
 import { clsx } from "clsx";
-import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
+import {
+  lazy,
+  Suspense,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { ChevronDown } from "lucide-react";
 import { hasCapability } from "../app/access";
 import { useAdminRouter } from "../app/adminRouter";
@@ -22,6 +31,7 @@ import { ScreenHeading } from "../app/ScreenHeading";
 import { EnableDialog, enableKept, SitesCard, sourceSites } from "../app/SitesCard";
 import type { ViewProps } from "../app/views";
 import { useData } from "../data/context";
+import { DescriptionContext } from "../data/resources";
 import { AdminError, fieldProblems } from "../data/errors";
 import { contentTypeOf, panelOf, siteOf, useSchema, type SchemaDescription } from "../data/schema";
 import { useSession, useSessionStore } from "../data/session";
@@ -58,6 +68,9 @@ import { StatusBadge } from "../ui/StatusBadge";
 import { useToasts } from "../ui/Toast";
 
 /** The `refs` prop: the summaries of the references in the working draft. */
+/** The leaf slots of extensions: loaded only when a leaf has one. */
+const LeafSlot = lazy(() => import("../resource/slots"));
+
 function refsOf(value: unknown): RefSeed {
   return typeof value === "object" && value !== null ? value : {};
 }
@@ -346,6 +359,15 @@ function Editor({
   }, [form, readOnly]);
 
   const [tab, setTab] = useState<string | null>(screen.query["tab"] ?? null);
+  // The slots of the leaf's content type, of resources the user may see.
+  const slots = useContext(DescriptionContext).slots.filter((slot) =>
+    slot.content_types.includes(doc.content_type),
+  );
+  const slotView = (slot: (typeof slots)[number]) => (
+    <Suspense key={slot.handle} fallback={null}>
+      <LeafSlot slot={slot} leaf={doc.leaf} site={site} />
+    </Suspense>
+  );
   const onTabChange = (next: string) => {
     setTab(next);
     // The tab is part of the URL for deep links; changing it loads nothing.
@@ -685,6 +707,13 @@ function Editor({
             form={form}
             tab={tab}
             onTabChange={onTabChange}
+            slots={slots
+              .filter((slot) => slot.kind === "tab")
+              .map((slot) => ({
+                value: slot.handle,
+                label: "text" in slot.label ? slot.label.text : "",
+                panel: slotView(slot),
+              }))}
             title={title}
             readOnly={readOnly}
             editShared={mayEdit}
@@ -770,6 +799,7 @@ function Editor({
           <Link to={`/admin/sites/${site}/leaves/${doc.leaf}/revisions`}>
             {t("leaf.historyCount", { n: revisionCount })}
           </Link>
+          {slots.filter((slot) => slot.kind === "card").map(slotView)}
         </aside>
       </div>
       <Guard form={form} title={title} />

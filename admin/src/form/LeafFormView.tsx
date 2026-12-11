@@ -1,7 +1,16 @@
 // The body of a leaf form: the "* Required" legend, the error summary and the fields, on the
 // content type's tabs when it has them.
 
-import { memo, useEffect, useId, useMemo, useRef, useState, type MouseEvent } from "react";
+import {
+  memo,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { contentTypeOf, type FieldDescription } from "../data/schema";
 import { pickLabel, t, tMessage, useLanguage } from "../i18n";
 import { Tabs } from "../ui/Tabs";
@@ -10,6 +19,9 @@ import { isVisible, summaryProblems, useFormState, type FormState, type LeafForm
 import { formatFieldPath, isSlugPath, toFormName } from "./paths";
 import { SLUG_PATH, type FieldPath, type Problem } from "./types";
 import { pathLabels } from "./validation/labels";
+
+/** The handle of the tab "Content" that a slot adds to a content type without tabs. */
+const CONTENT_TAB = "content";
 
 /** The tab a field path lies on: the tab of its top-level field. */
 function tabOf(fields: readonly FieldDescription[], path: FieldPath): string | null {
@@ -138,6 +150,11 @@ export interface LeafFormViewProps extends Omit<FormContextValue, "form"> {
   /** The selected tab; the first when absent or unknown. */
   tab?: string | null;
   onTabChange?: (tab: string) => void;
+  /**
+   * Tabs after the content type's own: the leaf slots. Without own tabs a first tab "Content" holds
+   * the whole form.
+   */
+  slots?: readonly { value: string; label: string; panel: ReactNode }[];
   /** The form's title, for problems whose path names no field. */
   title: string;
 }
@@ -147,6 +164,7 @@ export function LeafFormView({
   form,
   tab,
   onTabChange,
+  slots = [],
   title,
   readOnly,
   editShared,
@@ -157,12 +175,16 @@ export function LeafFormView({
   const language = useLanguage();
   const type = contentTypeOf(form.schema, form.contentType);
   const fields = useMemo(() => type?.fields ?? [], [type]);
-  const tabs = type?.tabs ?? [];
+  const ownTabs = type?.tabs ?? [];
+  // A content type without tabs gets the tab "Content" when a slot adds a tab.
+  const tabs =
+    ownTabs.length === 0 && slots.length > 0 ? [{ handle: CONTENT_TAB, label: null }] : ownTabs;
+  const handles = [
+    ...tabs.map((candidate) => candidate.handle),
+    ...slots.map((slot) => slot.value),
+  ];
   const [ownTab, setOwnTab] = useState<string | null>(null);
-  const selected =
-    tabs.find((candidate) => candidate.handle === (tab ?? ownTab))?.handle ??
-    tabs[0]?.handle ??
-    null;
+  const selected = handles.find((handle) => handle === (tab ?? ownTab)) ?? handles[0] ?? null;
   const counts = useFormState(form, (state) => tabCounts(state, fields));
   const pendingFocus = useRef<FieldPath | null>(null);
   const [, setFocusRequest] = useState(0);
@@ -204,7 +226,7 @@ export function LeafFormView({
   });
 
   const open = (path: FieldPath) => {
-    const target = tabOf(fields, path);
+    const target = ownTabs.length === 0 && tabs.length > 0 ? CONTENT_TAB : tabOf(fields, path);
     if (target !== null && target !== selected) select(target);
     form.revealPath(path);
     pendingFocus.current = isSlugPath(path) ? SLUG_PATH : path;
@@ -229,18 +251,28 @@ export function LeafFormView({
             label={t("leaf.sections")}
             value={selected}
             onValueChange={select}
-            tabs={tabs.map((candidate) => {
-              const label = pickLabel(candidate.label, language);
-              const n = countOf(candidate.handle);
-              return {
-                value: candidate.handle,
-                label,
-                ...(n === 0 ? {} : { name: t("leaf.tabProblems", { tab: label, n }), badge: n }),
-                panel: (
-                  <FieldList fields={fields.filter((field) => field.tab === candidate.handle)} />
-                ),
-              };
-            })}
+            tabs={[
+              ...tabs.map((candidate) => {
+                if (candidate.label === null) {
+                  return {
+                    value: candidate.handle,
+                    label: t("resource.slot.contentTab"),
+                    panel: <FieldList fields={fields} />,
+                  };
+                }
+                const label = pickLabel(candidate.label, language);
+                const n = countOf(candidate.handle);
+                return {
+                  value: candidate.handle,
+                  label,
+                  ...(n === 0 ? {} : { name: t("leaf.tabProblems", { tab: label, n }), badge: n }),
+                  panel: (
+                    <FieldList fields={fields.filter((field) => field.tab === candidate.handle)} />
+                  ),
+                };
+              }),
+              ...slots,
+            ]}
           />
         )}
       </div>

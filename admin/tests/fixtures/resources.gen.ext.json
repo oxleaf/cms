@@ -1,0 +1,3386 @@
+{
+  "extensions": [
+    {
+      "label": {
+        "text": "Shop"
+      },
+      "namespace": "shop"
+    }
+  ],
+  "labels": {
+    "audit_codes": {
+      "shop.variant_created": {
+        "text": "Created variant"
+      },
+      "shop.variant_deleted": {
+        "text": "Deleted variant"
+      },
+      "shop.variant_updated": {
+        "text": "Updated variant"
+      }
+    },
+    "capabilities": {
+      "shop.variants.manage": {
+        "text": "Manage variants"
+      },
+      "shop.variants.view": {
+        "text": "View variants"
+      }
+    },
+    "messages": {
+      "shop.price.negative": {
+        "text": "Enter 0 or more."
+      },
+      "shop.sku.invalid": {
+        "text": "Use 3 to 32 capitals, digits and hyphens."
+      },
+      "shop.sku.taken": {
+        "text": "This SKU is already used."
+      }
+    },
+    "target_kinds": {
+      "shop.variant": {
+        "text": "Variant"
+      }
+    }
+  },
+  "nav": [
+    {
+      "heading": {
+        "text": "Shop"
+      },
+      "items": [
+        {
+          "label": {
+            "text": "Variants"
+          },
+          "path": "/shop/variants",
+          "resource": "shop.variants"
+        }
+      ],
+      "namespace": "shop"
+    }
+  ],
+  "resources": [
+    {
+      "audit_target": "user",
+      "create": {
+        "action": "user_invite",
+        "fields": [
+          {
+            "default": null,
+            "help": null,
+            "input": "name",
+            "items": [],
+            "label": {
+              "key": "account.name"
+            },
+            "limits": null,
+            "link_types": null,
+            "options": null,
+            "prefill": "name",
+            "relation": null,
+            "required": true,
+            "type": "text",
+            "url_accepts_path": false,
+            "widget": null
+          },
+          {
+            "default": null,
+            "help": null,
+            "input": "email",
+            "items": [],
+            "label": {
+              "key": "account.email"
+            },
+            "limits": null,
+            "link_types": null,
+            "options": null,
+            "prefill": "email",
+            "relation": null,
+            "required": true,
+            "type": "email",
+            "url_accepts_path": false,
+            "widget": null
+          },
+          {
+            "default": "en",
+            "help": null,
+            "input": "admin_language",
+            "items": [],
+            "label": {
+              "key": "account.language"
+            },
+            "limits": null,
+            "link_types": null,
+            "options": {
+              "enum": "language",
+              "values": [
+                "en",
+                "nl"
+              ]
+            },
+            "prefill": "admin_language",
+            "relation": null,
+            "required": false,
+            "type": "select",
+            "url_accepts_path": false,
+            "widget": null
+          },
+          {
+            "default": null,
+            "help": null,
+            "input": "assignments",
+            "items": [],
+            "label": {
+              "key": "users.assignments"
+            },
+            "limits": null,
+            "link_types": null,
+            "options": null,
+            "prefill": "assignments",
+            "relation": null,
+            "required": true,
+            "type": "widget",
+            "url_accepts_path": false,
+            "widget": "role_assignments"
+          }
+        ],
+        "kind": "form",
+        "layout": "page",
+        "mode": "create",
+        "submit": {
+          "key": "users.sendInvitation"
+        },
+        "success": {
+          "then": "to_index",
+          "toast": {
+            "args": {
+              "email": {
+                "input": "email"
+              }
+            },
+            "key": "users.invited"
+          }
+        },
+        "title": null,
+        "version": null
+      },
+      "detail": {
+        "badges": [],
+        "header_controls": [
+          {
+            "action": "invitation_resend",
+            "by": null,
+            "confirm": null,
+            "disabled_when": null,
+            "errors": {},
+            "form": null,
+            "input": {
+              "user": {
+                "record": "id"
+              }
+            },
+            "kind": "dispatch",
+            "label": {
+              "key": "users.resend"
+            },
+            "needs": [
+              "capability:users.manage"
+            ],
+            "result": null,
+            "success": {
+              "then": "reload",
+              "toast": {
+                "args": {
+                  "email": {
+                    "record": "email"
+                  }
+                },
+                "key": "users.invited"
+              }
+            },
+            "to": null,
+            "user_only": true,
+            "visible_when": {
+              "eq": [
+                {
+                  "record": "status"
+                },
+                "invited"
+              ]
+            },
+            "widget": null
+          },
+          {
+            "action": "user_deactivate",
+            "by": null,
+            "confirm": {
+              "confirm": {
+                "key": "users.deactivate.confirm"
+              },
+              "danger": false,
+              "text": null,
+              "title": {
+                "args": {
+                  "name": {
+                    "record": "name"
+                  }
+                },
+                "key": "users.deactivate.title"
+              }
+            },
+            "disabled_when": {
+              "reason": {
+                "key": "users.deactivateSelf"
+              },
+              "when": {
+                "current_user": {
+                  "record": "id"
+                }
+              }
+            },
+            "errors": {},
+            "form": null,
+            "input": {
+              "user": {
+                "record": "id"
+              }
+            },
+            "kind": "dispatch",
+            "label": {
+              "key": "users.deactivate"
+            },
+            "needs": [
+              "capability:users.manage"
+            ],
+            "result": null,
+            "success": {
+              "then": "reload",
+              "toast": null
+            },
+            "to": null,
+            "user_only": true,
+            "visible_when": {
+              "ne": [
+                {
+                  "record": "status"
+                },
+                "deactivated"
+              ]
+            },
+            "widget": null
+          },
+          {
+            "action": "user_reactivate",
+            "by": null,
+            "confirm": {
+              "confirm": {
+                "key": "users.reactivate.confirm"
+              },
+              "danger": false,
+              "text": null,
+              "title": {
+                "args": {
+                  "name": {
+                    "record": "name"
+                  }
+                },
+                "key": "users.reactivate.title"
+              }
+            },
+            "disabled_when": null,
+            "errors": {},
+            "form": null,
+            "input": {
+              "user": {
+                "record": "id"
+              }
+            },
+            "kind": "dispatch",
+            "label": {
+              "key": "users.reactivate"
+            },
+            "needs": [
+              "capability:users.manage"
+            ],
+            "result": null,
+            "success": {
+              "then": "reload",
+              "toast": null
+            },
+            "to": null,
+            "user_only": true,
+            "visible_when": {
+              "eq": [
+                {
+                  "record": "status"
+                },
+                "deactivated"
+              ]
+            },
+            "widget": null
+          }
+        ],
+        "key_input": "user",
+        "read": "user_get",
+        "sections": [],
+        "tabs": [
+          {
+            "handle": "roles",
+            "label": {
+              "key": "nav.roles"
+            },
+            "sections": [
+              {
+                "form": {
+                  "action": "user_update",
+                  "fields": [
+                    {
+                      "default": null,
+                      "help": null,
+                      "input": "name",
+                      "items": [],
+                      "label": {
+                        "key": "account.name"
+                      },
+                      "limits": null,
+                      "link_types": null,
+                      "options": null,
+                      "prefill": "name",
+                      "relation": null,
+                      "required": true,
+                      "type": "text",
+                      "url_accepts_path": false,
+                      "widget": null
+                    },
+                    {
+                      "default": null,
+                      "help": null,
+                      "input": "assignments",
+                      "items": [],
+                      "label": {
+                        "key": "users.assignments"
+                      },
+                      "limits": null,
+                      "link_types": null,
+                      "options": null,
+                      "prefill": "assignments",
+                      "relation": null,
+                      "required": true,
+                      "type": "widget",
+                      "url_accepts_path": false,
+                      "widget": "role_assignments"
+                    }
+                  ],
+                  "kind": "form",
+                  "layout": "inline",
+                  "mode": "update",
+                  "submit": {
+                    "key": "resource.submit"
+                  },
+                  "success": {
+                    "then": "reload",
+                    "toast": {
+                      "key": "toast.saved"
+                    }
+                  },
+                  "title": null,
+                  "version": "version"
+                },
+                "kind": "form"
+              }
+            ]
+          },
+          {
+            "handle": "tokens",
+            "label": {
+              "key": "users.tab.tokens"
+            },
+            "sections": [
+              {
+                "heading": null,
+                "kind": "related",
+                "name": "tokens",
+                "table": {
+                  "caption": {
+                    "key": "nav.users"
+                  },
+                  "columns": [
+                    {
+                      "badges": [
+                        {
+                          "text": {
+                            "key": "tokens.scopesExceeded"
+                          },
+                          "tone": "warning",
+                          "when": {
+                            "eq": [
+                              {
+                                "row": "scopes_exceeded"
+                              },
+                              true
+                            ]
+                          }
+                        }
+                      ],
+                      "fallback": null,
+                      "header": {
+                        "key": "account.name"
+                      },
+                      "kind": "text",
+                      "link": null,
+                      "member": "name",
+                      "null_text": null,
+                      "secondary": null,
+                      "site_member": null,
+                      "sort": null,
+                      "source": null,
+                      "template": null,
+                      "tones": {},
+                      "widget": null
+                    },
+                    {
+                      "badges": [],
+                      "fallback": null,
+                      "header": {
+                        "key": "tokens.col.scopes"
+                      },
+                      "kind": "widget",
+                      "link": null,
+                      "member": "scopes",
+                      "null_text": null,
+                      "secondary": null,
+                      "site_member": null,
+                      "sort": null,
+                      "source": null,
+                      "template": null,
+                      "tones": {},
+                      "widget": "scope_matrix"
+                    },
+                    {
+                      "badges": [],
+                      "fallback": null,
+                      "header": {
+                        "key": "tokens.col.created"
+                      },
+                      "kind": "datetime",
+                      "link": null,
+                      "member": "created_at",
+                      "null_text": null,
+                      "secondary": null,
+                      "site_member": null,
+                      "sort": null,
+                      "source": null,
+                      "template": null,
+                      "tones": {},
+                      "widget": null
+                    },
+                    {
+                      "badges": [],
+                      "fallback": null,
+                      "header": {
+                        "key": "tokens.col.lastUsed"
+                      },
+                      "kind": "datetime",
+                      "link": null,
+                      "member": "last_used_at",
+                      "null_text": {
+                        "key": "common.never"
+                      },
+                      "secondary": null,
+                      "site_member": null,
+                      "sort": null,
+                      "source": null,
+                      "template": null,
+                      "tones": {},
+                      "widget": null
+                    },
+                    {
+                      "badges": [
+                        {
+                          "text": {
+                            "args": {
+                              "n": {
+                                "row": "expiry.days_left"
+                              }
+                            },
+                            "key": "tokens.expiresSoon"
+                          },
+                          "tone": "warning",
+                          "when": {
+                            "eq": [
+                              {
+                                "row": "expiry.state"
+                              },
+                              "soon"
+                            ]
+                          }
+                        },
+                        {
+                          "text": {
+                            "key": "tokens.expired"
+                          },
+                          "tone": "danger",
+                          "when": {
+                            "eq": [
+                              {
+                                "row": "expiry.state"
+                              },
+                              "expired"
+                            ]
+                          }
+                        }
+                      ],
+                      "fallback": null,
+                      "header": {
+                        "key": "tokens.expires"
+                      },
+                      "kind": "datetime",
+                      "link": null,
+                      "member": "expires_at",
+                      "null_text": null,
+                      "secondary": null,
+                      "site_member": null,
+                      "sort": null,
+                      "source": null,
+                      "template": null,
+                      "tones": {},
+                      "widget": null
+                    }
+                  ],
+                  "empty": {
+                    "key": "tokens.empty"
+                  },
+                  "filtered_empty": null,
+                  "filters": [],
+                  "header_controls": [],
+                  "input": {
+                    "user": {
+                      "param": "id"
+                    }
+                  },
+                  "intro": null,
+                  "read": "token_list",
+                  "row_controls": [
+                    {
+                      "action": "token_revoke",
+                      "by": null,
+                      "confirm": {
+                        "confirm": {
+                          "key": "tokens.revoke"
+                        },
+                        "danger": true,
+                        "text": {
+                          "key": "tokens.revoke.text"
+                        },
+                        "title": {
+                          "args": {
+                            "name": {
+                              "row": "name"
+                            }
+                          },
+                          "key": "tokens.revoke.title"
+                        }
+                      },
+                      "disabled_when": null,
+                      "errors": {},
+                      "form": null,
+                      "input": {
+                        "token": {
+                          "row": "id"
+                        }
+                      },
+                      "kind": "dispatch",
+                      "label": {
+                        "key": "tokens.revoke"
+                      },
+                      "needs": [
+                        "capability:tokens.manage_all"
+                      ],
+                      "result": null,
+                      "success": {
+                        "then": "reload",
+                        "toast": null
+                      },
+                      "to": null,
+                      "user_only": true,
+                      "visible_when": null,
+                      "widget": null
+                    }
+                  ],
+                  "search": null,
+                  "sort": null
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "fault": "users.load",
+      "handle": "users",
+      "index": {
+        "caption": {
+          "key": "nav.users"
+        },
+        "columns": [
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "account.name"
+            },
+            "kind": "text",
+            "link": "detail",
+            "member": "name",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "account.email"
+            },
+            "kind": "text",
+            "link": null,
+            "member": "email",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "nav.roles"
+            },
+            "kind": "widget",
+            "link": null,
+            "member": "assignments",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": "role_assignments"
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "list.status"
+            },
+            "kind": "label",
+            "link": null,
+            "member": "status",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": "enum:userStatus",
+            "template": null,
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "users.col.lastSignIn"
+            },
+            "kind": "datetime",
+            "link": null,
+            "member": "last_sign_in_at",
+            "null_text": {
+              "key": "common.never"
+            },
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": null
+          }
+        ],
+        "empty": null,
+        "filtered_empty": {
+          "key": "users.filteredEmpty"
+        },
+        "filters": [],
+        "header_controls": [
+          {
+            "action": null,
+            "by": null,
+            "confirm": null,
+            "disabled_when": null,
+            "errors": {},
+            "form": null,
+            "input": {},
+            "kind": "create",
+            "label": {
+              "key": "users.invite"
+            },
+            "needs": [
+              "capability:users.manage"
+            ],
+            "result": null,
+            "success": {
+              "then": "reload",
+              "toast": null
+            },
+            "to": null,
+            "user_only": true,
+            "visible_when": null,
+            "widget": null
+          },
+          {
+            "action": null,
+            "by": null,
+            "confirm": null,
+            "disabled_when": null,
+            "errors": {},
+            "form": null,
+            "input": {},
+            "kind": "link",
+            "label": {
+              "key": "nav.roles"
+            },
+            "needs": [],
+            "result": null,
+            "success": {
+              "then": "reload",
+              "toast": null
+            },
+            "to": {
+              "query": {},
+              "resource": "roles"
+            },
+            "user_only": false,
+            "visible_when": null,
+            "widget": null
+          }
+        ],
+        "input": {},
+        "intro": null,
+        "read": "user_list",
+        "row_controls": [],
+        "search": {
+          "label": {
+            "key": "users.search"
+          }
+        },
+        "sort": null
+      },
+      "label": {
+        "key": "nav.users"
+      },
+      "namespace": null,
+      "nav": false,
+      "needs": [
+        "capability:users.manage"
+      ],
+      "paths": {
+        "create": "/users/invite",
+        "detail": "/users/{id}",
+        "index": "/users"
+      },
+      "record_key": "id",
+      "scope": "install",
+      "screens": {
+        "create": "user.invite",
+        "detail": "user.detail",
+        "index": "users"
+      },
+      "singular": {
+        "key": "users.singular"
+      },
+      "title": "name"
+    },
+    {
+      "audit_target": null,
+      "create": null,
+      "detail": {
+        "badges": [],
+        "header_controls": [],
+        "key_input": "role",
+        "read": "role_get",
+        "sections": [
+          {
+            "heading": {
+              "key": "roles.leafActions"
+            },
+            "kind": "checklist",
+            "member": "leaf_actions",
+            "no": {
+              "key": "roles.notAllowed"
+            },
+            "rows": [
+              [
+                "view",
+                {
+                  "key": "leafAction.view"
+                }
+              ],
+              [
+                "edit",
+                {
+                  "key": "leafAction.edit"
+                }
+              ],
+              [
+                "publish",
+                {
+                  "key": "leafAction.publish"
+                }
+              ],
+              [
+                "delete",
+                {
+                  "key": "leafAction.delete"
+                }
+              ],
+              [
+                "move",
+                {
+                  "key": "leafAction.move"
+                }
+              ]
+            ],
+            "yes": {
+              "key": "roles.allowed"
+            }
+          },
+          {
+            "heading": {
+              "key": "roles.capabilities"
+            },
+            "kind": "list",
+            "member": "capabilities",
+            "source": "capability"
+          },
+          {
+            "columns": [
+              {
+                "badges": [],
+                "fallback": null,
+                "header": {
+                  "key": "account.name"
+                },
+                "kind": "text",
+                "link": null,
+                "member": "name",
+                "null_text": null,
+                "secondary": null,
+                "site_member": null,
+                "sort": null,
+                "source": null,
+                "template": null,
+                "tones": {},
+                "widget": null
+              },
+              {
+                "badges": [],
+                "fallback": "{scope.site_group}",
+                "header": {
+                  "key": "roles.col.scope"
+                },
+                "kind": "template",
+                "link": null,
+                "member": null,
+                "null_text": null,
+                "secondary": null,
+                "site_member": null,
+                "sort": null,
+                "source": null,
+                "template": "{scope.site}",
+                "tones": {},
+                "widget": null
+              }
+            ],
+            "heading": {
+              "key": "roles.assignedTo"
+            },
+            "kind": "table",
+            "member": "assigned_to"
+          }
+        ],
+        "tabs": []
+      },
+      "fault": null,
+      "handle": "roles",
+      "index": {
+        "caption": {
+          "key": "nav.roles"
+        },
+        "columns": [
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "roles.singular"
+            },
+            "kind": "text",
+            "link": "detail",
+            "member": "label",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "roles.col.description"
+            },
+            "kind": "text",
+            "link": null,
+            "member": "description",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "nav.users"
+            },
+            "kind": "number",
+            "link": null,
+            "member": "user_count",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": null
+          }
+        ],
+        "empty": null,
+        "filtered_empty": null,
+        "filters": [],
+        "header_controls": [],
+        "input": {},
+        "intro": {
+          "key": "roles.intro"
+        },
+        "read": "role_list",
+        "row_controls": [],
+        "search": null,
+        "sort": null
+      },
+      "label": {
+        "key": "nav.roles"
+      },
+      "namespace": null,
+      "nav": false,
+      "needs": [
+        "capability:users.manage"
+      ],
+      "paths": {
+        "create": null,
+        "detail": "/roles/{id}",
+        "index": "/roles"
+      },
+      "record_key": "handle",
+      "scope": "install",
+      "screens": {
+        "create": null,
+        "detail": "role.detail",
+        "index": "roles"
+      },
+      "singular": {
+        "key": "roles.singular"
+      },
+      "title": "label"
+    },
+    {
+      "audit_target": "token",
+      "create": null,
+      "detail": null,
+      "fault": "tokens.load",
+      "handle": "tokens",
+      "index": {
+        "caption": {
+          "key": "nav.tokens"
+        },
+        "columns": [
+          {
+            "badges": [
+              {
+                "text": {
+                  "key": "tokens.scopesExceeded"
+                },
+                "tone": "warning",
+                "when": {
+                  "eq": [
+                    {
+                      "row": "scopes_exceeded"
+                    },
+                    true
+                  ]
+                }
+              }
+            ],
+            "fallback": null,
+            "header": {
+              "key": "account.name"
+            },
+            "kind": "text",
+            "link": null,
+            "member": "name",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "tokens.col.scopes"
+            },
+            "kind": "widget",
+            "link": null,
+            "member": "scopes",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": "scope_matrix"
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "tokens.col.created"
+            },
+            "kind": "datetime",
+            "link": null,
+            "member": "created_at",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "tokens.col.lastUsed"
+            },
+            "kind": "datetime",
+            "link": null,
+            "member": "last_used_at",
+            "null_text": {
+              "key": "common.never"
+            },
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [
+              {
+                "text": {
+                  "args": {
+                    "n": {
+                      "row": "expiry.days_left"
+                    }
+                  },
+                  "key": "tokens.expiresSoon"
+                },
+                "tone": "warning",
+                "when": {
+                  "eq": [
+                    {
+                      "row": "expiry.state"
+                    },
+                    "soon"
+                  ]
+                }
+              },
+              {
+                "text": {
+                  "key": "tokens.expired"
+                },
+                "tone": "danger",
+                "when": {
+                  "eq": [
+                    {
+                      "row": "expiry.state"
+                    },
+                    "expired"
+                  ]
+                }
+              }
+            ],
+            "fallback": null,
+            "header": {
+              "key": "tokens.expires"
+            },
+            "kind": "datetime",
+            "link": null,
+            "member": "expires_at",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": null
+          }
+        ],
+        "empty": {
+          "key": "tokens.empty"
+        },
+        "filtered_empty": null,
+        "filters": [],
+        "header_controls": [
+          {
+            "action": "token_create",
+            "by": null,
+            "confirm": null,
+            "disabled_when": null,
+            "errors": {},
+            "form": {
+              "action": "token_create",
+              "fields": [
+                {
+                  "default": null,
+                  "help": null,
+                  "input": "name",
+                  "items": [],
+                  "label": {
+                    "key": "account.name"
+                  },
+                  "limits": null,
+                  "link_types": null,
+                  "options": null,
+                  "prefill": "name",
+                  "relation": null,
+                  "required": true,
+                  "type": "text",
+                  "url_accepts_path": false,
+                  "widget": null
+                },
+                {
+                  "default": 30,
+                  "help": null,
+                  "input": "expires_in_days",
+                  "items": [],
+                  "label": {
+                    "key": "tokens.expires"
+                  },
+                  "limits": null,
+                  "link_types": null,
+                  "options": {
+                    "fixed": [
+                      [
+                        "7",
+                        {
+                          "args": {
+                            "n": {
+                              "value": 7
+                            }
+                          },
+                          "key": "tokens.expiresIn"
+                        }
+                      ],
+                      [
+                        "30",
+                        {
+                          "args": {
+                            "n": {
+                              "value": 30
+                            }
+                          },
+                          "key": "tokens.expiresIn"
+                        }
+                      ],
+                      [
+                        "90",
+                        {
+                          "args": {
+                            "n": {
+                              "value": 90
+                            }
+                          },
+                          "key": "tokens.expiresIn"
+                        }
+                      ],
+                      [
+                        "365",
+                        {
+                          "args": {
+                            "n": {
+                              "value": 365
+                            }
+                          },
+                          "key": "tokens.expiresIn"
+                        }
+                      ]
+                    ]
+                  },
+                  "prefill": "expires_in_days",
+                  "relation": null,
+                  "required": false,
+                  "type": "select",
+                  "url_accepts_path": false,
+                  "widget": null
+                },
+                {
+                  "default": null,
+                  "help": null,
+                  "input": "scopes",
+                  "items": [],
+                  "label": {
+                    "key": "tokens.col.scopes"
+                  },
+                  "limits": null,
+                  "link_types": null,
+                  "options": null,
+                  "prefill": "scopes",
+                  "relation": null,
+                  "required": true,
+                  "type": "widget",
+                  "url_accepts_path": false,
+                  "widget": "scope_matrix"
+                }
+              ],
+              "kind": "form",
+              "layout": "dialog",
+              "mode": "create",
+              "submit": {
+                "key": "assets.create"
+              },
+              "success": {
+                "then": "reload",
+                "toast": {
+                  "args": {
+                    "type": {
+                      "singular": true
+                    }
+                  },
+                  "key": "toast.created"
+                }
+              },
+              "title": {
+                "key": "tokens.create"
+              },
+              "version": null
+            },
+            "input": {},
+            "kind": "dispatch",
+            "label": {
+              "key": "tokens.create"
+            },
+            "needs": [
+              "self"
+            ],
+            "result": {
+              "copied": {
+                "key": "tokens.copied"
+              },
+              "copy": {
+                "key": "tokens.copy"
+              },
+              "done": {
+                "key": "resource.done"
+              },
+              "label": {
+                "key": "tokens.token"
+              },
+              "member": "secret",
+              "text": {
+                "key": "tokens.copyOnce"
+              }
+            },
+            "success": {
+              "then": "reload",
+              "toast": null
+            },
+            "to": null,
+            "user_only": true,
+            "visible_when": null,
+            "widget": null
+          }
+        ],
+        "input": {},
+        "intro": {
+          "key": "tokens.intro"
+        },
+        "read": "token_list",
+        "row_controls": [
+          {
+            "action": "token_revoke",
+            "by": null,
+            "confirm": {
+              "confirm": {
+                "key": "tokens.revoke"
+              },
+              "danger": true,
+              "text": {
+                "key": "tokens.revoke.text"
+              },
+              "title": {
+                "args": {
+                  "name": {
+                    "row": "name"
+                  }
+                },
+                "key": "tokens.revoke.title"
+              }
+            },
+            "disabled_when": null,
+            "errors": {},
+            "form": null,
+            "input": {
+              "token": {
+                "row": "id"
+              }
+            },
+            "kind": "dispatch",
+            "label": {
+              "key": "tokens.revoke"
+            },
+            "needs": [
+              "self",
+              "capability:tokens.manage_all"
+            ],
+            "result": null,
+            "success": {
+              "then": "reload",
+              "toast": null
+            },
+            "to": null,
+            "user_only": true,
+            "visible_when": null,
+            "widget": null
+          }
+        ],
+        "search": null,
+        "sort": null
+      },
+      "label": {
+        "key": "nav.tokens"
+      },
+      "namespace": null,
+      "nav": false,
+      "needs": [
+        "self"
+      ],
+      "paths": {
+        "create": null,
+        "detail": null,
+        "index": "/account/tokens"
+      },
+      "record_key": "id",
+      "scope": "install",
+      "screens": {
+        "create": null,
+        "detail": null,
+        "index": "account.tokens"
+      },
+      "singular": {
+        "key": "tokens.token"
+      },
+      "title": "name"
+    },
+    {
+      "audit_target": null,
+      "create": null,
+      "detail": null,
+      "fault": "audit.load",
+      "handle": "audit",
+      "index": {
+        "caption": {
+          "key": "nav.audit"
+        },
+        "columns": [
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "audit.col.time"
+            },
+            "kind": "datetime",
+            "link": null,
+            "member": "at",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "audit.col.actor"
+            },
+            "kind": "actor",
+            "link": null,
+            "member": "actor",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "audit.col.source"
+            },
+            "kind": "label",
+            "link": null,
+            "member": "source",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": "enum:source",
+            "template": null,
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "audit.col.action"
+            },
+            "kind": "label",
+            "link": null,
+            "member": "code",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": "audit_code",
+            "template": null,
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "audit.col.item"
+            },
+            "kind": "target",
+            "link": null,
+            "member": "target",
+            "null_text": null,
+            "secondary": null,
+            "site_member": "site",
+            "sort": null,
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "audit.col.site"
+            },
+            "kind": "label",
+            "link": null,
+            "member": "site",
+            "null_text": {
+              "key": "common.dash"
+            },
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": "site",
+            "template": null,
+            "tones": {},
+            "widget": null
+          }
+        ],
+        "empty": {
+          "key": "audit.empty"
+        },
+        "filtered_empty": {
+          "key": "audit.filteredEmpty"
+        },
+        "filters": [
+          {
+            "key": "actor",
+            "kind": "combobox",
+            "label": {
+              "key": "audit.col.actor"
+            },
+            "options": {
+              "read": {
+                "input": {},
+                "label": "label",
+                "name": "audit_actor_list",
+                "value": "value"
+              }
+            }
+          },
+          {
+            "key": "actor_type",
+            "kind": "radio",
+            "label": {
+              "key": "audit.filter.actorType"
+            },
+            "options": {
+              "fixed": [
+                [
+                  "",
+                  {
+                    "key": "list.filterAllOptions"
+                  }
+                ],
+                [
+                  "person",
+                  {
+                    "key": "audit.people"
+                  }
+                ],
+                [
+                  "agent",
+                  {
+                    "key": "audit.agents"
+                  }
+                ]
+              ]
+            }
+          },
+          {
+            "key": "action",
+            "kind": "select",
+            "label": {
+              "key": "audit.col.action"
+            },
+            "options": {
+              "audit_codes": [
+                "created",
+                "updated",
+                "published",
+                "unpublished",
+                "scheduled_publish",
+                "cancelled_schedule",
+                "trashed",
+                "restored_from_trash",
+                "purged",
+                "trash_emptied",
+                "moved",
+                "reordered",
+                "enabled_on_site",
+                "disabled_on_site",
+                "translated",
+                "restored",
+                "asset_uploaded",
+                "asset_updated",
+                "asset_moved",
+                "folder_created",
+                "folder_deleted",
+                "redirect_created",
+                "redirect_updated",
+                "redirect_deleted",
+                "token_created",
+                "token_revoked",
+                "user_invited",
+                "user_updated",
+                "user_deactivated",
+                "user_reactivated",
+                "shop.variant_created",
+                "shop.variant_updated",
+                "shop.variant_deleted"
+              ]
+            }
+          },
+          {
+            "key": "site",
+            "kind": "select",
+            "label": {
+              "key": "audit.col.site"
+            },
+            "options": {
+              "sites": true
+            }
+          },
+          {
+            "key": "leaf",
+            "kind": "combobox",
+            "label": {
+              "key": "audit.col.item"
+            },
+            "options": {
+              "read": {
+                "input": {},
+                "label": "title",
+                "name": "leaf_search",
+                "value": "leaf"
+              }
+            }
+          },
+          {
+            "key": "from",
+            "kind": "date_from",
+            "label": {
+              "key": "audit.filter.from"
+            },
+            "options": null
+          },
+          {
+            "key": "to",
+            "kind": "date_to",
+            "label": {
+              "key": "audit.filter.to"
+            },
+            "options": null
+          }
+        ],
+        "header_controls": [],
+        "input": {},
+        "intro": null,
+        "read": "audit_list",
+        "row_controls": [
+          {
+            "action": null,
+            "by": null,
+            "confirm": null,
+            "disabled_when": null,
+            "errors": {},
+            "form": null,
+            "input": {},
+            "kind": "panel",
+            "label": {
+              "key": "leaf.details"
+            },
+            "needs": [],
+            "result": null,
+            "success": {
+              "then": "reload",
+              "toast": null
+            },
+            "to": null,
+            "user_only": false,
+            "visible_when": null,
+            "widget": "audit_entry"
+          }
+        ],
+        "search": null,
+        "sort": null
+      },
+      "label": {
+        "key": "nav.audit"
+      },
+      "namespace": null,
+      "nav": false,
+      "needs": [
+        "capability:audit.view"
+      ],
+      "paths": {
+        "create": null,
+        "detail": null,
+        "index": "/audit"
+      },
+      "record_key": "seq",
+      "scope": "install",
+      "screens": {
+        "create": null,
+        "detail": null,
+        "index": "audit"
+      },
+      "singular": {
+        "key": "audit.singular"
+      },
+      "title": null
+    },
+    {
+      "audit_target": "redirect",
+      "create": {
+        "action": "redirect_create",
+        "fields": [
+          {
+            "default": null,
+            "help": null,
+            "input": "from",
+            "items": [],
+            "label": {
+              "key": "redirects.col.from"
+            },
+            "limits": null,
+            "link_types": null,
+            "options": null,
+            "prefill": "from",
+            "relation": null,
+            "required": true,
+            "type": "text",
+            "url_accepts_path": false,
+            "widget": null
+          },
+          {
+            "default": null,
+            "help": null,
+            "input": "to",
+            "items": [],
+            "label": {
+              "key": "redirects.col.to"
+            },
+            "limits": null,
+            "link_types": [
+              "page",
+              "url"
+            ],
+            "options": null,
+            "prefill": "to",
+            "relation": null,
+            "required": true,
+            "type": "link",
+            "url_accepts_path": true,
+            "widget": null
+          },
+          {
+            "default": 301,
+            "help": null,
+            "input": "type",
+            "items": [],
+            "label": {
+              "key": "redirects.col.type"
+            },
+            "limits": null,
+            "link_types": null,
+            "options": {
+              "enum": "redirect.type",
+              "values": [
+                "301",
+                "302"
+              ]
+            },
+            "prefill": "type",
+            "relation": null,
+            "required": false,
+            "type": "select",
+            "url_accepts_path": false,
+            "widget": null
+          }
+        ],
+        "kind": "form",
+        "layout": "dialog",
+        "mode": "create",
+        "submit": {
+          "key": "resource.submit"
+        },
+        "success": {
+          "then": "reload",
+          "toast": {
+            "key": "redirects.created"
+          }
+        },
+        "title": {
+          "key": "redirects.new"
+        },
+        "version": null
+      },
+      "detail": null,
+      "fault": "redirects.load",
+      "handle": "redirects",
+      "index": {
+        "caption": {
+          "key": "nav.redirects"
+        },
+        "columns": [
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "redirects.col.from"
+            },
+            "kind": "text",
+            "link": null,
+            "member": "from",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": "{to.url}",
+            "header": {
+              "key": "redirects.col.to"
+            },
+            "kind": "template",
+            "link": null,
+            "member": null,
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": null,
+            "template": "{leaf.title} ({leaf.path})",
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "redirects.col.type"
+            },
+            "kind": "label",
+            "link": null,
+            "member": "type",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": "enum:redirect.type",
+            "template": null,
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "redirects.origin"
+            },
+            "kind": "label",
+            "link": null,
+            "member": "origin",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": "enum:redirect.origin",
+            "template": null,
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "tokens.col.created"
+            },
+            "kind": "datetime",
+            "link": null,
+            "member": "created_at",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": null
+          }
+        ],
+        "empty": {
+          "args": {
+            "site": {
+              "ctx": "site"
+            }
+          },
+          "key": "redirects.empty"
+        },
+        "filtered_empty": {
+          "key": "redirects.filteredEmpty"
+        },
+        "filters": [
+          {
+            "key": "origin",
+            "kind": "radio",
+            "label": {
+              "key": "redirects.origin"
+            },
+            "options": {
+              "fixed": [
+                [
+                  "",
+                  {
+                    "key": "list.filterAllOptions"
+                  }
+                ],
+                [
+                  "automatic",
+                  {
+                    "key": "redirect.origin.automatic"
+                  }
+                ],
+                [
+                  "manual",
+                  {
+                    "key": "redirect.origin.manual"
+                  }
+                ]
+              ]
+            }
+          }
+        ],
+        "header_controls": [
+          {
+            "action": null,
+            "by": null,
+            "confirm": null,
+            "disabled_when": null,
+            "errors": {},
+            "form": null,
+            "input": {
+              "site": {
+                "ctx": "site"
+              }
+            },
+            "kind": "create",
+            "label": {
+              "key": "redirects.new"
+            },
+            "needs": [
+              "capability:redirects.manage"
+            ],
+            "result": null,
+            "success": {
+              "then": "reload",
+              "toast": null
+            },
+            "to": null,
+            "user_only": false,
+            "visible_when": null,
+            "widget": null
+          }
+        ],
+        "input": {},
+        "intro": null,
+        "read": "redirect_list",
+        "row_controls": [
+          {
+            "action": "redirect_update",
+            "by": null,
+            "confirm": null,
+            "disabled_when": null,
+            "errors": {},
+            "form": {
+              "action": "redirect_update",
+              "fields": [
+                {
+                  "default": null,
+                  "help": null,
+                  "input": "from",
+                  "items": [],
+                  "label": {
+                    "key": "redirects.col.from"
+                  },
+                  "limits": null,
+                  "link_types": null,
+                  "options": null,
+                  "prefill": "from",
+                  "relation": null,
+                  "required": true,
+                  "type": "text",
+                  "url_accepts_path": false,
+                  "widget": null
+                },
+                {
+                  "default": null,
+                  "help": null,
+                  "input": "to",
+                  "items": [],
+                  "label": {
+                    "key": "redirects.col.to"
+                  },
+                  "limits": null,
+                  "link_types": [
+                    "page",
+                    "url"
+                  ],
+                  "options": null,
+                  "prefill": "to",
+                  "relation": null,
+                  "required": true,
+                  "type": "link",
+                  "url_accepts_path": true,
+                  "widget": null
+                },
+                {
+                  "default": 301,
+                  "help": null,
+                  "input": "type",
+                  "items": [],
+                  "label": {
+                    "key": "redirects.col.type"
+                  },
+                  "limits": null,
+                  "link_types": null,
+                  "options": {
+                    "enum": "redirect.type",
+                    "values": [
+                      "301",
+                      "302"
+                    ]
+                  },
+                  "prefill": "type",
+                  "relation": null,
+                  "required": false,
+                  "type": "select",
+                  "url_accepts_path": false,
+                  "widget": null
+                }
+              ],
+              "kind": "form",
+              "layout": "dialog",
+              "mode": "update",
+              "submit": {
+                "key": "resource.submit"
+              },
+              "success": {
+                "then": "reload",
+                "toast": {
+                  "key": "toast.saved"
+                }
+              },
+              "title": {
+                "key": "redirects.editTitle"
+              },
+              "version": null
+            },
+            "input": {
+              "redirect": {
+                "row": "id"
+              }
+            },
+            "kind": "dispatch",
+            "label": {
+              "key": "leafAction.edit"
+            },
+            "needs": [
+              "capability:redirects.manage"
+            ],
+            "result": null,
+            "success": {
+              "then": "reload",
+              "toast": {
+                "key": "toast.saved"
+              }
+            },
+            "to": null,
+            "user_only": false,
+            "visible_when": {
+              "eq": [
+                {
+                  "row": "origin"
+                },
+                "manual"
+              ]
+            },
+            "widget": null
+          },
+          {
+            "action": "redirect_delete",
+            "by": null,
+            "confirm": {
+              "confirm": {
+                "key": "leafAction.delete"
+              },
+              "danger": true,
+              "text": null,
+              "title": {
+                "args": {
+                  "path": {
+                    "row": "from"
+                  }
+                },
+                "key": "redirects.delete.title"
+              }
+            },
+            "disabled_when": null,
+            "errors": {},
+            "form": null,
+            "input": {
+              "redirect": {
+                "row": "id"
+              }
+            },
+            "kind": "dispatch",
+            "label": {
+              "key": "leafAction.delete"
+            },
+            "needs": [
+              "capability:redirects.manage"
+            ],
+            "result": null,
+            "success": {
+              "then": "reload",
+              "toast": null
+            },
+            "to": null,
+            "user_only": false,
+            "visible_when": null,
+            "widget": null
+          }
+        ],
+        "search": {
+          "label": {
+            "key": "redirects.search"
+          }
+        },
+        "sort": null
+      },
+      "label": {
+        "key": "nav.redirects"
+      },
+      "namespace": null,
+      "nav": false,
+      "needs": [
+        "capability:redirects.view"
+      ],
+      "paths": {
+        "create": null,
+        "detail": null,
+        "index": "/sites/{site}/redirects"
+      },
+      "record_key": "id",
+      "scope": "site",
+      "screens": {
+        "create": null,
+        "detail": null,
+        "index": "redirects"
+      },
+      "singular": {
+        "key": "redirects.singular"
+      },
+      "title": "from"
+    },
+    {
+      "audit_target": null,
+      "create": null,
+      "detail": null,
+      "fault": "trash.load",
+      "handle": "trash",
+      "index": {
+        "caption": {
+          "key": "trash.caption"
+        },
+        "columns": [
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "trash.col.item"
+            },
+            "kind": "text",
+            "link": null,
+            "member": "label",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "trash.col.type"
+            },
+            "kind": "label",
+            "link": null,
+            "member": "content_type",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": "content_type",
+            "template": null,
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "trash.col.group"
+            },
+            "kind": "label",
+            "link": null,
+            "member": "site_group",
+            "null_text": {
+              "key": "trash.group.all"
+            },
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": "site_group",
+            "template": null,
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "trash.col.deletedBy"
+            },
+            "kind": "actor",
+            "link": null,
+            "member": "trashed_by",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "trash.col.deletedAt"
+            },
+            "kind": "datetime",
+            "link": null,
+            "member": "trashed_at",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "key": "trash.col.purgeIn"
+            },
+            "kind": "days_until",
+            "link": null,
+            "member": "purge_at",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": null
+          }
+        ],
+        "empty": {
+          "key": "trash.isEmpty"
+        },
+        "filtered_empty": {
+          "key": "trash.filteredEmpty"
+        },
+        "filters": [
+          {
+            "key": "kind",
+            "kind": "radio",
+            "label": {
+              "key": "trash.showFilter"
+            },
+            "options": {
+              "fixed": [
+                [
+                  "",
+                  {
+                    "key": "list.filterAllOptions"
+                  }
+                ],
+                [
+                  "leaf",
+                  {
+                    "key": "trash.kind.leaf"
+                  }
+                ],
+                [
+                  "asset",
+                  {
+                    "key": "trash.kind.asset"
+                  }
+                ]
+              ]
+            }
+          },
+          {
+            "key": "group",
+            "kind": "select",
+            "label": {
+              "key": "trash.group"
+            },
+            "options": {
+              "site_groups": true
+            }
+          }
+        ],
+        "header_controls": [
+          {
+            "action": "trash_empty",
+            "by": null,
+            "confirm": {
+              "confirm": {
+                "key": "trash.empty"
+              },
+              "danger": true,
+              "text": {
+                "args": {
+                  "n": {
+                    "data": "rows.total"
+                  }
+                },
+                "key": "trash.empty.text"
+              },
+              "title": {
+                "key": "trash.empty.title"
+              }
+            },
+            "disabled_when": {
+              "reason": {
+                "key": "trash.empty.disabled"
+              },
+              "when": {
+                "eq": [
+                  {
+                    "data": "rows.total"
+                  },
+                  0
+                ]
+              }
+            },
+            "errors": {},
+            "form": null,
+            "input": {},
+            "kind": "dispatch",
+            "label": {
+              "key": "trash.empty"
+            },
+            "needs": [
+              "capability:trash.empty"
+            ],
+            "result": null,
+            "success": {
+              "then": "reload",
+              "toast": {
+                "key": "trash.emptied"
+              }
+            },
+            "to": null,
+            "user_only": true,
+            "visible_when": null,
+            "widget": null
+          }
+        ],
+        "input": {},
+        "intro": {
+          "key": "trash.intro"
+        },
+        "read": "trash_list",
+        "row_controls": [
+          {
+            "action": "leaf_restore",
+            "by": {
+              "actions": {
+                "asset": "asset_restore",
+                "leaf": "leaf_restore"
+              },
+              "member": "kind"
+            },
+            "confirm": null,
+            "disabled_when": {
+              "reason": {
+                "args": {
+                  "parent": {
+                    "row": "blocked_by.label"
+                  }
+                },
+                "key": "trash.restoreParentFirst"
+              },
+              "when": {
+                "not_null": {
+                  "row": "blocked_by"
+                }
+              }
+            },
+            "errors": {
+              "conflict:slug_taken": {
+                "args": {
+                  "item": {
+                    "data": "error.details.item"
+                  },
+                  "path": {
+                    "data": "error.details.path"
+                  },
+                  "site": {
+                    "data": "error.details.site"
+                  }
+                },
+                "key": "trash.restoreConflict"
+              }
+            },
+            "form": null,
+            "input": {
+              "asset": {
+                "row": "id"
+              },
+              "leaf": {
+                "row": "id"
+              }
+            },
+            "kind": "dispatch",
+            "label": {
+              "key": "trash.restore"
+            },
+            "needs": [
+              "leaf:delete",
+              "capability:assets.delete"
+            ],
+            "result": null,
+            "success": {
+              "then": "remove_row",
+              "toast": {
+                "args": {
+                  "item": {
+                    "row": "label"
+                  }
+                },
+                "key": "trash.restored"
+              }
+            },
+            "to": null,
+            "user_only": false,
+            "visible_when": null,
+            "widget": null
+          }
+        ],
+        "search": {
+          "label": {
+            "key": "trash.search"
+          }
+        },
+        "sort": null
+      },
+      "label": {
+        "key": "nav.trash"
+      },
+      "namespace": null,
+      "nav": false,
+      "needs": [
+        "leaf:delete",
+        "capability:assets.delete"
+      ],
+      "paths": {
+        "create": null,
+        "detail": null,
+        "index": "/trash"
+      },
+      "record_key": "id",
+      "scope": "install",
+      "screens": {
+        "create": null,
+        "detail": null,
+        "index": "trash"
+      },
+      "singular": {
+        "key": "trash.col.item"
+      },
+      "title": "label"
+    },
+    {
+      "audit_target": "shop.variant",
+      "create": {
+        "action": "shop_variant_create",
+        "fields": [
+          {
+            "default": null,
+            "help": null,
+            "input": "leaf",
+            "items": [],
+            "label": {
+              "text": "Leaf"
+            },
+            "limits": null,
+            "link_types": null,
+            "options": null,
+            "prefill": "leaf",
+            "relation": [
+              "article"
+            ],
+            "required": true,
+            "type": "relation",
+            "url_accepts_path": false,
+            "widget": null
+          },
+          {
+            "default": null,
+            "help": null,
+            "input": "sku",
+            "items": [],
+            "label": {
+              "text": "SKU"
+            },
+            "limits": {
+              "integer": false,
+              "max": null,
+              "max_count": null,
+              "max_length": 32,
+              "min": null,
+              "min_count": null
+            },
+            "link_types": null,
+            "options": null,
+            "prefill": "sku",
+            "relation": null,
+            "required": true,
+            "type": "text",
+            "url_accepts_path": false,
+            "widget": null
+          },
+          {
+            "default": null,
+            "help": null,
+            "input": "label",
+            "items": [],
+            "label": {
+              "text": "Label"
+            },
+            "limits": {
+              "integer": false,
+              "max": null,
+              "max_count": null,
+              "max_length": 80,
+              "min": null,
+              "min_count": null
+            },
+            "link_types": null,
+            "options": null,
+            "prefill": "label",
+            "relation": null,
+            "required": false,
+            "type": "text",
+            "url_accepts_path": false,
+            "widget": null
+          },
+          {
+            "default": null,
+            "help": null,
+            "input": "price",
+            "items": [],
+            "label": {
+              "text": "Price"
+            },
+            "limits": {
+              "integer": true,
+              "max": null,
+              "max_count": null,
+              "max_length": null,
+              "min": 0.0,
+              "min_count": null
+            },
+            "link_types": null,
+            "options": null,
+            "prefill": "price",
+            "relation": null,
+            "required": true,
+            "type": "number",
+            "url_accepts_path": false,
+            "widget": null
+          },
+          {
+            "default": true,
+            "help": null,
+            "input": "active",
+            "items": [],
+            "label": {
+              "text": "Active"
+            },
+            "limits": null,
+            "link_types": null,
+            "options": null,
+            "prefill": "active",
+            "relation": null,
+            "required": false,
+            "type": "boolean",
+            "url_accepts_path": false,
+            "widget": null
+          }
+        ],
+        "kind": "form",
+        "layout": "dialog",
+        "mode": "create",
+        "submit": {
+          "text": "Create"
+        },
+        "success": {
+          "then": "reload",
+          "toast": {
+            "args": {
+              "type": {
+                "singular": true
+              }
+            },
+            "key": "toast.created"
+          }
+        },
+        "title": {
+          "text": "Add variant"
+        },
+        "version": null
+      },
+      "detail": {
+        "badges": [],
+        "header_controls": [
+          {
+            "action": "shop_variant_update",
+            "by": null,
+            "confirm": null,
+            "disabled_when": null,
+            "errors": {},
+            "form": {
+              "action": "shop_variant_update",
+              "fields": [
+                {
+                  "default": null,
+                  "help": null,
+                  "input": "label",
+                  "items": [],
+                  "label": {
+                    "text": "Label"
+                  },
+                  "limits": {
+                    "integer": false,
+                    "max": null,
+                    "max_count": null,
+                    "max_length": 80,
+                    "min": null,
+                    "min_count": null
+                  },
+                  "link_types": null,
+                  "options": null,
+                  "prefill": "label",
+                  "relation": null,
+                  "required": false,
+                  "type": "text",
+                  "url_accepts_path": false,
+                  "widget": null
+                },
+                {
+                  "default": null,
+                  "help": null,
+                  "input": "price",
+                  "items": [],
+                  "label": {
+                    "text": "Price"
+                  },
+                  "limits": {
+                    "integer": true,
+                    "max": null,
+                    "max_count": null,
+                    "max_length": null,
+                    "min": 0.0,
+                    "min_count": null
+                  },
+                  "link_types": null,
+                  "options": null,
+                  "prefill": "price",
+                  "relation": null,
+                  "required": true,
+                  "type": "number",
+                  "url_accepts_path": false,
+                  "widget": null
+                },
+                {
+                  "default": null,
+                  "help": null,
+                  "input": "active",
+                  "items": [],
+                  "label": {
+                    "text": "Active"
+                  },
+                  "limits": null,
+                  "link_types": null,
+                  "options": null,
+                  "prefill": "active",
+                  "relation": null,
+                  "required": false,
+                  "type": "boolean",
+                  "url_accepts_path": false,
+                  "widget": null
+                }
+              ],
+              "kind": "form",
+              "layout": "dialog",
+              "mode": "update",
+              "submit": {
+                "text": "Save"
+              },
+              "success": {
+                "then": "reload",
+                "toast": {
+                  "key": "toast.saved"
+                }
+              },
+              "title": {
+                "text": "Edit variant"
+              },
+              "version": "version"
+            },
+            "input": {
+              "variant": {
+                "record": "id"
+              }
+            },
+            "kind": "dispatch",
+            "label": {
+              "text": "Edit"
+            },
+            "needs": [
+              "capability:shop.variants.manage"
+            ],
+            "result": null,
+            "success": {
+              "then": "reload",
+              "toast": {
+                "key": "toast.saved"
+              }
+            },
+            "to": null,
+            "user_only": false,
+            "visible_when": null,
+            "widget": null
+          },
+          {
+            "action": "shop_variant_delete",
+            "by": null,
+            "confirm": {
+              "confirm": {
+                "text": "Delete"
+              },
+              "danger": true,
+              "text": null,
+              "title": {
+                "text": "Delete {sku}?"
+              }
+            },
+            "disabled_when": null,
+            "errors": {},
+            "form": null,
+            "input": {
+              "variant": {
+                "row": "id"
+              }
+            },
+            "kind": "dispatch",
+            "label": {
+              "text": "Delete"
+            },
+            "needs": [
+              "capability:shop.variants.manage"
+            ],
+            "result": null,
+            "success": {
+              "then": "to_index",
+              "toast": {
+                "args": {
+                  "type": {
+                    "singular": true
+                  }
+                },
+                "key": "toast.deleted"
+              }
+            },
+            "to": null,
+            "user_only": true,
+            "visible_when": null,
+            "widget": null
+          }
+        ],
+        "key_input": "variant",
+        "read": "shop_variant_get",
+        "sections": [
+          {
+            "columns": [
+              {
+                "badges": [],
+                "fallback": null,
+                "header": {
+                  "text": "Label"
+                },
+                "kind": "text",
+                "link": null,
+                "member": "label",
+                "null_text": null,
+                "secondary": null,
+                "site_member": null,
+                "sort": null,
+                "source": null,
+                "template": null,
+                "tones": {},
+                "widget": null
+              },
+              {
+                "badges": [],
+                "fallback": null,
+                "header": {
+                  "text": "Price"
+                },
+                "kind": "number",
+                "link": null,
+                "member": "price",
+                "null_text": null,
+                "secondary": null,
+                "site_member": null,
+                "sort": null,
+                "source": null,
+                "template": null,
+                "tones": {},
+                "widget": null
+              },
+              {
+                "badges": [],
+                "fallback": null,
+                "header": {
+                  "text": "Status"
+                },
+                "kind": "badge",
+                "link": null,
+                "member": "active",
+                "null_text": null,
+                "secondary": null,
+                "site_member": null,
+                "sort": null,
+                "source": null,
+                "template": null,
+                "tones": {
+                  "false": {
+                    "text": {
+                      "text": "Inactive"
+                    },
+                    "tone": "neutral"
+                  },
+                  "true": {
+                    "text": {
+                      "text": "Active"
+                    },
+                    "tone": "success"
+                  }
+                },
+                "widget": null
+              },
+              {
+                "badges": [],
+                "fallback": null,
+                "header": {
+                  "text": "Leaf"
+                },
+                "kind": "text",
+                "link": null,
+                "member": "leaf_title",
+                "null_text": null,
+                "secondary": null,
+                "site_member": null,
+                "sort": null,
+                "source": null,
+                "template": null,
+                "tones": {},
+                "widget": null
+              },
+              {
+                "badges": [],
+                "fallback": null,
+                "header": {
+                  "text": "Updated"
+                },
+                "kind": "datetime",
+                "link": null,
+                "member": "updated_at",
+                "null_text": null,
+                "secondary": null,
+                "site_member": null,
+                "sort": null,
+                "source": null,
+                "template": null,
+                "tones": {},
+                "widget": null
+              }
+            ],
+            "heading": null,
+            "kind": "fields"
+          }
+        ],
+        "tabs": []
+      },
+      "fault": "resource.load",
+      "handle": "shop.variants",
+      "index": {
+        "caption": {
+          "text": "Variants"
+        },
+        "columns": [
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "text": "SKU"
+            },
+            "kind": "text",
+            "link": "detail",
+            "member": "sku",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": "sku",
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "text": "Label"
+            },
+            "kind": "text",
+            "link": null,
+            "member": "label",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "text": "Price"
+            },
+            "kind": "number",
+            "link": null,
+            "member": "price",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": "price",
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "text": "Status"
+            },
+            "kind": "badge",
+            "link": null,
+            "member": "active",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": null,
+            "template": null,
+            "tones": {
+              "false": {
+                "text": {
+                  "text": "Inactive"
+                },
+                "tone": "neutral"
+              },
+              "true": {
+                "text": {
+                  "text": "Active"
+                },
+                "tone": "success"
+              }
+            },
+            "widget": null
+          },
+          {
+            "badges": [],
+            "fallback": null,
+            "header": {
+              "text": "Updated"
+            },
+            "kind": "datetime",
+            "link": null,
+            "member": "updated_at",
+            "null_text": null,
+            "secondary": null,
+            "site_member": null,
+            "sort": null,
+            "source": null,
+            "template": null,
+            "tones": {},
+            "widget": null
+          }
+        ],
+        "empty": {
+          "text": "No variants yet."
+        },
+        "filtered_empty": {
+          "text": "No variants match these filters."
+        },
+        "filters": [
+          {
+            "key": "active",
+            "kind": "radio",
+            "label": {
+              "text": "Status"
+            },
+            "options": {
+              "fixed": [
+                [
+                  "",
+                  {
+                    "text": "All"
+                  }
+                ],
+                [
+                  "true",
+                  {
+                    "text": "Active"
+                  }
+                ],
+                [
+                  "false",
+                  {
+                    "text": "Inactive"
+                  }
+                ]
+              ]
+            }
+          }
+        ],
+        "header_controls": [
+          {
+            "action": null,
+            "by": null,
+            "confirm": null,
+            "disabled_when": null,
+            "errors": {},
+            "form": null,
+            "input": {},
+            "kind": "create",
+            "label": {
+              "text": "Add variant"
+            },
+            "needs": [
+              "capability:shop.variants.manage"
+            ],
+            "result": null,
+            "success": {
+              "then": "reload",
+              "toast": null
+            },
+            "to": null,
+            "user_only": false,
+            "visible_when": null,
+            "widget": null
+          }
+        ],
+        "input": {},
+        "intro": null,
+        "read": "shop_variant_list",
+        "row_controls": [
+          {
+            "action": "shop_variant_update",
+            "by": null,
+            "confirm": null,
+            "disabled_when": null,
+            "errors": {},
+            "form": {
+              "action": "shop_variant_update",
+              "fields": [
+                {
+                  "default": null,
+                  "help": null,
+                  "input": "label",
+                  "items": [],
+                  "label": {
+                    "text": "Label"
+                  },
+                  "limits": {
+                    "integer": false,
+                    "max": null,
+                    "max_count": null,
+                    "max_length": 80,
+                    "min": null,
+                    "min_count": null
+                  },
+                  "link_types": null,
+                  "options": null,
+                  "prefill": "label",
+                  "relation": null,
+                  "required": false,
+                  "type": "text",
+                  "url_accepts_path": false,
+                  "widget": null
+                },
+                {
+                  "default": null,
+                  "help": null,
+                  "input": "price",
+                  "items": [],
+                  "label": {
+                    "text": "Price"
+                  },
+                  "limits": {
+                    "integer": true,
+                    "max": null,
+                    "max_count": null,
+                    "max_length": null,
+                    "min": 0.0,
+                    "min_count": null
+                  },
+                  "link_types": null,
+                  "options": null,
+                  "prefill": "price",
+                  "relation": null,
+                  "required": true,
+                  "type": "number",
+                  "url_accepts_path": false,
+                  "widget": null
+                },
+                {
+                  "default": null,
+                  "help": null,
+                  "input": "active",
+                  "items": [],
+                  "label": {
+                    "text": "Active"
+                  },
+                  "limits": null,
+                  "link_types": null,
+                  "options": null,
+                  "prefill": "active",
+                  "relation": null,
+                  "required": false,
+                  "type": "boolean",
+                  "url_accepts_path": false,
+                  "widget": null
+                }
+              ],
+              "kind": "form",
+              "layout": "dialog",
+              "mode": "update",
+              "submit": {
+                "text": "Save"
+              },
+              "success": {
+                "then": "reload",
+                "toast": {
+                  "key": "toast.saved"
+                }
+              },
+              "title": {
+                "text": "Edit variant"
+              },
+              "version": "version"
+            },
+            "input": {
+              "variant": {
+                "row": "id"
+              }
+            },
+            "kind": "dispatch",
+            "label": {
+              "text": "Edit"
+            },
+            "needs": [
+              "capability:shop.variants.manage"
+            ],
+            "result": null,
+            "success": {
+              "then": "reload",
+              "toast": {
+                "key": "toast.saved"
+              }
+            },
+            "to": null,
+            "user_only": false,
+            "visible_when": null,
+            "widget": null
+          },
+          {
+            "action": "shop_variant_delete",
+            "by": null,
+            "confirm": {
+              "confirm": {
+                "text": "Delete"
+              },
+              "danger": true,
+              "text": null,
+              "title": {
+                "text": "Delete {sku}?"
+              }
+            },
+            "disabled_when": null,
+            "errors": {},
+            "form": null,
+            "input": {
+              "variant": {
+                "row": "id"
+              }
+            },
+            "kind": "dispatch",
+            "label": {
+              "text": "Delete"
+            },
+            "needs": [
+              "capability:shop.variants.manage"
+            ],
+            "result": null,
+            "success": {
+              "then": "remove_row",
+              "toast": {
+                "args": {
+                  "type": {
+                    "singular": true
+                  }
+                },
+                "key": "toast.deleted"
+              }
+            },
+            "to": null,
+            "user_only": true,
+            "visible_when": null,
+            "widget": null
+          }
+        ],
+        "search": {
+          "label": {
+            "text": "Search variants"
+          }
+        },
+        "sort": {
+          "default": "sku",
+          "keys": [
+            "sku",
+            "price"
+          ]
+        }
+      },
+      "label": {
+        "text": "Variants"
+      },
+      "namespace": "shop",
+      "nav": true,
+      "needs": [
+        "capability:shop.variants.view"
+      ],
+      "paths": {
+        "create": null,
+        "detail": "/shop/variants/{id}",
+        "index": "/shop/variants"
+      },
+      "record_key": "id",
+      "scope": "install",
+      "screens": {
+        "create": null,
+        "detail": "resource.detail",
+        "index": "resource.index"
+      },
+      "singular": {
+        "text": "Variant"
+      },
+      "title": "sku"
+    }
+  ],
+  "slots": [
+    {
+      "content_types": [
+        "article"
+      ],
+      "handle": "shop.variants",
+      "kind": "tab",
+      "label": {
+        "text": "Variants"
+      },
+      "leaf_input": "leaf",
+      "limit": null,
+      "resource": "shop.variants",
+      "site_input": null
+    },
+    {
+      "content_types": [
+        "page"
+      ],
+      "handle": "shop.variant-card",
+      "kind": "card",
+      "label": {
+        "text": "Variants"
+      },
+      "leaf_input": "leaf",
+      "limit": 3,
+      "resource": "shop.variants",
+      "site_input": null
+    }
+  ]
+}

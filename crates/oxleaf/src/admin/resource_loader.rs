@@ -295,14 +295,63 @@ async fn index_rows(scope: &Scope<'_, '_>, table: &Table) -> Result<Value, Error
         });
         input["sort"] = json!(wanted.unwrap_or(default));
     }
+    let schema = scope
+        .cx
+        .reads
+        .get(table.read)
+        .map(|entry| &entry.input_schema);
     for filter in &table.filters {
         if let Some(value) = request.query(filter.key)
             && accepts(filter, value)
         {
-            input[filter.input_key()] = json!(value);
+            let key = filter.input_key();
+            input[key] = typed(schema, key, value);
         }
     }
     run_read(scope.cx, table.read, input).await
+}
+
+/// The names of a JSON Schema `type`: one name or a list of them.
+fn type_names(types: Option<&Value>) -> Vec<&str> {
+    match types {
+        Some(Value::String(name)) => vec![name.as_str()],
+        Some(Value::Array(names)) => names.iter().filter_map(Value::as_str).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// A query value as the read's input takes it: `true` and `false` for a boolean input, a number
+/// for a numeric one, else the text. The URL holds every filter value as text.
+fn typed(schema: Option<&Value>, key: &str, value: &str) -> Value {
+    let types = schema
+        .and_then(|schema| schema.get("properties"))
+        .and_then(|properties| properties.get(key))
+        .map(|property| {
+            let mut types: Vec<&str> = type_names(property.get("type"));
+            for variant in property
+                .get("anyOf")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                types.extend(type_names(variant.get("type")));
+            }
+            types
+        })
+        .unwrap_or_default();
+    if types.contains(&"boolean") {
+        match value {
+            "true" => return json!(true),
+            "false" => return json!(false),
+            _ => {}
+        }
+    }
+    if (types.contains(&"integer") || types.contains(&"number"))
+        && let Ok(number) = value.parse::<i64>()
+    {
+        return json!(number);
+    }
+    json!(value)
 }
 
 /// Whether a filter takes a query value: one of its fixed options, an RFC 3339 instant for a date
@@ -395,5 +444,24 @@ async fn run_read(cx: &LoadCx, name: &str, input: Value) -> Result<Value, Error>
         }
         super::refs::NAME => super::refs::run(&cx.runtime, &cx.principal, input).await,
         _ => cx.read(name, input).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_query_value_takes_the_type_of_the_read_input() {
+        let schema = json!({ "properties": {
+            "active": { "type": ["boolean", "null"] },
+            "kind": { "type": "string" },
+            "count": { "anyOf": [{ "type": "integer" }, { "type": "null" }] }
+        } });
+        assert_eq!(typed(Some(&schema), "active", "true"), json!(true));
+        assert_eq!(typed(Some(&schema), "active", "false"), json!(false));
+        assert_eq!(typed(Some(&schema), "kind", "true"), json!("true"));
+        assert_eq!(typed(Some(&schema), "count", "3"), json!(3));
+        assert_eq!(typed(None, "active", "true"), json!("true"));
     }
 }

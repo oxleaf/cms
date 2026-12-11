@@ -1181,25 +1181,34 @@ impl Form {
         self
     }
 
+    /// The toast of a successful submit: `toast.saved` for an update, else `toast.created`.
+    fn default_toast(&self) -> Text {
+        if self.update {
+            Text::key("toast.saved")
+        } else {
+            Text::key("toast.created").singular("type")
+        }
+    }
+
     pub(crate) fn json(&self, cx: &Cx<'_>, resource: &Resource) -> Value {
         let (layout, title) = match &self.layout {
             Layout::Page => ("page", Value::Null),
             Layout::Dialog(title) => ("dialog", title.json(cx)),
             Layout::Inline => ("inline", Value::Null),
         };
-        let success = self.success.clone().unwrap_or_else(|| {
-            if self.update {
-                Success::toast(Text::key("toast.saved")).then(Then::Reload)
-            } else {
-                Success::toast(Text::key("toast.created").singular("type")).then(
-                    if resource.detail.is_some() {
-                        Then::ToDetail
-                    } else {
-                        Then::Reload
-                    },
-                )
-            }
-        });
+        let success = match self.success.clone() {
+            // A toast an extension leaves out is the renderer's default.
+            Some(success) if resource.core.is_none() => success.or_toast(self.default_toast()),
+            Some(success) => success,
+            None => Success {
+                toast: Some(self.default_toast()),
+                then: if !self.update && resource.detail.is_some() {
+                    Then::ToDetail
+                } else {
+                    Then::Reload
+                },
+            },
+        };
         let submit = self
             .submit
             .clone()
@@ -1848,10 +1857,24 @@ impl Control {
             .iter()
             .map(|(kind, text)| ((*kind).to_owned(), text.json(cx)))
             .collect();
-        let success = self
+        let mut success = self
             .success
             .clone()
             .unwrap_or_else(|| Success::new().then(Then::Reload));
+        // A toast an extension's dispatch leaves out is the renderer's default: its form's, or
+        // `toast.deleted` when the record goes.
+        if resource.core.is_none() && matches!(self.kind, ControlKind::Dispatch(_)) {
+            let default = match (&self.form, success.then) {
+                (Some(form), _) => Some(form.default_toast()),
+                (None, Then::RemoveRow | Then::ToIndex) => {
+                    Some(Text::key("toast.deleted").singular("type"))
+                }
+                (None, _) => None,
+            };
+            if let Some(default) = default {
+                success = success.or_toast(default);
+            }
+        }
         json!({
             "kind": kind,
             "action": action,
@@ -2053,6 +2076,14 @@ impl Success {
         self
     }
 
+    /// This success with `toast` when it has none.
+    fn or_toast(mut self, toast: Text) -> Success {
+        if self.toast.is_none() {
+            self.toast = Some(toast);
+        }
+        self
+    }
+
     fn json(&self, cx: &Cx<'_>) -> Value {
         let then = match self.then {
             Then::Reload => "reload",
@@ -2101,27 +2132,75 @@ pub struct LeafSlot {
     name: &'static str,
     kind: SlotKind,
     label: Text,
+    content_types: Vec<&'static str>,
+    resource: Option<&'static str>,
+    leaf_input: &'static str,
+    site_input: Option<&'static str>,
+    limit: Option<u8>,
 }
 
+/// The rows a card shows when the slot sets no limit.
+const CARD_ROWS: u8 = 5;
+
 impl LeafSlot {
+    fn new(name: &'static str, kind: SlotKind, label: Text) -> LeafSlot {
+        LeafSlot {
+            name,
+            kind,
+            label,
+            content_types: Vec::new(),
+            resource: None,
+            leaf_input: "leaf",
+            site_input: None,
+            limit: None,
+        }
+    }
+
     /// A tab named `name` (lowercase kebab-case), labelled `label`.
     #[must_use]
     pub fn tab(name: &'static str, label: impl Into<Text>) -> LeafSlot {
-        LeafSlot {
-            name,
-            kind: SlotKind::Tab,
-            label: label.into(),
-        }
+        LeafSlot::new(name, SlotKind::Tab, label.into())
     }
 
     /// A card named `name` (lowercase kebab-case), labelled `label`.
     #[must_use]
     pub fn card(name: &'static str, label: impl Into<Text>) -> LeafSlot {
-        LeafSlot {
-            name,
-            kind: SlotKind::Card,
-            label: label.into(),
-        }
+        LeafSlot::new(name, SlotKind::Card, label.into())
+    }
+
+    /// The content types on whose edit screens the slot shows: at least one.
+    #[must_use]
+    pub fn content_types(mut self, handles: &[&'static str]) -> LeafSlot {
+        self.content_types = handles.to_vec();
+        self
+    }
+
+    /// The resource the slot shows: one of the same extension, by its name.
+    #[must_use]
+    pub fn resource(mut self, name: &'static str) -> LeafSlot {
+        self.resource = Some(name);
+        self
+    }
+
+    /// The input of the resource's index read that takes the leaf. Default `leaf`.
+    #[must_use]
+    pub fn leaf_input(mut self, key: &'static str) -> LeafSlot {
+        self.leaf_input = key;
+        self
+    }
+
+    /// The input of the resource's index read that takes the site of the edit screen.
+    #[must_use]
+    pub fn site_input(mut self, key: &'static str) -> LeafSlot {
+        self.site_input = Some(key);
+        self
+    }
+
+    /// The rows a card shows, 1 to 20. Default 5; a tab shows its table's pages.
+    #[must_use]
+    pub fn limit(mut self, rows: u8) -> LeafSlot {
+        self.limit = Some(rows);
+        self
     }
 
     /// The name, without the namespace.
@@ -2140,6 +2219,58 @@ impl LeafSlot {
     #[must_use]
     pub fn label(&self) -> &Text {
         &self.label
+    }
+
+    /// The content types it shows on.
+    pub(crate) fn content_type_handles(&self) -> &[&'static str] {
+        &self.content_types
+    }
+
+    /// The name of the resource it shows, when one is set.
+    pub(crate) fn resource_name(&self) -> Option<&'static str> {
+        self.resource
+    }
+
+    /// The leaf input, the site input and, for a card, `per_page`: the inputs its read takes.
+    pub(crate) fn read_inputs(&self) -> Vec<&'static str> {
+        let mut inputs = vec![self.leaf_input];
+        inputs.extend(self.site_input);
+        if self.kind == SlotKind::Card {
+            inputs.push("per_page");
+        }
+        inputs
+    }
+
+    /// The rows of a card: its limit, else the default; `None` for a tab.
+    pub(crate) fn rows(&self) -> Option<u8> {
+        match self.kind {
+            SlotKind::Tab => None,
+            SlotKind::Card => Some(self.limit.unwrap_or(CARD_ROWS)),
+        }
+    }
+
+    /// The limit as set, for the boot check of its range.
+    pub(crate) fn set_limit(&self) -> Option<u8> {
+        self.limit
+    }
+
+    /// The handle: `<namespace>.<name>`.
+    pub(crate) fn handle(&self, namespace: &str) -> String {
+        format!("{namespace}.{}", self.name)
+    }
+
+    /// The JSON form of `resource_describe`'s `slots`.
+    pub(crate) fn json(&self, namespace: &str, cx: &Cx<'_>) -> Value {
+        json!({
+            "handle": self.handle(namespace),
+            "kind": match self.kind { SlotKind::Tab => "tab", SlotKind::Card => "card" },
+            "label": self.label.json(cx),
+            "content_types": self.content_types,
+            "resource": self.resource.map(|name| format!("{namespace}.{name}")),
+            "leaf_input": self.leaf_input,
+            "site_input": self.site_input,
+            "limit": self.rows(),
+        })
     }
 }
 

@@ -15,10 +15,9 @@ export function useUnsavedGuard(dirty: boolean, title: string, onDiscard?: () =>
   const stayRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    if (!dirty) {
-      router.setGuard(null);
-      return undefined;
-    }
+    // A clean form leaves the router's guard alone: another form on the screen (a leaf form beside
+    // a dialog's form) may hold it. The cleanup removes the guard this form set.
+    if (!dirty) return undefined;
     router.setGuard(
       () =>
         new Promise<boolean>((resolve) => {

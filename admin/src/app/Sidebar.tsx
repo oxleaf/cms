@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { DataContext } from "../data/context";
+import { DescriptionContext } from "../data/resources";
 import { panelSections, useSchema, type PanelKind, type SitePlace } from "../data/schema";
 import { useSession, useSessionStore } from "../data/session";
 import { pickLabel, t, useLanguage } from "../i18n";
@@ -22,6 +23,7 @@ import { UI_STATE_DEBOUNCE_MS } from "../lib/timing";
 import { Icon } from "../ui/Icon";
 import { RadioMenu } from "../ui/Menu";
 import { hasCapability, hasSiteCapability, mayOpenTrash, viewablePanels } from "./access";
+import type { TextJson } from "../resource/types";
 import { useAdminRouter, type ScreenState } from "./adminRouter";
 import { leafPanel } from "./crumbs";
 import { useCurrentSite } from "./currentSite";
@@ -141,6 +143,11 @@ function SiteSwitcher({ place, collapsed }: { place: SitePlace; collapsed: boole
   );
 }
 
+/** An extension's text, which the server resolved to the admin language. */
+function plain(text: TextJson): string {
+  return "text" in text ? text.text : "";
+}
+
 /** `aria-current="page"` for the link of the current screen. */
 function isCurrent(match: boolean): "page" | undefined {
   return match ? "page" : undefined;
@@ -213,6 +220,7 @@ export function Sidebar() {
   const language = useLanguage();
   const place = useCurrentSite();
   const screen = useAdminRouter().useScreen();
+  const { nav } = useContext(DescriptionContext);
   const [collapsed, setCollapsed] = useState(session?.ui_state.sidebar_collapsed ?? false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -249,6 +257,10 @@ export function Sidebar() {
       }))
       .filter((section) => section.panels.length > 0);
     const name = screen.screen ?? "";
+    // The resource of an extension screen: `aria-current` "page" on its index, "true" below it.
+    const shown = name.startsWith("resource.")
+      ? `${screen.params["namespace"] ?? ""}.${screen.params["resource"] ?? ""}`
+      : "";
     content = (
       <>
         <div className="border-b border-border-default p-2">
@@ -272,6 +284,27 @@ export function Sidebar() {
                   }
                 >
                   {pickLabel(panel.label, language)}
+                </NavLink>
+              ))}
+            </Group>
+          ))}
+          {nav.map((group) => (
+            <Group key={group.namespace} heading={plain(group.heading)} collapsed={collapsed}>
+              {group.items.map((item) => (
+                <NavLink
+                  key={item.resource}
+                  to={`/admin${item.path}`}
+                  icon={List}
+                  collapsed={collapsed}
+                  current={
+                    shown !== item.resource
+                      ? undefined
+                      : name === "resource.index"
+                        ? "page"
+                        : "true"
+                  }
+                >
+                  {plain(item.label)}
                 </NavLink>
               ))}
             </Group>

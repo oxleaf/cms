@@ -101,6 +101,16 @@ export const PROJECTS: readonly E2eProject[] = [
       ["OXLEAF_SITE_NL_URL", "localhost"],
     ],
   },
+  {
+    name: "extension",
+    appDir: "fixtures/minijinja",
+    binary: "target/release/minijinja",
+    seed: "ux",
+    fixture: "ux",
+    basePort: 4600,
+    ssr: false,
+    sites: UX_SITES,
+  },
 ];
 
 export function projectNamed(name: string): E2eProject {

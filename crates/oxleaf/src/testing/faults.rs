@@ -13,7 +13,7 @@ use std::sync::{Mutex, PoisonError};
 use serde_json::{Map, Value};
 
 /// Every target a fault can be registered for.
-pub const TARGETS: [&str; 16] = [
+pub const TARGETS: [&str; 17] = [
     "panel.load",
     "tree.children",
     "leaf.load",
@@ -26,6 +26,7 @@ pub const TARGETS: [&str; 16] = [
     "redirects.load",
     "tokens.load",
     "trash.load",
+    "resource.load",
     "search",
     "translate",
     "asset.put",

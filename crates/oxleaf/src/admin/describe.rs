@@ -7,10 +7,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 
+use super::navigation::Navigation;
+use super::resource::LeafSlot;
 use super::resource::{
     Control, ControlKind, Cx, FieldKind, Form, Options, Resource, Section, Table, permission_wire,
 };
-use crate::action::{ActionEntry, Error, Extensions, Principal, ReadEntry, Runtime};
+use crate::action::{ActionEntry, Error, ExtensionInfo, Extensions, Principal, ReadEntry, Runtime};
 use crate::audit::TargetKind;
 use crate::auth::AccessSummary;
 use crate::schema::{FieldType, Label};
@@ -121,6 +123,11 @@ pub(crate) struct Descriptions {
     facts: BTreeMap<String, (Vec<String>, bool)>,
     /// The canonical JSON of every description, which the admin version hashes.
     canonical: String,
+    /// The site's order of the extension groups and the hidden ones.
+    navigation: Navigation,
+    /// The audit codes of the extensions, in registration order: options of an audit code filter
+    /// after the core codes.
+    audit_codes: Vec<Value>,
 }
 
 impl Descriptions {
@@ -135,7 +142,16 @@ impl Descriptions {
         extensions: &Extensions,
         actions: &[ActionEntry],
         reads: &[ReadEntry],
+        navigation: &Navigation,
+        content_type: &dyn Fn(&str) -> bool,
     ) -> Result<Descriptions, String> {
+        if let Some(namespace) = navigation.unknown(|namespace| {
+            extensions
+                .iter()
+                .any(|extension| extension.namespace == namespace)
+        }) {
+            return Err(format!("unknown namespace in navigation: {namespace}"));
+        }
         for extension in extensions.iter() {
             let labels = std::iter::once(&extension.label)
                 .chain(extension.capabilities.iter().map(|(_, label)| label))
@@ -183,6 +199,13 @@ impl Descriptions {
             }
             check(described, &known).map_err(fail)?;
         }
+        for extension in extensions.iter() {
+            for slot in &extension.slots {
+                let handle = slot.handle(extension.namespace);
+                slot_ok(slot, extension, &known, content_type)
+                    .map_err(|problem| format!("leaf slot {handle}: {problem}"))?;
+            }
+        }
         let facts: BTreeMap<String, (Vec<String>, bool)> = actions
             .iter()
             .map(|entry| {
@@ -199,6 +222,11 @@ impl Descriptions {
             items,
             facts,
             canonical: String::new(),
+            navigation: navigation.clone(),
+            audit_codes: extensions
+                .iter()
+                .flat_map(|extension| extension.audit_codes.iter().map(|(code, _)| json!(code)))
+                .collect(),
         };
         let canonical: Vec<Value> = descriptions
             .items
@@ -229,10 +257,17 @@ impl Descriptions {
     /// A description as JSON, with its texts in `language` (`None`: unresolved).
     pub(crate) fn json(&self, described: &Described, language: Option<&str>) -> Value {
         let facts = |action: &str| self.facts.get(action).cloned();
+        let enums = |family: &str| {
+            let mut values = enum_values(family);
+            if family == "audit.action" {
+                values.extend(self.audit_codes.iter().cloned());
+            }
+            values
+        };
         let cx = Cx {
             language,
             action: &facts,
-            enums: &enum_values,
+            enums: &enums,
         };
         described.resource.json(described.namespace, &cx)
     }
@@ -254,7 +289,8 @@ impl Descriptions {
             .iter()
             .map(|described| self.json(described, Some(language)))
             .collect();
-        let mut nav = Vec::new();
+        let mut groups: Vec<(&str, Value)> = Vec::new();
+        let mut slots = Vec::new();
         let mut labels = DescribedLabels {
             capabilities: BTreeMap::new(),
             audit_codes: BTreeMap::new(),
@@ -285,11 +321,30 @@ impl Descriptions {
                 })
                 .collect();
             if !items.is_empty() {
-                nav.push(json!({
-                    "namespace": extension.namespace,
-                    "heading": text(&extension.label),
-                    "items": items,
-                }));
+                groups.push((
+                    extension.namespace,
+                    json!({
+                        "namespace": extension.namespace,
+                        "heading": text(&extension.label),
+                        "items": items,
+                    }),
+                ));
+            }
+            let resolved = Cx {
+                language: Some(language),
+                action: &|_| None,
+                enums: &enum_values,
+            };
+            for slot in &extension.slots {
+                let shown = slot.resource_name().is_some_and(|name| {
+                    visible.iter().any(|described| {
+                        described.namespace == Some(extension.namespace)
+                            && described.resource.name() == name
+                    })
+                });
+                if shown {
+                    slots.push(slot.json(extension.namespace, &resolved));
+                }
             }
             for (capability, label) in &extension.capabilities {
                 labels
@@ -311,8 +366,8 @@ impl Descriptions {
         serde_json::to_value(ResourceDescribeOutput {
             resources,
             extensions: listed,
-            nav,
-            slots: Vec::new(),
+            nav: self.navigation.arrange(groups),
+            slots,
             labels,
         })
         .unwrap_or(Value::Null)
@@ -462,9 +517,47 @@ pub(crate) fn wire_forms<T: schemars::JsonSchema>() -> Vec<Value> {
     forms
 }
 
+/// The core audit codes in the order the audit log's "Action" filter lists them.
+const AUDIT_ACTION_ORDER: [&str; 30] = [
+    "created",
+    "updated",
+    "published",
+    "unpublished",
+    "scheduled_publish",
+    "cancelled_schedule",
+    "trashed",
+    "restored_from_trash",
+    "purged",
+    "trash_emptied",
+    "moved",
+    "reordered",
+    "enabled_on_site",
+    "disabled_on_site",
+    "translated",
+    "restored",
+    "asset_uploaded",
+    "asset_updated",
+    "asset_moved",
+    "folder_created",
+    "folder_deleted",
+    "redirect_created",
+    "redirect_updated",
+    "redirect_deleted",
+    "token_created",
+    "token_revoked",
+    "user_invited",
+    "user_updated",
+    "user_deactivated",
+    "user_reactivated",
+];
+
 /// The wire values of an enumeration family the descriptions name (`language`, `redirect.type`,
-/// `audit.action`, …), in declaration order; empty for an unknown family.
+/// `audit.action`, …), in declaration order, the audit codes in the order of the audit log's
+/// filter; empty for an unknown family.
 pub(crate) fn enum_values(family: &str) -> Vec<Value> {
+    if family == "audit.action" {
+        return AUDIT_ACTION_ORDER.iter().map(|code| json!(code)).collect();
+    }
     let name = match family {
         "language" => "admin_language",
         "redirect.type" => "redirect_type",
@@ -744,6 +837,64 @@ fn member_in(member: &str, members: &BTreeSet<String>, read: &str) -> Result<(),
     }
 }
 
+/// The first problem of a leaf slot: a label without Dutch, a content type the schema does not
+/// register, a resource the extension does not have, an input its index read does not take, a
+/// card limit outside 1 to 20.
+fn slot_ok(
+    slot: &LeafSlot,
+    extension: &ExtensionInfo,
+    known: &Known<'_>,
+    content_type: &dyn Fn(&str) -> bool,
+) -> Result<(), String> {
+    let none = |_: &str| None;
+    let cx = Cx {
+        language: None,
+        action: &none,
+        enums: &enum_values,
+    };
+    if let Some(english) = first_missing(&slot.json(extension.namespace, &cx)) {
+        return Err(format!("missing nl text \"{english}\""));
+    }
+    if slot.content_type_handles().is_empty() {
+        return Err("missing content type".to_owned());
+    }
+    if let Some(unknown) = slot
+        .content_type_handles()
+        .iter()
+        .find(|handle| !content_type(handle))
+    {
+        return Err(format!("unknown content type {unknown}"));
+    }
+    let Some(name) = slot.resource_name() else {
+        return Err("missing resource".to_owned());
+    };
+    let Some(resource) = extension
+        .resources
+        .iter()
+        .find(|resource| resource.name() == name)
+    else {
+        return Err(format!("unknown resource {name}"));
+    };
+    if let Some(index) = &resource.index
+        && let Some(read) = known.read(index.read)
+    {
+        let inputs = properties(read.input, read.input);
+        if let Some(key) = slot
+            .read_inputs()
+            .into_iter()
+            .find(|key| !inputs.contains(*key))
+        {
+            return Err(format!("{key} is not an input of {}", index.read));
+        }
+    }
+    if let Some(limit) = slot.set_limit()
+        && !(1..=20).contains(&limit)
+    {
+        return Err(format!("limit {limit} is not between 1 and 20"));
+    }
+    Ok(())
+}
+
 fn target_kind_known(kind: &TargetKind, extensions: &Extensions) -> Result<(), String> {
     if matches!(kind, TargetKind::Extension(_)) && !extensions.knows_target_kind(kind) {
         return Err(format!("unknown audit target kind {}", kind.as_str()));
@@ -863,6 +1014,18 @@ mod tests {
                 "total": {}, "page": {}, "per_page": {}
             }
         })
+    }
+
+    #[test]
+    fn the_audit_filter_order_holds_every_core_code_once() {
+        let mut listed: Vec<&str> = AUDIT_ACTION_ORDER.to_vec();
+        listed.sort_unstable();
+        let mut core: Vec<String> = crate::audit::AuditCode::ALL
+            .iter()
+            .map(|code| code.as_str().to_owned())
+            .collect();
+        core.sort_unstable();
+        assert_eq!(listed, core);
     }
 
     #[test]

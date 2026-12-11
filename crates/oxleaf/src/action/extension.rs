@@ -52,7 +52,7 @@ pub trait Extension: 'static {
 type EntryOf<T> = fn() -> Result<T, String>;
 
 /// What an extension registers, in its `register`.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ExtensionBuilder {
     namespace: &'static str,
     actions: Vec<(ActionMeta, EntryOf<ActionEntry>)>,
@@ -154,7 +154,7 @@ impl ExtensionBuilder {
 }
 
 /// An extension as `Oxleaf::extension` registered it.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct RegisteredExtension {
     type_id: TypeId,
     label: Label,

@@ -47,10 +47,24 @@ export async function loadLocale(lang: Language): Promise<void> {
   setMessages(lang, bundle);
 }
 
-/** Applies a language without a reload: loads its chunk, swaps the bundle and sets `<html lang>`. */
+const switches = new Set<() => Promise<void>>();
+
+/** Runs `hook` after every later `setLanguage`, which waits for it; returns its removal. */
+export function afterLanguageSwitch(hook: () => Promise<void>): () => void {
+  switches.add(hook);
+  return () => {
+    switches.delete(hook);
+  };
+}
+
+/**
+ * Applies a language without a reload: loads its chunk, swaps the bundle, sets `<html lang>`, then
+ * runs the hooks of `afterLanguageSwitch` (the texts the server resolves in the language).
+ */
 export async function setLanguage(lang: Language): Promise<void> {
   await loadLocale(lang);
   if (typeof document !== "undefined") document.documentElement.lang = lang;
+  await Promise.all([...switches].map((hook) => hook()));
 }
 
 /** The active language. */

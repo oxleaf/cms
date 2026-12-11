@@ -15,7 +15,16 @@ export interface RefScope {
   user?: string | null;
   /** The current site's handle. */
   site?: string | null;
-  slot?: { leaf: string; site: string } | null;
+  /**
+   * In a leaf slot: the leaf and the site of the edit screen, the inputs a form sends for them
+   * without rendering their fields, and the reload of the slot's own table.
+   */
+  slot?: {
+    leaf: string;
+    site: string;
+    fixed?: Readonly<Record<string, unknown>>;
+    reload?: () => Promise<void>;
+  } | null;
 }
 
 /** The member of `value` at a dot-separated path; `null` when one is missing. */

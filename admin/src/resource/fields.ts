@@ -4,7 +4,7 @@
 
 import type { FieldDescription, GroupDescription, SchemaDescription } from "../data/schema";
 import type { SessionData } from "../data/session";
-import { tEnum, type EnumFamily } from "../i18n";
+import { t, tEnum, type EnumFamily } from "../i18n";
 import { memberAt, str } from "./refs";
 import { siteName, textOf, type TextScope } from "./texts";
 import type { FormFieldJson, OptionsJson } from "./types";
@@ -55,12 +55,16 @@ export function optionItems(
     }));
   }
   if ("audit_codes" in options) {
+    // The core codes, then the extensions' in registration order, as the server lists them.
     return [
-      ...options.audit_codes.map((code) => ({ value: code, label: tEnum("audit.action", code) })),
-      ...Object.entries(context.auditCodes).map(([code, text]) => ({
-        value: code,
-        label: textOf(text),
-      })),
+      { value: "", label: t("audit.allActions") },
+      ...options.audit_codes.map((code) => {
+        const own = context.auditCodes[code];
+        return {
+          value: code,
+          label: own === undefined ? tEnum("audit.action", code) : textOf(own),
+        };
+      }),
     ];
   }
   const items = memberAt(context.loaded, "items");

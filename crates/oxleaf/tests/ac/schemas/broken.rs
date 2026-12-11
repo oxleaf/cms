@@ -5,7 +5,8 @@
 //!   `broken.items.view` (install-wide); the reads `broken_item_list` (paged; items `{ id, name }`;
 //!   inputs `q`, `page`, `leaf`) and `broken_item_get` (input `item`), which return fixed rows; the
 //!   action `CreateItem` (`broken_item_create`; input `name`), which validates and returns without
-//!   writing; the resource `broken.items` over `broken_item_list` with the column `name`.
+//!   writing; the resource `broken.items` over `broken_item_list` with the column `name`; in the
+//!   slot variants, a leaf slot `items` that one boot check refuses.
 //! - [`Zeta`]: namespace `zeta`, the capability `zeta.notes.view`, the read `zeta_note_list`
 //!   (paged) and the resource `zeta.notes`.
 //!
@@ -14,7 +15,7 @@
 use oxleaf::Error;
 use oxleaf::action::{Action, ActionCx, ActionMeta, Outcome, Permission, Read, ReadCx, ReadMeta};
 use oxleaf::admin::resource::{
-    Column, Control, Detail, Filter, Form, FormField, Options, Ref, Resource, Table, Text,
+    Column, Control, Detail, Filter, Form, FormField, LeafSlot, Options, Ref, Resource, Table, Text,
 };
 use oxleaf::prelude::*;
 use oxleaf::query::Page;
@@ -55,6 +56,12 @@ pub const CAPABILITY_WITHOUT_NL: u8 = 10;
 pub const LEAF_FILTER: u8 = 11;
 /// A row control that dispatches the Oxleaf action `leaf_delete`.
 pub const LEAF_DELETE: u8 = 12;
+/// A leaf slot `items` on the content type `product`, which the schema does not register.
+pub const SLOT_UNKNOWN_TYPE: u8 = 13;
+/// A leaf slot `items` that shows the resource `nope`.
+pub const SLOT_UNKNOWN_RESOURCE: u8 = 14;
+/// A leaf slot `items` whose leaf input is `parent`, which `broken_item_list` does not take.
+pub const SLOT_UNKNOWN_INPUT: u8 = 15;
 
 /// `Broken` and its variants: each `V` is another Rust type.
 pub struct BrokenWith<const V: u8>;
@@ -146,6 +153,23 @@ impl<const V: u8> Extension for BrokenWith<V> {
         ext.resource(resource);
         if V == DUPLICATE {
             ext.resource(items("items", both("Name").into()));
+        }
+        let slot = LeafSlot::tab("items", both("Items")).content_types(&["article"]);
+        match V {
+            SLOT_UNKNOWN_TYPE => {
+                ext.leaf_slot(
+                    LeafSlot::tab("items", both("Items"))
+                        .content_types(&["product"])
+                        .resource("items"),
+                );
+            }
+            SLOT_UNKNOWN_RESOURCE => {
+                ext.leaf_slot(slot.resource("nope"));
+            }
+            SLOT_UNKNOWN_INPUT => {
+                ext.leaf_slot(slot.resource("items").leaf_input("parent"));
+            }
+            _ => {}
         }
     }
 }

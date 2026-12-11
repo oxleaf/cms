@@ -176,7 +176,8 @@ function FormDialog({
             form={form}
             resource={resource}
             scope={scope}
-            input={input}
+            input={{ ...input, ...scope.slot?.fixed }}
+            hidden={Object.keys(scope.slot?.fixed ?? {})}
             record={record}
             source={source ?? null}
             idPrefix={idPrefix}
@@ -320,7 +321,7 @@ export function ControlHost(props: ControlHostProps) {
       input,
       toasts,
       navigate: (to) => router.navigate(to),
-      reload: () => router.reload(),
+      reload: () => scope.slot?.reload?.() ?? router.reload(),
       handlers: props.handlers ?? {},
       schema,
     });
@@ -489,7 +490,7 @@ export function ControlHost(props: ControlHostProps) {
           resource={resource}
           scope={scope}
           input={control.kind === "create" ? resolveInput(control.input, scope) : input()}
-          record={form.mode === "update" ? scope.row : undefined}
+          record={form.mode === "update" ? (scope.row ?? scope.record) : undefined}
           source={props.source ?? null}
           idPrefix={`${reasonId}-`}
           onClose={() => {
@@ -549,6 +550,7 @@ export function RowControls({
   rowTitle,
   handlers,
   menuId,
+  source = null,
 }: {
   controls: readonly ControlJson[];
   resource: ResourceJson;
@@ -557,6 +559,8 @@ export function RowControls({
   handlers?: SuccessHandlers;
   /** The DOM id of the menu button of a row with several controls. */
   menuId: string;
+  /** Where an update form reads the row's record again after a conflict. */
+  source?: RecordSource | null;
 }) {
   const session = useSession();
   const schema = useSchema();
@@ -574,6 +578,7 @@ export function RowControls({
         scope={scope}
         mode="button"
         rowTitle={rowTitle}
+        source={source}
         {...(handlers === undefined ? {} : { handlers })}
       />
     );
@@ -603,6 +608,7 @@ export function RowControls({
           resource={resource}
           scope={scope}
           mode="hidden"
+          source={source}
           {...(handlers === undefined ? {} : { handlers })}
           handle={(handle: ControlHandle | null) => {
             handles.current[index] = handle;

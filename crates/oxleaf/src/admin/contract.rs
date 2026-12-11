@@ -3,6 +3,7 @@
 //!
 //! ```text
 //! <app> oxleaf:admin:contract --out <dir> [--snapshots] [--vectors <inputs.json>]
+//! <app> oxleaf:admin:contract --out <dir> --resources-only
 //! ```
 //!
 //! It writes `<dir>/contract.gen.json` (the actions and reads with their JSON Schemas, the screens,
@@ -10,7 +11,9 @@
 //! `ux-schema.gen.json` (`schema_describe` as `ada`) and `ux-documents.gen.json` (`leaf_get` as
 //! `ada` for ten leaves) and `resources.gen.json` (`resource_describe` as `ada` in English); with
 //! `--vectors` also `vectors.gen.json`, the expected results of the
-//! validation, rich text and slug vectors, computed here. Every file has sorted keys, two-space
+//! validation, rich text and slug vectors, computed here. With `--resources-only` it writes only
+//! `resources.gen.ext.json`: `resource_describe` as `ada` in English, in an app that registers
+//! extensions. Every file has sorted keys, two-space
 //! indentation and one trailing newline. Exit code 1 when `<dir>` is not writable or the inputs do
 //! not parse.
 
@@ -51,6 +54,9 @@ pub(crate) struct ContractCommand {
     /// Also write the vectors computed from this inputs file.
     #[arg(long)]
     vectors: Option<PathBuf>,
+    /// Write only the resource descriptions of an app with extensions.
+    #[arg(long, conflicts_with_all = ["snapshots", "vectors"])]
+    resources_only: bool,
 }
 
 impl Command for ContractCommand {
@@ -68,7 +74,11 @@ impl Command for ContractCommand {
             },
             None => None,
         };
-        let mut files: Vec<(&str, Value)> = vec![("contract.gen.json", contract().await?)];
+        let mut files: Vec<(&str, Value)> = if self.resources_only {
+            vec![("resources.gen.ext.json", resources().await?)]
+        } else {
+            vec![("contract.gen.json", contract().await?)]
+        };
         if self.snapshots {
             files.push(("ux-schema.gen.json", schema_snapshot().await?));
             files.push(("ux-documents.gen.json", documents().await?));

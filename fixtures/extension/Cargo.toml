@@ -1,0 +1,32 @@
+# The fixture extension: a small shop extension written only against Oxleaf's public API, in the
+# shape of an extension crate outside Oxleaf. It is a library, no app: the fixture app `minijinja`
+# registers it, and its own tests build kit apps with it.
+
+[package]
+name = "fixture-extension"
+description = "Fixture extension: a shop with variants per leaf, registered through Oxleaf's public extension API."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "fixture_extension"
+path = "src/lib.rs"
+bench = false
+
+[dependencies]
+# The framework's database layer: the migration of `shop_variants` and the queries of the actions
+# and reads.
+laravel-rust = { workspace = true, features = ["database"] }
+# Oxleaf with only its database features: the public API without the test kit is enough.
+oxleaf = { version = "=0.1.0", path = "../../crates/oxleaf", default-features = false, features = ["postgres", "sqlite"] }
+schemars = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+# The tests build kit apps over the UX fixture with `Shop` and talk to `/mcp`.
+oxleaf = { version = "=0.1.0", path = "../../crates/oxleaf", default-features = false, features = ["postgres", "sqlite", "mcp", "testing"] }
+serde_json = { workspace = true }

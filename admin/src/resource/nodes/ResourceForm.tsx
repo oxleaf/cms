@@ -4,6 +4,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode, type SubmitEvent } from "react";
 import { useAdminRouter } from "../../app/adminRouter";
+import { useCurrentSite } from "../../app/currentSite";
 import { useData } from "../../data/context";
 import { AdminError, fieldProblems, staleInfo } from "../../data/errors";
 import { useSchema } from "../../data/schema";
@@ -68,6 +69,8 @@ export function ResourceForm(props: ResourceFormProps) {
   const session = useSession();
   const zone = useTimeZone();
   const describedResources = useDescription();
+  // Relation and asset pickers search a site: the screen's, else the user's current one.
+  const place = useCurrentSite();
   const hidden = props.hidden ?? [];
   const fields = description.fields.filter((field) => !hidden.includes(field.input));
   const textScope = { ...scope, resource, schema };
@@ -88,7 +91,7 @@ export function ResourceForm(props: ResourceFormProps) {
     fields: described.fields,
     groups: described.groups,
     values: initialValues(fields, props.record ?? null),
-    site: scope.site ?? "",
+    site: scope.site ?? place?.site.handle ?? "",
     data,
   });
   const onForm = props.onForm;

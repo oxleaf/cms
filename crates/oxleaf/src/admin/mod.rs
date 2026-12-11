@@ -8,6 +8,8 @@
 //!   operations. `OxleafServiceProvider` registers them.
 //! - [`resource`]: a [`Resource`](resource::Resource) and a [`LeafSlot`](resource::LeafSlot), which
 //!   an extension registers with `ExtensionBuilder::resource` and `ExtensionBuilder::leaf_slot`.
+//! - [`Navigation`]: the site's order of the extension groups in the sidebar, and the groups it
+//!   hides, set with `Oxleaf::navigation`.
 
 #![allow(
     clippy::result_large_err,
@@ -21,6 +23,7 @@ pub(crate) mod describe;
 mod faults;
 pub(crate) mod http;
 mod loaders;
+mod navigation;
 mod refs;
 pub mod resource;
 mod resource_loader;
@@ -31,6 +34,7 @@ mod statics;
 
 pub use self::bundle::{AdminBundle, STATIC_BASE};
 pub(crate) use self::describe::Descriptions;
+pub use self::navigation::Navigation;
 
 /// The message keys of problems that the specs of multisite, editorial access, delivery and assets
 /// define, which the admin's bundles hold beside `oxleaf::schema::MESSAGE_KEYS`.

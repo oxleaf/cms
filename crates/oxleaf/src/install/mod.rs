@@ -233,8 +233,8 @@ impl ServiceProvider for OxleafServiceProvider {
         config.discover(env!("CARGO_CRATE_NAME"), env);
         // Test mode's `config` hook: the mailbox becomes the default mailer, and
         // `OXLEAF_FIXTURE=ux` or `bench-10k` replaces the registration with the UX fixture's. Of the
-        // app's own `configure`, which runs once, the delivery registration is kept: the renderer
-        // and its options.
+        // app's own `configure`, which runs once, the delivery registration and the extension
+        // registration are kept: the renderer and its options, the extensions and the navigation.
         #[cfg(feature = "testing")]
         if let Some(fixture) = crate::testing::mode::configure(config) {
             let own = self.own_registration();
@@ -242,6 +242,8 @@ impl ServiceProvider for OxleafServiceProvider {
                 let mut registration = Oxleaf::new();
                 fixture.configure(&mut registration);
                 registration.delivery = own.delivery.clone();
+                registration.extensions = own.extensions.clone();
+                registration.navigation = own.navigation.clone();
                 registration
             });
         }
@@ -450,7 +452,21 @@ impl ServiceProvider for OxleafServiceProvider {
         // `boot` reports their first problem.
         let descriptions = self.resources.get_or_init(|| match (actions, reads) {
             (Ok(actions), Ok(reads)) => {
-                Some(crate::admin::Descriptions::build(&known, actions.all(), reads).map(Arc::new))
+                let content_type = |handle: &str| {
+                    schema
+                        .as_ref()
+                        .is_ok_and(|description| description.content_type(handle).is_some())
+                };
+                Some(
+                    crate::admin::Descriptions::build(
+                        &known,
+                        actions.all(),
+                        reads,
+                        &registration.navigation,
+                        &content_type,
+                    )
+                    .map(Arc::new),
+                )
             }
             _ => None,
         });

@@ -20,6 +20,7 @@ pub fn configure() -> ApplicationBuilder {
         .with_schema(laravel::db::schema!("database/schema"))
         .with_providers(|providers| {
             providers.add(oxleaf::OxleafServiceProvider::new(crate::oxleaf::configure));
+            providers.add(fixture_extension::ShopServiceProvider);
         })
         .with_routing(|routing, _| {
             routing.health("/up");

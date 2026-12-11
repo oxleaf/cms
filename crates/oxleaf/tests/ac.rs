@@ -23,6 +23,8 @@ mod ai18n;
 mod aprev;
 #[path = "ac/ares.rs"]
 mod ares;
+#[path = "ac/aslot.rs"]
+mod aslot;
 /// The test files and phrases of the asset ACs, shared by the modules of every prefix.
 #[path = "ac/assets_support.rs"]
 mod assets_support;

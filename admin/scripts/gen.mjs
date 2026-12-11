@@ -4,7 +4,9 @@
 // `testing`) reads the UX seed, so this script first loads that seed into a database of its own
 // under `target/admin-gen/`: `migrate --force`, then `oxleaf:fixture:load ux`. It then runs the
 // command into `tests/fixtures/` with the snapshots and the vectors of `tests/vectors/inputs.json`,
-// writes `src/data/contract.gen.ts` with `gen-contract-types.mjs`, and removes its database.
+// then the same command of the fixture app `minijinja`, which registers the fixture extension, with
+// `--resources-only` (`resources.gen.ext.json`), writes `src/data/contract.gen.ts` with
+// `gen-contract-types.mjs`, and removes its database.
 
 import { spawnSync } from "node:child_process";
 import { mkdirSync, rmSync } from "node:fs";
@@ -42,22 +44,27 @@ function environment() {
   };
 }
 
-/** Runs the starter binary with `args`; stops the script when it fails. */
-function starter(args) {
+/** Runs a fixture app's binary with `args`; stops the script when it fails. */
+function run(app, cargoPackage, args) {
   const result = spawnSync(
     "cargo",
-    ["run", "--locked", "--quiet", "-p", "starter", "--features", "testing", "--", ...args],
+    ["run", "--locked", "--quiet", "-p", cargoPackage, "--features", "testing", "--", ...args],
     {
-      cwd: join(ROOT, "fixtures", "starter"),
+      cwd: join(ROOT, "fixtures", app),
       env: environment(),
       stdio: ["ignore", "inherit", "inherit"],
     },
   );
   if (result.status !== 0) {
     rmSync(WORK, { recursive: true, force: true });
-    console.error(`gen: starter ${args.join(" ")} exited with ${String(result.status)}`);
+    console.error(`gen: ${app} ${args.join(" ")} exited with ${String(result.status)}`);
     process.exit(1);
   }
+}
+
+/** Runs the starter binary with `args`. */
+function starter(args) {
+  run("starter", "starter", args);
 }
 
 rmSync(WORK, { recursive: true, force: true });
@@ -71,6 +78,12 @@ starter([
   "--snapshots",
   "--vectors",
   join(ADMIN, "tests", "vectors", "inputs.json"),
+]);
+run("minijinja", "fixture-minijinja", [
+  "oxleaf:admin:contract",
+  "--out",
+  join(ADMIN, "tests", "fixtures"),
+  "--resources-only",
 ]);
 rmSync(WORK, { recursive: true, force: true });
 

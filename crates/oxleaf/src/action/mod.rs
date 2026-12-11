@@ -52,7 +52,7 @@ pub use self::event::BusEvent;
 pub use self::event::{ContentEvent, EventMeta};
 pub use self::extension::{Extension, ExtensionBuilder};
 pub(crate) use self::extension::{
-    Extensions, RegisteredExtension, is_key_segment, is_namespace_form,
+    ExtensionInfo, Extensions, RegisteredExtension, is_key_segment, is_namespace_form,
 };
 pub use self::extension_list::{
     CapabilityScope, ExtensionActionView, ExtensionCapabilityView, ExtensionList,

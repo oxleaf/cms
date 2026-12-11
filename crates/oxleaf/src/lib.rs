@@ -65,6 +65,7 @@ pub mod __private;
 use std::any::TypeId;
 
 pub use action::{Error, ErrorKind, Extension};
+pub use admin::Navigation;
 pub use install::OxleafServiceProvider;
 pub use query::Leaf;
 // The macros of `oxleaf-macros`; sites never depend on that crate directly.
@@ -97,6 +98,8 @@ pub struct Oxleaf {
     pub(crate) assets: crate::asset::AssetConfig,
     /// The extensions in registration order, each Rust type once.
     pub(crate) extensions: Vec<crate::action::RegisteredExtension>,
+    /// The order of the extension groups in the admin's sidebar and the hidden ones.
+    pub(crate) navigation: crate::admin::Navigation,
     /// The renderer and the delivery options registered on it.
     pub(crate) delivery: crate::delivery::Delivery,
     /// The canonical JSON of `load_description`, which replaces the registered types.
@@ -127,6 +130,7 @@ impl Oxleaf {
             transforms: Vec::new(),
             assets: crate::asset::AssetConfig::default(),
             extensions: Vec::new(),
+            navigation: crate::admin::Navigation::default(),
             delivery: crate::delivery::Delivery::default(),
             #[cfg(feature = "testing")]
             description: None,
@@ -203,6 +207,14 @@ impl Oxleaf {
         {
             self.extensions.push(registration);
         }
+        self
+    }
+
+    /// Orders or hides the extension groups of the admin's sidebar. A namespace that no registered
+    /// extension has stops the boot with `unknown namespace in navigation: <name>`. Several calls
+    /// change the same value.
+    pub fn navigation(&mut self, f: impl FnOnce(&mut crate::admin::Navigation)) -> &mut Self {
+        f(&mut self.navigation);
         self
     }
 
