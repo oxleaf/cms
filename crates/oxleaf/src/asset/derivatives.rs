@@ -16,6 +16,7 @@ use super::engine::Rendered;
 use super::plan::{self, ImageFacts, Planned};
 use super::rows::{AssetRow, query_error};
 use super::transform::{Fit, OutputFormat, THUMBNAIL, Transform};
+use super::trash::{TrashState, trash_key, trash_state_for_update};
 use super::{AssetStore, FocalPoint};
 use crate::action::Error;
 use crate::id::AssetId;
@@ -119,6 +120,74 @@ pub(crate) async fn store_rendered(
         states.push((planned, state));
     }
     (states, disk_error)
+}
+
+/// Where an asset was when the rows of its new derivatives were written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Placed {
+    /// In the library: the objects stay at their live keys.
+    Library,
+    /// In the trash: the `ready` objects moved under its trash prefix before the rows were written.
+    Trash,
+    /// Purged: no row was written.
+    Gone,
+}
+
+/// How [`write_stored`] writes the rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RowWrite {
+    /// Only rows that exist are written: a row that a re-planning removed meanwhile stays removed.
+    Update,
+    /// A row that does not exist is inserted, else updated.
+    Upsert,
+}
+
+/// Writes the rows of derivatives of an existing asset that [`store_rendered`] just stored at their
+/// live keys, inside the scope of `exec`'s transaction; every writer of a `ready` row outside the
+/// transaction that creates the asset goes through it.
+///
+/// The asset row is locked first and stays locked until the transaction ends (on SQLite the
+/// transaction holds the database's write lock), so no delete commits between this look at the
+/// trash and the rows: a delete that committed first is seen here, and one that comes later finds
+/// the rows `ready` and moves their objects itself. When the asset is in the trash, each `ready`
+/// object moves under its trash prefix before its row says it is ready, so no object of a trashed
+/// asset stays at a live key.
+///
+/// # Errors
+///
+/// `Unavailable` when a move fails (nothing is written then); the storage errors of the writes.
+pub(crate) async fn write_stored(
+    exec: &Exec<'_>,
+    store: &AssetStore,
+    asset: AssetId,
+    stored: &[(Planned, RowState)],
+    write: RowWrite,
+    at: Timestamp,
+) -> Result<Placed, Error> {
+    let placed = match trash_state_for_update(exec, asset).await? {
+        None => return Ok(Placed::Gone),
+        Some(TrashState {
+            trashed_at: None, ..
+        }) => Placed::Library,
+        Some(TrashState { trash_token, .. }) => {
+            if let Some(token) = trash_token {
+                for (planned, state) in stored {
+                    if matches!(state, RowState::Ready(_)) {
+                        let live = derivative_key(asset, &planned.storage_key);
+                        store.rename(&live, &trash_key(&token, &live)).await?;
+                    }
+                }
+            }
+            Placed::Trash
+        }
+    };
+    for (planned, state) in stored {
+        match write {
+            RowWrite::Update => set_state(exec, asset, &planned.spec_hash, state, at).await?,
+            RowWrite::Upsert => upsert_row(exec, asset, planned, state, at).await?,
+        }
+    }
+    Ok(placed)
 }
 
 /// Inserts a row per planned derivative of a new asset, with its state, inside the scope of

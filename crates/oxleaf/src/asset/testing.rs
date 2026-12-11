@@ -2,7 +2,8 @@
 //!
 //! Every operation of [`AssetStore`](super::AssetStore) passes through the app's [`Faults`]: it is
 //! recorded with its key, it fails with `Unavailable` without reaching the disk when a test told the
-//! layer to fail the next operation of its kind, and a put waits while a test holds puts. Test mode
+//! layer to fail the next operation of its kind, a put waits while a test holds puts, and an
+//! operation on a key waits while a test holds the next operation of its kind on that key. Test mode
 //! registers one `Faults` per app; the test kit hands it out with `TestApp::asset_faults()`.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -54,6 +55,7 @@ struct State {
     fail_next: Vec<DiskOp>,
     fail_next_on: Vec<(DiskOp, String)>,
     hold: Option<watch::Receiver<bool>>,
+    hold_next_on: Vec<(DiskOp, String, watch::Receiver<bool>)>,
 }
 
 impl Faults {
@@ -85,7 +87,18 @@ impl Faults {
     pub fn hold_puts(&self) -> PutHold {
         let (sender, receiver) = watch::channel(false);
         self.lock().hold = Some(receiver);
-        PutHold { sender }
+        Hold { sender }
+    }
+
+    /// The next operation of that kind on `key` waits until the returned hold is released or
+    /// dropped; it is recorded before it waits. A rename is matched by the key it moves from.
+    #[must_use]
+    pub fn hold_next_on(&self, op: DiskOp, key: &str) -> Hold {
+        let (sender, receiver) = watch::channel(false);
+        self.lock()
+            .hold_next_on
+            .push((op, key.to_owned(), receiver));
+        Hold { sender }
     }
 
     /// Records an operation and applies what the test asked for.
@@ -105,9 +118,14 @@ impl Faults {
                     .position(|(pending, on)| *pending == op && on == key)
                     .map(|at| state.fail_next_on.remove(at))
                     .is_some();
+            let held = state
+                .hold_next_on
+                .iter()
+                .position(|(pending, on, _)| *pending == op && on == key)
+                .map(|at| state.hold_next_on.remove(at).2);
             let hold = match op {
-                DiskOp::Put => state.hold.clone(),
-                _ => None,
+                DiskOp::Put => held.or_else(|| state.hold.clone()),
+                _ => held,
             };
             (fails, hold)
         };
@@ -130,20 +148,24 @@ impl Faults {
     }
 }
 
-/// A hold on the puts of the asset disk: they wait until it is released or dropped.
+/// A hold on operations of the asset disk: the puts of [`Faults::hold_puts`], or the one operation
+/// of [`Faults::hold_next_on`]. They wait until it is released or dropped.
 #[derive(Debug)]
-pub struct PutHold {
+pub struct Hold {
     sender: watch::Sender<bool>,
 }
 
-impl PutHold {
-    /// Lets the waiting puts and every later one go.
+/// The hold of [`Faults::hold_puts`].
+pub type PutHold = Hold;
+
+impl Hold {
+    /// Lets the waiting operations and every later one it holds go.
     pub fn release(self) {
         drop(self);
     }
 }
 
-impl Drop for PutHold {
+impl Drop for Hold {
     fn drop(&mut self) {
         let _ = self.sender.send(true);
     }
@@ -196,6 +218,30 @@ mod tests {
         };
         tokio::task::yield_now().await;
         assert!(!waiting.is_finished());
+
+        hold.release();
+
+        assert!(waiting.await.expect("joins").is_ok());
+    }
+
+    #[laravel::test]
+    async fn a_hold_on_a_key_holds_the_next_operation_of_its_kind_on_that_key_only() {
+        let faults = Faults::default();
+        let hold = faults.hold_next_on(DiskOp::Rename, "b");
+
+        assert!(faults.pass(DiskOp::Rename, "a").await.is_ok());
+        assert!(faults.pass(DiskOp::Delete, "b").await.is_ok());
+        let waiting = {
+            let faults = faults.clone();
+            tokio::spawn(async move { faults.pass(DiskOp::Rename, "b").await })
+        };
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished());
+        assert_eq!(
+            faults.operations().last(),
+            Some(&(DiskOp::Rename, "b".to_owned()))
+        );
+        assert!(faults.pass(DiskOp::Rename, "b").await.is_ok());
 
         hold.release();
 

@@ -16,7 +16,7 @@ use laravel::queue::{Queueable, job};
 use laravel::time::Timestamp;
 
 use super::config::AssetSettings;
-use super::derivatives::{self, DERIVATIVES, DerivativeRow, RowState, derivative_key};
+use super::derivatives::{self, DERIVATIVES, DerivativeRow, RowState, RowWrite, derivative_key};
 use super::engine::TransformEngine;
 use super::plan::{self, Planned};
 use super::rows::{self, AssetRow, query_error};
@@ -151,31 +151,10 @@ pub(crate) async fn generate_pending(asset: AssetId) -> Result<Generated, Error>
     }
     if !done.is_empty() {
         let now = crate::clock::now();
-        write(&*storage, async |exec| -> Result<(), Error> {
-            // The asset row stays locked until the rows are ready, so no delete commits between
-            // this look at the trash and the rows: a delete that commits first is seen here, and
-            // one that comes later finds the rows ready and moves their objects itself. An asset
-            // trashed while the job ran: its new objects join the others under the trash prefix
-            // before the rows say they are ready.
-            if let Some(super::trash::TrashState {
-                trashed_at: Some(_),
-                trash_token: Some(token),
-                ..
-            }) = super::trash::trash_state_for_update(exec, asset).await?
-            {
-                for (planned, state) in &done {
-                    if matches!(state, RowState::Ready(_)) {
-                        let live = derivative_key(asset, &planned.storage_key);
-                        store
-                            .rename(&live, &super::trash::trash_key(&token, &live))
-                            .await?;
-                    }
-                }
-            }
-            for (planned, state) in &done {
-                derivatives::set_state(exec, asset, &planned.spec_hash, state, now).await?;
-            }
-            Ok(())
+        // An asset trashed while the job ran: its new objects join the others under the trash
+        // prefix before the rows say they are ready.
+        write(&*storage, async |exec| {
+            derivatives::write_stored(exec, &store, asset, &done, RowWrite::Update, now).await
         })
         .await?;
     }

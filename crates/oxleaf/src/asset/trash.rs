@@ -4,7 +4,7 @@
 //! The beta has one public disk, so a trashed asset's objects move to `_trash/{trash_token}/…` on
 //! the same disk, where no URL that was handed out reaches them, and a restore moves them back. The
 //! move is after-commit work: the asset's state in the database is what counts, a disk error is
-//! logged, and `uploads.sweep` repeats the move until `objects_in_trash` matches the state.
+//! logged, and `uploads.sweep` repeats the move until it is done (see [`settle_on`]).
 
 use laravel::db::{FromRow, col, values};
 use laravel::time::Timestamp;
@@ -398,7 +398,8 @@ pub(crate) async fn trash_state_for_update(
 
 /// Marks an asset row as trashed at `at` by `actor`: `trashed_at`, a trash token (`token`, or the
 /// kept one while objects may still sit under the trash prefix from a move that did not finish,
-/// else a new one), `version + 1`, `updated_by` and `updated_at`.
+/// else a new one), `objects_in_trash` false (no move to the trash has finished for this trashing
+/// yet), `version + 1`, `updated_by` and `updated_at`.
 pub(crate) async fn trash_row(
     tx: &mut Tx,
     row: &AssetRow,
@@ -413,8 +414,9 @@ pub(crate) async fn trash_row(
     };
     tx.scope(async |tx| -> Result<(), Error> {
         let exec = tx.framework();
-        // A token that is still set means objects may be under its prefix (see `settle_on`).
-        let token = match trash_state(&exec, id).await? {
+        // A token that is still set means objects may be under its prefix (see `settle_on`). The
+        // row stays locked until the commit, so a move that runs now has finished before this read.
+        let token = match trash_state_for_update(&exec, id).await? {
             Some(TrashState {
                 trash_token: Some(kept),
                 ..
@@ -429,6 +431,7 @@ pub(crate) async fn trash_row(
                 values! {
                     trashed_at: at,
                     trash_token: token.as_str(),
+                    objects_in_trash: false,
                     updated_by_kind: actor_kind,
                     updated_by_id: actor_id,
                     updated_at: at,
@@ -500,57 +503,51 @@ pub(crate) async fn settle(asset: AssetId) -> Result<(), Error> {
 
 /// [`settle`] on the given storage.
 ///
-/// The flag alone cannot say where the objects are: a move to the trash that stopped at its second
-/// object leaves the flag false with the original already under the trash prefix. So a set
-/// `trash_token` is what says that objects may be under the trash prefix: an asset in the library
-/// whose token is still set has its objects moved back (a move whose source is gone and whose
-/// target exists counts as done), and only then is the token cleared. The row is written only
-/// while it is still in the state the moves were made for; a delete or restore that committed
-/// meanwhile has registered a move of its own.
+/// Two moves of one asset never interleave: the asset row stays locked from the read of its state
+/// to the write of the result (on SQLite the transaction holds the database's write lock), so a
+/// delete or restore that commits meanwhile waits for this move, and the move it registers starts
+/// from where this one left the objects. A disk error rolls the transaction back, which leaves the
+/// row as it was for the sweep.
+///
+/// In the trash, `objects_in_trash` says that a move to the trash finished for this trashing:
+/// [`trash_row`] sets it false whenever it marks the row trashed. In the library the flag alone
+/// cannot say where the objects are: a move to the trash that stopped at its second object leaves
+/// the flag false with the original already under the trash prefix. So a set `trash_token` is what
+/// says that objects may be under the trash prefix: an asset in the library whose token is still
+/// set has its objects moved back (a move whose source is gone and whose target exists counts as
+/// done), and only then is the token cleared.
 pub(crate) async fn settle_on(storage: &dyn Storage, asset: AssetId) -> Result<(), Error> {
-    let found = super::generate::write(storage, async |exec| -> Result<_, Error> {
-        let Some(row) = rows::by_id(exec, asset).await? else {
-            return Ok(None);
-        };
-        let Some(state) = trash_state(exec, asset).await? else {
-            return Ok(None);
-        };
-        Ok(Some((live_keys(exec, &row).await?, state)))
-    })
-    .await?;
-    let Some((keys, state)) = found else {
-        return Ok(());
-    };
-    let Some(token) = state.trash_token.clone() else {
-        return Ok(());
-    };
-    let trashed = state.trashed_at.is_some();
-    if trashed && state.objects_in_trash {
-        return Ok(());
-    }
     let store = AssetStore::current().await;
-    for live in &keys {
-        let hidden = trash_key(&token, live);
-        if trashed {
-            store.rename(live, &hidden).await?;
-        } else {
-            store.rename(&hidden, live).await?;
-        }
-    }
     super::generate::write(storage, async |exec| -> Result<(), Error> {
-        let target = exec
-            .table(ASSETS)?
-            .filter(col("id").eq(asset))
-            .filter(col("trash_token").eq(token.as_str()));
+        let Some(state) = trash_state_for_update(exec, asset).await? else {
+            return Ok(());
+        };
+        let Some(token) = state.trash_token else {
+            return Ok(());
+        };
+        let trashed = state.trashed_at.is_some();
+        if trashed && state.objects_in_trash {
+            return Ok(());
+        }
+        let Some(row) = rows::by_id(exec, asset).await? else {
+            return Ok(());
+        };
+        for live in &live_keys(exec, &row).await? {
+            let hidden = trash_key(&token, live);
+            if trashed {
+                store.rename(live, &hidden).await?;
+            } else {
+                store.rename(&hidden, live).await?;
+            }
+        }
+        let target = exec.table(ASSETS)?.filter(col("id").eq(asset));
         if trashed {
             target
-                .filter(col("trashed_at").is_not_null())
                 .update(values! { objects_in_trash: true })
                 .await
                 .map_err(query_error)?;
         } else {
             target
-                .filter(col("trashed_at").is_null())
                 .update(values! { objects_in_trash: false, trash_token: Option::<String>::None })
                 .await
                 .map_err(query_error)?;

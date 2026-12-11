@@ -9,7 +9,8 @@
 //! The handler answers, in this order: 404 for a path that is not a canonical transform URL; 403
 //! for a signature that neither `APP_KEY` nor a key of `APP_PREVIOUS_KEYS` gives (nothing is read);
 //! 404 for an asset that does not exist, is in the trash or is not transformable, and for a named
-//! derivative that is not in the asset's plan; 302 when the derivative is `ready`; 409
+//! derivative that is not in the asset's plan (also when the asset went to the trash or was purged
+//! while its derivative was generated); 302 when the derivative is `ready`; 409
 //! `adhoc_limit` when an ad-hoc size would be the asset's 65th; 503 with `Retry-After: 1` while two
 //! generations already run in this process; otherwise it generates the derivative and answers 302.
 //! The redirect goes to the derivative's URL on the asset disk with `Cache-Control: public,
@@ -23,7 +24,7 @@ use laravel::http::{IntoResponse as _, Redirect, Request, Response};
 
 use super::adhoc::{self, SIGNATURE_LEN, Spec};
 use super::config::AssetSettings;
-use super::derivatives::{self, RowState, derivative_key};
+use super::derivatives::{self, Placed, RowState, RowWrite, derivative_key};
 use super::engine::TransformEngine;
 use super::generate::{settings, storage, write};
 use super::plan::{self, Encoding, ImageFacts, Planned};
@@ -242,7 +243,7 @@ async fn handle(path: &str) -> Result<String, Refusal> {
     let Some(_running) = generations.start() else {
         return Err(Refusal::Busy);
     };
-    generate(&*storage, &store, &row, &settings, planned).await
+    generate(&*storage, &store, &row, &settings, planned, path).await
 }
 
 /// The derivative a target names on an image: an ad-hoc size with the single density 1, or the
@@ -284,13 +285,16 @@ fn planned(target: &Target<'_>, facts: &ImageFacts, settings: &AssetSettings) ->
 }
 
 /// Generates one derivative from the original, stores it and writes its row: `ready` with a
-/// redirect to it, or `failed` with a 500 when the encoder fails.
+/// redirect to it, or `failed` with a 500 when the encoder fails. An asset that went to the trash
+/// (or was purged) meanwhile gets the row with its object under the trash prefix and a 404
+/// ([`derivatives::write_stored`]).
 async fn generate(
     storage: &dyn crate::storage::Storage,
     store: &AssetStore,
     row: &AssetRow,
     settings: &AssetSettings,
     planned: Planned,
+    path: &str,
 ) -> Result<String, Refusal> {
     let id = row.id;
     let key = original_key(id, &row.storage_name);
@@ -327,7 +331,7 @@ async fn generate(
     if let Some(error) = disk_error {
         return Err(error.into());
     }
-    let Some((planned, state)) = states.pop() else {
+    let Some(done) = states.pop() else {
         return Err(Error::new(
             ErrorKind::Internal,
             "The derivative was not rendered.",
@@ -336,10 +340,22 @@ async fn generate(
         .into());
     };
     let now = crate::clock::now();
-    write(storage, async |exec| -> Result<(), Error> {
-        derivatives::upsert_row(exec, id, &planned, &state, now).await
+    let placed = write(storage, async |exec| {
+        derivatives::write_stored(
+            exec,
+            store,
+            id,
+            std::slice::from_ref(&done),
+            RowWrite::Upsert,
+            now,
+        )
+        .await
     })
     .await?;
+    if placed != Placed::Library {
+        return Err(not_found(path).into());
+    }
+    let (planned, state) = done;
     match state {
         RowState::Ready(_) => Ok(store.url(&derivative_key(id, &planned.storage_key)).await?),
         RowState::Failed(error) => Err(Error::new(
