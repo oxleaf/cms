@@ -24,3 +24,6 @@ fixtures/site-c/storage/
 
 # macOS
 .DS_Store
+
+# Left by a killed run of the lint probe test (admin/tests/lint-config.test.ts).
+admin/.lint-probe-*/

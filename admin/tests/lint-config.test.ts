@@ -196,8 +196,11 @@ test("the import rules refuse subpath imports of TanStack, Inertia and Tiptap ou
     "@inertiajs/react/server",
     "@tiptap/pm/state",
   ];
-  // A directory of its own below src/ that no override names, so the base rule applies.
-  const dir = mkdtempSync(join(ADMIN, "src/__lint-probe-"));
+  // A directory of its own beside src/ that no override names, so the base rule applies. Not below
+  // src/: other tests of the same run walk src/ and would meet it half removed. Git, and with it
+  // Prettier, ignores the directory, and lint and typecheck only read src/ and tests/, so a probe
+  // left by a killed run breaks nothing.
+  const dir = mkdtempSync(join(ADMIN, ".lint-probe-"));
   try {
     const file = join(dir, "probe.ts");
     writeFileSync(

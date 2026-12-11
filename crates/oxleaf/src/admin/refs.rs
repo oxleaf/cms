@@ -186,8 +186,10 @@ pub(crate) async fn summarize(
         .filter_map(|id| id.parse::<AssetId>().ok())
         .collect();
     let views = crate::asset::asset_summaries(runtime, principal, &ids).await?;
-    let mut by_id: HashMap<AssetId, crate::asset::AssetView> =
+    let by_id: HashMap<AssetId, crate::asset::AssetView> =
         views.into_iter().map(|view| (view.id, view)).collect();
+    // Read, not taken out: the input may name one asset more than once, also in another letter
+    // case, and every entry gets its summary.
     let assets = input
         .assets
         .iter()
@@ -195,7 +197,7 @@ pub(crate) async fn summarize(
             let summary = id
                 .parse::<AssetId>()
                 .ok()
-                .and_then(|asset| by_id.remove(&asset))
+                .and_then(|asset| by_id.get(&asset))
                 .map(|view| asset_summary(view, &input.site));
             (id.clone(), summary)
         })
@@ -228,7 +230,7 @@ async fn leaf_summaries(
 }
 
 /// What a form shows of an asset on a site.
-fn asset_summary(view: crate::asset::AssetView, site: &str) -> AssetRefSummary {
+fn asset_summary(view: &crate::asset::AssetView, site: &str) -> AssetRefSummary {
     let text = |name: &str| {
         view.meta
             .get(site)
@@ -239,14 +241,14 @@ fn asset_summary(view: crate::asset::AssetView, site: &str) -> AssetRefSummary {
     let (alt, title) = (text("alt"), text("title"));
     AssetRefSummary {
         asset: view.id,
-        filename: view.filename,
-        folder: view.folder,
+        filename: view.filename.clone(),
+        folder: view.folder.clone(),
         kind: view.kind,
-        media_type: view.media_type,
+        media_type: view.media_type.clone(),
         width: view.width,
         height: view.height,
-        url: view.url,
-        thumbnail_url: view.thumbnail_url,
+        url: view.url.clone(),
+        thumbnail_url: view.thumbnail_url.clone(),
         alt,
         title,
     }

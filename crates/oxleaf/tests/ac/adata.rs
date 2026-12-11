@@ -1201,33 +1201,42 @@ fn log_len(log: &Mutex<Vec<String>>) -> usize {
     log.lock().unwrap_or_else(PoisonError::into_inner).len()
 }
 
-/// A panel-limited editor opens the create screen of their own list panel: whether the leaf may
-/// be created there decides, not whether the user may view the parent (review finding RV-051).
-/// It carries no AC ID.
 #[laravel::test]
-async fn a_panel_limited_editor_opens_the_create_screen_of_their_list_panel() {
+async fn ac_adata_55_the_create_screen_decides_by_placement_and_names_only_a_viewable_panel() {
     let app = TestApp::fixture(Fixture::Ux).await;
     let news = id(&app, "leaf.news");
     let home = id(&app, "leaf.home");
+    let long_page = id(&app, "leaf.longPage");
+    let brand_b_news = id(&app, "leaf.bNews");
+    let team = id(&app, "leaf.team");
+    app.as_user("ada")
+        .dispatch_json("leaf_delete", json!({ "leaf": long_page }))
+        .await
+        .expect("leaf.longPage moves to the trash");
+    let create = |user: &'static str, site: &'static str, query: String| {
+        let app = &app;
+        async move {
+            get(
+                app,
+                Some(user),
+                &format!("/admin/sites/{site}/leaves/new?{query}"),
+            )
+            .await
+        }
+    };
 
-    let article = get(
-        &app,
-        Some("nora"),
-        &format!("/admin/sites/demo-en/leaves/new?type=article&parent={news}"),
+    let article = create("nora", "demo-en", format!("type=article&parent={news}")).await;
+    let settings = create("nora", "demo-en", format!("type=settings&parent={news}")).await;
+    let page_under_home = create("nora", "demo-en", format!("type=page&parent={home}")).await;
+    let ada_article = create("ada", "demo-en", format!("type=article&parent={news}")).await;
+    let trashed = create("ada", "demo-en", format!("type=page&parent={long_page}")).await;
+    let other_group = create(
+        "ada",
+        "demo-en",
+        format!("type=article&parent={brand_b_news}"),
     )
     .await;
-    let settings = get(
-        &app,
-        Some("nora"),
-        &format!("/admin/sites/demo-en/leaves/new?type=settings&parent={news}"),
-    )
-    .await;
-    let page_under_home = get(
-        &app,
-        Some("nora"),
-        &format!("/admin/sites/demo-en/leaves/new?type=page&parent={home}"),
-    )
-    .await;
+    let no_document = create("ada", "demo-nl", format!("type=page&parent={team}")).await;
 
     assert_eq!(article.status, 200, "{}", article.text());
     let state = page(&article);
@@ -1235,10 +1244,27 @@ async fn a_panel_limited_editor_opens_the_create_screen_of_their_list_panel() {
     assert_eq!(state["props"]["content_type"], "article");
     assert_eq!(state["props"]["parent"]["leaf"], news);
     assert_eq!(state["props"]["parent"]["title"], "News");
+    assert_eq!(
+        state["props"]["breadcrumb"],
+        json!({ "panel": null, "ancestors": [] })
+    );
     assert_eq!(settings.status, 422, "{}", settings.text());
     assert_eq!(page(&settings)["error"]["kind"], "not_allowed_here");
     assert_eq!(page_under_home.status, 403, "{}", page_under_home.text());
     assert_eq!(page(&page_under_home)["error"]["kind"], "permission_denied");
+    assert_eq!(ada_article.status, 200, "{}", ada_article.text());
+    assert_eq!(
+        page(&ada_article)["props"]["breadcrumb"],
+        json!({ "panel": "pages", "ancestors": [{ "leaf": home, "title": "Home" }] })
+    );
+    for (name, answer) in [
+        ("in the trash", &trashed),
+        ("of another group", &other_group),
+        ("without a document on the site", &no_document),
+    ] {
+        assert_eq!(answer.status, 422, "{name}: {}", answer.text());
+        assert_eq!(page(answer)["error"]["kind"], "not_allowed_here", "{name}");
+    }
 }
 
 #[laravel::test]
@@ -1562,5 +1588,41 @@ async fn reference_summaries_have_the_shape_their_schema_declares() {
             .collect();
         required.sort();
         assert_eq!(required, declared, "{member}: {schema}");
+    }
+}
+
+/// `ref_summaries` answers an identifier that its input names twice, or in another letter case,
+/// the same as one it names once (review finding RV-134). It carries no AC ID.
+#[laravel::test]
+async fn reference_summaries_answer_a_repeated_identifier_every_time() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let hero = id(&app, "asset.heroMountains");
+    let contact = id(&app, "leaf.contact");
+
+    let answer = post(
+        &app,
+        Some("ada"),
+        "/admin/api/reads/ref_summaries",
+        json!({
+            "site": "demo-en",
+            "leaves": [contact, contact, contact.to_uppercase()],
+            "assets": [hero, hero, hero.to_uppercase()],
+        }),
+    )
+    .await;
+
+    assert_eq!(answer.status, 200, "{}", answer.text());
+    let data = answer.json()["data"].clone();
+    for spelling in [hero.clone(), hero.to_uppercase()] {
+        assert_eq!(
+            data["assets"][&spelling]["filename"], "hero-mountains.jpg",
+            "{spelling}: {data:#}"
+        );
+    }
+    for spelling in [contact.clone(), contact.to_uppercase()] {
+        assert_eq!(
+            data["leaves"][&spelling]["title"], "Contact",
+            "{spelling}: {data:#}"
+        );
     }
 }
