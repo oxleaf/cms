@@ -667,3 +667,101 @@ test("AC-AFORM-49 Image inserts the picked asset as an image node that shows its
   expect(reloaded.dirty).toBe(false);
   reloaded.destroy();
 });
+
+test("an image of an asset the reference store does not know shows its thumbnail once the lookup answers", async () => {
+  const schema = structuredClone(uxSchema);
+  const body = fieldOf(contentTypeOf(schema, "article"), "body");
+  if (body === null) throw new Error("no article.body");
+  const options = body.options as Record<string, unknown>;
+  options["nodes"] = [...(options["nodes"] as string[]), "image"];
+  const asset = id("asset.teamAda");
+  const thumbnail = "data:image/gif;base64,R0lGODlhAQABAAAAACw=";
+  const row = {
+    id: asset,
+    filename: "team-ada.jpg",
+    folder: "",
+    kind: "image",
+    media_type: "image/jpeg",
+    width: 1,
+    height: 1,
+    url: thumbnail,
+    thumbnail_url: thumbnail,
+    meta: { "demo-en": { alt: "Ada at work", title: "" } },
+  };
+  const doc = uxDocument("leaf.helloOxleaf@demo-en");
+  // The lookup of the asset answers only when the test says so; any other lookup at once.
+  const pending: ((answer: unknown) => void)[] = [];
+  const data = createDataStub({
+    ref_summaries: (input) =>
+      ((input as { assets?: string[] }).assets ?? []).includes(asset)
+        ? new Promise((resolve) => {
+            pending.push(resolve);
+          })
+        : Promise.resolve({ leaves: {}, assets: {} }),
+  });
+  const form = formOn("leaf.helloOxleaf@demo-en", { schema, data });
+  renderForm(form, { schema, data });
+  await editable("Body");
+
+  // A newer version replaces the value: its body holds an image of an asset the store lacks.
+  const replaced = structuredClone(doc.fields["body"]) as { content: unknown[] };
+  replaced.content.push({ type: "image", attrs: { asset } });
+  form.loadDocument(
+    { slug: doc.slug ?? "", fields: { ...doc.fields, body: replaced } },
+    doc.version + 1,
+  );
+  const figure = `figure[data-oxleaf-image="${asset}"]`;
+  await waitFor(() => {
+    expect(document.querySelector(figure)).not.toBeNull();
+  });
+  await waitFor(() => {
+    expect(pending).toHaveLength(1);
+  });
+  expect(document.querySelector(`${figure} img`)).toBeNull();
+
+  pending[0]?.({ leaves: {}, assets: { [asset]: assetSummaryOf(row as never, doc.site) } });
+  await waitFor(() => {
+    expect(document.querySelector(`${figure} img`)?.getAttribute("src")).toBe(thumbnail);
+  });
+  expect(document.querySelector(`${figure} img`)?.getAttribute("alt")).toBe("Ada at work");
+  expect(form.getValue("fields.body")).toBe(replaced);
+  expect(form.dirty).toBe(false);
+  form.destroy();
+});
+
+/** A rich text document of one paragraph. */
+function paragraphDoc(text: string) {
+  return { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] };
+}
+
+test("a typed character still waiting for its frame is not written into another block when a newer version removes the block", async () => {
+  const first = "5b0e8c1a-7d2f-4e3a-9b6c-1f2e3d4c5b01";
+  const second = "5b0e8c1a-7d2f-4e3a-9b6c-1f2e3d4c5b02";
+  const form = formOn("leaf.about@demo-en", {
+    patch: (fields) => {
+      fields["blocks"] = [
+        { _type: "text", _uid: first, body: paragraphDoc("First") },
+        { _type: "text", _uid: second, body: paragraphDoc("Second") },
+      ];
+    },
+  });
+  renderForm(form);
+  const area = await editable("Body", screen.getByRole("group", { name: "Text: First" }));
+  await focusEnd(area);
+  const doc = uxDocument("leaf.about@demo-en");
+  const kept = { _type: "text", _uid: second, body: paragraphDoc("Second") };
+
+  // The character is in the editor; the form gets it in the next frame. Before that frame a newer
+  // version arrives in which the first block is gone and the second sits at its index.
+  typeInto(editorOf(area), "!");
+  form.loadDocument(
+    { slug: doc.slug ?? "", fields: { ...form.values.fields, blocks: [kept] } },
+    doc.version + 1,
+  );
+  await frame();
+  await frame();
+
+  expect(form.getValue("fields.blocks")).toEqual([kept]);
+  expect(form.getValue("fields.blocks[0].body")).toBe(kept.body);
+  form.destroy();
+});

@@ -51,12 +51,14 @@ test("Create and select activated again while the new leaf's summary loads creat
   await waitFor(() => {
     expect(data.calls.map((call) => call.name)).toEqual(["leaf_create", "ref_summaries"]);
   });
-  // The leaf exists and its summary is still loading: the button stays busy, and Mod+Enter does
-  // not create it again.
+  // The leaf exists and its summary is still loading: the button stays busy, and neither Mod+Enter
+  // nor Mod+S creates it again.
   expect(button.getAttribute("aria-busy")).toBe("true");
   await user.click(within(slideOver).getByRole("textbox", { name: "Title" }));
   await user.keyboard("{Control>}{Enter}{/Control}");
   await user.keyboard("{Meta>}{Enter}{/Meta}");
+  await user.keyboard("{Control>}s{/Control}");
+  await user.keyboard("{Meta>}s{/Meta}");
   (answerSummary as ((value: unknown) => void) | null)?.({
     leaves: {
       [created]: {

@@ -31,6 +31,7 @@ import { AssetPicker } from "../asset/AssetPicker";
 import { SortableItem, useReorderAnnouncements } from "../blocks/sortable";
 import { useControlProps, useFieldValue, useFormContext, useRenderProbe } from "../Field";
 import { useFormState } from "../model";
+import { toFormName } from "../paths";
 import { assetSummaryOf, type AssetSummary } from "../refs";
 import type { FieldProps } from "../registry";
 
@@ -94,19 +95,25 @@ export function AssetField(props: FieldProps) {
     return typeof summary?.filename === "string" ? summary.filename : id;
   };
 
+  // The field is found by its stable path when the assets arrive: an upload ends after the render
+  // that started it, when an ancestor block may have moved or gone and the field's name holds the
+  // indexes of an earlier moment. Assets for a field that is gone are dropped.
+  const fieldPath = props.path;
   const take = (assets: readonly { id: string }[]) => {
     if (assets.length === 0) return;
+    const name = toFormName(fieldPath, form.values);
+    if (name === null) return;
     if (!multiple) {
-      setValue(assets[0]?.id ?? null);
+      form.setValue(name, assets[0]?.id ?? null);
       return;
     }
-    const list = current();
+    const list = idsOf(form.getValue(name));
     const room = max === null ? Infinity : Math.max(0, max - list.length);
     const added = assets
       .map((asset) => asset.id)
       .filter((id) => !list.includes(id))
       .slice(0, room);
-    setValue([...list, ...added]);
+    form.setValue(name, [...list, ...added]);
   };
   const remove = (id: string) => {
     setValue(multiple ? current().filter((candidate) => candidate !== id) : null);

@@ -161,21 +161,6 @@ async function openCategorySlideOver(user: ReturnType<typeof userEvent.setup>) {
   return slideOver;
 }
 
-/** Discards the slide-over's title and leaves the picker with Escape. */
-async function closeSlideOverAndPicker(user: ReturnType<typeof userEvent.setup>) {
-  const slideOver = screen.getByRole("dialog", { name: "Add category" });
-  await user.click(within(slideOver).getByRole("button", { name: "Cancel" }));
-  const discard = await screen.findByRole("alertdialog", { name: "Discard changes?" });
-  await user.click(within(discard).getByRole("button", { name: "Discard" }));
-  await waitFor(() => {
-    expect(document.querySelectorAll("[data-modal]")).toHaveLength(1);
-  });
-  await user.keyboard("{Escape}");
-  await waitFor(() => {
-    expect(document.querySelector("[data-modal]")).toBeNull();
-  });
-}
-
 test("Mod+Alt+P with AltGr held leaves the preview closed and the key to the field", async () => {
   renderHello();
   const title = screen.getByRole("textbox", { name: "Title" });
@@ -211,66 +196,83 @@ test("only the platform's Mod key toggles the preview: the other modifier with A
   expect(screen.queryByRole("region", { name: "Preview" })).toBeNull();
 });
 
-test("Mod+S in the create slide-over over the edit screen saves neither form", async () => {
+test("Mod+S in the create slide-over over the edit screen creates and selects, and does not save the leaf beneath", async () => {
   const { data } = renderHello();
   const user = userEvent.setup();
   await user.type(screen.getByRole("textbox", { name: "Title" }), " edited");
   const slideOver = await openCategorySlideOver(user);
 
-  // The admin still takes the key over from the browser's "Save page".
-  const save = press({ key: "s", code: "KeyS", [MOD_FLAG]: true });
-  expect(save.defaultPrevented).toBe(true);
-  // Mod+Alt+P leaves the preview behind the dialogs alone too.
+  // Mod+Alt+P leaves the preview behind the dialogs alone.
   const toggle = press({ key: "p", code: "KeyP", [MOD_FLAG]: true, altKey: true });
   expect(toggle.defaultPrevented).toBe(false);
   await new Promise((resolve) => setTimeout(resolve));
   expect(screen.queryByRole("region", { name: "Preview", hidden: true })).toBeNull();
-
-  expect(writes(data)).toEqual([]);
   expect(within(slideOver).getByRole("textbox", { name: "Title" })).toHaveProperty(
     "value",
     "Design",
   );
 
-  // With the dialogs closed, Mod+S saves the leaf.
-  await closeSlideOverAndPicker(user);
+  // Mod+S is the slide-over's "Create and select", taken over from the browser's "Save page".
+  const save = press({ key: "s", code: "KeyS", [MOD_FLAG]: true });
+  expect(save.defaultPrevented).toBe(true);
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog", { name: "Add category" })).toBeNull();
+  });
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog", { name: "Choose category" })).toBeNull();
+  });
+  const field = screen.getByRole("group", { name: /^Category/ });
+  expect(await within(field).findByText("Design")).toBeDefined();
+  expect(writes(data)).toEqual(["leaf_create"]);
+  expect(data.calls.find((call) => call.name === "leaf_create")?.input).toMatchObject({
+    content_type: "category",
+    parent: id("leaf.categories"),
+  });
+  expect(screen.getByRole("textbox", { name: "Title" })).toHaveProperty(
+    "value",
+    "Hello Oxleaf edited",
+  );
+
+  // With the dialogs closed, Mod+S saves the leaf, with the new category.
   await user.keyboard(`{${MOD}>}s{/${MOD}}`);
   await waitFor(() => {
-    expect(writes(data)).toEqual(["leaf_update"]);
+    expect(writes(data)).toEqual(["leaf_create", "leaf_update"]);
+  });
+  expect(data.calls.find((call) => call.name === "leaf_update")?.input).toMatchObject({
+    fields: { category: "33333333-3333-4333-8333-333333333333" },
   });
 });
 
-test("Mod+S in the create slide-over on the new-leaf screen creates nothing", async () => {
+test("Mod+S in the create slide-over on the new-leaf screen creates and selects the category, not the article", async () => {
   const { data } = renderNewArticle();
   const user = userEvent.setup();
   await user.type(screen.getByRole("textbox", { name: "Title" }), "Launch");
   fireEvent.change(screen.getByLabelText(/^Published at/), {
     target: { value: "2026-12-01T10:00" },
   });
-  // A valid article: Engineering as its category.
   const field = screen.getByRole("group", { name: /^Category/ });
-  await user.click(within(field).getByRole("button", { name: "Choose category" }));
-  const picker = await screen.findByRole("dialog", { name: "Choose category" });
-  await user.click(await within(picker).findByRole("option", { name: /^Engineering/ }));
-  await within(field).findByRole("button", { name: "Change" });
-  const slideOver = await openCategorySlideOver(user);
+  await openCategorySlideOver(user);
 
-  await user.keyboard(`{${MOD}>}s{/${MOD}}`);
-  await new Promise((resolve) => setTimeout(resolve));
-
-  expect(writes(data)).toEqual([]);
-  expect(within(slideOver).getByRole("textbox", { name: "Title" })).toHaveProperty(
-    "value",
-    "Design",
-  );
-
-  // With the dialogs closed, Mod+S creates the article.
-  await closeSlideOverAndPicker(user);
   await user.keyboard(`{${MOD}>}s{/${MOD}}`);
   await waitFor(() => {
-    expect(writes(data)).toEqual(["leaf_create"]);
+    expect(screen.queryByRole("dialog", { name: "Add category" })).toBeNull();
   });
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog", { name: "Choose category" })).toBeNull();
+  });
+  expect(await within(field).findByText("Design")).toBeDefined();
+  expect(writes(data)).toEqual(["leaf_create"]);
   expect(data.calls.find((call) => call.name === "leaf_create")?.input).toMatchObject({
+    content_type: "category",
+  });
+
+  // With the dialogs closed, Mod+S creates the article, with the new category.
+  await user.keyboard(`{${MOD}>}s{/${MOD}}`);
+  await waitFor(() => {
+    expect(writes(data)).toEqual(["leaf_create", "leaf_create"]);
+  });
+  expect(data.calls.filter((call) => call.name === "leaf_create")[1]?.input).toMatchObject({
     content_type: "article",
+    fields: { category: "33333333-3333-4333-8333-333333333333" },
   });
 });

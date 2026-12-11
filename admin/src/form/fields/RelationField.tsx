@@ -26,6 +26,7 @@ import { Menu } from "../../ui/Menu";
 import { SortableItem, useReorderAnnouncements } from "../blocks/sortable";
 import { useControlProps, useFieldValue, useFormContext, useRenderProbe } from "../Field";
 import { useFormState } from "../model";
+import { toFormName } from "../paths";
 import { LeafRow } from "../references/LeafRow";
 import { RelationPicker, type CreateTarget, type PickedLeaf } from "../references/RelationPicker";
 import type { LeafSummary } from "../refs";
@@ -92,8 +93,8 @@ export function RelationField(props: FieldProps) {
   const ids = (
     Array.isArray(value) ? value : value === null || value === undefined ? [] : [value]
   ).filter((id): id is string => typeof id === "string");
-  const current = () => {
-    const now = form.getValue(props.name);
+  const current = (name = props.name) => {
+    const now = form.getValue(name);
     return (Array.isArray(now) ? now : now === null || now === undefined ? [] : [now]).filter(
       (id): id is string => typeof id === "string",
     );
@@ -120,15 +121,25 @@ export function RelationField(props: FieldProps) {
       });
   };
 
+  // The field is found by its stable path when the leaves arrive: "Create and select" picks after
+  // the create and a lookup, when a newer version may have moved or removed an ancestor block and
+  // the field's name holds the indexes of an earlier moment. Leaves for a field that is gone are
+  // dropped.
+  const fieldPath = props.path;
   const pick = (rows: readonly PickedLeaf[]) => {
     if (rows.length === 0) return;
     form.addRefs({ leaves: Object.fromEntries(rows.map((row) => [row.leaf, row])) });
+    const name = toFormName(fieldPath, form.values);
+    if (name === null) return;
     if (!multiple) {
-      setValue(rows[0]?.leaf ?? null);
+      form.setValue(name, rows[0]?.leaf ?? null);
       return;
     }
-    const list = current();
-    setValue([...list, ...rows.map((row) => row.leaf).filter((id) => !list.includes(id))]);
+    const list = current(name);
+    form.setValue(name, [
+      ...list,
+      ...rows.map((row) => row.leaf).filter((id) => !list.includes(id)),
+    ]);
   };
 
   const remove = (id: string) => {

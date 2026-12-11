@@ -7,6 +7,7 @@ import { useData } from "../../data/context";
 import { siteOf, useSchema, type ContentTypeDescription } from "../../data/schema";
 import { useVersionWatcher } from "../../data/version";
 import { pickLabel, t, useLanguage } from "../../i18n";
+import { isShortcut } from "../../lib/shortcuts";
 import { AlertDialog } from "../../ui/AlertDialog";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
@@ -181,7 +182,12 @@ function SlideOverForm({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+    // Mod+S as well: the create form has no save that stays (UX 6.6). The screen beneath, whose
+    // window handler leaves its own form alone under a modal, does not see the key.
+    if (
+      ((event.metaKey || event.ctrlKey) && event.key === "Enter") ||
+      isShortcut(event.nativeEvent, "s")
+    ) {
       event.preventDefault();
       event.stopPropagation();
       void createAndSelect();
@@ -189,7 +195,7 @@ function SlideOverForm({
   };
 
   return (
-    // The slide-over's own shortcut: Mod+Enter is "Create and select".
+    // The slide-over's own shortcuts: Mod+Enter and Mod+S are "Create and select".
     <div className="flex flex-col gap-4" onKeyDown={onKeyDown}>
       <LeafFormView
         form={form}

@@ -117,12 +117,18 @@ export const OxleafCodeBlock = CodeBlock.extend({
 });
 
 /** What the editor shows for an image's asset: its thumbnail and alt text, from the form. */
-export type ImageThumbnail = (asset: string) => { src: string | null; alt: string };
+export interface ImageThumbnail {
+  /** The asset's thumbnail and alt text as the form's reference store holds them now. */
+  of: (asset: string) => { src: string | null; alt: string };
+  /** Calls `listener` whenever the reference store changed; returns its removal. */
+  subscribe: (listener: () => void) => () => void;
+}
 
 /**
  * The `image` node: an asset reference, without URL, alt text or size. A pasted `img` is dropped;
  * an image enters only through the picker. The editor shows the asset's thumbnail from the form's
- * reference store (`thumbnail`).
+ * reference store (`thumbnail`), and shows it again whenever the store changes: a summary looked
+ * up after the node was drawn fills in its image.
  */
 export const OxleafImage = Node.create<{ thumbnail: ImageThumbnail | null }>({
   name: "image",
@@ -165,15 +171,26 @@ export const OxleafImage = Node.create<{ thumbnail: ImageThumbnail | null }>({
       dom.setAttribute("data-oxleaf-image", asset);
       dom.className =
         "my-2 h-16 w-24 overflow-hidden rounded-md border border-border-default bg-surface-sunken";
-      const shown = thumbnail?.(asset);
-      if (shown?.src !== null && shown?.src !== undefined) {
-        const img = document.createElement("img");
-        img.src = shown.src;
+      const draw = () => {
+        const shown = thumbnail?.of(asset);
+        const current = dom.querySelector("img");
+        if (shown?.src === null || shown?.src === undefined) {
+          current?.remove();
+          return;
+        }
+        const img = current ?? dom.appendChild(document.createElement("img"));
+        if (img.getAttribute("src") !== shown.src) img.src = shown.src;
         img.alt = shown.alt;
         img.className = "h-full w-full object-cover";
-        dom.append(img);
-      }
-      return { dom };
+      };
+      draw();
+      const stop = thumbnail?.subscribe(draw);
+      return {
+        dom,
+        destroy: () => {
+          stop?.();
+        },
+      };
     };
   },
 });

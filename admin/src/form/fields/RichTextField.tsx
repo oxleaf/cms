@@ -1,10 +1,12 @@
-import { lazy, Suspense, useCallback, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useMemo, useRef, useState } from "react";
 import { pickLabel, t, useLanguage } from "../../i18n";
 import { AssetPicker } from "../asset/AssetPicker";
 import { assetSummaryOf } from "../refs";
+import type { ImageThumbnail } from "../../richtext/extensions";
 import { hasUnsupportedContent, profileOf, richTextCatalog } from "../../richtext/profile";
 import { richTextPlain } from "../blocks/summary";
 import { useControlProps, useFieldValue, useFormContext, useRenderProbe } from "../Field";
+import { toFormName } from "../paths";
 import type { FieldProps } from "../registry";
 import { richTextReferences } from "../validation/richtext";
 
@@ -28,7 +30,7 @@ function PlainText({ value }: { value: unknown }) {
  */
 export function RichTextField(props: FieldProps) {
   useRenderProbe(props.name, "RichTextField");
-  const { value, setValue } = useFieldValue(props);
+  const { value } = useFieldValue(props);
   const control = useControlProps(props);
   const { form } = useFormContext();
   const language = useLanguage();
@@ -44,14 +46,26 @@ export function RichTextField(props: FieldProps) {
     answer.current = null;
     setPicking(false);
   };
-  // Stable while the form is, so the editor is not built again; it reads the store when called.
-  const imageThumbnail = useCallback(
-    (asset: string) => {
-      const summary = form.refs.assets.get(asset);
-      const src = typeof summary?.thumbnail_url === "string" ? summary.thumbnail_url : null;
-      const alt = typeof summary?.alt === "string" ? summary.alt : "";
-      return { src, alt: alt === "" ? (summary?.filename ?? "") : alt };
-    },
+  // Stable while the form is, so the editor is not built again; it reads the store when called,
+  // and its image nodes draw again whenever the store gains summaries (`refsVersion`).
+  const imageThumbnail = useMemo<ImageThumbnail>(
+    () => ({
+      of: (asset) => {
+        const summary = form.refs.assets.get(asset);
+        const src = typeof summary?.thumbnail_url === "string" ? summary.thumbnail_url : null;
+        const alt = typeof summary?.alt === "string" ? summary.alt : "";
+        return { src, alt: alt === "" ? (summary?.filename ?? "") : alt };
+      },
+      subscribe: (listener) => {
+        let seen = form.getState().refsVersion;
+        return form.subscribe(() => {
+          const version = form.getState().refsVersion;
+          if (version === seen) return;
+          seen = version;
+          listener();
+        });
+      },
+    }),
     [form],
   );
 
@@ -68,8 +82,14 @@ export function RichTextField(props: FieldProps) {
     );
   }
 
+  // The editor writes in the next animation frame and when it goes away, after the render that
+  // scheduled it: the field is found by its stable path then, and a document for a field that is
+  // gone (its block removed by a newer version) is dropped.
+  const fieldPath = props.path;
   const onChange = (doc: unknown) => {
-    setValue(doc);
+    const name = toFormName(fieldPath, form.values);
+    if (name === null) return;
+    form.setValue(name, doc);
     // A link the form has no summary for (an internal link just set) is looked up.
     if (richTextReferences(doc).leaves.some((leaf) => !form.refs.leaves.has(leaf))) {
       void form.resolveRefs();
