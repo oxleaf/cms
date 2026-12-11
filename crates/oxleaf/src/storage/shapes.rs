@@ -482,6 +482,9 @@ pub struct Usage {
 pub struct UsagePath {
     /// The field path of the reference within the document, in its string form.
     pub field_path: String,
+    /// The schema path of `field_path`: block `_uid`s replaced by their block type handles,
+    /// list item `_uid`s removed. A client labels the path by it.
+    pub schema_path: String,
     /// The leaf or asset referred to.
     pub target: RefTarget,
     /// Whether the working draft holds the reference.

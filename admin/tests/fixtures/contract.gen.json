@@ -6070,6 +6070,13 @@
                 "format": "uuid",
                 "type": "string"
               },
+              "schema_paths": {
+                "description": "The schema paths of `field_paths` (block identifiers replaced by their block type\nhandles, list item identifiers removed), without duplicates, in ascending order: what the\nadmin labels the usage by without reading the document.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "site": {
                 "description": "The handle of the site.",
                 "type": "string"
@@ -6090,6 +6097,7 @@
               "content_type",
               "title",
               "field_paths",
+              "schema_paths",
               "in_draft",
               "in_live"
             ],
@@ -7204,6 +7212,10 @@
                 "description": "Whether the live version holds the reference.",
                 "type": "boolean"
               },
+              "schema_path": {
+                "description": "The schema path of `field_path`: block identifiers replaced by their block type handles,\nlist item identifiers removed. The admin labels the path by it without the document.",
+                "type": "string"
+              },
               "target": {
                 "$ref": "#/$defs/TargetRef",
                 "description": "The leaf or asset the reference points to."
@@ -7211,6 +7223,7 @@
             },
             "required": [
               "field_path",
+              "schema_path",
               "target",
               "in_draft",
               "in_live"
@@ -8434,6 +8447,10 @@
                 "description": "Whether the live version holds the reference.",
                 "type": "boolean"
               },
+              "schema_path": {
+                "description": "The schema path of `field_path`: block identifiers replaced by their block type handles,\nlist item identifiers removed. The admin labels the path by it without the document.",
+                "type": "string"
+              },
               "target": {
                 "$ref": "#/$defs/TargetRef",
                 "description": "The leaf or asset the reference points to."
@@ -8441,6 +8458,7 @@
             },
             "required": [
               "field_path",
+              "schema_path",
               "target",
               "in_draft",
               "in_live"

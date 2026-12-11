@@ -342,6 +342,7 @@
   "leaf.unpublish": "Unpublish",
   "leaf.updateScheduled": "Update scheduled version",
   "leaf.usedIn": "Used in",
+  "leaf.usedPlaces": "{n, plural, one {It's used in # place. Remove it there first.} other {It's used in # places. Remove it there first.}}",
   "leaf.viewLive": "View live page",
   "leafAction.delete": "Delete",
   "leafAction.edit": "Edit",

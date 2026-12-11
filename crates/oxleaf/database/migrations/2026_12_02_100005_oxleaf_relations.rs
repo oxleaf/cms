@@ -15,6 +15,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.integer("ord");
             relations.text(table, "field_key").nullable();
             relations.text(table, "field_path");
+            relations.text(table, "schema_path");
             relations.text(table, "target_kind");
             table.uuid("target_id");
 

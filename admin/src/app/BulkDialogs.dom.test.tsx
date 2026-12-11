@@ -114,3 +114,66 @@ test("a failed delete check in the bulk Delete is unknown, never unused: Move to
   expect(data.calls.filter((call) => call.name === "leaf_delete_check")).toHaveLength(3);
   expect(deletes(data)).toEqual([]);
 });
+
+test("a bulk Delete where one delete fails says so, and the success toast counts only the others", async () => {
+  const { data, onClose } = renderDialog([HELLO, NOTES, DRAFT], {
+    leaf_delete_check: free,
+    leaf_delete: (input) =>
+      (input as { leaf: string }).leaf === NOTES.leaf
+        ? Promise.reject(new AdminError("internal", 500, "boom"))
+        : Promise.resolve({}),
+  });
+  const dialog = await screen.findByRole("alertdialog", { name: "Move 3 items to the trash?" });
+  const confirm = within(dialog).getByRole("button", { name: "Move to trash" });
+  await vi.waitFor(() => {
+    expect(confirm).toHaveProperty("disabled", false);
+  });
+
+  await userEvent.setup().click(confirm);
+
+  expect(await screen.findByText("Moved 2 items to the trash.")).toBeTruthy();
+  expect(await screen.findByText("Something went wrong. Try again.")).toBeTruthy();
+  expect(deletes(data)).toEqual([HELLO.leaf, NOTES.leaf, DRAFT.leaf]);
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+test("a bulk Delete where every delete fails shows no success toast", async () => {
+  const { onClose } = renderDialog([HELLO, NOTES], {
+    leaf_delete_check: free,
+    leaf_delete: () => Promise.reject(new AdminError("network", 0, "offline")),
+  });
+  const dialog = await screen.findByRole("alertdialog", { name: "Move 2 items to the trash?" });
+  const confirm = within(dialog).getByRole("button", { name: "Move to trash" });
+  await vi.waitFor(() => {
+    expect(confirm).toHaveProperty("disabled", false);
+  });
+
+  await userEvent.setup().click(confirm);
+
+  expect(await screen.findByText("Something went wrong. Try again.")).toBeTruthy();
+  expect(screen.queryByText(/to the trash\.$/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "View trash" })).toBeNull();
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+test("a row whose delete check is refused shows the refusal under it without Try again and is skipped", async () => {
+  const { data } = renderDialog([HELLO, NOTES], {
+    leaf_delete_check: (input) =>
+      (input as { leaf: string }).leaf === NOTES.leaf
+        ? Promise.reject(new AdminError("trashed", 410, "In the trash."))
+        : free(),
+    leaf_delete: () => Promise.resolve({}),
+  });
+  const dialog = await screen.findByRole("alertdialog", { name: "Move 2 items to the trash?" });
+
+  expect(await within(dialog).findByText("This item is in the trash.")).toBeTruthy();
+  expect(within(dialog).queryByRole("alert")).toBeNull();
+  expect(within(dialog).queryByRole("button", { name: "Try again" })).toBeNull();
+  const confirm = within(dialog).getByRole("button", { name: "Move to trash" });
+  expect(confirm).toHaveProperty("disabled", false);
+
+  await userEvent.setup().click(confirm);
+
+  expect(await screen.findByText("Moved 1 item to the trash.")).toBeTruthy();
+  expect(deletes(data)).toEqual([HELLO.leaf]);
+});

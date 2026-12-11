@@ -108,6 +108,7 @@ struct UsageRow {
     variant: String,
     ord: i64,
     field_path: String,
+    schema_path: String,
     target_kind: String,
     target_id: uuid::Uuid,
     site_group: String,
@@ -163,8 +164,8 @@ pub(crate) async fn usages(
         }
     };
     let sql = format!(
-        "SELECT r.source_leaf_id, r.site, r.variant, r.ord, r.field_path, r.target_kind, \
-         r.target_id, s.site_group, s.area, s.seq, f.title_key AS first_title_key \
+        "SELECT r.source_leaf_id, r.site, r.variant, r.ord, r.field_path, r.schema_path, \
+         r.target_kind, r.target_id, s.site_group, s.area, s.seq, f.title_key AS first_title_key \
          FROM oxleaf_relations r \
          JOIN oxleaf_localizations c ON c.leaf_id = r.source_leaf_id AND c.site = r.site \
          JOIN oxleaf_leaves s ON s.id = r.source_leaf_id \
@@ -226,6 +227,7 @@ pub(crate) async fn usages(
             None => paths.push((
                 UsagePath {
                     field_path,
+                    schema_path: row.schema_path,
                     target,
                     in_draft: !live,
                     in_live: live,

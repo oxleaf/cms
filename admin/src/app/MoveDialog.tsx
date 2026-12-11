@@ -9,8 +9,9 @@ import { Combobox, type ComboboxOption } from "../ui/Combobox";
 import { Dialog } from "../ui/Dialog";
 import { Select } from "../ui/Select";
 import { useToasts } from "../ui/Toast";
-import { runAction } from "./actions";
+import { afterReadFailure, readFailure, runAction } from "./actions";
 import { useAdminRouter } from "./adminRouter";
+import { ReadFailureAlert } from "./ReadFailureAlert";
 
 /** Where a moved leaf goes among its new siblings. */
 export type Position = "first" | "last" | { before: string } | { after: string };
@@ -47,7 +48,7 @@ type Preview = { key: string; changes: readonly UrlChange[] } | { key: string; f
  * The move dialog of a tree panel: choose the new parent and the position, see which URLs change,
  * then move. Invalid parents (the leaf, its descendants, parents whose type does not allow the
  * leaf's type) are never offered. Until `move_preview` answered with the changes, "Move" stays
- * disabled: a refusal shows its reason, a failed read the load error with "Try again".
+ * disabled: a refusal shows its reason, a transient failure the load error with "Try again".
  */
 export function MoveDialog({
   open,
@@ -158,14 +159,18 @@ export function MoveDialog({
   const previewKey = parentId === null ? null : `${parentId}|${positionKey}`;
   const current = preview !== null && preview.key === previewKey ? preview : null;
   const changes = current !== null && "changes" in current ? current.changes : null;
-  const failed = current !== null && "failure" in current;
   // The error `MoveLeaf` would fail with: a `slug_taken` refusal has a UX text and its paths.
   const clashes = current !== null && "failure" in current ? slugClashes(current.failure) : null;
+  // Any other failure: a refusal shows its text, a transient failure offers "Try again" (11.1).
+  const refusal = current !== null && "failure" in current ? readFailure(current.failure) : null;
   const readPreview = useCallback(
     (key: string, to: string, at: Position): Promise<Preview> =>
       data.read("move_preview", { leaf: leaf.leaf, parent: to, position: at }).then(
         (result): Preview => ({ key, changes: result.changes }),
-        (failure: unknown): Preview => ({ key, failure }),
+        (failure: unknown): Preview => {
+          afterReadFailure(data, failure);
+          return { key, failure };
+        },
       ),
     [data, leaf.leaf],
   );
@@ -227,25 +232,21 @@ export function MoveDialog({
     parent === null
       ? null
       : { value: parent.leaf, label: parent.title === "" ? t("common.untitled") : parent.title };
-  const failure = !failed ? null : clashes === null ? (
-    <div role="alert" className="flex items-center justify-between gap-2">
-      <span className="text-sm text-danger">{t("error.actionFailed")}</span>
-      <Button variant="ghost" onClick={retry}>
-        {t("common.tryAgain")}
-      </Button>
-    </div>
-  ) : (
-    <div role="alert" className="flex flex-col gap-1">
-      <p className="text-sm text-danger">{t("validation.slug.taken")}</p>
-      <ul className="flex flex-col gap-1 text-sm text-text">
-        {clashes.map((clash) => (
-          <li key={`${clash.site}-${clash.path}`}>
-            {siteName(clash.site)}: {clash.path}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
+  const failure =
+    refusal === null ? null : clashes === null ? (
+      <ReadFailureAlert failure={refusal} onRetry={retry} />
+    ) : (
+      <div role="alert" className="flex flex-col gap-1">
+        <p className="text-sm text-danger">{t("validation.slug.taken")}</p>
+        <ul className="flex flex-col gap-1 text-sm text-text">
+          {clashes.map((clash) => (
+            <li key={`${clash.site}-${clash.path}`}>
+              {siteName(clash.site)}: {clash.path}
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
 
   return (
     <Dialog

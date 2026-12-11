@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useData } from "../data/context";
+import { AdminError } from "../data/errors";
 import { messageArgs } from "../form/messages";
 import { runBulk } from "../data/bulk";
 import { contentTypeOf, useSchema } from "../data/schema";
@@ -11,7 +12,9 @@ import { AlertDialog } from "../ui/AlertDialog";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
 import { useToasts } from "../ui/Toast";
+import { afterReadFailure, readFailure, type ReadFailure } from "./actions";
 import { useAdminRouter } from "./adminRouter";
+import { ReadFailureAlert } from "./ReadFailureAlert";
 
 /** A selected row of the list. */
 export interface BulkRow {
@@ -211,8 +214,9 @@ export function BulkUnpublishDialog({
 
 /**
  * "Move {n} items to the trash?": items whose subtree is used outside it are listed as "Can't
- * delete" and skipped. While the delete check of an item could not be read, it is unknown, not
- * unused, and "Move to trash" waits for "Try again" (admin-architecture 11.1).
+ * delete" and skipped, as are items whose delete check is refused, with the refusal's text. While
+ * the delete check of an item failed for a transient reason, it is unknown, not unused, and "Move
+ * to trash" waits for "Try again" (admin-architecture 11.1).
  */
 export function BulkTrashDialog({
   open,
@@ -228,17 +232,22 @@ export function BulkTrashDialog({
   const data = useData();
   const toasts = useToasts();
   const router = useAdminRouter();
-  // The blocking usages of each row; `null` for a row whose check failed.
-  const [usedIn, setUsedIn] = useState<ReadonlyMap<string, number | null> | null>(null);
+  // The blocking usages of each row, or why its check could not be read.
+  const [usedIn, setUsedIn] = useState<ReadonlyMap<string, number | ReadFailure> | null>(null);
   const [busy, setBusy] = useState(false);
   const cancelRef = useRef<HTMLButtonElement>(null);
 
-  /** `known` with the usages of every row it does not hold yet, read one after the other. */
+  /**
+   * `known` with the usages of every row it holds no answer for, read one after the other: a
+   * refusal is an answer, a transient failure is read again.
+   */
   const readUsages = useCallback(
-    async (known: ReadonlyMap<string, number | null>) => {
+    async (known: ReadonlyMap<string, number | ReadFailure>) => {
       const counts = new Map(known);
+      const errors: unknown[] = [];
       for (const row of rows) {
-        if (typeof counts.get(row.leaf) === "number") continue;
+        const held = counts.get(row.leaf);
+        if (held !== undefined && (typeof held === "number" || !held.retry)) continue;
         try {
           const check = await data.read("leaf_delete_check", { leaf: row.leaf });
           // `total` also counts the usages in leaves the user may not view, which `blocking`
@@ -250,10 +259,16 @@ export function BulkTrashDialog({
               check.blocking.reduce((total, usage) => total + usage.paths.length, 0),
             ),
           );
-        } catch {
-          counts.set(row.leaf, null);
+        } catch (error) {
+          errors.push(error);
+          counts.set(row.leaf, readFailure(error));
         }
       }
+      // A refused permission reads `ctx` again, once for all rows.
+      const denied = errors.find(
+        (error) => error instanceof AdminError && error.kind === "permission_denied",
+      );
+      if (denied !== undefined) afterReadFailure(data, denied);
       return counts;
     },
     [rows, data],
@@ -273,12 +288,16 @@ export function BulkTrashDialog({
 
   /** "Try again": reads the checks that failed. */
   const retry = async () => {
-    const known = usedIn ?? new Map<string, number | null>();
+    const known = usedIn ?? new Map<string, number | ReadFailure>();
     setUsedIn(null);
     setUsedIn(await readUsages(known));
   };
 
-  const unknown = usedIn !== null && rows.some((row) => usedIn.get(row.leaf) === null);
+  // The first transient failure: the alert with "Try again" that the action waits for.
+  const transient = rows
+    .map((row) => usedIn?.get(row.leaf))
+    .find((held): held is ReadFailure => typeof held === "object" && held.retry);
+  const unknown = transient !== undefined;
   const deletable = rows.filter((row) => usedIn?.get(row.leaf) === 0);
 
   const remove = async () => {
@@ -288,12 +307,16 @@ export function BulkTrashDialog({
       data.dispatch("leaf_delete", { leaf: row.leaf }),
     );
     setBusy(false);
-    toasts.success(t("list.bulkTrash.done", { k: result.succeeded.length }), {
-      label: t("trash.view"),
-      onClick: () => {
-        void router.navigate("/admin/trash");
-      },
-    });
+    // A failure never looks like success (11.1): the toast counts the moved rows only.
+    if (result.succeeded.length > 0) {
+      toasts.success(t("list.bulkTrash.done", { k: result.succeeded.length }), {
+        label: t("trash.view"),
+        onClick: () => {
+          void router.navigate("/admin/trash");
+        },
+      });
+    }
+    if (result.failed.length > 0) toasts.error(t("error.actionFailed"));
     onClose();
   };
 
@@ -318,24 +341,21 @@ export function BulkTrashDialog({
                     <span className="text-sm text-danger">
                       {t("list.bulkTrash.skipped", { n: count })}
                     </span>
+                  ) : typeof count === "object" && !count.retry ? (
+                    <span className="text-sm text-danger">{count.text}</span>
                   ) : null}
                 </li>
               );
             })}
           </ul>
-          {unknown ? (
-            <div role="alert" className="flex items-center justify-between gap-2">
-              <span className="text-sm text-danger">{t("error.actionFailed")}</span>
-              <Button
-                variant="ghost"
-                onClick={() => {
-                  void retry();
-                }}
-              >
-                {t("common.tryAgain")}
-              </Button>
-            </div>
-          ) : null}
+          {transient === undefined ? null : (
+            <ReadFailureAlert
+              failure={transient}
+              onRetry={() => {
+                void retry();
+              }}
+            />
+          )}
         </div>
       }
     >

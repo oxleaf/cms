@@ -205,6 +205,8 @@ pub(crate) struct ReferenceRow {
     /// The index key of the field when the field path holds no `_uid`; otherwise `None`.
     pub(crate) field_key: Option<String>,
     pub(crate) field_path: String,
+    /// The schema path of `field_path` (content-model.md): what a client labels it by.
+    pub(crate) schema_path: String,
     pub(crate) target: RefTarget,
 }
 
@@ -334,6 +336,7 @@ impl Extracted {
                 ReferenceRow {
                     field_key,
                     field_path,
+                    schema_path: reference.schema_path,
                     target: reference.target,
                 }
             })
@@ -377,7 +380,13 @@ impl Extracted {
             .iter()
             .map(|row| {
                 let (kind, id) = target_parts(row.target);
-                json!([row.field_key, row.field_path, kind, id.to_string()])
+                json!([
+                    row.field_key,
+                    row.field_path,
+                    row.schema_path,
+                    kind,
+                    id.to_string()
+                ])
             })
             .collect();
         let search = self.search.as_ref().map(|search| {

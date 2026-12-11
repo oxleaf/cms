@@ -1102,6 +1102,41 @@ async fn a_blocked_delete_shows_only_the_usages_in_leaves_the_principal_may_view
 }
 
 #[laravel::test]
+async fn a_delete_stays_blocked_when_the_principal_may_view_none_of_its_usages() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    // Nora may delete categories and view nothing else: `leaf.catProduct` is used only by
+    // articles of the News panel, so every usage of it is hidden from her.
+    reassign(
+        &app,
+        "user.nora",
+        json!({ "site_group": "demo" }),
+        json!(["categories"]),
+    )
+    .await;
+
+    let check = app
+        .as_user("nora")
+        .read_json(
+            "leaf_delete_check",
+            json!({ "leaf": id("leaf.catProduct") }),
+        )
+        .await
+        .expect("nora checks the delete");
+    let error = delete_as(&app, "nora", "leaf.catProduct")
+        .await
+        .expect_err("the category is used");
+
+    assert_eq!(check["blocking"], json!([]), "{check:#}");
+    let total = check["total"].as_u64().expect("a total");
+    assert!(total > 0, "{check:#}");
+    let (rows, error_total) = in_use(&error);
+    assert!(rows.is_empty(), "{error:?}");
+    assert_eq!(u64::from(error_total), total);
+    let actions: Vec<&str> = app.write_log().iter().map(|entry| entry.action).collect();
+    assert!(!actions.contains(&"DeleteLeaf"), "{actions:?}");
+}
+
+#[laravel::test]
 async fn a_trashed_leaf_carries_who_trashed_it_on_every_write() {
     let app = TestApp::fixture(Fixture::Ux).await;
 

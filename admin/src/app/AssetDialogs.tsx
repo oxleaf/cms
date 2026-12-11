@@ -11,8 +11,10 @@ import { Combobox, type ComboboxOption } from "../ui/Combobox";
 import { Dialog } from "../ui/Dialog";
 import { TextInput } from "../ui/TextInput";
 import { useToasts } from "../ui/Toast";
+import { afterReadFailure, readFailure, type ReadFailure } from "./actions";
 import { useAdminRouter } from "./adminRouter";
 import type { FolderRow } from "./FolderTree";
+import { ReadFailureAlert } from "./ReadFailureAlert";
 
 /** An asset a bulk control acts on. */
 export interface SelectedAsset {
@@ -220,8 +222,9 @@ export function MoveAssetsDialog({
 /**
  * "Delete" in the bulk bar: moves the selected assets to the trash. It keeps the selection it
  * opened with, whatever its parent renders meanwhile. Assets in use are listed with "Can't delete:
- * used in {n} places" and skipped; while the usages of an asset could not be read, it is unknown,
- * not unused, and "Move to trash" waits for "Try again".
+ * used in {n} places" and skipped, as are assets whose usage read is refused, with the refusal's
+ * text; while the usages of an asset failed for a transient reason, it is unknown, not unused, and
+ * "Move to trash" waits for "Try again" (admin-architecture 11.1).
  */
 export function BulkTrashAssetsDialog({
   open,
@@ -239,24 +242,35 @@ export function BulkTrashAssetsDialog({
   const router = useAdminRouter();
   // The dialog is mounted when it opens: the selection of that moment.
   const [assets] = useState(selected);
-  // The usages of each asset; `null` for an asset whose read failed.
-  const [usedIn, setUsedIn] = useState<ReadonlyMap<string, number | null> | null>(null);
+  // The usages of each asset, or why they could not be read.
+  const [usedIn, setUsedIn] = useState<ReadonlyMap<string, number | ReadFailure> | null>(null);
   const [busy, setBusy] = useState(false);
   const cancelRef = useRef<HTMLButtonElement>(null);
 
-  /** `known` with the usages of every asset it does not hold yet, read one after the other. */
+  /**
+   * `known` with the usages of every asset it holds no answer for, read one after the other: a
+   * refusal is an answer, a transient failure is read again.
+   */
   const readUsages = useCallback(
-    async (known: ReadonlyMap<string, number | null>) => {
+    async (known: ReadonlyMap<string, number | ReadFailure>) => {
       const counts = new Map(known);
+      const errors: unknown[] = [];
       for (const asset of assets) {
-        if (typeof counts.get(asset.id) === "number") continue;
+        const held = counts.get(asset.id);
+        if (held !== undefined && (typeof held === "number" || !held.retry)) continue;
         try {
           const usages = await data.read("asset_usages", { asset: asset.id });
           counts.set(asset.id, usages.total);
-        } catch {
-          counts.set(asset.id, null);
+        } catch (error) {
+          errors.push(error);
+          counts.set(asset.id, readFailure(error));
         }
       }
+      // A refused permission reads `ctx` again, once for all assets.
+      const denied = errors.find(
+        (error) => error instanceof AdminError && error.kind === "permission_denied",
+      );
+      if (denied !== undefined) afterReadFailure(data, denied);
       return counts;
     },
     [assets, data],
@@ -276,12 +290,16 @@ export function BulkTrashAssetsDialog({
 
   /** "Try again": reads the usages that failed. */
   const retry = async () => {
-    const known = usedIn ?? new Map<string, number | null>();
+    const known = usedIn ?? new Map<string, number | ReadFailure>();
     setUsedIn(null);
     setUsedIn(await readUsages(known));
   };
 
-  const unknown = usedIn !== null && assets.some((asset) => usedIn.get(asset.id) === null);
+  // The first transient failure: the alert with "Try again" that the action waits for.
+  const transient = assets
+    .map((asset) => usedIn?.get(asset.id))
+    .find((held): held is ReadFailure => typeof held === "object" && held.retry);
+  const unknown = transient !== undefined;
   const deletable = assets.filter((asset) => usedIn?.get(asset.id) === 0);
 
   const remove = async () => {
@@ -324,24 +342,21 @@ export function BulkTrashAssetsDialog({
                     <span className="text-sm text-danger">
                       {t("list.bulkTrash.skipped", { n: count })}
                     </span>
+                  ) : typeof count === "object" && !count.retry ? (
+                    <span className="text-sm text-danger">{count.text}</span>
                   ) : null}
                 </li>
               );
             })}
           </ul>
-          {unknown ? (
-            <div role="alert" className="flex items-center justify-between gap-2">
-              <span className="text-sm text-danger">{t("error.actionFailed")}</span>
-              <Button
-                variant="ghost"
-                onClick={() => {
-                  void retry();
-                }}
-              >
-                {t("common.tryAgain")}
-              </Button>
-            </div>
-          ) : null}
+          {transient === undefined ? null : (
+            <ReadFailureAlert
+              failure={transient}
+              onRetry={() => {
+                void retry();
+              }}
+            />
+          )}
         </div>
       }
     >

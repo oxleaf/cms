@@ -3452,6 +3452,12 @@ export namespace ReadAssetUsagesOutput {
    */
   leaf: string
   /**
+   * The schema paths of `field_paths` (block identifiers replaced by their block type
+   * handles, list item identifiers removed), without duplicates, in ascending order: what the
+   * admin labels the usage by without reading the document.
+   */
+  schema_paths: string[]
+  /**
    * The handle of the site.
    */
   site: string
@@ -4053,6 +4059,11 @@ export namespace ReadLeafDeleteCheckOutput {
    * Whether the live version holds the reference.
    */
   in_live: boolean
+  /**
+   * The schema path of `field_path`: block identifiers replaced by their block type handles,
+   * list item identifiers removed. The admin labels the path by it without the document.
+   */
+  schema_path: string
   /**
    * The leaf or asset the reference points to.
    */
@@ -4751,6 +4762,11 @@ export namespace ReadLeafUsagesOutput {
    * Whether the live version holds the reference.
    */
   in_live: boolean
+  /**
+   * The schema path of `field_path`: block identifiers replaced by their block type handles,
+   * list item identifiers removed. The admin labels the path by it without the document.
+   */
+  schema_path: string
   /**
    * The leaf or asset the reference points to.
    */

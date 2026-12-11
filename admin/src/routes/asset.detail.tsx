@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { hasCapability } from "../app/access";
 import { useAdminRouter } from "../app/adminRouter";
 import { AssetThumb } from "../app/AssetThumb";
-import { usageLabel, withDocuments, type UsageRow } from "../app/DeleteLeafDialog";
+import { usageLabel } from "../app/DeleteLeafDialog";
 import { ScreenHeading } from "../app/ScreenHeading";
 import type { ViewProps } from "../app/views";
 import { useData } from "../data/context";
@@ -40,60 +40,28 @@ export default function View({ props }: ViewProps) {
   return <Detail asset={asset} usages={usages} />;
 }
 
-/** Whether two answers of `asset_usages` list the same usages. */
-function sameUsages(first: Usages | null, second: Usages | null): boolean {
-  if (first === null || second === null) return first === second;
-  return (
-    first.total === second.total && JSON.stringify(first.items) === JSON.stringify(second.items)
-  );
-}
-
 /**
- * The usage rows of `asset_usages`, with the documents their labels need; nothing is read for
- * `null`. A reload that brings the same usages (after a save) reads no document again.
+ * The links to the leaves that use an asset: "{title} · {site} · {field paths}", the paths labelled
+ * by their schema paths, so they render at once without reading any document.
  */
-function useUsageRows(usages: Usages | null): UsageRow[] | null {
-  const data = useData();
-  const [shown, setShown] = useState(usages);
-  if (shown !== usages && !sameUsages(shown, usages)) setShown(usages);
-  const [loaded, setLoaded] = useState<{ of: Usages; rows: UsageRow[] } | null>(null);
-  useEffect(() => {
-    if (shown === null) return undefined;
-    let active = true;
-    const plain: UsageRow[] = shown.items.map((item) => ({
-      leaf: item.leaf,
-      site: item.site,
-      title: item.title,
-      content_type: item.content_type,
-      paths: item.field_paths.map((path) => ({ field_path: path, in_draft: item.in_draft })),
-    }));
-    void withDocuments(data, plain).then((rows) => {
-      if (active) setLoaded({ of: shown, rows });
-    });
-    return () => {
-      active = false;
-    };
-  }, [shown, data]);
-  return shown !== null && loaded?.of === shown ? loaded.rows : null;
-}
-
-/** The links to the leaves that use an asset: "{title} · {site} · {field paths}". */
-function UsageLinks({ rows }: { rows: readonly UsageRow[] }) {
+function UsageLinks({ items }: { items: Usages["items"] }) {
   const schema = useSchema();
   const language = useLanguage();
   const siteName = (handle: string) =>
     (schema === null ? null : siteOf(schema, handle))?.site.name ?? handle;
   return (
     <ul className="flex flex-col gap-1">
-      {rows.map((row) => {
+      {items.map((item) => {
         const labels = [
-          ...new Set(row.paths.map((path) => usageLabel(schema, row, path.field_path, language))),
+          ...new Set(
+            item.schema_paths.map((path) => usageLabel(schema, item.content_type, path, language)),
+          ),
         ];
-        const title = row.title === "" ? t("common.untitled") : row.title;
+        const title = item.title === "" ? t("common.untitled") : item.title;
         return (
-          <li key={`${row.leaf}-${row.site}`}>
-            <Link to={`/admin/sites/${row.site}/leaves/${row.leaf}`}>
-              {`${title} · ${siteName(row.site)} · ${labels.join(", ")}`}
+          <li key={`${item.leaf}-${item.site}`}>
+            <Link to={`/admin/sites/${item.site}/leaves/${item.leaf}`}>
+              {`${title} · ${siteName(item.site)} · ${labels.join(", ")}`}
             </Link>
           </li>
         );
@@ -131,7 +99,6 @@ function Detail({ asset, usages }: { asset: AssetDoc; usages: Usages }) {
   const dirty = useAssetFormState(form, (state) => state.dirty);
   const focal = useAssetFormState(form, (state) => state.values.focal_point);
   const guard = useUnsavedGuard(dirty, asset.filename);
-  const rows = useUsageRows(usages);
   const mayEdit = hasCapability(session, "assets.edit");
   const mayDelete = hasCapability(session, "assets.delete");
   const previews: CropPreview[] = useMemo(
@@ -151,15 +118,13 @@ function Detail({ asset, usages }: { asset: AssetDoc; usages: Usages }) {
   );
 
   const [deleting, setDeleting] = useState<"confirm" | "blocked" | null>(null);
-  // The "can't be deleted" dialog lists the rows of "Used in", unless a refused delete brought
-  // newer usages, whose rows are read only while it is open.
+  // The "can't be deleted" dialog lists the usages of "Used in", unless a refused delete brought
+  // newer ones.
   const [fresh, setFresh] = useState<Usages | null>(null);
   const [busy, setBusy] = useState(false);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const freshRows = useUsageRows(deleting === "blocked" ? fresh : null);
   const blocked = fresh ?? usages;
-  const blockedRows = fresh === null ? rows : freshRows;
 
   const startDelete = () => {
     if (usages.total > 0) {
@@ -290,10 +255,8 @@ function Detail({ asset, usages }: { asset: AssetDoc; usages: Usages }) {
             </h2>
             {usages.total === 0 ? (
               <p className="text-base text-muted">{t("asset.notUsed")}</p>
-            ) : rows === null ? (
-              <p aria-busy="true" className="text-base text-muted" />
             ) : (
-              <UsageLinks rows={rows} />
+              <UsageLinks items={usages.items} />
             )}
           </div>
         </div>
@@ -334,7 +297,7 @@ function Detail({ asset, usages }: { asset: AssetDoc; usages: Usages }) {
         title={t("asset.cantDelete", { filename: asset.filename })}
         description={t("asset.usedPlaces", { n: blocked.total })}
         initialFocus={closeRef}
-        body={blockedRows === null ? undefined : <UsageLinks rows={blockedRows} />}
+        body={<UsageLinks items={blocked.items} />}
       >
         <Button
           ref={closeRef}

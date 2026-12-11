@@ -587,24 +587,26 @@ async fn insert_rows(
         for (ord, row) in chunk {
             let n = binds.len();
             tuples.push(format!(
-                "($1, $2, $3, ${}, ${}, ${}, ${}, ${})",
+                "($1, $2, $3, ${}, ${}, ${}, ${}, ${}, ${})",
                 n + 1,
                 n + 2,
                 n + 3,
                 n + 4,
-                n + 5
+                n + 5,
+                n + 6
             ));
             let (kind, id) = target_parts(row.target);
             binds.push((*ord).into());
             binds.push(row.field_key.as_deref().into());
             binds.push(row.field_path.as_str().into());
+            binds.push(row.schema_path.as_str().into());
             binds.push(kind.into());
             binds.push(id.into());
         }
         exec.execute(
             &format!(
                 "INSERT INTO oxleaf_relations (source_leaf_id, site, variant, ord, field_key, \
-                 field_path, target_kind, target_id) VALUES {}",
+                 field_path, schema_path, target_kind, target_id) VALUES {}",
                 tuples.join(", ")
             ),
             binds,

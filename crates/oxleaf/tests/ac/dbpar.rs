@@ -129,6 +129,7 @@ const COLUMNS: &[(&str, &[(&str, bool)])] = &[
             ("ord", false),
             ("field_key", true),
             ("field_path", false),
+            ("schema_path", false),
             ("target_kind", false),
             ("target_id", false),
         ],

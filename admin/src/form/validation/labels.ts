@@ -64,3 +64,36 @@ export function pathLabels(
   }
   return labels;
 }
+
+/**
+ * One label per segment of a schema path (content-model.md: block `_uid`s replaced by their block
+ * type handles, list item `_uid`s removed), read without the document: a field segment gives the
+ * field's label, and the segment after a blocks field is a block type handle and gives the block
+ * type's label. An unknown handle gives the handle itself.
+ */
+export function schemaPathLabels(
+  schemaPath: string,
+  schema: SchemaDescription,
+  contentType: string,
+  language: Language,
+): string[] {
+  const labels: string[] = [];
+  let available: readonly FieldDescription[] = contentTypeOf(schema, contentType)?.fields ?? [];
+  let blocks = false;
+  for (const segment of schemaPath === "" ? [] : schemaPath.split(".")) {
+    if (blocks) {
+      blocks = false;
+      const block = blockOf(schema, segment);
+      labels.push(block === null ? segment : pickLabel(block.label, language));
+      available = block?.fields ?? [];
+      continue;
+    }
+    const field = available.find((candidate) => candidate.handle === segment) ?? null;
+    labels.push(field === null ? segment : pickLabel(field.label, language));
+    if (field?.type === "blocks") blocks = true;
+    else if (field?.type === "struct" || field?.type === "list") {
+      available = groupOf(schema, stringOption(field, "group"))?.fields ?? [];
+    } else available = [];
+  }
+  return labels;
+}

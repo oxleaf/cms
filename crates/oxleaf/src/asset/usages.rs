@@ -50,6 +50,10 @@ pub struct AssetUsage {
     pub title: String,
     /// The field paths of the references, without duplicates, in ascending order.
     pub field_paths: Vec<String>,
+    /// The schema paths of `field_paths` (block identifiers replaced by their block type
+    /// handles, list item identifiers removed), without duplicates, in ascending order: what the
+    /// admin labels the usage by without reading the document.
+    pub schema_paths: Vec<String>,
     /// The working draft refers to the asset.
     pub in_draft: bool,
     /// The live version refers to the asset.
@@ -198,8 +202,8 @@ pub(crate) async fn list(
     })
 }
 
-/// The item of one usage: its field paths without duplicates in ascending order, and the variants
-/// that hold a reference.
+/// The item of one usage: its field paths and their schema paths, each without duplicates in
+/// ascending order, and the variants that hold a reference.
 fn item(usage: &Usage) -> AssetUsage {
     let mut field_paths: Vec<String> = usage
         .paths
@@ -208,6 +212,13 @@ fn item(usage: &Usage) -> AssetUsage {
         .collect();
     field_paths.sort();
     field_paths.dedup();
+    let mut schema_paths: Vec<String> = usage
+        .paths
+        .iter()
+        .map(|path| path.schema_path.clone())
+        .collect();
+    schema_paths.sort();
+    schema_paths.dedup();
     let source = &usage.source;
     AssetUsage {
         leaf: source.id,
@@ -216,6 +227,7 @@ fn item(usage: &Usage) -> AssetUsage {
         content_type: source.content_type.clone(),
         title: source.title.clone(),
         field_paths,
+        schema_paths,
         in_draft: usage.paths.iter().any(|path| path.in_draft),
         in_live: usage.paths.iter().any(|path| path.in_live),
     }

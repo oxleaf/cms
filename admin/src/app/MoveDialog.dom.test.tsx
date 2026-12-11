@@ -151,3 +151,41 @@ test("after a move with redirects the toast action View redirects opens the auto
   await user.click(within(toast).getByRole("button", { name: "View redirects" }));
   expect(router.navigations.at(-1)?.to).toBe("/admin/sites/demo-en/redirects?origin=automatic");
 });
+
+test("a move the preview refuses as parent_trashed shows the refusal without Try again, and Move stays disabled", async () => {
+  const { data } = renderDialog({
+    move_preview: () =>
+      Promise.reject(
+        new AdminError("conflict", 409, "The parent is in the trash.", {
+          reason: "parent_trashed",
+          details: { parent: HOME.leaf, label: "Home" },
+        }),
+      ),
+  });
+  const dialog = await screen.findByRole("dialog", { name: "Move Team" });
+
+  const alert = await within(dialog).findByRole("alert");
+  expect(alert.textContent).toContain("This can't be done right now.");
+  expect(alert.textContent).not.toContain("Something went wrong");
+  expect(within(alert).queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(within(dialog).getByRole("button", { name: "Move" })).toHaveProperty("disabled", true);
+  expect(previews(data)).toBe(1);
+  expect(moves(data)).toBe(0);
+});
+
+test("a move preview refused for permission says so without Try again and reads the session again", async () => {
+  const { data } = renderDialog({
+    move_preview: () => Promise.reject(new AdminError("permission_denied", 403, "Denied.")),
+    session_get: () => Promise.resolve({}),
+  });
+  const dialog = await screen.findByRole("dialog", { name: "Move Team" });
+
+  const alert = await within(dialog).findByRole("alert");
+  expect(alert.textContent).toContain("You don't have permission to do this.");
+  expect(within(alert).queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(within(dialog).getByRole("button", { name: "Move" })).toHaveProperty("disabled", true);
+  await vi.waitFor(() => {
+    expect(data.calls.filter((call) => call.name === "session_get")).toHaveLength(1);
+  });
+  expect(moves(data)).toBe(0);
+});

@@ -129,3 +129,29 @@ test("a bulk Delete where every asset fails shows no success toast", async () =>
   expect(await screen.findByText("Something went wrong. Try again.")).toBeTruthy();
   expect(screen.queryByText(/Moved \d+ items? to the trash\./)).toBeNull();
 });
+
+test("an asset whose usage read is refused shows the refusal under it without Try again and is skipped", async () => {
+  const { data } = renderDialog([OFFICE, BANNER], {
+    asset_usages: (input) =>
+      (input as { asset: string }).asset === BANNER.id
+        ? Promise.reject(new AdminError("not_found", 404, "No such asset."))
+        : unused(),
+    asset_delete: () => Promise.resolve({}),
+  });
+  const dialog = await screen.findByRole("alertdialog", { name: "Move 2 items to the trash?" });
+
+  expect(await within(dialog).findByText("This item doesn't exist.")).toBeTruthy();
+  expect(within(dialog).queryByRole("alert")).toBeNull();
+  const confirm = within(dialog).getByRole("button", { name: "Move to trash" });
+  expect(confirm).toHaveProperty("disabled", false);
+
+  await userEvent.setup().click(confirm);
+
+  expect(await screen.findByText("Moved 1 item to the trash.")).toBeTruthy();
+  expect(
+    data.calls
+      .filter((call) => call.name === "asset_delete")
+      .map((call) => (call.input as { asset: string }).asset),
+  ).toEqual([OFFICE.id]);
+  expect(usageReads(data)).toBe(2);
+});

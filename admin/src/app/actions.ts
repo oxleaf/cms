@@ -2,7 +2,7 @@
 
 import type { AdminData } from "../data/client";
 import { AdminError, actionErrorEffect, retryAfterSeconds } from "../data/errors";
-import { t } from "../i18n";
+import { t, tEnum } from "../i18n";
 
 /** Where a control's toasts go. */
 export interface Toasts {
@@ -68,4 +68,47 @@ export async function runAction<T>(run: ActionRun<T>): Promise<T | undefined> {
   }
   if (run.successText !== undefined) run.toasts.success(run.successText(result));
   return result;
+}
+
+/** What an open dialog shows when a read it needs before it can act fails (admin-architecture 11.1). */
+export interface ReadFailure {
+  /** The text of the dialog's alert. */
+  text: string;
+  /** Whether the alert offers "Try again": only a transient failure can succeed when repeated. */
+  retry: boolean;
+}
+
+/**
+ * The alert of a failed read that an open dialog needs, by the table of error kinds: a transient
+ * failure (`invalid_input`, `unavailable`, `internal`, `network`, an `unauthenticated` the
+ * re-sign-in did not resolve, and `rate_limited` with its seconds) offers "Try again"; a refusal
+ * shows its text without it, because repeating the read meets the same refusal.
+ */
+export function readFailure(error: unknown): ReadFailure {
+  const failure =
+    error instanceof AdminError ? error : new AdminError("internal", 0, String(error));
+  switch (actionErrorEffect(failure.kind)) {
+    case "failed":
+    case "reauth":
+      return { text: t("error.actionFailed"), retry: true };
+    case "rate_limited":
+      return {
+        text: t("error.rateLimited", { seconds: retryAfterSeconds(failure) ?? 0 }),
+        retry: true,
+      };
+    case "denied":
+      return { text: t("error.actionDenied"), retry: false };
+    default:
+      return { text: tEnum("error.kind", failure.kind), retry: false };
+  }
+}
+
+/**
+ * After a failed read that an open dialog needs: a `permission_denied` reads `ctx` again, as a
+ * refused action does, so the controls that offered the dialog follow the user's current access.
+ */
+export function afterReadFailure(data: AdminData, error: unknown): void {
+  if (error instanceof AdminError && error.kind === "permission_denied") {
+    void data.read("session_get", {}).catch(() => undefined);
+  }
 }

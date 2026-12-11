@@ -342,6 +342,7 @@
   "leaf.unpublish": "Depubliceren",
   "leaf.updateScheduled": "Geplande versie bijwerken",
   "leaf.usedIn": "Gebruikt in",
+  "leaf.usedPlaces": "{n, plural, one {Het wordt op # plek gebruikt. Verwijder het daar eerst.} other {Het wordt op # plekken gebruikt. Verwijder het daar eerst.}}",
   "leaf.viewLive": "Livepagina bekijken",
   "leafAction.delete": "Verwijderen",
   "leafAction.edit": "Bewerken",

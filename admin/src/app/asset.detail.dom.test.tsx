@@ -75,6 +75,7 @@ function usagesOn(count: number) {
     title: `Page ${String(n + 1)}`,
     content_type: "page",
     field_paths: [`blocks.11111111-1111-4111-8111-${String(n).padStart(12, "0")}.image`],
+    schema_paths: ["blocks.image.image"],
     in_draft: true,
     in_live: true,
   }));
@@ -84,6 +85,7 @@ function usagesOn(count: number) {
     title: "Hello Oxleaf",
     content_type: "article",
     field_paths: ["hero_image"],
+    schema_paths: ["hero_image"],
     in_draft: true,
     in_live: true,
   };
@@ -127,11 +129,17 @@ function renderDetail(
 const documentReads = (data: ReturnType<typeof createDataStub>) =>
   data.calls.filter((call) => call.name === "leaf_get").length;
 
-test("the asset detail reads each usage document once: not for the closed delete dialog, not when it opens, not after a reload with the same usages", async () => {
-  const { data, reload } = renderDetail(usagesOn(2));
+test("the asset detail lists its usages at once with their block labels and reads no usage document: not on load, not for the delete dialog, not after a reload", async () => {
+  // A document read that never answers: rows that waited for documents would never show.
+  const { data, reload } = renderDetail(usagesOn(2), {
+    leaf_get: () => new Promise(() => {}),
+  });
 
-  await screen.findByRole("link", { name: /^Page 2 · English · / });
-  expect(documentReads(data)).toBe(2);
+  expect(
+    await screen.findByRole("link", { name: "Page 2 · English · Blocks › Image › Image" }),
+  ).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Hello Oxleaf · English · Hero image" })).toBeTruthy();
+  expect(documentReads(data)).toBe(0);
 
   reload(usagesOn(2));
   await userEvent.setup().click(screen.getByRole("button", { name: "Delete asset" }));
@@ -140,7 +148,7 @@ test("the asset detail reads each usage document once: not for the closed delete
   });
 
   expect(within(dialog).getAllByRole("link")).toHaveLength(3);
-  expect(documentReads(data)).toBe(2);
+  expect(documentReads(data)).toBe(0);
 });
 
 test("a delete refused because the asset came into use lists the usages read after the refusal", async () => {
@@ -164,36 +172,9 @@ test("a delete refused because the asset came into use lists the usages read aft
   });
 
   expect(within(dialog).getByText("It's used in 2 places. Remove it there first.")).toBeTruthy();
-  await within(dialog).findByRole("link", { name: /^Page 1 · English · / });
+  await within(dialog).findByRole("link", { name: "Page 1 · English · Blocks › Image › Image" });
   expect(within(dialog).getAllByRole("link")).toHaveLength(2);
-  expect(documentReads(data)).toBe(1);
-});
-
-test("the usage documents of the asset detail are read at most four at a time", async () => {
-  let open = 0;
-  let most = 0;
-  const waiting: (() => void)[] = [];
-  const { data } = renderDetail(usagesOn(10), {
-    leaf_get: () => {
-      open += 1;
-      most = Math.max(most, open);
-      return new Promise((resolve) => {
-        waiting.push(() => {
-          open -= 1;
-          resolve({ fields: {} });
-        });
-      });
-    },
-  });
-
-  await vi.waitFor(() => {
-    while (waiting.length > 0) waiting.shift()?.();
-    expect(documentReads(data)).toBe(10);
-    expect(open).toBe(0);
-  });
-  await screen.findByRole("link", { name: /^Page 10 · English · / });
-
-  expect(most).toBeLessThanOrEqual(4);
+  expect(documentReads(data)).toBe(0);
 });
 
 test("the focal point editor shows the bounded thumbnail, not the original file", () => {

@@ -113,6 +113,27 @@ async fn ac_ause_02_field_paths_per_usage_and_both_variants() {
 }
 
 #[laravel::test]
+async fn asset_usages_carry_the_schema_paths_the_admin_labels_them_by() {
+    let app = ux().await;
+    let leaf = |name: &str| app.id(name).to_string();
+
+    let answer = usages(&app, "ada", &leaf("asset.heroMountains")).await;
+
+    // Through a block, a plain field, and ten blocks of one type: one schema path each, so the
+    // admin needs no document to label a usage.
+    let schema_paths = |name: &str| {
+        let item = items(&answer)
+            .iter()
+            .find(|item| item["leaf"] == leaf(name) && item["site"] == "demo-en")
+            .unwrap_or_else(|| panic!("{name} on demo-en: {answer:#}"));
+        item["schema_paths"].clone()
+    };
+    assert_eq!(schema_paths("leaf.about"), json!(["blocks.hero.image"]));
+    assert_eq!(schema_paths("leaf.helloOxleaf"), json!(["hero_image"]));
+    assert_eq!(schema_paths("leaf.longPage"), json!(["blocks.image.image"]));
+}
+
+#[laravel::test]
 async fn ac_ause_03_an_unused_asset_has_no_usage() {
     let app = ux().await;
 

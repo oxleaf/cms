@@ -514,6 +514,15 @@ async fn leaf_usages_counts_every_usage_and_lists_the_viewable_ones() {
     assert_eq!(about["paths"][0]["target"]["kind"], "leaf");
     assert_eq!(about["paths"][0]["target"]["id"], id("leaf.contact"));
     assert_eq!(about["paths"][0]["in_draft"], true);
+    // Each path carries its schema path: the block type in place of a block's `_uid`, nothing
+    // for a list item's, so the admin labels it without reading the document.
+    assert_eq!(
+        about["paths"][0]["schema_path"], "blocks.cta.link",
+        "{about:#}"
+    );
+    let menu = &usages["items"][0];
+    assert_eq!(menu["paths"][0]["schema_path"], "items.link", "{menu:#}");
+    assert_ne!(menu["paths"][0]["field_path"], "items.link", "{menu:#}");
 
     // References from inside the subtree do not count.
     let home = app

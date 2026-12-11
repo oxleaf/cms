@@ -276,6 +276,9 @@ pub struct UsageRow {
 pub struct UsageRef {
     /// The path of the field that holds the reference.
     pub field_path: String,
+    /// The schema path of `field_path`: block identifiers replaced by their block type handles,
+    /// list item identifiers removed. The admin labels the path by it without the document.
+    pub schema_path: String,
     /// The leaf or asset the reference points to.
     pub target: TargetRef,
     /// Whether the working draft holds the reference.
@@ -727,6 +730,7 @@ pub(super) fn usage_row(usage: &Usage) -> UsageRow {
             .iter()
             .map(|path| UsageRef {
                 field_path: path.field_path.clone(),
+                schema_path: path.schema_path.clone(),
                 target: match path.target {
                     RefTarget::Leaf(id) => TargetRef::Leaf { id },
                     RefTarget::Asset(id) => TargetRef::Asset { id },
