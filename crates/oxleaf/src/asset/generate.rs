@@ -16,7 +16,9 @@ use laravel::queue::{Queueable, job};
 use laravel::time::Timestamp;
 
 use super::config::AssetSettings;
-use super::derivatives::{self, DERIVATIVES, DerivativeRow, RowState, RowWrite, derivative_key};
+use super::derivatives::{
+    self, DERIVATIVES, DerivativeRow, Placed, RowState, RowWrite, derivative_key,
+};
 use super::engine::TransformEngine;
 use super::plan::{self, Planned};
 use super::rows::{self, AssetRow, query_error};
@@ -151,12 +153,15 @@ pub(crate) async fn generate_pending(asset: AssetId) -> Result<Generated, Error>
     }
     if !done.is_empty() {
         let now = crate::clock::now();
-        // An asset trashed while the job ran: its new objects join the others under the trash
-        // prefix before the rows say they are ready.
-        write(&*storage, async |exec| {
-            derivatives::write_stored(exec, &store, asset, &done, RowWrite::Update, now).await
+        let placed = write(&*storage, async |exec| {
+            derivatives::write_stored(exec, asset, &done, RowWrite::Update, now).await
         })
         .await?;
+        if placed == Placed::Trash {
+            // An asset trashed while the job ran: its new objects join the others under the
+            // trash prefix.
+            super::trash::settle_or_leave(&*storage, asset).await;
+        }
     }
     match disk_error {
         Some(error) => Err(error),

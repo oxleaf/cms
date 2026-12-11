@@ -2482,6 +2482,113 @@ async fn a_restore_while_the_move_to_the_trash_runs_brings_every_object_back() {
     }
 }
 
+/// How long a test lets a write wait for a move whose disk call stalls: well above the move's time
+/// budget of 2 seconds (assets.md 9.2 rule 5), and finite, so a move that holds its lock for as
+/// long as the disk call hangs fails the test instead of hanging it.
+const STALL_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+#[laravel::test]
+async fn a_disk_call_that_stalls_holds_the_asset_of_a_move_for_its_time_budget_only() {
+    use oxleaf::asset::testing::DiskOp;
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .fake_asset_disk()
+        .build()
+        .await;
+    let office = app.id("asset.office").to_string();
+    let live = crate::bin::live_keys(&app, &office).await;
+    // The delete's move to the trash stalls at its first object, and the call never returns.
+    let hold = app.asset_faults().hold_next_on(DiskOp::Rename, &live[0]);
+    let held = || {
+        app.asset_faults()
+            .operations()
+            .contains(&(DiskOp::Rename, live[0].clone()))
+    };
+    let ada = app.as_user("ada");
+
+    let (deleted, restored) = tokio::join!(crate::bin::asset_delete(&ada, &office), async {
+        for _ in 0..500 {
+            if held() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(
+            held(),
+            "the move to the trash never reached its first object"
+        );
+        // A write of the same asset while the disk call still hangs.
+        let restored =
+            tokio::time::timeout(STALL_LIMIT, crate::bin::asset_restore(&ada, &office)).await;
+        hold.release();
+        restored
+    });
+    deleted.expect("the delete succeeds");
+    restored
+        .expect("the restore waited for as long as the disk call stalled")
+        .expect("the restore succeeds");
+    app.run_scheduler().await;
+
+    let row = crate::bin::trash_columns(&app, &office)
+        .await
+        .expect("the row");
+    assert_eq!(row["trashed_at"], Value::Null);
+    assert_eq!(row["trash_token"], Value::Null);
+    for key in &live {
+        assert!(
+            crate::assets_support::size_of(&app, key).await.is_some(),
+            "{key} is at its live key"
+        );
+    }
+}
+
+#[laravel::test]
+async fn a_move_that_runs_out_of_time_goes_on_in_a_new_transaction() {
+    use oxleaf::asset::testing::DiskOp;
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .fake_asset_disk()
+        .build()
+        .await;
+    let office = app.id("asset.office").to_string();
+    let live = crate::bin::live_keys(&app, &office).await;
+    assert!(live.len() >= 2, "the original and a derivative: {live:?}");
+    // The move to the trash stalls at a derivative, after the original moved; the call never
+    // returns, and the same rename tried again goes through.
+    let hold = app.asset_faults().hold_next_on(DiskOp::Rename, &live[1]);
+
+    let deleted = tokio::time::timeout(
+        STALL_LIMIT,
+        crate::bin::asset_delete(&app.as_user("ada"), &office),
+    )
+    .await;
+    drop(hold);
+
+    deleted
+        .expect("the delete waited for as long as the disk call stalled")
+        .expect("the delete succeeds");
+    // No sweep ran: the move finished in the delete's own after-commit work.
+    let row = crate::bin::trash_columns(&app, &office)
+        .await
+        .expect("the row");
+    assert!(crate::assets_support::truthy(&row["objects_in_trash"]));
+    let token = row["trash_token"].as_str().expect("a token");
+    for key in &live {
+        assert_eq!(
+            crate::assets_support::size_of(&app, key).await,
+            None,
+            "{key}"
+        );
+        let hidden = crate::bin::hidden(token, key);
+        assert!(
+            crate::assets_support::size_of(&app, &hidden)
+                .await
+                .is_some(),
+            "{hidden}"
+        );
+    }
+}
+
 #[laravel::test]
 async fn a_derivative_finished_while_its_asset_goes_to_the_trash_leaves_no_object_at_a_live_key() {
     use laravel::testing::RunsJobs as _;
@@ -2637,6 +2744,68 @@ async fn an_adhoc_size_whose_asset_went_to_the_trash_during_the_render_answers_4
             "{key}"
         );
     }
+}
+
+#[laravel::test]
+async fn a_size_made_for_an_asset_trashed_meanwhile_is_hidden_although_a_disk_call_stalls() {
+    use oxleaf::asset::testing::DiskOp;
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .fake_asset_disk()
+        .build()
+        .await;
+    let office = app.id("asset.office").to_string();
+    let asset = crate::assets_support::resolved(&app, &office, "demo-en").await;
+    let url = crate::assets_support::adhoc(&app, &asset, oxleaf::asset::AdHoc::width(320))
+        .await
+        .expect("a URL");
+    // The endpoint has rendered the size and waits at its put.
+    let hold = app.asset_faults().hold_puts();
+    let request = {
+        let (app, url) = (app.clone(), url.clone());
+        tokio::spawn(async move { crate::assets_support::get_on(&app, "demo-en", &url).await })
+    };
+    let prefix = format!("assets/{office}/");
+    let put = || {
+        app.asset_faults()
+            .operations()
+            .into_iter()
+            .find(|(op, key)| *op == DiskOp::Put && key.starts_with(&prefix))
+            .map(|(_, key)| key)
+    };
+    for _ in 0..600 {
+        if put().is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let key = put().expect("the endpoint never reached its put");
+    crate::bin::asset_delete(&app.as_user("ada"), &office)
+        .await
+        .expect("the delete succeeds");
+    // The move of the new object under the trash prefix stalls, and the call never returns.
+    let stall = app.asset_faults().hold_next_on(DiskOp::Rename, &key);
+    hold.release();
+
+    let response = tokio::time::timeout(STALL_LIMIT, request).await;
+    drop(stall);
+
+    let response = response
+        .expect("the endpoint waited for as long as the disk call stalled")
+        .expect("the request finishes");
+    assert_eq!(response.status, 404, "{}", response.text());
+    let row = crate::bin::trash_columns(&app, &office)
+        .await
+        .expect("the row");
+    let token = row["trash_token"].as_str().expect("a token");
+    assert_eq!(crate::assets_support::size_of(&app, &key).await, None);
+    let hidden = crate::bin::hidden(token, &key);
+    assert!(
+        crate::assets_support::size_of(&app, &hidden)
+            .await
+            .is_some(),
+        "{hidden}"
+    );
 }
 
 #[laravel::test]

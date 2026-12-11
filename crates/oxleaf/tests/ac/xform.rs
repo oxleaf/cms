@@ -768,6 +768,47 @@ async fn ac_xform_21_the_jobs_write_the_new_crops_and_the_sweep_deletes_the_old_
 }
 
 #[laravel::test]
+async fn a_job_that_finishes_after_a_new_focal_point_leaves_no_object_behind() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let hero = app.id("asset.heroMountains").to_string();
+    // The first new focal point leaves the crops `pending` for the job.
+    moves_focal_point(&app, "ada", &hero, 53, 50).await;
+    let rendered = keys_of(
+        &derivative_rows(&app, &hero).await,
+        &hero,
+        &["square", "wide"],
+    );
+    assert!(!rendered.is_empty());
+    let hold = app.asset_faults().hold_puts();
+    let reached = || puts(&app).iter().any(|key| rendered.contains(key));
+
+    let (job, ()) = tokio::join!(generate(&app, &hero, 1), async {
+        for _ in 0..600 {
+            if reached() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(reached(), "the job never reached its first put");
+        // A second new focal point while the job renders: the rows it renders for go, and their
+        // keys go to the garbage table.
+        moves_focal_point(&app, "ada", &hero, 10, 10).await;
+        let waiting = garbage(&app).await;
+        for key in &rendered {
+            assert!(waiting.contains(key), "{key} waits for the sweep");
+        }
+        hold.release();
+    });
+    job.assert_succeeded();
+    app.run_scheduler().await;
+
+    for key in &rendered {
+        assert_eq!(size_of(&app, key).await, None, "{key} is left behind");
+    }
+    assert!(garbage(&app).await.is_empty(), "{:?}", garbage(&app).await);
+}
+
+#[laravel::test]
 async fn ac_xform_22_running_the_job_again_writes_nothing() {
     let app = asset_lab::builder().fake_asset_disk().build().await;
     let uploaded = uma_uploads(&app, "quad.jpg").await;

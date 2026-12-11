@@ -65,6 +65,8 @@ Switch the scheduler on for the App cluster; it runs `schedule:work`. Oxleaf's t
 
 A task of the app's own that runs more often than the sleep timeout keeps the environment awake.
 
+A listener of your app on the events of a scheduled change, such as `LeafPublished`, that is not queued runs inside the request that publishes the change, before that request is answered, and the other requests wait for it up to 5 seconds. Make a listener that does slow work, such as a webhook or a cache purge, a queued listener with `#[listener(queued)]`.
+
 ## Queue
 
 Attach a managed queue of a Flex size, and set `QUEUE_CONNECTION=cloud` in the environment's variables unless Cloud has added it: with another value the jobs go to a queue nobody works. Cloud runs the queue's workers on compute of their own, billed only while a job runs; this needs the `laravel-rust` feature `sqs`, which `Cargo.toml` already has.

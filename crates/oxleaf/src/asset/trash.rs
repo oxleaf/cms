@@ -6,8 +6,10 @@
 //! move is after-commit work: the asset's state in the database is what counts, a disk error is
 //! logged, and `uploads.sweep` repeats the move until it is done (see [`settle_on`]).
 
+use std::collections::HashSet;
+
 use laravel::db::{FromRow, col, values};
-use laravel::time::Timestamp;
+use laravel::time::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -501,6 +503,15 @@ pub(crate) async fn settle(asset: AssetId) -> Result<(), Error> {
     settle_on(&*storage, asset).await
 }
 
+/// How long one transaction of a move may spend on the disk while it holds the asset row: below
+/// the 5 seconds that a second process waits for SQLite's lock (storage.md 5.5 rule 8).
+const MOVE_BUDGET: SignedDuration = SignedDuration::from_secs(2);
+
+/// The pause between two transactions of a move that ran out of time, longer than the 100
+/// milliseconds that SQLite's busy handler sleeps at most between two tries, so a second process
+/// that waits for the lock gets it in between.
+const MOVE_PAUSE: SignedDuration = SignedDuration::from_millis(200);
+
 /// [`settle`] on the given storage.
 ///
 /// Two moves of one asset never interleave: the asset row stays locked from the read of its state
@@ -508,6 +519,13 @@ pub(crate) async fn settle(asset: AssetId) -> Result<(), Error> {
 /// delete or restore that commits meanwhile waits for this move, and the move it registers starts
 /// from where this one left the objects. A disk error rolls the transaction back, which leaves the
 /// row as it was for the sweep.
+///
+/// The disk work of one transaction is bounded: after [`MOVE_BUDGET`] the renames stop and the
+/// transaction rolls back, so the lock is held for at most that long however slow the disk is or
+/// however long a call stalls (on a bucket disk a rename is a copy and a delete). When that
+/// transaction moved an object, the move goes on in a new one after [`MOVE_PAUSE`] and skips the
+/// objects it moved for the same state of the asset (the same `version`, trash state and token),
+/// whose renames are done; otherwise the move is left to the sweep.
 ///
 /// In the trash, `objects_in_trash` says that a move to the trash finished for this trashing:
 /// [`trash_row`] sets it false whenever it marks the row trashed. In the library the flag alone
@@ -518,43 +536,118 @@ pub(crate) async fn settle(asset: AssetId) -> Result<(), Error> {
 /// done), and only then is the token cleared.
 pub(crate) async fn settle_on(storage: &dyn Storage, asset: AssetId) -> Result<(), Error> {
     let store = AssetStore::current().await;
-    super::generate::write(storage, async |exec| -> Result<(), Error> {
-        let Some(state) = trash_state_for_update(exec, asset).await? else {
-            return Ok(());
-        };
-        let Some(token) = state.trash_token else {
-            return Ok(());
-        };
-        let trashed = state.trashed_at.is_some();
-        if trashed && state.objects_in_trash {
-            return Ok(());
-        }
-        let Some(row) = rows::by_id(exec, asset).await? else {
-            return Ok(());
-        };
-        for live in &live_keys(exec, &row).await? {
-            let hidden = trash_key(&token, live);
-            if trashed {
-                store.rename(live, &hidden).await?;
-            } else {
-                store.rename(&hidden, live).await?;
+    let mut moved = Moved::default();
+    loop {
+        moved.progressed = false;
+        moved.out_of_time = false;
+        let settled = super::generate::write(storage, async |exec| {
+            settle_once(exec, &store, asset, &mut moved).await
+        })
+        .await;
+        match settled {
+            Err(_) if moved.out_of_time && moved.progressed => {
+                laravel::task::sleep(MOVE_PAUSE).await;
             }
+            settled => return settled,
         }
-        let target = exec.table(ASSETS)?.filter(col("id").eq(asset));
-        if trashed {
-            target
-                .update(values! { objects_in_trash: true })
-                .await
-                .map_err(query_error)?;
-        } else {
-            target
-                .update(values! { objects_in_trash: false, trash_token: Option::<String>::None })
-                .await
-                .map_err(query_error)?;
+    }
+}
+
+/// [`settle_on`], with a failure logged instead of returned: the sweep finishes the move.
+pub(crate) async fn settle_or_leave(storage: &dyn Storage, asset: AssetId) {
+    if let Err(error) = settle_on(storage, asset).await {
+        tracing::warn!(
+            target: "oxleaf",
+            "oxleaf: the objects of the asset {asset} are left to the sweep: {error}"
+        );
+    }
+}
+
+/// What a move did across its transactions.
+#[derive(Debug, Default)]
+struct Moved {
+    /// The state of the asset row the renames in `done` were for: its `version`, whether it is in
+    /// the trash, and its trash token. Every delete and restore raises the version.
+    of: Option<(i64, bool, String)>,
+    /// The source keys moved for that state.
+    done: HashSet<String>,
+    /// Whether the current transaction moved an object.
+    progressed: bool,
+    /// Whether the current transaction ran out of time.
+    out_of_time: bool,
+}
+
+/// One transaction of [`settle_on`].
+async fn settle_once(
+    exec: &Exec<'_>,
+    store: &AssetStore,
+    asset: AssetId,
+    moved: &mut Moved,
+) -> Result<(), Error> {
+    let Some(state) = trash_state_for_update(exec, asset).await? else {
+        return Ok(());
+    };
+    let Some(token) = state.trash_token else {
+        return Ok(());
+    };
+    let trashed = state.trashed_at.is_some();
+    if trashed && state.objects_in_trash {
+        return Ok(());
+    }
+    let Some(row) = rows::by_id(exec, asset).await? else {
+        return Ok(());
+    };
+    let of = (row.version, trashed, token.clone());
+    if moved.of.as_ref() != Some(&of) {
+        moved.of = Some(of);
+        moved.done.clear();
+    }
+    let keys = live_keys(exec, &row).await?;
+    let renames = async {
+        for live in &keys {
+            let hidden = trash_key(&token, live);
+            let (from, to) = if trashed {
+                (live.as_str(), hidden.as_str())
+            } else {
+                (hidden.as_str(), live.as_str())
+            };
+            if moved.done.contains(from) {
+                continue;
+            }
+            store.rename(from, to).await?;
+            moved.done.insert(from.to_owned());
+            moved.progressed = true;
         }
-        Ok(())
-    })
-    .await
+        Ok::<(), Error>(())
+    };
+    match laravel::task::timeout(MOVE_BUDGET, renames).await {
+        Ok(renamed) => renamed?,
+        Err(_) => {
+            moved.out_of_time = true;
+            return Err(Error::new(
+                ErrorKind::Unavailable,
+                format!(
+                    "The asset disk did not finish the move of the asset {asset} within {} \
+                     seconds.",
+                    MOVE_BUDGET.as_secs()
+                ),
+                ErrorData::None,
+            ));
+        }
+    }
+    let target = exec.table(ASSETS)?.filter(col("id").eq(asset));
+    if trashed {
+        target
+            .update(values! { objects_in_trash: true })
+            .await
+            .map_err(query_error)?;
+    } else {
+        target
+            .update(values! { objects_in_trash: false, trash_token: Option::<String>::None })
+            .await
+            .map_err(query_error)?;
+    }
+    Ok(())
 }
 
 /// The assets whose objects may not be where their state says, oldest first, at most `limit`: in

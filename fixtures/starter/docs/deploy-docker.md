@@ -71,6 +71,8 @@ fn schedule(schedule: &mut Schedule) {
 
 Each due item still runs once, whichever task or request gets to it first.
 
+A listener of your app on the events of a scheduled change, such as `LeafPublished`, that is not queued runs inside the request that publishes the change, before that request is answered, and the other requests wait for it up to 5 seconds. Make a listener that does slow work, such as a webhook or a cache purge, a queued listener with `#[listener(queued)]`.
+
 ## The admin on its own domain
 
 In production, give the admin a domain of its own, such as `https://cms.example.com`, in `OXLEAF_ADMIN_URL`, and route it to the app like the site domains. On a domain it shares with a site, the scripts of that site's pages (an analytics tag or a chat widget in a template) run with the admin's origin, in the live preview and whenever a signed-in editor visits the site, and can act in the admin as that editor. Without the variable the admin is at `APP_URL`.

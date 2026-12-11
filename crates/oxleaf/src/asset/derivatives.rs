@@ -14,10 +14,10 @@ use serde::Serialize;
 
 use super::engine::Rendered;
 use super::plan::{self, ImageFacts, Planned};
-use super::rows::{AssetRow, query_error};
+use super::rows::{ASSETS, AssetRow, query_error};
 use super::sweep::GARBAGE;
 use super::transform::{Fit, OutputFormat, THUMBNAIL, Transform};
-use super::trash::{TrashState, trash_key, trash_state_for_update};
+use super::trash::{TrashState, trash_state_for_update};
 use super::{AssetStore, FocalPoint};
 use crate::action::Error;
 use crate::id::AssetId;
@@ -128,7 +128,8 @@ pub(crate) async fn store_rendered(
 pub(crate) enum Placed {
     /// In the library: the objects stay at their live keys.
     Library,
-    /// In the trash: the `ready` objects moved under its trash prefix before the rows were written.
+    /// In the trash: the `ready` rows were written with `objects_in_trash` false, so the objects
+    /// still have to move under its trash prefix ([`super::trash::settle_on`]).
     Trash,
     /// Purged: no row was written.
     Gone,
@@ -145,24 +146,25 @@ pub(crate) enum RowWrite {
 
 /// Writes the rows of derivatives of an existing asset that [`store_rendered`] just stored at their
 /// live keys, inside the scope of `exec`'s transaction; every writer of a `ready` row outside the
-/// transaction that creates the asset goes through it.
+/// transaction that creates the asset goes through it. It does no disk work.
 ///
 /// The asset row is locked first and stays locked until the transaction ends (on SQLite the
 /// transaction holds the database's write lock), so no delete commits between this look at the
 /// trash and the rows: a delete that committed first is seen here, and one that comes later finds
-/// the rows `ready` and moves their objects itself. When the asset is in the trash, each `ready`
-/// object moves under its trash prefix before its row says it is ready, so no object of a trashed
-/// asset stays at a live key. Otherwise each key it writes `ready` leaves the garbage table, so the
-/// sweep never deletes an object a row needs: a new focal point hands every ad-hoc key to the
-/// sweep, and an ad-hoc size whose crop does not follow the focal point is generated again at the
-/// same key.
+/// the rows `ready` and moves their objects itself. Each key that a row holds as `ready` after the
+/// write leaves the garbage table, so the sweep never deletes an object a row needs: a new focal
+/// point hands every ad-hoc key to the sweep, and an ad-hoc size whose crop does not follow the
+/// focal point is generated again at the same key. A key whose row a re-planning removed meanwhile
+/// stays in the garbage table, and the sweep deletes the object just stored there. When the asset
+/// is in the trash and a row became `ready`, `objects_in_trash` becomes false in the same write:
+/// the caller then moves the objects under the trash prefix with [`super::trash::settle_on`] once
+/// this transaction has committed, and the sweep finishes a move that did not.
 ///
 /// # Errors
 ///
-/// `Unavailable` when a move fails (nothing is written then); the storage errors of the writes.
+/// The storage errors of the writes.
 pub(crate) async fn write_stored(
     exec: &Exec<'_>,
-    store: &AssetStore,
     asset: AssetId,
     stored: &[(Planned, RowState)],
     write: RowWrite,
@@ -173,34 +175,35 @@ pub(crate) async fn write_stored(
         Some(TrashState {
             trashed_at: None, ..
         }) => Placed::Library,
-        Some(TrashState { trash_token, .. }) => {
-            if let Some(token) = trash_token {
-                for (planned, state) in stored {
-                    if matches!(state, RowState::Ready(_)) {
-                        let live = derivative_key(asset, &planned.storage_key);
-                        store.rename(&live, &trash_key(&token, &live)).await?;
-                    }
-                }
-            }
-            Placed::Trash
-        }
+        Some(_) => Placed::Trash,
     };
+    let mut held = Vec::new();
     for (planned, state) in stored {
-        match write {
+        let written = match write {
             RowWrite::Update => set_state(exec, asset, &planned.spec_hash, state, at).await?,
-            RowWrite::Upsert => upsert_row(exec, asset, planned, state, at).await?,
+            RowWrite::Upsert => {
+                upsert_row(exec, asset, planned, state, at).await?;
+                true
+            }
+        };
+        if written && matches!(state, RowState::Ready(_)) {
+            held.push(derivative_key(asset, &planned.storage_key));
         }
     }
-    let kept: Vec<String> = stored
-        .iter()
-        .filter(|(_, state)| placed == Placed::Library && matches!(state, RowState::Ready(_)))
-        .map(|(planned, _)| derivative_key(asset, &planned.storage_key))
-        .collect();
-    if !kept.is_empty() {
-        exec.table(GARBAGE)
+    if held.is_empty() {
+        return Ok(placed);
+    }
+    exec.table(GARBAGE)
+        .map_err(Error::from)?
+        .filter(col("storage_key").is_in(held))
+        .delete()
+        .await
+        .map_err(query_error)?;
+    if placed == Placed::Trash {
+        exec.table(ASSETS)
             .map_err(Error::from)?
-            .filter(col("storage_key").is_in(kept))
-            .delete()
+            .filter(col("id").eq(asset))
+            .update(values! { objects_in_trash: false })
             .await
             .map_err(query_error)?;
     }
@@ -231,7 +234,9 @@ pub(crate) async fn upsert_row(
     at: Timestamp,
 ) -> Result<(), Error> {
     insert_row(exec, asset, planned, state, at, true).await?;
-    set_state(exec, asset, &planned.spec_hash, state, at).await
+    set_state(exec, asset, &planned.spec_hash, state, at)
+        .await
+        .map(drop)
 }
 
 /// Inserts the row of a planned derivative; with `or_ignore`, an existing row stays as it is.
@@ -274,20 +279,21 @@ async fn insert_row(
 }
 
 /// Writes the state of an existing row of `asset`: `ready` with its size, `failed` with its error,
-/// or back to `pending`.
+/// or back to `pending`. `false` when no such row exists.
 pub(crate) async fn set_state(
     exec: &Exec<'_>,
     asset: AssetId,
     spec_hash: &str,
     state: &RowState,
     at: Timestamp,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     let (size, error) = match state {
         RowState::Pending => (None, None),
         RowState::Ready(size) => (Some(i64::try_from(*size).unwrap_or(i64::MAX)), None),
         RowState::Failed(error) => (None, Some(cut(error))),
     };
-    exec.table(DERIVATIVES)
+    let updated = exec
+        .table(DERIVATIVES)
         .map_err(Error::from)?
         .filter(col("asset_id").eq(asset) & col("spec_hash").eq(spec_hash))
         .update(values! {
@@ -298,7 +304,7 @@ pub(crate) async fn set_state(
         })
         .await
         .map_err(query_error)?;
-    Ok(())
+    Ok(updated > 0)
 }
 
 /// The derivative rows of the given assets.

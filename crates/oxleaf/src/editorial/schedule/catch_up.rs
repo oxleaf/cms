@@ -19,7 +19,9 @@
 //! The catch-up runs on the calling task and joins a transaction the caller has open there, like
 //! every action (D-FIT-07). It never fails and never unwinds into its caller: a failed read, a
 //! failed operation or a panic is reported, and the gate then reads and runs nothing for 60
-//! seconds of the app clock.
+//! seconds of the app clock. The job delivers its events to the app's listeners that are not
+//! queued on that task, so it never waits for itself: a catch-up that one of them starts on the
+//! same task returns at once, and one on another task waits for the job at most 5 seconds.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -38,6 +40,20 @@ const KEPT_FOR: SignedDuration = SignedDuration::from_secs(60);
 
 /// How long the gate reads and runs nothing after a failure.
 const PAUSE_AFTER_FAILURE: SignedDuration = SignedDuration::from_secs(60);
+
+/// How long a catch-up waits for the one that runs the job before it goes on without it: as long
+/// as a second process waits for SQLite's lock (storage.md 5.5 rule 8).
+const FLIGHT_WAIT: SignedDuration = SignedDuration::from_secs(5);
+
+tokio::task_local! {
+    /// Set on the task that runs the job, for as long as it runs: the job's events reach the
+    /// app's listeners that are not queued on that task, and a catch-up that such a listener
+    /// starts there (a generated command it runs in process) returns at once instead of waiting
+    /// for the flight its own task holds. A task-local of its own, not the framework's context:
+    /// a command run in process opens a context of its own (`laravel-rust-0.3.0/src/foundation/
+    /// console.rs:109-112`).
+    static RUNNING: ();
+}
 
 /// A boxed future the gate can poll inside `catch_unwind`.
 type Boxed<T> = Pin<Box<dyn Future<Output = T> + Send>>;
@@ -76,7 +92,8 @@ pub(crate) struct DueGate {
     run_job: RunJob,
     /// Behind a lock that a catch-up with nothing due only reads.
     state: Arc<RwLock<State>>,
-    /// At most one catch-up runs the job at a time; the others wait for it, then look again.
+    /// At most one catch-up runs the job at a time; the others wait for it at most 5 seconds,
+    /// then look again.
     flight: tokio::sync::Mutex<()>,
     /// Test mode: a request for a test-mode endpoint skips the catch-up (harness.md 5.5, 5.6).
     skips_test_endpoints: bool,
@@ -201,11 +218,23 @@ impl DueGate {
     /// Executes every scheduled publish and unpublish due at the app clock's now, unless the kept
     /// read says nothing is. Never fails and never unwinds: an error or a panic is reported, the
     /// gate pauses for 60 seconds, and the caller goes on.
+    ///
+    /// A catch-up on the task that runs the job (from a listener of the job's events) returns at
+    /// once, and one that waits for another catch-up's job goes on after 5 seconds without
+    /// catching up.
     pub(crate) async fn catch_up(&self) {
-        if self.step(self.clock.now()) == Step::Nothing {
+        if RUNNING.try_with(|&()| ()).is_ok() || self.step(self.clock.now()) == Step::Nothing {
             return;
         }
-        let _flight = self.flight.lock().await;
+        let Ok(_flight) = laravel::task::timeout(FLIGHT_WAIT, self.flight.lock()).await else {
+            tracing::warn!(
+                target: "oxleaf",
+                "oxleaf: went on without the catch-up of scheduled changes, whose job another task \
+                 has been running for more than {} seconds",
+                FLIGHT_WAIT.as_secs()
+            );
+            return;
+        };
         // Another catch-up may have run the job while this one waited.
         let now = self.clock.now();
         let mut step = self.step(now);
@@ -215,7 +244,7 @@ impl DueGate {
                 _ => Step::Nothing,
             };
         }
-        if step == Step::Run && self.run(now).await {
+        if step == Step::Run && RUNNING.scope((), self.run(now)).await {
             self.read(self.clock.now()).await;
         }
     }
@@ -577,6 +606,58 @@ mod tests {
             (reads.load(Ordering::SeqCst), runs.load(Ordering::SeqCst)),
             (2, 2)
         );
+    }
+
+    #[laravel::test]
+    async fn a_catch_up_waits_for_the_running_one_at_most_5_seconds_and_goes_on() {
+        let clock = Arc::new(Moved(Mutex::new(at(NOW))));
+        let (reads, runs) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+        let run_job: RunJob = {
+            let (runs, started, release) = (
+                Arc::clone(&runs),
+                Arc::clone(&started),
+                Arc::clone(&release),
+            );
+            Arc::new(move || {
+                runs.fetch_add(1, Ordering::SeqCst);
+                let (started, release) = (Arc::clone(&started), Arc::clone(&release));
+                Box::pin(async move {
+                    // A listener of the job's events that takes its time.
+                    started.notify_one();
+                    release.notified().await;
+                    Vec::new()
+                })
+            })
+        };
+        let gate = DueGate::new(clock, counted_read(&reads, Some(DUE)), run_job, false);
+
+        // A timer measures the wait, not a clock (AC-HARN-29): one of 5 seconds, started before
+        // the second catch-up, fires while that catch-up still waits. Its deadline is never later
+        // than the catch-up's own, and the biased select polls it first.
+        let waited = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            let ((), waited) = tokio::join!(gate.catch_up(), async {
+                started.notified().await;
+                let second = gate.catch_up();
+                tokio::pin!(second);
+                let waited = tokio::select! {
+                    biased;
+                    () = laravel::task::sleep(SignedDuration::from_secs(5)) => true,
+                    () = &mut second => false,
+                };
+                if waited {
+                    second.await;
+                }
+                release.notify_one();
+                waited
+            });
+            waited
+        })
+        .await
+        .expect("the second catch-up went on while the job still ran");
+
+        assert!(waited, "the second catch-up went on before 5 seconds");
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
     }
 
     #[test]

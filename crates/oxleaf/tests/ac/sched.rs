@@ -1168,6 +1168,62 @@ async fn ac_sched_29_a_tool_call_over_mcp_and_over_oxleaf_mcp_publishes_a_due_sc
     }
 }
 
+/// The app a listener runs its command in: set once the app is built, taken again at the end of
+/// the test, which ends the cycle of the app holding its listener holding the app.
+type ListenerApp = Arc<std::sync::Mutex<Option<TestApp>>>;
+
+#[laravel::test]
+async fn a_listener_that_runs_a_generated_command_in_process_is_not_held_up_by_the_catch_up() {
+    let slot: ListenerApp = Arc::default();
+    let outputs = Arc::new(std::sync::Mutex::new(
+        Vec::<oxleaf::testing::CommandOutput>::new(),
+    ));
+    let (listening, recording) = (Arc::clone(&slot), Arc::clone(&outputs));
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .events(move |events| {
+            let (slot, outputs) = (Arc::clone(&listening), Arc::clone(&recording));
+            // A listener of the app that is not queued and reads the published leaf with a
+            // generated command, in process: its catch-up runs inside the one that published it.
+            events.listen(
+                move |_: laravel::event::Event<oxleaf::action::events::LeafPublished>| {
+                    let (slot, outputs) = (Arc::clone(&slot), Arc::clone(&outputs));
+                    async move {
+                        let app = slot.lock().expect("the slot").clone();
+                        if let Some(app) = app {
+                            let args = spring_get_args();
+                            let argv: Vec<&str> = args.iter().map(String::as_str).collect();
+                            let output = app.command(&argv).await;
+                            outputs.lock().expect("the outputs").push(output);
+                        }
+                    }
+                },
+            );
+        })
+        .build()
+        .await;
+    *slot.lock().expect("the slot") = Some(app.clone());
+    app.clock().set(at("2026-12-08T09:00:01Z"));
+
+    let response =
+        tokio::time::timeout(Duration::from_secs(30), visit(&app, "/spring-campaign")).await;
+    slot.lock().expect("the slot").take();
+
+    let response = response.expect("the request and its listener's command end");
+    assert_eq!(response.status, 200, "{}", response.text());
+    let outputs = outputs.lock().expect("the outputs").clone();
+    assert_eq!(outputs.len(), 1, "{outputs:?}");
+    assert_eq!(outputs[0].exit_code, 0, "{:?}", outputs[0]);
+    let read = crate::cli::one_json_line(&outputs[0].stdout);
+    assert_eq!(read["status"], "published", "{read:#}");
+    assert_eq!(revision_count(&app, "leaf.spring", "demo-en").await, 3);
+    let published: Vec<Value> = write_log(&app)
+        .into_iter()
+        .filter(|entry| entry["action"] == "PublishScheduled")
+        .collect();
+    assert_eq!(published.len(), 1, "{published:#?}");
+}
+
 #[laravel::test]
 async fn ac_sched_30_a_request_with_nothing_due_runs_no_statement_also_without_any_schedule() {
     let app = with_ping(TestApp::builder().fixture(Fixture::Ux))
