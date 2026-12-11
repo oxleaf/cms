@@ -19,6 +19,8 @@ which it is built. It describes the plan, not dates.
 - Extensions: Rust crates you add and compile in, which bring their own actions, permissions,
   audit entries and admin screens. Admin screens are described in Rust and drawn by the admin
   itself, so no extension code runs in the browser.
+- A small site scales to zero on Laravel Cloud: it sleeps while nobody visits, and scheduled
+  content still goes live on time.
 
 **After the beta:** developer guides and a documentation site, forms with spam protection,
 approval workflows beyond draft and publish, a public headless read API, private assets, extension
