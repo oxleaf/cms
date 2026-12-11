@@ -33,7 +33,8 @@ export function App({
   /** The re-sign-in flow of the data client. */
   reauth?: Reauth | null;
 }) {
-  // Reading the language makes a switch render the whole tree again.
+  // Reading the language makes a switch render the whole tree again; a component behind `memo`
+  // reads it itself (admin-architecture.md 9.5).
   useLanguage();
   return (
     <DataContext.Provider value={data}>

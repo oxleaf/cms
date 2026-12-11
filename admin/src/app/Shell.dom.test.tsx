@@ -6,6 +6,7 @@ import { AdminError } from "../data/errors";
 import { setMessages } from "../i18n";
 import english from "../i18n/locales/en.json";
 import { RouterContext } from "./adminRouter";
+import { ToastProvider } from "../ui/Toast";
 import { Shell, ViewLoaderContext, type LoadView } from "./Shell";
 import type { ViewComponent } from "./views";
 
@@ -36,10 +37,13 @@ function loader(extra: Record<string, ViewComponent>): LoadView {
 }
 
 function mount(stub: ReturnType<typeof createRouterStub>, extra: Record<string, ViewComponent>) {
+  // `App` holds the shell inside the toast provider; the user menu reports a failed sign-out there.
   return render(
     <RouterContext.Provider value={stub.router}>
       <ViewLoaderContext.Provider value={loader(extra)}>
-        <Shell />
+        <ToastProvider>
+          <Shell />
+        </ToastProvider>
       </ViewLoaderContext.Provider>
     </RouterContext.Provider>,
   );

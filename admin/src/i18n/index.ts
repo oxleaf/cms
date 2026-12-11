@@ -65,7 +65,11 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-/** The active language; a component that calls it renders again when the language changes. */
+/**
+ * The active language; a component that calls it renders again when the language changes. `App`
+ * calls it for the whole tree, and every component wrapped in `memo` calls it itself
+ * (admin-architecture.md 9.5).
+ */
 export function useLanguage(): Language {
   return useSyncExternalStore(subscribe, currentLanguage, currentLanguage);
 }

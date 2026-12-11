@@ -13,14 +13,15 @@ const NO_ERRORS: PairErrors = { password: null, confirm: null };
 
 /**
  * The view `auth.reset`: choose a new password with the token of the URL fragment. Unknown, used
- * and expired tokens read the same.
+ * and expired tokens read the same. Only an answered check says the token is unusable: a check that
+ * fails shows `error.actionFailed` with "Try again" (admin-architecture.md 11.1).
  */
 export default function View() {
   const data = useData();
   const title = t("auth.reset.title");
   useDocumentTitle(title);
   const [token] = useState(() => fragmentToken());
-  const [state, setState] = useState<"checking" | "pending" | "invalid">(
+  const [state, setState] = useState<"checking" | "pending" | "invalid" | "unchecked">(
     token === null ? "invalid" : "checking",
   );
   const [values, setValues] = useState({ password: "", confirm: "" });
@@ -28,21 +29,23 @@ export default function View() {
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  // The check runs whenever the state is `checking`: on mount, and again after "Try again".
+  const checking = state === "checking";
   useEffect(() => {
-    if (token === null) return undefined;
+    if (token === null || !checking) return undefined;
     let active = true;
     data.session("password_reset_check", { token }).then(
       (answer) => {
         if (active) setState(answer.token_state === "pending" ? "pending" : "invalid");
       },
       () => {
-        if (active) setState("invalid");
+        if (active) setState("unchecked");
       },
     );
     return () => {
       active = false;
     };
-  }, [data, token]);
+  }, [data, token, checking]);
 
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
@@ -76,6 +79,19 @@ export default function View() {
             {t("auth.reset.invalid")}
           </p>
           <Link to="/admin/forgot-password">{t("auth.reset.requestNew")}</Link>
+        </div>
+      ) : state === "unchecked" ? (
+        <div className="flex flex-col items-start gap-4">
+          <p role="alert" className="text-base text-danger">
+            {t("error.actionFailed")}
+          </p>
+          <Button
+            onClick={() => {
+              setState("checking");
+            }}
+          >
+            {t("common.tryAgain")}
+          </Button>
         </div>
       ) : state === "pending" ? (
         <form className="flex flex-col gap-4" onSubmit={(event) => void submit(event)}>

@@ -116,6 +116,9 @@ function ErrorSummary({
 
 /** The fields of one tab or of the whole form. */
 const FieldList = memo(function FieldList({ fields }: { fields: readonly FieldDescription[] }) {
+  // Behind `memo`, a language switch reaches this list only through its own subscription
+  // (admin-architecture.md 9.5).
+  useLanguage();
   return (
     <div className="flex flex-col gap-6">
       {fields.map((field) => (

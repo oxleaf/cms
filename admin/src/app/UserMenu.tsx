@@ -1,10 +1,12 @@
 import { UserRound } from "lucide-react";
 import { useContext } from "react";
 import { DataContext } from "../data/context";
+import { AdminError } from "../data/errors";
 import { useSession } from "../data/session";
 import { t } from "../i18n";
 import { Icon } from "../ui/Icon";
 import { Menu } from "../ui/Menu";
+import { useToasts } from "../ui/Toast";
 import { useAdminRouter } from "./adminRouter";
 import { setFlash } from "./flash";
 
@@ -13,13 +15,33 @@ export interface SignOutTarget {
   assign(url: string): void;
 }
 
-/** The user menu of the header: account settings, agent tokens and sign out. */
+/**
+ * The user menu of the header: account settings, agent tokens and sign out. Signing out leaves the
+ * screen only once the session has ended (or had already ended: `unauthenticated`); any other
+ * failure shows `error.actionFailed` with "Try again" and stays (admin-architecture.md 11.1).
+ */
 export function UserMenu({ location = window.location }: { location?: SignOutTarget }) {
   const session = useSession();
   const router = useAdminRouter();
   const data = useContext(DataContext);
+  const toasts = useToasts();
   if (session === null) return null;
   const name = session.user.name;
+  const signOut = async (): Promise<void> => {
+    try {
+      await data?.session("sign_out", {});
+    } catch (failure) {
+      if (!(failure instanceof AdminError && failure.kind === "unauthenticated")) {
+        console.error(failure);
+        toasts.persistent(t("error.actionFailed"), () => {
+          void signOut();
+        });
+        return;
+      }
+    }
+    setFlash("signedOut");
+    location.assign("/admin/login");
+  };
   return (
     <Menu
       label={t("nav.userMenu", { name })}
@@ -45,14 +67,7 @@ export function UserMenu({ location = window.location }: { location?: SignOutTar
         {
           label: t("nav.signOut"),
           onSelect: () => {
-            void (async () => {
-              try {
-                await data?.session("sign_out", {});
-              } finally {
-                setFlash("signedOut");
-                location.assign("/admin/login");
-              }
-            })();
+            void signOut();
           },
         },
       ]}
