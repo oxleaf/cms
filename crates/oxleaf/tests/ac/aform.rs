@@ -22,6 +22,22 @@ fn problem(path: &str, key: &str, tier: &str, args: Value) -> Value {
     json!({ "path": path, "key": key, "tier": tier, "args": args })
 }
 
+/// A field path string from its segments; a segment that names a fixture block or item (`uid.…`)
+/// stands for its identifier.
+fn path_of(segments: &[&str]) -> String {
+    segments
+        .iter()
+        .map(|segment| {
+            if segment.starts_with("uid.") {
+                fixture_id(segment).to_string()
+            } else {
+                (*segment).to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
 #[laravel::test]
 async fn ac_aform_14_the_validation_vectors_hold_the_problems_of_the_validator() {
     oxleaf::testing::skip_unless_db!(Db::Sqlite);
@@ -126,6 +142,528 @@ async fn ac_aform_14_the_validation_vectors_hold_the_problems_of_the_validator()
                 ),
                 problem("seo.legacy", "validation.unknownField", "save", json!({})),
             ],
+        ),
+        // The parity vectors of 12.4: each rule family the admin's validator implements.
+        (
+            "V13",
+            vec![
+                problem("title", "validation.singleLine", "save", json!({})),
+                problem("summary", "validation.controlCharacter", "save", json!({})),
+            ],
+        ),
+        ("V14", vec![]),
+        (
+            "V15",
+            vec![
+                problem("title", "validation.type", "save", json!({})),
+                problem("category", "validation.type", "save", json!({})),
+                problem("tags", "validation.type", "save", json!({})),
+                problem("featured", "validation.type", "save", json!({})),
+                problem(
+                    "reading_time",
+                    "validation.intRange",
+                    "save",
+                    json!({ "max": 60, "min": 1 }),
+                ),
+                problem("author_email", "validation.type", "save", json!({})),
+                problem("hero_image", "validation.type", "save", json!({})),
+                problem("body", "validation.type", "save", json!({})),
+                problem("cta", "validation.type", "save", json!({})),
+                problem("seo", "validation.type", "save", json!({})),
+            ],
+        ),
+        ("V16", vec![]),
+        (
+            "V17",
+            vec![
+                problem("format", "validation.option", "save", json!({})),
+                problem("tags", "validation.option", "save", json!({})),
+                problem("related", "validation.duplicate", "save", json!({})),
+            ],
+        ),
+        (
+            "V18",
+            vec![
+                problem("format", "validation.option", "save", json!({})),
+                problem(
+                    "related",
+                    "validation.maxChoices",
+                    "save",
+                    json!({ "max": 3 }),
+                ),
+            ],
+        ),
+        ("V19", vec![]),
+        ("V20", vec![]),
+        (
+            "V21",
+            vec![problem(
+                "published_at",
+                "validation.dateTime",
+                "save",
+                json!({}),
+            )],
+        ),
+        (
+            "V22",
+            vec![problem(
+                "published_at",
+                "validation.dateTime",
+                "save",
+                json!({}),
+            )],
+        ),
+        (
+            "V23",
+            vec![problem(
+                "published_at",
+                "validation.dateTime",
+                "save",
+                json!({}),
+            )],
+        ),
+        (
+            "V24",
+            vec![
+                problem(
+                    &path_of(&["items", "uid.menuItem1", "link"]),
+                    "validation.url",
+                    "save",
+                    json!({}),
+                ),
+                problem(
+                    &path_of(&["items", "uid.menuItem2", "link"]),
+                    "validation.phone",
+                    "save",
+                    json!({}),
+                ),
+            ],
+        ),
+        (
+            "V25",
+            vec![
+                problem(
+                    &path_of(&["items", "uid.menuItem1", "link"]),
+                    "validation.type",
+                    "save",
+                    json!({}),
+                ),
+                problem(
+                    &path_of(&["items", "uid.menuItem2", "link"]),
+                    "validation.type",
+                    "save",
+                    json!({}),
+                ),
+                problem(
+                    &path_of(&["items", "uid.menuItem3", "link"]),
+                    "validation.maxLength",
+                    "save",
+                    json!({ "max": 200 }),
+                ),
+                problem(
+                    &path_of(&["items", "uid.menuItem4", "link"]),
+                    "validation.required",
+                    "publish",
+                    json!({}),
+                ),
+            ],
+        ),
+        (
+            "V26",
+            vec![
+                problem(
+                    &path_of(&["items", "uid.menuItem1", "link"]),
+                    "validation.controlCharacter",
+                    "save",
+                    json!({}),
+                ),
+                problem(
+                    &path_of(&["items", "uid.menuItem2", "link"]),
+                    "validation.url",
+                    "save",
+                    json!({}),
+                ),
+                problem(
+                    &path_of(&["items", "uid.menuItem3", "link"]),
+                    "validation.url",
+                    "save",
+                    json!({}),
+                ),
+                problem(
+                    &path_of(&["items", "uid.menuItem4", "link"]),
+                    "validation.type",
+                    "save",
+                    json!({}),
+                ),
+            ],
+        ),
+        (
+            "V27",
+            vec![
+                problem(
+                    &path_of(&["items", "uid.menuItem2", "link"]),
+                    "validation.email",
+                    "save",
+                    json!({}),
+                ),
+                problem(
+                    &path_of(&["items", "uid.menuItem3", "link"]),
+                    "validation.email",
+                    "save",
+                    json!({}),
+                ),
+            ],
+        ),
+        (
+            "V28",
+            vec![problem("items", "blocks.max", "save", json!({ "max": 8 }))],
+        ),
+        (
+            "V29",
+            vec![problem(
+                &path_of(&["social_links", "uid.socialGithub", "network"]),
+                "validation.required",
+                "publish",
+                json!({}),
+            )],
+        ),
+        (
+            "V30",
+            vec![
+                problem(
+                    &path_of(&["blocks", "uid.aboutHero", "images"]),
+                    "validation.minItems",
+                    "publish",
+                    json!({ "min": 2 }),
+                ),
+                problem(
+                    &path_of(&["blocks", "uid.aboutQuote", "images"]),
+                    "validation.duplicate",
+                    "save",
+                    json!({}),
+                ),
+            ],
+        ),
+        (
+            "V31",
+            vec![
+                problem(
+                    &path_of(&["blocks", "uid.aboutHero", "images"]),
+                    "validation.duplicate",
+                    "save",
+                    json!({}),
+                ),
+                problem(
+                    &path_of(&["blocks", "uid.aboutHero", "images"]),
+                    "blocks.max",
+                    "save",
+                    json!({ "max": 6 }),
+                ),
+            ],
+        ),
+        (
+            "V32",
+            vec![
+                problem("blocks", "validation.uid", "save", json!({})),
+                problem(
+                    &path_of(&["blocks", "uid.aboutHero"]),
+                    "blocks.notAllowed",
+                    "save",
+                    json!({ "block": "column" }),
+                ),
+            ],
+        ),
+        (
+            "V33",
+            vec![
+                problem("blocks", "validation.uid", "save", json!({})),
+                problem(
+                    &path_of(&["blocks", "uid.aboutHero"]),
+                    "validation.uid",
+                    "save",
+                    json!({}),
+                ),
+            ],
+        ),
+        (
+            "V34",
+            vec![problem(
+                &path_of(&["blocks", "uid.aboutColumns", "columns"]),
+                "blocks.max",
+                "save",
+                json!({ "max": 4 }),
+            )],
+        ),
+        (
+            "V35",
+            vec![
+                problem(
+                    &path_of(&["blocks", "uid.aboutText", "body"]),
+                    "validation.richText",
+                    "save",
+                    json!({ "at": "/content/0", "reason": "unknown_node" }),
+                ),
+                problem(
+                    &path_of(&[
+                        "blocks",
+                        "uid.aboutColumns",
+                        "columns",
+                        "uid.aboutColumn1",
+                        "content",
+                        "uid.aboutColumn1Text",
+                        "body",
+                    ]),
+                    "validation.richText",
+                    "save",
+                    json!({ "at": "/content/0", "reason": "node_not_allowed" }),
+                ),
+                problem(
+                    &path_of(&[
+                        "blocks",
+                        "uid.aboutColumns",
+                        "columns",
+                        "uid.aboutColumn2",
+                        "content",
+                        "uid.aboutColumn2Text",
+                        "body",
+                    ]),
+                    "validation.richText",
+                    "save",
+                    json!({ "at": "/content/0/content/0", "reason": "mark_not_allowed" }),
+                ),
+            ],
+        ),
+        (
+            "V36",
+            vec![
+                problem(
+                    &path_of(&["blocks", "uid.aboutText", "body"]),
+                    "validation.richText",
+                    "save",
+                    json!({ "at": "/content/0", "reason": "invalid_attr" }),
+                ),
+                problem(
+                    &path_of(&[
+                        "blocks",
+                        "uid.aboutColumns",
+                        "columns",
+                        "uid.aboutColumn1",
+                        "content",
+                        "uid.aboutColumn1Text",
+                        "body",
+                    ]),
+                    "validation.richText",
+                    "save",
+                    json!({ "at": "/content/0", "reason": "invalid_content" }),
+                ),
+                problem(
+                    &path_of(&[
+                        "blocks",
+                        "uid.aboutColumns",
+                        "columns",
+                        "uid.aboutColumn2",
+                        "content",
+                        "uid.aboutColumn2Text",
+                        "body",
+                    ]),
+                    "validation.richText",
+                    "save",
+                    json!({ "at": "/content/0", "reason": "invalid_content" }),
+                ),
+            ],
+        ),
+        (
+            "V37",
+            vec![
+                problem(
+                    &path_of(&["blocks", "uid.aboutText", "body"]),
+                    "validation.richText",
+                    "save",
+                    json!({ "at": "/content/0/content/0", "reason": "invalid_text" }),
+                ),
+                problem(
+                    &path_of(&[
+                        "blocks",
+                        "uid.aboutColumns",
+                        "columns",
+                        "uid.aboutColumn1",
+                        "content",
+                        "uid.aboutColumn1Text",
+                        "body",
+                    ]),
+                    "validation.richText",
+                    "save",
+                    json!({ "at": "/content/0/content/0", "reason": "unknown_mark" }),
+                ),
+                problem(
+                    &path_of(&[
+                        "blocks",
+                        "uid.aboutColumns",
+                        "columns",
+                        "uid.aboutColumn2",
+                        "content",
+                        "uid.aboutColumn2Text",
+                        "body",
+                    ]),
+                    "validation.richText",
+                    "save",
+                    json!({ "at": "", "reason": "not_a_document" }),
+                ),
+            ],
+        ),
+        (
+            "V38",
+            vec![
+                problem(
+                    &path_of(&["blocks", "uid.aboutText", "body"]),
+                    "validation.url",
+                    "save",
+                    json!({}),
+                ),
+                problem(
+                    &path_of(&[
+                        "blocks",
+                        "uid.aboutColumns",
+                        "columns",
+                        "uid.aboutColumn1",
+                        "content",
+                        "uid.aboutColumn1Text",
+                        "body",
+                    ]),
+                    "validation.richText",
+                    "save",
+                    json!({ "at": "/content/0/content/0", "reason": "invalid_attr" }),
+                ),
+                problem(
+                    &path_of(&[
+                        "blocks",
+                        "uid.aboutColumns",
+                        "columns",
+                        "uid.aboutColumn2",
+                        "content",
+                        "uid.aboutColumn2Text",
+                        "body",
+                    ]),
+                    "validation.controlCharacter",
+                    "save",
+                    json!({}),
+                ),
+            ],
+        ),
+        (
+            "V39",
+            vec![
+                problem(
+                    &path_of(&["blocks", "uid.aboutText", "body"]),
+                    "validation.richText",
+                    "save",
+                    json!({ "at": "/content/0", "reason": "invalid_attr" }),
+                ),
+                problem(
+                    &path_of(&[
+                        "blocks",
+                        "uid.aboutColumns",
+                        "columns",
+                        "uid.aboutColumn1",
+                        "content",
+                        "uid.aboutColumn1Text",
+                        "body",
+                    ]),
+                    "validation.required",
+                    "publish",
+                    json!({}),
+                ),
+            ],
+        ),
+        (
+            "V40",
+            vec![
+                problem(
+                    &path_of(&["blocks", "uid.aboutText", "body"]),
+                    "validation.richText",
+                    "save",
+                    json!({ "at": "/content/0/content/0/content/0", "reason": "invalid_content" }),
+                ),
+                problem(
+                    &path_of(&[
+                        "blocks",
+                        "uid.aboutColumns",
+                        "columns",
+                        "uid.aboutColumn1",
+                        "content",
+                        "uid.aboutColumn1Text",
+                        "body",
+                    ]),
+                    "validation.richText",
+                    "save",
+                    json!({ "at": "/content/0", "reason": "invalid_content" }),
+                ),
+                problem(
+                    &path_of(&[
+                        "blocks",
+                        "uid.aboutColumns",
+                        "columns",
+                        "uid.aboutColumn2",
+                        "content",
+                        "uid.aboutColumn2Text",
+                        "body",
+                    ]),
+                    "validation.richText",
+                    "save",
+                    json!({ "at": "/content/0/content/0", "reason": "invalid_attr" }),
+                ),
+            ],
+        ),
+        (
+            "V41",
+            vec![problem(
+                &path_of(&["blocks", "uid.aboutText", "body"]),
+                "validation.richText",
+                "save",
+                json!({ "at": "/content/0".repeat(33), "reason": "too_deep" }),
+            )],
+        ),
+        (
+            "V42",
+            vec![
+                problem("published_at", "validation.dateTime", "save", json!({})),
+                problem(
+                    "published_at",
+                    "validation.controlCharacter",
+                    "save",
+                    json!({}),
+                ),
+                problem("format", "validation.option", "save", json!({})),
+                problem("format", "validation.controlCharacter", "save", json!({})),
+                problem("tags", "validation.option", "save", json!({})),
+                problem("tags", "validation.controlCharacter", "save", json!({})),
+                problem("author_email", "validation.email", "save", json!({})),
+                problem(
+                    "author_email",
+                    "validation.controlCharacter",
+                    "save",
+                    json!({}),
+                ),
+                problem("related", "validation.type", "save", json!({})),
+                problem("related", "validation.controlCharacter", "save", json!({})),
+            ],
+        ),
+        (
+            "V43",
+            vec![
+                problem("blocks", "validation.type", "save", json!({})),
+                problem(
+                    &path_of(&["blocks", "uid.aboutQuote"]),
+                    "blocks.notAllowed",
+                    "save",
+                    json!({ "block": null }),
+                ),
+                problem("seo.no_index", "validation.type", "save", json!({})),
+            ],
+        ),
+        (
+            "V44",
+            vec![problem("items", "validation.type", "save", json!({}))],
         ),
     ]);
 

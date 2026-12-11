@@ -35,7 +35,7 @@ function hasValueAt(fields: Record<string, unknown>, path: string): boolean {
 }
 
 test("AC-AFORM-15 the client validator reports exactly the problems of every validation vector", () => {
-  expect(vectors.validation.length).toBe(12);
+  expect(vectors.validation.length).toBe(44);
   let unknownKeys = 0;
   for (const vector of vectors.validation) {
     const values = { slug: vector.slug ?? "", fields: vector.fields };

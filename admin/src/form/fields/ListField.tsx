@@ -22,6 +22,7 @@ import { pickLabel, t, useLanguage } from "../../i18n";
 import { Button } from "../../ui/Button";
 import { cloneWithNewUids, insertAt, moveTo, newItem, removeByUid } from "../blocks/ops";
 import { ItemCard } from "../blocks/ItemCard";
+import { takeExpand, useExpandOnReveal } from "../blocks/reveal";
 import { itemSummary } from "../blocks/summary";
 import {
   controlId,
@@ -31,12 +32,17 @@ import {
   useFormContext,
   useRenderProbe,
 } from "../Field";
-import { childPath } from "../paths";
+import { childPath, formatFieldPath } from "../paths";
 import type { FieldProps } from "../registry";
 import type { FieldPath, StoredItem } from "../types";
 
 /** Up to this many items a list starts expanded. */
 const EXPANDED_UP_TO = 10;
+
+/** The collapse entries that expand the items `uids`. */
+function expanded(uids: readonly string[]): Record<string, boolean> {
+  return Object.fromEntries(uids.map((uid) => [uid, false] as const));
+}
 
 function itemsOf(value: unknown): StoredItem[] {
   return Array.isArray(value)
@@ -92,7 +98,16 @@ export function ListField(props: FieldProps) {
   const label = group === null ? "" : pickLabel(group.label, language);
   const max = typeof props.field.options["max"] === "number" ? props.field.options["max"] : null;
   const atMax = max !== null && items.length >= max;
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  // A failed save or publish expands the items with problems; a summary link expands the item on
+  // its path (UX 5.9), as in a blocks field.
+  const revealKey = `${idPrefix ?? ""}${formatFieldPath(props.path)}`;
+  const uids = () => current().map((item) => item["_uid"]);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() =>
+    expanded(takeExpand(form, revealKey, props.path, uids())),
+  );
+  useExpandOnReveal(form, revealKey, props.path, uids, (list) => {
+    setCollapsed((previous) => ({ ...previous, ...expanded(list) }));
+  });
   const focusItem = useRef<string | null>(null);
   const moved = useRef(false);
   const editable = !props.disabled;

@@ -9,7 +9,8 @@ export interface SelectControlOption {
 
 /**
  * A select without its own label: a `combobox` button with a `listbox` of options, named by the
- * element `labelledBy` points at. `value` `null` shows `placeholder`.
+ * element `labelledBy` points at. `value` `null` shows `placeholder`, or the label of `empty`: an
+ * empty first option that chooses no value.
  */
 export function SelectControl({
   id,
@@ -20,6 +21,7 @@ export function SelectControl({
   value,
   options,
   placeholder,
+  empty,
   onValueChange,
   onBlur,
   disabled,
@@ -32,17 +34,25 @@ export function SelectControl({
   value: string | null;
   options: readonly SelectControlOption[];
   placeholder?: string;
+  /** An empty first option with this label; choosing it calls `onChoose`. */
+  empty?: { label: string; onChoose: () => void };
   onValueChange: (value: string) => void;
   onBlur?: () => void;
   disabled?: boolean;
 }) {
   const selected = options.find((option) => option.value === value);
+  const items: readonly { value: string | null; label: string }[] =
+    empty === undefined ? options : [{ value: null, label: empty.label }, ...options];
   return (
     <Base.Root
-      items={options}
+      items={items}
       value={value}
       disabled={disabled}
       onValueChange={(next) => {
+        if (next === null) {
+          empty?.onChoose();
+          return;
+        }
         const option = options.find((candidate) => candidate.value === next);
         if (option !== undefined) onValueChange(option.value);
       }}
@@ -57,7 +67,7 @@ export function SelectControl({
         className="flex h-8 w-full max-w-sm items-center justify-between gap-3 rounded-md border border-border-strong bg-surface px-2.5 text-base text-text aria-invalid:border-danger data-disabled:bg-surface-sunken"
       >
         <span className={selected === undefined ? "text-muted" : undefined}>
-          {selected?.label ?? placeholder ?? ""}
+          {selected?.label ?? (value === null ? empty?.label : undefined) ?? placeholder ?? ""}
         </span>
         <Base.Icon>
           <Icon icon={ChevronDown} name="chevron-down" />
@@ -67,9 +77,9 @@ export function SelectControl({
         <Base.Positioner sideOffset={4} className="z-20">
           <Base.Popup className="min-w-(--anchor-width) rounded-lg border border-border-default bg-surface-raised py-1 text-text shadow-overlay">
             <Base.List>
-              {options.map((option) => (
+              {items.map((option) => (
                 <Base.Item
-                  key={option.value}
+                  key={option.value === null ? "empty" : `option-${option.value}`}
                   value={option.value}
                   className="grid cursor-default grid-cols-[1rem_1fr] items-center gap-2 px-2.5 py-1.5 text-base data-highlighted:bg-accent-subtle"
                 >

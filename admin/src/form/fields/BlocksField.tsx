@@ -14,7 +14,7 @@ import {
   sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { blockOf, type BlockDescription, type FieldDescription } from "../../data/schema";
 import { pickLabel, t, useLanguage } from "../../i18n";
 import { focusWhenPresent } from "../../lib/focus";
@@ -37,6 +37,7 @@ import {
 } from "../blocks/collapse";
 import { ItemCard } from "../blocks/ItemCard";
 import { cloneWithNewUids, insertAt, moveTo, newBlock, removeByUid } from "../blocks/ops";
+import { takeExpand, useExpandOnReveal } from "../blocks/reveal";
 import { SortableItem, useReorderAnnouncements } from "../blocks/sortable";
 import { blockSummary } from "../blocks/summary";
 import {
@@ -47,8 +48,8 @@ import {
   useFormContext,
   useRenderProbe,
 } from "../Field";
-import { isVisible, type FormState, type LeafForm } from "../model";
-import { childPath, formatFieldPath, startsWith } from "../paths";
+import { useFormState } from "../model";
+import { childPath, formatFieldPath, toFormName } from "../paths";
 import type { FieldProps } from "../registry";
 import type { FieldPath, StoredBlock } from "../types";
 
@@ -67,33 +68,6 @@ function strings(value: unknown): string[] {
   return Array.isArray(value)
     ? (value as unknown[]).filter((item): item is string => typeof item === "string")
     : [];
-}
-
-/**
- * Which form events a blocks field has handled, by field path: a failed attempt (it expands the
- * blocks with problems) and a revealed path (it expands the path's blocks). A field mounted after
- * the event, inside a block that just expanded, still handles it.
- */
-const handled = new WeakMap<LeafForm, Map<string, { focus: number; reveal: number }>>();
-
-function handledOf(form: LeafForm, key: string): { focus: number; reveal: number } {
-  let byField = handled.get(form);
-  if (byField === undefined) {
-    byField = new Map();
-    handled.set(form, byField);
-  }
-  let entry = byField.get(key);
-  if (entry === undefined) {
-    entry = { focus: 0, reveal: 0 };
-    byField.set(key, entry);
-  }
-  return entry;
-}
-
-function hasVisibleProblem(state: FormState, path: FieldPath): boolean {
-  return state.problems.some(
-    (problem) => startsWith(problem.path, path) && isVisible(state, problem),
-  );
 }
 
 /**
@@ -137,48 +111,17 @@ export function BlocksField(props: FieldProps) {
   };
 
   // A failed save or publish expands the blocks with problems; a summary link expands the blocks
-  // on its path. A field mounted after such an event (inside a block that just expanded) handles it
-  // when it starts.
-  const pending = (): string[] => {
-    const state = form.getState();
-    const done = handledOf(form, `${idPrefix ?? ""}${pathKey}`);
-    const expand: string[] = [];
-    const list = blocksOf(form.getValue(props.name));
-    if (state.summaryFocus > done.focus) {
-      done.focus = state.summaryFocus;
-      for (const block of list) {
-        if (hasVisibleProblem(state, childPath(props.path, { uid: block["_uid"] })))
-          expand.push(block["_uid"]);
-      }
-    }
-    if (state.revealSeq > done.reveal) {
-      done.reveal = state.revealSeq;
-      const revealed = state.revealed;
-      if (revealed !== null) {
-        for (const block of list) {
-          if (startsWith(revealed, childPath(props.path, { uid: block["_uid"] })))
-            expand.push(block["_uid"]);
-        }
-      }
-    }
-    return expand;
-  };
+  // on its path (UX 5.9). A field mounted after such an event (inside a block that just expanded)
+  // handles it when it starts.
+  const revealKey = `${idPrefix ?? ""}${pathKey}`;
+  const uids = () => current().map((block) => block["_uid"]);
   const [collapse, setCollapse] = useState(() => {
-    const expand = pending();
+    const expand = takeExpand(form, revealKey, props.path, uids());
     return expand.length > 0 ? writeCollapseMany(key, expand, false) : readCollapse(key);
   });
-  const handle = useRef(pending);
-  useLayoutEffect(() => {
-    handle.current = pending;
+  useExpandOnReveal(form, revealKey, props.path, uids, (expand) => {
+    setCollapse(writeCollapseMany(key, expand, false));
   });
-  useEffect(
-    () =>
-      form.subscribe(() => {
-        const expand = handle.current();
-        if (expand.length > 0) setCollapse(writeCollapseMany(key, expand, false));
-      }),
-    [form, key],
-  );
 
   const expandBlock = (uid: string) => {
     setCollapse(writeCollapse(key, uid, false));
@@ -228,10 +171,15 @@ export function BlocksField(props: FieldProps) {
     const { list, removed, index } = removeByUid(current(), block["_uid"]);
     setValue(list);
     const label = labelOf(block["_type"]);
+    const fieldPath = props.path;
     toasts.success(t("field.removed", { label }), {
       label: t("field.undo"),
+      // The field is found by its stable path when "Undo" is activated: an ancestor block may have
+      // moved or gone since, and the field's name holds the indexes of the moment of removal.
       onClick: () => {
-        setValue(insertAt(current(), removed, index));
+        const name = toFormName(fieldPath, form.values);
+        if (name === null) return;
+        form.setValue(name, insertAt(blocksOf(form.getValue(name)), removed, index));
       },
     });
     const next = list[index] ?? list[index - 1];
@@ -259,6 +207,9 @@ export function BlocksField(props: FieldProps) {
     if (block === null) return;
     setValue([...current(), block]);
     expandBlock(block["_uid"]);
+    // A block copied on another leaf or site can refer to leaves and assets this form's reference
+    // store does not know yet.
+    void form.resolveRefs();
   };
 
   const ids = blocks.map((block) => block["_uid"]);
@@ -472,6 +423,8 @@ function BlockItem({
   onRemove: () => void;
 }) {
   const { form } = useFormContext();
+  // The summary reads the reference store (an asset's filename).
+  useFormState(form, (state) => state.refsVersion);
   const description = blockOf(form.schema, block["_type"]);
   const path = childPath(fieldPath, { uid: block["_uid"] });
   // Inserting, duplicating and removing move focus themselves: the menu gives none back.

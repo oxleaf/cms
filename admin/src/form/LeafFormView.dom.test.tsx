@@ -1,16 +1,16 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, expect, test } from "vitest";
-import { contentTypeOf } from "../data/schema";
+import { contentTypeOf, groupOf, type SchemaDescription } from "../data/schema";
 import { AdminError } from "../data/errors";
 import { setMessages, t } from "../i18n";
 import english from "../i18n/locales/en.json";
 import { createDataStub } from "../../tests/stubs/data";
 import { FormProviders } from "../../tests/stubs/providers";
-import { id, leafForm, uxSchema } from "../../tests/ux";
+import { id, leafForm, uxDocument, uxSchema } from "../../tests/ux";
 import { RenderProbeContext } from "./Field";
 import { LeafFormView } from "./LeafFormView";
-import type { LeafForm } from "./model";
+import { createLeafForm, type LeafForm } from "./model";
 import { formatFieldPath } from "./paths";
 
 /** The component the registry holds for each field type. */
@@ -192,5 +192,109 @@ test("AC-AFORM-18 server problems attach to their fields, are listed, and fall w
   expect(within(updated).getAllByRole("listitem")).toHaveLength(2);
   expect(title.getAttribute("aria-invalid")).toBeNull();
   expect(screen.queryByText("Use 120 characters or fewer.")).toBeNull();
+  form.destroy();
+});
+
+/** The Main menu with eleven items, the last with a label over its maximum of 40 characters. */
+function longMenu(): { form: LeafForm; schema: SchemaDescription; long: string } {
+  const schema = structuredClone(uxSchema);
+  const items = contentTypeOf(schema, "menu")?.fields.find((field) => field.handle === "items");
+  if (items === undefined || groupOf(schema, "menu-item") === null) throw new Error("no menu");
+  // Without a maximum, so the only problem is the one inside the last item.
+  Object.assign(items, { options: { ...items.options, max: null } });
+  const doc = uxDocument("leaf.mainMenu@demo-en");
+  const long = `Too long ${"x".repeat(32)}`;
+  const added = Array.from({ length: 7 }, (_, index) => ({
+    _uid: crypto.randomUUID(),
+    label: index === 6 ? long : `Item ${String(index + 5)}`,
+    link: { type: "url", url: "https://oxleaf.test", new_tab: false, text: null },
+  }));
+  const fields = { ...doc.fields, items: [...(doc.fields["items"] as unknown[]), ...added] };
+  const form = createLeafForm({
+    schema,
+    contentType: doc.content_type,
+    values: { slug: doc.slug ?? "", fields },
+    baseVersion: doc.version,
+    site: doc.site,
+    leaf: doc.leaf,
+  });
+  return { form, schema, long };
+}
+
+function renderWith(form: LeafForm, schema: SchemaDescription, tab?: string) {
+  const view = (selected?: string) => (
+    <FormProviders schema={schema}>
+      <LeafFormView
+        form={form}
+        {...(selected === undefined ? {} : { tab: selected })}
+        title="Form"
+        readOnly={false}
+        editShared
+        groupName="Oxleaf Demo"
+        leaf={form.leaf}
+      />
+    </FormProviders>
+  );
+  const result = render(view(tab));
+  return {
+    rerender: (selected?: string) => {
+      result.rerender(view(selected));
+    },
+  };
+}
+
+test("a failed save expands a collapsed list item with a problem, and its summary link expands it again and focuses the field", async () => {
+  const { form, schema, long } = longMenu();
+  renderWith(form, schema);
+  const item = screen.getByRole("group", { name: `Menu item: ${long}` });
+  expect(
+    within(item).getByRole("button", { name: "Expand Menu item" }).getAttribute("aria-expanded"),
+  ).toBe("false");
+  expect(within(item).queryByRole("textbox", { name: "Label" })).toBeNull();
+
+  expect(await form.saveNow()).toBe(false);
+  await waitFor(() => {
+    expect(within(item).getByRole("textbox", { name: "Label" })).toBeTruthy();
+  });
+  expect(
+    within(item).getByRole("button", { name: "Collapse Menu item" }).getAttribute("aria-expanded"),
+  ).toBe("true");
+  // The other collapsed items stay collapsed.
+  const first = screen.getByRole("group", { name: "Menu item: Home" });
+  expect(within(first).queryByRole("textbox", { name: "Label" })).toBeNull();
+
+  await userEvent.click(within(item).getByRole("button", { name: "Collapse Menu item" }));
+  expect(within(item).queryByRole("textbox", { name: "Label" })).toBeNull();
+  const region = screen.getByRole("region", { name: t("validation.summary", { n: 1 }) });
+  await userEvent.click(
+    within(region).getByRole("link", { name: "Items › Label: Use 40 characters or fewer." }),
+  );
+  await waitFor(() => {
+    expect(document.activeElement).toBe(within(item).getByRole("textbox", { name: "Label" }));
+  });
+  form.destroy();
+});
+
+test("a summary link whose field does not show in time does not take focus on a later render", async () => {
+  const form = leafForm("leaf.helloOxleaf@demo-en");
+  form.setValue("fields.seo.meta_title", "a".repeat(61));
+  // The screen keeps the Content tab: the link's field on SEO never shows.
+  const { rerender } = renderWith(form, uxSchema, "content");
+  expect(await form.saveNow()).toBe(false);
+  const region = await screen.findByRole("region", { name: t("validation.summary", { n: 1 }) });
+  const link = within(region).getByRole("link", {
+    name: "SEO › Meta title: Use 60 characters or fewer.",
+  });
+  await userEvent.click(link);
+  // More than the 120 frames the form view tries for.
+  for (let frame = 0; frame < 130; frame += 1) {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  }
+  link.focus();
+
+  rerender("seo");
+  await screen.findByRole("textbox", { name: "Meta title" });
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  expect(document.activeElement).toBe(link);
   form.destroy();
 });

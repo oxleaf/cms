@@ -1067,6 +1067,3076 @@
       },
       "id": "V12",
       "slug": "about"
+    },
+    {
+      "content_type": "article",
+      "expected": [
+        {
+          "args": {},
+          "key": "validation.singleLine",
+          "path": "title",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.controlCharacter",
+          "path": "summary",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "author_email": "ada@oxleaf.test",
+        "body": {
+          "content": [
+            {
+              "content": [
+                {
+                  "text": "Welcome to Oxleaf.",
+                  "type": "text"
+                }
+              ],
+              "type": "paragraph"
+            }
+          ],
+          "type": "doc"
+        },
+        "category": "74250dfc-f878-5b92-a556-081a30c2a3e3",
+        "cta": null,
+        "featured": true,
+        "format": "standard",
+        "hero_image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+        "published_at": "2026-11-21T08:30:00Z",
+        "reading_time": 3,
+        "related": [
+          "1e2ff927-74cc-54d2-b2bc-12792e317e7f"
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+          "no_index": false,
+          "og_image": null
+        },
+        "summary": "Tab\tand\u0007bell",
+        "tags": [
+          "news"
+        ],
+        "title": "Hello\nOxleaf"
+      },
+      "id": "V13",
+      "slug": "hello-oxleaf"
+    },
+    {
+      "content_type": "article",
+      "expected": [],
+      "fields": {
+        "author_email": "  ada@oxleaf.test  ",
+        "body": {
+          "content": [
+            {
+              "content": [
+                {
+                  "text": "Welcome to Oxleaf.",
+                  "type": "text"
+                }
+              ],
+              "type": "paragraph"
+            }
+          ],
+          "type": "doc"
+        },
+        "category": "74250dfc-f878-5b92-a556-081a30c2a3e3",
+        "cta": null,
+        "featured": true,
+        "format": "standard",
+        "hero_image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+        "published_at": "2026-11-21T08:30:00Z",
+        "reading_time": 60.0,
+        "related": [
+          "1e2ff927-74cc-54d2-b2bc-12792e317e7f"
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "Hello Oxleaf",
+          "no_index": false,
+          "og_image": null
+        },
+        "summary": "a\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\na\r\n",
+        "tags": [
+          "news"
+        ],
+        "title": "Hello Oxleaf"
+      },
+      "id": "V14",
+      "slug": "hello-oxleaf"
+    },
+    {
+      "content_type": "article",
+      "expected": [
+        {
+          "args": {},
+          "key": "validation.type",
+          "path": "title",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.type",
+          "path": "category",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.type",
+          "path": "tags",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.type",
+          "path": "featured",
+          "tier": "save"
+        },
+        {
+          "args": {
+            "max": 60,
+            "min": 1
+          },
+          "key": "validation.intRange",
+          "path": "reading_time",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.type",
+          "path": "author_email",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.type",
+          "path": "hero_image",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.type",
+          "path": "body",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.type",
+          "path": "cta",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.type",
+          "path": "seo",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "author_email": 5,
+        "body": "text",
+        "category": "not-a-uuid",
+        "cta": "https://oxleaf.test",
+        "featured": "yes",
+        "format": "standard",
+        "hero_image": 5,
+        "published_at": "2026-11-21T08:30:00Z",
+        "reading_time": "5",
+        "related": [
+          "1e2ff927-74cc-54d2-b2bc-12792e317e7f"
+        ],
+        "seo": "x",
+        "summary": "Updated by the content agent.",
+        "tags": "news",
+        "title": 5
+      },
+      "id": "V15",
+      "slug": "hello-oxleaf"
+    },
+    {
+      "content_type": "article",
+      "expected": [],
+      "fields": {
+        "author_email": "",
+        "body": null,
+        "category": "74250dfc-f878-5b92-a556-081a30c2a3e3",
+        "cta": null,
+        "featured": true,
+        "format": "standard",
+        "hero_image": null,
+        "published_at": "2026-11-21T08:30:00Z",
+        "reading_time": null,
+        "related": null,
+        "seo": null,
+        "summary": "Updated by the content agent.",
+        "tags": null,
+        "title": "Hello Oxleaf"
+      },
+      "id": "V16",
+      "slug": "hello-oxleaf"
+    },
+    {
+      "content_type": "article",
+      "expected": [
+        {
+          "args": {},
+          "key": "validation.option",
+          "path": "format",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.option",
+          "path": "tags",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.duplicate",
+          "path": "related",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "author_email": "ada@oxleaf.test",
+        "body": {
+          "content": [
+            {
+              "content": [
+                {
+                  "text": "Welcome to Oxleaf.",
+                  "type": "text"
+                }
+              ],
+              "type": "paragraph"
+            }
+          ],
+          "type": "doc"
+        },
+        "category": "74250dfc-f878-5b92-a556-081a30c2a3e3",
+        "cta": null,
+        "featured": true,
+        "format": "unknown",
+        "hero_image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+        "published_at": "2026-11-21T08:30:00Z",
+        "reading_time": 3,
+        "related": [
+          "1e2ff927-74cc-54d2-b2bc-12792e317e7f",
+          "1e2ff927-74cc-54d2-b2bc-12792e317e7f"
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "Hello Oxleaf",
+          "no_index": false,
+          "og_image": null
+        },
+        "summary": "Updated by the content agent.",
+        "tags": [
+          "news",
+          "bogus"
+        ],
+        "title": "Hello Oxleaf"
+      },
+      "id": "V17",
+      "slug": "hello-oxleaf"
+    },
+    {
+      "content_type": "article",
+      "expected": [
+        {
+          "args": {},
+          "key": "validation.option",
+          "path": "format",
+          "tier": "save"
+        },
+        {
+          "args": {
+            "max": 3
+          },
+          "key": "validation.maxChoices",
+          "path": "related",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "author_email": "ada@oxleaf.test",
+        "body": {
+          "content": [
+            {
+              "content": [
+                {
+                  "text": "Welcome to Oxleaf.",
+                  "type": "text"
+                }
+              ],
+              "type": "paragraph"
+            }
+          ],
+          "type": "doc"
+        },
+        "category": "74250dfc-f878-5b92-a556-081a30c2a3e3",
+        "cta": null,
+        "featured": true,
+        "format": null,
+        "hero_image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+        "published_at": "2026-11-21T08:30:00Z",
+        "reading_time": 3,
+        "related": [
+          "1e2ff927-74cc-54d2-b2bc-12792e317e7f",
+          "141d9483-b8f3-5690-be26-dfb72ac83071",
+          "0c5f9c83-71ba-50c8-b6a1-c03fe3335e88",
+          "bb47682f-c460-514e-944f-1aba82316cb1"
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "Hello Oxleaf",
+          "no_index": false,
+          "og_image": null
+        },
+        "summary": "Updated by the content agent.",
+        "tags": [
+          "news",
+          "news"
+        ],
+        "title": "Hello Oxleaf"
+      },
+      "id": "V18",
+      "slug": "hello-oxleaf"
+    },
+    {
+      "content_type": "article",
+      "expected": [],
+      "fields": {
+        "author_email": "ada@oxleaf.test",
+        "body": {
+          "content": [
+            {
+              "content": [
+                {
+                  "text": "Welcome to Oxleaf.",
+                  "type": "text"
+                }
+              ],
+              "type": "paragraph"
+            }
+          ],
+          "type": "doc"
+        },
+        "category": "74250dfc-f878-5b92-a556-081a30c2a3e3",
+        "cta": null,
+        "featured": true,
+        "format": "standard",
+        "hero_image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+        "published_at": "2026-11-21T09:30:00+01:00",
+        "reading_time": 3,
+        "related": [
+          "1e2ff927-74cc-54d2-b2bc-12792e317e7f"
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "Hello Oxleaf",
+          "no_index": false,
+          "og_image": null
+        },
+        "summary": "Updated by the content agent.",
+        "tags": [
+          "news"
+        ],
+        "title": "Hello Oxleaf"
+      },
+      "id": "V19",
+      "slug": "hello-oxleaf"
+    },
+    {
+      "content_type": "article",
+      "expected": [],
+      "fields": {
+        "author_email": "ada@oxleaf.test",
+        "body": {
+          "content": [
+            {
+              "content": [
+                {
+                  "text": "Welcome to Oxleaf.",
+                  "type": "text"
+                }
+              ],
+              "type": "paragraph"
+            }
+          ],
+          "type": "doc"
+        },
+        "category": "74250dfc-f878-5b92-a556-081a30c2a3e3",
+        "cta": null,
+        "featured": true,
+        "format": "standard",
+        "hero_image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+        "published_at": "2026-11-21t09:30:00.5z",
+        "reading_time": 3,
+        "related": [
+          "1e2ff927-74cc-54d2-b2bc-12792e317e7f"
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "Hello Oxleaf",
+          "no_index": false,
+          "og_image": null
+        },
+        "summary": "Updated by the content agent.",
+        "tags": [
+          "news"
+        ],
+        "title": "Hello Oxleaf"
+      },
+      "id": "V20",
+      "slug": "hello-oxleaf"
+    },
+    {
+      "content_type": "article",
+      "expected": [
+        {
+          "args": {},
+          "key": "validation.dateTime",
+          "path": "published_at",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "author_email": "ada@oxleaf.test",
+        "body": {
+          "content": [
+            {
+              "content": [
+                {
+                  "text": "Welcome to Oxleaf.",
+                  "type": "text"
+                }
+              ],
+              "type": "paragraph"
+            }
+          ],
+          "type": "doc"
+        },
+        "category": "74250dfc-f878-5b92-a556-081a30c2a3e3",
+        "cta": null,
+        "featured": true,
+        "format": "standard",
+        "hero_image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+        "published_at": "2026-02-29T10:00:00Z",
+        "reading_time": 3,
+        "related": [
+          "1e2ff927-74cc-54d2-b2bc-12792e317e7f"
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "Hello Oxleaf",
+          "no_index": false,
+          "og_image": null
+        },
+        "summary": "Updated by the content agent.",
+        "tags": [
+          "news"
+        ],
+        "title": "Hello Oxleaf"
+      },
+      "id": "V21",
+      "slug": "hello-oxleaf"
+    },
+    {
+      "content_type": "article",
+      "expected": [
+        {
+          "args": {},
+          "key": "validation.dateTime",
+          "path": "published_at",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "author_email": "ada@oxleaf.test",
+        "body": {
+          "content": [
+            {
+              "content": [
+                {
+                  "text": "Welcome to Oxleaf.",
+                  "type": "text"
+                }
+              ],
+              "type": "paragraph"
+            }
+          ],
+          "type": "doc"
+        },
+        "category": "74250dfc-f878-5b92-a556-081a30c2a3e3",
+        "cta": null,
+        "featured": true,
+        "format": "standard",
+        "hero_image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+        "published_at": "2026-11-21T09:30",
+        "reading_time": 3,
+        "related": [
+          "1e2ff927-74cc-54d2-b2bc-12792e317e7f"
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "Hello Oxleaf",
+          "no_index": false,
+          "og_image": null
+        },
+        "summary": "Updated by the content agent.",
+        "tags": [
+          "news"
+        ],
+        "title": "Hello Oxleaf"
+      },
+      "id": "V22",
+      "slug": "hello-oxleaf"
+    },
+    {
+      "content_type": "article",
+      "expected": [
+        {
+          "args": {},
+          "key": "validation.dateTime",
+          "path": "published_at",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "author_email": "ada@oxleaf.test",
+        "body": {
+          "content": [
+            {
+              "content": [
+                {
+                  "text": "Welcome to Oxleaf.",
+                  "type": "text"
+                }
+              ],
+              "type": "paragraph"
+            }
+          ],
+          "type": "doc"
+        },
+        "category": "74250dfc-f878-5b92-a556-081a30c2a3e3",
+        "cta": null,
+        "featured": true,
+        "format": "standard",
+        "hero_image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+        "published_at": "9999-12-31T00:00:00Z",
+        "reading_time": 3,
+        "related": [
+          "1e2ff927-74cc-54d2-b2bc-12792e317e7f"
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "Hello Oxleaf",
+          "no_index": false,
+          "og_image": null
+        },
+        "summary": "Updated by the content agent.",
+        "tags": [
+          "news"
+        ],
+        "title": "Hello Oxleaf"
+      },
+      "id": "V23",
+      "slug": "hello-oxleaf"
+    },
+    {
+      "content_type": "menu",
+      "expected": [
+        {
+          "args": {},
+          "key": "validation.url",
+          "path": "items.d2edb118-a1d0-5f79-9b4e-2b09ae1f69ba.link",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.phone",
+          "path": "items.c60528c4-8a3d-56f6-b60b-81d4645e1523.link",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "items": [
+          {
+            "_uid": "d2edb118-a1d0-5f79-9b4e-2b09ae1f69ba",
+            "label": "Home",
+            "link": {
+              "new_tab": false,
+              "text": null,
+              "type": "url",
+              "url": "ftp://oxleaf.test"
+            }
+          },
+          {
+            "_uid": "c60528c4-8a3d-56f6-b60b-81d4645e1523",
+            "label": "About us",
+            "link": {
+              "phone": "12345",
+              "text": null,
+              "type": "phone"
+            }
+          },
+          {
+            "_uid": "39e0aaba-5ca6-54f5-87cd-571a8551aa18",
+            "label": "News",
+            "link": {
+              "phone": "+31 (0)20 123-4567",
+              "text": null,
+              "type": "phone"
+            }
+          },
+          {
+            "_uid": "faf67afa-2bd9-53a7-88d9-c4791471936b",
+            "label": "Contact",
+            "link": {
+              "new_tab": false,
+              "text": null,
+              "type": "url",
+              "url": " https://oxleaf.test/a "
+            }
+          }
+        ],
+        "title": "Main menu"
+      },
+      "id": "V24",
+      "slug": "main-menu"
+    },
+    {
+      "content_type": "menu",
+      "expected": [
+        {
+          "args": {},
+          "key": "validation.type",
+          "path": "items.d2edb118-a1d0-5f79-9b4e-2b09ae1f69ba.link",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.type",
+          "path": "items.c60528c4-8a3d-56f6-b60b-81d4645e1523.link",
+          "tier": "save"
+        },
+        {
+          "args": {
+            "max": 200
+          },
+          "key": "validation.maxLength",
+          "path": "items.39e0aaba-5ca6-54f5-87cd-571a8551aa18.link",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.required",
+          "path": "items.faf67afa-2bd9-53a7-88d9-c4791471936b.link",
+          "tier": "publish"
+        }
+      ],
+      "fields": {
+        "items": [
+          {
+            "_uid": "d2edb118-a1d0-5f79-9b4e-2b09ae1f69ba",
+            "label": "Home",
+            "link": {
+              "new_tab": "yes",
+              "text": null,
+              "type": "url",
+              "url": "https://oxleaf.test"
+            }
+          },
+          {
+            "_uid": "c60528c4-8a3d-56f6-b60b-81d4645e1523",
+            "label": "About us",
+            "link": {
+              "fax": "1",
+              "type": "fax"
+            }
+          },
+          {
+            "_uid": "39e0aaba-5ca6-54f5-87cd-571a8551aa18",
+            "label": "News",
+            "link": {
+              "new_tab": false,
+              "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "type": "url",
+              "url": "https://oxleaf.test"
+            }
+          },
+          {
+            "_uid": "faf67afa-2bd9-53a7-88d9-c4791471936b",
+            "label": "Contact",
+            "link": {
+              "new_tab": false,
+              "text": null,
+              "type": "url",
+              "url": ""
+            }
+          }
+        ],
+        "title": "Main menu"
+      },
+      "id": "V25",
+      "slug": "main-menu"
+    },
+    {
+      "content_type": "menu",
+      "expected": [
+        {
+          "args": {},
+          "key": "validation.controlCharacter",
+          "path": "items.d2edb118-a1d0-5f79-9b4e-2b09ae1f69ba.link",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.url",
+          "path": "items.c60528c4-8a3d-56f6-b60b-81d4645e1523.link",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.url",
+          "path": "items.39e0aaba-5ca6-54f5-87cd-571a8551aa18.link",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.type",
+          "path": "items.faf67afa-2bd9-53a7-88d9-c4791471936b.link",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "items": [
+          {
+            "_uid": "d2edb118-a1d0-5f79-9b4e-2b09ae1f69ba",
+            "label": "Home",
+            "link": {
+              "new_tab": false,
+              "text": "a\u0001",
+              "type": "url",
+              "url": "https://oxleaf.test"
+            }
+          },
+          {
+            "_uid": "c60528c4-8a3d-56f6-b60b-81d4645e1523",
+            "label": "About us",
+            "link": {
+              "new_tab": false,
+              "text": null,
+              "type": "url",
+              "url": "https://exa mple.test"
+            }
+          },
+          {
+            "_uid": "39e0aaba-5ca6-54f5-87cd-571a8551aa18",
+            "label": "News",
+            "link": {
+              "new_tab": false,
+              "text": null,
+              "type": "url",
+              "url": "javascript:alert(1)"
+            }
+          },
+          {
+            "_uid": "faf67afa-2bd9-53a7-88d9-c4791471936b",
+            "label": "Contact",
+            "link": {
+              "leaf": "not-a-uuid",
+              "text": null,
+              "type": "page"
+            }
+          }
+        ],
+        "title": "Main menu"
+      },
+      "id": "V26",
+      "slug": "main-menu"
+    },
+    {
+      "content_type": "menu",
+      "expected": [
+        {
+          "args": {},
+          "key": "validation.email",
+          "path": "items.c60528c4-8a3d-56f6-b60b-81d4645e1523.link",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.email",
+          "path": "items.39e0aaba-5ca6-54f5-87cd-571a8551aa18.link",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "items": [
+          {
+            "_uid": "d2edb118-a1d0-5f79-9b4e-2b09ae1f69ba",
+            "label": "Home",
+            "link": {
+              "email": "ada@oxleaf",
+              "text": null,
+              "type": "email"
+            }
+          },
+          {
+            "_uid": "c60528c4-8a3d-56f6-b60b-81d4645e1523",
+            "label": "About us",
+            "link": {
+              "email": "ada@@oxleaf.test",
+              "text": null,
+              "type": "email"
+            }
+          },
+          {
+            "_uid": "39e0aaba-5ca6-54f5-87cd-571a8551aa18",
+            "label": "News",
+            "link": {
+              "email": "ada@-oxleaf.test",
+              "text": null,
+              "type": "email"
+            }
+          },
+          {
+            "_uid": "faf67afa-2bd9-53a7-88d9-c4791471936b",
+            "label": "Contact",
+            "link": {
+              "email": "  ada@oxleaf.test ",
+              "text": null,
+              "type": "email"
+            }
+          }
+        ],
+        "title": "Main menu"
+      },
+      "id": "V27",
+      "slug": "main-menu"
+    },
+    {
+      "content_type": "menu",
+      "expected": [
+        {
+          "args": {
+            "max": 8
+          },
+          "key": "blocks.max",
+          "path": "items",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "items": [
+          {
+            "_uid": "00000000-0000-4000-8000-000000000101",
+            "label": "Item 1",
+            "link": {
+              "new_tab": false,
+              "text": null,
+              "type": "url",
+              "url": "https://oxleaf.test"
+            }
+          },
+          {
+            "_uid": "00000000-0000-4000-8000-000000000102",
+            "label": "Item 2",
+            "link": {
+              "new_tab": false,
+              "text": null,
+              "type": "url",
+              "url": "https://oxleaf.test"
+            }
+          },
+          {
+            "_uid": "00000000-0000-4000-8000-000000000103",
+            "label": "Item 3",
+            "link": {
+              "new_tab": false,
+              "text": null,
+              "type": "url",
+              "url": "https://oxleaf.test"
+            }
+          },
+          {
+            "_uid": "00000000-0000-4000-8000-000000000104",
+            "label": "Item 4",
+            "link": {
+              "new_tab": false,
+              "text": null,
+              "type": "url",
+              "url": "https://oxleaf.test"
+            }
+          },
+          {
+            "_uid": "00000000-0000-4000-8000-000000000105",
+            "label": "Item 5",
+            "link": {
+              "new_tab": false,
+              "text": null,
+              "type": "url",
+              "url": "https://oxleaf.test"
+            }
+          },
+          {
+            "_uid": "00000000-0000-4000-8000-000000000106",
+            "label": "Item 6",
+            "link": {
+              "new_tab": false,
+              "text": null,
+              "type": "url",
+              "url": "https://oxleaf.test"
+            }
+          },
+          {
+            "_uid": "00000000-0000-4000-8000-000000000107",
+            "label": "Item 7",
+            "link": {
+              "new_tab": false,
+              "text": null,
+              "type": "url",
+              "url": "https://oxleaf.test"
+            }
+          },
+          {
+            "_uid": "00000000-0000-4000-8000-000000000108",
+            "label": "Item 8",
+            "link": {
+              "new_tab": false,
+              "text": null,
+              "type": "url",
+              "url": "https://oxleaf.test"
+            }
+          },
+          {
+            "_uid": "00000000-0000-4000-8000-000000000109",
+            "label": "Item 9",
+            "link": {
+              "new_tab": false,
+              "text": null,
+              "type": "url",
+              "url": "https://oxleaf.test"
+            }
+          }
+        ],
+        "title": "Main menu"
+      },
+      "id": "V28",
+      "slug": "main-menu"
+    },
+    {
+      "content_type": "settings",
+      "expected": [
+        {
+          "args": {},
+          "key": "validation.required",
+          "path": "social_links.4ce1c1f4-3589-5dab-ba22-c45b7598a464.network",
+          "tier": "publish"
+        }
+      ],
+      "fields": {
+        "contact_email": "",
+        "site_name": "Oxleaf Demo",
+        "social_links": [
+          {
+            "_uid": "4ce1c1f4-3589-5dab-ba22-c45b7598a464",
+            "link": {
+              "new_tab": false,
+              "text": null,
+              "type": "url",
+              "url": "https://github.com/oxleaf"
+            },
+            "network": null
+          }
+        ],
+        "title": "Settings"
+      },
+      "id": "V29",
+      "slug": "settings"
+    },
+    {
+      "content_type": "page",
+      "expected": [
+        {
+          "args": {
+            "min": 2
+          },
+          "key": "validation.minItems",
+          "path": "blocks.e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0.images",
+          "tier": "publish"
+        },
+        {
+          "args": {},
+          "key": "validation.duplicate",
+          "path": "blocks.fed8b475-a53e-5b29-8cce-47ce4abde181.images",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "blocks": [
+          {
+            "_type": "gallery",
+            "_uid": "e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0",
+            "images": [
+              "8db98931-66d8-504e-b71a-e38570f9c512"
+            ]
+          },
+          {
+            "_type": "text",
+            "_uid": "4979750a-c81a-58f7-b280-cdf23f330dff",
+            "body": {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "text": "We are a small team building a fast CMS.",
+                      "type": "text"
+                    }
+                  ],
+                  "type": "paragraph"
+                }
+              ],
+              "type": "doc"
+            }
+          },
+          {
+            "_type": "columns",
+            "_uid": "ada903d5-f67d-5a7c-af48-536fbb4fcf14",
+            "columns": [
+              {
+                "_type": "column",
+                "_uid": "1adc4cf2-5cf3-53e3-bc1e-461142e0fa8c",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "38cf0d92-28b1-5855-89ba-467cce939a5a",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "text": "Column one",
+                              "type": "text"
+                            }
+                          ],
+                          "type": "paragraph"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  }
+                ]
+              },
+              {
+                "_type": "column",
+                "_uid": "0e7db29f-47f0-5664-9a52-6747bca25101",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "e1bc2d37-a6bc-5ecd-956a-f86845dadaac",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "text": "Column two",
+                              "type": "text"
+                            }
+                          ],
+                          "type": "paragraph"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  },
+                  {
+                    "_type": "image",
+                    "_uid": "bd2d13d0-1c00-5d6d-973c-752262949d89",
+                    "caption": "",
+                    "image": "8db98931-66d8-504e-b71a-e38570f9c512"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "_type": "gallery",
+            "_uid": "fed8b475-a53e-5b29-8cce-47ce4abde181",
+            "images": [
+              "cf89e4da-6929-54c3-b57e-cdf4c424df41",
+              "cf89e4da-6929-54c3-b57e-cdf4c424df41"
+            ]
+          },
+          {
+            "_type": "cta",
+            "_uid": "c6b4db03-ec93-59cb-aa5f-821c688416dd",
+            "label": "Contact us",
+            "link": {
+              "leaf": "1551e97b-9dde-51af-a767-328945716c16",
+              "text": null,
+              "type": "page"
+            }
+          }
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "",
+          "no_index": false,
+          "og_image": null
+        },
+        "title": "About us"
+      },
+      "id": "V30",
+      "slug": "about"
+    },
+    {
+      "content_type": "page",
+      "expected": [
+        {
+          "args": {},
+          "key": "validation.duplicate",
+          "path": "blocks.e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0.images",
+          "tier": "save"
+        },
+        {
+          "args": {
+            "max": 6
+          },
+          "key": "blocks.max",
+          "path": "blocks.e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0.images",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "blocks": [
+          {
+            "_type": "gallery",
+            "_uid": "e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0",
+            "images": [
+              "cf89e4da-6929-54c3-b57e-cdf4c424df41",
+              "cf89e4da-6929-54c3-b57e-cdf4c424df41",
+              "cf89e4da-6929-54c3-b57e-cdf4c424df41",
+              "cf89e4da-6929-54c3-b57e-cdf4c424df41",
+              "cf89e4da-6929-54c3-b57e-cdf4c424df41",
+              "cf89e4da-6929-54c3-b57e-cdf4c424df41",
+              "cf89e4da-6929-54c3-b57e-cdf4c424df41"
+            ]
+          },
+          {
+            "_type": "text",
+            "_uid": "4979750a-c81a-58f7-b280-cdf23f330dff",
+            "body": {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "text": "We are a small team building a fast CMS.",
+                      "type": "text"
+                    }
+                  ],
+                  "type": "paragraph"
+                }
+              ],
+              "type": "doc"
+            }
+          },
+          {
+            "_type": "columns",
+            "_uid": "ada903d5-f67d-5a7c-af48-536fbb4fcf14",
+            "columns": [
+              {
+                "_type": "column",
+                "_uid": "1adc4cf2-5cf3-53e3-bc1e-461142e0fa8c",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "38cf0d92-28b1-5855-89ba-467cce939a5a",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "text": "Column one",
+                              "type": "text"
+                            }
+                          ],
+                          "type": "paragraph"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  }
+                ]
+              },
+              {
+                "_type": "column",
+                "_uid": "0e7db29f-47f0-5664-9a52-6747bca25101",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "e1bc2d37-a6bc-5ecd-956a-f86845dadaac",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "text": "Column two",
+                              "type": "text"
+                            }
+                          ],
+                          "type": "paragraph"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  },
+                  {
+                    "_type": "image",
+                    "_uid": "bd2d13d0-1c00-5d6d-973c-752262949d89",
+                    "caption": "",
+                    "image": "8db98931-66d8-504e-b71a-e38570f9c512"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "_type": "quote",
+            "_uid": "fed8b475-a53e-5b29-8cce-47ce4abde181",
+            "author": "Ada",
+            "quote": "Fast to run, fast to ship."
+          },
+          {
+            "_type": "cta",
+            "_uid": "c6b4db03-ec93-59cb-aa5f-821c688416dd",
+            "label": "Contact us",
+            "link": {
+              "leaf": "1551e97b-9dde-51af-a767-328945716c16",
+              "text": null,
+              "type": "page"
+            }
+          }
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "",
+          "no_index": false,
+          "og_image": null
+        },
+        "title": "About us"
+      },
+      "id": "V31",
+      "slug": "about"
+    },
+    {
+      "content_type": "page",
+      "expected": [
+        {
+          "args": {},
+          "key": "validation.uid",
+          "path": "blocks",
+          "tier": "save"
+        },
+        {
+          "args": {
+            "block": "column"
+          },
+          "key": "blocks.notAllowed",
+          "path": "blocks.e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "blocks": [
+          {
+            "_type": "column",
+            "_uid": "e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0",
+            "content": []
+          },
+          {
+            "_type": "text",
+            "_uid": "not-a-uid",
+            "body": {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "text": "We are a small team building a fast CMS.",
+                      "type": "text"
+                    }
+                  ],
+                  "type": "paragraph"
+                }
+              ],
+              "type": "doc"
+            }
+          },
+          {
+            "_type": "columns",
+            "_uid": "ada903d5-f67d-5a7c-af48-536fbb4fcf14",
+            "columns": [
+              {
+                "_type": "column",
+                "_uid": "1adc4cf2-5cf3-53e3-bc1e-461142e0fa8c",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "38cf0d92-28b1-5855-89ba-467cce939a5a",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "text": "Column one",
+                              "type": "text"
+                            }
+                          ],
+                          "type": "paragraph"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  }
+                ]
+              },
+              {
+                "_type": "column",
+                "_uid": "0e7db29f-47f0-5664-9a52-6747bca25101",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "e1bc2d37-a6bc-5ecd-956a-f86845dadaac",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "text": "Column two",
+                              "type": "text"
+                            }
+                          ],
+                          "type": "paragraph"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  },
+                  {
+                    "_type": "image",
+                    "_uid": "bd2d13d0-1c00-5d6d-973c-752262949d89",
+                    "caption": "",
+                    "image": "8db98931-66d8-504e-b71a-e38570f9c512"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "_type": "quote",
+            "_uid": "fed8b475-a53e-5b29-8cce-47ce4abde181",
+            "author": "Ada",
+            "quote": "Fast to run, fast to ship."
+          },
+          {
+            "_type": "cta",
+            "_uid": "c6b4db03-ec93-59cb-aa5f-821c688416dd",
+            "label": "Contact us",
+            "link": {
+              "leaf": "1551e97b-9dde-51af-a767-328945716c16",
+              "text": null,
+              "type": "page"
+            }
+          }
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "",
+          "no_index": false,
+          "og_image": null
+        },
+        "title": "About us"
+      },
+      "id": "V32",
+      "slug": "about"
+    },
+    {
+      "content_type": "page",
+      "expected": [
+        {
+          "args": {},
+          "key": "validation.uid",
+          "path": "blocks",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.uid",
+          "path": "blocks.e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "blocks": [
+          {
+            "_type": "hero",
+            "_uid": "e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0",
+            "heading": "About Oxleaf",
+            "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+            "subheading": "A fast CMS for agencies"
+          },
+          {
+            "_type": "text",
+            "_uid": "e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0",
+            "body": {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "text": "We are a small team building a fast CMS.",
+                      "type": "text"
+                    }
+                  ],
+                  "type": "paragraph"
+                }
+              ],
+              "type": "doc"
+            }
+          },
+          {
+            "_type": "columns",
+            "_uid": "ada903d5-f67d-5a7c-af48-536fbb4fcf14",
+            "columns": [
+              {
+                "_type": "column",
+                "_uid": "1adc4cf2-5cf3-53e3-bc1e-461142e0fa8c",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "38cf0d92-28b1-5855-89ba-467cce939a5a",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "text": "Column one",
+                              "type": "text"
+                            }
+                          ],
+                          "type": "paragraph"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  }
+                ]
+              },
+              {
+                "_type": "column",
+                "_uid": "0e7db29f-47f0-5664-9a52-6747bca25101",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "e1bc2d37-a6bc-5ecd-956a-f86845dadaac",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "text": "Column two",
+                              "type": "text"
+                            }
+                          ],
+                          "type": "paragraph"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  },
+                  {
+                    "_type": "image",
+                    "_uid": "bd2d13d0-1c00-5d6d-973c-752262949d89",
+                    "caption": "",
+                    "image": "8db98931-66d8-504e-b71a-e38570f9c512"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "_type": "quote",
+            "_uid": null,
+            "author": "Ada",
+            "quote": "Fast to run, fast to ship."
+          },
+          {
+            "_type": "cta",
+            "_uid": "c6b4db03-ec93-59cb-aa5f-821c688416dd",
+            "label": "Contact us",
+            "link": {
+              "leaf": "1551e97b-9dde-51af-a767-328945716c16",
+              "text": null,
+              "type": "page"
+            }
+          }
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "",
+          "no_index": false,
+          "og_image": null
+        },
+        "title": "About us"
+      },
+      "id": "V33",
+      "slug": "about"
+    },
+    {
+      "content_type": "page",
+      "expected": [
+        {
+          "args": {
+            "max": 4
+          },
+          "key": "blocks.max",
+          "path": "blocks.ada903d5-f67d-5a7c-af48-536fbb4fcf14.columns",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "blocks": [
+          {
+            "_type": "hero",
+            "_uid": "e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0",
+            "heading": "About Oxleaf",
+            "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+            "subheading": "A fast CMS for agencies"
+          },
+          {
+            "_type": "text",
+            "_uid": "4979750a-c81a-58f7-b280-cdf23f330dff",
+            "body": {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "text": "We are a small team building a fast CMS.",
+                      "type": "text"
+                    }
+                  ],
+                  "type": "paragraph"
+                }
+              ],
+              "type": "doc"
+            }
+          },
+          {
+            "_type": "columns",
+            "_uid": "ada903d5-f67d-5a7c-af48-536fbb4fcf14",
+            "columns": [
+              {
+                "_type": "column",
+                "_uid": "00000000-0000-4000-8000-000000000201",
+                "content": []
+              },
+              {
+                "_type": "column",
+                "_uid": "00000000-0000-4000-8000-000000000202",
+                "content": []
+              },
+              {
+                "_type": "column",
+                "_uid": "00000000-0000-4000-8000-000000000203",
+                "content": []
+              },
+              {
+                "_type": "column",
+                "_uid": "00000000-0000-4000-8000-000000000204",
+                "content": []
+              },
+              {
+                "_type": "column",
+                "_uid": "00000000-0000-4000-8000-000000000205",
+                "content": []
+              }
+            ]
+          },
+          {
+            "_type": "quote",
+            "_uid": "fed8b475-a53e-5b29-8cce-47ce4abde181",
+            "author": "Ada",
+            "quote": "Fast to run, fast to ship."
+          },
+          {
+            "_type": "cta",
+            "_uid": "c6b4db03-ec93-59cb-aa5f-821c688416dd",
+            "label": "Contact us",
+            "link": {
+              "leaf": "1551e97b-9dde-51af-a767-328945716c16",
+              "text": null,
+              "type": "page"
+            }
+          }
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "",
+          "no_index": false,
+          "og_image": null
+        },
+        "title": "About us"
+      },
+      "id": "V34",
+      "slug": "about"
+    },
+    {
+      "content_type": "page",
+      "expected": [
+        {
+          "args": {
+            "at": "/content/0",
+            "reason": "unknown_node"
+          },
+          "key": "validation.richText",
+          "path": "blocks.4979750a-c81a-58f7-b280-cdf23f330dff.body",
+          "tier": "save"
+        },
+        {
+          "args": {
+            "at": "/content/0",
+            "reason": "node_not_allowed"
+          },
+          "key": "validation.richText",
+          "path": "blocks.ada903d5-f67d-5a7c-af48-536fbb4fcf14.columns.1adc4cf2-5cf3-53e3-bc1e-461142e0fa8c.content.38cf0d92-28b1-5855-89ba-467cce939a5a.body",
+          "tier": "save"
+        },
+        {
+          "args": {
+            "at": "/content/0/content/0",
+            "reason": "mark_not_allowed"
+          },
+          "key": "validation.richText",
+          "path": "blocks.ada903d5-f67d-5a7c-af48-536fbb4fcf14.columns.0e7db29f-47f0-5664-9a52-6747bca25101.content.e1bc2d37-a6bc-5ecd-956a-f86845dadaac.body",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "blocks": [
+          {
+            "_type": "hero",
+            "_uid": "e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0",
+            "heading": "About Oxleaf",
+            "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+            "subheading": "A fast CMS for agencies"
+          },
+          {
+            "_type": "text",
+            "_uid": "4979750a-c81a-58f7-b280-cdf23f330dff",
+            "body": {
+              "content": [
+                {
+                  "type": "callout"
+                }
+              ],
+              "type": "doc"
+            }
+          },
+          {
+            "_type": "columns",
+            "_uid": "ada903d5-f67d-5a7c-af48-536fbb4fcf14",
+            "columns": [
+              {
+                "_type": "column",
+                "_uid": "1adc4cf2-5cf3-53e3-bc1e-461142e0fa8c",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "38cf0d92-28b1-5855-89ba-467cce939a5a",
+                    "body": {
+                      "content": [
+                        {
+                          "attrs": {
+                            "asset": "8db98931-66d8-504e-b71a-e38570f9c512"
+                          },
+                          "type": "image"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  }
+                ]
+              },
+              {
+                "_type": "column",
+                "_uid": "0e7db29f-47f0-5664-9a52-6747bca25101",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "e1bc2d37-a6bc-5ecd-956a-f86845dadaac",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "marks": [
+                                {
+                                  "type": "underline"
+                                }
+                              ],
+                              "text": "a",
+                              "type": "text"
+                            }
+                          ],
+                          "type": "paragraph"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  },
+                  {
+                    "_type": "image",
+                    "_uid": "bd2d13d0-1c00-5d6d-973c-752262949d89",
+                    "caption": "",
+                    "image": "8db98931-66d8-504e-b71a-e38570f9c512"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "_type": "quote",
+            "_uid": "fed8b475-a53e-5b29-8cce-47ce4abde181",
+            "author": "Ada",
+            "quote": "Fast to run, fast to ship."
+          },
+          {
+            "_type": "cta",
+            "_uid": "c6b4db03-ec93-59cb-aa5f-821c688416dd",
+            "label": "Contact us",
+            "link": {
+              "leaf": "1551e97b-9dde-51af-a767-328945716c16",
+              "text": null,
+              "type": "page"
+            }
+          }
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "",
+          "no_index": false,
+          "og_image": null
+        },
+        "title": "About us"
+      },
+      "id": "V35",
+      "slug": "about"
+    },
+    {
+      "content_type": "page",
+      "expected": [
+        {
+          "args": {
+            "at": "/content/0",
+            "reason": "invalid_attr"
+          },
+          "key": "validation.richText",
+          "path": "blocks.4979750a-c81a-58f7-b280-cdf23f330dff.body",
+          "tier": "save"
+        },
+        {
+          "args": {
+            "at": "/content/0",
+            "reason": "invalid_content"
+          },
+          "key": "validation.richText",
+          "path": "blocks.ada903d5-f67d-5a7c-af48-536fbb4fcf14.columns.1adc4cf2-5cf3-53e3-bc1e-461142e0fa8c.content.38cf0d92-28b1-5855-89ba-467cce939a5a.body",
+          "tier": "save"
+        },
+        {
+          "args": {
+            "at": "/content/0",
+            "reason": "invalid_content"
+          },
+          "key": "validation.richText",
+          "path": "blocks.ada903d5-f67d-5a7c-af48-536fbb4fcf14.columns.0e7db29f-47f0-5664-9a52-6747bca25101.content.e1bc2d37-a6bc-5ecd-956a-f86845dadaac.body",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "blocks": [
+          {
+            "_type": "hero",
+            "_uid": "e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0",
+            "heading": "About Oxleaf",
+            "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+            "subheading": "A fast CMS for agencies"
+          },
+          {
+            "_type": "text",
+            "_uid": "4979750a-c81a-58f7-b280-cdf23f330dff",
+            "body": {
+              "content": [
+                {
+                  "attrs": {
+                    "level": 1
+                  },
+                  "content": [
+                    {
+                      "text": "a",
+                      "type": "text"
+                    }
+                  ],
+                  "type": "heading"
+                }
+              ],
+              "type": "doc"
+            }
+          },
+          {
+            "_type": "columns",
+            "_uid": "ada903d5-f67d-5a7c-af48-536fbb4fcf14",
+            "columns": [
+              {
+                "_type": "column",
+                "_uid": "1adc4cf2-5cf3-53e3-bc1e-461142e0fa8c",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "38cf0d92-28b1-5855-89ba-467cce939a5a",
+                    "body": {
+                      "content": [
+                        {
+                          "text": "a",
+                          "type": "text"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  }
+                ]
+              },
+              {
+                "_type": "column",
+                "_uid": "0e7db29f-47f0-5664-9a52-6747bca25101",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "e1bc2d37-a6bc-5ecd-956a-f86845dadaac",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [],
+                          "type": "bulletList"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  },
+                  {
+                    "_type": "image",
+                    "_uid": "bd2d13d0-1c00-5d6d-973c-752262949d89",
+                    "caption": "",
+                    "image": "8db98931-66d8-504e-b71a-e38570f9c512"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "_type": "quote",
+            "_uid": "fed8b475-a53e-5b29-8cce-47ce4abde181",
+            "author": "Ada",
+            "quote": "Fast to run, fast to ship."
+          },
+          {
+            "_type": "cta",
+            "_uid": "c6b4db03-ec93-59cb-aa5f-821c688416dd",
+            "label": "Contact us",
+            "link": {
+              "leaf": "1551e97b-9dde-51af-a767-328945716c16",
+              "text": null,
+              "type": "page"
+            }
+          }
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "",
+          "no_index": false,
+          "og_image": null
+        },
+        "title": "About us"
+      },
+      "id": "V36",
+      "slug": "about"
+    },
+    {
+      "content_type": "page",
+      "expected": [
+        {
+          "args": {
+            "at": "/content/0/content/0",
+            "reason": "invalid_text"
+          },
+          "key": "validation.richText",
+          "path": "blocks.4979750a-c81a-58f7-b280-cdf23f330dff.body",
+          "tier": "save"
+        },
+        {
+          "args": {
+            "at": "/content/0/content/0",
+            "reason": "unknown_mark"
+          },
+          "key": "validation.richText",
+          "path": "blocks.ada903d5-f67d-5a7c-af48-536fbb4fcf14.columns.1adc4cf2-5cf3-53e3-bc1e-461142e0fa8c.content.38cf0d92-28b1-5855-89ba-467cce939a5a.body",
+          "tier": "save"
+        },
+        {
+          "args": {
+            "at": "",
+            "reason": "not_a_document"
+          },
+          "key": "validation.richText",
+          "path": "blocks.ada903d5-f67d-5a7c-af48-536fbb4fcf14.columns.0e7db29f-47f0-5664-9a52-6747bca25101.content.e1bc2d37-a6bc-5ecd-956a-f86845dadaac.body",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "blocks": [
+          {
+            "_type": "hero",
+            "_uid": "e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0",
+            "heading": "About Oxleaf",
+            "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+            "subheading": "A fast CMS for agencies"
+          },
+          {
+            "_type": "text",
+            "_uid": "4979750a-c81a-58f7-b280-cdf23f330dff",
+            "body": {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "text": 5,
+                      "type": "text"
+                    }
+                  ],
+                  "type": "paragraph"
+                }
+              ],
+              "type": "doc"
+            }
+          },
+          {
+            "_type": "columns",
+            "_uid": "ada903d5-f67d-5a7c-af48-536fbb4fcf14",
+            "columns": [
+              {
+                "_type": "column",
+                "_uid": "1adc4cf2-5cf3-53e3-bc1e-461142e0fa8c",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "38cf0d92-28b1-5855-89ba-467cce939a5a",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "marks": [
+                                {
+                                  "type": "sparkle"
+                                }
+                              ],
+                              "text": "a",
+                              "type": "text"
+                            }
+                          ],
+                          "type": "paragraph"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  }
+                ]
+              },
+              {
+                "_type": "column",
+                "_uid": "0e7db29f-47f0-5664-9a52-6747bca25101",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "e1bc2d37-a6bc-5ecd-956a-f86845dadaac",
+                    "body": {
+                      "content": [
+                        {
+                          "text": "a",
+                          "type": "text"
+                        }
+                      ],
+                      "type": "paragraph"
+                    }
+                  },
+                  {
+                    "_type": "image",
+                    "_uid": "bd2d13d0-1c00-5d6d-973c-752262949d89",
+                    "caption": "",
+                    "image": "8db98931-66d8-504e-b71a-e38570f9c512"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "_type": "quote",
+            "_uid": "fed8b475-a53e-5b29-8cce-47ce4abde181",
+            "author": "Ada",
+            "quote": "Fast to run, fast to ship."
+          },
+          {
+            "_type": "cta",
+            "_uid": "c6b4db03-ec93-59cb-aa5f-821c688416dd",
+            "label": "Contact us",
+            "link": {
+              "leaf": "1551e97b-9dde-51af-a767-328945716c16",
+              "text": null,
+              "type": "page"
+            }
+          }
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "",
+          "no_index": false,
+          "og_image": null
+        },
+        "title": "About us"
+      },
+      "id": "V37",
+      "slug": "about"
+    },
+    {
+      "content_type": "page",
+      "expected": [
+        {
+          "args": {},
+          "key": "validation.url",
+          "path": "blocks.4979750a-c81a-58f7-b280-cdf23f330dff.body",
+          "tier": "save"
+        },
+        {
+          "args": {
+            "at": "/content/0/content/0",
+            "reason": "invalid_attr"
+          },
+          "key": "validation.richText",
+          "path": "blocks.ada903d5-f67d-5a7c-af48-536fbb4fcf14.columns.1adc4cf2-5cf3-53e3-bc1e-461142e0fa8c.content.38cf0d92-28b1-5855-89ba-467cce939a5a.body",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.controlCharacter",
+          "path": "blocks.ada903d5-f67d-5a7c-af48-536fbb4fcf14.columns.0e7db29f-47f0-5664-9a52-6747bca25101.content.e1bc2d37-a6bc-5ecd-956a-f86845dadaac.body",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "blocks": [
+          {
+            "_type": "hero",
+            "_uid": "e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0",
+            "heading": "About Oxleaf",
+            "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+            "subheading": "A fast CMS for agencies"
+          },
+          {
+            "_type": "text",
+            "_uid": "4979750a-c81a-58f7-b280-cdf23f330dff",
+            "body": {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "marks": [
+                        {
+                          "attrs": {
+                            "type": "url",
+                            "url": "javascript:alert(1)"
+                          },
+                          "type": "link"
+                        }
+                      ],
+                      "text": "a",
+                      "type": "text"
+                    }
+                  ],
+                  "type": "paragraph"
+                }
+              ],
+              "type": "doc"
+            }
+          },
+          {
+            "_type": "columns",
+            "_uid": "ada903d5-f67d-5a7c-af48-536fbb4fcf14",
+            "columns": [
+              {
+                "_type": "column",
+                "_uid": "1adc4cf2-5cf3-53e3-bc1e-461142e0fa8c",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "38cf0d92-28b1-5855-89ba-467cce939a5a",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "marks": [
+                                {
+                                  "attrs": {
+                                    "leaf": "nope",
+                                    "type": "page"
+                                  },
+                                  "type": "link"
+                                }
+                              ],
+                              "text": "a",
+                              "type": "text"
+                            }
+                          ],
+                          "type": "paragraph"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  }
+                ]
+              },
+              {
+                "_type": "column",
+                "_uid": "0e7db29f-47f0-5664-9a52-6747bca25101",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "e1bc2d37-a6bc-5ecd-956a-f86845dadaac",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "text": "a\u0001",
+                              "type": "text"
+                            }
+                          ],
+                          "type": "paragraph"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  },
+                  {
+                    "_type": "image",
+                    "_uid": "bd2d13d0-1c00-5d6d-973c-752262949d89",
+                    "caption": "",
+                    "image": "8db98931-66d8-504e-b71a-e38570f9c512"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "_type": "quote",
+            "_uid": "fed8b475-a53e-5b29-8cce-47ce4abde181",
+            "author": "Ada",
+            "quote": "Fast to run, fast to ship."
+          },
+          {
+            "_type": "cta",
+            "_uid": "c6b4db03-ec93-59cb-aa5f-821c688416dd",
+            "label": "Contact us",
+            "link": {
+              "leaf": "1551e97b-9dde-51af-a767-328945716c16",
+              "text": null,
+              "type": "page"
+            }
+          }
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "",
+          "no_index": false,
+          "og_image": null
+        },
+        "title": "About us"
+      },
+      "id": "V38",
+      "slug": "about"
+    },
+    {
+      "content_type": "page",
+      "expected": [
+        {
+          "args": {
+            "at": "/content/0",
+            "reason": "invalid_attr"
+          },
+          "key": "validation.richText",
+          "path": "blocks.4979750a-c81a-58f7-b280-cdf23f330dff.body",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.required",
+          "path": "blocks.ada903d5-f67d-5a7c-af48-536fbb4fcf14.columns.1adc4cf2-5cf3-53e3-bc1e-461142e0fa8c.content.38cf0d92-28b1-5855-89ba-467cce939a5a.body",
+          "tier": "publish"
+        }
+      ],
+      "fields": {
+        "blocks": [
+          {
+            "_type": "hero",
+            "_uid": "e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0",
+            "heading": "About Oxleaf",
+            "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+            "subheading": "A fast CMS for agencies"
+          },
+          {
+            "_type": "text",
+            "_uid": "4979750a-c81a-58f7-b280-cdf23f330dff",
+            "body": {
+              "content": [
+                {
+                  "attrs": {
+                    "start": 0
+                  },
+                  "content": [
+                    {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "text": "a",
+                              "type": "text"
+                            }
+                          ],
+                          "type": "paragraph"
+                        }
+                      ],
+                      "type": "listItem"
+                    }
+                  ],
+                  "type": "orderedList"
+                }
+              ],
+              "type": "doc"
+            }
+          },
+          {
+            "_type": "columns",
+            "_uid": "ada903d5-f67d-5a7c-af48-536fbb4fcf14",
+            "columns": [
+              {
+                "_type": "column",
+                "_uid": "1adc4cf2-5cf3-53e3-bc1e-461142e0fa8c",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "38cf0d92-28b1-5855-89ba-467cce939a5a",
+                    "body": {
+                      "content": [],
+                      "type": "doc"
+                    }
+                  }
+                ]
+              },
+              {
+                "_type": "column",
+                "_uid": "0e7db29f-47f0-5664-9a52-6747bca25101",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "e1bc2d37-a6bc-5ecd-956a-f86845dadaac",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "text": "x",
+                              "type": "text"
+                            },
+                            {
+                              "type": "hardBreak"
+                            },
+                            {
+                              "text": "y",
+                              "type": "text"
+                            }
+                          ],
+                          "type": "paragraph"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  },
+                  {
+                    "_type": "image",
+                    "_uid": "bd2d13d0-1c00-5d6d-973c-752262949d89",
+                    "caption": "",
+                    "image": "8db98931-66d8-504e-b71a-e38570f9c512"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "_type": "quote",
+            "_uid": "fed8b475-a53e-5b29-8cce-47ce4abde181",
+            "author": "Ada",
+            "quote": "Fast to run, fast to ship."
+          },
+          {
+            "_type": "cta",
+            "_uid": "c6b4db03-ec93-59cb-aa5f-821c688416dd",
+            "label": "Contact us",
+            "link": {
+              "leaf": "1551e97b-9dde-51af-a767-328945716c16",
+              "text": null,
+              "type": "page"
+            }
+          }
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "",
+          "no_index": false,
+          "og_image": null
+        },
+        "title": "About us"
+      },
+      "id": "V39",
+      "slug": "about"
+    },
+    {
+      "content_type": "page",
+      "expected": [
+        {
+          "args": {
+            "at": "/content/0/content/0/content/0",
+            "reason": "invalid_content"
+          },
+          "key": "validation.richText",
+          "path": "blocks.4979750a-c81a-58f7-b280-cdf23f330dff.body",
+          "tier": "save"
+        },
+        {
+          "args": {
+            "at": "/content/0",
+            "reason": "invalid_content"
+          },
+          "key": "validation.richText",
+          "path": "blocks.ada903d5-f67d-5a7c-af48-536fbb4fcf14.columns.1adc4cf2-5cf3-53e3-bc1e-461142e0fa8c.content.38cf0d92-28b1-5855-89ba-467cce939a5a.body",
+          "tier": "save"
+        },
+        {
+          "args": {
+            "at": "/content/0/content/0",
+            "reason": "invalid_attr"
+          },
+          "key": "validation.richText",
+          "path": "blocks.ada903d5-f67d-5a7c-af48-536fbb4fcf14.columns.0e7db29f-47f0-5664-9a52-6747bca25101.content.e1bc2d37-a6bc-5ecd-956a-f86845dadaac.body",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "blocks": [
+          {
+            "_type": "hero",
+            "_uid": "e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0",
+            "heading": "About Oxleaf",
+            "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+            "subheading": "A fast CMS for agencies"
+          },
+          {
+            "_type": "text",
+            "_uid": "4979750a-c81a-58f7-b280-cdf23f330dff",
+            "body": {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "content": [
+                                {
+                                  "content": [
+                                    {
+                                      "text": "a",
+                                      "type": "text"
+                                    }
+                                  ],
+                                  "type": "paragraph"
+                                }
+                              ],
+                              "type": "listItem"
+                            }
+                          ],
+                          "type": "bulletList"
+                        }
+                      ],
+                      "type": "listItem"
+                    }
+                  ],
+                  "type": "bulletList"
+                }
+              ],
+              "type": "doc"
+            }
+          },
+          {
+            "_type": "columns",
+            "_uid": "ada903d5-f67d-5a7c-af48-536fbb4fcf14",
+            "columns": [
+              {
+                "_type": "column",
+                "_uid": "1adc4cf2-5cf3-53e3-bc1e-461142e0fa8c",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "38cf0d92-28b1-5855-89ba-467cce939a5a",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [],
+                          "type": "blockquote"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  }
+                ]
+              },
+              {
+                "_type": "column",
+                "_uid": "0e7db29f-47f0-5664-9a52-6747bca25101",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "e1bc2d37-a6bc-5ecd-956a-f86845dadaac",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "marks": [
+                                {
+                                  "attrs": {
+                                    "new_tab": "yes",
+                                    "type": "url",
+                                    "url": "https://oxleaf.test"
+                                  },
+                                  "type": "link"
+                                }
+                              ],
+                              "text": "a",
+                              "type": "text"
+                            }
+                          ],
+                          "type": "paragraph"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  },
+                  {
+                    "_type": "image",
+                    "_uid": "bd2d13d0-1c00-5d6d-973c-752262949d89",
+                    "caption": "",
+                    "image": "8db98931-66d8-504e-b71a-e38570f9c512"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "_type": "quote",
+            "_uid": "fed8b475-a53e-5b29-8cce-47ce4abde181",
+            "author": "Ada",
+            "quote": "Fast to run, fast to ship."
+          },
+          {
+            "_type": "cta",
+            "_uid": "c6b4db03-ec93-59cb-aa5f-821c688416dd",
+            "label": "Contact us",
+            "link": {
+              "leaf": "1551e97b-9dde-51af-a767-328945716c16",
+              "text": null,
+              "type": "page"
+            }
+          }
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "",
+          "no_index": false,
+          "og_image": null
+        },
+        "title": "About us"
+      },
+      "id": "V40",
+      "slug": "about"
+    },
+    {
+      "content_type": "page",
+      "expected": [
+        {
+          "args": {
+            "at": "/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0/content/0",
+            "reason": "too_deep"
+          },
+          "key": "validation.richText",
+          "path": "blocks.4979750a-c81a-58f7-b280-cdf23f330dff.body",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "blocks": [
+          {
+            "_type": "hero",
+            "_uid": "e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0",
+            "heading": "About Oxleaf",
+            "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+            "subheading": "A fast CMS for agencies"
+          },
+          {
+            "_type": "text",
+            "_uid": "4979750a-c81a-58f7-b280-cdf23f330dff",
+            "body": {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "content": [
+                                {
+                                  "content": [
+                                    {
+                                      "content": [
+                                        {
+                                          "content": [
+                                            {
+                                              "content": [
+                                                {
+                                                  "content": [
+                                                    {
+                                                      "content": [
+                                                        {
+                                                          "content": [
+                                                            {
+                                                              "content": [
+                                                                {
+                                                                  "content": [
+                                                                    {
+                                                                      "content": [
+                                                                        {
+                                                                          "content": [
+                                                                            {
+                                                                              "content": [
+                                                                                {
+                                                                                  "content": [
+                                                                                    {
+                                                                                      "content": [
+                                                                                        {
+                                                                                          "content": [
+                                                                                            {
+                                                                                              "content": [
+                                                                                                {
+                                                                                                  "content": [
+                                                                                                    {
+                                                                                                      "content": [
+                                                                                                        {
+                                                                                                          "content": [
+                                                                                                            {
+                                                                                                              "content": [
+                                                                                                                {
+                                                                                                                  "content": [
+                                                                                                                    {
+                                                                                                                      "content": [
+                                                                                                                        {
+                                                                                                                          "content": [
+                                                                                                                            {
+                                                                                                                              "content": [
+                                                                                                                                {
+                                                                                                                                  "content": [
+                                                                                                                                    {
+                                                                                                                                      "content": [
+                                                                                                                                        {
+                                                                                                                                          "content": [
+                                                                                                                                            {
+                                                                                                                                              "content": [
+                                                                                                                                                {
+                                                                                                                                                  "content": [
+                                                                                                                                                    {
+                                                                                                                                                      "content": [
+                                                                                                                                                        {
+                                                                                                                                                          "text": "deep",
+                                                                                                                                                          "type": "text"
+                                                                                                                                                        }
+                                                                                                                                                      ],
+                                                                                                                                                      "type": "paragraph"
+                                                                                                                                                    }
+                                                                                                                                                  ],
+                                                                                                                                                  "type": "blockquote"
+                                                                                                                                                }
+                                                                                                                                              ],
+                                                                                                                                              "type": "blockquote"
+                                                                                                                                            }
+                                                                                                                                          ],
+                                                                                                                                          "type": "blockquote"
+                                                                                                                                        }
+                                                                                                                                      ],
+                                                                                                                                      "type": "blockquote"
+                                                                                                                                    }
+                                                                                                                                  ],
+                                                                                                                                  "type": "blockquote"
+                                                                                                                                }
+                                                                                                                              ],
+                                                                                                                              "type": "blockquote"
+                                                                                                                            }
+                                                                                                                          ],
+                                                                                                                          "type": "blockquote"
+                                                                                                                        }
+                                                                                                                      ],
+                                                                                                                      "type": "blockquote"
+                                                                                                                    }
+                                                                                                                  ],
+                                                                                                                  "type": "blockquote"
+                                                                                                                }
+                                                                                                              ],
+                                                                                                              "type": "blockquote"
+                                                                                                            }
+                                                                                                          ],
+                                                                                                          "type": "blockquote"
+                                                                                                        }
+                                                                                                      ],
+                                                                                                      "type": "blockquote"
+                                                                                                    }
+                                                                                                  ],
+                                                                                                  "type": "blockquote"
+                                                                                                }
+                                                                                              ],
+                                                                                              "type": "blockquote"
+                                                                                            }
+                                                                                          ],
+                                                                                          "type": "blockquote"
+                                                                                        }
+                                                                                      ],
+                                                                                      "type": "blockquote"
+                                                                                    }
+                                                                                  ],
+                                                                                  "type": "blockquote"
+                                                                                }
+                                                                              ],
+                                                                              "type": "blockquote"
+                                                                            }
+                                                                          ],
+                                                                          "type": "blockquote"
+                                                                        }
+                                                                      ],
+                                                                      "type": "blockquote"
+                                                                    }
+                                                                  ],
+                                                                  "type": "blockquote"
+                                                                }
+                                                              ],
+                                                              "type": "blockquote"
+                                                            }
+                                                          ],
+                                                          "type": "blockquote"
+                                                        }
+                                                      ],
+                                                      "type": "blockquote"
+                                                    }
+                                                  ],
+                                                  "type": "blockquote"
+                                                }
+                                              ],
+                                              "type": "blockquote"
+                                            }
+                                          ],
+                                          "type": "blockquote"
+                                        }
+                                      ],
+                                      "type": "blockquote"
+                                    }
+                                  ],
+                                  "type": "blockquote"
+                                }
+                              ],
+                              "type": "blockquote"
+                            }
+                          ],
+                          "type": "blockquote"
+                        }
+                      ],
+                      "type": "blockquote"
+                    }
+                  ],
+                  "type": "blockquote"
+                }
+              ],
+              "type": "doc"
+            }
+          },
+          {
+            "_type": "columns",
+            "_uid": "ada903d5-f67d-5a7c-af48-536fbb4fcf14",
+            "columns": [
+              {
+                "_type": "column",
+                "_uid": "1adc4cf2-5cf3-53e3-bc1e-461142e0fa8c",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "38cf0d92-28b1-5855-89ba-467cce939a5a",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "text": "Column one",
+                              "type": "text"
+                            }
+                          ],
+                          "type": "paragraph"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  }
+                ]
+              },
+              {
+                "_type": "column",
+                "_uid": "0e7db29f-47f0-5664-9a52-6747bca25101",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "e1bc2d37-a6bc-5ecd-956a-f86845dadaac",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "text": "Column two",
+                              "type": "text"
+                            }
+                          ],
+                          "type": "paragraph"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  },
+                  {
+                    "_type": "image",
+                    "_uid": "bd2d13d0-1c00-5d6d-973c-752262949d89",
+                    "caption": "",
+                    "image": "8db98931-66d8-504e-b71a-e38570f9c512"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "_type": "quote",
+            "_uid": "fed8b475-a53e-5b29-8cce-47ce4abde181",
+            "author": "Ada",
+            "quote": "Fast to run, fast to ship."
+          },
+          {
+            "_type": "cta",
+            "_uid": "c6b4db03-ec93-59cb-aa5f-821c688416dd",
+            "label": "Contact us",
+            "link": {
+              "leaf": "1551e97b-9dde-51af-a767-328945716c16",
+              "text": null,
+              "type": "page"
+            }
+          }
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "",
+          "no_index": false,
+          "og_image": null
+        },
+        "title": "About us"
+      },
+      "id": "V41",
+      "slug": "about"
+    },
+    {
+      "content_type": "article",
+      "expected": [
+        {
+          "args": {},
+          "key": "validation.dateTime",
+          "path": "published_at",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.controlCharacter",
+          "path": "published_at",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.option",
+          "path": "format",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.controlCharacter",
+          "path": "format",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.option",
+          "path": "tags",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.controlCharacter",
+          "path": "tags",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.email",
+          "path": "author_email",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.controlCharacter",
+          "path": "author_email",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.type",
+          "path": "related",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.controlCharacter",
+          "path": "related",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "author_email": "ada\u0001@oxleaf.test",
+        "body": {
+          "content": [
+            {
+              "content": [
+                {
+                  "text": "Welcome to Oxleaf.",
+                  "type": "text"
+                }
+              ],
+              "type": "paragraph"
+            }
+          ],
+          "type": "doc"
+        },
+        "category": "74250dfc-f878-5b92-a556-081a30c2a3e3",
+        "cta": null,
+        "featured": true,
+        "format": "standard\u0001",
+        "hero_image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+        "published_at": "2026-11-21T09:30:00Z\u0001",
+        "reading_time": 3,
+        "related": [
+          "\u0001"
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "Hello Oxleaf",
+          "no_index": false,
+          "og_image": null
+        },
+        "summary": "Updated by the content agent.",
+        "tags": [
+          "news\u0001"
+        ],
+        "title": "Hello Oxleaf"
+      },
+      "id": "V42",
+      "slug": "hello-oxleaf"
+    },
+    {
+      "content_type": "page",
+      "expected": [
+        {
+          "args": {},
+          "key": "validation.type",
+          "path": "blocks",
+          "tier": "save"
+        },
+        {
+          "args": {
+            "block": null
+          },
+          "key": "blocks.notAllowed",
+          "path": "blocks.fed8b475-a53e-5b29-8cce-47ce4abde181",
+          "tier": "save"
+        },
+        {
+          "args": {},
+          "key": "validation.type",
+          "path": "seo.no_index",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "blocks": [
+          {
+            "_type": "hero",
+            "_uid": "e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0",
+            "heading": "About Oxleaf",
+            "image": "775a9fe6-b348-523e-bc15-f0f6cc3d20e1",
+            "subheading": "A fast CMS for agencies"
+          },
+          {
+            "_type": "text",
+            "_uid": "4979750a-c81a-58f7-b280-cdf23f330dff",
+            "body": {
+              "content": [
+                {
+                  "content": [
+                    {
+                      "text": "We are a small team building a fast CMS.",
+                      "type": "text"
+                    }
+                  ],
+                  "type": "paragraph"
+                }
+              ],
+              "type": "doc"
+            }
+          },
+          {
+            "_type": "columns",
+            "_uid": "ada903d5-f67d-5a7c-af48-536fbb4fcf14",
+            "columns": [
+              {
+                "_type": "column",
+                "_uid": "1adc4cf2-5cf3-53e3-bc1e-461142e0fa8c",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "38cf0d92-28b1-5855-89ba-467cce939a5a",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "text": "Column one",
+                              "type": "text"
+                            }
+                          ],
+                          "type": "paragraph"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  }
+                ]
+              },
+              {
+                "_type": "column",
+                "_uid": "0e7db29f-47f0-5664-9a52-6747bca25101",
+                "content": [
+                  {
+                    "_type": "text",
+                    "_uid": "e1bc2d37-a6bc-5ecd-956a-f86845dadaac",
+                    "body": {
+                      "content": [
+                        {
+                          "content": [
+                            {
+                              "text": "Column two",
+                              "type": "text"
+                            }
+                          ],
+                          "type": "paragraph"
+                        }
+                      ],
+                      "type": "doc"
+                    }
+                  },
+                  {
+                    "_type": "image",
+                    "_uid": "bd2d13d0-1c00-5d6d-973c-752262949d89",
+                    "caption": "",
+                    "image": "8db98931-66d8-504e-b71a-e38570f9c512"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "_uid": "fed8b475-a53e-5b29-8cce-47ce4abde181",
+            "quote": "x"
+          },
+          "x"
+        ],
+        "seo": {
+          "meta_description": "",
+          "meta_title": "",
+          "no_index": null,
+          "og_image": null
+        },
+        "title": "About us"
+      },
+      "id": "V43",
+      "slug": "about"
+    },
+    {
+      "content_type": "menu",
+      "expected": [
+        {
+          "args": {},
+          "key": "validation.type",
+          "path": "items",
+          "tier": "save"
+        }
+      ],
+      "fields": {
+        "items": "x",
+        "title": "Main menu"
+      },
+      "id": "V44",
+      "slug": "main-menu"
     }
   ]
 }

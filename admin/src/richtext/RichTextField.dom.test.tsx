@@ -9,6 +9,7 @@ import { LeafFormView } from "../form/LeafFormView";
 import { validate } from "../form/validation";
 import { setMessages, t } from "../i18n";
 import english from "../i18n/locales/en.json";
+import { assetSummaryOf } from "../form/refs";
 import { extractReferences } from "../preview/refs";
 import { createDataStub } from "../../tests/stubs/data";
 import { FormProviders } from "../../tests/stubs/providers";
@@ -557,4 +558,104 @@ test("AC-AFORM-45 a value replaced from outside becomes the editor's content wit
   expect(form.getState().dirty).toBe(dirty);
   spy.mockRestore();
   form.destroy();
+});
+
+/** The `image` nodes of a rich text document, in document order. */
+function imageNodes(doc: unknown): unknown[] {
+  const found: unknown[] = [];
+  const visit = (node: unknown) => {
+    if (typeof node !== "object" || node === null) return;
+    if ((node as { type?: unknown }).type === "image") found.push(node);
+    const children = (node as { content?: unknown }).content;
+    if (Array.isArray(children)) for (const child of children) visit(child);
+  };
+  visit(doc);
+  return found;
+}
+
+test("AC-AFORM-49 Image inserts the picked asset as an image node that shows its thumbnail, and a cancelled picker inserts nothing", async () => {
+  const schema = structuredClone(uxSchema);
+  const body = fieldOf(contentTypeOf(schema, "article"), "body");
+  if (body === null) throw new Error("no article.body");
+  const options = body.options as Record<string, unknown>;
+  options["nodes"] = [...(options["nodes"] as string[]), "image"];
+  const asset = id("asset.teamAda");
+  const thumbnail = "data:image/gif;base64,R0lGODlhAQABAAAAACw=";
+  const row = {
+    id: asset,
+    filename: "team-ada.jpg",
+    folder: "",
+    kind: "image",
+    media_type: "image/jpeg",
+    width: 1,
+    height: 1,
+    url: thumbnail,
+    thumbnail_url: thumbnail,
+    meta: { "demo-en": { alt: "Ada at work", title: "" } },
+  };
+  const doc = uxDocument("leaf.helloOxleaf@demo-en");
+  const data = createDataStub({
+    asset_list: () => Promise.resolve({ items: [row], total: 1 }),
+    leaf_update: () => Promise.resolve({ version: doc.version + 1 }),
+  });
+  const form = formOn("leaf.helloOxleaf@demo-en", { schema, data });
+  renderForm(form, { schema, data });
+  const area = await editable("Body");
+  await focusEnd(area);
+  const toolbar = screen.getByRole("toolbar", { name: "Formatting for Body" });
+  const pickerName = t("relation.choose", { label: t("richtext.image") });
+
+  await userEvent.click(within(toolbar).getByRole("button", { name: "Image" }));
+  const cancelled = await screen.findByRole("dialog", { name: pickerName });
+  await within(cancelled).findByRole("option", { name: "team-ada.jpg" });
+  await userEvent.click(within(cancelled).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog", { name: pickerName })).toBeNull();
+  });
+  await frame();
+  await frame();
+  expect(area.querySelector("figure[data-oxleaf-image]")).toBeNull();
+  expect(imageNodes(form.getValue("fields.body"))).toEqual([]);
+  expect(form.dirty).toBe(false);
+
+  await userEvent.click(within(toolbar).getByRole("button", { name: "Image" }));
+  const picker = await screen.findByRole("dialog", { name: pickerName });
+  await userEvent.click(await within(picker).findByRole("option", { name: "team-ada.jpg" }));
+  await userEvent.click(within(picker).getByRole("button", { name: "Choose" }));
+  await waitFor(() => {
+    expect(area.querySelector(`figure[data-oxleaf-image="${asset}"] img`)).not.toBeNull();
+  });
+  const img = area.querySelector(`figure[data-oxleaf-image="${asset}"] img`);
+  expect(img?.getAttribute("src")).toBe(thumbnail);
+  expect(img?.getAttribute("alt")).toBe("Ada at work");
+  await frame();
+  expect(await form.saveNow()).toBe(true);
+  const updates = data.calls.filter((call) => call.name === "leaf_update");
+  expect(updates).toHaveLength(1);
+  const input = updates[0]?.input as { fields: { body: unknown } } | undefined;
+  if (input === undefined) throw new Error("no leaf_update");
+  const saved = input.fields.body;
+  expect(imageNodes(saved)).toEqual([{ type: "image", attrs: { asset } }]);
+  form.destroy();
+  cleanup();
+
+  // The stored node loads again: the editor shows the thumbnail and writes nothing.
+  const reloaded = createLeafForm({
+    schema,
+    contentType: doc.content_type,
+    values: { slug: doc.slug ?? "", fields: { ...doc.fields, body: saved } },
+    baseVersion: doc.version + 1,
+    site: doc.site,
+    leaf: doc.leaf,
+    refs: { assets: { [asset]: assetSummaryOf(row as never, doc.site) } },
+  });
+  renderForm(reloaded, { schema });
+  const again = await editable("Body");
+  expect(again.querySelector(`figure[data-oxleaf-image="${asset}"] img`)?.getAttribute("src")).toBe(
+    thumbnail,
+  );
+  await new Promise((resolve) => setTimeout(resolve, UNTOUCHED_MS));
+  expect(reloaded.getValue("fields.body")).toBe(saved);
+  expect(reloaded.dirty).toBe(false);
+  reloaded.destroy();
 });

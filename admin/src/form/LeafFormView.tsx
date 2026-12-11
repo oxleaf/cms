@@ -174,7 +174,8 @@ export function LeafFormView({
   };
 
   // A field opened from the summary takes focus once its tab shows it and its collapsed blocks
-  // have expanded, which can take a few frames.
+  // and items have expanded, which can take a few frames. When it does not show in time the
+  // request lapses, so a later render does not move focus there.
   useEffect(() => {
     const path = pendingFocus.current;
     if (path === null) return undefined;
@@ -191,6 +192,7 @@ export function LeafFormView({
       }
       frames += 1;
       if (frames < 120) handle = requestAnimationFrame(attempt);
+      else pendingFocus.current = null;
     };
     attempt();
     return () => {

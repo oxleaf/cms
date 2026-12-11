@@ -106,3 +106,61 @@ test("AC-AFORM-47 an emptied required field does not block saving and shows noth
   expect(screen.getByRole("textbox", { name: "Title" }).getAttribute("aria-invalid")).toBeNull();
   form.destroy();
 });
+
+/** The UX schema with `article.format` declared required or not, nullable or not. */
+function withFormat(required: boolean, nullable: boolean): SchemaDescription {
+  const schema = structuredClone(uxSchema);
+  const format = contentTypeOf(schema, "article")?.fields.find(
+    (field) => field.handle === "format",
+  );
+  if (format === undefined) throw new Error("no article.format");
+  Object.assign(format, { required, options: { ...format.options, nullable } });
+  return schema;
+}
+
+test("a nullable select that is not required has an empty option that clears its value", async () => {
+  const schema = withFormat(false, true);
+  const form = helloForm(schema);
+  renderForm(form, schema);
+  await userEvent.click(screen.getByRole("combobox", { name: "Format" }));
+  const options = await screen.findAllByRole("option");
+  expect(options.map((option) => option.textContent)).toEqual([
+    t("field.noValue"),
+    "Standard",
+    "Long read",
+    "Video",
+  ]);
+  await userEvent.click(screen.getByRole("option", { name: t("field.noValue") }));
+
+  expect(form.getValue("fields.format")).toBeNull();
+  expect(form.toSaveInput().fields["format"]).toBeNull();
+  expect(screen.getByRole("combobox", { name: "Format" }).textContent).toBe(t("field.noValue"));
+  form.destroy();
+});
+
+test("a required select has no empty option, nullable or not", async () => {
+  for (const nullable of [false, true]) {
+    const schema = withFormat(true, nullable);
+    const form = helloForm(schema);
+    renderForm(form, schema);
+    await userEvent.click(screen.getByRole("combobox", { name: "Format" }));
+    const options = await screen.findAllByRole("option");
+    expect(
+      options.map((option) => option.textContent),
+      `nullable ${String(nullable)}`,
+    ).toEqual(["Standard", "Long read", "Video"]);
+    await userEvent.keyboard("{Escape}");
+    form.destroy();
+    cleanup();
+  }
+});
+
+test("a select that is not nullable has no empty option, required or not", async () => {
+  const schema = withFormat(false, false);
+  const form = helloForm(schema);
+  renderForm(form, schema);
+  await userEvent.click(screen.getByRole("combobox", { name: "Format" }));
+  const options = await screen.findAllByRole("option");
+  expect(options.map((option) => option.textContent)).toEqual(["Standard", "Long read", "Video"]);
+  form.destroy();
+});

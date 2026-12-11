@@ -82,6 +82,1048 @@
         },
         { "op": "set", "path": [{ "field": "seo" }, { "field": "legacy" }], "value": true }
       ]
+    },
+    {
+      "id": "V13",
+      "document": "leaf.helloOxleaf@demo-en",
+      "patch": [
+        { "op": "set", "path": [{ "field": "title" }], "value": "Hello\nOxleaf" },
+        { "op": "set", "path": [{ "field": "summary" }], "value": "Tab\tand\u0007bell" },
+        {
+          "op": "set",
+          "path": [{ "field": "seo" }, { "field": "meta_title" }],
+          "value": { "repeat": "😀", "times": 60 }
+        }
+      ]
+    },
+    {
+      "id": "V14",
+      "document": "leaf.helloOxleaf@demo-en",
+      "patch": [
+        {
+          "op": "set",
+          "path": [{ "field": "summary" }],
+          "value": { "repeat": "a\r\n", "times": 101 }
+        },
+        { "op": "set", "path": [{ "field": "reading_time" }], "value": 60.0 },
+        { "op": "set", "path": [{ "field": "author_email" }], "value": "  ada@oxleaf.test  " }
+      ]
+    },
+    {
+      "id": "V15",
+      "document": "leaf.helloOxleaf@demo-en",
+      "patch": [
+        { "op": "set", "path": [{ "field": "title" }], "value": 5 },
+        { "op": "set", "path": [{ "field": "featured" }], "value": "yes" },
+        { "op": "set", "path": [{ "field": "author_email" }], "value": 5 },
+        { "op": "set", "path": [{ "field": "tags" }], "value": "news" },
+        { "op": "set", "path": [{ "field": "seo" }], "value": "x" },
+        { "op": "set", "path": [{ "field": "body" }], "value": "text" },
+        { "op": "set", "path": [{ "field": "cta" }], "value": "https://oxleaf.test" },
+        { "op": "set", "path": [{ "field": "reading_time" }], "value": "5" },
+        { "op": "set", "path": [{ "field": "category" }], "value": "not-a-uuid" },
+        { "op": "set", "path": [{ "field": "hero_image" }], "value": 5 }
+      ]
+    },
+    {
+      "id": "V16",
+      "document": "leaf.helloOxleaf@demo-en",
+      "patch": [
+        { "op": "set", "path": [{ "field": "seo" }], "value": null },
+        { "op": "set", "path": [{ "field": "reading_time" }], "value": null },
+        { "op": "set", "path": [{ "field": "author_email" }], "value": "" },
+        { "op": "set", "path": [{ "field": "tags" }], "value": null },
+        { "op": "set", "path": [{ "field": "cta" }], "value": null },
+        { "op": "set", "path": [{ "field": "related" }], "value": null },
+        { "op": "set", "path": [{ "field": "hero_image" }], "value": null },
+        { "op": "set", "path": [{ "field": "body" }], "value": null }
+      ]
+    },
+    {
+      "id": "V17",
+      "document": "leaf.helloOxleaf@demo-en",
+      "patch": [
+        { "op": "set", "path": [{ "field": "format" }], "value": "unknown" },
+        { "op": "set", "path": [{ "field": "tags" }], "value": ["news", "bogus"] },
+        {
+          "op": "set",
+          "path": [{ "field": "related" }],
+          "value": ["1e2ff927-74cc-54d2-b2bc-12792e317e7f", "1e2ff927-74cc-54d2-b2bc-12792e317e7f"]
+        }
+      ]
+    },
+    {
+      "id": "V18",
+      "document": "leaf.helloOxleaf@demo-en",
+      "patch": [
+        { "op": "set", "path": [{ "field": "format" }], "value": null },
+        { "op": "set", "path": [{ "field": "tags" }], "value": ["news", "news"] },
+        {
+          "op": "set",
+          "path": [{ "field": "related" }],
+          "value": [
+            "1e2ff927-74cc-54d2-b2bc-12792e317e7f",
+            "141d9483-b8f3-5690-be26-dfb72ac83071",
+            "0c5f9c83-71ba-50c8-b6a1-c03fe3335e88",
+            "bb47682f-c460-514e-944f-1aba82316cb1"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "V19",
+      "document": "leaf.helloOxleaf@demo-en",
+      "patch": [
+        { "op": "set", "path": [{ "field": "published_at" }], "value": "2026-11-21T09:30:00+01:00" }
+      ]
+    },
+    {
+      "id": "V20",
+      "document": "leaf.helloOxleaf@demo-en",
+      "patch": [
+        { "op": "set", "path": [{ "field": "published_at" }], "value": "2026-11-21t09:30:00.5z" }
+      ]
+    },
+    {
+      "id": "V21",
+      "document": "leaf.helloOxleaf@demo-en",
+      "patch": [
+        { "op": "set", "path": [{ "field": "published_at" }], "value": "2026-02-29T10:00:00Z" }
+      ]
+    },
+    {
+      "id": "V22",
+      "document": "leaf.helloOxleaf@demo-en",
+      "patch": [{ "op": "set", "path": [{ "field": "published_at" }], "value": "2026-11-21T09:30" }]
+    },
+    {
+      "id": "V23",
+      "document": "leaf.helloOxleaf@demo-en",
+      "patch": [
+        { "op": "set", "path": [{ "field": "published_at" }], "value": "9999-12-31T00:00:00Z" }
+      ]
+    },
+    {
+      "id": "V24",
+      "document": "leaf.mainMenu@demo-en",
+      "patch": [
+        {
+          "op": "set",
+          "path": [{ "field": "items" }, { "uid": "uid.menuItem1" }, { "field": "link" }],
+          "value": { "type": "url", "url": "ftp://oxleaf.test", "new_tab": false, "text": null }
+        },
+        {
+          "op": "set",
+          "path": [{ "field": "items" }, { "uid": "uid.menuItem2" }, { "field": "link" }],
+          "value": { "type": "phone", "phone": "12345", "text": null }
+        },
+        {
+          "op": "set",
+          "path": [{ "field": "items" }, { "uid": "uid.menuItem3" }, { "field": "link" }],
+          "value": { "type": "phone", "phone": "+31 (0)20 123-4567", "text": null }
+        },
+        {
+          "op": "set",
+          "path": [{ "field": "items" }, { "uid": "uid.menuItem4" }, { "field": "link" }],
+          "value": {
+            "type": "url",
+            "url": " https://oxleaf.test/a ",
+            "new_tab": false,
+            "text": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "V25",
+      "document": "leaf.mainMenu@demo-en",
+      "patch": [
+        {
+          "op": "set",
+          "path": [{ "field": "items" }, { "uid": "uid.menuItem1" }, { "field": "link" }],
+          "value": { "type": "url", "url": "https://oxleaf.test", "new_tab": "yes", "text": null }
+        },
+        {
+          "op": "set",
+          "path": [{ "field": "items" }, { "uid": "uid.menuItem2" }, { "field": "link" }],
+          "value": { "type": "fax", "fax": "1" }
+        },
+        {
+          "op": "set",
+          "path": [{ "field": "items" }, { "uid": "uid.menuItem3" }, { "field": "link" }],
+          "value": {
+            "type": "url",
+            "url": "https://oxleaf.test",
+            "new_tab": false,
+            "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "op": "set",
+          "path": [{ "field": "items" }, { "uid": "uid.menuItem4" }, { "field": "link" }],
+          "value": { "type": "url", "url": "", "new_tab": false, "text": null }
+        }
+      ]
+    },
+    {
+      "id": "V26",
+      "document": "leaf.mainMenu@demo-en",
+      "patch": [
+        {
+          "op": "set",
+          "path": [{ "field": "items" }, { "uid": "uid.menuItem1" }, { "field": "link" }],
+          "value": {
+            "type": "url",
+            "url": "https://oxleaf.test",
+            "new_tab": false,
+            "text": "a\u0001"
+          }
+        },
+        {
+          "op": "set",
+          "path": [{ "field": "items" }, { "uid": "uid.menuItem2" }, { "field": "link" }],
+          "value": { "type": "url", "url": "https://exa mple.test", "new_tab": false, "text": null }
+        },
+        {
+          "op": "set",
+          "path": [{ "field": "items" }, { "uid": "uid.menuItem3" }, { "field": "link" }],
+          "value": { "type": "url", "url": "javascript:alert(1)", "new_tab": false, "text": null }
+        },
+        {
+          "op": "set",
+          "path": [{ "field": "items" }, { "uid": "uid.menuItem4" }, { "field": "link" }],
+          "value": { "type": "page", "leaf": "not-a-uuid", "text": null }
+        }
+      ]
+    },
+    {
+      "id": "V27",
+      "document": "leaf.mainMenu@demo-en",
+      "patch": [
+        {
+          "op": "set",
+          "path": [{ "field": "items" }, { "uid": "uid.menuItem1" }, { "field": "link" }],
+          "value": { "type": "email", "email": "ada@oxleaf", "text": null }
+        },
+        {
+          "op": "set",
+          "path": [{ "field": "items" }, { "uid": "uid.menuItem2" }, { "field": "link" }],
+          "value": { "type": "email", "email": "ada@@oxleaf.test", "text": null }
+        },
+        {
+          "op": "set",
+          "path": [{ "field": "items" }, { "uid": "uid.menuItem3" }, { "field": "link" }],
+          "value": { "type": "email", "email": "ada@-oxleaf.test", "text": null }
+        },
+        {
+          "op": "set",
+          "path": [{ "field": "items" }, { "uid": "uid.menuItem4" }, { "field": "link" }],
+          "value": { "type": "email", "email": "  ada@oxleaf.test ", "text": null }
+        }
+      ]
+    },
+    {
+      "id": "V28",
+      "document": "leaf.mainMenu@demo-en",
+      "patch": [
+        {
+          "op": "set",
+          "path": [{ "field": "items" }],
+          "value": [
+            {
+              "_uid": "00000000-0000-4000-8000-000000000101",
+              "label": "Item 1",
+              "link": {
+                "type": "url",
+                "url": "https://oxleaf.test",
+                "new_tab": false,
+                "text": null
+              }
+            },
+            {
+              "_uid": "00000000-0000-4000-8000-000000000102",
+              "label": "Item 2",
+              "link": {
+                "type": "url",
+                "url": "https://oxleaf.test",
+                "new_tab": false,
+                "text": null
+              }
+            },
+            {
+              "_uid": "00000000-0000-4000-8000-000000000103",
+              "label": "Item 3",
+              "link": {
+                "type": "url",
+                "url": "https://oxleaf.test",
+                "new_tab": false,
+                "text": null
+              }
+            },
+            {
+              "_uid": "00000000-0000-4000-8000-000000000104",
+              "label": "Item 4",
+              "link": {
+                "type": "url",
+                "url": "https://oxleaf.test",
+                "new_tab": false,
+                "text": null
+              }
+            },
+            {
+              "_uid": "00000000-0000-4000-8000-000000000105",
+              "label": "Item 5",
+              "link": {
+                "type": "url",
+                "url": "https://oxleaf.test",
+                "new_tab": false,
+                "text": null
+              }
+            },
+            {
+              "_uid": "00000000-0000-4000-8000-000000000106",
+              "label": "Item 6",
+              "link": {
+                "type": "url",
+                "url": "https://oxleaf.test",
+                "new_tab": false,
+                "text": null
+              }
+            },
+            {
+              "_uid": "00000000-0000-4000-8000-000000000107",
+              "label": "Item 7",
+              "link": {
+                "type": "url",
+                "url": "https://oxleaf.test",
+                "new_tab": false,
+                "text": null
+              }
+            },
+            {
+              "_uid": "00000000-0000-4000-8000-000000000108",
+              "label": "Item 8",
+              "link": {
+                "type": "url",
+                "url": "https://oxleaf.test",
+                "new_tab": false,
+                "text": null
+              }
+            },
+            {
+              "_uid": "00000000-0000-4000-8000-000000000109",
+              "label": "Item 9",
+              "link": {
+                "type": "url",
+                "url": "https://oxleaf.test",
+                "new_tab": false,
+                "text": null
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "V29",
+      "document": "leaf.settings@demo-en",
+      "patch": [
+        {
+          "op": "set",
+          "path": [
+            { "field": "social_links" },
+            { "uid": "uid.socialGithub" },
+            { "field": "network" }
+          ],
+          "value": null
+        },
+        { "op": "set", "path": [{ "field": "contact_email" }], "value": "" }
+      ]
+    },
+    {
+      "id": "V30",
+      "document": "leaf.about@demo-en",
+      "patch": [
+        {
+          "op": "set",
+          "path": [{ "field": "blocks" }, { "uid": "uid.aboutHero" }],
+          "value": {
+            "_uid": "e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0",
+            "_type": "gallery",
+            "images": ["8db98931-66d8-504e-b71a-e38570f9c512"]
+          }
+        },
+        {
+          "op": "set",
+          "path": [{ "field": "blocks" }, { "uid": "uid.aboutQuote" }],
+          "value": {
+            "_uid": "fed8b475-a53e-5b29-8cce-47ce4abde181",
+            "_type": "gallery",
+            "images": [
+              "cf89e4da-6929-54c3-b57e-cdf4c424df41",
+              "cf89e4da-6929-54c3-b57e-cdf4c424df41"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "V31",
+      "document": "leaf.about@demo-en",
+      "patch": [
+        {
+          "op": "set",
+          "path": [{ "field": "blocks" }, { "uid": "uid.aboutHero" }],
+          "value": {
+            "_uid": "e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0",
+            "_type": "gallery",
+            "images": [
+              "cf89e4da-6929-54c3-b57e-cdf4c424df41",
+              "cf89e4da-6929-54c3-b57e-cdf4c424df41",
+              "cf89e4da-6929-54c3-b57e-cdf4c424df41",
+              "cf89e4da-6929-54c3-b57e-cdf4c424df41",
+              "cf89e4da-6929-54c3-b57e-cdf4c424df41",
+              "cf89e4da-6929-54c3-b57e-cdf4c424df41",
+              "cf89e4da-6929-54c3-b57e-cdf4c424df41"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "V32",
+      "document": "leaf.about@demo-en",
+      "patch": [
+        {
+          "op": "set",
+          "path": [{ "field": "blocks" }, { "uid": "uid.aboutHero" }],
+          "value": {
+            "_uid": "e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0",
+            "_type": "column",
+            "content": []
+          }
+        },
+        {
+          "op": "set",
+          "path": [{ "field": "blocks" }, { "uid": "uid.aboutText" }, { "field": "_uid" }],
+          "value": "not-a-uid"
+        }
+      ]
+    },
+    {
+      "id": "V33",
+      "document": "leaf.about@demo-en",
+      "patch": [
+        {
+          "op": "set",
+          "path": [{ "field": "blocks" }, { "uid": "uid.aboutText" }, { "field": "_uid" }],
+          "value": "e8ffcaff-c25e-5c58-aa41-3237a2fcf7e0"
+        },
+        {
+          "op": "set",
+          "path": [{ "field": "blocks" }, { "uid": "uid.aboutQuote" }, { "field": "_uid" }],
+          "value": null
+        }
+      ]
+    },
+    {
+      "id": "V34",
+      "document": "leaf.about@demo-en",
+      "patch": [
+        {
+          "op": "set",
+          "path": [{ "field": "blocks" }, { "uid": "uid.aboutColumns" }, { "field": "columns" }],
+          "value": [
+            { "_uid": "00000000-0000-4000-8000-000000000201", "_type": "column", "content": [] },
+            { "_uid": "00000000-0000-4000-8000-000000000202", "_type": "column", "content": [] },
+            { "_uid": "00000000-0000-4000-8000-000000000203", "_type": "column", "content": [] },
+            { "_uid": "00000000-0000-4000-8000-000000000204", "_type": "column", "content": [] },
+            { "_uid": "00000000-0000-4000-8000-000000000205", "_type": "column", "content": [] }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "V35",
+      "document": "leaf.about@demo-en",
+      "patch": [
+        {
+          "op": "set",
+          "path": [{ "field": "blocks" }, { "uid": "uid.aboutText" }, { "field": "body" }],
+          "value": { "type": "doc", "content": [{ "type": "callout" }] }
+        },
+        {
+          "op": "set",
+          "path": [
+            { "field": "blocks" },
+            { "uid": "uid.aboutColumns" },
+            { "field": "columns" },
+            { "uid": "uid.aboutColumn1" },
+            { "field": "content" },
+            { "uid": "uid.aboutColumn1Text" },
+            { "field": "body" }
+          ],
+          "value": {
+            "type": "doc",
+            "content": [
+              { "type": "image", "attrs": { "asset": "8db98931-66d8-504e-b71a-e38570f9c512" } }
+            ]
+          }
+        },
+        {
+          "op": "set",
+          "path": [
+            { "field": "blocks" },
+            { "uid": "uid.aboutColumns" },
+            { "field": "columns" },
+            { "uid": "uid.aboutColumn2" },
+            { "field": "content" },
+            { "uid": "uid.aboutColumn2Text" },
+            { "field": "body" }
+          ],
+          "value": {
+            "type": "doc",
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [{ "type": "text", "text": "a", "marks": [{ "type": "underline" }] }]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "V36",
+      "document": "leaf.about@demo-en",
+      "patch": [
+        {
+          "op": "set",
+          "path": [{ "field": "blocks" }, { "uid": "uid.aboutText" }, { "field": "body" }],
+          "value": {
+            "type": "doc",
+            "content": [
+              {
+                "type": "heading",
+                "attrs": { "level": 1 },
+                "content": [{ "type": "text", "text": "a" }]
+              }
+            ]
+          }
+        },
+        {
+          "op": "set",
+          "path": [
+            { "field": "blocks" },
+            { "uid": "uid.aboutColumns" },
+            { "field": "columns" },
+            { "uid": "uid.aboutColumn1" },
+            { "field": "content" },
+            { "uid": "uid.aboutColumn1Text" },
+            { "field": "body" }
+          ],
+          "value": { "type": "doc", "content": [{ "type": "text", "text": "a" }] }
+        },
+        {
+          "op": "set",
+          "path": [
+            { "field": "blocks" },
+            { "uid": "uid.aboutColumns" },
+            { "field": "columns" },
+            { "uid": "uid.aboutColumn2" },
+            { "field": "content" },
+            { "uid": "uid.aboutColumn2Text" },
+            { "field": "body" }
+          ],
+          "value": { "type": "doc", "content": [{ "type": "bulletList", "content": [] }] }
+        }
+      ]
+    },
+    {
+      "id": "V37",
+      "document": "leaf.about@demo-en",
+      "patch": [
+        {
+          "op": "set",
+          "path": [{ "field": "blocks" }, { "uid": "uid.aboutText" }, { "field": "body" }],
+          "value": {
+            "type": "doc",
+            "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": 5 }] }]
+          }
+        },
+        {
+          "op": "set",
+          "path": [
+            { "field": "blocks" },
+            { "uid": "uid.aboutColumns" },
+            { "field": "columns" },
+            { "uid": "uid.aboutColumn1" },
+            { "field": "content" },
+            { "uid": "uid.aboutColumn1Text" },
+            { "field": "body" }
+          ],
+          "value": {
+            "type": "doc",
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [{ "type": "text", "text": "a", "marks": [{ "type": "sparkle" }] }]
+              }
+            ]
+          }
+        },
+        {
+          "op": "set",
+          "path": [
+            { "field": "blocks" },
+            { "uid": "uid.aboutColumns" },
+            { "field": "columns" },
+            { "uid": "uid.aboutColumn2" },
+            { "field": "content" },
+            { "uid": "uid.aboutColumn2Text" },
+            { "field": "body" }
+          ],
+          "value": { "type": "paragraph", "content": [{ "type": "text", "text": "a" }] }
+        }
+      ]
+    },
+    {
+      "id": "V38",
+      "document": "leaf.about@demo-en",
+      "patch": [
+        {
+          "op": "set",
+          "path": [{ "field": "blocks" }, { "uid": "uid.aboutText" }, { "field": "body" }],
+          "value": {
+            "type": "doc",
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "a",
+                    "marks": [
+                      { "type": "link", "attrs": { "type": "url", "url": "javascript:alert(1)" } }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "set",
+          "path": [
+            { "field": "blocks" },
+            { "uid": "uid.aboutColumns" },
+            { "field": "columns" },
+            { "uid": "uid.aboutColumn1" },
+            { "field": "content" },
+            { "uid": "uid.aboutColumn1Text" },
+            { "field": "body" }
+          ],
+          "value": {
+            "type": "doc",
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "a",
+                    "marks": [{ "type": "link", "attrs": { "type": "page", "leaf": "nope" } }]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "set",
+          "path": [
+            { "field": "blocks" },
+            { "uid": "uid.aboutColumns" },
+            { "field": "columns" },
+            { "uid": "uid.aboutColumn2" },
+            { "field": "content" },
+            { "uid": "uid.aboutColumn2Text" },
+            { "field": "body" }
+          ],
+          "value": {
+            "type": "doc",
+            "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "a\u0001" }] }]
+          }
+        }
+      ]
+    },
+    {
+      "id": "V39",
+      "document": "leaf.about@demo-en",
+      "patch": [
+        {
+          "op": "set",
+          "path": [{ "field": "blocks" }, { "uid": "uid.aboutText" }, { "field": "body" }],
+          "value": {
+            "type": "doc",
+            "content": [
+              {
+                "type": "orderedList",
+                "attrs": { "start": 0 },
+                "content": [
+                  {
+                    "type": "listItem",
+                    "content": [
+                      { "type": "paragraph", "content": [{ "type": "text", "text": "a" }] }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "set",
+          "path": [
+            { "field": "blocks" },
+            { "uid": "uid.aboutColumns" },
+            { "field": "columns" },
+            { "uid": "uid.aboutColumn1" },
+            { "field": "content" },
+            { "uid": "uid.aboutColumn1Text" },
+            { "field": "body" }
+          ],
+          "value": { "type": "doc", "content": [] }
+        },
+        {
+          "op": "set",
+          "path": [
+            { "field": "blocks" },
+            { "uid": "uid.aboutColumns" },
+            { "field": "columns" },
+            { "uid": "uid.aboutColumn2" },
+            { "field": "content" },
+            { "uid": "uid.aboutColumn2Text" },
+            { "field": "body" }
+          ],
+          "value": {
+            "type": "doc",
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  { "type": "text", "text": "x" },
+                  { "type": "hardBreak" },
+                  { "type": "text", "text": "y" }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "V40",
+      "document": "leaf.about@demo-en",
+      "patch": [
+        {
+          "op": "set",
+          "path": [{ "field": "blocks" }, { "uid": "uid.aboutText" }, { "field": "body" }],
+          "value": {
+            "type": "doc",
+            "content": [
+              {
+                "type": "bulletList",
+                "content": [
+                  {
+                    "type": "listItem",
+                    "content": [
+                      {
+                        "type": "bulletList",
+                        "content": [
+                          {
+                            "type": "listItem",
+                            "content": [
+                              { "type": "paragraph", "content": [{ "type": "text", "text": "a" }] }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "op": "set",
+          "path": [
+            { "field": "blocks" },
+            { "uid": "uid.aboutColumns" },
+            { "field": "columns" },
+            { "uid": "uid.aboutColumn1" },
+            { "field": "content" },
+            { "uid": "uid.aboutColumn1Text" },
+            { "field": "body" }
+          ],
+          "value": { "type": "doc", "content": [{ "type": "blockquote", "content": [] }] }
+        },
+        {
+          "op": "set",
+          "path": [
+            { "field": "blocks" },
+            { "uid": "uid.aboutColumns" },
+            { "field": "columns" },
+            { "uid": "uid.aboutColumn2" },
+            { "field": "content" },
+            { "uid": "uid.aboutColumn2Text" },
+            { "field": "body" }
+          ],
+          "value": {
+            "type": "doc",
+            "content": [
+              {
+                "type": "paragraph",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "a",
+                    "marks": [
+                      {
+                        "type": "link",
+                        "attrs": { "type": "url", "url": "https://oxleaf.test", "new_tab": "yes" }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "V41",
+      "document": "leaf.about@demo-en",
+      "patch": [
+        {
+          "op": "set",
+          "path": [{ "field": "blocks" }, { "uid": "uid.aboutText" }, { "field": "body" }],
+          "value": {
+            "type": "doc",
+            "content": [
+              {
+                "type": "blockquote",
+                "content": [
+                  {
+                    "type": "blockquote",
+                    "content": [
+                      {
+                        "type": "blockquote",
+                        "content": [
+                          {
+                            "type": "blockquote",
+                            "content": [
+                              {
+                                "type": "blockquote",
+                                "content": [
+                                  {
+                                    "type": "blockquote",
+                                    "content": [
+                                      {
+                                        "type": "blockquote",
+                                        "content": [
+                                          {
+                                            "type": "blockquote",
+                                            "content": [
+                                              {
+                                                "type": "blockquote",
+                                                "content": [
+                                                  {
+                                                    "type": "blockquote",
+                                                    "content": [
+                                                      {
+                                                        "type": "blockquote",
+                                                        "content": [
+                                                          {
+                                                            "type": "blockquote",
+                                                            "content": [
+                                                              {
+                                                                "type": "blockquote",
+                                                                "content": [
+                                                                  {
+                                                                    "type": "blockquote",
+                                                                    "content": [
+                                                                      {
+                                                                        "type": "blockquote",
+                                                                        "content": [
+                                                                          {
+                                                                            "type": "blockquote",
+                                                                            "content": [
+                                                                              {
+                                                                                "type": "blockquote",
+                                                                                "content": [
+                                                                                  {
+                                                                                    "type": "blockquote",
+                                                                                    "content": [
+                                                                                      {
+                                                                                        "type": "blockquote",
+                                                                                        "content": [
+                                                                                          {
+                                                                                            "type": "blockquote",
+                                                                                            "content": [
+                                                                                              {
+                                                                                                "type": "blockquote",
+                                                                                                "content": [
+                                                                                                  {
+                                                                                                    "type": "blockquote",
+                                                                                                    "content": [
+                                                                                                      {
+                                                                                                        "type": "blockquote",
+                                                                                                        "content": [
+                                                                                                          {
+                                                                                                            "type": "blockquote",
+                                                                                                            "content": [
+                                                                                                              {
+                                                                                                                "type": "blockquote",
+                                                                                                                "content": [
+                                                                                                                  {
+                                                                                                                    "type": "blockquote",
+                                                                                                                    "content": [
+                                                                                                                      {
+                                                                                                                        "type": "blockquote",
+                                                                                                                        "content": [
+                                                                                                                          {
+                                                                                                                            "type": "blockquote",
+                                                                                                                            "content": [
+                                                                                                                              {
+                                                                                                                                "type": "blockquote",
+                                                                                                                                "content": [
+                                                                                                                                  {
+                                                                                                                                    "type": "blockquote",
+                                                                                                                                    "content": [
+                                                                                                                                      {
+                                                                                                                                        "type": "blockquote",
+                                                                                                                                        "content": [
+                                                                                                                                          {
+                                                                                                                                            "type": "blockquote",
+                                                                                                                                            "content": [
+                                                                                                                                              {
+                                                                                                                                                "type": "blockquote",
+                                                                                                                                                "content": [
+                                                                                                                                                  {
+                                                                                                                                                    "type": "paragraph",
+                                                                                                                                                    "content": [
+                                                                                                                                                      {
+                                                                                                                                                        "type": "text",
+                                                                                                                                                        "text": "deep"
+                                                                                                                                                      }
+                                                                                                                                                    ]
+                                                                                                                                                  }
+                                                                                                                                                ]
+                                                                                                                                              }
+                                                                                                                                            ]
+                                                                                                                                          }
+                                                                                                                                        ]
+                                                                                                                                      }
+                                                                                                                                    ]
+                                                                                                                                  }
+                                                                                                                                ]
+                                                                                                                              }
+                                                                                                                            ]
+                                                                                                                          }
+                                                                                                                        ]
+                                                                                                                      }
+                                                                                                                    ]
+                                                                                                                  }
+                                                                                                                ]
+                                                                                                              }
+                                                                                                            ]
+                                                                                                          }
+                                                                                                        ]
+                                                                                                      }
+                                                                                                    ]
+                                                                                                  }
+                                                                                                ]
+                                                                                              }
+                                                                                            ]
+                                                                                          }
+                                                                                        ]
+                                                                                      }
+                                                                                    ]
+                                                                                  }
+                                                                                ]
+                                                                              }
+                                                                            ]
+                                                                          }
+                                                                        ]
+                                                                      }
+                                                                    ]
+                                                                  }
+                                                                ]
+                                                              }
+                                                            ]
+                                                          }
+                                                        ]
+                                                      }
+                                                    ]
+                                                  }
+                                                ]
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "V42",
+      "document": "leaf.helloOxleaf@demo-en",
+      "patch": [
+        { "op": "set", "path": [{ "field": "author_email" }], "value": "ada\u0001@oxleaf.test" },
+        { "op": "set", "path": [{ "field": "format" }], "value": "standard\u0001" },
+        { "op": "set", "path": [{ "field": "tags" }], "value": ["news\u0001"] },
+        {
+          "op": "set",
+          "path": [{ "field": "published_at" }],
+          "value": "2026-11-21T09:30:00Z\u0001"
+        },
+        { "op": "set", "path": [{ "field": "related" }], "value": ["\u0001"] }
+      ]
+    },
+    {
+      "id": "V43",
+      "document": "leaf.about@demo-en",
+      "patch": [
+        {
+          "op": "set",
+          "path": [{ "field": "blocks" }, { "uid": "uid.aboutQuote" }],
+          "value": { "_uid": "fed8b475-a53e-5b29-8cce-47ce4abde181", "quote": "x" }
+        },
+        { "op": "set", "path": [{ "field": "blocks" }, { "uid": "uid.aboutCta" }], "value": "x" },
+        { "op": "set", "path": [{ "field": "seo" }, { "field": "no_index" }], "value": null }
+      ]
+    },
+    {
+      "id": "V44",
+      "document": "leaf.mainMenu@demo-en",
+      "patch": [{ "op": "set", "path": [{ "field": "items" }], "value": "x" }]
     }
   ],
   "richtext": [

@@ -11,6 +11,7 @@ import { Checkbox } from "../../ui/Checkbox";
 import { RadioGroup } from "../../ui/RadioGroup";
 import { useFormContext } from "../Field";
 import { INPUT } from "../fields/styles";
+import { useFormState } from "../model";
 import { linkTargetProblem } from "../validation/richtext";
 import { LeafRow } from "./LeafRow";
 import { RelationPicker, type PickedLeaf } from "./RelationPicker";
@@ -99,6 +100,8 @@ export function LinkEditor({
 }: LinkEditorProps) {
   const schema = useSchema();
   const { form } = useFormContext();
+  // The page row reads the reference store, which a lookup can fill after this renders.
+  useFormState(form, (state) => state.refsVersion);
   const allowed = useMemo(() => TYPES.filter((type) => types.includes(type)), [types]);
   const initialType = (): LinkType => {
     const current =
