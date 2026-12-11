@@ -234,6 +234,9 @@ pub struct SessionUser {
     pub admin_language: AdminLanguage,
     /// The colour theme of the admin for the user.
     pub theme: Theme,
+    /// The handles of the roles the user holds through any assignment, sorted: the roles the
+    /// admin's role assignment editor offers.
+    pub roles: Vec<String>,
 }
 
 /// The UI state of [`SessionView`]: without stored state, no last used site, the sidebar open and
@@ -548,6 +551,12 @@ impl Read for SessionGet {
                 Err(error) => return Err(error),
             }
         }
+        let mut roles: Vec<String> = store::assignments_in(&mut exec, record.id)
+            .await?
+            .into_iter()
+            .map(|assignment| assignment.role)
+            .collect();
+        roles.dedup();
         Ok(SessionView {
             user: SessionUser {
                 id: record.id,
@@ -555,6 +564,7 @@ impl Read for SessionGet {
                 email: record.email,
                 admin_language: record.admin_language,
                 theme: record.theme,
+                roles,
             },
             ui_state: UiStateView {
                 last_site,
@@ -662,6 +672,55 @@ pub(super) fn opt_wire_time<S: Serializer>(
         Some(at) => wire_time(at, serializer),
         None => serializer.serialize_none(),
     }
+}
+
+/// The admin language of a user; English when the user is unknown.
+///
+/// # Errors
+///
+/// The storage errors of the read.
+pub(crate) async fn admin_language_of(
+    runtime: &crate::action::Runtime,
+    user: UserId,
+) -> Result<&'static str, Error> {
+    Ok(store::find_user_in(&mut runtime.reader.exec(), user)
+        .await?
+        .map_or(AdminLanguage::En, |user| user.admin_language)
+        .as_str())
+}
+
+/// The actors an audit log filters by: every user by name (`kind` `user`, `label` the name), then
+/// each user's agent tokens in that order (`kind` `token`, `label` "{token} ({owner})"), newest
+/// first per user. Needs the capability `audit.view`.
+///
+/// # Errors
+///
+/// `PermissionDenied` without `audit.view`; the storage errors of the read.
+pub(crate) async fn audit_actors(
+    runtime: &crate::action::Runtime,
+    principal: &crate::action::Principal,
+) -> Result<Vec<serde_json::Value>, Error> {
+    runtime
+        .access
+        .capability(principal, Capability::AuditView, None)
+        .await?;
+    let mut exec = runtime.reader.exec();
+    let mut users = store::users_in(&mut exec).await?;
+    users.sort_by(|a, b| by_name(&a.name, &a.email_key, &b.name, &b.email_key));
+    let mut items: Vec<serde_json::Value> = users
+        .iter()
+        .map(|user| serde_json::json!({ "value": user.id, "label": user.name, "kind": "user" }))
+        .collect();
+    for user in &users {
+        for token in super::token::list_by_owner_in(&mut exec, user.id).await? {
+            items.push(serde_json::json!({
+                "value": token.id,
+                "label": format!("{} ({})", token.name, user.name),
+                "kind": "token",
+            }));
+        }
+    }
+    Ok(items)
 }
 
 #[cfg(test)]

@@ -33,8 +33,6 @@ pub(crate) struct LoadCx {
     pub(crate) current: CurrentUser,
     pub(crate) reads: Arc<ReadRegistry>,
     pub(crate) runtime: Arc<Runtime>,
-    /// The registered extensions' namespaces and their resources' names.
-    pub(crate) resources: Vec<(&'static str, Vec<&'static str>)>,
     /// The principal's access summary, computed once per load when a step first needs it.
     pub(crate) summary: tokio::sync::OnceCell<AccessSummary>,
 }
@@ -49,16 +47,16 @@ pub(crate) struct Request<'a> {
 }
 
 impl Request<'_> {
-    fn wants(&self, prop: &str) -> bool {
+    pub(crate) fn wants(&self, prop: &str) -> bool {
         self.only
             .is_none_or(|only| only.iter().any(|name| name == prop))
     }
 
-    fn param(&self, name: &str) -> &str {
+    pub(crate) fn param(&self, name: &str) -> &str {
         self.params.get(name).map_or("", String::as_str)
     }
 
-    fn query(&self, name: &str) -> Option<&str> {
+    pub(crate) fn query(&self, name: &str) -> Option<&str> {
         self.query
             .get(name)
             .map(String::as_str)
@@ -107,12 +105,6 @@ async fn run(cx: &LoadCx, request: &Request<'_>) -> Result<Loaded, Error> {
         "leaf.create" => leaf_create(cx, request).await,
         "leaf.edit" => leaf_edit(cx, request).await,
         "leaf.revisions" => leaf_revisions(cx, request).await,
-        "redirects" => {
-            let mut input = json!({ "site": request.param("site") });
-            copy(&mut input, request, &[("q", "q"), ("origin", "origin")]);
-            page(&mut input, request);
-            resource_index(cx, request, "redirects", "redirect_list", input).await
-        }
         "assets" => assets(cx, request).await,
         "asset.detail" => {
             let asset = request.param("assetId");
@@ -135,125 +127,32 @@ async fn run(cx: &LoadCx, request: &Request<'_>) -> Result<Loaded, Error> {
             }
             Ok(view("asset.detail", props))
         }
-        "trash" => {
-            let mut input = json!({});
-            copy(
-                &mut input,
-                request,
-                &[("kind", "kind"), ("group", "site_group"), ("q", "q")],
-            );
-            page(&mut input, request);
-            resource_index(cx, request, "trash", "trash_list", input).await
-        }
-        "users" => {
-            let mut input = json!({});
-            copy(&mut input, request, &[("q", "q")]);
-            page(&mut input, request);
-            resource_index(cx, request, "users", "user_list", input).await
-        }
-        "user.invite" => {
-            let roles = cx.read("role_list", json!({})).await?;
-            Ok(resource_view(
-                "resource.form",
-                "users",
-                json!({ "options": { "roles": roles } }),
-            ))
-        }
-        "user.detail" => {
-            let user = request.param("userId");
-            let record = not_found_on_bad_id(cx.read("user_get", json!({ "user": user })).await)?;
-            let roles = cx.read("role_list", json!({})).await?;
-            let mut data = json!({ "record": record, "options": { "roles": roles } });
-            if request.query("tab") == Some("tokens") {
-                data["related"] =
-                    json!({ "tokens": cx.read("token_list", json!({ "user": user })).await? });
-            }
-            Ok(resource_view("resource.detail", "users", data))
-        }
-        "roles" => resource_index(cx, request, "roles", "role_list", json!({})).await,
-        "role.detail" => {
-            let record = cx
-                .read("role_get", json!({ "role": request.param("roleHandle") }))
-                .await?;
-            Ok(resource_view(
-                "resource.detail",
-                "roles",
-                json!({ "record": record }),
-            ))
-        }
-        "audit" => {
-            let mut input = json!({});
-            copy(
-                &mut input,
-                request,
-                &[
-                    ("actor", "actor"),
-                    ("actor_type", "actor_type"),
-                    ("action", "action"),
-                    ("site", "site"),
-                    ("leaf", "leaf"),
-                    ("from", "from"),
-                    ("to", "to"),
-                ],
-            );
-            page(&mut input, request);
-            resource_index(cx, request, "audit", "audit_list", input).await
-        }
-        "account.tokens" => {
-            let input = json!({ "user": cx.current.user.to_string() });
-            resource_index(cx, request, "tokens", "token_list", input).await
-        }
-        "resource.index" | "resource.create" | "resource.detail" => extension_resource(cx, request),
+        "trash" | "users" | "user.invite" | "user.detail" | "roles" | "role.detail" | "audit"
+        | "account.tokens" | "redirects" | "resource.index" | "resource.create"
+        | "resource.detail" => super::resource_loader::load(cx, request).await,
         _ => Err(not_found("screen", request.screen.name)),
     }
 }
 
 impl LoadCx {
     /// Runs a read operation as the principal.
-    async fn read(&self, name: &str, input: Value) -> Result<Value, Error> {
+    pub(crate) async fn read(&self, name: &str, input: Value) -> Result<Value, Error> {
         self.reads.run_json(&self.principal, name, input).await
     }
 
     /// The principal's access summary, computed by the first step of the load that asks.
-    async fn summary(&self) -> &AccessSummary {
+    pub(crate) async fn summary(&self) -> &AccessSummary {
         self.summary
             .get_or_init(|| self.runtime.access.summary(&self.principal))
             .await
     }
 }
 
-fn view(name: &str, props: Map<String, Value>) -> Loaded {
+pub(crate) fn view(name: &str, props: Map<String, Value>) -> Loaded {
     Loaded::View {
         view: name.to_owned(),
         props,
     }
-}
-
-/// The props of a resource screen: `{ resource, data }`.
-fn resource_view(view_name: &str, resource: &str, data: Value) -> Loaded {
-    let mut props = Map::new();
-    props.insert("resource".into(), json!(resource));
-    props.insert("data".into(), data);
-    view(view_name, props)
-}
-
-/// The index view of a core resource: its rows from one read.
-async fn resource_index(
-    cx: &LoadCx,
-    request: &Request<'_>,
-    resource: &str,
-    read: &str,
-    input: Value,
-) -> Result<Loaded, Error> {
-    let mut data = Map::new();
-    if request.wants("data") {
-        data.insert("rows".into(), cx.read(read, input).await?);
-    }
-    Ok(resource_view(
-        "resource.index",
-        resource,
-        Value::Object(data),
-    ))
 }
 
 /// Copies query parameters into a read's input under their input names.
@@ -287,11 +186,11 @@ fn not_found_on_bad_id(result: Result<Value, Error>) -> Result<Value, Error> {
     })
 }
 
-fn not_found(resource: &str, id: &str) -> Error {
+pub(crate) fn not_found(resource: &str, id: &str) -> Error {
     Error::not_found(resource, id.to_owned())
 }
 
-fn denied(message: impl Into<String>, site: Option<&str>) -> Error {
+pub(crate) fn denied(message: impl Into<String>, site: Option<&str>) -> Error {
     Error::new(
         ErrorKind::PermissionDenied,
         message,
@@ -932,29 +831,6 @@ async fn assets(cx: &LoadCx, request: &Request<'_>) -> Result<Loaded, Error> {
         props.insert("rows".into(), cx.read("asset_list", input).await?);
     }
     Ok(view("assets", props))
-}
-
-/// The screens of an extension's resources: the resource must be one the extension registers.
-fn extension_resource(cx: &LoadCx, request: &Request<'_>) -> Result<Loaded, Error> {
-    let namespace = request.param("namespace");
-    let name = request.param("resource");
-    let known = cx
-        .resources
-        .iter()
-        .any(|(registered, resources)| *registered == namespace && resources.contains(&name));
-    if !known {
-        return Err(not_found("resource", &format!("{namespace}.{name}")));
-    }
-    let view_name = match request.screen.name {
-        "resource.create" => "resource.form",
-        "resource.detail" => "resource.detail",
-        _ => "resource.index",
-    };
-    Ok(resource_view(
-        view_name,
-        &format!("{namespace}.{name}"),
-        json!({}),
-    ))
 }
 
 /// The side effects of a successful load: the last used site of a site-specific screen, and the

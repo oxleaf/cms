@@ -335,11 +335,22 @@ class Walk {
     }
     if (!linkTypes.includes(parsed.type)) this.report(path, "validation.linkType");
     if (parsed.target === null) return null;
-    const key = linkTargetProblem(
-      { type: parsed.type, [parsed.type]: parsed.target },
-      this.schemes,
-    );
-    if (key !== null) this.report(path, key);
+    // A link field of a resource form may let its URL input take a path (`url_accepts_path`).
+    const pathUrl =
+      options["url_accepts_path"] === true &&
+      parsed.type === "url" &&
+      /^\/(?![/\\])\S*$/.test(parsed.target);
+    const key = pathUrl
+      ? null
+      : linkTargetProblem({ type: parsed.type, [parsed.type]: parsed.target }, this.schemes);
+    if (key !== null) {
+      this.report(
+        path,
+        options["url_accepts_path"] === true && key === "validation.url"
+          ? "redirect.targetInvalid"
+          : key,
+      );
+    }
     if (parsed.text !== null && codePoints(parsed.text) > MAX_LINK_TEXT_CHARS) {
       this.report(path, "validation.maxLength", "save", { max: MAX_LINK_TEXT_CHARS });
     }

@@ -79,6 +79,7 @@ pub use self::read::{
     InvitationInfo, RoleDetail, RoleGet, RoleHolder, RoleItems, RoleList, RoleSummary, SessionGet,
     SessionUser, SessionView, UiStateView, UserDetail, UserGet, UserList, UserSummary,
 };
+pub(crate) use self::read::{admin_language_of, audit_actors};
 pub use self::reset::{password_forgot, password_reset, password_reset_check};
 pub(crate) use self::role::validate as validate_roles;
 pub use self::role::{

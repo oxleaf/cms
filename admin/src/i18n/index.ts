@@ -172,9 +172,24 @@ export function tEnum(family: EnumFamily, value: string): string {
   return hasKey(key) ? t(key) : value;
 }
 
-/** The text of a message key the server sends; an unknown key reads as `validation.invalid`. */
+/** The texts of the message keys the registered extensions declare, in the admin language. */
+let extensionMessages: Readonly<Record<string, { key?: unknown; text?: unknown }>> = {};
+
+/** Sets the texts of the extensions' message keys: `labels.messages` of `resource_describe`. */
+export function setExtensionMessages(
+  texts: Readonly<Record<string, { key?: unknown; text?: unknown }>>,
+): void {
+  extensionMessages = texts;
+}
+
+/**
+ * The text of a message key the server sends: a core key, else an extension's registered message;
+ * an unknown key reads as `validation.invalid`.
+ */
 export function tMessage(key: string, args?: Readonly<Record<string, string | number>>): string {
-  return hasKey(key) ? t(key, args) : t("validation.invalid");
+  if (hasKey(key)) return t(key, args);
+  const text = extensionMessages[key]?.text;
+  return typeof text === "string" ? text : t("validation.invalid");
 }
 
 /** A schema label in the admin language: the language's value when present and not empty, else English. */

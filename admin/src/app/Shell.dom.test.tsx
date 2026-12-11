@@ -8,7 +8,7 @@ import english from "../i18n/locales/en.json";
 import { RouterContext } from "./adminRouter";
 import { ToastProvider } from "../ui/Toast";
 import { Shell, ViewLoaderContext, type LoadView } from "./Shell";
-import type { ViewComponent } from "./views";
+import { VIEW_IMPORTERS, type ViewComponent } from "./views";
 
 beforeAll(() => {
   setMessages("en", english);
@@ -31,8 +31,9 @@ function loader(extra: Record<string, ViewComponent>): LoadView {
   return async (view) => {
     const own = extra[view];
     if (own !== undefined) return own;
-    const module = (await import(`../routes/${view}.tsx`)) as { default: ViewComponent };
-    return module.default;
+    const importer = VIEW_IMPORTERS[view];
+    if (importer === undefined) throw new Error(`There is no view ${view}.`);
+    return (await importer()).default;
   };
 }
 

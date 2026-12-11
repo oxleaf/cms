@@ -8,7 +8,8 @@
 //! It writes `<dir>/contract.gen.json` (the actions and reads with their JSON Schemas, the screens,
 //! the enumerations and the message keys); with `--snapshots`, on the `ux` seed, also
 //! `ux-schema.gen.json` (`schema_describe` as `ada`) and `ux-documents.gen.json` (`leaf_get` as
-//! `ada` for ten leaves); with `--vectors` also `vectors.gen.json`, the expected results of the
+//! `ada` for ten leaves) and `resources.gen.json` (`resource_describe` as `ada` in English); with
+//! `--vectors` also `vectors.gen.json`, the expected results of the
 //! validation, rich text and slug vectors, computed here. Every file has sorted keys, two-space
 //! indentation and one trailing newline. Exit code 1 when `<dir>` is not writable or the inputs do
 //! not parse.
@@ -43,7 +44,8 @@ pub(crate) struct ContractCommand {
     /// The directory to write into.
     #[arg(long)]
     out: PathBuf,
-    /// Also write the snapshots of the `ux` seed: its schema description and ten documents.
+    /// Also write the snapshots of the `ux` seed: its schema description, ten documents and the
+    /// resource descriptions.
     #[arg(long)]
     snapshots: bool,
     /// Also write the vectors computed from this inputs file.
@@ -70,6 +72,7 @@ impl Command for ContractCommand {
         if self.snapshots {
             files.push(("ux-schema.gen.json", schema_snapshot().await?));
             files.push(("ux-documents.gen.json", documents().await?));
+            files.push(("resources.gen.json", resources().await?));
         }
         if let Some(inputs) = &inputs {
             files.push(("vectors.gen.json", vectors(inputs).await?));
@@ -145,13 +148,9 @@ async fn contract() -> laravel::Result<Value> {
             json!({ "input": entry.input_schema, "output": entry.output_schema }),
         );
     }
-    read_map.insert(
-        super::refs::NAME.to_owned(),
-        json!({
-            "input": schema_of::<super::refs::RefSummaries>(),
-            "output": crate::action::output_schema::<super::refs::RefSummariesOutput>(),
-        }),
-    );
+    for (name, input, output) in super::describe::admin_read_schemas() {
+        read_map.insert(name.to_owned(), json!({ "input": input, "output": output }));
+    }
     let mut message_keys: Vec<&str> = crate::schema::MESSAGE_KEYS
         .iter()
         .chain(super::SERVER_MESSAGE_KEYS.iter())
@@ -163,92 +162,17 @@ async fn contract() -> laravel::Result<Value> {
         "actions": action_map,
         "reads": read_map,
         "screens": super::screens::contract_screens(),
-        "enums": enums(),
+        "enums": super::describe::enums(),
         "message_keys": message_keys,
     }))
 }
 
-/// The JSON Schema of a type.
-fn schema_of<T: schemars::JsonSchema>() -> Value {
-    serde_json::to_value(schemars::schema_for!(T)).unwrap_or(Value::Null)
-}
-
-/// The enumerations of the admin's contract, by name, each from its Rust type: from the type's JSON
-/// Schema where it has one, which lists every variant by construction, else from the type's `ALL`
-/// constant, which its `from_wire` reads with. A new variant so reaches the contract, and the gate
-/// `generated` fails until the client's generated files follow.
-fn enums() -> Value {
-    use crate::action::{ErrorKind, Source};
-    use crate::audit::ActorKind;
-    use crate::auth::{AdminLanguage, Capability, LeafAction, Theme, UserStatus};
-    use crate::delivery::redirects::RedirectOrigin;
-    use crate::delivery::{PreviewMode, RedirectStatus};
-    use crate::editorial::{RevisionEvent, Status, TrashKind};
-    use crate::schema::{AssetKind, FieldType, LinkType, PanelKind, Tier};
-    let error_kinds: Vec<&str> = ErrorKind::ALL.iter().map(ErrorKind::wire).collect();
-    let leaf_actions: Vec<Value> = LeafAction::ALL.iter().map(|action| json!(action)).collect();
-    let capabilities: Vec<Value> = Capability::ALL
-        .iter()
-        .map(|capability| json!(capability))
-        .collect();
-    let audit_codes: Vec<String> = crate::audit::AuditCode::ALL
-        .iter()
-        .map(|code| code.as_str().to_owned())
-        .collect();
-    // The redirect type is the number 301 or 302 on the wire; the contract lists it as text.
-    let redirect_types: Vec<String> = wire_forms::<RedirectStatus>()
-        .iter()
-        .map(Value::to_string)
-        .collect();
-    json!({
-        "status": wire_forms::<Status>(),
-        "revision_event": wire_forms::<RevisionEvent>(),
-        "validation_tier": wire_forms::<Tier>(),
-        "panel_kind": PanelKind::ALL.map(PanelKind::wire),
-        "field_type": FieldType::ALL.map(FieldType::wire),
-        "link_type": LinkType::ALL.map(LinkType::wire),
-        "user_status": wire_forms::<UserStatus>(),
-        "redirect_origin": wire_forms::<RedirectOrigin>(),
-        "redirect_type": redirect_types,
-        "trash_kind": wire_forms::<TrashKind>(),
-        "asset_type": wire_forms::<AssetKind>(),
-        "preview_mode": wire_forms::<PreviewMode>(),
-        "admin_language": wire_forms::<AdminLanguage>(),
-        "theme": wire_forms::<Theme>(),
-        "error_kind": error_kinds,
-        "leaf_action": leaf_actions,
-        "capability": capabilities,
-        "source": wire_forms::<Source>(),
-        "actor_kind": wire_forms::<ActorKind>(),
-        "audit_code": audit_codes,
-    })
-}
-
-/// The values of an enumeration's JSON Schema, in declaration order: its `enum` list, or the
-/// `const` or `enum` of each member of its `oneOf` or `anyOf` (schemars writes one member per
-/// variant with a doc comment).
-fn wire_forms<T: schemars::JsonSchema>() -> Vec<Value> {
-    fn collect(schema: &Value, forms: &mut Vec<Value>) {
-        if let Some(values) = schema.get("enum").and_then(Value::as_array) {
-            forms.extend(values.iter().cloned());
-        }
-        if let Some(value) = schema.get("const") {
-            forms.push(value.clone());
-        }
-        for key in ["oneOf", "anyOf"] {
-            for member in schema
-                .get(key)
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                collect(member, forms);
-            }
-        }
-    }
-    let mut forms = Vec::new();
-    collect(&schema_of::<T>(), &mut forms);
-    forms
+/// `resource_describe` as `ada`, in English.
+async fn resources() -> laravel::Result<Value> {
+    let runtime = service::<crate::action::Runtime>().await?;
+    let descriptions = service::<super::Descriptions>().await?;
+    let summary = runtime.access.summary(&ada()).await;
+    Ok(descriptions.describe(&runtime.extensions, &summary, "en"))
 }
 
 /// `schema_describe` as `ada`.
@@ -415,6 +339,8 @@ fn walk<'a>(mut value: &'a mut Value, path: &[Value]) -> Option<&'a mut Value> {
 mod tests {
     use serde::Serialize;
     use serde::de::DeserializeOwned;
+
+    use super::super::describe::{enums, wire_forms};
 
     use super::*;
 

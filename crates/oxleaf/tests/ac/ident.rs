@@ -2490,7 +2490,8 @@ async fn session_get_returns_the_user_the_defaults_and_refreshes_the_session() {
             "name": "Eddie Editor",
             "email": "eddie@oxleaf.test",
             "admin_language": "en",
-            "theme": "system"
+            "theme": "system",
+            "roles": ["editor"]
         })
     );
     // Eddie has no stored UI state.

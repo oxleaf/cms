@@ -17,16 +17,20 @@
 mod bundle;
 #[cfg(feature = "testing")]
 pub(crate) mod contract;
+pub(crate) mod describe;
 mod faults;
 pub(crate) mod http;
 mod loaders;
 mod refs;
 pub mod resource;
+mod resource_loader;
+mod resources;
 pub(crate) mod screens;
 mod shell;
 mod statics;
 
 pub use self::bundle::{AdminBundle, STATIC_BASE};
+pub(crate) use self::describe::Descriptions;
 
 /// The message keys of problems that the specs of multisite, editorial access, delivery and assets
 /// define, which the admin's bundles hold beside `oxleaf::schema::MESSAGE_KEYS`.

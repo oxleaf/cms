@@ -6134,6 +6134,58 @@
         "type": "object"
       }
     },
+    "audit_actor_list": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "The input of `audit_actor_list`: no fields.",
+        "title": "AuditActorList",
+        "type": "object"
+      },
+      "output": {
+        "$defs": {
+          "AuditActor": {
+            "description": "One actor of `audit_actor_list`.",
+            "properties": {
+              "kind": {
+                "description": "`user` or `token`.",
+                "type": "string"
+              },
+              "label": {
+                "description": "The user's name, or \"{token} ({owner})\".",
+                "type": "string"
+              },
+              "value": {
+                "description": "The user's or the token's identifier.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "value",
+              "label",
+              "kind"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "The output of `audit_actor_list`.",
+        "properties": {
+          "items": {
+            "description": "The users by name, then each user's tokens.",
+            "items": {
+              "$ref": "#/$defs/AuditActor"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AuditActorItems",
+        "type": "object"
+      }
+    },
     "audit_get": {
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -9480,6 +9532,88 @@
         "type": "object"
       }
     },
+    "resource_describe": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "The input of `resource_describe`: no fields.",
+        "title": "ResourceDescribe",
+        "type": "object"
+      },
+      "output": {
+        "$defs": {
+          "DescribedLabels": {
+            "description": "The labels of `resource_describe`, by key.",
+            "properties": {
+              "audit_codes": {
+                "additionalProperties": true,
+                "description": "Extension audit codes.",
+                "type": "object"
+              },
+              "capabilities": {
+                "additionalProperties": true,
+                "description": "Extension capabilities.",
+                "type": "object"
+              },
+              "messages": {
+                "additionalProperties": true,
+                "description": "Extension message keys.",
+                "type": "object"
+              },
+              "target_kinds": {
+                "additionalProperties": true,
+                "description": "Extension audit target kinds.",
+                "type": "object"
+              }
+            },
+            "required": [
+              "capabilities",
+              "audit_codes",
+              "target_kinds",
+              "messages"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "The output of `resource_describe`.",
+        "properties": {
+          "extensions": {
+            "description": "Every registered extension, in registration order.",
+            "items": true,
+            "type": "array"
+          },
+          "labels": {
+            "$ref": "#/$defs/DescribedLabels",
+            "description": "The labels of every registered extension key."
+          },
+          "nav": {
+            "description": "The sidebar groups of the extensions.",
+            "items": true,
+            "type": "array"
+          },
+          "resources": {
+            "description": "Every resource the principal may see: the core resources, then the extensions'.",
+            "items": true,
+            "type": "array"
+          },
+          "slots": {
+            "description": "The leaf slots of the resources the principal may see.",
+            "items": true,
+            "type": "array"
+          }
+        },
+        "required": [
+          "resources",
+          "extensions",
+          "nav",
+          "slots",
+          "labels"
+        ],
+        "title": "ResourceDescribeOutput",
+        "type": "object"
+      }
+    },
     "revision_get": {
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -10578,6 +10712,13 @@
                 "description": "The user's name.",
                 "type": "string"
               },
+              "roles": {
+                "description": "The handles of the roles the user holds through any assignment, sorted: the roles the\nadmin's role assignment editor offers.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "theme": {
                 "$ref": "#/$defs/Theme",
                 "description": "The colour theme of the admin for the user."
@@ -10588,7 +10729,8 @@
               "name",
               "email",
               "admin_language",
-              "theme"
+              "theme",
+              "roles"
             ],
             "type": "object"
           },

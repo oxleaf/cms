@@ -1,0 +1,949 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { AdminError } from "../data/errors";
+import { setMessages } from "../i18n";
+import { PICKER_SEARCH_DEBOUNCE_MS } from "../lib/timing";
+import english from "../i18n/locales/en.json";
+import dutch from "../i18n/locales/nl.json";
+import resourcesSnapshot from "../../tests/fixtures/resources.gen.json";
+import { createDataStub, type Answer } from "../../tests/stubs/data";
+import {
+  column,
+  control,
+  describe as description,
+  field,
+  form,
+  resource,
+  ResourceProviders,
+  sessionOf,
+  success,
+  table,
+  text,
+} from "../../tests/stubs/resource";
+import { createRouterStub } from "../../tests/stubs/router";
+import type { ResourceDescription, ResourceJson, TableJson } from "./types";
+import Detail from "../routes/resource.detail";
+import Index from "../routes/resource.index";
+
+beforeAll(() => {
+  setMessages("en", english);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  setMessages("en", english);
+});
+
+/** The `shop.variants` table of the fixture extension, written out for these checks. */
+function variants(extra: Partial<TableJson> = {}): ResourceJson {
+  return resource({
+    handle: "shop.variants",
+    namespace: "shop",
+    label: text("Variants"),
+    singular: text("Variant"),
+    paths: { index: "/shop/variants", create: null, detail: "/shop/variants/{id}" },
+    title: "sku",
+    index: table("shop_variant_list", {
+      search: { label: text("Search variants") },
+      columns: [
+        column("text", "sku", "SKU", { sort: "sku", link: "detail" }),
+        column("number", "price", "Price", { sort: "price" }),
+      ],
+      filters: [
+        {
+          kind: "radio",
+          key: "active",
+          label: text("Status"),
+          options: {
+            fixed: [
+              ["", text("All")],
+              ["true", text("Active")],
+              ["false", text("Inactive")],
+            ],
+          },
+        },
+      ],
+      sort: { keys: ["sku", "price"], default: "sku" },
+      header_controls: [
+        control("create", "", { label: { key: "list.add", args: { type: { singular: true } } } }),
+      ],
+      empty: text("No variants yet."),
+      filtered_empty: text("No variants match these filters."),
+      caption: text("Variants"),
+      ...extra,
+    }),
+    create: form("shop_variant_create", [field("text", "sku", "SKU", { required: true })], {
+      title: text("Add variant"),
+    }),
+  });
+}
+
+function renderIndex(
+  item: ResourceJson,
+  rows: unknown,
+  options: {
+    query?: Record<string, string>;
+    params?: Record<string, string>;
+    answers?: Record<string, Answer>;
+    descriptionExtra?: Partial<ResourceDescription>;
+    session?: ReturnType<typeof sessionOf>;
+    data?: Record<string, unknown>;
+  } = {},
+) {
+  const router = createRouterStub({
+    screen: "resource.index",
+    view: "resource.index",
+    params: options.params ?? { namespace: item.namespace ?? "", resource: "x" },
+    query: options.query ?? {},
+  });
+  const data = createDataStub(options.answers ?? {});
+  const view = render(
+    <ResourceProviders
+      data={data}
+      router={router.router}
+      description={description([item], options.descriptionExtra)}
+      {...(options.session === undefined ? {} : { session: options.session })}
+    >
+      <main>
+        <Index props={{ resource: item.handle, data: { rows, ...options.data } }} />
+      </main>
+    </ResourceProviders>,
+  );
+  return { router, data, view };
+}
+
+const EMPTY = { items: [], total: 0, page: 1, per_page: 50 };
+
+function page(items: Record<string, unknown>[]) {
+  return { items, total: items.length, page: 1, per_page: 50 };
+}
+
+function bodyRows(): HTMLTableRowElement[] {
+  return Array.from(document.querySelectorAll<HTMLTableRowElement>("tbody tr"));
+}
+
+test("AC-AVIEW-04 the empty and the filtered empty table", async () => {
+  const first = renderIndex(variants(), EMPTY);
+  expect(screen.getByText("No variants yet.")).toBeTruthy();
+  expect(document.querySelector("table")).toBeNull();
+  expect(screen.getByRole("button", { name: "Add variant" })).toBeTruthy();
+  first.view.unmount();
+
+  const second = renderIndex(variants(), EMPTY, { query: { q: "zzz", page: "2", active: "true" } });
+  expect(screen.getByText("No variants match these filters.")).toBeTruthy();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Clear filters" }));
+  const last = second.router.navigations.at(-1);
+  expect(last?.opts).toEqual({ replace: true });
+  const url = new URL(last?.to ?? "", "http://admin.test");
+  expect(url.pathname).toBe("/admin/shop/variants");
+  expect(url.searchParams.has("q")).toBe(false);
+  expect(url.searchParams.has("page")).toBe(false);
+  expect(url.searchParams.has("active")).toBe(false);
+});
+
+test("AC-AVIEW-05 badge, template with fallback and null text", () => {
+  const item = resource({
+    index: table("kit_item_list", {
+      columns: [
+        column("badge", "active", "Status", {
+          tones: {
+            true: { tone: "success", text: text("Active") },
+            false: { tone: "neutral", text: text("Inactive") },
+          },
+        }),
+        column("template", null, "To", {
+          template: "{leaf.title} ({leaf.path})",
+          fallback: "{to.url}",
+        }),
+        column("datetime", "last", "Last", { null_text: text("Never") }),
+      ],
+    }),
+  });
+  renderIndex(
+    item,
+    page([
+      {
+        id: "a",
+        active: true,
+        leaf: { title: "About us", path: "/about" },
+        to: { leaf: "x" },
+        last: null,
+      },
+      { id: "b", active: false, leaf: null, to: { url: "/contact" }, last: "2026-11-27T07:15:00Z" },
+    ]),
+  );
+  const [first, second] = bodyRows().map((row) => Array.from(row.querySelectorAll("td")));
+  expect(first?.[0]?.textContent).toBe("Active");
+  expect(first?.[0]?.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("success");
+  expect(first?.[1]?.textContent).toBe("About us (/about)");
+  expect(first?.[2]?.textContent).toBe("Never");
+  expect(second?.[0]?.textContent).toBe("Inactive");
+  expect(second?.[0]?.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("neutral");
+  expect(second?.[1]?.textContent).toBe("/contact");
+  expect(second?.[2]?.textContent).toBe("27 Nov 2026, 08:15");
+});
+
+test("AC-AVIEW-06 days until an instant", () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-02T12:00:00Z"));
+  const item = resource({
+    index: table("kit_item_list", { columns: [column("days_until", "at", "Purged in")] }),
+  });
+  renderIndex(
+    item,
+    page([
+      { id: "a", at: "2026-12-12T12:00:00Z" },
+      { id: "b", at: "2026-12-03T13:00:00Z" },
+      { id: "c", at: "2026-12-03T11:00:00Z" },
+    ]),
+  );
+  expect(bodyRows().map((row) => row.textContent)).toEqual(["10 days", "1 day", "less than a day"]);
+});
+
+test("AC-AVIEW-07 an actor column names users and agent tokens", () => {
+  const item = resource({
+    index: table("kit_item_list", { columns: [column("actor", "actor", "Actor")] }),
+  });
+  renderIndex(
+    item,
+    page([
+      { id: "a", actor: { kind: "user", name: "Ada Admin" } },
+      { id: "b", actor: { kind: "token", name: "Paula Publisher", token_name: "Content agent" } },
+    ]),
+  );
+  const [user, token] = bodyRows();
+  expect(user?.textContent).toBe("Ada Admin");
+  expect(token?.textContent).toContain("Content agent (Paula Publisher)");
+  expect(token?.querySelector("[aria-hidden='true']")).not.toBeNull();
+  expect(token?.textContent).toContain("Agent");
+});
+
+test("AC-AVIEW-09 texts are text, never markup", () => {
+  const value = '<img src=x onerror="window.__x=1">';
+  const item = resource({
+    index: table("kit_item_list", {
+      columns: [column("text", "name", "SKU", { header: text("<b>SKU</b>") })],
+    }),
+  });
+  renderIndex(item, page([{ id: "a", name: value }]));
+  const element = document.querySelector("table");
+  expect(element?.querySelector("img")).toBeNull();
+  expect(element?.querySelector("b")).toBeNull();
+  expect(bodyRows()[0]?.textContent).toBe(value);
+  expect(element?.querySelector("th")?.textContent).toBe("<b>SKU</b>");
+  expect((window as unknown as Record<string, unknown>)["__x"]).toBeUndefined();
+});
+
+test("AC-AVIEW-10 radio and date filters keep instants in the URL", async () => {
+  const item = resource({
+    index: table("kit_item_list", {
+      columns: [column("text", "name", "Name")],
+      filters: [
+        {
+          kind: "radio",
+          key: "active",
+          label: text("Status"),
+          options: {
+            fixed: [
+              ["", text("All")],
+              ["true", text("Active")],
+              ["false", text("Inactive")],
+            ],
+          },
+        },
+        { kind: "date_from", key: "from", label: text("From"), options: null },
+        { kind: "date_to", key: "to", label: text("To"), options: null },
+      ],
+    }),
+  });
+  const { router, view } = renderIndex(item, page([{ id: "a", name: "A" }]), {
+    query: { page: "3" },
+  });
+  await userEvent.setup().click(screen.getByRole("radio", { name: "Active" }));
+  fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-11-27" } });
+  fireEvent.change(screen.getByLabelText("To"), { target: { value: "2026-11-28" } });
+
+  expect(router.navigations).toHaveLength(3);
+  for (const navigation of router.navigations) expect(navigation.opts).toEqual({ replace: true });
+  const url = new URL(router.navigations.at(-1)?.to ?? "", "http://admin.test");
+  expect(url.searchParams.get("active")).toBe("true");
+  expect(url.searchParams.get("from")).toBe("2026-11-26T23:00:00Z");
+  expect(url.searchParams.get("to")).toBe("2026-11-28T23:00:00Z");
+  expect(url.searchParams.has("page")).toBe(false);
+  view.unmount();
+
+  renderIndex(item, page([{ id: "a", name: "A" }]), {
+    query: Object.fromEntries(url.searchParams.entries()),
+  });
+  expect(screen.getByLabelText<HTMLInputElement>("To").value).toBe("2026-11-28");
+});
+
+test("AC-AVIEW-11 a combobox filter queries its read after 250 ms", async () => {
+  const items = [
+    { leaf: "l1", title: "Hello Oxleaf" },
+    { leaf: "l2", title: "Help" },
+  ];
+  const item = resource({
+    index: table("kit_item_list", {
+      columns: [column("text", "name", "Name")],
+      filters: [
+        {
+          kind: "combobox",
+          key: "leaf",
+          label: text("Leaf"),
+          options: {
+            read: {
+              name: "leaf_search",
+              input: { scope: { value: "picker" } },
+              value: "leaf",
+              label: "title",
+            },
+          },
+        },
+      ],
+    }),
+  });
+  const { data } = renderIndex(item, page([{ id: "a", name: "A" }]), {
+    answers: { leaf_search: () => Promise.resolve({ items }) },
+  });
+  const user = userEvent.setup();
+  await user.type(screen.getByRole("combobox", { name: "Leaf" }), "hel");
+  await new Promise((resolve) => setTimeout(resolve, PICKER_SEARCH_DEBOUNCE_MS - 50));
+  expect(data.calls.filter((call) => call.name === "leaf_search")).toHaveLength(0);
+  await waitFor(() => {
+    expect(data.calls.filter((call) => call.name === "leaf_search")).toHaveLength(1);
+  });
+  await new Promise((resolve) => setTimeout(resolve, PICKER_SEARCH_DEBOUNCE_MS + 50));
+  const reads = data.calls.filter((call) => call.name === "leaf_search");
+  expect(reads).toHaveLength(1);
+  expect(reads[0]?.input).toEqual({ scope: "picker", q: "hel" });
+  await waitFor(() => {
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "Hello Oxleaf",
+      "Help",
+    ]);
+  });
+});
+
+function renderDetail(
+  item: ResourceJson,
+  record: unknown,
+  options: {
+    query?: Record<string, string>;
+    params?: Record<string, string>;
+    answers?: Record<string, Answer>;
+    data?: Record<string, unknown>;
+    session?: ReturnType<typeof sessionOf>;
+    descriptionValue?: ResourceDescription;
+  } = {},
+) {
+  const router = createRouterStub({
+    screen: "resource.detail",
+    view: "resource.detail",
+    params: options.params ?? { namespace: "kit", resource: "items", recordId: "r1" },
+    query: options.query ?? {},
+  });
+  const data = createDataStub(options.answers ?? {});
+  const view = render(
+    <ResourceProviders
+      data={data}
+      router={router.router}
+      description={options.descriptionValue ?? description([item])}
+      {...(options.session === undefined ? {} : { session: options.session })}
+    >
+      <main>
+        <Detail props={{ resource: item.handle, data: { record, ...options.data } }} />
+      </main>
+    </ResourceProviders>,
+  );
+  return { router, data, view };
+}
+
+test("AC-AVIEW-17 a tab switch replaces the URL and reloads the related tables", async () => {
+  const item = resource({
+    title: "name",
+    detail: {
+      read: "kit_item_get",
+      key_input: "item",
+      header_controls: [],
+      badges: [],
+      tabs: [
+        { handle: "roles", label: text("Roles"), sections: [] },
+        { handle: "tokens", label: text("Tokens"), sections: [] },
+      ],
+      sections: [],
+    },
+  });
+  const { router } = renderDetail(item, { id: "r1", name: "Paula" });
+  expect(screen.getByRole("tab", { name: "Roles" }).getAttribute("aria-selected")).toBe("true");
+  await userEvent.setup().click(screen.getByRole("tab", { name: "Tokens" }));
+  await waitFor(() => {
+    expect(router.reloads).toEqual([["related"]]);
+  });
+  expect(router.navigations).toHaveLength(1);
+  expect(router.navigations[0]?.opts).toEqual({ replace: true });
+  expect(
+    new URL(router.navigations[0]?.to ?? "", "http://admin.test").searchParams.get("tab"),
+  ).toBe("tokens");
+});
+
+function leaf(value: string): [string, { key: string }] {
+  return [value, { key: `leafAction.${value}` }];
+}
+
+test("AC-AVIEW-18 a checklist and a list of labels", () => {
+  const item = resource({
+    title: "name",
+    detail: {
+      read: "role_get",
+      key_input: "role",
+      header_controls: [],
+      badges: [],
+      tabs: [],
+      sections: [
+        {
+          kind: "checklist",
+          heading: text("Leaf actions"),
+          member: "leaf_actions",
+          rows: [leaf("view"), leaf("edit"), leaf("publish"), leaf("delete"), leaf("move")],
+          yes: text("Allowed"),
+          no: text("Not allowed"),
+        },
+        {
+          kind: "list",
+          heading: text("Capabilities"),
+          member: "capabilities",
+          source: "capability",
+        },
+      ],
+    },
+  });
+  renderDetail(item, {
+    name: "Editor",
+    leaf_actions: ["view", "edit"],
+    capabilities: ["assets.view", "redirects.view"],
+  });
+  const checklist = screen.getByRole("table", { name: "Leaf actions" });
+  const rows = Array.from(checklist.querySelectorAll("tr")).map((row) =>
+    Array.from(row.querySelectorAll("th, td")).map((cell) => cell.textContent),
+  );
+  expect(rows).toEqual([
+    ["View", "Allowed"],
+    ["Edit", "Allowed"],
+    ["Publish", "Not allowed"],
+    ["Delete", "Not allowed"],
+    ["Move", "Not allowed"],
+  ]);
+  const list = screen.getByRole("list", { name: "Capabilities" });
+  expect(
+    within(list)
+      .getAllByRole("listitem")
+      .map((entry) => entry.textContent),
+  ).toEqual(["View assets", "View redirects"]);
+});
+
+test("AC-AVIEW-19 a detail without controls renders no control", () => {
+  const item = resource({
+    title: "name",
+    detail: {
+      read: "kit_item_get",
+      key_input: "item",
+      header_controls: [],
+      badges: [],
+      tabs: [],
+      sections: [
+        {
+          kind: "fields",
+          heading: text("Facts"),
+          columns: [column("text", "name", "Name"), column("number", "count", "Count")],
+        },
+        {
+          kind: "list",
+          heading: text("Capabilities"),
+          member: "capabilities",
+          source: "capability",
+        },
+      ],
+    },
+  });
+  renderDetail(item, { name: "Editor", count: 3, capabilities: ["assets.view"] });
+  const main = document.querySelector("main");
+  expect(main?.textContent).toContain("Editor");
+  expect(main?.querySelector("input, select, textarea, button")).toBeNull();
+  expect(main?.querySelector("[role='switch'], [role='checkbox'], [role='combobox']")).toBeNull();
+});
+
+test("AC-AVIEW-20 a danger confirmation starts on Cancel and dispatches once", async () => {
+  const item = resource({
+    index: table("kit_item_list", {
+      columns: [column("text", "sku", "SKU")],
+      row_controls: [
+        control("dispatch", "Delete", {
+          action: "kit_item_delete",
+          input: { item: { row: "id" } },
+          confirm: {
+            danger: true,
+            title: text("Delete {sku}?"),
+            text: null,
+            confirm: text("Delete"),
+          },
+          success: success("reload"),
+        }),
+      ],
+    }),
+  });
+  const { data } = renderIndex(item, page([{ id: "v1", sku: "HO-RED" }]));
+  const user = userEvent.setup();
+  const opener = screen.getByRole("button", { name: "Delete HO-RED" });
+  await user.click(opener);
+  const dialog = await screen.findByRole("alertdialog", { name: "Delete HO-RED?" });
+  await waitFor(() => {
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Cancel" }));
+  });
+  expect(within(dialog).getByRole("button", { name: "Delete" }).getAttribute("data-danger")).toBe(
+    "true",
+  );
+  await user.keyboard("{Escape}");
+  await waitFor(() => {
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+  await waitFor(() => {
+    expect(document.activeElement).toBe(opener);
+  });
+  expect(data.calls.filter((call) => call.kind === "dispatch")).toHaveLength(0);
+
+  await user.click(opener);
+  const again = await screen.findByRole("alertdialog", { name: "Delete HO-RED?" });
+  await user.click(within(again).getByRole("button", { name: "Delete" }));
+  await waitFor(() => {
+    expect(data.calls.filter((call) => call.kind === "dispatch")).toHaveLength(1);
+  });
+  expect(data.calls.find((call) => call.kind === "dispatch")?.input).toEqual({ item: "v1" });
+});
+
+/** Every value of every object store of every IndexedDB database of the page, as JSON. */
+async function indexedDbText(): Promise<string> {
+  const out: string[] = [];
+  for (const info of await indexedDB.databases()) {
+    if (info.name === undefined) continue;
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(info.name ?? "");
+      request.addEventListener("success", () => {
+        resolve(request.result);
+      });
+      request.addEventListener("error", () => {
+        reject(new Error("open"));
+      });
+    });
+    for (const store of Array.from(db.objectStoreNames)) {
+      const values = await new Promise<unknown[]>((resolve) => {
+        const request = db.transaction(store).objectStore(store).getAll();
+        request.addEventListener("success", () => {
+          resolve(request.result as unknown[]);
+        });
+      });
+      out.push(JSON.stringify(values));
+    }
+    db.close();
+  }
+  return out.join("\n");
+}
+
+test("AC-AVIEW-21 a show-once result is shown in the dialog and kept nowhere", async () => {
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  const item = resource({
+    handle: "tokens",
+    namespace: null,
+    label: text("Agent tokens"),
+    singular: text("Token"),
+    index: table("token_list", {
+      columns: [column("text", "name", "Name")],
+      header_controls: [
+        control("dispatch", "Create token", {
+          action: "token_create",
+          form: form("token_create", [field("text", "name", "Name", { required: true })], {
+            title: text("Create token"),
+          }),
+          result: {
+            text: text("Copy this token now. You won't see it again."),
+            member: "secret",
+            label: text("Token"),
+            copy: text("Copy token"),
+            copied: text("Token copied"),
+            done: text("Done"),
+          },
+        }),
+      ],
+    }),
+  });
+  const { data } = renderIndex(
+    item,
+    { items: [] },
+    {
+      answers: { token_create: () => Promise.resolve({ secret: "oxl_abc", token: "t1" }) },
+    },
+  );
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Create token" }));
+  const dialog = await screen.findByRole("dialog", { name: "Create token" });
+  await user.type(within(dialog).getByRole("textbox", { name: /Name/ }), "Bot");
+  await user.click(within(dialog).getByRole("button", { name: "Create" }));
+  const secret = await within(dialog).findByRole("textbox", { name: "Token" });
+  expect((secret as HTMLInputElement).value).toBe("oxl_abc");
+  expect((secret as HTMLInputElement).readOnly).toBe(true);
+  await user.click(within(dialog).getByRole("button", { name: "Copy token" }));
+  await waitFor(() => {
+    expect(writeText).toHaveBeenCalledWith("oxl_abc");
+  });
+  expect(await screen.findByText("Token copied")).toBeTruthy();
+  await user.click(within(dialog).getByRole("button", { name: "Done" }));
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  expect(data.calls.filter((call) => call.kind === "dispatch")).toHaveLength(1);
+  expect(document.body.innerHTML).not.toContain("oxl_abc");
+  expect(window.location.href).not.toContain("oxl_abc");
+  for (const storage of [localStorage, sessionStorage]) {
+    for (let index = 0; index < storage.length; index += 1) {
+      expect(storage.getItem(storage.key(index) ?? "") ?? "").not.toContain("oxl_abc");
+    }
+  }
+  expect(await indexedDbText()).not.toContain("oxl_abc");
+  writeText.mockRestore();
+});
+
+test("AC-AVIEW-23 conditions hide and disable controls", async () => {
+  const item = resource({
+    handle: "users",
+    namespace: null,
+    title: "name",
+    index: table("user_list", {
+      columns: [column("text", "name", "Name")],
+      row_controls: [
+        control("dispatch", "Resend invitation", {
+          action: "invitation_resend",
+          visible_when: { eq: [{ row: "status" }, "invited"] },
+        }),
+        control("dispatch", "Deactivate user", {
+          action: "user_deactivate",
+          disabled_when: {
+            when: { current_user: { row: "id" } },
+            reason: text("You can't deactivate your own account."),
+          },
+        }),
+      ],
+    }),
+  });
+  renderIndex(
+    item,
+    page([
+      { id: "u1", name: "Ada", status: "active" },
+      { id: "u2", name: "Bea", status: "invited" },
+    ]),
+    { session: sessionOf("ada", "u1") },
+  );
+  const [own, other] = bodyRows();
+  expect(within(own as HTMLElement).queryByText("Resend invitation")).toBeNull();
+  const deactivate = within(own as HTMLElement).getByRole("button", {
+    name: "Deactivate user Ada",
+  });
+  expect(deactivate.getAttribute("aria-disabled")).toBe("true");
+  const reason = document.getElementById(deactivate.getAttribute("aria-describedby") ?? "");
+  expect(reason?.textContent).toBe("You can't deactivate your own account.");
+
+  await userEvent
+    .setup()
+    .click(within(other as HTMLElement).getByRole("button", { name: "Actions for Bea" }));
+  const items = await screen.findAllByRole("menuitem");
+  expect(items.map((entry) => entry.textContent)).toEqual(["Resend invitation", "Deactivate user"]);
+  for (const entry of items) expect(entry.getAttribute("aria-disabled")).not.toBe("true");
+});
+
+test("AC-AVIEW-24 focus moves to the next row's control, the previous one, then the heading", async () => {
+  const item = resource({
+    index: table("kit_item_list", {
+      columns: [column("text", "name", "Item")],
+      row_controls: [
+        control("dispatch", "Restore", {
+          action: "kit_item_restore",
+          input: { item: { row: "id" } },
+          success: success("remove_row"),
+        }),
+      ],
+    }),
+  });
+  renderIndex(
+    item,
+    page([
+      { id: "a", name: "A" },
+      { id: "b", name: "B" },
+      { id: "c", name: "C" },
+    ]),
+  );
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "Restore B" }));
+  await waitFor(() => {
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Restore C" }));
+  });
+  expect(screen.queryByRole("button", { name: "Restore B" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Restore C" }));
+  await waitFor(() => {
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Restore A" }));
+  });
+  await user.click(screen.getByRole("button", { name: "Restore A" }));
+  await waitFor(() => {
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  });
+});
+
+test("AC-AVIEW-25 several row controls share a menu, one is a button", async () => {
+  const edit = control("dispatch", "Edit", { action: "kit_item_update" });
+  const remove = control("dispatch", "Delete", { action: "kit_item_delete" });
+  const revoke = control("dispatch", "Revoke", { action: "kit_item_revoke" });
+  const rows = page([
+    { id: "a", name: "Alpha" },
+    { id: "b", name: "Beta" },
+  ]);
+  const first = renderIndex(
+    resource({
+      index: table("kit_item_list", {
+        columns: [column("text", "name", "Name")],
+        row_controls: [edit, remove],
+      }),
+    }),
+    rows,
+  );
+  for (const title of ["Alpha", "Beta"]) {
+    expect(screen.getByRole("button", { name: `Actions for ${title}` })).toBeTruthy();
+  }
+  await userEvent.setup().click(screen.getByRole("button", { name: "Actions for Alpha" }));
+  expect((await screen.findAllByRole("menuitem")).map((entry) => entry.textContent)).toEqual([
+    "Edit",
+    "Delete",
+  ]);
+  first.view.unmount();
+
+  renderIndex(
+    resource({
+      index: table("kit_item_list", {
+        columns: [column("text", "name", "Name")],
+        row_controls: [revoke],
+      }),
+    }),
+    rows,
+  );
+  expect(screen.getByRole("button", { name: "Revoke Alpha" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Revoke Beta" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Actions for/ })).toBeNull();
+});
+
+test("AC-AVIEW-26 a site resource's control follows the site", () => {
+  const session = sessionOf("eddie");
+  const withBrand: typeof session = {
+    ...session,
+    access: {
+      ...session.access,
+      sites: [
+        ...session.access.sites,
+        {
+          site: "brand-b-en",
+          site_group: "brand-b",
+          leaf_actions: ["view"],
+          capabilities: ["redirects.view", "redirects.manage"],
+          panels: [],
+        },
+      ],
+    },
+  };
+  const item = resource({
+    handle: "redirects",
+    namespace: null,
+    scope: "site",
+    paths: { index: "/sites/{site}/redirects", create: null, detail: null },
+    index: table("redirect_list", {
+      columns: [column("text", "from", "From")],
+      header_controls: [
+        control("dispatch", "New redirect", {
+          action: "redirect_create",
+          needs: ["capability:redirects.manage"],
+        }),
+      ],
+    }),
+  });
+  const rows = page([{ id: "r", from: "/a" }]);
+  const demo = renderIndex(item, rows, { params: { site: "demo-en" }, session: withBrand });
+  expect(screen.queryByRole("button", { name: "New redirect" })).toBeNull();
+  demo.view.unmount();
+  renderIndex(item, rows, { params: { site: "brand-b-en" }, session: withBrand });
+  expect(screen.getByRole("button", { name: "New redirect" })).toBeTruthy();
+});
+
+test("AC-AVIEW-27 the error map, then the admin's error toasts", async () => {
+  const errors = [
+    new AdminError("conflict", 409, "conflict", {
+      reason: "slug_taken",
+      details: { item: "Old promo", path: "/news/old-promo", site: "English" },
+    }),
+    new AdminError("permission_denied", 403, "denied"),
+    new AdminError("internal", 500, "internal"),
+  ];
+  const expected = [
+    "Old promo can't be restored: another item at this level now uses /news/old-promo on English.",
+    english["error.actionDenied"],
+    english["error.actionFailed"],
+  ];
+  for (const [index, error] of errors.entries()) {
+    const item = resource({
+      index: table("trash_list", {
+        columns: [column("text", "label", "Item")],
+        row_controls: [
+          control("dispatch", "Restore", {
+            action: "leaf_restore",
+            errors: {
+              "conflict:slug_taken": {
+                text: "{item} can't be restored: another item at this level now uses {path} on {site}.",
+                args: {
+                  item: { data: "error.details.item" },
+                  path: { data: "error.details.path" },
+                  site: { data: "error.details.site" },
+                },
+              },
+            },
+          }),
+        ],
+      }),
+    });
+    const { view } = renderIndex(item, page([{ id: "x", label: "Old promo" }]), {
+      answers: { leaf_restore: () => Promise.reject(error) },
+    });
+    await userEvent.setup().click(screen.getByRole("button", { name: "Restore Old promo" }));
+    const toast = await screen.findByText(expected[index] ?? "");
+    expect(toast).toBeTruthy();
+    if (index === 2) {
+      expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
+    }
+    view.unmount();
+  }
+});
+
+test("AC-AVIEW-28 unknown nodes render a text and make no request", () => {
+  const fetchSpy = vi.spyOn(window, "fetch");
+  const item = resource({
+    title: "name",
+    index: table("kit_item_list", {
+      columns: [
+        column("chart", "values", "Chart"),
+        column("widget", "where", "Where", { widget: "map" }),
+      ],
+    }),
+    detail: {
+      read: "kit_item_get",
+      key_input: "item",
+      header_controls: [],
+      badges: [],
+      tabs: [],
+      sections: [{ kind: "html" }],
+    },
+  });
+  const index = renderIndex(item, page([{ id: "a", name: "A", values: [1], where: "x" }]));
+  const unsupported = english["resource.unsupported"];
+  const cells = Array.from(document.querySelectorAll("tbody td")).map((cell) => cell.textContent);
+  expect(cells).toEqual([unsupported, unsupported]);
+  index.view.unmount();
+  renderDetail(item, { id: "a", name: "A" });
+  expect(document.querySelector("main")?.textContent).toContain(unsupported);
+  expect(fetchSpy).not.toHaveBeenCalled();
+  fetchSpy.mockRestore();
+});
+
+test("AC-AVIEW-29 an extension actor in English and Dutch", () => {
+  const item = resource({
+    index: table("audit_list", { columns: [column("actor", "actor", "Actor")] }),
+  });
+  const rows = page([
+    { id: "a", actor: { kind: "extension", namespace: "kit" } },
+    { id: "b", actor: { kind: "extension", namespace: "gone" } },
+  ]);
+  const extensions = { extensions: [{ namespace: "kit", label: text("Kit") }] };
+  const first = renderIndex(item, rows, { descriptionExtra: extensions });
+  expect(bodyRows().map((row) => row.textContent)).toEqual(["Kit (system)", "gone (system)"]);
+  first.view.unmount();
+  act(() => {
+    setMessages("nl", dutch);
+  });
+  renderIndex(item, rows, { descriptionExtra: extensions });
+  expect(bodyRows().map((row) => row.textContent)).toEqual(["Kit (systeem)", "gone (systeem)"]);
+});
+
+/** The core description `users` of `resources.gen.json`. */
+function usersResource(): ResourceJson {
+  const snapshot = resourcesSnapshot as unknown as ResourceDescription;
+  const users = snapshot.resources.find((entry) => entry.handle === "users");
+  if (users === undefined) throw new Error("resources.gen.json has no users");
+  return users;
+}
+
+const ROLES = {
+  items: [
+    { handle: "administrator", label: "Administrator", description: null, user_count: 1 },
+    { handle: "publisher", label: "Publisher", description: null, user_count: 2 },
+    { handle: "editor", label: "Editor", description: null, user_count: 4 },
+    { handle: "translator", label: "Translator", description: null, user_count: 1 },
+    { handle: "viewer", label: "Viewer", description: null, user_count: 1 },
+  ],
+};
+
+test("AC-ASTATE-22 the user form's conflict offers Reload and Cancel, and Reload takes their version", async () => {
+  const paula = {
+    id: "u-paula",
+    name: "Paula Publisher",
+    email: "paula@oxleaf.test",
+    status: "active",
+    admin_language: "en",
+    assignments: [{ id: "a1", role: "publisher", scope: { site_group: "demo" }, panels: "all" }],
+    version: 2,
+  };
+  const theirs = { ...paula, name: "Paula P.", version: 3 };
+  const users = usersResource();
+  const { data } = renderDetail(users, paula, {
+    params: { userId: "u-paula" },
+    query: { tab: "roles" },
+    data: { options: { roles: ROLES } },
+    descriptionValue: description([users]),
+    answers: {
+      user_update: () =>
+        Promise.reject(
+          new AdminError("stale_version", 409, "stale", {
+            current_version: 3,
+            actor: { kind: "user", name: "Eddie Editor" },
+            at: "2026-12-01T12:00:00Z",
+          }),
+        ),
+      user_get: () => Promise.resolve(theirs),
+    },
+  });
+  const user = userEvent.setup();
+  const role = screen.getByRole<HTMLSelectElement>("combobox", { name: "Role" });
+  expect(role.value).toBe("publisher");
+  await user.selectOptions(role, "editor");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  const dialog = await screen.findByRole("alertdialog", {
+    name: "This user changed while you were editing",
+  });
+  expect(
+    within(dialog)
+      .getAllByRole("button")
+      .map((button) => button.textContent),
+  ).toEqual(["Reload", "Cancel"]);
+  await user.click(within(dialog).getByRole("button", { name: "Reload" }));
+  await waitFor(() => {
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: /Name/ }).value).toBe("Paula P.");
+  });
+  expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Role" }).value).toBe("publisher");
+  expect(document.querySelector("form")?.getAttribute("data-dirty")).toBe("false");
+  expect(data.calls.filter((call) => call.name === "user_update")).toHaveLength(1);
+  expect(data.calls.filter((call) => call.name === "user_get")).toHaveLength(1);
+  expect(data.calls.find((call) => call.name === "user_get")?.input).toEqual({ user: "u-paula" });
+});

@@ -98,6 +98,9 @@ pub struct OxleafServiceProvider {
     actions: OnceLock<Result<Arc<ActionRegistry>, String>>,
     /// The entries of the read registry, or why one does not build.
     reads: OnceLock<Result<Vec<ReadEntry>, String>>,
+    /// The admin's resource descriptions, checked against the registries; `None` while a registry
+    /// does not build.
+    resources: OnceLock<Option<Result<Arc<crate::admin::Descriptions>, String>>>,
     /// The asset settings built from the registration, or every rule they break (boot check 7).
     /// Built once, in the `register` phase.
     assets: OnceLock<Result<Arc<crate::asset::AssetSettings>, crate::asset::AssetSettingsError>>,
@@ -158,6 +161,7 @@ impl OxleafServiceProvider {
             extensions: OnceLock::new(),
             actions: OnceLock::new(),
             reads: OnceLock::new(),
+            resources: OnceLock::new(),
             assets: OnceLock::new(),
             default_disk: OnceLock::new(),
             #[cfg(feature = "testing")]
@@ -442,6 +446,17 @@ impl ServiceProvider for OxleafServiceProvider {
         if let Ok(reads) = reads {
             app.instance(crate::action::ReadEntries(reads.clone()));
         }
+        // The admin's resource descriptions, checked against the registries once both build;
+        // `boot` reports their first problem.
+        let descriptions = self.resources.get_or_init(|| match (actions, reads) {
+            (Ok(actions), Ok(reads)) => {
+                Some(crate::admin::Descriptions::build(&known, actions.all(), reads).map(Arc::new))
+            }
+            _ => None,
+        });
+        if let Some(Ok(descriptions)) = descriptions {
+            app.instance_as::<crate::admin::Descriptions>(Arc::clone(descriptions));
+        }
         crate::cli::register(
             app,
             actions.as_deref().ok(),
@@ -520,10 +535,16 @@ impl ServiceProvider for OxleafServiceProvider {
                 })
                 .collect();
             let poll_interval_ms = app.config().section::<OxleafConfig>().poll_interval_ms;
+            // The schema version hashes the schema description followed by every resource
+            // description in its canonical form.
+            let resources_json = match descriptions {
+                Some(Ok(descriptions)) => descriptions.canonical().to_owned(),
+                _ => String::new(),
+            };
             crate::admin::register(
                 app,
                 bundle,
-                &schema_json,
+                &format!("{schema_json}{resources_json}"),
                 registry.admin_origin(),
                 poll_interval_ms,
                 resources,
@@ -602,6 +623,11 @@ impl ServiceProvider for OxleafServiceProvider {
             return Err(laravel::Error::msg(format!("oxleaf: {problem}")));
         }
         if let Some(Err(problem)) = self.reads.get() {
+            return Err(laravel::Error::msg(format!("oxleaf: {problem}")));
+        }
+        // The admin's resource descriptions: an unknown read or action, a member or input the
+        // registries do not know, a text without Dutch.
+        if let Some(Some(Err(problem))) = self.resources.get() {
             return Err(laravel::Error::msg(format!("oxleaf: {problem}")));
         }
         // An input field named like a common flag of the generated commands.

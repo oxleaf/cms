@@ -1,0 +1,925 @@
+//! The resource descriptions an app booted with: Oxleaf's six core resources, then every
+//! extension's resources in registration order. They are checked once at boot against the
+//! registries, written once in their canonical form (which the admin version hashes), and
+//! described to each principal by the admin-only read `resource_describe`.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{Value, json};
+
+use super::resource::{
+    Control, ControlKind, Cx, FieldKind, Form, Options, Resource, Section, Table, permission_wire,
+};
+use crate::action::{ActionEntry, Error, Extensions, Principal, ReadEntry, Runtime};
+use crate::audit::TargetKind;
+use crate::auth::AccessSummary;
+use crate::schema::{FieldType, Label};
+
+/// The name of the admin-only read that describes the resources.
+pub(crate) const DESCRIBE: &str = "resource_describe";
+
+/// The name of the admin-only read that lists the actors of the audit log.
+pub(crate) const AUDIT_ACTORS: &str = "audit_actor_list";
+
+/// The input of `resource_describe`: no fields.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ResourceDescribe {}
+
+/// The output of `resource_describe`.
+#[derive(Debug, serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct ResourceDescribeOutput {
+    /// Every resource the principal may see: the core resources, then the extensions'.
+    pub(crate) resources: Vec<Value>,
+    /// Every registered extension, in registration order.
+    pub(crate) extensions: Vec<Value>,
+    /// The sidebar groups of the extensions.
+    pub(crate) nav: Vec<Value>,
+    /// The leaf slots of the resources the principal may see.
+    pub(crate) slots: Vec<Value>,
+    /// The labels of every registered extension key.
+    pub(crate) labels: DescribedLabels,
+}
+
+/// The labels of `resource_describe`, by key.
+#[derive(Debug, serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct DescribedLabels {
+    /// Extension capabilities.
+    pub(crate) capabilities: BTreeMap<String, Value>,
+    /// Extension audit codes.
+    pub(crate) audit_codes: BTreeMap<String, Value>,
+    /// Extension audit target kinds.
+    pub(crate) target_kinds: BTreeMap<String, Value>,
+    /// Extension message keys.
+    pub(crate) messages: BTreeMap<String, Value>,
+}
+
+/// The input of `audit_actor_list`: no fields.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct AuditActorList {}
+
+/// The output of `audit_actor_list`.
+#[derive(Debug, serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct AuditActorItems {
+    /// The users by name, then each user's tokens.
+    pub(crate) items: Vec<AuditActor>,
+}
+
+/// One actor of `audit_actor_list`.
+#[derive(Debug, serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct AuditActor {
+    /// The user's or the token's identifier.
+    pub(crate) value: String,
+    /// The user's name, or "{token} ({owner})".
+    pub(crate) label: String,
+    /// `user` or `token`.
+    pub(crate) kind: String,
+}
+
+/// The input and output schemas of the admin-only reads, by name.
+pub(crate) fn admin_read_schemas() -> Vec<(&'static str, Value, Value)> {
+    let schema = |value: schemars::Schema| serde_json::to_value(value).unwrap_or(Value::Null);
+    vec![
+        (
+            super::refs::NAME,
+            schema(schemars::schema_for!(super::refs::RefSummaries)),
+            crate::action::output_schema::<super::refs::RefSummariesOutput>(),
+        ),
+        (
+            DESCRIBE,
+            schema(schemars::schema_for!(ResourceDescribe)),
+            crate::action::output_schema::<ResourceDescribeOutput>(),
+        ),
+        (
+            AUDIT_ACTORS,
+            schema(schemars::schema_for!(AuditActorList)),
+            crate::action::output_schema::<AuditActorItems>(),
+        ),
+    ]
+}
+
+/// One described resource: its namespace (`None` for a core resource) and the description.
+#[derive(Debug)]
+pub(crate) struct Described {
+    pub(crate) namespace: Option<&'static str>,
+    pub(crate) resource: Resource,
+}
+
+impl Described {
+    /// The handle.
+    pub(crate) fn handle(&self) -> String {
+        self.resource.handle(self.namespace)
+    }
+}
+
+/// The checked descriptions, an instance of the app's container.
+#[derive(Debug)]
+pub(crate) struct Descriptions {
+    items: Vec<Described>,
+    /// The `needs` (wire forms) and `user_only` of every action, by wire name.
+    facts: BTreeMap<String, (Vec<String>, bool)>,
+    /// The canonical JSON of every description, which the admin version hashes.
+    canonical: String,
+}
+
+impl Descriptions {
+    /// The core descriptions and the extensions' resources, checked against the registries: the
+    /// first problem, as the boot error's text after `oxleaf: `.
+    ///
+    /// # Errors
+    ///
+    /// An unknown read or action, a member or input the registries do not know, a text without
+    /// Dutch, and the other problems of a description.
+    pub(crate) fn build(
+        extensions: &Extensions,
+        actions: &[ActionEntry],
+        reads: &[ReadEntry],
+    ) -> Result<Descriptions, String> {
+        for extension in extensions.iter() {
+            let labels = std::iter::once(&extension.label)
+                .chain(extension.capabilities.iter().map(|(_, label)| label))
+                .chain(extension.audit_codes.iter().map(|(_, label)| label))
+                .chain(extension.target_kinds.iter().map(|(_, label)| label))
+                .chain(extension.messages.iter().map(|(_, label)| label));
+            for label in labels {
+                if !label.languages().any(|(language, _)| language == "nl") {
+                    return Err(format!(
+                        "extension {}: missing nl text \"{}\"",
+                        extension.namespace,
+                        label.en()
+                    ));
+                }
+            }
+        }
+        let mut items: Vec<Described> = super::resources::core()
+            .into_iter()
+            .map(|resource| Described {
+                namespace: None,
+                resource,
+            })
+            .collect();
+        for extension in extensions.iter() {
+            items.extend(extension.resources.iter().map(|resource| Described {
+                namespace: Some(extension.namespace),
+                resource: resource.clone(),
+            }));
+        }
+        let admin_reads = admin_read_schemas();
+        let known = Known {
+            actions,
+            reads,
+            admin_reads: &admin_reads,
+            extensions,
+        };
+        for (index, described) in items.iter().enumerate() {
+            let handle = described.handle();
+            let fail = |problem: String| format!("resource {handle}: {problem}");
+            if items[..index]
+                .iter()
+                .any(|earlier| earlier.handle() == handle)
+            {
+                return Err(fail("duplicate resource".to_owned()));
+            }
+            check(described, &known).map_err(fail)?;
+        }
+        let facts: BTreeMap<String, (Vec<String>, bool)> = actions
+            .iter()
+            .map(|entry| {
+                (
+                    entry.meta.wire_name.to_owned(),
+                    (
+                        entry.meta.needs.iter().map(permission_wire).collect(),
+                        entry.meta.user_only,
+                    ),
+                )
+            })
+            .collect();
+        let mut descriptions = Descriptions {
+            items,
+            facts,
+            canonical: String::new(),
+        };
+        let canonical: Vec<Value> = descriptions
+            .items
+            .iter()
+            .map(|described| descriptions.json(described, None))
+            .collect();
+        descriptions.canonical = Value::Array(canonical).to_string();
+        Ok(descriptions)
+    }
+
+    /// The canonical JSON of every description, before filtering and before its texts are resolved.
+    pub(crate) fn canonical(&self) -> &str {
+        &self.canonical
+    }
+
+    /// Every description, core first.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &Described> {
+        self.items.iter()
+    }
+
+    /// The description with this handle.
+    pub(crate) fn find(&self, handle: &str) -> Option<&Described> {
+        self.items
+            .iter()
+            .find(|described| described.handle() == handle)
+    }
+
+    /// A description as JSON, with its texts in `language` (`None`: unresolved).
+    pub(crate) fn json(&self, described: &Described, language: Option<&str>) -> Value {
+        let facts = |action: &str| self.facts.get(action).cloned();
+        let cx = Cx {
+            language,
+            action: &facts,
+            enums: &enum_values,
+        };
+        described.resource.json(described.namespace, &cx)
+    }
+
+    /// The output of `resource_describe` for a principal whose admin language is `language`.
+    pub(crate) fn describe(
+        &self,
+        extensions: &Extensions,
+        summary: &AccessSummary,
+        language: &str,
+    ) -> Value {
+        let text = |label: &Label| json!({ "text": label.get(language) });
+        let visible: Vec<&Described> = self
+            .items
+            .iter()
+            .filter(|described| may_see(&described.resource, summary))
+            .collect();
+        let resources: Vec<Value> = visible
+            .iter()
+            .map(|described| self.json(described, Some(language)))
+            .collect();
+        let mut nav = Vec::new();
+        let mut labels = DescribedLabels {
+            capabilities: BTreeMap::new(),
+            audit_codes: BTreeMap::new(),
+            target_kinds: BTreeMap::new(),
+            messages: BTreeMap::new(),
+        };
+        let mut listed = Vec::new();
+        for extension in extensions.iter() {
+            listed
+                .push(json!({ "namespace": extension.namespace, "label": text(&extension.label) }));
+            let items: Vec<Value> = visible
+                .iter()
+                .filter(|described| {
+                    described.namespace == Some(extension.namespace) && described.resource.nav
+                })
+                .map(|described| {
+                    let resolved = Cx {
+                        language: Some(language),
+                        action: &|_| None,
+                        enums: &enum_values,
+                    };
+                    let [path, _, _] = described.resource.paths(described.namespace);
+                    json!({
+                        "resource": described.handle(),
+                        "label": described.resource.label.json(&resolved),
+                        "path": path,
+                    })
+                })
+                .collect();
+            if !items.is_empty() {
+                nav.push(json!({
+                    "namespace": extension.namespace,
+                    "heading": text(&extension.label),
+                    "items": items,
+                }));
+            }
+            for (capability, label) in &extension.capabilities {
+                labels
+                    .capabilities
+                    .insert(capability.key().to_owned(), text(label));
+            }
+            for (code, label) in &extension.audit_codes {
+                labels.audit_codes.insert((*code).to_owned(), text(label));
+            }
+            for (kind, label) in &extension.target_kinds {
+                labels
+                    .target_kinds
+                    .insert(kind.as_str().to_owned(), text(label));
+            }
+            for (key, label) in &extension.messages {
+                labels.messages.insert((*key).to_owned(), text(label));
+            }
+        }
+        serde_json::to_value(ResourceDescribeOutput {
+            resources,
+            extensions: listed,
+            nav,
+            slots: Vec::new(),
+            labels,
+        })
+        .unwrap_or(Value::Null)
+    }
+}
+
+/// Runs `resource_describe` as the principal.
+///
+/// # Errors
+///
+/// `Internal` when the descriptions are not registered; the storage errors of the read.
+pub(crate) async fn run_describe(
+    runtime: &Runtime,
+    principal: &Principal,
+    user: crate::id::UserId,
+) -> Result<Value, Error> {
+    let descriptions = laravel::resolve::<Descriptions>()
+        .await
+        .map_err(|_| Error::internal())?;
+    let language = crate::auth::admin_language_of(runtime, user).await?;
+    let summary = runtime.access.summary(principal).await;
+    Ok(descriptions.describe(&runtime.extensions, &summary, language))
+}
+
+/// Runs `audit_actor_list` as the principal.
+///
+/// # Errors
+///
+/// `PermissionDenied` without `audit.view`; the storage errors of the read.
+pub(crate) async fn run_audit_actors(
+    runtime: &Runtime,
+    principal: &Principal,
+) -> Result<Value, Error> {
+    let items = crate::auth::audit_actors(runtime, principal).await?;
+    Ok(json!({ "items": items }))
+}
+
+/// Whether the principal holds at least one permission of the resource's `needs`.
+pub(crate) fn may_see(resource: &Resource, summary: &AccessSummary) -> bool {
+    resource.needs.iter().any(|need| holds(need, summary, None))
+}
+
+/// Whether the principal holds a permission: a leaf action or scoped capability on `site`, or on
+/// any site without one; an install-wide capability; `self`, which every user holds.
+pub(crate) fn holds(
+    permission: &crate::action::Permission,
+    summary: &AccessSummary,
+    site: Option<&str>,
+) -> bool {
+    use crate::action::Permission;
+    let sites = summary
+        .sites
+        .iter()
+        .filter(|access| site.is_none_or(|site| access.site == site));
+    match permission {
+        Permission::SelfService => true,
+        Permission::Leaf(action) => sites
+            .into_iter()
+            .any(|access| access.leaf_actions.contains(action)),
+        Permission::Capability(capability) => {
+            summary.capabilities.contains(capability)
+                || sites
+                    .into_iter()
+                    .any(|access| access.capabilities.contains(capability))
+        }
+    }
+}
+
+/// The enumerations of the admin's contract, by name, each from its Rust type: from the type's JSON
+/// Schema where it has one, which lists every variant by construction, else from the type's `ALL`
+/// constant, which its `from_wire` reads with. A new variant so reaches the contract, and the gate
+/// `generated` fails until the client's generated files follow.
+pub(crate) fn enums() -> Value {
+    use crate::action::{ErrorKind, Source};
+    use crate::audit::ActorKind;
+    use crate::auth::{AdminLanguage, Capability, LeafAction, Theme, UserStatus};
+    use crate::delivery::redirects::RedirectOrigin;
+    use crate::delivery::{PreviewMode, RedirectStatus};
+    use crate::editorial::{RevisionEvent, Status, TrashKind};
+    use crate::schema::{AssetKind, FieldType, LinkType, PanelKind, Tier};
+    let error_kinds: Vec<&str> = ErrorKind::ALL.iter().map(ErrorKind::wire).collect();
+    let leaf_actions: Vec<Value> = LeafAction::ALL.iter().map(|action| json!(action)).collect();
+    let capabilities: Vec<Value> = Capability::ALL
+        .iter()
+        .map(|capability| json!(capability))
+        .collect();
+    let audit_codes: Vec<String> = crate::audit::AuditCode::ALL
+        .iter()
+        .map(|code| code.as_str().to_owned())
+        .collect();
+    // The redirect type is the number 301 or 302 on the wire; the contract lists it as text.
+    let redirect_types: Vec<String> = wire_forms::<RedirectStatus>()
+        .iter()
+        .map(Value::to_string)
+        .collect();
+    json!({
+        "status": wire_forms::<Status>(),
+        "revision_event": wire_forms::<RevisionEvent>(),
+        "validation_tier": wire_forms::<Tier>(),
+        "panel_kind": PanelKind::ALL.map(PanelKind::wire),
+        "field_type": FieldType::ALL.map(FieldType::wire),
+        "link_type": LinkType::ALL.map(LinkType::wire),
+        "user_status": wire_forms::<UserStatus>(),
+        "redirect_origin": wire_forms::<RedirectOrigin>(),
+        "redirect_type": redirect_types,
+        "trash_kind": wire_forms::<TrashKind>(),
+        "asset_type": wire_forms::<AssetKind>(),
+        "preview_mode": wire_forms::<PreviewMode>(),
+        "admin_language": wire_forms::<AdminLanguage>(),
+        "theme": wire_forms::<Theme>(),
+        "error_kind": error_kinds,
+        "leaf_action": leaf_actions,
+        "capability": capabilities,
+        "source": wire_forms::<Source>(),
+        "actor_kind": wire_forms::<ActorKind>(),
+        "audit_code": audit_codes,
+    })
+}
+
+/// The values of an enumeration's JSON Schema, in declaration order: its `enum` list, or the
+/// `const` or `enum` of each member of its `oneOf` or `anyOf` (schemars writes one member per
+/// variant with a doc comment).
+pub(crate) fn wire_forms<T: schemars::JsonSchema>() -> Vec<Value> {
+    fn collect(schema: &Value, forms: &mut Vec<Value>) {
+        if let Some(values) = schema.get("enum").and_then(Value::as_array) {
+            forms.extend(values.iter().cloned());
+        }
+        if let Some(value) = schema.get("const") {
+            forms.push(value.clone());
+        }
+        for key in ["oneOf", "anyOf"] {
+            for member in schema
+                .get(key)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                collect(member, forms);
+            }
+        }
+    }
+    let mut forms = Vec::new();
+    collect(
+        &serde_json::to_value(schemars::schema_for!(T)).unwrap_or(Value::Null),
+        &mut forms,
+    );
+    forms
+}
+
+/// The wire values of an enumeration family the descriptions name (`language`, `redirect.type`,
+/// `audit.action`, …), in declaration order; empty for an unknown family.
+pub(crate) fn enum_values(family: &str) -> Vec<Value> {
+    let name = match family {
+        "language" => "admin_language",
+        "redirect.type" => "redirect_type",
+        "redirect.origin" => "redirect_origin",
+        "userStatus" => "user_status",
+        "trash.kind" => "trash_kind",
+        "asset.type" => "asset_type",
+        "leafAction" => "leaf_action",
+        "audit.action" => "audit_code",
+        "revision.event" => "revision_event",
+        "panel.kind" => "panel_kind",
+        "error.kind" => "error_kind",
+        other => other,
+    };
+    enums()
+        .get(name)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+// --- the boot checks ---
+
+struct Known<'a> {
+    actions: &'a [ActionEntry],
+    reads: &'a [ReadEntry],
+    admin_reads: &'a [(&'static str, Value, Value)],
+    extensions: &'a Extensions,
+}
+
+/// A read's schemas and its namespace.
+struct ReadFacts<'a> {
+    input: &'a Value,
+    output: &'a Value,
+    namespace: Option<&'static str>,
+}
+
+impl Known<'_> {
+    fn read(&self, name: &str) -> Option<ReadFacts<'_>> {
+        if let Some(entry) = self.reads.iter().find(|entry| entry.meta.name == name) {
+            return Some(ReadFacts {
+                input: &entry.input_schema,
+                output: &entry.output_schema,
+                namespace: entry.namespace,
+            });
+        }
+        self.admin_reads
+            .iter()
+            .find(|(admin, _, _)| *admin == name)
+            .map(|(_, input, output)| ReadFacts {
+                input,
+                output,
+                namespace: None,
+            })
+    }
+
+    fn action(&self, name: &str) -> Option<&ActionEntry> {
+        self.actions
+            .iter()
+            .find(|entry| entry.meta.wire_name == name)
+    }
+}
+
+/// The first problem of one description.
+fn check(described: &Described, known: &Known<'_>) -> Result<(), String> {
+    let resource = &described.resource;
+    let namespace = described.namespace;
+    missing_nl(resource)?;
+    if let Some(kind) = &resource.audit_target {
+        target_kind_known(kind, known.extensions)?;
+    }
+    let Some(index) = &resource.index else {
+        return Err("missing index".to_owned());
+    };
+    let read = read_of(index.read, namespace, known)?;
+    let root = read.output;
+    let output_props = properties(root, root);
+    let paged = ["items", "total", "page", "per_page"]
+        .iter()
+        .all(|member| output_props.contains(*member));
+    let list = namespace.is_none() && output_props.contains("items");
+    if !paged && !list {
+        return Err(format!("index read {} is not paged", index.read));
+    }
+    let item = item_properties(root);
+    member_in(resource.record_key, &item, index.read)?;
+    table(index, &item, read.input, namespace, known, resource)?;
+    if let Some(form) = &resource.create {
+        form_ok(form, namespace, known)?;
+    }
+    if let Some(detail) = &resource.detail {
+        let Some(title) = resource.title else {
+            return Err("missing title".to_owned());
+        };
+        let facts = read_of(detail.read, namespace, known)?;
+        let record = properties(facts.output, facts.output);
+        member_in(title, &record, detail.read)?;
+        let mut tabs: Vec<&str> = Vec::new();
+        for (handle, _, _) in &detail.tabs {
+            if tabs.contains(handle) {
+                return Err(format!("duplicate tab {handle}"));
+            }
+            tabs.push(handle);
+        }
+        for control in &detail.header_controls {
+            control_ok(control, namespace, known, resource)?;
+        }
+        for (member, _) in &detail.badges {
+            member_in(member, &record, detail.read)?;
+        }
+        for section in detail.all_sections() {
+            match section {
+                Section::Fields { columns, .. } => {
+                    for column in columns {
+                        column_ok(column, &record, detail.read)?;
+                    }
+                }
+                Section::Checklist { member, .. }
+                | Section::List { member, .. }
+                | Section::Table { member, .. } => member_in(member, &record, detail.read)?,
+                Section::Related { table: related, .. } => {
+                    let facts = read_of(related.read, namespace, known)?;
+                    let item = item_properties(facts.output);
+                    table(related, &item, facts.input, namespace, known, resource)?;
+                }
+                Section::Form(form) => form_ok(form, namespace, known)?,
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The checks of a table over the read whose items have `item` and whose input is `input`.
+fn table(
+    table: &Table,
+    item: &BTreeSet<String>,
+    input: &Value,
+    namespace: Option<&'static str>,
+    known: &Known<'_>,
+    resource: &Resource,
+) -> Result<(), String> {
+    let inputs = properties(input, input);
+    let input_ok = |key: &str| -> Result<(), String> {
+        if inputs.contains(key) {
+            Ok(())
+        } else {
+            Err(format!("{key} is not an input of {}", table.read))
+        }
+    };
+    for (key, _) in &table.input {
+        input_ok(key)?;
+    }
+    if table.search.is_some() {
+        input_ok("q")?;
+    }
+    if table.sort.is_some() {
+        input_ok("sort")?;
+    }
+    for filter in &table.filters {
+        input_ok(filter.input_key())?;
+        if let Some(Options::Read { name, .. }) = &filter.options {
+            read_of(name, namespace, known)?;
+        }
+    }
+    for column in &table.columns {
+        column_ok(column, item, table.read)?;
+    }
+    for control in table.row_controls.iter().chain(&table.header_controls) {
+        control_ok(control, namespace, known, resource)?;
+    }
+    Ok(())
+}
+
+fn column_ok(
+    column: &super::resource::Column,
+    members: &BTreeSet<String>,
+    read: &str,
+) -> Result<(), String> {
+    for member in column.members() {
+        member_in(member, members, read)?;
+    }
+    Ok(())
+}
+
+fn control_ok(
+    control: &Control,
+    namespace: Option<&'static str>,
+    known: &Known<'_>,
+    resource: &Resource,
+) -> Result<(), String> {
+    if matches!(control.kind, ControlKind::Create) && resource.create.is_none() {
+        return Err("missing create form".to_owned());
+    }
+    for action in control.actions() {
+        let entry = action_of(action, namespace, known)?;
+        if let Some(needs) = &control.needs {
+            for need in needs {
+                if !entry.meta.needs.contains(need) {
+                    return Err(format!(
+                        "needs {} is not a need of {action}",
+                        permission_wire(need)
+                    ));
+                }
+            }
+        }
+    }
+    if let Some(form) = &control.form {
+        form_ok(form, namespace, known)?;
+    }
+    Ok(())
+}
+
+fn form_ok(form: &Form, namespace: Option<&'static str>, known: &Known<'_>) -> Result<(), String> {
+    let entry = action_of(form.action, namespace, known)?;
+    let inputs = properties(&entry.input_schema, &entry.input_schema);
+    let input_ok = |key: &str| -> Result<(), String> {
+        let first = key.split('.').next().unwrap_or(key);
+        if inputs.contains(first) {
+            Ok(())
+        } else {
+            Err(format!("{key} is not an input of {}", form.action))
+        }
+    };
+    if form.version.is_some() {
+        input_ok("base_version")?;
+    }
+    for field in &form.fields {
+        if let FieldKind::Type(field_type @ (FieldType::RichText | FieldType::Blocks)) = field.kind
+        {
+            return Err(format!(
+                "field type {} is not allowed in a resource form",
+                field_type.wire()
+            ));
+        }
+        input_ok(field.input)?;
+        if let Some(Options::Read { name, .. }) = &field.options {
+            read_of(name, namespace, known)?;
+        }
+    }
+    Ok(())
+}
+
+fn read_of<'a>(
+    name: &str,
+    namespace: Option<&'static str>,
+    known: &'a Known<'_>,
+) -> Result<ReadFacts<'a>, String> {
+    let Some(read) = known.read(name) else {
+        return Err(format!("unknown read {name}"));
+    };
+    if namespace.is_none() && read.namespace.is_some() {
+        return Err(format!("read {name} belongs to another namespace"));
+    }
+    Ok(read)
+}
+
+fn action_of<'a>(
+    name: &str,
+    namespace: Option<&'static str>,
+    known: &'a Known<'_>,
+) -> Result<&'a ActionEntry, String> {
+    let Some(entry) = known.action(name) else {
+        return Err(format!("unknown action {name}"));
+    };
+    if entry.namespace != namespace {
+        return Err(format!("action {name} belongs to another namespace"));
+    }
+    Ok(entry)
+}
+
+fn member_in(member: &str, members: &BTreeSet<String>, read: &str) -> Result<(), String> {
+    let first = member.split('.').next().unwrap_or(member);
+    if members.contains(first) {
+        Ok(())
+    } else {
+        Err(format!("{member} is not a member of {read}"))
+    }
+}
+
+fn target_kind_known(kind: &TargetKind, extensions: &Extensions) -> Result<(), String> {
+    if matches!(kind, TargetKind::Extension(_)) && !extensions.knows_target_kind(kind) {
+        return Err(format!("unknown audit target kind {}", kind.as_str()));
+    }
+    Ok(())
+}
+
+/// The first text of a description given as a `Label` without `nl`.
+fn missing_nl(resource: &Resource) -> Result<(), String> {
+    let none = |_: &str| None;
+    let cx = Cx {
+        language: None,
+        action: &none,
+        enums: &enum_values,
+    };
+    let canonical = resource.json(None, &cx);
+    match first_missing(&canonical) {
+        Some(english) => Err(format!("missing nl text \"{english}\"")),
+        None => Ok(()),
+    }
+}
+
+/// The English text of the first unresolved text `{ "text": { "en", "nl": null } }` in a value.
+fn first_missing(value: &Value) -> Option<String> {
+    match value {
+        Value::Object(object) => {
+            if let Some(Value::Object(text)) = object.get("text")
+                && text.get("nl").is_some_and(Value::is_null)
+                && let Some(Value::String(english)) = text.get("en")
+            {
+                return Some(english.clone());
+            }
+            object.values().find_map(first_missing)
+        }
+        Value::Array(items) => items.iter().find_map(first_missing),
+        _ => None,
+    }
+}
+
+/// The schema a `$ref` of the form `#/$defs/<name>` points to, within `root`.
+fn resolve<'a>(root: &'a Value, schema: &'a Value) -> &'a Value {
+    let mut current = schema;
+    for _ in 0..16 {
+        let Some(reference) = current.get("$ref").and_then(Value::as_str) else {
+            break;
+        };
+        let Some(name) = reference.strip_prefix("#/$defs/") else {
+            break;
+        };
+        match root.get("$defs").and_then(|defs| defs.get(name)) {
+            Some(next) => current = next,
+            None => break,
+        }
+    }
+    current
+}
+
+/// The property names of an object schema, through `$ref`, `anyOf`, `oneOf` and `allOf`.
+fn properties(root: &Value, schema: &Value) -> BTreeSet<String> {
+    let schema = resolve(root, schema);
+    let mut out: BTreeSet<String> = schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .map(|object| object.keys().cloned().collect())
+        .unwrap_or_default();
+    for combinator in ["anyOf", "oneOf", "allOf"] {
+        if let Some(variants) = schema.get(combinator).and_then(Value::as_array) {
+            for variant in variants {
+                out.extend(properties(root, variant));
+            }
+        }
+    }
+    out
+}
+
+/// The property names of the items of a read's output `{ items: [...] }`.
+fn item_properties(output: &Value) -> BTreeSet<String> {
+    let schema = resolve(output, output);
+    let Some(items) = schema
+        .get("properties")
+        .and_then(|props| props.get("items"))
+    else {
+        return BTreeSet::new();
+    };
+    let items = resolve(output, items);
+    match items.get("items") {
+        Some(item) => properties(output, item),
+        None => BTreeSet::new(),
+    }
+}
+
+/// Whether a JSON value holds a text with a `text` member: only extension texts do.
+#[cfg(test)]
+fn has_text_member(value: &Value) -> bool {
+    match value {
+        Value::Object(object) => {
+            object.contains_key("text") && !object.contains_key("tone")
+                || object.values().any(has_text_member)
+        }
+        Value::Array(items) => items.iter().any(has_text_member),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page_schema() -> Value {
+        json!({
+            "$defs": {
+                "Variant": { "type": "object", "properties": { "id": {}, "sku": {}, "price": {} } }
+            },
+            "type": "object",
+            "properties": {
+                "items": { "type": "array", "items": { "$ref": "#/$defs/Variant" } },
+                "total": {}, "page": {}, "per_page": {}
+            }
+        })
+    }
+
+    #[test]
+    fn the_members_of_a_page_resolve_through_defs() {
+        let output = page_schema();
+        let item = item_properties(&output);
+        assert!(item.contains("sku"));
+        assert!(member_in("sku", &item, "shop_variant_list").is_ok());
+        assert_eq!(
+            member_in("nmae", &item, "broken_item_list"),
+            Err("nmae is not a member of broken_item_list".to_owned())
+        );
+        let nullable = json!({
+            "$defs": { "A": { "properties": { "x": {} } } },
+            "anyOf": [{ "$ref": "#/$defs/A" }, { "type": "null" }]
+        });
+        assert!(properties(&nullable, &nullable).contains("x"));
+    }
+
+    #[test]
+    fn the_first_label_without_dutch_is_found() {
+        let value = json!({ "a": [{ "text": { "en": "Name", "nl": null } }] });
+        assert_eq!(first_missing(&value), Some("Name".to_owned()));
+        assert!(first_missing(&json!({ "text": { "en": "A", "nl": "B" } })).is_none());
+        assert!(has_text_member(&json!({ "x": { "text": "A" } })));
+    }
+
+    #[test]
+    fn a_capability_or_leaf_action_is_held_on_some_site() {
+        use crate::auth::{Capability, LeafAction, SiteAccess};
+        let summary = AccessSummary {
+            sites: vec![SiteAccess {
+                site: "demo-en".into(),
+                site_group: "demo".into(),
+                leaf_actions: vec![LeafAction::View],
+                capabilities: vec![Capability::RedirectsView],
+                panels: Vec::new(),
+            }],
+            capabilities: vec![],
+        };
+        use crate::action::Permission;
+        assert!(holds(&Permission::Leaf(LeafAction::View), &summary, None));
+        assert!(!holds(
+            &Permission::Leaf(LeafAction::Delete),
+            &summary,
+            None
+        ));
+        assert!(holds(
+            &Permission::Capability(Capability::RedirectsView),
+            &summary,
+            Some("demo-en")
+        ));
+        assert!(!holds(
+            &Permission::Capability(Capability::RedirectsView),
+            &summary,
+            Some("demo-nl")
+        ));
+        assert!(holds(&Permission::SelfService, &summary, None));
+    }
+}

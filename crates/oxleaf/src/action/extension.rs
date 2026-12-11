@@ -485,7 +485,10 @@ fn key_form_problem(builder: &ExtensionBuilder) -> Option<String> {
     }
     for resource in &builder.resources {
         if !is_kebab(resource.name()) {
-            return Some(invalid(RESOURCE, resource.name()));
+            return Some(format!(
+                "resource {namespace}.{}: invalid resource name",
+                resource.name()
+            ));
         }
     }
     for slot in &builder.slots {

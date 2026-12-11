@@ -16,6 +16,7 @@ export function Checkbox({
   disabled,
   indeterminate,
   label,
+  describedBy,
   children,
 }: {
   checked: boolean;
@@ -23,6 +24,8 @@ export function Checkbox({
   disabled?: boolean;
   indeterminate?: boolean;
   label?: string;
+  /** The id of the element that describes the checkbox (why it is disabled). */
+  describedBy?: string;
   children?: ReactNode;
 }) {
   const box = (
@@ -30,6 +33,7 @@ export function Checkbox({
       checked={checked}
       indeterminate={indeterminate}
       aria-label={label}
+      aria-describedby={describedBy}
       onCheckedChange={(next) => {
         onCheckedChange(next);
       }}

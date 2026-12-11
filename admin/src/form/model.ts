@@ -193,6 +193,13 @@ export interface LeafForm {
   blur(path: FieldPath): void;
   /** "Save" and Mod+S. Resolves `true` when the document was saved. */
   saveNow(): Promise<boolean>;
+  /**
+   * The submit of a form that dispatches its own action (a resource form): reveals every client
+   * problem of both tiers and answers `true` when there is none.
+   */
+  check(): boolean;
+  /** A `validation_failed` answer of that action: its problems show at their fields. */
+  refuse(error: AdminError): void;
   /** "Publish" and "Save and publish". Resolves `true` when the leaf was published. */
   publish(): Promise<boolean>;
   /**
@@ -731,6 +738,21 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
       const key = formatFieldPath(path);
       if (state.blurred.has(key)) return;
       update({ blurred: new Set([...state.blurred, key]) });
+    },
+    check() {
+      flushAll();
+      if (clientProblems.length === 0) return true;
+      update({ reveal: "publish", summary: "publish", summaryFocus: state.summaryFocus + 1 });
+      return false;
+    },
+    refuse(error) {
+      attachServerProblems(error, "save");
+      update({
+        problems: merged(),
+        reveal: reveal("save"),
+        summary: "save",
+        summaryFocus: state.summaryFocus + 1,
+      });
     },
     async saveNow() {
       if (state.save.phase === "saving" || state.created !== null) return false;

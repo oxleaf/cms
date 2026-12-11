@@ -378,6 +378,23 @@ async fn read(Extension(caller): Extension<Caller>, uri: Uri, body: Bytes) -> Re
                     .map_err(|_| Error::internal())?;
                 return super::refs::run(&runtime, &principal, input).await;
             }
+            if name == super::describe::DESCRIBE || name == super::describe::AUDIT_ACTORS {
+                let runtime = laravel::resolve::<Runtime>()
+                    .await
+                    .map_err(|_| Error::internal())?;
+                if input.as_object().is_some_and(|object| !object.is_empty()) {
+                    return Err(Error::invalid_input(
+                        "",
+                        "unknown_field",
+                        format!("{name} takes no input."),
+                    ));
+                }
+                return if name == super::describe::DESCRIBE {
+                    super::describe::run_describe(&runtime, &principal, current.user).await
+                } else {
+                    super::describe::run_audit_actors(&runtime, &principal).await
+                };
+            }
             let reads = laravel::resolve::<ReadRegistry>()
                 .await
                 .map_err(|_| Error::internal())?;
@@ -431,7 +448,7 @@ fn screen_request(body: &Value) -> ScreenParts {
 }
 
 /// The context of a loader for a signed-in user.
-async fn load_cx(state: &AdminState, current: CurrentUser) -> Result<LoadCx, Error> {
+async fn load_cx(current: CurrentUser) -> Result<LoadCx, Error> {
     Ok(LoadCx {
         principal: Principal::admin(current.user),
         current,
@@ -443,7 +460,6 @@ async fn load_cx(state: &AdminState, current: CurrentUser) -> Result<LoadCx, Err
             .await
             .map_err(|_| Error::internal())?
             .into(),
-        resources: state.resources.clone(),
         summary: tokio::sync::OnceCell::new(),
     })
 }
@@ -470,7 +486,7 @@ async fn screen(Extension(caller): Extension<Caller>, uri: Uri, body: Bytes) -> 
             });
         }
         let current = signed_in(&caller)?;
-        let cx = load_cx(&state, current).await?;
+        let cx = load_cx(current).await?;
         let request = loaders::Request {
             screen,
             params: &params,
@@ -795,7 +811,7 @@ async fn document_for(caller: Caller, uri: &Uri, prefs: Prefs) -> Response {
     };
     let screen: &'static Screen = matched.screen;
     let outcome = async {
-        let cx = load_cx(&state, current).await?;
+        let cx = load_cx(current).await?;
         let request = loaders::Request {
             screen,
             params: &matched.params,

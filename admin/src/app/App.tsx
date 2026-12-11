@@ -1,10 +1,12 @@
 import { RouterProvider, type AnyRouter } from "@tanstack/react-router";
 import type { AdminData } from "../data/client";
 import { DataContext } from "../data/context";
+import { DescriptionContext, EMPTY_DESCRIPTION } from "../data/resources";
 import { SchemaContext, type SchemaDescription } from "../data/schema";
 import { SessionContext, type SessionStore } from "../data/session";
 import { VersionContext, type VersionWatcher } from "../data/version";
 import { useLanguage } from "../i18n";
+import type { ResourceDescription } from "../resource/types";
 import type { Reauth } from "../state/reauth";
 import { ToastProvider, ToastRegion } from "../ui/Toast";
 import type { AdminRouter } from "./adminRouter";
@@ -23,6 +25,7 @@ export function App({
   data,
   session,
   schema = null,
+  description = EMPTY_DESCRIPTION,
   reauth = null,
   watcher = null,
 }: {
@@ -32,6 +35,8 @@ export function App({
   data: AdminData;
   session: SessionStore;
   schema?: SchemaDescription | null;
+  /** The resource descriptions of `resource_describe`. */
+  description?: ResourceDescription;
   /** The re-sign-in flow of the data client. */
   reauth?: Reauth | null;
   /** The admin-version watcher (2.8). */
@@ -44,18 +49,20 @@ export function App({
     <DataContext.Provider value={data}>
       <SessionContext.Provider value={session}>
         <SchemaContext.Provider value={schema}>
-          <VersionContext.Provider value={watcher}>
-            <RouterContext.Provider value={adapter}>
-              <ViewLoaderContext.Provider value={loadView}>
-                <ToastProvider>
-                  <RouterProvider router={router} />
-                  <Shell />
-                  <ReauthHost reauth={reauth} />
-                  <ToastRegion />
-                </ToastProvider>
-              </ViewLoaderContext.Provider>
-            </RouterContext.Provider>
-          </VersionContext.Provider>
+          <DescriptionContext.Provider value={description}>
+            <VersionContext.Provider value={watcher}>
+              <RouterContext.Provider value={adapter}>
+                <ViewLoaderContext.Provider value={loadView}>
+                  <ToastProvider>
+                    <RouterProvider router={router} />
+                    <Shell />
+                    <ReauthHost reauth={reauth} />
+                    <ToastRegion />
+                  </ToastProvider>
+                </ViewLoaderContext.Provider>
+              </RouterContext.Provider>
+            </VersionContext.Provider>
+          </DescriptionContext.Provider>
         </SchemaContext.Provider>
       </SessionContext.Provider>
     </DataContext.Provider>

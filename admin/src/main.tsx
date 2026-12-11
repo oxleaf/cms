@@ -10,8 +10,10 @@ import { toSchema, type SchemaDescription } from "./data/schema";
 import { createScreenFetcher } from "./data/screens";
 import { fetchTransport } from "./data/transport";
 import { createSessionStore } from "./data/session";
+import { EMPTY_DESCRIPTION } from "./data/resources";
 import { createVersionWatcher } from "./data/version";
-import { setLanguage } from "./i18n";
+import { setExtensionMessages, setLanguage } from "./i18n";
+import type { ResourceDescription } from "./resource/types";
 import { setPollInterval } from "./state/config";
 import { createReauth } from "./state/reauth";
 import { applyTheme } from "./ui/theme";
@@ -83,11 +85,17 @@ data = client;
 // With a session, the schema description is read before the first screen renders: every panel,
 // label and column comes from it. Without it the shell still renders, without panels.
 let schema: SchemaDescription | null = null;
+let description = EMPTY_DESCRIPTION;
 if (session.get() !== null) {
-  try {
-    schema = toSchema(await client.read("schema_describe", {}));
-  } catch {
-    schema = null;
+  // Both descriptions arrive before the first authenticated screen renders.
+  const [schemaOutput, describeOutput] = await Promise.allSettled([
+    client.read("schema_describe", {}),
+    client.read("resource_describe", {}),
+  ]);
+  schema = schemaOutput.status === "fulfilled" ? toSchema(schemaOutput.value) : null;
+  if (describeOutput.status === "fulfilled") {
+    description = describeOutput.value as unknown as ResourceDescription;
+    setExtensionMessages(description.labels.messages);
   }
 }
 
@@ -102,6 +110,7 @@ if (root !== null) {
         session={session}
         reauth={reauth}
         schema={schema}
+        description={description}
         watcher={watcher}
         loadView={createViewLoader({ storage: window.sessionStorage, location: window.location })}
       />

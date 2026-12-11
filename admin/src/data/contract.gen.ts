@@ -3472,6 +3472,44 @@ export namespace ReadAssetUsagesOutput {
   }
 }
 
+export namespace ReadAuditActorListInput {
+  /**
+   * The input of `audit_actor_list`: no fields.
+   */
+  export interface Root {
+
+  }
+}
+
+export namespace ReadAuditActorListOutput {
+  /**
+   * The output of `audit_actor_list`.
+   */
+  export interface Root {
+  /**
+   * The users by name, then each user's tokens.
+   */
+  items: AuditActor[]
+  }
+  /**
+   * One actor of `audit_actor_list`.
+   */
+  export interface AuditActor {
+  /**
+   * `user` or `token`.
+   */
+  kind: string
+  /**
+   * The user's name, or "{token} ({owner})".
+   */
+  label: string
+  /**
+   * The user's or the token's identifier.
+   */
+  value: string
+  }
+}
+
 export namespace ReadAuditGetInput {
   /**
    * Returns one audit entry with its details, by its sequence number. Needs the capability audit.view.
@@ -5324,6 +5362,69 @@ export namespace ReadRefsResolveOutput {
   }
 }
 
+export namespace ReadResourceDescribeInput {
+  /**
+   * The input of `resource_describe`: no fields.
+   */
+  export interface Root {
+
+  }
+}
+
+export namespace ReadResourceDescribeOutput {
+  /**
+   * The output of `resource_describe`.
+   */
+  export interface Root {
+  /**
+   * Every registered extension, in registration order.
+   */
+  extensions: unknown[]
+  labels: DescribedLabels
+  /**
+   * The sidebar groups of the extensions.
+   */
+  nav: unknown[]
+  /**
+   * Every resource the principal may see: the core resources, then the extensions'.
+   */
+  resources: unknown[]
+  /**
+   * The leaf slots of the resources the principal may see.
+   */
+  slots: unknown[]
+  }
+  /**
+   * The labels of every registered extension key.
+   */
+  export interface DescribedLabels {
+  /**
+   * Extension audit codes.
+   */
+  audit_codes: {
+  [k: string]: unknown | undefined
+  }
+  /**
+   * Extension capabilities.
+   */
+  capabilities: {
+  [k: string]: unknown | undefined
+  }
+  /**
+   * Extension message keys.
+   */
+  messages: {
+  [k: string]: unknown | undefined
+  }
+  /**
+   * Extension audit target kinds.
+   */
+  target_kinds: {
+  [k: string]: unknown | undefined
+  }
+  }
+}
+
 export namespace ReadRevisionGetInput {
   /**
    * Returns one revision of a leaf on one site by its number: the members of revision_list with the revision's fields and slug.
@@ -5971,6 +6072,11 @@ export namespace ReadSessionGetOutput {
    * The user's name.
    */
   name: string
+  /**
+   * The handles of the roles the user holds through any assignment, sorted: the roles the
+   * admin's role assignment editor offers.
+   */
+  roles: string[]
   /**
    * The colour theme of the admin for the user.
    */
@@ -6694,6 +6800,7 @@ export interface Contract {
     "asset_get": { input: ReadAssetGetInput.Root; output: ReadAssetGetOutput.Root };
     "asset_list": { input: ReadAssetListInput.Root; output: ReadAssetListOutput.Root };
     "asset_usages": { input: ReadAssetUsagesInput.Root; output: ReadAssetUsagesOutput.Root };
+    "audit_actor_list": { input: ReadAuditActorListInput.Root; output: ReadAuditActorListOutput.Root };
     "audit_get": { input: ReadAuditGetInput.Root; output: ReadAuditGetOutput.Root };
     "audit_list": { input: ReadAuditListInput.Root; output: ReadAuditListOutput.Root };
     "extension_list": { input: ReadExtensionListInput.Root; output: ReadExtensionListOutput.Root };
@@ -6709,6 +6816,7 @@ export interface Contract {
     "redirect_list": { input: ReadRedirectListInput.Root; output: ReadRedirectListOutput.Root };
     "ref_summaries": { input: ReadRefSummariesInput.Root; output: ReadRefSummariesOutput.Root };
     "refs_resolve": { input: ReadRefsResolveInput.Root; output: ReadRefsResolveOutput.Root };
+    "resource_describe": { input: ReadResourceDescribeInput.Root; output: ReadResourceDescribeOutput.Root };
     "revision_get": { input: ReadRevisionGetInput.Root; output: ReadRevisionGetOutput.Root };
     "revision_list": { input: ReadRevisionListInput.Root; output: ReadRevisionListOutput.Root };
     "role_get": { input: ReadRoleGetInput.Root; output: ReadRoleGetOutput.Root };
