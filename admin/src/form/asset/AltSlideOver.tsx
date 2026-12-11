@@ -2,14 +2,13 @@
 // dispatches UpdateAsset only; the leaf form is not touched.
 
 import { useEffect, useRef, useState } from "react";
-import { useAdminRouter } from "../../app/adminRouter";
 import { useData } from "../../data/context";
 import { t } from "../../i18n";
 import { AlertDialog } from "../../ui/AlertDialog";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { useToasts } from "../../ui/Toast";
-import { AssetMetaForm, libraryUrl } from "./AssetForm";
+import { AssetMetaForm } from "./AssetForm";
 import { createAssetForm, useAssetForm, type AssetDoc, type AssetForm } from "./model";
 
 /** The slide-over; it reads the asset when it opens and closes after a save. */
@@ -27,7 +26,6 @@ export function AltSlideOver({
   onSaved: (asset: AssetDoc) => void;
 }) {
   const data = useData();
-  const router = useAdminRouter();
   const [loaded, setLoaded] = useState<AssetDoc | null>(null);
   const doc = loaded !== null && loaded.id === asset ? loaded : null;
   const [asking, setAsking] = useState(false);
@@ -78,11 +76,10 @@ export function AltSlideOver({
             onSaved(saved);
             onClose();
           }}
-          onGoToAssets={() => {
-            // The asset is in the trash: the slide-over closes, and the leaf form's own guard
-            // still asks before its unsaved edits are left.
+          onTrashedClose={() => {
+            // The asset is in the trash: "Close" ends the slide-over without asking, and the
+            // user stays on the leaf with its form as it was (7.3 "Other forms").
             onClose();
-            void router.navigate(libraryUrl(doc.folder));
           }}
         />
       )}
@@ -118,12 +115,13 @@ function SlideOverForm({
   asset,
   formRef,
   onSaved,
-  onGoToAssets,
+  onTrashedClose,
 }: {
   asset: AssetDoc;
   formRef: React.RefObject<AssetForm | null>;
   onSaved: (asset: AssetDoc) => void;
-  onGoToAssets: () => void;
+  /** "Close" in the trashed dialog. */
+  onTrashedClose: () => void;
 }) {
   const data = useData();
   const toasts = useToasts();
@@ -150,5 +148,12 @@ function SlideOverForm({
       formRef.current = null;
     };
   }, [form, formRef]);
-  return <AssetMetaForm form={form} idPrefix="alt-slide-over" onGoToAssets={onGoToAssets} />;
+  return (
+    <AssetMetaForm
+      form={form}
+      idPrefix="alt-slide-over"
+      exit={t("common.close")}
+      onExit={onTrashedClose}
+    />
+  );
 }

@@ -1,6 +1,6 @@
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeAll, expect, test } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { AdminError } from "../data/errors";
 import { setMessages } from "../i18n";
 import english from "../i18n/locales/en.json";
@@ -77,17 +77,24 @@ async function restore(): Promise<void> {
   await userEvent.click(within(dialog).getByRole("button", { name: "Restore" }));
 }
 
-test("a restore refused because someone saved meanwhile reads the screen again and says who saved", async () => {
-  const { data, stub } = renderHistory({
-    revision_restore: () =>
-      Promise.reject(
-        new AdminError("stale_version", 409, "stale", {
-          current_version: 9,
-          actor: PAULA,
-          at: AT,
-        }),
-      ),
-  });
+/** How long a test waits for a rejection nobody handles to be reported. */
+const QUIET_MS = 50;
+
+const NOT_RESTORED =
+  "Not restored: Paula Publisher changed this item meanwhile. Check the history and restore again.";
+
+function staleRestore(): Promise<never> {
+  return Promise.reject(
+    new AdminError("stale_version", 409, "stale", {
+      current_version: 9,
+      actor: PAULA,
+      at: AT,
+    }),
+  );
+}
+
+test("a restore refused because someone saved meanwhile reads the screen again and says it was not restored", async () => {
+  const { data, stub } = renderHistory({ revision_restore: staleRestore });
 
   await restore();
 
@@ -96,12 +103,45 @@ test("a restore refused because someone saved meanwhile reads the screen again a
   });
   const notifications = screen.getByRole("region", { name: "Notifications" });
   await waitFor(() => {
-    expect(notifications.textContent).toContain("Updated with changes by Paula Publisher.");
+    expect(notifications.textContent).toContain(NOT_RESTORED);
   });
+  expect(notifications.textContent).not.toContain("Updated with changes by");
   expect(notifications.textContent).not.toContain("Something went wrong. Try again.");
   expect(screen.queryByRole("alertdialog")).toBeNull();
   expect(stub.navigations).toEqual([]);
   expect(data.calls.filter((call) => call.name === "revision_restore")).toHaveLength(1);
+});
+
+test("a refused restore says it was not restored when reading the screen again fails too", async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (event: PromiseRejectionEvent) => {
+    unhandled.push(event.reason);
+    event.preventDefault();
+  };
+  window.addEventListener("unhandledrejection", onUnhandled);
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const { stub } = renderHistory({ revision_restore: staleRestore });
+    let reloads = 0;
+    stub.router.reload = () => {
+      reloads += 1;
+      return Promise.reject(new TypeError("Failed to fetch"));
+    };
+
+    await restore();
+
+    const notifications = screen.getByRole("region", { name: "Notifications" });
+    await waitFor(() => {
+      expect(notifications.textContent).toContain(NOT_RESTORED);
+    });
+    expect(reloads).toBe(1);
+    await new Promise((resolve) => setTimeout(resolve, QUIET_MS));
+    expect(unhandled).toEqual([]);
+    expect(stub.navigations).toEqual([]);
+  } finally {
+    window.removeEventListener("unhandledrejection", onUnhandled);
+    errors.mockRestore();
+  }
 });
 
 test("a restore of a leaf in the trash, or one that is rate limited, says so as the edit screen does", async () => {

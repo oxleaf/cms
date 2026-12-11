@@ -71,3 +71,79 @@ test("a save whose move fails after the update keeps the update as the base, so 
   expect(form.getState().dirty).toBe(false);
   form.destroy();
 });
+
+test("a move whose result is later than the next version takes the other save's values as the base", async () => {
+  // Paula changed the credit (version 2) after this form loaded version 1; the move, which has
+  // no version check, answers with her credit at version 3.
+  const data = createDataStub({
+    asset_move: () => Promise.resolve({ asset: asset(3, "people", "Photo: Paula") }),
+    asset_update: () => Promise.resolve({ asset: asset(4, "people", "Photo: Ada") }),
+  });
+  const form = createAssetForm({ asset: asset(1, "images", ""), data });
+  form.set("folder", "people");
+
+  expect(await form.save()).toBe(true);
+
+  const moved = form.getState();
+  expect(moved.values.credit).toBe("Photo: Paula");
+  expect(moved.base.credit).toBe("Photo: Paula");
+  expect(moved.base.folder).toBe("people");
+  expect(moved.baseVersion).toBe(3);
+  expect(moved.dirty).toBe(false);
+
+  // An edit of the credit now replaces Paula's value knowingly, on her version.
+  form.set("credit", "Photo: Ada");
+  expect(await form.save()).toBe(true);
+  expect(data.calls[1]?.input).toEqual({
+    asset: "a-office",
+    base_version: 3,
+    credit: "Photo: Ada",
+  });
+  form.destroy();
+});
+
+test("a form edited while a move ran keeps the version before the move, so its next save meets the other save", async () => {
+  let finish: (() => void) | null = null;
+  const data = createDataStub({
+    asset_move: () =>
+      new Promise((resolve) => {
+        finish = () => {
+          resolve({ asset: asset(3, "people", "Photo: Paula") });
+        };
+      }),
+    asset_update: () =>
+      Promise.reject(
+        new AdminError("stale_version", 409, "stale", {
+          current_version: 3,
+          actor: null,
+          at: null,
+        }),
+      ),
+    asset_get: () => Promise.resolve(asset(3, "people", "Photo: Paula")),
+  });
+  const form = createAssetForm({ asset: asset(1, "images", ""), data });
+  form.set("folder", "people");
+
+  const saving = form.save();
+  await expect.poll(() => finish).not.toBeNull();
+  form.set("credit", "Photo: Ada");
+  (finish as unknown as () => void)();
+  expect(await saving).toBe(true);
+
+  const moved = form.getState();
+  expect(moved.values.credit).toBe("Photo: Ada");
+  expect(moved.base.folder).toBe("people");
+  expect(moved.baseVersion).toBe(1);
+  expect(moved.dirty).toBe(true);
+
+  expect(await form.save()).toBe(false);
+  expect(data.calls[1]?.input).toEqual({
+    asset: "a-office",
+    base_version: 1,
+    credit: "Photo: Ada",
+  });
+  await expect.poll(() => form.conflict.getState().dialog?.phase).toBe("ready");
+  const dialog = form.conflict.getState().dialog;
+  expect(dialog?.phase === "ready" ? dialog.view.both : null).toEqual(["credit"]);
+  form.destroy();
+});

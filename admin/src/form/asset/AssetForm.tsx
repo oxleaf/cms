@@ -89,12 +89,17 @@ export function assetFieldLabel(key: string, schema: SchemaDescription | null): 
 export function AssetMetaForm({
   form,
   idPrefix,
-  onGoToAssets,
+  exit,
+  onExit,
 }: {
   form: AssetForm;
   idPrefix?: string;
-  /** "Go to Assets" in the trashed dialog: leaves for the library. */
-  onGoToAssets: () => void;
+  /**
+   * The trashed dialog's way out: "Go to Assets" on the asset detail, "Close" in the alt text
+   * slide-over (7.3 "Other forms").
+   */
+  exit: string;
+  onExit: () => void;
 }) {
   const schema = useSchema();
   const session = useSession();
@@ -251,8 +256,8 @@ export function AssetMetaForm({
             savedAt: new Date().toISOString(),
           });
         }}
-        goTo={t("nav.assets")}
-        onGoTo={onGoToAssets}
+        exit={exit}
+        onExit={onExit}
       />
     </>
   );

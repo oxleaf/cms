@@ -245,7 +245,8 @@ function Detail({ asset, usages }: { asset: AssetDoc; usages: Usages }) {
           <AssetMetaForm
             form={form}
             idPrefix="asset"
-            onGoToAssets={() => {
+            exit={t("conflict.trashed.goTo", { panel: t("nav.assets") })}
+            onExit={() => {
               // The asset is in the trash: its edits cannot be saved, so nothing guards them.
               router.setGuard(null);
               void router.navigate(libraryUrl(asset.folder));

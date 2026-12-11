@@ -494,6 +494,7 @@
   "revisions.marker.removed": "Verwijderd",
   "revisions.new": "Nieuwe waarde",
   "revisions.noChanges": "Er zijn geen velden gewijzigd.",
+  "revisions.notRestored": "Niet teruggezet: {actor} heeft dit item intussen gewijzigd. Bekijk de geschiedenis en zet het opnieuw terug.",
   "revisions.old": "Oude waarde",
   "revisions.only": "Dit is de enige revisie.",
   "revisions.onlyChanged": "Alleen gewijzigde velden tonen",

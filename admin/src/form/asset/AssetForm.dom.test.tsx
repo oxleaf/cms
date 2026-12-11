@@ -6,10 +6,12 @@ import { createSessionStore, SessionContext } from "../../data/session";
 import { setMessages } from "../../i18n";
 import english from "../../i18n/locales/en.json";
 import View from "../../routes/asset.detail";
+import LeafEdit from "../../routes/leaf.edit";
 import { createDataStub, type Answer } from "../../../tests/stubs/data";
 import { FormProviders } from "../../../tests/stubs/providers";
 import { createRouterStub } from "../../../tests/stubs/router";
-import { id } from "../../../tests/ux";
+import { id, uxDocument } from "../../../tests/ux";
+import { assetSummaryOf } from "../refs";
 
 beforeAll(() => {
   setMessages("en", english);
@@ -486,4 +488,86 @@ test("AC-ASTATE-29 a save of an asset moved to the trash meanwhile opens the tra
   await user.click(within(dialog).getByRole("button", { name: "Go to Assets" }));
 
   expect(steps.slice(-2)).toEqual(["guard:none", "navigate:/admin/assets?folder=images"]);
+});
+
+test("AC-ASTATE-33 in the alt text slide-over the trashed dialog offers Close, which keeps the leaf's edit screen and its form", async () => {
+  const doc = uxDocument("leaf.helloOxleaf@demo-en");
+  doc.fields["hero_image"] = id("asset.office");
+  const props = {
+    leaf: doc,
+    access: { "demo-en": ["view", "edit", "publish", "delete", "move"] },
+    breadcrumb: { panel: "blog", ancestors: [] },
+    refs: {
+      assets: {
+        [id("asset.office")]: assetSummaryOf({ ...office(), kind: "image" as const }, "demo-en"),
+      },
+    },
+    revision_count: 1,
+  };
+  const data = createDataStub({
+    asset_get: () => Promise.resolve(office()),
+    asset_update: () =>
+      Promise.reject(
+        new AdminError("trashed", 410, "trashed", { trashed_by: PAULA_REF, trashed_at: AT }),
+      ),
+  });
+  const stub = createRouterStub({
+    screen: "leaf.edit",
+    view: "leaf.edit",
+    params: { site: doc.site, leafId: doc.leaf },
+    props,
+  });
+  const steps: string[] = [];
+  stub.router.setGuard = vi.fn((guard: unknown) => {
+    steps.push(guard === null ? "guard:none" : "guard:set");
+  }) as typeof stub.router.setGuard;
+  stub.router.navigate = vi.fn((to: string) => {
+    steps.push(`navigate:${to}`);
+    return Promise.resolve();
+  }) as typeof stub.router.navigate;
+  render(
+    <FormProviders data={data} router={stub.router}>
+      <SessionContext.Provider value={createSessionStore(ADA)}>
+        <LeafEdit props={props} />
+      </SessionContext.Provider>
+    </FormProviders>,
+  );
+  const user = userEvent.setup();
+  const title = screen.getByRole<HTMLInputElement>("textbox", { name: "Title" });
+  await user.clear(title);
+  await user.type(title, "Hello again");
+  await user.click(screen.getByRole("button", { name: "Add alt text" }));
+  const slideOver = await screen.findByRole("dialog", { name: "office.png" });
+  await user.type(
+    await within(slideOver).findByRole("textbox", { name: "English (Oxleaf Demo)" }),
+    "Mountains",
+  );
+  await user.click(within(slideOver).getByRole("button", { name: "Save" }));
+
+  const trashed = await screen.findByRole("alertdialog", {
+    name: "This item was moved to the trash",
+  });
+  expect(
+    within(trashed)
+      .getAllByRole("button")
+      .map((button) => button.textContent),
+  ).toEqual(["Download my changes", "Close"]);
+  const before = steps.length;
+
+  await user.click(within(trashed).getByRole("button", { name: "Close" }));
+
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog", { name: "office.png" })).toBeNull();
+  });
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(steps.slice(before)).toEqual([]);
+  expect(stub.navigations).toEqual([]);
+  expect(document.querySelector('[data-view="leaf.edit"]')).not.toBeNull();
+  expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Title" }).value).toBe(
+    "Hello again",
+  );
+  expect(screen.getAllByRole("status").map((status) => status.textContent)).toContain(
+    "Unsaved changes",
+  );
+  expect(data.calls.map((call) => call.name)).not.toContain("leaf_update");
 });

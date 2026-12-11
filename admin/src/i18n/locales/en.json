@@ -494,6 +494,7 @@
   "revisions.marker.removed": "Removed",
   "revisions.new": "New value",
   "revisions.noChanges": "No fields changed.",
+  "revisions.notRestored": "Not restored: {actor} changed this item meanwhile. Check the history and restore again.",
   "revisions.old": "Old value",
   "revisions.only": "This is the only revision.",
   "revisions.onlyChanged": "Show only changed fields",

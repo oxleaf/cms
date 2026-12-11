@@ -316,10 +316,18 @@ export function createAssetForm(options: AssetFormOptions): AssetForm {
         });
       }
       if (move) {
-        commit(
-          (await data.dispatch("asset_move", { asset: asset.id, folder: values.folder })).asset,
-          values,
-        );
+        const before = state.baseVersion;
+        const moved = (
+          await data.dispatch("asset_move", { asset: asset.id, folder: values.folder })
+        ).asset;
+        commit(moved, values);
+        // MoveAsset has no version check: a result after the next version holds someone else's
+        // save made meanwhile. A clean form takes it as its values and base; a form edited
+        // while the move ran keeps the version before the move, so its next save is stale.
+        if (moved.version !== before + 1) {
+          if (state.dirty) update({ baseVersion: before });
+          else rebase(theirsOf(moved), valuesOf(moved));
+        }
       }
       update({ save: "saved", problems: {} });
       options.onSaved?.(asset);

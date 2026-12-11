@@ -9,9 +9,10 @@ import type { Toasts } from "../ui/Toast";
 
 /**
  * The handler of a failed action on a leaf screen. On a form (`conflict` given), `stale_version`
- * runs the conflict flow and `trashed` opens the trashed dialog. Without a form, `stale_version`
- * reads the screen again and says who changed the leaf (the clean-form branch of the conflict
- * flow, 7.3), and `trashed` is shown as `not_found`: the error toast and the screen read again.
+ * runs the conflict flow and `trashed` opens the trashed dialog. Without a form (History),
+ * `stale_version` says at once that the restore was not done and who changed the leaf, and reads
+ * the screen again; a failed read does not take the toast back (11.1). `trashed` is shown as
+ * `not_found`: the error toast and the screen read again.
  * `permission_denied` and `rate_limited` show their error toasts; every other kind the persistent
  * toast. A failure is never shown as a success.
  */
@@ -32,8 +33,9 @@ export function failureHandler(
           return;
         }
         const info = staleInfo(failure);
-        void reload().then(() => {
-          toasts.error(t("conflict.updated", { actor: actorName(info?.actor ?? null) }));
+        toasts.error(t("revisions.notRestored", { actor: actorName(info?.actor ?? null) }));
+        reload().catch((reason: unknown) => {
+          console.error(reason);
         });
         return;
       }

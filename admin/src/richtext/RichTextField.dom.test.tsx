@@ -105,9 +105,17 @@ function renderForm(
   );
 }
 
+/**
+ * How long the first editor of a file may take to appear. The field loads its editor as a lazy
+ * chunk, and React reveals content that suspended no sooner than 300 ms after the skeleton it
+ * replaces; with the chunk's first load on top, that is about a second while the whole suite runs,
+ * which the default wait of one second does not always cover.
+ */
+const EDITOR_LOAD_MS = 5000;
+
 /** The editable area of a rich text field, once its editor has loaded. */
 async function editable(name: string, within_: HTMLElement = document.body): Promise<HTMLElement> {
-  return within(within_).findByRole("textbox", { name });
+  return within(within_).findByRole("textbox", { name }, { timeout: EDITOR_LOAD_MS });
 }
 
 /** The editor behind an editable area. */

@@ -99,17 +99,17 @@ export function ConflictDialogs<T extends Theirs>({
   conflict,
   label,
   changes,
-  goTo,
-  onGoTo,
+  exit,
+  onExit,
 }: {
   conflict: Conflict<T>;
   /** The label of a key of the dialog's lists. */
   label: (key: string) => string;
   /** The file "Download my changes" offers, built from the form. */
   changes: () => { name: string; json: string };
-  /** The name in "Go to {name}", the trashed dialog's way out. */
-  goTo: string;
-  onGoTo: () => void;
+  /** The label of the trashed dialog's way out: "Go to {name}", or "Close" (7.3). */
+  exit: string;
+  onExit: () => void;
 }) {
   const state = useConflictState(conflict);
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -222,8 +222,8 @@ export function ConflictDialogs<T extends Theirs>({
         >
           {t("conflict.trashed.download")}
         </Button>
-        <Button variant="primary" onClick={onGoTo}>
-          {t("conflict.trashed.goTo", { panel: goTo })}
+        <Button variant="primary" onClick={onExit}>
+          {exit}
         </Button>
       </AlertDialog>
     </>
@@ -268,8 +268,8 @@ export function LeafConflictDialogs({
           savedAt: new Date().toISOString(),
         })
       }
-      goTo={goTo}
-      onGoTo={onGoTo}
+      exit={t("conflict.trashed.goTo", { panel: goTo })}
+      onExit={onGoTo}
     />
   );
 }
