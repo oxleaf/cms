@@ -7,6 +7,7 @@ import { AdminError } from "../data/errors";
 import { messageArgs } from "../form/messages";
 import { runBulk } from "../data/bulk";
 import { contentTypeOf, useSchema } from "../data/schema";
+import { useSessionStore } from "../data/session";
 import { pickLabel, t, tMessage, useLanguage } from "../i18n";
 import { AlertDialog } from "../ui/AlertDialog";
 import { Button } from "../ui/Button";
@@ -230,6 +231,7 @@ export function BulkTrashDialog({
   groupName: string;
 }) {
   const data = useData();
+  const session = useSessionStore();
   const toasts = useToasts();
   const router = useAdminRouter();
   // The blocking usages of each row, or why its check could not be read.
@@ -268,10 +270,10 @@ export function BulkTrashDialog({
       const denied = errors.find(
         (error) => error instanceof AdminError && error.kind === "permission_denied",
       );
-      if (denied !== undefined) afterReadFailure(data, denied);
+      if (denied !== undefined) afterReadFailure(data, session, denied);
       return counts;
     },
-    [rows, data],
+    [rows, data, session],
   );
 
   useEffect(() => {

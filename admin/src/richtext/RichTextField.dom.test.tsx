@@ -729,6 +729,64 @@ test("an image of an asset the reference store does not know shows its thumbnail
   form.destroy();
 });
 
+test("an image pasted from another leaf's editor looks up its asset and shows its thumbnail", async () => {
+  const schema = structuredClone(uxSchema);
+  const body = fieldOf(contentTypeOf(schema, "article"), "body");
+  if (body === null) throw new Error("no article.body");
+  const options = body.options as Record<string, unknown>;
+  options["nodes"] = [...(options["nodes"] as string[]), "image"];
+  const asset = id("asset.teamAda");
+  const thumbnail = "data:image/gif;base64,R0lGODlhAQABAAAAACw=";
+  const row = {
+    id: asset,
+    filename: "team-ada.jpg",
+    folder: "",
+    kind: "image",
+    media_type: "image/jpeg",
+    width: 1,
+    height: 1,
+    url: thumbnail,
+    thumbnail_url: thumbnail,
+    meta: { "demo-en": { alt: "Ada at work", title: "" } },
+  };
+  const doc = uxDocument("leaf.helloOxleaf@demo-en");
+  const data = createDataStub({
+    ref_summaries: (input) =>
+      Promise.resolve({
+        leaves: {},
+        assets: ((input as { assets?: string[] }).assets ?? []).includes(asset)
+          ? { [asset]: assetSummaryOf(row as never, doc.site) }
+          : {},
+      }),
+  });
+  const form = formOn("leaf.helloOxleaf@demo-en", { schema, data });
+  renderForm(form, { schema, data });
+  const area = await editable("Body");
+  expect(form.refs.assets.has(asset)).toBe(false);
+
+  // What the editor of another leaf puts on the clipboard for an image node.
+  await focusEnd(area);
+  const clipboard = new DataTransfer();
+  clipboard.setData("text/html", `<figure data-oxleaf-image="${asset}"></figure>`);
+  area.dispatchEvent(
+    new ClipboardEvent("paste", { clipboardData: clipboard, bubbles: true, cancelable: true }),
+  );
+
+  const figure = `figure[data-oxleaf-image="${asset}"]`;
+  await waitFor(() => {
+    expect(document.querySelector(`${figure} img`)?.getAttribute("src")).toBe(thumbnail);
+  });
+  expect(document.querySelector(`${figure} img`)?.getAttribute("alt")).toBe("Ada at work");
+  expect(
+    data.calls.filter(
+      (call) =>
+        call.name === "ref_summaries" &&
+        ((call.input as { assets?: string[] }).assets ?? []).includes(asset),
+    ),
+  ).toHaveLength(1);
+  form.destroy();
+});
+
 /** A rich text document of one paragraph. */
 function paragraphDoc(text: string) {
   return { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] };

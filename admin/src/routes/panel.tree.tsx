@@ -20,7 +20,7 @@ import { runAction } from "../app/actions";
 import type { ViewProps } from "../app/views";
 import { DataContext } from "../data/context";
 import { contentTypeOf, panelOf, useSchema } from "../data/schema";
-import { useSession } from "../data/session";
+import { useSession, useSessionStore } from "../data/session";
 import { pickLabel, t, useLanguage } from "../i18n";
 import { PICKER_SEARCH_DEBOUNCE_MS } from "../lib/timing";
 import { Button } from "../ui/Button";
@@ -105,6 +105,7 @@ export default function View({ props }: ViewProps) {
   const screen = router.useScreen();
   const schema = useSchema();
   const session = useSession();
+  const sessionStore = useSessionStore();
   const language = useLanguage();
   const place = useCurrentSite();
   const data = useContext(DataContext);
@@ -368,6 +369,7 @@ export default function View({ props }: ViewProps) {
     if (data === null) return;
     const result = await runAction({
       data,
+      session: sessionStore,
       toasts,
       perform: () => data.dispatch("leaf_reorder", { leaf: row.leaf, position }),
       successText: () => t("tree.orderSaved"),

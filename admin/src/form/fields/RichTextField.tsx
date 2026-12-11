@@ -90,8 +90,13 @@ export function RichTextField(props: FieldProps) {
     const name = toFormName(fieldPath, form.values);
     if (name === null) return;
     form.setValue(name, doc);
-    // A link the form has no summary for (an internal link just set) is looked up.
-    if (richTextReferences(doc).leaves.some((leaf) => !form.refs.leaves.has(leaf))) {
+    // A reference the form has no summary for is looked up: an internal link just set, or an image
+    // pasted from another leaf's editor.
+    const found = richTextReferences(doc);
+    if (
+      found.leaves.some((leaf) => !form.refs.leaves.has(leaf)) ||
+      found.assets.some((asset) => !form.refs.assets.has(asset))
+    ) {
       void form.resolveRefs();
     }
   };

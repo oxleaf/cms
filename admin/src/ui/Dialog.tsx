@@ -1,6 +1,6 @@
 import { Dialog as Base } from "@base-ui/react/dialog";
 import { clsx } from "clsx";
-import type { ReactNode, RefObject } from "react";
+import type { KeyboardEvent, ReactNode, RefObject } from "react";
 
 /** Why a dialog asks to close: Escape, a press outside it, or anything else (a close button). */
 export type CloseReason = "escape" | "outside" | "other";
@@ -15,7 +15,9 @@ function reasonOf(details: { reason?: unknown } | undefined): CloseReason {
 /**
  * A modal dialog with a title; `children` is its content and actions. `variant` `sheet` slides in
  * from the right edge (a slide-over) and is stacked over an open dialog. `onOpenChange` gets why it
- * closes; focus moves to `initialFocus` on open and to `finalFocus` on close.
+ * closes; focus moves to `initialFocus` on open and to `finalFocus` on close. `onKeyDown` is the
+ * popup's: React key events bubble through portals, so it also gets the keys of every dialog its
+ * content opens (`ownKey` of lib/shortcuts tells them apart).
  */
 export function Dialog({
   open,
@@ -26,6 +28,7 @@ export function Dialog({
   finalFocus,
   variant = "center",
   size = "md",
+  onKeyDown,
   children,
 }: {
   open: boolean;
@@ -36,6 +39,7 @@ export function Dialog({
   finalFocus?: () => HTMLElement | null;
   variant?: "center" | "sheet";
   size?: "md" | "lg";
+  onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
   children: ReactNode;
 }) {
   return (
@@ -57,6 +61,7 @@ export function Dialog({
                   typeof initialFocus === "function" ? () => initialFocus() ?? true : initialFocus,
               })}
           {...(finalFocus === undefined ? {} : { finalFocus: () => finalFocus() ?? true })}
+          {...(onKeyDown === undefined ? {} : { onKeyDown })}
           className={clsx(
             "z-40 overflow-y-auto bg-surface-raised text-text shadow-modal",
             variant === "sheet"

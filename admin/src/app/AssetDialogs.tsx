@@ -3,6 +3,7 @@ import { useData } from "../data/context";
 import { AdminError, fieldProblems } from "../data/errors";
 import { runBulk } from "../data/bulk";
 import { useSchema } from "../data/schema";
+import { useSessionStore } from "../data/session";
 import { messageArgs } from "../form/messages";
 import { t, tMessage } from "../i18n";
 import { AlertDialog } from "../ui/AlertDialog";
@@ -243,6 +244,7 @@ export function BulkTrashAssetsDialog({
   onDone: () => void;
 }) {
   const data = useData();
+  const session = useSessionStore();
   const toasts = useToasts();
   const router = useAdminRouter();
   // The dialog is mounted when it opens: the selection of that moment.
@@ -275,10 +277,10 @@ export function BulkTrashAssetsDialog({
       const denied = errors.find(
         (error) => error instanceof AdminError && error.kind === "permission_denied",
       );
-      if (denied !== undefined) afterReadFailure(data, denied);
+      if (denied !== undefined) afterReadFailure(data, session, denied);
       return counts;
     },
-    [assets, data],
+    [assets, data, session],
   );
 
   useEffect(() => {

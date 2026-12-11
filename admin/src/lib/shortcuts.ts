@@ -1,5 +1,5 @@
 // The keyboard shortcuts a screen registers on the window (UX 6.6): which key event is a
-// shortcut, and when a screen's shortcut stays out of the way.
+// shortcut, and when a screen's or a dialog's shortcut stays out of the way.
 
 /** The parts of a key event a shortcut is told by. */
 export type ShortcutEvent = Pick<
@@ -31,4 +31,18 @@ export function isShortcut(event: ShortcutEvent, key: string, alt = false): bool
  */
 export function modalOpen(): boolean {
   return document.querySelector("[data-modal][data-open]") !== null;
+}
+
+/**
+ * Whether a key event that reached a dialog's popup (`currentTarget`) was pressed in that popup and
+ * not in a dialog or popover its content opened: those are portaled elsewhere in the DOM, but React
+ * key events bubble through portals, so they reach the popup too (UX 6.6: only the topmost dialog's
+ * shortcuts act).
+ */
+export function ownKey(event: { target: EventTarget | null; currentTarget: Element }): boolean {
+  const target = event.target instanceof Element ? event.target : null;
+  return (
+    target !== null &&
+    target.closest("[data-modal]") === event.currentTarget.closest("[data-modal]")
+  );
 }

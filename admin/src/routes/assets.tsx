@@ -22,7 +22,7 @@ import { useData } from "../data/context";
 import type { ReadAssetListOutput } from "../data/contract.gen";
 import { runBulk } from "../data/bulk";
 import { siteOf, useSchema } from "../data/schema";
-import { useSession } from "../data/session";
+import { useSession, useSessionStore } from "../data/session";
 import { t, tEnum } from "../i18n";
 import { formatDate, formatDimensions, formatFileSize } from "../i18n/format";
 import { PICKER_SEARCH_DEBOUNCE_MS } from "../lib/timing";
@@ -64,6 +64,7 @@ export default function View({ props }: ViewProps) {
   const data = useData();
   const schema = useSchema();
   const session = useSession();
+  const sessionStore = useSessionStore();
   const toasts = useToasts();
   const place = useCurrentSite();
   const site = place?.site.handle ?? null;
@@ -201,6 +202,7 @@ export default function View({ props }: ViewProps) {
           void (async () => {
             const done = await runAction({
               data,
+              session: sessionStore,
               toasts,
               perform: () => data.dispatch("folder_delete", { folder: row.path }),
               successText: () => t("assets.folderDeleted", { folder: row.path }),

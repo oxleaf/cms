@@ -7,7 +7,7 @@ import { useData } from "../../data/context";
 import { siteOf, useSchema, type ContentTypeDescription } from "../../data/schema";
 import { useVersionWatcher } from "../../data/version";
 import { pickLabel, t, useLanguage } from "../../i18n";
-import { isShortcut } from "../../lib/shortcuts";
+import { isShortcut, ownKey } from "../../lib/shortcuts";
 import { AlertDialog } from "../../ui/AlertDialog";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
@@ -40,6 +40,7 @@ export function CreateSlideOver({
   const language = useLanguage();
   const [asking, setAsking] = useState(false);
   const formRef = useRef<LeafForm | null>(null);
+  const submitRef = useRef<(() => void) | null>(null);
   const returnTo = useRef<HTMLElement | null>(null);
 
   const requestClose = () => {
@@ -52,6 +53,22 @@ export function CreateSlideOver({
     }
   };
 
+  // The slide-over's own shortcuts: Mod+Enter and Mod+S are "Create and select" (UX 6.6; the
+  // create form has no save that stays). Only for keys pressed in the slide-over itself: a picker,
+  // the alt text slide-over or a link popover a field opened keeps its keys, and the screen beneath,
+  // whose window handler leaves its own form alone under a modal, does not see them.
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!ownKey(event)) return;
+    if (
+      ((event.metaKey || event.ctrlKey) && event.key === "Enter") ||
+      isShortcut(event.nativeEvent, "s")
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      submitRef.current?.();
+    }
+  };
+
   return (
     <Dialog
       open={open}
@@ -61,6 +78,7 @@ export function CreateSlideOver({
       title={t("leaf.create.title", { type: pickLabel(type.label, language) })}
       variant="sheet"
       initialFocus={() => document.getElementById(controlId([{ field: type.title }], ID_PREFIX))}
+      onKeyDown={onKeyDown}
     >
       {open ? (
         <SlideOverForm
@@ -68,6 +86,7 @@ export function CreateSlideOver({
           site={site}
           parent={parent}
           formRef={formRef}
+          submitRef={submitRef}
           onCreated={onCreated}
           onCancel={requestClose}
         />
@@ -106,6 +125,7 @@ function SlideOverForm({
   site,
   parent,
   formRef,
+  submitRef,
   onCreated,
   onCancel,
 }: {
@@ -113,6 +133,8 @@ function SlideOverForm({
   site: string;
   parent: string | null;
   formRef: React.RefObject<LeafForm | null>;
+  /** "Create and select", for the slide-over's shortcuts. */
+  submitRef: React.RefObject<(() => void) | null>;
   onCreated: (row: PickedLeaf) => void;
   onCancel: () => void;
 }) {
@@ -181,22 +203,14 @@ function SlideOverForm({
     onCreated(row);
   };
 
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    // Mod+S as well: the create form has no save that stays (UX 6.6). The screen beneath, whose
-    // window handler leaves its own form alone under a modal, does not see the key.
-    if (
-      ((event.metaKey || event.ctrlKey) && event.key === "Enter") ||
-      isShortcut(event.nativeEvent, "s")
-    ) {
-      event.preventDefault();
-      event.stopPropagation();
+  useEffect(() => {
+    submitRef.current = () => {
       void createAndSelect();
-    }
-  };
+    };
+  });
 
   return (
-    // The slide-over's own shortcuts: Mod+Enter and Mod+S are "Create and select".
-    <div className="flex flex-col gap-4" onKeyDown={onKeyDown}>
+    <div className="flex flex-col gap-4">
       <LeafFormView
         form={form}
         title={typeof title === "string" && title !== "" ? title : t("common.untitled")}

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useData } from "../data/context";
 import { slugClashes } from "../data/errors";
 import { contentTypeOf, useSchema, siteOf } from "../data/schema";
+import { useSessionStore } from "../data/session";
 import { t } from "../i18n";
 import { PICKER_SEARCH_DEBOUNCE_MS } from "../lib/timing";
 import { Button } from "../ui/Button";
@@ -72,6 +73,7 @@ export function MoveDialog({
   onMoved: (leaf: string, parent: string) => void;
 }) {
   const data = useData();
+  const session = useSessionStore();
   const schema = useSchema();
   const toasts = useToasts();
   const router = useAdminRouter();
@@ -168,11 +170,11 @@ export function MoveDialog({
       data.read("move_preview", { leaf: leaf.leaf, parent: to, position: at }).then(
         (result): Preview => ({ key, changes: result.changes }),
         (failure: unknown): Preview => {
-          afterReadFailure(data, failure);
+          afterReadFailure(data, session, failure);
           return { key, failure };
         },
       ),
-    [data, leaf.leaf],
+    [data, session, leaf.leaf],
   );
   useEffect(() => {
     if (!open || parentId === null || previewKey === null) return undefined;
@@ -203,6 +205,7 @@ export function MoveDialog({
     setBusy(true);
     const result = await runAction({
       data,
+      session,
       toasts,
       perform: () => data.dispatch("leaf_move", { leaf: leaf.leaf, parent: parent.leaf, position }),
     });

@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { AdminError } from "../data/errors";
@@ -101,7 +101,10 @@ function renderDetail(
   usages: Usages,
   answers: Record<string, Answer> = {},
   session: typeof ADA = ADA,
+  shown: { asset?: typeof HERO; preview?: string } = {},
 ) {
+  const asset = shown.asset ?? HERO;
+  const preview = shown.preview ?? PREVIEW;
   const data = createDataStub({
     leaf_get: () => Promise.resolve({ fields: {} }),
     ...answers,
@@ -109,14 +112,14 @@ function renderDetail(
   const stub = createRouterStub({
     screen: "asset.detail",
     view: "asset.detail",
-    params: { assetId: HERO.id },
-    props: { asset: HERO, usages, preview: PREVIEW },
+    params: { assetId: asset.id },
+    props: { asset, usages, preview },
   });
   const store = createSessionStore(session);
   const tree = (current: Usages) => (
     <FormProviders data={data} router={stub.router}>
       <SessionContext.Provider value={store}>
-        <View props={{ asset: HERO, usages: current, preview: PREVIEW }} />
+        <View props={{ asset, usages: current, preview }} />
       </SessionContext.Provider>
     </FormProviders>
   );
@@ -180,6 +183,35 @@ test("a delete refused because the asset came into use lists the usages read aft
   expect(documentReads(data)).toBe(0);
 });
 
+test("AC-ADATA-56 Used in and the can't-be-deleted dialog of the asset detail link to the first 20 usages and count the rest", async () => {
+  renderDetail(usagesOn(20));
+
+  const heading = screen.getByRole("heading", { level: 2, name: "Used in (21)" });
+  const list = heading.nextElementSibling;
+  expect(list?.tagName).toBe("UL");
+  const links = within(list as HTMLElement).getAllByRole("link");
+  expect(links.map((link) => link.textContent)).toEqual(
+    Array.from(
+      { length: 20 },
+      (_, n) => `Page ${String(n + 1)} · English · Blocks › Image › Image`,
+    ),
+  );
+  expect(list?.nextElementSibling?.textContent).toBe("and 1 more");
+  expect(screen.queryByRole("link", { name: "Hello Oxleaf · English · Hero image" })).toBeNull();
+
+  await userEvent.setup().click(screen.getByRole("button", { name: "Delete asset" }));
+  const dialog = await screen.findByRole("alertdialog", {
+    name: "hero-mountains.jpg can't be deleted",
+  });
+  expect(within(dialog).getByText("It's used in 21 places. Remove it there first.")).toBeTruthy();
+  expect(
+    within(dialog)
+      .getAllByRole("link")
+      .map((link) => link.textContent),
+  ).toEqual(links.map((link) => link.textContent));
+  expect(within(dialog).getByText("and 1 more")).toBeTruthy();
+});
+
 test("the focal point editor shows the bounded preview, not the original file or the thumbnail", () => {
   renderDetail(usagesOn(0));
 
@@ -196,3 +228,37 @@ test("a user without assets.edit gets the asset form without Save", () => {
   expect(screen.getByRole("textbox", { name: "Credit" })).toHaveProperty("readOnly", true);
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 });
+
+test("when the bounded preview fails to load, the focal point editor shows the thumbnail, where a click still sets the point", async () => {
+  // A thumbnail that loads, 200 × 100; a preview the endpoint refused (no image comes back).
+  const thumbnail =
+    "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100'/>";
+  renderDetail(usagesOn(0), {}, ADA, {
+    asset: { ...HERO, thumbnail_url: thumbnail },
+    preview: "data:image/jpeg;base64,AAAA",
+  });
+  const image = within(screen.getByRole("group", { name: "Focal point" })).getByRole("img");
+
+  await waitFor(() => {
+    expect(image.getAttribute("src")).toBe(thumbnail);
+  });
+  await waitFor(() => {
+    expect((image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth).toBe(
+      200,
+    );
+  });
+  const box = image.getBoundingClientRect();
+  fireEvent.click(image, {
+    clientX: box.left + box.width * 0.25,
+    clientY: box.top + box.height * 0.75,
+  });
+
+  // ±1: the browser rounds the click to whole pixels (as AC-ADET-04 allows).
+  expect(Math.abs(focalValue("Focal point X (%)") - 25)).toBeLessThanOrEqual(1);
+  expect(Math.abs(focalValue("Focal point Y (%)") - 75)).toBeLessThanOrEqual(1);
+});
+
+/** The number in a focal point input. */
+function focalValue(name: string): number {
+  return Number(screen.getByRole<HTMLInputElement>("spinbutton", { name }).value);
+}

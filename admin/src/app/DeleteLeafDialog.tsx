@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useData } from "../data/context";
 import { AdminError } from "../data/errors";
-import { siteOf, useSchema, type SchemaDescription } from "../data/schema";
-import { schemaPathLabels } from "../form/validation/labels";
-import { t, useLanguage, type Language } from "../i18n";
+import { siteOf, useSchema } from "../data/schema";
+import { useSessionStore } from "../data/session";
+import { t, useLanguage } from "../i18n";
 import { AlertDialog } from "../ui/AlertDialog";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
-import { Link } from "../ui/Link";
 import { useToasts } from "../ui/Toast";
 import { afterReadFailure, readFailure, runAction, type ReadFailure } from "./actions";
 import { useAdminRouter } from "./adminRouter";
 import { ReadFailureAlert } from "./ReadFailureAlert";
+import { UsageList, usageLabel } from "./UsageList";
 
 /** One leaf and site that references the subtree, with the field paths. */
 interface UsageRow {
@@ -21,20 +21,6 @@ interface UsageRow {
   content_type: string;
   /** Each field path with its schema path, which names the block types along it. */
   paths: readonly { field_path: string; schema_path: string }[];
-}
-
-/**
- * A usage's field path as labels joined by " › " ("Blocks › Call to action › Link"), read from its
- * schema path, so no document of the referencing leaf is needed.
- */
-export function usageLabel(
-  schema: SchemaDescription | null,
-  contentType: string,
-  schemaPath: string,
-  language: Language,
-): string {
-  if (schema === null) return schemaPath;
-  return schemaPathLabels(schemaPath, schema, contentType, language).join(" › ");
 }
 
 /**
@@ -60,6 +46,7 @@ export function DeleteLeafDialog({
   onDeleted: (leaf: string) => void;
 }) {
   const data = useData();
+  const session = useSessionStore();
   const schema = useSchema();
   const language = useLanguage();
   const toasts = useToasts();
@@ -81,10 +68,10 @@ export function DeleteLeafDialog({
       const result = await data.read("leaf_delete_check", { leaf });
       return { childCount: result.child_count, blocking: result.blocking, total: result.total };
     } catch (error) {
-      afterReadFailure(data, error);
+      afterReadFailure(data, session, error);
       return { failure: readFailure(error) };
     }
-  }, [data, leaf]);
+  }, [data, session, leaf]);
 
   // The dialog is mounted when it opens, so its state starts empty.
   useEffect(() => {
@@ -105,6 +92,7 @@ export function DeleteLeafDialog({
     let inUse = false as boolean;
     const result = await runAction({
       data,
+      session,
       toasts,
       perform: async () => {
         try {
@@ -167,17 +155,15 @@ export function DeleteLeafDialog({
           check.blocking.length === 0 ? undefined : (
             <div className="flex flex-col gap-2">
               <p className="text-base font-medium text-text">{t("leaf.usedIn")}</p>
-              <ul className="flex flex-col gap-1">
-                {check.blocking.flatMap((row) =>
-                  row.paths.map((path) => (
-                    <li key={`${row.leaf}-${row.site}-${path.field_path}`}>
-                      <Link to={`/admin/sites/${row.site}/leaves/${row.leaf}`}>
-                        {`${row.title === "" ? t("common.untitled") : row.title} · ${siteName(row.site)} · ${usageLabel(schema, row.content_type, path.schema_path, language)}`}
-                      </Link>
-                    </li>
-                  )),
+              <UsageList
+                entries={check.blocking.flatMap((row) =>
+                  row.paths.map((path) => ({
+                    key: `${row.leaf}-${row.site}-${path.field_path}`,
+                    to: `/admin/sites/${row.site}/leaves/${row.leaf}`,
+                    label: `${row.title === "" ? t("common.untitled") : row.title} · ${siteName(row.site)} · ${usageLabel(schema, row.content_type, path.schema_path, language)}`,
+                  })),
                 )}
-              </ul>
+              />
             </div>
           )
         ) : childCount > 0 ? (

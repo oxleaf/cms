@@ -174,6 +174,42 @@ test("AC-GUARD-05 Discard drops the backup for good", async ({ page }) => {
   await expect(page.getByText(/You have unsaved changes from/)).toHaveCount(0);
 });
 
+test("AC-GUARD-08 Restore over changes made since the leaf opened asks first; Cancel keeps them", async ({
+  page,
+}) => {
+  await backupAndReload(page);
+  const banner = page.getByText("You have unsaved changes from 13:00 on this device.");
+  const title = page.getByRole("textbox", { name: "Title" });
+  await expect(banner).toBeVisible();
+  await title.fill("Newer");
+  // The form's own backup of the newer edit, beside the offered one.
+  await page.clock.runFor(2500);
+  await expect.poll(() => backupCount(page)).toBe(2);
+
+  await page.getByRole("button", { name: "Restore" }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Replace your recent changes?" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(
+    "Restore replaces what you changed on this page just now with the changes from 13:00.",
+  );
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
+  await expect(dialog).toHaveCount(0);
+  await expect(title).toHaveValue("Newer");
+  await expect(banner).toBeVisible();
+  await page.clock.runFor(2500);
+  expect(await backupCount(page)).toBe(2);
+
+  await page.getByRole("button", { name: "Restore" }).click();
+  await dialog.getByRole("button", { name: "Restore" }).click();
+
+  await expect(title).toHaveValue("Backup test");
+  await expect(banner).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: "Unsaved changes" })).toBeVisible();
+  await expect.poll(() => backupCount(page)).toBe(1);
+});
+
 test("AC-GUARD-06 an expired session asks for the password and the save goes through after it", async ({
   page,
 }) => {

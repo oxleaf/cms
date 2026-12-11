@@ -77,6 +77,7 @@ function dataStub() {
     leaf_create: () =>
       Promise.resolve({ leaf: "33333333-3333-4333-8333-333333333333", version: 1 }),
     leaf_update: () => Promise.resolve({ version: 99 }),
+    leaf_delete_check: () => Promise.resolve({ child_count: 0, blocking: [], total: 0 }),
   });
 }
 
@@ -151,10 +152,15 @@ function writes(data: ReturnType<typeof createDataStub>) {
   return data.calls.filter((call) => call.kind === "dispatch").map((call) => call.name);
 }
 
-/** Opens "Create new category" from the Category field's picker; returns the slide-over. */
-async function openCategorySlideOver(user: ReturnType<typeof userEvent.setup>) {
+/** Opens the Category field's picker. */
+async function openCategoryPicker(user: ReturnType<typeof userEvent.setup>) {
   const field = screen.getByRole("group", { name: /^Category/ });
   await user.click(within(field).getByRole("button", { name: /^(Change|Choose category)$/ }));
+  return screen.findByRole("dialog", { name: "Choose category" });
+}
+
+/** Opens "Create new category" from the open picker and types a title; returns the slide-over. */
+async function createFromPicker(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: "Create new category" }));
   const slideOver = await screen.findByRole("dialog", { name: "Add category" });
   await user.type(within(slideOver).getByRole("textbox", { name: "Title" }), "Design");
@@ -200,7 +206,16 @@ test("Mod+S in the create slide-over over the edit screen creates and selects, a
   const { data } = renderHello();
   const user = userEvent.setup();
   await user.type(screen.getByRole("textbox", { name: "Title" }), " edited");
-  const slideOver = await openCategorySlideOver(user);
+
+  // With only the picker open, Mod+S is taken from the browser and saves nothing.
+  await openCategoryPicker(user);
+  const underPicker = press({ key: "s", code: "KeyS", [MOD_FLAG]: true });
+  expect(underPicker.defaultPrevented).toBe(true);
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(writes(data)).toEqual([]);
+  expect(screen.getByRole("dialog", { name: "Choose category" })).toBeDefined();
+
+  const slideOver = await createFromPicker(user);
 
   // Mod+Alt+P leaves the preview behind the dialogs alone.
   const toggle = press({ key: "p", code: "KeyP", [MOD_FLAG]: true, altKey: true });
@@ -251,7 +266,16 @@ test("Mod+S in the create slide-over on the new-leaf screen creates and selects 
     target: { value: "2026-12-01T10:00" },
   });
   const field = screen.getByRole("group", { name: /^Category/ });
-  await openCategorySlideOver(user);
+
+  // With only the picker open, Mod+S is taken from the browser and creates nothing.
+  await openCategoryPicker(user);
+  const underPicker = press({ key: "s", code: "KeyS", [MOD_FLAG]: true });
+  expect(underPicker.defaultPrevented).toBe(true);
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(writes(data)).toEqual([]);
+  expect(screen.getByRole("dialog", { name: "Choose category" })).toBeDefined();
+
+  await createFromPicker(user);
 
   await user.keyboard(`{${MOD}>}s{/${MOD}}`);
   await waitFor(() => {
@@ -274,5 +298,77 @@ test("Mod+S in the create slide-over on the new-leaf screen creates and selects 
   expect(data.calls.filter((call) => call.name === "leaf_create")[1]?.input).toMatchObject({
     content_type: "article",
     fields: { category: "33333333-3333-4333-8333-333333333333" },
+  });
+});
+
+test("Mod+S and Mod+Enter in a picker opened from the create slide-over's form leave the slide-over alone", async () => {
+  const { data } = renderHello();
+  const user = userEvent.setup();
+
+  // "Related articles" › "Create new article": a create form with a relation field of its own.
+  const related = screen.getByRole("group", { name: /^Related articles/ });
+  await user.click(within(related).getByRole("button", { name: "Add article" }));
+  await user.click(await screen.findByRole("button", { name: "Create new article" }));
+  const slideOver = await screen.findByRole("dialog", { name: "Add article" });
+  await user.type(within(slideOver).getByRole("textbox", { name: "Title" }), "Launch");
+  const category = within(slideOver).getByRole("group", { name: /^Category/ });
+  await user.click(within(category).getByRole("button", { name: "Choose category" }));
+  const picker = await screen.findByRole("dialog", { name: "Choose category" });
+  expect(picker.contains(document.activeElement)).toBe(true);
+
+  // React key events bubble through portals: the slide-over must not take the picker's keys.
+  const save = press({ key: "s", code: "KeyS", [MOD_FLAG]: true });
+  const enter = press({ key: "Enter", code: "Enter", [MOD_FLAG]: true });
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(save.defaultPrevented).toBe(true);
+  expect(enter.defaultPrevented).toBe(false);
+  expect(writes(data)).toEqual([]);
+  expect(screen.getByRole("dialog", { name: "Choose category" })).toBe(picker);
+  expect(screen.getByRole("dialog", { name: "Add article", hidden: true })).toBe(slideOver);
+  // Hidden from the accessibility tree while the picker is open over it.
+  expect(within(slideOver).getByRole("textbox", { name: "Title", hidden: true })).toHaveProperty(
+    "value",
+    "Launch",
+  );
+
+  // In the slide-over itself, outside its form's fields (its title), Mod+S is "Create and select".
+  await user.keyboard("{Escape}");
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog", { name: "Choose category" })).toBeNull();
+  });
+  slideOver.focus();
+  expect(document.activeElement).toBe(slideOver);
+  const own = press({ key: "s", code: "KeyS", [MOD_FLAG]: true });
+  expect(own.defaultPrevented).toBe(true);
+  await waitFor(() => {
+    expect(writes(data)).toEqual(["leaf_create"]);
+  });
+  expect(data.calls.find((call) => call.name === "leaf_create")?.input).toMatchObject({
+    content_type: "article",
+    fields: { title: "Launch" },
+  });
+});
+
+test("Mod+S under an alert dialog over the edit screen saves nothing, and saves once it is closed", async () => {
+  const { data } = renderHello();
+  const user = userEvent.setup();
+  await user.type(screen.getByRole("textbox", { name: "Title" }), " edited");
+  await user.click(screen.getByRole("button", { name: "More actions" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+  const dialog = await screen.findByRole("alertdialog", { name: /to the trash\?$/ });
+
+  const save = press({ key: "s", code: "KeyS", [MOD_FLAG]: true });
+  expect(save.defaultPrevented).toBe(true);
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(writes(data)).toEqual([]);
+  expect(screen.getByRole("alertdialog", { name: /to the trash\?$/ })).toBe(dialog);
+
+  await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => {
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+  await user.keyboard(`{${MOD}>}s{/${MOD}}`);
+  await waitFor(() => {
+    expect(writes(data)).toEqual(["leaf_update"]);
   });
 });

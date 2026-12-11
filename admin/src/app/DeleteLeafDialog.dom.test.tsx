@@ -2,6 +2,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { AdminError } from "../data/errors";
+import { createSessionStore, type SessionStore } from "../data/session";
 import { setMessages } from "../i18n";
 import english from "../i18n/locales/en.json";
 import { createDataStub, type Answer } from "../../tests/stubs/data";
@@ -18,11 +19,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderDialog(answers: Record<string, Answer>) {
+function renderDialog(answers: Record<string, Answer>, session?: SessionStore) {
   const data = createDataStub(answers);
   const onDeleted = vi.fn();
   render(
-    <FormProviders data={data}>
+    <FormProviders data={data} {...(session === undefined ? {} : { session })}>
       <DeleteLeafDialog
         open
         onClose={() => {}}
@@ -190,6 +191,38 @@ test("the blocked delete labels each usage by its schema path at once, without r
   expect(data.calls.filter((call) => call.name === "leaf_get")).toHaveLength(0);
 });
 
+test("AC-ADATA-56 the blocked leaf delete links to the first 20 places the user may view and counts the rest of them", async () => {
+  // 23 usages, of which 21 are in leaves the user may view.
+  const blocking = Array.from({ length: 21 }, (_, n) =>
+    usage(
+      `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+      "demo-en",
+      `Page ${String(n + 1)}`,
+      "page",
+      `blocks.0c9e8f7a-1b2c-4d3e-8f4a-${String(n).padStart(12, "0")}.link`,
+      "blocks.cta.link",
+    ),
+  );
+  renderDialog({
+    leaf_delete_check: () => Promise.resolve({ child_count: 0, blocking, total: 23 }),
+  });
+
+  const dialog = await screen.findByRole("alertdialog", { name: "About us can't be deleted" });
+
+  expect(within(dialog).getByText("It's used in 23 places. Remove it there first.")).toBeTruthy();
+  expect(
+    within(dialog)
+      .getAllByRole("link")
+      .map((link) => link.textContent),
+  ).toEqual(
+    Array.from(
+      { length: 20 },
+      (_, n) => `Page ${String(n + 1)} · English · Blocks › Call to action › Link`,
+    ),
+  );
+  expect(within(dialog).getByText("and 1 more")).toBeTruthy();
+});
+
 test("a delete check refused because the leaf is in the trash shows the refusal without Try again", async () => {
   const { data } = renderDialog({
     leaf_delete_check: () => Promise.reject(new AdminError("trashed", 410, "In the trash.")),
@@ -206,11 +239,19 @@ test("a delete check refused because the leaf is in the trash shows the refusal 
   expect(checks(data)).toBe(1);
 });
 
-test("a delete check refused for permission says so without Try again and reads the session again", async () => {
-  const { data } = renderDialog({
-    leaf_delete_check: () => Promise.reject(new AdminError("permission_denied", 403, "Denied.")),
-    session_get: () => Promise.resolve({}),
-  });
+/** The session context before a refusal, and the one `session_get` answers after it. */
+const BEFORE = { user: { name: "Ada Admin" }, access: { capabilities: [], sites: [] } };
+const AFTER = { user: { name: "Ada Admin" }, access: { capabilities: ["assets.view"], sites: [] } };
+
+test("a delete check refused for permission says so without Try again and reads the session again into the session store", async () => {
+  const session = createSessionStore(BEFORE);
+  const { data } = renderDialog(
+    {
+      leaf_delete_check: () => Promise.reject(new AdminError("permission_denied", 403, "Denied.")),
+      session_get: () => Promise.resolve(AFTER),
+    },
+    session,
+  );
   const dialog = await screen.findByRole("alertdialog", { name: "Move About us to the trash?" });
 
   const alert = await within(dialog).findByRole("alert");
@@ -222,5 +263,9 @@ test("a delete check refused for permission says so without Try again and reads 
   );
   await vi.waitFor(() => {
     expect(data.calls.filter((call) => call.name === "session_get")).toHaveLength(1);
+  });
+  // The controls that offered the dialog follow the access the answer holds.
+  await vi.waitFor(() => {
+    expect(session.get()).toBe(AFTER);
   });
 });

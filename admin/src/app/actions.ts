@@ -2,6 +2,7 @@
 
 import type { AdminData } from "../data/client";
 import { AdminError, actionErrorEffect, retryAfterSeconds } from "../data/errors";
+import type { SessionStore } from "../data/session";
 import { t, tEnum } from "../i18n";
 
 /** Where a control's toasts go. */
@@ -14,6 +15,11 @@ export interface Toasts {
 
 export interface ActionRun<T> {
   data: AdminData;
+  /**
+   * The session store, which a `permission_denied` reads `ctx` into again, so the controls follow
+   * the user's current access; `null` where there is none.
+   */
+  session: SessionStore | null;
   toasts: Toasts;
   /** The dispatch itself. */
   perform: () => Promise<T>;
@@ -37,7 +43,7 @@ export async function runAction<T>(run: ActionRun<T>): Promise<T | undefined> {
     switch (actionErrorEffect(failure.kind)) {
       case "denied":
         run.toasts.error(t("error.actionDenied"));
-        await run.data.read("session_get", {}).catch(() => undefined);
+        await run.session?.refresh(run.data);
         break;
       case "rate_limited":
         run.toasts.error(t("error.rateLimited", { seconds: retryAfterSeconds(failure) ?? 0 }));
@@ -104,11 +110,16 @@ export function readFailure(error: unknown): ReadFailure {
 }
 
 /**
- * After a failed read that an open dialog needs: a `permission_denied` reads `ctx` again, as a
- * refused action does, so the controls that offered the dialog follow the user's current access.
+ * After a failed read that an open dialog needs: a `permission_denied` reads `ctx` again into the
+ * session store, as a refused action does, so the controls that offered the dialog follow the
+ * user's current access.
  */
-export function afterReadFailure(data: AdminData, error: unknown): void {
+export function afterReadFailure(
+  data: AdminData,
+  session: SessionStore | null,
+  error: unknown,
+): void {
   if (error instanceof AdminError && error.kind === "permission_denied") {
-    void data.read("session_get", {}).catch(() => undefined);
+    void session?.refresh(data);
   }
 }

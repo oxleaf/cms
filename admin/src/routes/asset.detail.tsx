@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { hasCapability } from "../app/access";
 import { useAdminRouter } from "../app/adminRouter";
 import { AssetThumb } from "../app/AssetThumb";
-import { usageLabel } from "../app/DeleteLeafDialog";
 import { ScreenHeading } from "../app/ScreenHeading";
+import { UsageList, usageLabel } from "../app/UsageList";
 import type { ViewProps } from "../app/views";
 import { useData } from "../data/context";
 import type { ReadAssetUsagesOutput } from "../data/contract.gen";
@@ -25,7 +25,6 @@ import { actorName } from "../state/conflict";
 import { AlertDialog } from "../ui/AlertDialog";
 import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
-import { Link } from "../ui/Link";
 import { useToasts } from "../ui/Toast";
 
 type Usages = ReadAssetUsagesOutput.Root;
@@ -43,7 +42,8 @@ export default function View({ props }: ViewProps) {
 
 /**
  * The links to the leaves that use an asset: "{title} · {site} · {field paths}", the paths labelled
- * by their schema paths, so they render at once without reading any document.
+ * by their schema paths, so they render at once without reading any document; the first 20, then
+ * "and {count} more".
  */
 function UsageLinks({ items }: { items: Usages["items"] }) {
   const schema = useSchema();
@@ -51,23 +51,21 @@ function UsageLinks({ items }: { items: Usages["items"] }) {
   const siteName = (handle: string) =>
     (schema === null ? null : siteOf(schema, handle))?.site.name ?? handle;
   return (
-    <ul className="flex flex-col gap-1">
-      {items.map((item) => {
+    <UsageList
+      entries={items.map((item) => {
         const labels = [
           ...new Set(
             item.schema_paths.map((path) => usageLabel(schema, item.content_type, path, language)),
           ),
         ];
         const title = item.title === "" ? t("common.untitled") : item.title;
-        return (
-          <li key={`${item.leaf}-${item.site}`}>
-            <Link to={`/admin/sites/${item.site}/leaves/${item.leaf}`}>
-              {`${title} · ${siteName(item.site)} · ${labels.join(", ")}`}
-            </Link>
-          </li>
-        );
+        return {
+          key: `${item.leaf}-${item.site}`,
+          to: `/admin/sites/${item.site}/leaves/${item.leaf}`,
+          label: `${title} · ${siteName(item.site)} · ${labels.join(", ")}`,
+        };
       })}
-    </ul>
+    />
   );
 }
 
@@ -197,6 +195,8 @@ function Detail({
             <FocalPointEditor
               // The screen's bounded preview, sharp at density 2: the original can be 50 MB.
               src={preview ?? asset.thumbnail_url ?? asset.url}
+              // The preview is made on its first request, which the server can refuse or fail.
+              fallbackSrc={asset.thumbnail_url}
               previewSrc={asset.thumbnail_url ?? asset.url}
               alt={asset.filename}
               value={focal}

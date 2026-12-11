@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { AdminError } from "../data/errors";
+import { createSessionStore, type SessionStore } from "../data/session";
 import { setMessages } from "../i18n";
 import english from "../i18n/locales/en.json";
 import { createDataStub, type Answer } from "../../tests/stubs/data";
@@ -43,7 +44,7 @@ const TEAM: TreeLeaf = {
 };
 
 /** The move dialog of "Team", opened by a drop onto "Home" (the impact step); closing unmounts it. */
-function renderDialog(answers: Record<string, Answer>) {
+function renderDialog(answers: Record<string, Answer>, session?: SessionStore) {
   const data = createDataStub(answers);
   const router = createRouterStub();
   const onMoved = vi.fn();
@@ -65,12 +66,20 @@ function renderDialog(answers: Record<string, Answer>) {
     ) : null;
   }
   render(
-    <FormProviders data={data} router={router.router}>
+    <FormProviders
+      data={data}
+      router={router.router}
+      {...(session === undefined ? {} : { session })}
+    >
       <Host />
     </FormProviders>,
   );
   return { data, router, onMoved };
 }
+
+/** The session context before a refusal, and the one `session_get` answers after it. */
+const BEFORE = { user: { name: "Ada Admin" }, access: { capabilities: [], sites: [] } };
+const AFTER = { user: { name: "Ada Admin" }, access: { capabilities: ["assets.view"], sites: [] } };
 
 const previews = (data: ReturnType<typeof createDataStub>) =>
   data.calls.filter((call) => call.name === "move_preview").length;
@@ -173,11 +182,15 @@ test("a move the preview refuses as parent_trashed shows the refusal without Try
   expect(moves(data)).toBe(0);
 });
 
-test("a move preview refused for permission says so without Try again and reads the session again", async () => {
-  const { data } = renderDialog({
-    move_preview: () => Promise.reject(new AdminError("permission_denied", 403, "Denied.")),
-    session_get: () => Promise.resolve({}),
-  });
+test("a move preview refused for permission says so without Try again and reads the session again into the session store", async () => {
+  const session = createSessionStore(BEFORE);
+  const { data } = renderDialog(
+    {
+      move_preview: () => Promise.reject(new AdminError("permission_denied", 403, "Denied.")),
+      session_get: () => Promise.resolve(AFTER),
+    },
+    session,
+  );
   const dialog = await screen.findByRole("dialog", { name: "Move Team" });
 
   const alert = await within(dialog).findByRole("alert");
@@ -186,6 +199,10 @@ test("a move preview refused for permission says so without Try again and reads 
   expect(within(dialog).getByRole("button", { name: "Move" })).toHaveProperty("disabled", true);
   await vi.waitFor(() => {
     expect(data.calls.filter((call) => call.name === "session_get")).toHaveLength(1);
+  });
+  // The controls that offered the dialog follow the access the answer holds.
+  await vi.waitFor(() => {
+    expect(session.get()).toBe(AFTER);
   });
   expect(moves(data)).toBe(0);
 });

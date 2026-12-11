@@ -126,9 +126,11 @@ export interface ImageThumbnail {
 
 /**
  * The `image` node: an asset reference, without URL, alt text or size. A pasted `img` is dropped;
- * an image enters only through the picker. The editor shows the asset's thumbnail from the form's
- * reference store (`thumbnail`), and shows it again whenever the store changes: a summary looked
- * up after the node was drawn fills in its image.
+ * an image enters through the picker, or as the `figure[data-oxleaf-image]` this node renders,
+ * pasted from an Oxleaf editor (of another leaf too, whose asset the form may not know yet: the
+ * field then looks it up). The editor shows the asset's thumbnail from the form's reference store
+ * (`thumbnail`), and shows it again whenever the store changes: a summary looked up after the node
+ * was drawn fills in its image.
  */
 export const OxleafImage = Node.create<{ thumbnail: ImageThumbnail | null }>({
   name: "image",

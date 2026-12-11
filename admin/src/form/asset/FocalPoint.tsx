@@ -1,4 +1,4 @@
-import { useId, type KeyboardEvent, type MouseEvent } from "react";
+import { useId, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { t } from "../../i18n";
 import { formatDimensions } from "../../i18n/format";
 import { Button } from "../../ui/Button";
@@ -17,10 +17,11 @@ const clamp = (value: number) => Math.max(0, Math.min(100, Math.round(value)));
  * The focal point editor: the image in a group "Focal point", where a click sets the point and the
  * marker "Move focal point" moves by 1 percentage point per arrow key (10 with Shift); the inputs
  * "Focal point X (%)" and "Focal point Y (%)"; "Reset focal point"; and one crop preview per named
- * transform, positioned by the point.
+ * transform, positioned by the point. When `src` fails to load, the image is `fallbackSrc`.
  */
 export function FocalPointEditor({
   src,
+  fallbackSrc,
   previewSrc,
   alt,
   value,
@@ -29,6 +30,8 @@ export function FocalPointEditor({
   previews,
 }: {
   src: string;
+  /** The image when `src` fails to load (an image the server refused or failed to make). */
+  fallbackSrc?: string | null;
   previewSrc: string;
   alt: string;
   value: FocalPoint;
@@ -37,6 +40,10 @@ export function FocalPointEditor({
   previews: readonly CropPreview[];
 }) {
   const id = useId();
+  // The `src` that failed to load; a new `src` is tried again.
+  const [failed, setFailed] = useState<string | null>(null);
+  const shown =
+    failed === src && fallbackSrc !== null && fallbackSrc !== undefined ? fallbackSrc : src;
   const set = (x: number, y: number) => {
     onChange({ x: clamp(x), y: clamp(y) });
   };
@@ -92,9 +99,12 @@ export function FocalPointEditor({
     <div className="flex flex-col gap-4">
       <div role="group" aria-label={t("asset.focalPoint")} className="relative inline-block">
         <img
-          src={src}
+          src={shown}
           alt={alt}
           onClick={onClick}
+          onError={() => {
+            if (shown === src) setFailed(src);
+          }}
           className="block max-h-96 max-w-full cursor-crosshair rounded-md"
         />
         <button

@@ -48,6 +48,7 @@ import { pollInterval } from "../state/config";
 import { conflictHandlers, createLeafConflict } from "../state/conflict";
 import { AlsoHere, ConflictBanner, LeafConflictDialogs } from "../state/ConflictDialogs";
 import { createLeafPresence } from "../state/presence";
+import { AlertDialog } from "../ui/AlertDialog";
 import { Banner } from "../ui/Banner";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
@@ -76,29 +77,66 @@ function SaveStateText({ form }: { form: LeafForm }) {
   );
 }
 
-/** "You have unsaved changes from {time} on this device." with "Restore" and "Discard". */
+/**
+ * "You have unsaved changes from {time} on this device." with "Restore" and "Discard". When the form
+ * has changes made since it opened, "Restore" first asks "Replace your recent changes?" (UX 6.1);
+ * "Cancel" keeps the form, the banner and the form's own backup of those changes as they are.
+ */
 function BackupBanner({ form }: { form: LeafForm }) {
   const offer = useFormState(form, (state) => state.offer);
+  const [asking, setAsking] = useState(false);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   if (offer === null) return null;
+  const time = formatTime(offer.saved_at);
   return (
-    <Banner>
-      <span className="flex-1">{t("backup.banner", { time: formatTime(offer.saved_at) })}</span>
-      <Button
-        onClick={() => {
-          form.restoreBackup();
+    <>
+      <Banner>
+        <span className="flex-1">{t("backup.banner", { time })}</span>
+        <Button
+          onClick={() => {
+            if (form.getState().dirty) setAsking(true);
+            else form.restoreBackup();
+          }}
+        >
+          {t("backup.restore")}
+        </Button>
+        <Button
+          variant="ghost"
+          onClick={() => {
+            form.discardBackup();
+          }}
+        >
+          {t("backup.discard")}
+        </Button>
+      </Banner>
+      <AlertDialog
+        open={asking}
+        onOpenChange={(open) => {
+          if (!open) setAsking(false);
         }}
+        title={t("backup.replace.title")}
+        description={t("backup.replace.text", { time })}
+        initialFocus={cancelRef}
       >
-        {t("backup.restore")}
-      </Button>
-      <Button
-        variant="ghost"
-        onClick={() => {
-          form.discardBackup();
-        }}
-      >
-        {t("backup.discard")}
-      </Button>
-    </Banner>
+        <Button
+          ref={cancelRef}
+          onClick={() => {
+            setAsking(false);
+          }}
+        >
+          {t("common.cancel")}
+        </Button>
+        <Button
+          variant="danger"
+          onClick={() => {
+            setAsking(false);
+            form.restoreBackup();
+          }}
+        >
+          {t("backup.restore")}
+        </Button>
+      </AlertDialog>
+    </>
   );
 }
 
