@@ -256,3 +256,55 @@ test("AC-EDIT-16 More actions › Move… moves the leaf from its edit screen", 
     page.getByRole("complementary", { name: "Details" }).getByText("/team", { exact: true }),
   ).toBeVisible();
 });
+
+test("AC-EDIT-09 Delete moves an unreferenced page to the trash", async ({ page, request }) => {
+  await loginAs(page, "paula");
+  await openEditor(page, `/admin/sites/demo-en/leaves/${ids["leaf.spring"]}`, "Spring campaign");
+
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Move Spring campaign to the trash?" });
+  await dialog.getByRole("button", { name: "Move to trash" }).click();
+
+  await expect(page).toHaveURL(/\/admin\/sites\/demo-en\/panels\/pages$/);
+  await expect(
+    page
+      .getByRole("region", { name: "Notifications" })
+      .getByText("Spring campaign moved to the trash", { exact: true }),
+  ).toBeVisible();
+  const tree = page.getByRole("tree", { name: "Pages" });
+  await expect(tree.getByRole("treeitem", { name: "About us", exact: true })).toBeVisible();
+  await expect(tree.getByRole("treeitem", { name: "Spring campaign", exact: true })).toHaveCount(0);
+  expect((await request.get("/spring-campaign", { maxRedirects: 0 })).status()).toBe(404);
+});
+
+test("AC-EDIT-11 deleting a page with a child asks to confirm the child first", async ({
+  page,
+}) => {
+  await loginAs(page, "paula");
+  await page.goto("/admin/sites/demo-en/panels/pages");
+  await page.getByRole("button", { name: "Actions for Long page" }).click();
+  await page.getByRole("menuitem", { name: "Add child…" }).click();
+  await page
+    .getByRole("menu")
+    .filter({ has: page.getByRole("menuitem", { name: "Article" }) })
+    .getByRole("menuitem", { name: "Page", exact: true })
+    .click();
+  await page.getByRole("textbox", { name: "Title" }).fill("Child");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/admin\/sites\/demo-en\/leaves\/[0-9a-f-]{36}$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Child");
+  await openEditor(page, `/admin/sites/demo-en/leaves/${ids["leaf.longPage"]}`, "Long page");
+
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+
+  const dialog = page.getByRole("alertdialog", { name: "Move Long page to the trash?" });
+  await expect(dialog).toContainText("1 child item is moved to the trash too.");
+  const confirm = dialog.getByRole("button", { name: "Move to trash" });
+  await expect(confirm).toBeDisabled();
+  await dialog
+    .getByRole("checkbox", { name: "I understand that 1 child item is moved to the trash too." })
+    .check();
+  await expect(confirm).toBeEnabled();
+});

@@ -46,7 +46,6 @@ fn assignments_field() -> FormField {
         "assignments",
         key("users.assignments"),
     )
-    .required()
 }
 
 fn token_table(read_input: Option<Ref>, revoke_needs: Option<Permission>) -> Table {
@@ -106,18 +105,22 @@ fn users() -> Resource {
                 .options(Options::Enum("language"))
                 .default(json!("en")),
         )
-        .field(assignments_field())
+        .field(assignments_field().required())
+        .titled(key("users.invite"))
         .submit(key("users.sendInvitation"))
         .success(
             Success::toast(key("users.invited").arg("email", Ref::Input("email")))
                 .then(Then::ToIndex),
         );
+    // No client check for an empty list: the server refuses it, the last administrator's
+    // conflict first, which the form shows in its own words.
     let update = Form::update("user_update")
         .version("version")
         .inline()
         .field(FormField::of(FieldType::Text, "name", key("account.name")).required())
         .field(assignments_field())
-        .submit(key("resource.submit"));
+        .submit(key("resource.submit"))
+        .error("conflict:last_administrator", key("users.lastAdmin"));
     Resource::new("users", key("nav.users"))
         .singular(key("users.singular"))
         .needs([Permission::Capability(Capability::UsersManage)])
@@ -280,7 +283,8 @@ fn tokens() -> Resource {
                             days(90, "90"),
                             days(365, "365"),
                         ]))
-                        .default(json!(30)),
+                        .default(json!(30))
+                        .required(),
                 )
                 .field(
                     FormField::widget(Widget::ScopeMatrix, "scopes", key("tokens.col.scopes"))
@@ -374,7 +378,12 @@ fn audit() -> Resource {
                     LabelSource::AuditCode,
                     key("audit.col.action"),
                 ))
-                .column(Column::target("target", "site", key("audit.col.item")))
+                .column(
+                    Column::target("target", "site", key("audit.col.item")).secondary_text(
+                        key("trash.emptiedItem").arg("n", Ref::Row("details.count")),
+                        Cond::Eq(Ref::Row("code"), json!("trash_emptied")),
+                    ),
+                )
                 .column(
                     Column::label("site", LabelSource::Site, key("audit.col.site"))
                         .null_text(key("common.dash")),
@@ -498,19 +507,25 @@ fn trash() -> Resource {
                     Options::Fixed(vec![
                         ("", key("list.filterAllOptions")),
                         ("leaf", key("trash.kind.leaf")),
-                        ("asset", key("trash.kind.asset")),
+                        ("asset", key("nav.assets")),
                     ]),
                 ))
                 .filter(
                     Filter::select("group", key("trash.group"), Options::SiteGroups)
                         .maps_to("site_group"),
                 )
-                .column(Column::text("label", key("trash.col.item")))
-                .column(Column::label(
-                    "content_type",
-                    LabelSource::ContentType,
-                    key("trash.col.type"),
+                .column(Column::text("label", key("trash.col.item")).secondary_text(
+                    key("trash.children").arg("n", Ref::Row("child_count")),
+                    Cond::Ne(Ref::Row("child_count"), json!(0)),
                 ))
+                .column(
+                    Column::label(
+                        "content_type",
+                        LabelSource::ContentType,
+                        key("trash.col.type"),
+                    )
+                    .null_text(key("trash.typeAsset")),
+                )
                 .column(
                     Column::label("site_group", LabelSource::SiteGroup, key("trash.col.group"))
                         .null_text(key("trash.group.all")),

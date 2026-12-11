@@ -1,5 +1,14 @@
 import type { Browser, BrowserContext, Page } from "./fixture.ts";
-import { agent, expect, FIXTURE_AGENT_TOKEN, FIXTURE_NOW, ids, loginAs, test } from "./fixture.ts";
+import {
+  actAs,
+  agent,
+  expect,
+  FIXTURE_AGENT_TOKEN,
+  FIXTURE_NOW,
+  ids,
+  loginAs,
+  test,
+} from "./fixture.ts";
 
 const SERVICES = `/admin/sites/demo-en/leaves/${ids["leaf.services"]}`;
 const HELLO = `/admin/sites/demo-en/leaves/${ids["leaf.helloOxleaf"]}`;
@@ -353,4 +362,33 @@ test("AC-CONF-11 presence works by polling: no WebSocket is opened", async ({
   } finally {
     await other.close();
   }
+});
+
+test("AC-CONF-10 a save of a leaf someone moved to the trash offers the edits as a download", async ({
+  page,
+  browser,
+  baseURL,
+}) => {
+  await page.clock.install({ time: FIXTURE_NOW });
+  await loginAs(page, "ada");
+  await page.goto(`/admin/sites/demo-en/leaves/${ids["leaf.spring"] ?? ""}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Spring campaign");
+  await page.getByRole("textbox", { name: "Title" }).fill("Spring campaign, edited");
+
+  const other = await secondContext(browser, baseURL);
+  try {
+    await actAs(other.request, "paula", "leaf_delete", { leaf: ids["leaf.spring"] });
+  } finally {
+    await other.close();
+  }
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+
+  const dialog = page.getByRole("alertdialog", { name: "This item was moved to the trash" });
+  await expect(dialog).toContainText(
+    "Paula Publisher moved it to the trash at 13:00. Your changes can't be saved.",
+  );
+  await expect(dialog.getByRole("button", { name: "Go to Pages" })).toBeVisible();
+  const download = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Download my changes" }).click();
+  expect((await download).suggestedFilename()).toMatch(/\.json$/);
 });

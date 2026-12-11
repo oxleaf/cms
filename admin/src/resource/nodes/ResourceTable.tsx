@@ -18,7 +18,7 @@ import { Table, Td, Th } from "../../ui/Table";
 import { useDescription, useTimeZone } from "../context";
 import { optionItems } from "../fields";
 import { memberAt, resolveInput, str, type RefScope } from "../refs";
-import { textOf } from "../texts";
+import { holdsPermission, textOf } from "../texts";
 import type { FilterJson, ResourceJson, Rows, TableJson } from "../types";
 import { CellValue, UnsupportedNode, fillTemplate } from "./Cell";
 import { adminPath, ControlHost, RowControls } from "./Controls";
@@ -151,10 +151,11 @@ function FilterControl({
   switch (filter.kind) {
     case "radio":
     case "select": {
-      const withAll =
-        items[0]?.value === ""
-          ? items
-          : [{ value: "", label: t("list.filterAllOptions") }, ...items];
+      const all =
+        filter.options !== null && "site_groups" in filter.options
+          ? t("trash.group.all")
+          : t("list.filterAllOptions");
+      const withAll = items[0]?.value === "" ? items : [{ value: "", label: all }, ...items];
       return filter.kind === "radio" ? (
         <RadioGroup label={label} value={value} options={withAll} onValueChange={onChange} />
       ) : (
@@ -239,6 +240,7 @@ export interface ResourceTableProps {
 export function ResourceTable(props: ResourceTableProps) {
   const { table, resource, scope } = props;
   const schema = useSchema();
+  const session = useSession();
   // The query this table navigated to, until the screen's query changes.
   const queryKey = JSON.stringify(props.query);
   const [local, setLocal] = useState<{ source: string; query: Record<string, string> } | null>(
@@ -283,7 +285,13 @@ export function ResourceTable(props: ResourceTableProps) {
     (row) => !removed.has(str(memberAt(row, resource.record_key))),
   );
   const isFiltered = filtered(table, query);
-  const hasRowControls = table.row_controls.length > 0;
+  // The column of row controls is there when the user may use one of them somewhere.
+  const controlSite = resource.scope === "site" ? (scope.site ?? null) : null;
+  const hasRowControls = table.row_controls.some(
+    (control) =>
+      control.needs.length === 0 ||
+      control.needs.some((need) => holdsPermission(session, need, controlSite)),
+  );
   const titleOf = (row: unknown): string => {
     if (resource.title !== null) {
       const value = memberAt(row, resource.title);

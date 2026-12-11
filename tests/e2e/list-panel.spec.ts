@@ -273,3 +273,48 @@ test("AC-LIST-18 a row is selected with the keyboard alone", async ({ page }) =>
   await expect(page.getByRole("toolbar", { name: "Bulk actions" })).toContainText("1 selected");
   await expect(page.getByRole("status").filter({ hasText: "1 selected" })).toHaveCount(1);
 });
+
+test("AC-LIST-17 bulk delete moves the free items to the trash and keeps the used ones", async ({
+  page,
+}) => {
+  await loginAs(page, "paula");
+  await openNews(page);
+
+  await page.getByRole("button", { name: "Next page" }).click();
+  await expect(page).toHaveURL(/[?&]page=2/);
+  await page.getByRole("checkbox", { name: "Select Winter sale" }).check();
+  await page.getByRole("checkbox", { name: "Select Generated article 22" }).check();
+  await page
+    .getByRole("toolbar", { name: "Bulk actions" })
+    .getByRole("button", { name: "Delete", exact: true })
+    .click();
+
+  const dialog = page.getByRole("alertdialog", { name: "Move 2 items to the trash?" });
+  await expect(dialog).toContainText(
+    "This moves them to the trash on all sites in Oxleaf Demo. You can restore them for 30 days.",
+  );
+  await expect(dialog.getByRole("listitem").filter({ hasText: "Winter sale" })).toContainText(
+    "Can't delete: used in 2 places",
+  );
+  await dialog.getByRole("button", { name: "Move to trash" }).click();
+
+  await expect(
+    page.getByRole("status").filter({ hasText: "Moved 1 item to the trash." }),
+  ).toBeVisible();
+  await page.goto(NEWS);
+  await expect(page.getByText("1–20 of 24", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Next page" }).click();
+  await expect(bodyRows(page)).toHaveCount(4);
+  expect(await titles(page)).not.toContain("Generated article 22");
+
+  await page.goto("/admin/trash");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Trash");
+  const row = page
+    .getByRole("main")
+    .getByRole("table")
+    .getByRole("row")
+    .filter({ has: page.getByRole("button", { name: "Restore Generated article 22" }) });
+  const cells = (await row.getByRole("cell").allTextContents()).map((cell) => cell.trim());
+  expect(cells[0]).toBe("Generated article 22");
+  expect(cells[3]).toBe("Paula Publisher");
+});

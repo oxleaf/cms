@@ -238,6 +238,7 @@ export function form(
     fields,
     submit: text("Create"),
     success: success("reload"),
+    errors: {},
     ...extra,
   };
 }

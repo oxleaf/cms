@@ -205,7 +205,7 @@ export function DetailSection({
             await router.reload();
           }}
           onError={(error) => {
-            showActionError(error, {}, toasts, textScope);
+            showActionError(error, form.errors, toasts, textScope);
           }}
         />
       );

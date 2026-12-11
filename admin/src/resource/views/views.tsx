@@ -112,7 +112,7 @@ export function FormView({ props }: { props: Record<string, unknown> }) {
           }
         }}
         onError={(error) => {
-          showActionError(error, {}, toasts, textScope);
+          showActionError(error, form.errors, toasts, textScope);
         }}
       />
     </section>

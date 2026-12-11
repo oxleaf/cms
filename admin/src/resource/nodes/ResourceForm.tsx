@@ -164,6 +164,8 @@ export function ResourceForm(props: ResourceFormProps) {
     try {
       const output = await data.dispatchByName(description.action, sent);
       form.loadDocument({ slug: "", fields: form.values.fields }, 0);
+      // Saved: a navigation that follows must not ask about the edits.
+      if (props.guardTitle !== undefined) router.setGuard(null);
       reloaded.current = null;
       await props.onDone(output, sent);
     } catch (error) {

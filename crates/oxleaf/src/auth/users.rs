@@ -334,6 +334,13 @@ impl Action for UpdateUser {
             .as_deref()
             .map(|assignments| provision::resolve(assignments, &shared))
             .transpose()?;
+        let after = match resolved {
+            Some(resolved) => resolved.into_iter().map(|(_, a)| a).collect(),
+            None => held(cx.tx(), user.id).await?,
+        };
+        // Before the form rules: removing every assignment of the last administrator is refused
+        // as that, not as a list without a role.
+        last_administrator(cx.tx(), user.id, user.status, &after).await?;
         let mut problems = Vec::new();
         if let Some(name) = &self.name {
             problems.extend(provision::name_problem(name.trim()));
@@ -341,14 +348,11 @@ impl Action for UpdateUser {
         if let Some(assignments) = &self.assignments {
             problems.extend(provision::assignment_problems(assignments));
         }
-        if !problems.is_empty() {
-            return Err(provision::form_failed(problems));
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(provision::form_failed(problems))
         }
-        let after = match resolved {
-            Some(resolved) => resolved.into_iter().map(|(_, a)| a).collect(),
-            None => held(cx.tx(), user.id).await?,
-        };
-        last_administrator(cx.tx(), user.id, user.status, &after).await
     }
 
     async fn execute(self, cx: &mut ActionCx<'_>) -> Result<Outcome<UserVersionResult>, Error> {

@@ -170,9 +170,11 @@ export function CellValue({
     content = <Link to={detailPath}>{content}</Link>;
   }
   const secondary =
-    column.secondary !== null && holds(column.secondary.when, { ...scope, row })
-      ? fillTemplate(column.secondary.template, row)
-      : null;
+    column.secondary === null || !holds(column.secondary.when, { ...scope, row })
+      ? null
+      : column.secondary.text === null
+        ? fillTemplate(column.secondary.template ?? "", row)
+        : textOf(column.secondary.text, textScope);
   const badges = column.badges.filter((badge) => holds(badge.when, { ...scope, row }));
   if (secondary === null && badges.length === 0) return <>{content}</>;
   return (

@@ -41,7 +41,7 @@ export function Select<V extends string>({
         </Base.Trigger>
       </div>
       <Base.Portal>
-        <Base.Positioner sideOffset={4} className="z-20">
+        <Base.Positioner sideOffset={4} className="z-50">
           <Base.Popup className="min-w-(--anchor-width) rounded-lg border border-border-default bg-surface-raised py-1 text-text shadow-overlay">
             <Base.List>
               {options.map((option) => (

@@ -47,7 +47,8 @@ export interface ColumnJson {
   link: "detail" | null;
   null_text: TextJson | null;
   fallback: string | null;
-  secondary: { template: string; when: CondJson } | null;
+  /** Muted text after the value: a template over the row (an extension's) or a text (a core one's). */
+  secondary: { template: string | null; text: TextJson | null; when: CondJson } | null;
   tones: Readonly<Record<string, ToneJson>>;
   badges: readonly { when: CondJson; tone: string; text: TextJson }[];
   source: string | null;
@@ -117,6 +118,8 @@ export interface FormJson {
   fields: readonly FormFieldJson[];
   submit: TextJson;
   success: SuccessJson;
+  /** The error texts by kind or `kind:reason`, as a control's. */
+  errors: Readonly<Record<string, TextJson>>;
 }
 
 export interface ControlJson {

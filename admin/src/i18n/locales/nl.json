@@ -724,6 +724,7 @@
   "users.filteredEmpty": "Geen gebruikers gevonden met deze filters.",
   "users.invite": "Gebruiker uitnodigen",
   "users.invited": "Uitnodiging verstuurd naar {email}",
+  "users.lastAdmin": "Er moet minstens één beheerder zijn.",
   "users.reactivate": "Gebruiker heractiveren",
   "users.reactivate.confirm": "Heractiveren",
   "users.reactivate.title": "{name} heractiveren?",

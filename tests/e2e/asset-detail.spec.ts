@@ -202,3 +202,31 @@ test("AC-ADET-12 a stale asset save opens the conflict dialog", async ({ page, b
     await other.close();
   }
 });
+
+test("AC-ADET-08 Delete asset moves an unused asset to the trash", async ({ page }) => {
+  await loginAs(page, "ada");
+  await openDetail(page, `/admin/assets/${ids["asset.unusedBanner"] ?? ""}`, "unused-banner.webp");
+
+  await page.getByRole("button", { name: "Delete asset" }).click();
+  await page
+    .getByRole("alertdialog", { name: "Move unused-banner.webp to the trash?" })
+    .getByRole("button", { name: "Move to trash" })
+    .click();
+
+  await expect(page).toHaveURL(/\/admin\/assets\?folder=images$/);
+  await expect(toast(page, "unused-banner.webp moved to the trash")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Assets");
+  await expect(page.getByRole("main").getByText("unused-banner.webp")).toHaveCount(0);
+
+  await page.goto("/admin/trash");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Trash");
+  const row = page
+    .getByRole("main")
+    .getByRole("table")
+    .getByRole("row")
+    .filter({ has: page.getByRole("button", { name: "Restore unused-banner.webp" }) });
+  const cells = (await row.getByRole("cell").allTextContents()).map((cell) => cell.trim());
+  expect(cells[0]).toBe("unused-banner.webp");
+  expect(cells[1]).toBe("Asset");
+  expect(cells[3]).toBe("Ada Admin");
+});

@@ -201,3 +201,61 @@ test("AC-MOVE-09 a page is moved with the keyboard alone", async ({ page }) => {
   await expect(team).toHaveAttribute("aria-level", "2");
   await expect(team).toBeFocused();
 });
+
+/** The From cells of the redirects list of `demo-en`. */
+async function redirectSources(page: Page): Promise<string[]> {
+  const table = page.getByRole("main").getByRole("table");
+  const headers = (await table.getByRole("columnheader").allTextContents()).map((h) => h.trim());
+  const from = headers.indexOf("From");
+  const sources: string[] = [];
+  for (const row of await table.getByRole("rowgroup").nth(1).getByRole("row").all()) {
+    sources.push(((await row.getByRole("cell").nth(from).textContent()) ?? "").trim());
+  }
+  return sources;
+}
+
+test("AC-MOVE-02 View redirects lists the automatic redirect of the move", async ({ page }) => {
+  await loginAs(page, "paula");
+  await openPages(page);
+  await moveTeamToHome(page);
+
+  await page
+    .getByRole("region", { name: "Notifications" })
+    .getByRole("button", { name: "View redirects" })
+    .click();
+
+  await expect(page).toHaveURL(/\/admin\/sites\/demo-en\/redirects\?origin=automatic$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Redirects");
+  const table = page.getByRole("main").getByRole("table");
+  const headers = (await table.getByRole("columnheader").allTextContents()).map((h) => h.trim());
+  const row = table
+    .getByRole("rowgroup")
+    .nth(1)
+    .getByRole("row")
+    .filter({ has: page.getByRole("cell", { name: "/about/team", exact: true }) });
+  await expect(row).toHaveCount(1);
+  const cells = (await row.getByRole("cell").allTextContents()).map((c) => c.trim());
+  expect(cells[headers.indexOf("To")]).toBe("Team (/team)");
+  expect(cells[headers.indexOf("Origin")]).toBe("Automatic");
+});
+
+test("AC-MOVE-07 moving a page back replaces its redirect", async ({ page }) => {
+  await loginAs(page, "paula");
+  await openPages(page);
+  await moveTeamToHome(page);
+
+  const dialog = await startMove(page, "Team", "About us");
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await dialog.getByRole("button", { name: "Move", exact: true }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "Team moved. 1 redirect created." }),
+  ).toHaveCount(1);
+  await expect(item(page, "Team")).toHaveAttribute("aria-level", "3");
+
+  await page.goto("/admin/sites/demo-en/redirects");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Redirects");
+  await expect(page.getByRole("main").getByRole("table")).toBeVisible();
+  const sources = await redirectSources(page);
+  expect(sources).not.toContain("/about/team");
+  expect(sources).toContain("/team");
+});

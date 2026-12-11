@@ -724,6 +724,7 @@
   "users.filteredEmpty": "No users match these filters.",
   "users.invite": "Invite user",
   "users.invited": "Invitation sent to {email}",
+  "users.lastAdmin": "At least one administrator is required.",
   "users.reactivate": "Reactivate user",
   "users.reactivate.confirm": "Reactivate",
   "users.reactivate.title": "Reactivate {name}?",

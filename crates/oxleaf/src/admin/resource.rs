@@ -646,7 +646,7 @@ pub struct Column {
     pub(crate) link: bool,
     pub(crate) null_text: Option<Text>,
     pub(crate) fallback: Option<&'static str>,
-    pub(crate) secondary: Option<(&'static str, Cond)>,
+    pub(crate) secondary: Option<(Secondary, Cond)>,
     pub(crate) tones: Vec<(&'static str, Tone, Text)>,
     pub(crate) badges: Vec<(Cond, Tone, Text)>,
     pub(crate) source: Option<LabelSource>,
@@ -780,7 +780,15 @@ impl Column {
     /// Muted text after the value, from a template, when `when` holds.
     #[must_use]
     pub fn secondary(mut self, template: &'static str, when: Cond) -> Column {
-        self.secondary = Some((template, when));
+        self.secondary = Some((Secondary::Template(template), when));
+        self
+    }
+
+    /// Muted text after the value, from a text with arguments, when `when` holds: a core
+    /// description's translated secondary text.
+    #[must_use]
+    pub(crate) fn secondary_text(mut self, text: Text, when: Cond) -> Column {
+        self.secondary = Some((Secondary::Text(text), when));
         self
     }
 
@@ -840,7 +848,10 @@ impl Column {
             "link": self.link.then_some("detail"),
             "null_text": opt_text(self.null_text.as_ref(), cx),
             "fallback": self.fallback,
-            "secondary": self.secondary.as_ref().map(|(template, when)| json!({ "template": template, "when": when.json() })),
+            "secondary": self.secondary.as_ref().map(|(secondary, when)| match secondary {
+                Secondary::Template(template) => json!({ "template": template, "text": null, "when": when.json() }),
+                Secondary::Text(text) => json!({ "template": null, "text": text.json(cx), "when": when.json() }),
+            }),
             "tones": tones,
             "badges": self.badges.iter().map(|(when, tone, text)| json!({ "when": when.json(), "tone": tone.wire(), "text": text.json(cx) })).collect::<Vec<_>>(),
             "source": self.source.as_ref().map(LabelSource::wire),
@@ -848,6 +859,15 @@ impl Column {
             "widget": self.widget.map(Widget::wire),
         })
     }
+}
+
+/// The muted text after a column's value.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Secondary {
+    /// A template over the row's members.
+    Template(&'static str),
+    /// A text with arguments.
+    Text(Text),
 }
 
 /// The `{path}` placeholders of a template.
@@ -1104,6 +1124,8 @@ pub struct Form {
     pub(crate) fields: Vec<FormField>,
     pub(crate) submit: Option<Text>,
     pub(crate) success: Option<Success>,
+    pub(crate) title: Option<Text>,
+    pub(crate) errors: Vec<(&'static str, Text)>,
 }
 
 impl Form {
@@ -1116,6 +1138,8 @@ impl Form {
             fields: Vec::new(),
             submit: None,
             success: None,
+            title: None,
+            errors: Vec::new(),
         }
     }
 
@@ -1181,6 +1205,21 @@ impl Form {
         self
     }
 
+    /// The heading of a form on a page of its own, instead of "Add {type}".
+    #[must_use]
+    pub(crate) fn titled(mut self, title: Text) -> Form {
+        self.title = Some(title);
+        self
+    }
+
+    /// The error text for an error kind, or `kind:reason` (`conflict:last_administrator`), that
+    /// the form shows instead of the admin's own error toast.
+    #[must_use]
+    pub(crate) fn error(mut self, kind_and_reason: &'static str, text: Text) -> Form {
+        self.errors.push((kind_and_reason, text));
+        self
+    }
+
     /// The toast of a successful submit: `toast.saved` for an update, else `toast.created`.
     fn default_toast(&self) -> Text {
         if self.update {
@@ -1192,7 +1231,7 @@ impl Form {
 
     pub(crate) fn json(&self, cx: &Cx<'_>, resource: &Resource) -> Value {
         let (layout, title) = match &self.layout {
-            Layout::Page => ("page", Value::Null),
+            Layout::Page => ("page", opt_text(self.title.as_ref(), cx)),
             Layout::Dialog(title) => ("dialog", title.json(cx)),
             Layout::Inline => ("inline", Value::Null),
         };
@@ -1213,6 +1252,11 @@ impl Form {
             .submit
             .clone()
             .unwrap_or_else(|| Text::key("resource.submit"));
+        let errors: Map<String, Value> = self
+            .errors
+            .iter()
+            .map(|(kind, text)| ((*kind).to_owned(), text.json(cx)))
+            .collect();
         json!({
             "kind": "form",
             "mode": if self.update { "update" } else { "create" },
@@ -1223,6 +1267,7 @@ impl Form {
             "fields": self.fields.iter().map(|field| field.json(cx)).collect::<Vec<_>>(),
             "submit": submit.json(cx),
             "success": success.json(cx),
+            "errors": errors,
         })
     }
 }

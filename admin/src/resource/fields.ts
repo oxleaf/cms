@@ -135,6 +135,7 @@ export function describeFields(
       case "link":
         options["link_types"] = field.link_types ?? ["page", "url", "email", "phone"];
         options["url_accepts_path"] = field.url_accepts_path;
+        options["with_text"] = false;
         break;
       case "date-time":
         options["precision"] = "date-time";
@@ -190,6 +191,37 @@ function blank(field: FormFieldJson): unknown {
   }
 }
 
+/** The members of a link that name its target, by link type. */
+const LINK_TARGETS: Readonly<Record<string, string | undefined>> = {
+  page: "leaf",
+  url: "url",
+  email: "email",
+  phone: "phone",
+};
+
+/**
+ * A resource's link value as the link field holds it: an action takes and returns the target
+ * alone (`{ "leaf": id }`, `{ "url": "/contact" }`), the field holds a link of that type.
+ */
+function linkOf(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || "type" in value) return value;
+  for (const [type, member = ""] of Object.entries(LINK_TARGETS)) {
+    const target = (value as Record<string, unknown>)[member];
+    if (typeof target === "string") {
+      return type === "url" ? { type, url: target, new_tab: false } : { type, [member]: target };
+    }
+  }
+  return null;
+}
+
+/** The target of a link the field holds, as the action takes it. */
+function targetOf(value: unknown): unknown {
+  if (typeof value !== "object" || value === null) return value;
+  const link = value as Record<string, unknown>;
+  const member = LINK_TARGETS[String(link["type"])];
+  return member === undefined ? value : { [member]: link[member] ?? null };
+}
+
 /** Whether a select field stores numbers: its default is one. */
 export function numericSelect(field: FormFieldJson): boolean {
   return field.type === "select" && typeof field.default === "number";
@@ -207,6 +239,7 @@ export function initialValues(
         ? (field.default ?? blank(field))
         : (memberAt(record, field.prefill) ?? blank(field));
     if (numericSelect(field) && typeof value === "number") value = String(value);
+    if (field.type === "link") value = linkOf(value);
     values[field.input] = value;
   }
   return values;
@@ -222,6 +255,7 @@ export function inputOf(
     let value = values[field.input];
     if (numericSelect(field) && typeof value === "string" && value !== "") value = Number(value);
     if (field.widget === "role_assignments") value = assignmentsOf(value);
+    if (field.type === "link") value = targetOf(value);
     const path = field.input.split(".");
     let target = out;
     for (const key of path.slice(0, -1)) {

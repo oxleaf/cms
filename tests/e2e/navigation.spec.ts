@@ -288,3 +288,91 @@ test("AC-NAV-21 an unknown leaf, asset or site shows the not-found screen with 4
     await expect(heading(page), path).toHaveText("Page not found");
   }
 });
+
+test("AC-NAV-02 an administrator's sidebar lists the panels and every management link", async ({
+  page,
+}) => {
+  await loginAs(page, "ada");
+  await page.goto("/admin/sites/demo-en/panels/pages");
+  await expect(heading(page)).toHaveText("Pages");
+
+  const links = sidebar(page).getByRole("link");
+  await expect(links).toHaveText([
+    "Pages",
+    "News",
+    "Categories",
+    "Main menu",
+    "Settings",
+    "Assets",
+    "Redirects",
+    "Trash",
+    "Users",
+    "Audit log",
+  ]);
+  const order = await sidebar(page).evaluate((nav) =>
+    [...nav.querySelectorAll("h2, a")].map((element) =>
+      element.tagName === "H2" ? `# ${element.textContent ?? ""}` : (element.textContent ?? ""),
+    ),
+  );
+  expect(order.indexOf("# Content")).toBeLessThan(order.indexOf("Pages"));
+  expect(order.indexOf("# Data")).toBeGreaterThan(order.indexOf("News"));
+  expect(order.indexOf("# Data")).toBeLessThan(order.indexOf("Categories"));
+  await expect(sidebar(page).getByRole("link", { name: "Pages" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+});
+
+test("AC-NAV-03 an editor's sidebar has no Trash, Users or Audit log", async ({ page }) => {
+  await loginAs(page, "eddie");
+  await page.goto("/admin/sites/demo-en/panels/pages");
+  await expect(heading(page)).toHaveText("Pages");
+
+  await expect(sidebar(page).getByRole("link")).toHaveText([
+    "Pages",
+    "News",
+    "Categories",
+    "Main menu",
+    "Settings",
+    "Assets",
+    "Redirects",
+  ]);
+  for (const name of ["Trash", "Users", "Audit log"]) {
+    await expect(sidebar(page).getByRole("link", { name })).toHaveCount(0);
+  }
+});
+
+test("AC-NAV-22 a panel-limited editor lands on her panel and is denied the others", async ({
+  page,
+}) => {
+  await loginAs(page, "nora");
+  await page.goto("/admin");
+
+  await expect(page).toHaveURL(/\/admin\/sites\/demo-en\/panels\/news$/);
+  await expect(heading(page)).toHaveText("News");
+  for (const name of ["News", "Assets", "Redirects"]) {
+    await expect(sidebar(page).getByRole("link", { name, exact: true })).toBeVisible();
+  }
+  for (const name of ["Pages", "Categories", "Main menu", "Settings", "Trash"]) {
+    await expect(sidebar(page).getByRole("link", { name, exact: true })).toHaveCount(0);
+  }
+
+  const response = await page.goto("/admin/sites/demo-en/panels/pages");
+  expect(response?.status()).toBe(403);
+  await expect(heading(page)).toHaveText("You don't have access to this page");
+});
+
+test("AC-PERM-01 the permission-denied screen keeps the sidebar and links home", async ({
+  page,
+}) => {
+  await loginAs(page, "eddie");
+  await page.goto("/admin/audit");
+
+  await expect(heading(page)).toHaveText("You don't have access to this page");
+  await expect(page.getByRole("link", { name: "Go to the admin home" })).toHaveAttribute(
+    "href",
+    "/admin",
+  );
+  await expect(sidebar(page)).toBeVisible();
+  await expect(sidebar(page).getByRole("link", { name: "Pages" })).toBeVisible();
+});

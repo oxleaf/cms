@@ -12,6 +12,7 @@
       "audit_target": "user",
       "create": {
         "action": "user_invite",
+        "errors": {},
         "fields": [
           {
             "default": null,
@@ -109,7 +110,9 @@
             "key": "users.invited"
           }
         },
-        "title": null,
+        "title": {
+          "key": "users.invite"
+        },
         "version": null
       },
       "detail": {
@@ -281,6 +284,11 @@
               {
                 "form": {
                   "action": "user_update",
+                  "errors": {
+                    "conflict:last_administrator": {
+                      "key": "users.lastAdmin"
+                    }
+                  },
                   "fields": [
                     {
                       "default": null,
@@ -313,7 +321,7 @@
                       "options": null,
                       "prefill": "assignments",
                       "relation": null,
-                      "required": true,
+                      "required": false,
                       "type": "widget",
                       "url_accepts_path": false,
                       "widget": "role_assignments"
@@ -1134,6 +1142,7 @@
             "errors": {},
             "form": {
               "action": "token_create",
+              "errors": {},
               "fields": [
                 {
                   "default": null,
@@ -1213,7 +1222,7 @@
                   },
                   "prefill": "expires_in_days",
                   "relation": null,
-                  "required": false,
+                  "required": true,
                   "type": "select",
                   "url_accepts_path": false,
                   "widget": null
@@ -1469,7 +1478,25 @@
             "link": null,
             "member": "target",
             "null_text": null,
-            "secondary": null,
+            "secondary": {
+              "template": null,
+              "text": {
+                "args": {
+                  "n": {
+                    "row": "details.count"
+                  }
+                },
+                "key": "trash.emptiedItem"
+              },
+              "when": {
+                "eq": [
+                  {
+                    "row": "code"
+                  },
+                  "trash_emptied"
+                ]
+              }
+            },
             "site_member": "site",
             "sort": null,
             "source": null,
@@ -1693,6 +1720,7 @@
       "audit_target": "redirect",
       "create": {
         "action": "redirect_create",
+        "errors": {},
         "fields": [
           {
             "default": null,
@@ -1959,6 +1987,7 @@
             "errors": {},
             "form": {
               "action": "redirect_update",
+              "errors": {},
               "fields": [
                 {
                   "default": null,
@@ -2169,7 +2198,25 @@
             "link": null,
             "member": "label",
             "null_text": null,
-            "secondary": null,
+            "secondary": {
+              "template": null,
+              "text": {
+                "args": {
+                  "n": {
+                    "row": "child_count"
+                  }
+                },
+                "key": "trash.children"
+              },
+              "when": {
+                "ne": [
+                  {
+                    "row": "child_count"
+                  },
+                  0
+                ]
+              }
+            },
             "site_member": null,
             "sort": null,
             "source": null,
@@ -2186,7 +2233,9 @@
             "kind": "label",
             "link": null,
             "member": "content_type",
-            "null_text": null,
+            "null_text": {
+              "key": "trash.typeAsset"
+            },
             "secondary": null,
             "site_member": null,
             "sort": null,
@@ -2300,7 +2349,7 @@
                 [
                   "asset",
                   {
-                    "key": "trash.kind.asset"
+                    "key": "nav.assets"
                   }
                 ]
               ]

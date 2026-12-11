@@ -133,7 +133,8 @@ function SiteSwitcher({ place, collapsed }: { place: SitePlace; collapsed: boole
       trigger={
         <>
           <span className={clsx("flex min-w-0 flex-1 flex-col", collapsed && "sr-only")}>
-            <span className="truncate text-xs text-muted">{place.group.name}</span>
+            {/* The space keeps the visible text "{group} {site}" inside the accessible name. */}
+            <span className="truncate text-xs text-muted">{`${place.group.name} `}</span>
             <span className="truncate text-base font-medium text-text">{place.site.name}</span>
           </span>
           <Icon icon={ChevronsUpDown} name="chevrons-up-down" />
