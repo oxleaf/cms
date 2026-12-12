@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { expect, test } from "./fixture.ts";
+import type { Page } from "./fixture.ts";
+import { expect, expectNoSeriousA11yViolations, ids, loginAs, test } from "./fixture.ts";
 
 function brandFile(name: string): Buffer {
   return readFileSync(fileURLToPath(new URL(`../../docs/brand/${name}`, import.meta.url)));
@@ -48,3 +49,39 @@ test("AC-ATHEME-10 the sign-in logo follows the colour scheme", async ({ browser
     }
   }
 });
+
+/** Opens an admin screen and waits for its heading. */
+async function openScreen(page: Page, url: string, title: string): Promise<void> {
+  await page.goto(url);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+}
+
+test(
+  "AC-ATHEME-09 the dark theme passes the axe scan on five screens",
+  { tag: "@a11y" },
+  async ({ page }) => {
+    await loginAs(page, "ada");
+    await openScreen(page, "/admin/account", "Account settings");
+    await page
+      .getByRole("radiogroup", { name: "Theme" })
+      .getByRole("radio", { name: "Dark" })
+      .check();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+
+    const screens = [
+      ["/admin/account", "Account settings"],
+      ["/admin/sites/demo-en/panels/pages", "Pages"],
+      [`/admin/assets/${ids["asset.heroMountains"] ?? ""}`, "hero-mountains.jpg"],
+      ["/admin/trash", "Trash"],
+      ["/admin/users", "Users"],
+    ] as const;
+    for (const [url, title] of screens) {
+      await test.step(`axe: ${title} in dark`, async () => {
+        await openScreen(page, url, title);
+        await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+        await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toBeVisible();
+        await expectNoSeriousA11yViolations(page);
+      });
+    }
+  },
+);

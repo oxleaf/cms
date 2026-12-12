@@ -436,6 +436,7 @@
   "nav.contentRoot": "Content",
   "nav.expand": "Expand sidebar",
   "nav.main": "Main",
+  "nav.narrowScreen": "The Oxleaf admin is designed for screens at least 1024 pixels wide.",
   "nav.redirects": "Redirects",
   "nav.roles": "Roles",
   "nav.search": "Search",

@@ -160,7 +160,7 @@ function Creator({
           </Button>
         ) : null}
       </div>
-      <div className="flex flex-col gap-6 lg:flex-row">
+      <div className="flex flex-col gap-6 xl:flex-row">
         <div className="flex max-w-3xl min-w-0 flex-1 flex-col">
           <LeafFormView
             form={form}
@@ -171,7 +171,7 @@ function Creator({
             leaf={null}
           />
         </div>
-        <aside aria-label={t("leaf.details")} className="flex w-full flex-col gap-4 lg:w-80">
+        <aside aria-label={t("leaf.details")} className="flex w-full flex-col gap-4 xl:w-80">
           <div className="rounded-lg border border-border-default bg-surface p-4">
             <p className="text-base text-muted">{t("leaf.notSaved")}</p>
           </div>

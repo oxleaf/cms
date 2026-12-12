@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { blockOf, type BlockDescription, type FieldDescription } from "../../data/schema";
 import { pickLabel, t, useLanguage, type Language } from "../../i18n";
 import { Icon } from "../../ui/Icon";
+import { VisualText } from "../../ui/VisualText";
 import { AnchoredPopover } from "../../ui/Popover";
 import { INPUT } from "../fields/styles";
 import { useFormContext } from "../Field";
@@ -244,9 +245,13 @@ function Body({
                       {pickLabel(block.label, language)}
                     </span>
                     {description === null ? null : (
-                      <span id={`${optionId}-description`} className="text-sm text-muted">
-                        {description}
-                      </span>
+                      <>
+                        {/* The option is named by its label and described by this. */}
+                        <span id={`${optionId}-description`} className="sr-only">
+                          {description}
+                        </span>
+                        <VisualText className="text-sm text-muted" text={description} />
+                      </>
                     )}
                   </span>
                 </div>

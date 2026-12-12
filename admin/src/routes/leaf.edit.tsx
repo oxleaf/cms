@@ -764,7 +764,7 @@ function Editor({
       <ConflictBanner conflict={conflict} />
       <div
         ref={splitRef}
-        className={clsx("flex", pane.open ? "items-start" : "flex-col gap-6 lg:flex-row")}
+        className={clsx("flex", pane.open ? "items-start" : "flex-col gap-6 xl:flex-row")}
       >
         <div
           className={clsx(
@@ -822,7 +822,7 @@ function Editor({
           aria-label={t("leaf.details")}
           className={clsx(
             "flex flex-col gap-4",
-            !pane.open && "w-full lg:w-80",
+            !pane.open && "w-full xl:w-80",
             pane.open &&
               (detailsOpen
                 ? "fixed top-24 right-6 bottom-6 z-20 w-80 overflow-y-auto rounded-lg border border-border-default bg-bg p-4 shadow-lg"
@@ -852,7 +852,7 @@ function Editor({
                   href={doc.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="text-base text-accent underline"
+                  className="text-base leading-6 text-accent underline"
                 >
                   {t("leaf.viewLive")}
                 </a>
@@ -866,7 +866,7 @@ function Editor({
             dirty={dirty}
             options={{ doc, title, data, toasts, schema, onError: onFailure }}
           />
-          <Link to={`/admin/sites/${site}/leaves/${doc.leaf}/revisions`}>
+          <Link to={`/admin/sites/${site}/leaves/${doc.leaf}/revisions`} className="leading-6">
             {t("leaf.historyCount", { n: revisionCount })}
           </Link>
           {slots.filter((slot) => slot.kind === "card").map(slotView)}
@@ -1042,7 +1042,7 @@ function DisabledState({
           </Button>
         ) : null}
         {elsewhere === undefined || elsewhereName === null ? null : (
-          <Link to={`/admin/sites/${elsewhere.site}/leaves/${doc.leaf}`}>
+          <Link to={`/admin/sites/${elsewhere.site}/leaves/${doc.leaf}`} className="leading-6">
             {t("sites.openVersion", { site: elsewhereName })}
           </Link>
         )}

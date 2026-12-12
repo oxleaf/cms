@@ -14,6 +14,8 @@ export interface TreeNode {
   parentId: string | null;
   /** The id of the element that names the item. */
   labelledBy: string;
+  /** The ids of the elements that describe the item, separated by spaces. */
+  describedBy?: string;
   /** The item is the selected one of a tree that has a selection (`aria-selected`). */
   selected?: boolean;
 }
@@ -124,6 +126,7 @@ export function Tree({
           aria-busy={node.busy === true ? true : undefined}
           aria-selected={node.selected}
           aria-labelledby={node.labelledBy}
+          aria-describedby={node.describedBy}
           tabIndex={node.id === active ? 0 : -1}
           data-tree-id={node.id}
           onFocus={(event) => {

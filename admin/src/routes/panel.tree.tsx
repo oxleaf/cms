@@ -30,6 +30,7 @@ import { SearchInput } from "../ui/SearchInput";
 import { StatusBadge, type Status } from "../ui/StatusBadge";
 import { useToasts } from "../ui/Toast";
 import { Tree, type TreeNode } from "../ui/Tree";
+import { VisualText } from "../ui/VisualText";
 import { Link } from "../ui/Link";
 
 /** One row of `tree_list`. */
@@ -206,6 +207,7 @@ export default function View({ props }: ViewProps) {
         // An expanded item whose children are not loaded yet is loading them.
         busy: !searching && state === true && !cache.has(row.leaf),
         labelledBy: `tree-title-${row.leaf}`,
+        describedBy: `tree-type-${row.leaf} tree-status-${row.leaf}`,
       });
       if (state === true) {
         // The size of a level is its number of children, also before all of them are loaded.
@@ -677,6 +679,8 @@ export default function View({ props }: ViewProps) {
       row.children_panel === null || row.children_panel === undefined || schema === null
         ? null
         : panelOf(schema, group, row.children_panel);
+    const openIn =
+      childPanel === null ? "" : t("tree.openIn", { panel: pickLabel(childPanel.label, language) });
     return (
       <div
         className="flex h-9 items-center gap-2 rounded-md pr-2 hover:bg-surface-sunken"
@@ -711,16 +715,21 @@ export default function View({ props }: ViewProps) {
         >
           {title}
         </span>
-        <span className="text-sm text-muted">{typeLabel(row.content_type)}</span>
-        <StatusBadge status={row.status} />
+        {/* The item is named by its title; the rest of the row describes it (`VisualText`). */}
+        <span id={`tree-type-${row.leaf}`} className="sr-only">
+          {typeLabel(row.content_type)}
+        </span>
+        <VisualText className="text-sm text-muted" text={typeLabel(row.content_type)} />
+        <StatusBadge status={row.status} textId={`tree-status-${row.leaf}`} />
         <span className="flex-1" />
         {childPanel === null ? null : (
           <Link
             to={`/admin/sites/${site}/panels/${childPanel.handle}`}
             tabIndex={-1}
+            aria-label={openIn}
             className="text-sm"
           >
-            {t("tree.openIn", { panel: pickLabel(childPanel.label, language) })}
+            <VisualText text={openIn} />
           </Link>
         )}
         <Menu

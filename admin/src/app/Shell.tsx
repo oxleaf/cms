@@ -1,6 +1,9 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { screenErrorView } from "../data/errors";
 import { t } from "../i18n";
+import { SUPPORTED, useMediaQuery } from "../lib/media";
+import { Banner } from "../ui/Banner";
+import { Button } from "../ui/Button";
 import { useAdminRouter, type ScreenState } from "./adminRouter";
 import { useChrome } from "./chromeLoader";
 import { Crash, ErrorBoundary } from "./ErrorBoundary";
@@ -21,6 +24,25 @@ const ERROR_VIEWS = {
   not_allowed: "error.not_allowed",
   load: "error.load",
 } as const;
+
+/** Below the narrowest supported viewport: a note that the admin is made for wider screens. */
+function NarrowScreenBanner() {
+  const supported = useMediaQuery(SUPPORTED);
+  const [dismissed, setDismissed] = useState(false);
+  if (supported || dismissed) return null;
+  return (
+    <Banner>
+      <span className="flex-1">{t("nav.narrowScreen")}</span>
+      <Button
+        onClick={() => {
+          setDismissed(true);
+        }}
+      >
+        {t("common.dismiss")}
+      </Button>
+    </Banner>
+  );
+}
 
 /** The public screens: no sidebar and no header. */
 function isPublic(screen: string | null): boolean {
@@ -95,8 +117,9 @@ export function Shell() {
       <main
         id="main"
         tabIndex={-1}
-        className="flex min-h-screen items-center justify-center bg-bg p-4"
+        className="flex min-h-screen flex-col items-center justify-center gap-4 bg-bg p-4"
       >
+        <NarrowScreenBanner />
         {content}
       </main>
     );
@@ -120,6 +143,9 @@ export function Shell() {
         <div className="flex min-w-0 flex-1 flex-col">
           {chrome === null ? null : <chrome.Header />}
           <main id="main" tabIndex={-1} className="flex-1 p-6 outline-none">
+            <div className="mb-4 empty:hidden">
+              <NarrowScreenBanner />
+            </div>
             {content}
           </main>
         </div>

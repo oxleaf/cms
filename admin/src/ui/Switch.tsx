@@ -21,9 +21,9 @@ export function Switch({
           onCheckedChange(next);
         }}
         disabled={disabled}
-        className="relative inline-flex h-5 w-9 items-center rounded-full border border-border-strong bg-surface-sunken data-checked:bg-accent"
+        className="relative inline-flex h-6 w-10 items-center rounded-full border border-border-strong bg-surface-sunken data-checked:bg-accent"
       >
-        <Base.Thumb className="size-4 translate-x-0.5 rounded-full bg-surface shadow-raised transition-transform duration-(--duration-fast) data-checked:translate-x-4" />
+        <Base.Thumb className="size-5 translate-x-0.5 rounded-full bg-surface shadow-raised transition-transform duration-(--duration-fast) data-checked:translate-x-4" />
       </Base.Root>
       {children}
     </label>

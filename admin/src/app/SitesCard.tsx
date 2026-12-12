@@ -294,7 +294,7 @@ export function SitesCard({
                 {entry.site === site ? (
                   <span className="text-sm text-muted">{t("sites.current")}</span>
                 ) : (
-                  <Link to={`/admin/sites/${entry.site}/leaves/${doc.leaf}`}>
+                  <Link to={`/admin/sites/${entry.site}/leaves/${doc.leaf}`} className="leading-6">
                     {t("sites.openVersion", { site: name })}
                   </Link>
                 )}

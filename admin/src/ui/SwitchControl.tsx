@@ -23,7 +23,7 @@ export const SwitchControl = forwardRef<
         if (!event.defaultPrevented) onCheckedChange(!checked);
       }}
       className={clsx(
-        "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border border-border-strong bg-surface-sunken transition-colors duration-(--duration-fast) aria-checked:bg-accent disabled:opacity-60",
+        "relative inline-flex h-6 w-10 shrink-0 items-center rounded-full border border-border-strong bg-surface-sunken transition-colors duration-(--duration-fast) aria-checked:bg-accent disabled:opacity-60",
         className,
       )}
       {...rest}
@@ -31,7 +31,7 @@ export const SwitchControl = forwardRef<
       <span
         aria-hidden="true"
         className={clsx(
-          "size-4 rounded-full bg-surface shadow-raised transition-transform duration-(--duration-fast)",
+          "size-5 rounded-full bg-surface shadow-raised transition-transform duration-(--duration-fast)",
           checked ? "translate-x-4" : "translate-x-0.5",
         )}
       />

@@ -28,7 +28,7 @@ export function Breadcrumbs({ label, items }: { label: string; items: readonly C
               ) : item.to === undefined ? (
                 <span className="truncate">{item.label}</span>
               ) : (
-                <Link to={item.to} className="truncate text-muted hover:text-text">
+                <Link to={item.to} className="truncate leading-6 text-muted hover:text-text">
                   {item.label}
                 </Link>
               )}

@@ -436,6 +436,7 @@
   "nav.contentRoot": "Content",
   "nav.expand": "Zijbalk uitklappen",
   "nav.main": "Hoofdnavigatie",
+  "nav.narrowScreen": "Het beheer van Oxleaf is gemaakt voor schermen van minstens 1024 pixels breed.",
   "nav.redirects": "Doorverwijzingen",
   "nav.roles": "Rollen",
   "nav.search": "Zoeken",

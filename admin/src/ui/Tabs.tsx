@@ -40,6 +40,9 @@ export function Tabs<V extends string>({
             className="inline-flex h-9 items-center gap-1.5 border-b-2 border-transparent text-base text-muted data-active:border-accent data-active:text-text"
           >
             {tab.label}
+            {/* A space keeps the label and the count apart in the tab's visible text, which its
+                name ("SEO, 1 problem") holds. */}
+            {tab.badge === undefined || tab.badge === null ? null : " "}
             {tab.badge === undefined || tab.badge === null ? null : (
               <span
                 aria-hidden="true"

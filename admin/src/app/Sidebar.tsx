@@ -19,6 +19,7 @@ import { DescriptionContext } from "../data/resources";
 import { panelSections, useSchema, type PanelKind, type SitePlace } from "../data/schema";
 import { useSession, useSessionStore } from "../data/session";
 import { pickLabel, t, useLanguage } from "../i18n";
+import { useMediaQuery, WIDE } from "../lib/media";
 import { UI_STATE_DEBOUNCE_MS } from "../lib/timing";
 import { Icon } from "../ui/Icon";
 import { RadioMenu } from "../ui/Menu";
@@ -235,7 +236,14 @@ export function Sidebar() {
   const place = useCurrentSite();
   const screen = useAdminRouter().useScreen();
   const { nav } = useContext(DescriptionContext);
-  const [collapsed, setCollapsed] = useState(session?.ui_state.sidebar_collapsed ?? false);
+  const [stored, setCollapsed] = useState(session?.ui_state.sidebar_collapsed ?? false);
+  // Below 1280 pixels the sidebar starts collapsed whatever the stored preference, and expanding
+  // it lays it over the content until the next screen.
+  const wide = useMediaQuery(WIDE);
+  // The screen on which the overlay was opened: another screen closes it.
+  const [overlayOn, setOverlayOn] = useState<ScreenState | null>(null);
+  const overlay = !wide && overlayOn === screen;
+  const collapsed = wide ? stored : !overlay;
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () => () => {
@@ -245,6 +253,10 @@ export function Sidebar() {
   );
 
   const toggle = () => {
+    if (!wide) {
+      setOverlayOn(overlay ? null : screen);
+      return;
+    }
     const next = !collapsed;
     setCollapsed(next);
     const current = store?.get();
@@ -404,15 +416,28 @@ export function Sidebar() {
     );
   }
 
-  return (
+  const sidebar = (
     <nav
       aria-label={t("nav.main")}
+      onKeyDown={(event) => {
+        if (overlay && event.key === "Escape") setOverlayOn(null);
+      }}
       className={clsx(
-        "sticky top-0 flex h-screen shrink-0 flex-col border-r border-border-default bg-surface",
+        "flex h-screen shrink-0 flex-col border-r border-border-default bg-surface",
         collapsed ? "w-14" : "w-60",
+        overlay ? "fixed top-0 left-0 z-30 shadow-modal" : "sticky top-0",
       )}
     >
       {content}
     </nav>
+  );
+  // The collapsed width stays in the layout while the expanded sidebar lies over the content.
+  return overlay ? (
+    <>
+      <div aria-hidden="true" className="w-14 shrink-0" />
+      {sidebar}
+    </>
+  ) : (
+    sidebar
   );
 }
