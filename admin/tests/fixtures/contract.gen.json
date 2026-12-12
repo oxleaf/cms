@@ -2348,6 +2348,56 @@
       },
       "output": {
         "$defs": {
+          "Problem": {
+            "description": "One validation problem: where, which message key, its arguments and its tier. It never\ncarries translated text. In JSON it is exactly\n`{ \"path\": \"summary\", \"key\": \"validation.maxLength\", \"args\": { \"max\": 300 }, \"tier\": \"save\" }`.",
+            "properties": {
+              "args": {
+                "additionalProperties": true,
+                "description": "Numbers, strings or null only.",
+                "type": "object"
+              },
+              "key": {
+                "description": "A message key ([`MESSAGE_KEYS`](super::MESSAGE_KEYS), or `validation.missingItem`).",
+                "type": "string"
+              },
+              "path": {
+                "description": "The path of the field the problem is about.",
+                "type": "string"
+              },
+              "tier": {
+                "$ref": "#/$defs/Tier",
+                "description": "Whether the problem blocks saving or only publishing."
+              }
+            },
+            "required": [
+              "path",
+              "key",
+              "args",
+              "tier"
+            ],
+            "type": "object"
+          },
+          "SkippedSite": {
+            "description": "A follower that could not take a save of the site it follows: its merged document had\nsave-blocking problems, so it kept its own (with the group's shared values).",
+            "properties": {
+              "problems": {
+                "description": "The save-tier problems of the merged document.",
+                "items": {
+                  "$ref": "#/$defs/Problem"
+                },
+                "type": "array"
+              },
+              "site": {
+                "description": "The follower's handle.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "site",
+              "problems"
+            ],
+            "type": "object"
+          },
           "Status": {
             "description": "The status of a leaf on a site. Its wire form is lowercase.\n\nThe precedence: `Disabled` when the leaf is not enabled on the site; else `Scheduled` when a\npublish is scheduled; else `Draft` without a live version; else `Published` when the working\ndraft equals the live version; else `Changed`.",
             "enum": [
@@ -2356,6 +2406,14 @@
               "changed",
               "scheduled",
               "disabled"
+            ],
+            "type": "string"
+          },
+          "Tier": {
+            "description": "The tier of a problem; wire form `save`, `publish`.",
+            "enum": [
+              "save",
+              "publish"
             ],
             "type": "string"
           }
@@ -2389,8 +2447,15 @@
             "$ref": "#/$defs/Status",
             "description": "The status of the leaf on the site after the write."
           },
+          "sync_skipped": {
+            "description": "The followers that could not take the change, each with the save-tier problems of its\nmerged document; left out when empty.",
+            "items": {
+              "$ref": "#/$defs/SkippedSite"
+            },
+            "type": "array"
+          },
           "synced_sites": {
-            "description": "The other sites whose working draft the write changed through a shared field.",
+            "description": "The other sites whose working draft the write changed: through a shared field, and the\nsites that follow this one for what following carries over.",
             "items": {
               "type": "string"
             },
@@ -3357,6 +3422,64 @@
       },
       "output": {
         "$defs": {
+          "Problem": {
+            "description": "One validation problem: where, which message key, its arguments and its tier. It never\ncarries translated text. In JSON it is exactly\n`{ \"path\": \"summary\", \"key\": \"validation.maxLength\", \"args\": { \"max\": 300 }, \"tier\": \"save\" }`.",
+            "properties": {
+              "args": {
+                "additionalProperties": true,
+                "description": "Numbers, strings or null only.",
+                "type": "object"
+              },
+              "key": {
+                "description": "A message key ([`MESSAGE_KEYS`](super::MESSAGE_KEYS), or `validation.missingItem`).",
+                "type": "string"
+              },
+              "path": {
+                "description": "The path of the field the problem is about.",
+                "type": "string"
+              },
+              "tier": {
+                "$ref": "#/$defs/Tier",
+                "description": "Whether the problem blocks saving or only publishing."
+              }
+            },
+            "required": [
+              "path",
+              "key",
+              "args",
+              "tier"
+            ],
+            "type": "object"
+          },
+          "SkippedSite": {
+            "description": "A follower that could not take a save of the site it follows: its merged document had\nsave-blocking problems, so it kept its own (with the group's shared values).",
+            "properties": {
+              "problems": {
+                "description": "The save-tier problems of the merged document.",
+                "items": {
+                  "$ref": "#/$defs/Problem"
+                },
+                "type": "array"
+              },
+              "site": {
+                "description": "The follower's handle.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "site",
+              "problems"
+            ],
+            "type": "object"
+          },
+          "Tier": {
+            "description": "The tier of a problem; wire form `save`, `publish`.",
+            "enum": [
+              "save",
+              "publish"
+            ],
+            "type": "string"
+          },
           "TranslateMode": {
             "description": "How a translation treats what the target already has. Its wire form is snake case.\n\n- `FillEmpty` (`fill_empty`): only values that are empty in the target take the source's, and\n  source items the target lacks are added; nothing the target has is removed, replaced or\n  reordered.\n- `Replace` (`replace`): every translatable value takes the source's, and the target's blocks\n  and list items become the source's.",
             "enum": [
@@ -3404,6 +3527,20 @@
           "source": {
             "description": "The site the content came from.",
             "type": "string"
+          },
+          "sync_skipped": {
+            "description": "The followers of the target that could not take the change; left out when empty.",
+            "items": {
+              "$ref": "#/$defs/SkippedSite"
+            },
+            "type": "array"
+          },
+          "synced_sites": {
+            "description": "The sites that follow the target whose working draft the write changed; left out when\nempty.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "version": {
             "description": "The target's working draft's version: one higher after a write, else the version sent.",
@@ -3782,6 +3919,56 @@
       },
       "output": {
         "$defs": {
+          "Problem": {
+            "description": "One validation problem: where, which message key, its arguments and its tier. It never\ncarries translated text. In JSON it is exactly\n`{ \"path\": \"summary\", \"key\": \"validation.maxLength\", \"args\": { \"max\": 300 }, \"tier\": \"save\" }`.",
+            "properties": {
+              "args": {
+                "additionalProperties": true,
+                "description": "Numbers, strings or null only.",
+                "type": "object"
+              },
+              "key": {
+                "description": "A message key ([`MESSAGE_KEYS`](super::MESSAGE_KEYS), or `validation.missingItem`).",
+                "type": "string"
+              },
+              "path": {
+                "description": "The path of the field the problem is about.",
+                "type": "string"
+              },
+              "tier": {
+                "$ref": "#/$defs/Tier",
+                "description": "Whether the problem blocks saving or only publishing."
+              }
+            },
+            "required": [
+              "path",
+              "key",
+              "args",
+              "tier"
+            ],
+            "type": "object"
+          },
+          "SkippedSite": {
+            "description": "A follower that could not take a save of the site it follows: its merged document had\nsave-blocking problems, so it kept its own (with the group's shared values).",
+            "properties": {
+              "problems": {
+                "description": "The save-tier problems of the merged document.",
+                "items": {
+                  "$ref": "#/$defs/Problem"
+                },
+                "type": "array"
+              },
+              "site": {
+                "description": "The follower's handle.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "site",
+              "problems"
+            ],
+            "type": "object"
+          },
           "Status": {
             "description": "The status of a leaf on a site. Its wire form is lowercase.\n\nThe precedence: `Disabled` when the leaf is not enabled on the site; else `Scheduled` when a\npublish is scheduled; else `Draft` without a live version; else `Published` when the working\ndraft equals the live version; else `Changed`.",
             "enum": [
@@ -3790,6 +3977,14 @@
               "changed",
               "scheduled",
               "disabled"
+            ],
+            "type": "string"
+          },
+          "Tier": {
+            "description": "The tier of a problem; wire form `save`, `publish`.",
+            "enum": [
+              "save",
+              "publish"
             ],
             "type": "string"
           }
@@ -3823,8 +4018,15 @@
             "$ref": "#/$defs/Status",
             "description": "The status of the leaf on the site after the write."
           },
+          "sync_skipped": {
+            "description": "The followers that could not take the change, each with the save-tier problems of its\nmerged document; left out when empty.",
+            "items": {
+              "$ref": "#/$defs/SkippedSite"
+            },
+            "type": "array"
+          },
           "synced_sites": {
-            "description": "The other sites whose working draft the write changed through a shared field.",
+            "description": "The other sites whose working draft the write changed: through a shared field, and the\nsites that follow this one for what following carries over.",
             "items": {
               "type": "string"
             },
@@ -4298,6 +4500,56 @@
       },
       "output": {
         "$defs": {
+          "Problem": {
+            "description": "One validation problem: where, which message key, its arguments and its tier. It never\ncarries translated text. In JSON it is exactly\n`{ \"path\": \"summary\", \"key\": \"validation.maxLength\", \"args\": { \"max\": 300 }, \"tier\": \"save\" }`.",
+            "properties": {
+              "args": {
+                "additionalProperties": true,
+                "description": "Numbers, strings or null only.",
+                "type": "object"
+              },
+              "key": {
+                "description": "A message key ([`MESSAGE_KEYS`](super::MESSAGE_KEYS), or `validation.missingItem`).",
+                "type": "string"
+              },
+              "path": {
+                "description": "The path of the field the problem is about.",
+                "type": "string"
+              },
+              "tier": {
+                "$ref": "#/$defs/Tier",
+                "description": "Whether the problem blocks saving or only publishing."
+              }
+            },
+            "required": [
+              "path",
+              "key",
+              "args",
+              "tier"
+            ],
+            "type": "object"
+          },
+          "SkippedSite": {
+            "description": "A follower that could not take a save of the site it follows: its merged document had\nsave-blocking problems, so it kept its own (with the group's shared values).",
+            "properties": {
+              "problems": {
+                "description": "The save-tier problems of the merged document.",
+                "items": {
+                  "$ref": "#/$defs/Problem"
+                },
+                "type": "array"
+              },
+              "site": {
+                "description": "The follower's handle.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "site",
+              "problems"
+            ],
+            "type": "object"
+          },
           "Status": {
             "description": "The status of a leaf on a site. Its wire form is lowercase.\n\nThe precedence: `Disabled` when the leaf is not enabled on the site; else `Scheduled` when a\npublish is scheduled; else `Draft` without a live version; else `Published` when the working\ndraft equals the live version; else `Changed`.",
             "enum": [
@@ -4306,6 +4558,14 @@
               "changed",
               "scheduled",
               "disabled"
+            ],
+            "type": "string"
+          },
+          "Tier": {
+            "description": "The tier of a problem; wire form `save`, `publish`.",
+            "enum": [
+              "save",
+              "publish"
             ],
             "type": "string"
           }
@@ -4339,8 +4599,15 @@
             "$ref": "#/$defs/Status",
             "description": "The status of the leaf on the site after the write."
           },
+          "sync_skipped": {
+            "description": "The followers that could not take the change, each with the save-tier problems of its\nmerged document; left out when empty.",
+            "items": {
+              "$ref": "#/$defs/SkippedSite"
+            },
+            "type": "array"
+          },
           "synced_sites": {
-            "description": "The other sites whose working draft the write changed through a shared field.",
+            "description": "The other sites whose working draft the write changed: through a shared field, and the\nsites that follow this one for what following carries over.",
             "items": {
               "type": "string"
             },
@@ -7495,6 +7762,35 @@
             ],
             "type": "object"
           },
+          "FollowState": {
+            "description": "How a follower's working draft of a leaf stands beside the followed site's.",
+            "properties": {
+              "differs": {
+                "description": "The paths whose value differs from the followed site's and is no translation, in document\norder.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "site": {
+                "description": "The followed site.",
+                "type": "string"
+              },
+              "untranslated": {
+                "description": "The paths of the texts that are still the followed site's text, in a follower of another\nlanguage, in document order.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "site",
+              "differs",
+              "untranslated"
+            ],
+            "type": "object"
+          },
           "LeafAction": {
             "description": "What a principal may do with a leaf on a site. The wire form is the lower-case name; the order\nof the variants is the order lists of leaf actions use.",
             "enum": [
@@ -7739,6 +8035,17 @@
               "object",
               "null"
             ]
+          },
+          "follows": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FollowState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only on a site that follows another site: how the working draft stands beside the\nfollowed site's (the paths that differ, and the texts that are still the followed site's\ntext). `null` for `live`, without a document on either site, and when the reader may not\nview the leaf on the followed site."
           },
           "has_children": {
             "description": "The leaf has a child the reader may view.",
@@ -10430,6 +10737,13 @@
                   "$ref": "#/$defs/Capability"
                 },
                 "type": "array"
+              },
+              "follows": {
+                "description": "The handle of the site this site follows; left out for a site that follows none.",
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "handle": {
                 "description": "The site's handle, as declared in `oxleaf.rs`: `\"demo-en\"`.",

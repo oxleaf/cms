@@ -741,3 +741,18 @@ async fn ac_sdiff_26_a_removed_site_is_breaking_and_an_added_site_safe() {
     assert_eq!(keys(&removed), [key("site.main-nl.removed", Breaking)]);
     assert_eq!(keys(&added), [key("site.main-de.added", Safe)]);
 }
+
+#[laravel::test]
+async fn ac_sdiff_27_a_field_that_stops_following_is_a_safe_change() {
+    let found = diff_base_with(diff_base::rating_not_following::configure).await;
+
+    assert_eq!(
+        found.changes,
+        [change(
+            &format!("{P}rating.follows-changed"),
+            Safe,
+            false,
+            None
+        )]
+    );
+}

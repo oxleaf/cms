@@ -177,6 +177,7 @@ async fn a_new_leaf_has_version_1_revision_1_one_audit_entry_one_event_and_one_w
             slug: "draft-idea".to_owned(),
             path: "/news/draft-idea".to_owned(),
             synced_sites: Vec::new(),
+            sync_skipped: Vec::new(),
         }
     );
     let revisions = app

@@ -45,6 +45,15 @@ fn string(meta: &ParseNestedMeta<'_>) -> syn::Result<LitStr> {
     meta.value()?.parse()
 }
 
+/// `follows = true` or `follows = false`: the literal.
+fn boolean(meta: &ParseNestedMeta<'_>) -> syn::Result<bool> {
+    let literal: Lit = meta.value()?.parse()?;
+    match literal {
+        Lit::Bool(value) => Ok(value.value),
+        other => Err(syn::Error::new(other.span(), message::FOLLOWS_LITERAL)),
+    }
+}
+
 /// The `language = "text"` pairs inside a meta item's parentheses.
 fn nested_pairs(meta: &ParseNestedMeta<'_>) -> syn::Result<Pairs> {
     let mut pairs = Pairs::new();
@@ -166,6 +175,8 @@ pub(crate) struct ContentTypeAttrs {
     pub(crate) preview: Option<Keyed<LitStr>>,
     pub(crate) page: Option<Keyed<LitStr>>,
     pub(crate) icon: Option<LitStr>,
+    /// `follows = false`: the default of the type's own fields on a site that follows another.
+    pub(crate) follows: Option<bool>,
 }
 
 impl ContentTypeAttrs {
@@ -181,6 +192,7 @@ impl ContentTypeAttrs {
                     "preview" => attrs.preview = Some(keyed(&meta, string(&meta)?)),
                     "page" => attrs.page = Some(keyed(&meta, string(&meta)?)),
                     "icon" => attrs.icon = Some(string(&meta)?),
+                    "follows" => attrs.follows = Some(boolean(&meta)?),
                     "non_routable" => {
                         flag(&meta)?;
                         attrs.non_routable = true;
@@ -310,6 +322,8 @@ pub(crate) struct FieldAttrs {
     pub(crate) headings: Option<Keyed<Vec<LitInt>>>,
     pub(crate) indexed: Option<Span>,
     pub(crate) shared: Option<Span>,
+    /// `follows = true` or `follows = false`, with the span of the key.
+    pub(crate) follows: Option<Keyed<bool>>,
     pub(crate) labels: Labels,
 }
 
@@ -389,6 +403,7 @@ impl FieldAttrs {
             }
             "tab" => self.tab = Some(keyed(meta, string(meta)?)),
             "width" => self.width = Some(string(meta)?),
+            "follows" => self.follows = Some(keyed(meta, boolean(meta)?)),
             "to" => self.to = Some(keyed(meta, paths(meta)?)),
             "accept" => self.accept = Some(keyed(meta, idents(meta)?)),
             "link_types" => self.link_types = Some(keyed(meta, idents(meta)?)),

@@ -60,6 +60,7 @@ pub(crate) struct SiteInner {
     pub(crate) origin: String,
     pub(crate) host_key: String,
     pub(crate) prefix: String,
+    pub(crate) follows: Option<String>,
 }
 
 impl Site {
@@ -127,6 +128,12 @@ impl Site {
     #[must_use]
     pub fn url(&self, path: &str) -> String {
         format!("{}{}", self.inner.origin, self.url_path(path))
+    }
+
+    /// The handle of the site this site follows; `None` when it follows none.
+    #[must_use]
+    pub fn follows(&self) -> Option<&str> {
+        self.inner.follows.as_deref()
     }
 }
 
@@ -211,6 +218,21 @@ impl SiteRegistry {
         })
     }
 
+    /// The sites that follow the site with this handle, in group order; empty when none does.
+    #[must_use]
+    pub fn followers(&self, site: &str) -> Vec<&Site> {
+        self.sites()
+            .filter(|candidate| candidate.follows() == Some(site))
+            .collect()
+    }
+
+    /// Whether a site of the group with this handle follows another site.
+    #[must_use]
+    pub(crate) fn group_has_follower(&self, group: &str) -> bool {
+        self.group(group)
+            .is_some_and(|group| group.sites().iter().any(|site| site.follows().is_some()))
+    }
+
     /// The origin of `OXLEAF_ADMIN_URL`, or of `APP_URL` when that variable is unset.
     #[must_use]
     pub fn admin_origin(&self) -> &str {
@@ -264,6 +286,7 @@ mod tests {
             origin: "https://alpha.test".to_owned(),
             host_key: "alpha.test".to_owned(),
             prefix: prefix.to_owned(),
+            follows: None,
         })
     }
 

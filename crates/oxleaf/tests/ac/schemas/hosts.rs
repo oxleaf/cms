@@ -50,6 +50,8 @@ pub struct SiteDef {
     pub name: Option<String>,
     pub locale: Option<String>,
     pub prefix: Option<String>,
+    /// The site this site follows; `None` when it follows none.
+    pub follows: Option<String>,
 }
 
 /// The registration of the schema: the content type `doc` and the site groups, in order.
@@ -64,6 +66,7 @@ fn site(handle: &str, name: &str, locale: &str, prefix: &str) -> SiteDef {
         name: Some(name.to_owned()),
         locale: Some(locale.to_owned()),
         prefix: Some(prefix.to_owned()),
+        follows: None,
     }
 }
 
@@ -136,6 +139,9 @@ impl HostsSchema {
                         }
                         if let Some(prefix) = &site.prefix {
                             builder = builder.prefix(prefix);
+                        }
+                        if let Some(follows) = &site.follows {
+                            builder = builder.follows(follows);
                         }
                         builder
                     });

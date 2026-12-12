@@ -234,7 +234,7 @@ pub(crate) struct TestModeConfig {
     /// The fixture whose registration takes the place of the app's own: `OXLEAF_FIXTURE` in test
     /// mode.
     #[env(with = read_fixture)]
-    pub(crate) fixture: Option<crate::testing::Fixture>,
+    pub(crate) fixture: Option<crate::testing::FixtureRegistration>,
 }
 
 fn read_poll_interval(env: &Env) -> Option<u32> {
@@ -281,7 +281,7 @@ fn read_test_now(env: &Env) -> Option<laravel::time::Timestamp> {
 }
 
 #[cfg(feature = "testing")]
-fn read_fixture(env: &Env) -> Option<crate::testing::Fixture> {
+fn read_fixture(env: &Env) -> Option<crate::testing::FixtureRegistration> {
     if read_test_mode(env) != Some(true) {
         return None;
     }
@@ -389,7 +389,7 @@ impl FromStr for TestNow {
 
 /// `OXLEAF_FIXTURE` as the variable holds it; `None` when it is blank.
 #[cfg(feature = "testing")]
-struct FixtureName(Option<crate::testing::Fixture>);
+struct FixtureName(Option<crate::testing::FixtureRegistration>);
 
 #[cfg(feature = "testing")]
 impl FromStr for FixtureName {
@@ -398,7 +398,7 @@ impl FromStr for FixtureName {
     fn from_str(text: &str) -> Result<Self, String> {
         match text.trim() {
             "" => Ok(Self(None)),
-            name => crate::testing::Fixture::from_name(name)
+            name => crate::testing::FixtureRegistration::from_name(name)
                 .map(|fixture| Self(Some(fixture)))
                 .ok_or_else(|| format!("unknown fixture \"{name}\"")),
         }
@@ -639,7 +639,12 @@ mod tests {
                 .parse::<laravel::time::Timestamp>()
                 .expect("a time")
         );
-        assert_eq!(on.fixture, Some(crate::testing::Fixture::Bench10k));
+        assert_eq!(
+            on.fixture,
+            Some(crate::testing::FixtureRegistration::Seed(
+                crate::testing::Fixture::Bench10k
+            ))
+        );
 
         let message = read_test_mode_section(&[
             ("OXLEAF_TEST_MODE", "1"),

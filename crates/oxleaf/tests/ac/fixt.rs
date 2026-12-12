@@ -2146,3 +2146,96 @@ async fn ac_fixt_28_the_bench_10k_seed_reads_the_same_on_sqlite_and_on_postgres(
         on_sqlite[0]
     );
 }
+
+#[laravel::test]
+async fn ac_fixt_32_the_ux_fixture_with_following_differs_only_in_its_registration() {
+    let following = crate::follow::ux_following().await;
+    let plain = TestApp::fixture(Fixture::Ux).await;
+
+    let registry = following.resolve::<oxleaf::site::SiteRegistry>();
+    assert_eq!(
+        registry.site("demo-nl").expect("demo-nl").follows(),
+        Some("demo-en")
+    );
+    let registry = plain.resolve::<oxleaf::site::SiteRegistry>();
+    assert_eq!(registry.site("demo-nl").expect("demo-nl").follows(), None);
+
+    for site in ["demo-en", "demo-nl"] {
+        let read = async |app: &TestApp| {
+            app.as_user("ada")
+                .read_json(
+                    "leaf_get",
+                    json!({ "leaf": fixture_id("leaf.about").to_string(), "site": site }),
+                )
+                .await
+                .expect("ada reads About us")
+        };
+        let with = read(&following).await;
+        let without = read(&plain).await;
+        for key in ["version", "status", "fields"] {
+            assert_eq!(with[key], without[key], "{site}: {key}");
+        }
+    }
+}
+
+#[laravel::test]
+async fn ac_fixt_33_the_starter_binary_serves_the_ux_fixture_with_following() {
+    let app = TestApp::builder()
+        .env("OXLEAF_FIXTURE", "ux-follow")
+        .build()
+        .await;
+
+    let migrated = app
+        .bin("starter")
+        .env("OXLEAF_FIXTURE", "ux-follow")
+        .args(&["migrate", "--force"])
+        .run()
+        .await;
+    let loaded = app
+        .bin("starter")
+        .env("OXLEAF_FIXTURE", "ux-follow")
+        .args(&["oxleaf:fixture:load", "ux"])
+        .run()
+        .await;
+    let described = app
+        .bin("starter")
+        .env("OXLEAF_FIXTURE", "ux-follow")
+        .args(&["oxleaf:schema:describe", "--as", "ada@oxleaf.test"])
+        .run()
+        .await;
+    let unknown = app
+        .bin("starter")
+        .env("OXLEAF_FIXTURE", "nope")
+        .args(&["oxleaf:schema:describe"])
+        .run()
+        .await;
+
+    assert_eq!(migrated.exit_code, 0, "{migrated:?}");
+    assert_eq!(loaded.exit_code, 0, "{loaded:?}");
+    assert!(
+        loaded
+            .stdout
+            .lines()
+            .any(|line| line == "loaded ux: 44 leaves, 6 assets, 8 users"),
+        "{loaded:?}"
+    );
+    assert_eq!(described.exit_code, 0, "{described:?}");
+    let view: Value = serde_json::from_str(&described.stdout).expect("the description as JSON");
+    let nl = view["site_groups"]
+        .as_array()
+        .expect("site_groups")
+        .iter()
+        .flat_map(|group| group["sites"].as_array().expect("sites").clone())
+        .find(|site| site["handle"] == "demo-nl")
+        .expect("the site demo-nl");
+    assert_eq!(nl["follows"], "demo-en", "{nl:#}");
+    assert_ne!(unknown.exit_code, 0, "{unknown:?}");
+    assert!(
+        unknown
+            .stderr
+            .lines()
+            .any(|line| line.contains("OXLEAF_FIXTURE")
+                && line.contains(r#"unknown fixture "nope""#)),
+        "{unknown:?}"
+    );
+}

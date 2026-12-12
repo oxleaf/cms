@@ -262,8 +262,10 @@ fn headings(levels: Option<&Vec<syn::LitInt>>) -> syn::Result<TokenStream> {
     Ok(quote!(::core::option::Option::Some::<&[u8]>(&[#(#levels),*])))
 }
 
-/// The definition of one declared field, built with `builder` at hand.
-fn field_def(field: &Field<'_>, tab: Option<&str>) -> syn::Result<TokenStream> {
+/// The definition of one declared field, built with `builder` at hand. `follows` is the default of
+/// the field's container: a content type's `follows`, else `true`. A shared field always follows:
+/// it is not part of following.
+fn field_def(field: &Field<'_>, tab: Option<&str>, follows: bool) -> syn::Result<TokenStream> {
     let handle = &field.handle;
     let attrs = &field.attrs;
     let label = optional_pairs(attrs.labels.label.as_ref());
@@ -271,6 +273,7 @@ fn field_def(field: &Field<'_>, tab: Option<&str>) -> syn::Result<TokenStream> {
     let required = attrs.required.is_some();
     let shared = attrs.shared.is_some();
     let indexed = attrs.indexed.is_some();
+    let follows = shared || attrs.follows.as_ref().map_or(follows, |keyed| keyed.value);
     let tab = optional_string(tab);
     let width = width(attrs.width.as_ref())?;
     let default = if attrs.default.is_some() {
@@ -289,6 +292,7 @@ fn field_def(field: &Field<'_>, tab: Option<&str>) -> syn::Result<TokenStream> {
             required: #required,
             shared: #shared,
             indexed: #indexed,
+            follows: #follows,
             tab: #tab,
             width: #width,
             default: #default,
@@ -520,9 +524,10 @@ pub(crate) fn content_type(input: &DeriveInput) -> syn::Result<TokenStream> {
         quote!(::oxleaf::__private::tab(#handle, #declared))
     });
     let first_tab = tab_handles.first().map(String::as_str);
+    let type_follows = attrs.follows.unwrap_or(true);
     let implicit_title = if title_field.is_none() {
         let tab = optional_string(first_tab);
-        quote!(::oxleaf::__private::implicit_title(#tab),)
+        quote!(::oxleaf::__private::implicit_title(#tab, #type_follows),)
     } else {
         quote!()
     };
@@ -533,7 +538,7 @@ pub(crate) fn content_type(input: &DeriveInput) -> syn::Result<TokenStream> {
                 Some(tab) => Some(tab.value.value()),
                 None => first_tab.map(str::to_owned),
             };
-            field_def(field, tab.as_deref())
+            field_def(field, tab.as_deref(), type_follows)
         })
         .collect::<syn::Result<Vec<_>>>()?;
 
@@ -612,7 +617,7 @@ pub(crate) fn block(input: &DeriveInput) -> syn::Result<TokenStream> {
     let icon = optional_owned(attrs.icon.as_ref().map(LitStr::value).as_deref());
     let field_defs = fields
         .iter()
-        .map(|field| field_def(field, None))
+        .map(|field| field_def(field, None, true))
         .collect::<syn::Result<Vec<_>>>()?;
 
     let defaults = default_functions(&fields);
@@ -676,7 +681,7 @@ pub(crate) fn field_group(input: &DeriveInput) -> syn::Result<TokenStream> {
     let label = type_label(&handle, &labels);
     let field_defs = fields
         .iter()
-        .map(|field| field_def(field, None))
+        .map(|field| field_def(field, None, true))
         .collect::<syn::Result<Vec<_>>>()?;
     let own_keyed = fields
         .iter()

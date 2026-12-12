@@ -1226,3 +1226,61 @@ async fn ac_l10n_25_enable_answers_not_found_for_another_group_and_trashed_in_th
     assert_eq!(other.kind, ErrorKind::NotFound, "{other}");
     assert_eq!(trashed.kind, ErrorKind::Trashed, "{trashed}");
 }
+
+#[laravel::test]
+async fn ac_l10n_30_a_follower_is_enabled_as_a_copy_of_the_site_it_follows() {
+    let (app, base) = crate::schemas::follow::base().await;
+    let root = app.as_user("root");
+    let created = root
+        .dispatch_json(
+            "leaf_create",
+            serde_json::json!({
+                "site": "hq-de", "content_type": "page", "parent": base.base,
+                "fields": { "title": "Spät" },
+            }),
+        )
+        .await
+        .expect("root creates the page on hq-de");
+    let leaf = created["leaf"].clone();
+    root.dispatch_json(
+        "leaf_enable",
+        serde_json::json!({ "leaf": leaf, "site": "hq-en" }),
+    )
+    .await
+    .expect("root enables it on hq-en");
+    let en = root
+        .read_json(
+            "leaf_get",
+            serde_json::json!({ "leaf": leaf, "site": "hq-en" }),
+        )
+        .await
+        .expect("root reads it on hq-en");
+    root.dispatch_json(
+        "leaf_update",
+        serde_json::json!({
+            "leaf": leaf, "site": "hq-en", "base_version": en["version"],
+            "fields": { "title": "Late" },
+        }),
+    )
+    .await
+    .expect("root saves the title on hq-en");
+
+    let enabled = root
+        .dispatch_json(
+            "leaf_enable",
+            serde_json::json!({ "leaf": leaf, "site": "shop-en" }),
+        )
+        .await
+        .expect("root enables it on shop-en");
+
+    assert_eq!(enabled["start_from"], "copy", "{enabled:#}");
+    assert_eq!(enabled["source"], "hq-en", "{enabled:#}");
+    let shop = root
+        .read_json(
+            "leaf_get",
+            serde_json::json!({ "leaf": leaf, "site": "shop-en" }),
+        )
+        .await
+        .expect("root reads it on shop-en");
+    assert_eq!(shop["fields"]["title"], "Late", "{shop:#}");
+}

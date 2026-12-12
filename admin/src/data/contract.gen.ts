@@ -1478,13 +1478,58 @@ export namespace ActionLeafCreateOutput {
    */
   status: ("draft" | "published" | "changed" | "scheduled" | "disabled")
   /**
-   * The other sites whose working draft the write changed through a shared field.
+   * The followers that could not take the change, each with the save-tier problems of its
+   * merged document; left out when empty.
+   */
+  sync_skipped?: SkippedSite[]
+  /**
+   * The other sites whose working draft the write changed: through a shared field, and the
+   * sites that follow this one for what following carries over.
    */
   synced_sites: string[]
   /**
    * The working draft's version after the write.
    */
   version: number
+  }
+  /**
+   * A follower that could not take a save of the site it follows: its merged document had
+   * save-blocking problems, so it kept its own (with the group's shared values).
+   */
+  export interface SkippedSite {
+  /**
+   * The save-tier problems of the merged document.
+   */
+  problems: Problem[]
+  /**
+   * The follower's handle.
+   */
+  site: string
+  }
+  /**
+   * One validation problem: where, which message key, its arguments and its tier. It never
+   * carries translated text. In JSON it is exactly
+   * `{ "path": "summary", "key": "validation.maxLength", "args": { "max": 300 }, "tier": "save" }`.
+   */
+  export interface Problem {
+  /**
+   * Numbers, strings or null only.
+   */
+  args: {
+  [k: string]: unknown | undefined
+  }
+  /**
+   * A message key ([`MESSAGE_KEYS`](super::MESSAGE_KEYS), or `validation.missingItem`).
+   */
+  key: string
+  /**
+   * The path of the field the problem is about.
+   */
+  path: string
+  /**
+   * Whether the problem blocks saving or only publishing.
+   */
+  tier: ("save" | "publish")
   }
 }
 
@@ -2041,9 +2086,57 @@ export namespace ActionLeafTranslateOutput {
    */
   source: string
   /**
+   * The followers of the target that could not take the change; left out when empty.
+   */
+  sync_skipped?: SkippedSite[]
+  /**
+   * The sites that follow the target whose working draft the write changed; left out when
+   * empty.
+   */
+  synced_sites?: string[]
+  /**
    * The target's working draft's version: one higher after a write, else the version sent.
    */
   version: number
+  }
+  /**
+   * A follower that could not take a save of the site it follows: its merged document had
+   * save-blocking problems, so it kept its own (with the group's shared values).
+   */
+  export interface SkippedSite {
+  /**
+   * The save-tier problems of the merged document.
+   */
+  problems: Problem[]
+  /**
+   * The follower's handle.
+   */
+  site: string
+  }
+  /**
+   * One validation problem: where, which message key, its arguments and its tier. It never
+   * carries translated text. In JSON it is exactly
+   * `{ "path": "summary", "key": "validation.maxLength", "args": { "max": 300 }, "tier": "save" }`.
+   */
+  export interface Problem {
+  /**
+   * Numbers, strings or null only.
+   */
+  args: {
+  [k: string]: unknown | undefined
+  }
+  /**
+   * A message key ([`MESSAGE_KEYS`](super::MESSAGE_KEYS), or `validation.missingItem`).
+   */
+  key: string
+  /**
+   * The path of the field the problem is about.
+   */
+  path: string
+  /**
+   * Whether the problem blocks saving or only publishing.
+   */
+  tier: ("save" | "publish")
   }
 }
 
@@ -2275,13 +2368,58 @@ export namespace ActionLeafUpdateOutput {
    */
   status: ("draft" | "published" | "changed" | "scheduled" | "disabled")
   /**
-   * The other sites whose working draft the write changed through a shared field.
+   * The followers that could not take the change, each with the save-tier problems of its
+   * merged document; left out when empty.
+   */
+  sync_skipped?: SkippedSite[]
+  /**
+   * The other sites whose working draft the write changed: through a shared field, and the
+   * sites that follow this one for what following carries over.
    */
   synced_sites: string[]
   /**
    * The working draft's version after the write.
    */
   version: number
+  }
+  /**
+   * A follower that could not take a save of the site it follows: its merged document had
+   * save-blocking problems, so it kept its own (with the group's shared values).
+   */
+  export interface SkippedSite {
+  /**
+   * The save-tier problems of the merged document.
+   */
+  problems: Problem[]
+  /**
+   * The follower's handle.
+   */
+  site: string
+  }
+  /**
+   * One validation problem: where, which message key, its arguments and its tier. It never
+   * carries translated text. In JSON it is exactly
+   * `{ "path": "summary", "key": "validation.maxLength", "args": { "max": 300 }, "tier": "save" }`.
+   */
+  export interface Problem {
+  /**
+   * Numbers, strings or null only.
+   */
+  args: {
+  [k: string]: unknown | undefined
+  }
+  /**
+   * A message key ([`MESSAGE_KEYS`](super::MESSAGE_KEYS), or `validation.missingItem`).
+   */
+  key: string
+  /**
+   * The path of the field the problem is about.
+   */
+  path: string
+  /**
+   * Whether the problem blocks saving or only publishing.
+   */
+  tier: ("save" | "publish")
   }
 }
 
@@ -2534,13 +2672,58 @@ export namespace ActionRevisionRestoreOutput {
    */
   status: ("draft" | "published" | "changed" | "scheduled" | "disabled")
   /**
-   * The other sites whose working draft the write changed through a shared field.
+   * The followers that could not take the change, each with the save-tier problems of its
+   * merged document; left out when empty.
+   */
+  sync_skipped?: SkippedSite[]
+  /**
+   * The other sites whose working draft the write changed: through a shared field, and the
+   * sites that follow this one for what following carries over.
    */
   synced_sites: string[]
   /**
    * The working draft's version after the write.
    */
   version: number
+  }
+  /**
+   * A follower that could not take a save of the site it follows: its merged document had
+   * save-blocking problems, so it kept its own (with the group's shared values).
+   */
+  export interface SkippedSite {
+  /**
+   * The save-tier problems of the merged document.
+   */
+  problems: Problem[]
+  /**
+   * The follower's handle.
+   */
+  site: string
+  }
+  /**
+   * One validation problem: where, which message key, its arguments and its tier. It never
+   * carries translated text. In JSON it is exactly
+   * `{ "path": "summary", "key": "validation.maxLength", "args": { "max": 300 }, "tier": "save" }`.
+   */
+  export interface Problem {
+  /**
+   * Numbers, strings or null only.
+   */
+  args: {
+  [k: string]: unknown | undefined
+  }
+  /**
+   * A message key ([`MESSAGE_KEYS`](super::MESSAGE_KEYS), or `validation.missingItem`).
+   */
+  key: string
+  /**
+   * The path of the field the problem is about.
+   */
+  path: string
+  /**
+   * Whether the problem blocks saving or only publishing.
+   */
+  tier: ("save" | "publish")
   }
 }
 
@@ -4176,6 +4359,13 @@ export namespace ReadLeafGetOutput {
   [k: string]: unknown | undefined
   } | null)
   /**
+   * Only on a site that follows another site: how the working draft stands beside the
+   * followed site's (the paths that differ, and the texts that are still the followed site's
+   * text). `null` for `live`, without a document on either site, and when the reader may not
+   * view the leaf on the followed site.
+   */
+  follows?: (FollowState | null)
+  /**
    * The leaf has a child the reader may view.
    */
   has_children: boolean
@@ -4300,6 +4490,25 @@ export namespace ReadLeafGetOutput {
    * The user; for a token, its owner; `None` for the system actor and an extension.
    */
   user?: (string | null)
+  }
+  /**
+   * How a follower's working draft of a leaf stands beside the followed site's.
+   */
+  export interface FollowState {
+  /**
+   * The paths whose value differs from the followed site's and is no translation, in document
+   * order.
+   */
+  differs: string[]
+  /**
+   * The followed site.
+   */
+  site: string
+  /**
+   * The paths of the texts that are still the followed site's text, in a follower of another
+   * language, in document order.
+   */
+  untranslated: string[]
   }
   /**
    * The live version: the revision that holds the same content, and when it went live.
@@ -5912,6 +6121,10 @@ export namespace ReadSchemaDescribeOutput {
    * The scoped capabilities the principal holds on this site.
    */
   capabilities: Capability[]
+  /**
+   * The handle of the site this site follows; left out for a site that follows none.
+   */
+  follows?: (string | null)
   /**
    * The site's handle, as declared in `oxleaf.rs`: `"demo-en"`.
    */

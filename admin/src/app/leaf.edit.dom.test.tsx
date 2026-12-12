@@ -8,7 +8,8 @@ import english from "../i18n/locales/en.json";
 import { createDataStub, type Answer } from "../../tests/stubs/data";
 import { FormProviders } from "../../tests/stubs/providers";
 import { createRouterStub } from "../../tests/stubs/router";
-import { uxDocument, type DocumentSnapshot } from "../../tests/ux";
+import { id, uxDocument, type DocumentSnapshot } from "../../tests/ux";
+import { AdminError } from "../data/errors";
 import View from "../routes/leaf.edit";
 
 beforeAll(() => {
@@ -249,4 +250,329 @@ test("the status card shows the status badge with its text", () => {
   const card = text.parentElement;
   if (card === null) throw new Error("no status card");
   expect(within(card).getByText("Changed", { exact: true })).toBeDefined();
+});
+
+/** A localization entry of `leaf_get`. */
+function entry(site: string, state: "enabled" | "disabled" | "absent", status: string) {
+  return {
+    site,
+    state,
+    slug: state === "absent" ? null : "x",
+    path: state === "absent" ? null : "/x",
+    url: null,
+    disabled_via: null,
+    status,
+  };
+}
+
+/**
+ * A document of a leaf as `leaf_get` answers on `site`: the snapshot of `base`, renamed to `leaf`,
+ * with the status, the version and the localization entries given.
+ */
+function docOf(
+  base: DocumentSnapshot,
+  leaf: string,
+  site: string,
+  status: string,
+  version: number | null,
+  localizations: ReturnType<typeof entry>[],
+): DocumentSnapshot {
+  const doc = structuredClone(base);
+  doc.leaf = leaf;
+  doc.site = site;
+  doc.status = status;
+  doc.version = version as number;
+  doc["localizations"] = localizations;
+  doc["problems"] = [];
+  if (version === null) {
+    doc.fields = null as unknown as DocumentSnapshot["fields"];
+    doc["draft"] = null;
+  }
+  return doc;
+}
+
+/** "More publish options" › "Publish on sites…", and the dialog it opens. */
+async function openPublishOnSites(title: string): Promise<HTMLElement> {
+  await userEvent.click(screen.getByRole("button", { name: "More publish options" }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: "Publish on sites…" }));
+  return screen.findByRole("dialog", { name: `Publish ${title} on sites` });
+}
+
+/** The row of a site in the dialog's list "Sites". */
+function row(dialog: HTMLElement, label: string): HTMLElement {
+  const list = within(dialog).getByRole("list", { name: "Sites" });
+  const found = within(list)
+    .getAllByRole("listitem")
+    .find((item) => item.textContent.includes(label));
+  if (found === undefined) throw new Error(`no row ${label}`);
+  return found;
+}
+
+/** The leaf of AC-ADATA-50: Contact, Draft at version 4 on `demo-en`, Changed at 7 on `demo-nl`. */
+function contact(site: "demo-en" | "demo-nl"): DocumentSnapshot {
+  const base = uxDocument("leaf.services@demo-en");
+  const both = [entry("demo-en", "enabled", "draft"), entry("demo-nl", "enabled", "changed")];
+  return site === "demo-en"
+    ? docOf(base, id("leaf.contact"), "demo-en", "draft", 4, both)
+    : docOf(base, id("leaf.contact"), "demo-nl", "changed", 7, both);
+}
+
+/** `leaf_get` answering the document of the site the input names. */
+function bySite(answer: (site: string) => Promise<unknown>): (input: unknown) => Promise<unknown> {
+  return (input) => answer((input as { site: string }).site);
+}
+
+/** The dispatched actions, without the reads. */
+function dispatched(data: ReturnType<typeof createDataStub>) {
+  return data.calls
+    .filter((call) => call.kind === "dispatch")
+    .map((call) => ({ name: call.name, input: call.input }));
+}
+
+test("AC-ADATA-50 Publish on sites publishes each checked site with its own version, then reloads once", async () => {
+  const { data, stub } = renderEditScreen(
+    contact("demo-en"),
+    { "demo-en": ALL, "demo-nl": ALL },
+    () => ({
+      leaf_get: bySite((site) => Promise.resolve(contact(site as "demo-en" | "demo-nl"))),
+      leaf_publish: () => Promise.resolve({ leaf: id("leaf.contact"), version: 1 }),
+    }),
+  );
+  let dispatchedAtReload = -1;
+  data.afterDispatch = async () => {
+    dispatchedAtReload = dispatched(data).length;
+    await stub.router.reload(["leaf", "access", "revision_count"]);
+  };
+
+  const dialog = await openPublishOnSites("Services");
+  await waitFor(() => {
+    expect(within(row(dialog, "English · en")).getByText("Ready")).toBeDefined();
+    expect(within(row(dialog, "Nederlands · nl")).getByText("Ready")).toBeDefined();
+  });
+  expect(within(dialog).getByRole("checkbox", { name: "Publish on English" })).toHaveProperty(
+    "ariaChecked",
+    "true",
+  );
+  expect(within(dialog).getByRole("checkbox", { name: "Publish on Nederlands" })).toHaveProperty(
+    "ariaChecked",
+    "true",
+  );
+  await userEvent.click(within(dialog).getByRole("button", { name: "Publish on 2 sites" }));
+
+  await waitFor(() => {
+    expect(stub.reloads).toHaveLength(1);
+  });
+  expect(dispatched(data)).toEqual([
+    {
+      name: "leaf_publish",
+      input: { leaf: id("leaf.contact"), site: "demo-en", base_version: 4 },
+    },
+    {
+      name: "leaf_publish",
+      input: { leaf: id("leaf.contact"), site: "demo-nl", base_version: 7 },
+    },
+  ]);
+  expect(dispatchedAtReload).toBe(2);
+});
+
+test("AC-ADATA-51 a site that fails does not stop the others, and a failed read can be tried again", async () => {
+  {
+    const { data } = renderEditScreen(
+      contact("demo-en"),
+      { "demo-en": ALL, "demo-nl": ALL },
+      () => ({
+        leaf_get: bySite((site) => Promise.resolve(contact(site as "demo-en" | "demo-nl"))),
+        leaf_publish: (input) =>
+          (input as { site: string }).site === "demo-en"
+            ? Promise.reject(new AdminError("stale_version", 409, "stale", { current_version: 5 }))
+            : Promise.resolve({ leaf: id("leaf.contact"), version: 7 }),
+      }),
+    );
+    const dialog = await openPublishOnSites("Services");
+    const submit = await within(dialog).findByRole("button", { name: "Publish on 2 sites" });
+    await waitFor(() => {
+      expect(submit).toHaveProperty("disabled", false);
+    });
+    await userEvent.click(submit);
+
+    await waitFor(() => {
+      expect(notifications()).toContain("Published on 1 of 2 sites. 1 has problems.");
+    });
+    expect(dispatched(data).map((call) => (call.input as { site: string }).site)).toEqual([
+      "demo-en",
+      "demo-nl",
+    ]);
+    expect(screen.queryByRole("dialog", { name: /changed while you were editing/ })).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    cleanup();
+  }
+  {
+    let nlReads = 0;
+    const { data } = renderEditScreen(
+      contact("demo-en"),
+      { "demo-en": ALL, "demo-nl": ALL },
+      () => ({
+        leaf_get: bySite((site) => {
+          if (site === "demo-en") return Promise.resolve(contact("demo-en"));
+          nlReads += 1;
+          return Promise.reject(new AdminError("network", 0, "Failed to fetch"));
+        }),
+      }),
+    );
+    const dialog = await openPublishOnSites("Services");
+    const alert = await within(row(dialog, "Nederlands · nl")).findByRole("alert");
+    const submit = within(dialog).getByRole("button", { name: /^Publish on/ });
+    expect(submit).toHaveProperty("disabled", true);
+    expect(nlReads).toBe(1);
+
+    await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+
+    await waitFor(() => {
+      expect(nlReads).toBe(2);
+    });
+    expect(
+      data.calls.filter(
+        (call) => call.name === "leaf_get" && (call.input as { site: string }).site === "demo-en",
+      ),
+    ).toHaveLength(1);
+  }
+});
+
+test("AC-ADATA-52 a save that a follower could not take says so in a toast that stays", async () => {
+  const menu = uxDocument("leaf.mainMenu@demo-en");
+  const skipped = [
+    {
+      site: "demo-nl",
+      problems: [{ path: "items", key: "blocks.max", args: { max: 8 }, tier: "save" }],
+    },
+  ];
+  for (const withSkipped of [true, false]) {
+    renderEditScreen(menu, { "demo-en": ALL, "demo-nl": ALL }, () => ({
+      leaf_update: () =>
+        Promise.resolve({
+          leaf: menu.leaf,
+          site: "demo-en",
+          version: menu.version + 1,
+          revision: 4,
+          status: "changed",
+          slug: menu.slug ?? "",
+          path: "/_data/main-menu",
+          synced_sites: [],
+          ...(withSkipped ? { sync_skipped: skipped } : {}),
+        }),
+    }));
+    const title = screen.getByRole("textbox", { name: "Title" });
+    await userEvent.type(title, "!");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    const region = screen.getByRole("region", { name: "Notifications" });
+    await waitFor(() => {
+      expect(screen.getByText(/^Saved at /)).toBeDefined();
+    });
+    await waitFor(() => {
+      expect(region.textContent).toContain(
+        withSkipped
+          ? "Changes saved. Nederlands could not follow: Items: Maximum of 8 reached."
+          : "Changes saved",
+      );
+    });
+    const toasts = [
+      ...within(region).queryAllByRole("alert"),
+      ...within(region).queryAllByRole("status"),
+    ];
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]?.getAttribute("role")).toBe(withSkipped ? "alert" : "status");
+    if (!withSkipped) expect(region.textContent).not.toContain("could not follow");
+    cleanup();
+  }
+});
+
+/** Team (`demo-en`, Published) for AC-ADATA-53; on `demo-nl` absent, or kept but disabled. */
+function team(site: "demo-en" | "demo-nl", nl: "absent" | "disabled"): DocumentSnapshot {
+  const base = uxDocument("leaf.services@demo-en");
+  const entries = [entry("demo-en", "enabled", "published"), entry("demo-nl", nl, "disabled")];
+  return site === "demo-en"
+    ? docOf(base, id("leaf.team"), "demo-en", "published", 3, entries)
+    : docOf(base, id("leaf.team"), "demo-nl", "disabled", nl === "absent" ? null : 2, entries);
+}
+
+test("AC-ADATA-53 a site without the page is enabled as a copy and then published", async () => {
+  {
+    const { data } = renderEditScreen(
+      team("demo-en", "absent"),
+      { "demo-en": ALL, "demo-nl": ALL },
+      () => ({
+        leaf_get: bySite((site) => Promise.resolve(team(site as "demo-en", "absent"))),
+        leaf_enable: () => Promise.resolve({ leaf: id("leaf.team"), site: "demo-nl", version: 1 }),
+        leaf_publish: () => Promise.resolve({ leaf: id("leaf.team"), version: 1 }),
+      }),
+    );
+    const dialog = await openPublishOnSites("Services");
+    const nl = await waitFor(() => {
+      const found = row(dialog, "Nederlands · nl");
+      expect(within(found).getByText("Not on Nederlands yet")).toBeDefined();
+      return found;
+    });
+    const box = within(nl).getByRole("checkbox", { name: "Enable as a copy and publish" });
+    expect(box).toHaveProperty("ariaChecked", "false");
+
+    await userEvent.click(box);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Publish on 1 site" }));
+
+    await waitFor(() => {
+      expect(dispatched(data)).toHaveLength(2);
+    });
+    expect(dispatched(data)).toEqual([
+      {
+        name: "leaf_enable",
+        input: { leaf: id("leaf.team"), site: "demo-nl", start_from: "copy" },
+      },
+      {
+        name: "leaf_publish",
+        input: { leaf: id("leaf.team"), site: "demo-nl", base_version: 1 },
+      },
+    ]);
+    cleanup();
+  }
+  {
+    renderEditScreen(team("demo-en", "disabled"), { "demo-en": ALL, "demo-nl": ALL }, () => ({
+      leaf_get: bySite((site) => Promise.resolve(team(site as "demo-en", "disabled"))),
+    }));
+    const dialog = await openPublishOnSites("Services");
+    const nl = await waitFor(() => {
+      const found = row(dialog, "Nederlands · nl");
+      expect(within(found).getByText("Not enabled on Nederlands")).toBeDefined();
+      return found;
+    });
+    expect(within(nl).getByRole("checkbox")).toHaveProperty("ariaDisabled", "true");
+  }
+});
+
+test("AC-ADATA-54 when the page cannot be enabled there, nothing is published and the screen reloads once", async () => {
+  const { data, stub } = renderEditScreen(
+    team("demo-en", "absent"),
+    { "demo-en": ALL, "demo-nl": ALL },
+    () => ({
+      leaf_get: bySite((site) => Promise.resolve(team(site as "demo-en", "absent"))),
+      leaf_enable: () =>
+        Promise.reject(new AdminError("conflict", 409, "parent", { reason: "parent_not_enabled" })),
+    }),
+  );
+  data.afterDispatch = async () => {
+    await stub.router.reload(["leaf", "access", "revision_count"]);
+  };
+  const dialog = await openPublishOnSites("Services");
+  const nl = await waitFor(() => {
+    const found = row(dialog, "Nederlands · nl");
+    expect(within(found).getByText("Not on Nederlands yet")).toBeDefined();
+    return found;
+  });
+  await userEvent.click(within(nl).getByRole("checkbox", { name: "Enable as a copy and publish" }));
+  await userEvent.click(within(dialog).getByRole("button", { name: "Publish on 1 site" }));
+
+  await waitFor(() => {
+    expect(notifications()).toContain("Published on 0 of 1 sites. 1 has problems.");
+  });
+  expect(dispatched(data).map((call) => call.name)).toEqual(["leaf_enable"]);
+  expect(stub.reloads).toHaveLength(1);
 });

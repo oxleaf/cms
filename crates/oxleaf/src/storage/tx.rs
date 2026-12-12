@@ -390,6 +390,18 @@ impl Tx {
         drafts::check_version(&mut self.exec(), leaf, site, expected).await
     }
 
+    /// Takes the row locks of every localization row of a leaf, placeholders included, in
+    /// ascending site handle order, and holds them until the `Tx` ends. On Postgres it is one
+    /// `SELECT … FOR UPDATE` ordered by the site handle; on SQLite the `Tx` is the one writer
+    /// already, so it only confirms that the leaf exists. Changes no row and no version.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` for an unknown leaf.
+    pub async fn lock_drafts(&mut self, leaf: LeafId) -> Result<(), StorageError> {
+        drafts::lock(&mut self.exec(), leaf).await
+    }
+
     /// Copies the working draft or the scheduled snapshot to the live version.
     ///
     /// # Errors

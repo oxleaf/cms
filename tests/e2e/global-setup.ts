@@ -111,6 +111,18 @@ export const PROJECTS: readonly E2eProject[] = [
     ssr: false,
     sites: UX_SITES,
   },
+  {
+    // The UX fixture with following: the `ux` seed in the registration `ux-follow`, in which
+    // `demo-nl` follows `demo-en`.
+    name: "follow",
+    appDir: "fixtures/starter",
+    binary: "target/release/starter",
+    seed: "ux",
+    fixture: "ux-follow",
+    basePort: 4700,
+    ssr: false,
+    sites: UX_SITES,
+  },
 ];
 
 export function projectNamed(name: string): E2eProject {

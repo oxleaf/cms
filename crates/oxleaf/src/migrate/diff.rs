@@ -541,6 +541,9 @@ fn field(changes: &mut Changes, prefix: &str, old: &FieldDef, new: &FieldDef) {
         (true, false) => changes.safe(format!("{prefix}.shared-removed")),
         _ => {}
     }
+    if old.follows != new.follows {
+        changes.safe(format!("{prefix}.follows-changed"));
+    }
     match (old.indexed, new.indexed) {
         (false, true) => changes.reindex(format!("{prefix}.indexed-added")),
         (true, false) => changes.safe(format!("{prefix}.indexed-removed")),

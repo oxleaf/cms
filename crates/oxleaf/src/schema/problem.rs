@@ -30,7 +30,7 @@ impl Tier {
 /// One validation problem: where, which message key, its arguments and its tier. It never
 /// carries translated text. In JSON it is exactly
 /// `{ "path": "summary", "key": "validation.maxLength", "args": { "max": 300 }, "tier": "save" }`.
-#[derive(Clone, PartialEq, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Problem {
     /// The path of the field the problem is about.
     pub path: FieldPath,

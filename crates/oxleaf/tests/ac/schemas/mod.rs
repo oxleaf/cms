@@ -17,6 +17,7 @@ pub mod broken;
 pub mod delivery_mini;
 pub mod deploy_lab;
 pub mod diff_base;
+pub mod follow;
 pub mod harness_mini;
 pub mod hosts;
 pub mod kitchen;

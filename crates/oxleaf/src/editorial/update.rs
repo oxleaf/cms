@@ -18,7 +18,8 @@ use crate::auth::LeafAction;
 use crate::delivery::redirects::Recorded;
 use crate::id::{LeafId, RevisionId};
 use crate::schema::{Applied, Fields, SchemaDescription};
-use crate::site::shared::{WriteContext, changed_shared_paths, sync_shared};
+use crate::site::follow::{SyncOutcome, sync_sites};
+use crate::site::shared::{WriteContext, changed_shared_paths};
 use crate::site::tree;
 use crate::storage::{Document, DraftWrite, LeafSummary, StorageRead as _, Version};
 
@@ -82,7 +83,7 @@ impl Action for UpdateLeaf {
         if self.fields.is_none() && self.slug.is_none() {
             return Err(nothing_to_save());
         }
-        let target = save::draft_of(cx, self.leaf, &self.site).await?;
+        let target = save::locked_draft_of(cx, self.leaf, &self.site).await?;
         let changes_shared = self.changes_shared(cx.schema(), &target);
         cx.access()
             .update(cx.principal(), self.leaf, &self.site, changes_shared)
@@ -163,14 +164,17 @@ impl Action for UpdateLeaf {
         )
         .await?;
         let revision = recorded.number;
-        let synced_sites = match &applied {
+        let SyncOutcome {
+            synced_sites,
+            skipped,
+        } = match &applied {
             Some(applied) => {
                 let principal = cx.principal().clone();
                 let write = WriteContext {
                     principal: &principal,
                     autosave_run: self.autosave_run,
                 };
-                sync_shared(
+                sync_sites(
                     cx.tx(),
                     leaf,
                     &site,
@@ -180,7 +184,7 @@ impl Action for UpdateLeaf {
                 )
                 .await?
             }
-            None => Vec::new(),
+            None => SyncOutcome::default(),
         };
         let saved = cx.tx().head(leaf, &site).await?.ok_or_else(|| {
             Error::new(
@@ -201,6 +205,16 @@ impl Action for UpdateLeaf {
             synced_sites: synced_sites.clone(),
         };
         let changed_fields = applied.map(|applied| applied.changed).unwrap_or_default();
+        let mut details = json!({
+            "changed_fields": changed_fields,
+            "slug_changed": draft_slug != stored.slug,
+            "revision": revision,
+            "previous_revision": summary.draft_revision,
+            "synced_sites": synced_sites,
+        });
+        if let Some(handles) = save::skipped_handles(&skipped) {
+            details["sync_skipped"] = json!(handles);
+        }
         let audit = AuditDraft {
             target: Some(AuditTargetDraft {
                 kind: TargetKind::Leaf,
@@ -209,13 +223,7 @@ impl Action for UpdateLeaf {
             }),
             site: Some(site.clone()),
             site_group: Some(summary.site_group.clone()),
-            details: json!({
-                "changed_fields": changed_fields,
-                "slug_changed": draft_slug != stored.slug,
-                "revision": revision,
-                "previous_revision": summary.draft_revision,
-                "synced_sites": synced_sites,
-            }),
+            details,
         };
         let output = LeafSaved {
             leaf,
@@ -226,6 +234,7 @@ impl Action for UpdateLeaf {
             slug: draft_slug,
             path: saved.path.unwrap_or_default(),
             synced_sites,
+            sync_skipped: skipped,
         };
         let mut events: Vec<Box<dyn ContentEvent>> = vec![Box::new(event)];
         events.extend(redirects.events(&meta));

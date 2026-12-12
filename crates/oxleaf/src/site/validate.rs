@@ -158,6 +158,7 @@ struct Declared<'a> {
     group: &'a str,
     handle: &'a str,
     name: Option<&'a str>,
+    follows: Option<&'a str>,
     handle_valid: bool,
     locale: Option<String>,
     prefix: Option<String>,
@@ -185,6 +186,15 @@ pub(crate) fn build_registry(
     }
     let mut group_handles = HashSet::new();
     let mut site_handles = HashSet::new();
+    // Every declared site by handle (the first declaration wins): its group and whom it follows.
+    let mut every_site: HashMap<&str, (&str, Option<&str>)> = HashMap::new();
+    for group in registration.site_groups() {
+        for site in group.sites() {
+            every_site
+                .entry(site.handle())
+                .or_insert((group.handle(), site.declared_follows()));
+        }
+    }
     for group in registration.site_groups() {
         let handle = group.handle();
         if !is_type_handle(handle) {
@@ -266,10 +276,14 @@ pub(crate) fn build_registry(
                     ),
                 ));
             }
+            if let Some(followed) = site.declared_follows() {
+                errors.extend(follows_error(site_handle, handle, followed, &every_site));
+            }
             declared.push(Declared {
                 group: handle,
                 handle: site_handle,
                 name: site.declared_name(),
+                follows: site.declared_follows(),
                 handle_valid,
                 locale,
                 prefix,
@@ -374,6 +388,51 @@ pub(crate) fn build_registry(
 
 const TYPE_HANDLE: &str = "lowercase kebab-case such as \"demo-en\", at most 64 characters";
 
+/// The error of a site of `group` that follows `followed`, if any: an unknown handle, itself, a
+/// site of another group, or a site that follows a site itself (following has one level).
+fn follows_error(
+    site: &str,
+    group: &str,
+    followed: &str,
+    every_site: &HashMap<&str, (&str, Option<&str>)>,
+) -> Option<SiteConfigError> {
+    if followed == site {
+        return Some(SiteConfigError::site(
+            code::FOLLOWS_SELF,
+            site,
+            format!("the site {site:?} follows itself"),
+        ));
+    }
+    let Some((other_group, followed_follows)) = every_site.get(followed) else {
+        return Some(SiteConfigError::site(
+            code::FOLLOWS_UNKNOWN,
+            site,
+            format!("the site {site:?} follows {followed:?}, which is no site"),
+        ));
+    };
+    if *other_group != group {
+        return Some(SiteConfigError::site(
+            code::FOLLOWS_OTHER_GROUP,
+            site,
+            format!(
+                "the site {site:?} of the group {group:?} follows {followed:?} of the group \
+                 {other_group:?}; a site follows a site of its own group"
+            ),
+        ));
+    }
+    if followed_follows.is_some() {
+        return Some(SiteConfigError::site(
+            code::FOLLOWS_CHAIN,
+            site,
+            format!(
+                "the site {site:?} follows {followed:?}, which follows a site itself; following \
+                 has one level"
+            ),
+        ));
+    }
+    None
+}
+
 /// The origin of `APP_URL`, whose path is ignored. Unset (or empty) it is the framework's
 /// default `APP_URL`, the URL the framework then serves the app at.
 fn app_origin(environment: &SiteEnvironment) -> Result<Option<Origin>, super::origin::OriginError> {
@@ -469,6 +528,7 @@ fn groups(registration: &Oxleaf, declared: Vec<Declared<'_>>) -> Vec<SiteGroup> 
                         origin: origin.origin,
                         host_key: origin.host_key,
                         prefix,
+                        follows: site.follows.map(str::to_owned),
                     })
                 })
                 .collect();

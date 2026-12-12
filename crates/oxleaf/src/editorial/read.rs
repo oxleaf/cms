@@ -25,6 +25,7 @@ use crate::id::{AssetId, LeafId};
 use crate::query::{Load, OrderBy, OrderKey, Page, QuerySpec, ReadScope, SystemKey, TreeSet};
 use crate::schema::{ExcludedBranch, Fields, PanelKind, PanelRoot, Problem, RefTarget};
 use crate::search::{LeafSearch, MatchTier};
+use crate::site::follow::FollowState;
 use crate::site::tree::{self, TreeRoot};
 use crate::site::{LocalizationState, Site};
 use crate::storage::{
@@ -215,6 +216,12 @@ pub struct LeafDetail {
     pub schedule: Option<ScheduleInfo>,
     /// One entry per site of the leaf's group, in group order.
     pub localizations: Vec<LeafLocalization>,
+    /// Only on a site that follows another site: how the working draft stands beside the
+    /// followed site's (the paths that differ, and the texts that are still the followed site's
+    /// text). `null` for `live`, without a document on either site, and when the reader may not
+    /// view the leaf on the followed site.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follows: Option<Option<FollowState>>,
     /// The problems of both tiers in the working draft: what a publish would meet. `[]` for
     /// `live` and without a document.
     pub problems: Vec<Problem>,
@@ -378,6 +385,31 @@ impl Read for LeafGet {
             .access()
             .leaf_actions(principal, self.leaf, site.handle())
             .await?;
+        let follows = match site.follows() {
+            None => None,
+            Some(followed) => Some(match self.variant {
+                LeafVariant::Live => None,
+                LeafVariant::Draft => {
+                    let may_view = cx
+                        .access()
+                        .leaf_actions(principal, self.leaf, followed)
+                        .await?
+                        .contains(&LeafAction::View);
+                    if may_view {
+                        crate::site::follow::state_of(
+                            storage,
+                            schema,
+                            cx.sites(),
+                            self.leaf,
+                            site.handle(),
+                        )
+                        .await?
+                    } else {
+                        None
+                    }
+                }
+            }),
+        };
         let schedule = schedule_of(cx, self.leaf, site.handle()).await?;
         let lifecycle = Lifecycle::of(&head, schedule.as_ref());
         let mut summary = row(cx, site, &head, has_children);
@@ -406,6 +438,7 @@ impl Read for LeafGet {
             live: lifecycle.as_ref().and_then(|lifecycle| lifecycle.live),
             schedule: lifecycle.and_then(|lifecycle| lifecycle.schedule),
             localizations,
+            follows,
             problems,
             can,
         })

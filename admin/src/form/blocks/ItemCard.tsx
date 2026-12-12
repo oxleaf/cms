@@ -3,8 +3,10 @@ import type { CSSProperties, ReactNode, Ref } from "react";
 import { t } from "../../i18n";
 import { Icon } from "../../ui/Icon";
 import { Menu, type MenuItem } from "../../ui/Menu";
+import { useSelector } from "@tanstack/react-form";
+import { itemMark } from "../follow";
 import { isVisible, useFormState } from "../model";
-import { startsWith } from "../paths";
+import { formatFieldPath, parseFieldPath, startsWith } from "../paths";
 import type { FieldPath } from "../types";
 import { useFormContext } from "../Field";
 
@@ -20,6 +22,24 @@ export function useHasProblems(path: FieldPath): boolean {
   return useFormState(form, (state) =>
     state.problems.some((problem) => startsWith(problem.path, path) && isVisible(state, problem)),
   );
+}
+
+/**
+ * The follow marker of an item's header: "Not translated" or "Differs from {site}" when a field
+ * below it shows that marker, also while the item is collapsed.
+ */
+function useItemFollowText(path: FieldPath): string | null {
+  const { form, follow } = useFormContext();
+  const pathKey = formatFieldPath(path);
+  const mark = useSelector(form.api.store, (state) =>
+    itemMark(follow?.state ?? null, parseFieldPath(pathKey), state.values, form.base),
+  );
+  useFormState(form, (state) => state.baseVersion);
+  if (mark === "untranslated") return t("field.untranslated");
+  if (mark === "differs" && follow !== null && follow !== undefined) {
+    return t("field.differs", { site: follow.siteName });
+  }
+  return null;
 }
 
 /**
@@ -62,6 +82,7 @@ export function ItemCard({
   children: ReactNode;
 }) {
   const hasProblems = useHasProblems(path);
+  const followText = useItemFollowText(path);
   return (
     <div
       ref={nodeRef}
@@ -86,6 +107,11 @@ export function ItemCard({
         )}
         <span className="text-base font-medium text-text">{label}</span>
         <span className="min-w-0 flex-1 truncate text-base text-muted">{summary}</span>
+        {followText === null ? null : (
+          <span className="inline-flex items-center rounded-sm bg-surface-sunken px-1.5 text-xs font-medium text-muted">
+            {followText}
+          </span>
+        )}
         {hasProblems ? <span className="text-sm text-danger">{t("field.hasProblems")}</span> : null}
         <button
           type="button"

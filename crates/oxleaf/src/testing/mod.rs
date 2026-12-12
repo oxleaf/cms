@@ -109,6 +109,42 @@ pub fn describe(
     crate::schema::build_description(registration)
 }
 
+/// What `OXLEAF_FIXTURE` names: the registration of a seed that lives in the crate, or `ux-follow`,
+/// the UX fixture's registration in which `demo-nl` follows `demo-en`, which serves the `ux` seed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum FixtureRegistration {
+    /// `ux` or `bench-10k`: the seed's own registration.
+    Seed(Fixture),
+    /// `ux-follow`: [`ux::configure_following`].
+    UxFollow,
+}
+
+impl FixtureRegistration {
+    /// The registration of a value of `OXLEAF_FIXTURE`.
+    pub(crate) fn from_name(name: &str) -> Option<FixtureRegistration> {
+        match name {
+            "ux-follow" => Some(FixtureRegistration::UxFollow),
+            name => Fixture::from_name(name).map(FixtureRegistration::Seed),
+        }
+    }
+
+    /// The seed the registration serves.
+    pub(crate) const fn seed(self) -> Fixture {
+        match self {
+            FixtureRegistration::Seed(fixture) => fixture,
+            FixtureRegistration::UxFollow => Fixture::Ux,
+        }
+    }
+
+    /// Registers what the value names.
+    pub(crate) fn configure(self, ox: &mut crate::Oxleaf) {
+        match self {
+            FixtureRegistration::Seed(fixture) => fixture.configure(ox),
+            FixtureRegistration::UxFollow => ux::configure_following(ox),
+        }
+    }
+}
+
 /// The seeds that live in the crate: `TestApp::fixture(Fixture::Ux)`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Fixture {

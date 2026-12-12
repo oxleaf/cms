@@ -139,6 +139,22 @@ fn group(value: &Value, at: &str) -> Result<GroupDef> {
 }
 
 fn field(value: &Value, at: &str) -> Result<FieldDef> {
+    // `follows` is the one optional member: a field object without it follows.
+    let follows = match value.get("follows") {
+        None => true,
+        Some(Value::Bool(false)) => false,
+        Some(_) => return Err(format!("{at}.follows must be false when it is present")),
+    };
+    let stripped;
+    let value = match value.as_object() {
+        Some(members) if members.contains_key("follows") => {
+            let mut members = members.clone();
+            members.remove("follows");
+            stripped = Value::Object(members);
+            &stripped
+        }
+        _ => value,
+    };
     let mut object = Object::new(
         value,
         at,
@@ -177,6 +193,7 @@ fn field(value: &Value, at: &str) -> Result<FieldDef> {
         shared,
         indexed,
         implicit,
+        follows,
         tab,
         width,
         default,

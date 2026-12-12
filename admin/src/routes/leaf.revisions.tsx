@@ -51,7 +51,10 @@ function numberOf(side: SideDoc | null, doc: LeafDoc): number | null {
   return doc.draft?.revision ?? null;
 }
 
-/** "#{n} · {event}", with "Restored from #{m}" and "Copied from {site}". */
+/**
+ * "#{n} · {event}", with "Restored from #{m}", "Copied from {site}" and "Updated from {site}" (a save
+ * on another site that reached this one: a shared field, or the site this site follows).
+ */
 function eventText(revision: Revision, schema: SchemaDescription): string {
   const detail = revision.detail;
   let event = tEnum("revision.event", revision.event);
@@ -60,6 +63,9 @@ function eventText(revision: Revision, schema: SchemaDescription): string {
   } else if (revision.event === "copied" && typeof detail["from_site"] === "string") {
     const site = detail["from_site"];
     event = t("revisions.copiedFrom", { site: siteOf(schema, site)?.site.name ?? site });
+  } else if (revision.event === "updated" && typeof detail["synced_from"] === "string") {
+    const site = detail["synced_from"];
+    event = t("revisions.event.updatedFrom", { site: siteOf(schema, site)?.site.name ?? site });
   }
   return t("revisions.item", { n: revision.number, event });
 }

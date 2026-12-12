@@ -12,6 +12,7 @@ use crate::action::{ActionCx, Error, ErrorData, ErrorKind, Handle};
 use crate::audit::ActorRef;
 use crate::id::LeafId;
 use crate::schema::{Applied, ApplyError, ContentTypeDef, Fields, Problem};
+use crate::site::follow::SkippedSite;
 use crate::site::tree::unknown_content_type;
 use crate::storage::{
     Document, LeafSummary, Stamp, StampNames, StorageError, StorageRead as _, Tx, Variant, Version,
@@ -34,8 +35,13 @@ pub struct LeafSaved {
     pub slug: String,
     /// The localization's current path.
     pub path: String,
-    /// The other sites whose working draft the write changed through a shared field.
+    /// The other sites whose working draft the write changed: through a shared field, and the
+    /// sites that follow this one for what following carries over.
     pub synced_sites: Vec<String>,
+    /// The followers that could not take the change, each with the save-tier problems of its
+    /// merged document; left out when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sync_skipped: Vec<SkippedSite>,
 }
 
 /// The localization a write of the working draft targets, in the tree or in the trash.
@@ -85,6 +91,30 @@ pub(super) async fn draft_of(
         _ => None,
     };
     Ok(Draft { summary, document })
+}
+
+/// [`draft_of`] for an action that writes the working draft: in a site group with a follower it
+/// first takes the row locks of the leaf's localizations (`follow::lock`), so the draft it reads
+/// is the draft that gets written.
+///
+/// # Errors
+///
+/// The errors of [`draft_of`]; the storage errors of the lock.
+pub(super) async fn locked_draft_of(
+    cx: &mut ActionCx<'_>,
+    leaf: LeafId,
+    site: &Handle,
+) -> Result<Draft, Error> {
+    if cx.sites().site(site).is_none() {
+        return Err(Error::not_found("site", site.as_str()));
+    }
+    crate::site::follow::lock_on(cx.tx(), leaf, site).await?;
+    draft_of(cx, leaf, site).await
+}
+
+/// The audit detail of the followers a sync skipped: their handles, or `None` when there are none.
+pub(super) fn skipped_handles(skipped: &[SkippedSite]) -> Option<Vec<String>> {
+    (!skipped.is_empty()).then(|| skipped.iter().map(|site| site.site.clone()).collect())
 }
 
 /// The checks of the target's state that every write of a working draft runs before it looks at

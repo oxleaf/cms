@@ -145,19 +145,26 @@ pub(crate) struct Enabled {
     pub(crate) cascaded: Vec<LeafId>,
 }
 
-/// The reference site of a first enable on `site`: `source` when given, else the first site of
-/// the group, in group order, where the leaf has a localization. `None` when the leaf has none.
+/// The reference site of a first enable on a site: `source` when given; else the site that site
+/// follows (`follows`), when the leaf has a localization there; else the first site of the group,
+/// in group order, where the leaf has a localization. `None` when the leaf has none.
 pub(crate) fn reference_site<'a>(
     rows: &'a [LeafSummary],
+    follows: Option<&'a str>,
     source: Option<&'a str>,
 ) -> Option<&'a str> {
-    match source {
-        Some(source) => Some(source),
-        None => rows
-            .iter()
-            .find(|row| row.state != LocalizationState::Absent)
-            .map(|row| row.site.as_str()),
+    if let Some(source) = source {
+        return Some(source);
     }
+    let localized = |row: &&LeafSummary| row.state != LocalizationState::Absent;
+    follows
+        .and_then(|followed| {
+            rows.iter()
+                .filter(localized)
+                .find(|row| row.site == followed)
+        })
+        .or_else(|| rows.iter().find(localized))
+        .map(|row| row.site.as_str())
 }
 
 /// The checks of an `EnableLeaf` of `leaf` on `site`, in order, against the state the `Tx` sees;
@@ -231,7 +238,9 @@ pub(crate) async fn plan_enable(
             format!("The site {source} belongs to another site group than {site}."),
         ));
     }
-    let reference = reference_site(&rows, options.source).and_then(|reference| {
+    let registry = std::sync::Arc::clone(&tx.shared().sites);
+    let follows = registry.site(site).and_then(super::Site::follows);
+    let reference = reference_site(&rows, follows, options.source).and_then(|reference| {
         rows.iter()
             .find(|row| row.site == reference && row.state != LocalizationState::Absent)
     });

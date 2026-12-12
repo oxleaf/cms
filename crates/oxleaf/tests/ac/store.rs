@@ -6125,3 +6125,41 @@ async fn ac_store_59_a_draft_write_on_a_leaf_in_the_trash_is_refused() {
         "{error:?}"
     );
 }
+
+#[laravel::test]
+async fn ac_store_97_lock_drafts_holds_a_concurrent_draft_write_until_the_commit() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let storage = app.storage();
+    let about = ux_leaf(&app, "leaf.about");
+    let original = draft_of(&*storage, about, "demo-nl").await;
+    let v = version_of(&*storage, about, "demo-nl").await;
+    warm_pool(&app, 2).await;
+
+    let mut tx = storage.begin().await.expect("a transaction");
+    tx.lock_drafts(about).await.expect("the lock");
+    let writer = {
+        let storage = Arc::clone(&storage);
+        let write = eddie_writes(titled(&original, "Waited"), None);
+        tokio::spawn(async move {
+            let mut tx = storage.begin().await.expect("a transaction");
+            let written = tx.write_draft(about, "demo-nl", write).await;
+            tx.commit().await.expect("committed");
+            written
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let waited = !writer.is_finished();
+    tx.commit().await.expect("committed");
+    let written = writer.await.expect("the task ran");
+
+    assert!(waited, "the second write finished while the lock was held");
+    assert_eq!(written, Ok(plus(v, 1)));
+
+    let mut tx = storage.begin().await.expect("a transaction");
+    let unknown = tx.lock_drafts(LeafId::new()).await;
+    tx.rollback().await.expect("rolled back");
+    assert!(
+        matches!(unknown, Err(StorageError::NotFound { .. })),
+        "{unknown:?}"
+    );
+}

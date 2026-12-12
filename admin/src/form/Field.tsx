@@ -17,7 +17,9 @@ import {
 import type { FieldDescription, SchemaDescription } from "../data/schema";
 import { pickLabel, t, tMessage, useLanguage } from "../i18n";
 import { Badge } from "../ui/Badge";
+import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
+import { followMark, type FollowContext } from "./follow";
 import { isVisible, useFormState, valueAt, type LeafForm } from "./model";
 import { messageArgs } from "./messages";
 import { formatFieldPath, parseFieldPath } from "./paths";
@@ -39,6 +41,8 @@ export interface FormContextValue {
   leaf: string | null;
   /** Prefixes the DOM ids of the form's controls, when a second form shares the page. */
   idPrefix?: string;
+  /** On a site that follows another: its markers and "Use {site} version". */
+  follow?: FollowContext | null;
 }
 
 export const FormContext = createContext<FormContextValue | null>(null);
@@ -184,9 +188,57 @@ export const Field = memo(
     a.field === b.field && a.name === b.name && formatFieldPath(a.path) === formatFieldPath(b.path),
 );
 
+/**
+ * The follow marker of a field: "Not translated" or "Differs from {site}", while the value at its
+ * path is the loaded one. Re-evaluated on every change of the values and of the form's state.
+ */
+function useFollowMark(form: LeafForm, follow: FollowContext | null, path: FieldPath) {
+  const pathKey = formatFieldPath(path);
+  const fromValues = useSelector(form.api.store, (state) =>
+    followMark(follow?.state ?? null, parseFieldPath(pathKey), state.values, form.base),
+  );
+  // A save moves the base without touching the values.
+  useFormState(form, (state) => state.baseVersion);
+  return fromValues;
+}
+
+/** "Use {site} version": the followed site's current value at `path` goes into the form. */
+function UseSource({
+  follow,
+  form,
+  name,
+  path,
+}: {
+  follow: FollowContext;
+  form: LeafForm;
+  name: string;
+  path: FieldPath;
+}) {
+  return (
+    <Button
+      variant="ghost"
+      onClick={() => {
+        void follow
+          .source(path)
+          .then((found) => {
+            if (found.found) form.setValue(name, found.value);
+            else follow.failed();
+          })
+          .catch(() => {
+            follow.failed();
+          });
+      }}
+    >
+      {t("field.useSource", { site: follow.siteName })}
+    </Button>
+  );
+}
+
 function FieldShell({ field, name, path }: FieldShellProps) {
   const context = useFormContext();
   const { form } = context;
+  const follow = context.follow ?? null;
+  const mark = useFollowMark(form, follow, path);
   const language = useLanguage();
   const id = controlId(path, context.idPrefix ?? "");
   const disabledReason: FieldProps["disabledReason"] = context.readOnly
@@ -215,8 +267,15 @@ function FieldShell({ field, name, path }: FieldShellProps) {
   const sharedHelp = field.shared
     ? `${t("field.sharedHelp", { group: context.groupName })}${disabledReason === "shared" ? ` ${t("field.sharedLocked")}` : ""}`
     : null;
+  const markText =
+    mark === "untranslated"
+      ? t("field.untranslated")
+      : mark === "differs" && follow !== null
+        ? t("field.differs", { site: follow.siteName })
+        : null;
   const describedBy =
     [
+      markText === null ? null : `${id}-follow`,
       sharedHelp === null ? null : `${id}-shared`,
       help === null ? null : `${id}-help`,
       max === null ? null : `${id}-count`,
@@ -245,6 +304,20 @@ function FieldShell({ field, name, path }: FieldShellProps) {
     </span>
   ) : null;
   const badge = field.shared ? <Badge>{t("field.shared")}</Badge> : null;
+  const followMarker =
+    markText === null ? null : (
+      <span className="inline-flex flex-wrap items-center gap-2">
+        <span
+          id={`${id}-follow`}
+          className="inline-flex items-center rounded-sm bg-surface-sunken px-1.5 text-xs font-medium text-muted"
+        >
+          {markText}
+        </span>
+        {mark === "differs" && follow !== null && disabledReason === null ? (
+          <UseSource follow={follow} form={form} name={name} path={path} />
+        ) : null}
+      </span>
+    );
   const texts: ReactNode = (
     <>
       {sharedHelp === null ? null : (
@@ -287,7 +360,12 @@ function FieldShell({ field, name, path }: FieldShellProps) {
             {label}
             {marker}
           </legend>
-          {badge === null ? null : <div>{badge}</div>}
+          {badge === null && followMarker === null ? null : (
+            <div className="flex flex-wrap items-center gap-2">
+              {badge}
+              {followMarker}
+            </div>
+          )}
           {texts}
           {control}
           {after}
@@ -300,6 +378,7 @@ function FieldShell({ field, name, path }: FieldShellProps) {
               {marker}
             </label>
             {badge}
+            {followMarker}
           </div>
           {texts}
           {control}

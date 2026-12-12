@@ -375,6 +375,9 @@ pub struct FieldDef {
     pub indexed: bool,
     /// The implicit title field a content type gets when it declares none.
     pub implicit: bool,
+    /// Whether the field follows on a site that follows another: `false` when its declaration, or
+    /// the default of its content type, says `follows = false`.
+    pub follows: bool,
     /// The tab of a content type's field when the type has tabs.
     pub tab: Option<String>,
     /// The field's layout hint in the form.
@@ -384,21 +387,34 @@ pub struct FieldDef {
 }
 
 impl FieldDef {
+    /// The canonical JSON form. `follows` is written only for a field that does not follow, as
+    /// `"follows": false` directly after `shared`, so a description in which no field opts out is
+    /// what it was before the member existed.
     pub(crate) fn to_value(&self) -> Value {
-        object([
+        let mut value = object([
             ("handle", Value::from(self.handle.as_str())),
             ("type", Value::from(self.kind.field_type().wire())),
             ("label", self.label.to_value()),
             ("help", optional_label(self.help.as_ref())),
             ("required", Value::Bool(self.required)),
             ("shared", Value::Bool(self.shared)),
-            ("indexed", Value::Bool(self.indexed)),
-            ("implicit", Value::Bool(self.implicit)),
-            ("tab", optional_string(self.tab.as_deref())),
-            ("width", Value::from(self.width.wire())),
-            ("default", self.default.clone()),
-            ("options", self.kind.options()),
-        ])
+        ]);
+        if let Value::Object(members) = &mut value {
+            if !self.follows {
+                members.insert("follows".to_owned(), Value::Bool(false));
+            }
+            for (key, member) in [
+                ("indexed", Value::Bool(self.indexed)),
+                ("implicit", Value::Bool(self.implicit)),
+                ("tab", optional_string(self.tab.as_deref())),
+                ("width", Value::from(self.width.wire())),
+                ("default", self.default.clone()),
+                ("options", self.kind.options()),
+            ] {
+                members.insert(key.to_owned(), member);
+            }
+        }
+        value
     }
 }
 

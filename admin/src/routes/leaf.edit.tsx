@@ -37,6 +37,10 @@ import { contentTypeOf, panelOf, siteOf, useSchema, type SchemaDescription } fro
 import { useSession, useSessionStore } from "../data/session";
 import { useVersionWatcher } from "../data/version";
 import { backups } from "../form/backup";
+import { createFollowContext, followStateOf } from "../form/follow";
+import { messageArgs } from "../form/messages";
+import { parseFieldPath } from "../form/paths";
+import { pathLabels } from "../form/validation/labels";
 import { useUnsavedGuard } from "../form/guard";
 import { LeafFormView } from "../form/LeafFormView";
 import { createLeafForm, useFormState, useLeafForm, type LeafForm } from "../form/model";
@@ -70,6 +74,7 @@ import { useToasts } from "../ui/Toast";
 /** The `refs` prop: the summaries of the references in the working draft. */
 /** The leaf slots of extensions: loaded only when a leaf has one. */
 const LeafSlot = lazy(() => import("../resource/slots"));
+const PublishOnSitesDialog = lazy(() => import("../app/PublishOnSitesDialog"));
 
 function refsOf(value: unknown): RefSeed {
   return typeof value === "object" && value !== null ? value : {};
@@ -290,6 +295,25 @@ function Editor({
             ? t("toast.publishedRedirects", { site: siteName, n: redirects })
             : t("toast.published", { site: siteName });
         },
+        savedSkipped: (skipped) => {
+          const names = skipped.map((entry) => siteOf(schema, entry.site)?.site.name ?? entry.site);
+          const first = skipped[0]?.problems[0];
+          if (skipped.length === 1 && first !== undefined) {
+            const labels = pathLabels(
+              parseFieldPath(first.path),
+              schema,
+              doc.content_type,
+              language,
+              api.state.values.fields,
+            );
+            const message = tMessage(first.key, messageArgs(first.key, first.args ?? {}, schema));
+            return t("toast.savedSkipped", {
+              site: names[0] ?? "",
+              problem: labels.length === 0 ? message : `${labels.join(" › ")}: ${message}`,
+            });
+          }
+          return t("toast.savedSkippedMany", { n: skipped.length, sites: names.join(", ") });
+        },
       },
       ...conflictHandlers(conflict),
       refreshSession: () => (sessionStore === null ? undefined : sessionStore.refresh(data)),
@@ -463,6 +487,44 @@ function Editor({
       ? null
       : panelOf(schema, place.group.handle, breadcrumb.panel);
   const sources = sourceSites(doc, access, site);
+  // "Publish on sites…": the sites of the group on which the user may publish this leaf.
+  const publishSites = doc.localizations
+    .filter((entry) => holds(access, entry.site, "publish"))
+    .map((entry) => entry.site);
+  const [publishingOnSites, setPublishingOnSites] = useState(false);
+  const followState = followStateOf(doc.follows);
+  const followSite = followState?.site ?? null;
+  const [follow, setFollow] = useState(() =>
+    followState === null
+      ? null
+      : createFollowContext({
+          state: followState,
+          siteName: siteOf(schema, followState.site)?.site.name ?? followState.site,
+          leaf: doc.leaf,
+          data,
+          failed: () => {
+            toasts.error(t("error.actionFailed"));
+          },
+        }),
+  );
+  const [followOf, setFollowOf] = useState(doc.follows);
+  // A reload brings new lists: the markers show the saved state.
+  if (followOf !== doc.follows) {
+    setFollowOf(doc.follows);
+    setFollow(
+      followState === null || followSite === null
+        ? null
+        : createFollowContext({
+            state: followState,
+            siteName: siteOf(schema, followSite)?.site.name ?? followSite,
+            leaf: doc.leaf,
+            data,
+            failed: () => {
+              toasts.error(t("error.actionFailed"));
+            },
+          }),
+    );
+  }
 
   const publishing = useRef(false);
   const publish = () => {
@@ -677,6 +739,13 @@ function Editor({
             onCancelSchedule={() => {
               void cancelSchedule();
             }}
+            {...(publishSites.length >= 2
+              ? {
+                  onPublishOnSites: () => {
+                    setPublishingOnSites(true);
+                  },
+                }
+              : {})}
           />
         ) : null}
         <Menu
@@ -719,6 +788,7 @@ function Editor({
             editShared={mayEdit}
             groupName={place?.group.name ?? ""}
             leaf={doc.leaf}
+            follow={follow}
           />
         </div>
         {pane.open ? (
@@ -842,6 +912,20 @@ function Editor({
             {...(scheduleFocus === "card" ? { finalFocus: () => null } : {})}
           />
         </>
+      ) : null}
+      {publishingOnSites ? (
+        <Suspense fallback={null}>
+          <PublishOnSitesDialog
+            doc={doc}
+            site={site}
+            sites={publishSites}
+            title={title}
+            dirty={dirty}
+            onClose={() => {
+              setPublishingOnSites(false);
+            }}
+          />
+        </Suspense>
       ) : null}
       {copying ? (
         <CopyFromSiteDialog

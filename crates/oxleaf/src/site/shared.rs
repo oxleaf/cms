@@ -232,7 +232,7 @@ pub(crate) fn with_shared_values(
 
 /// The input that sets the values of `after` at `paths` in `theirs` (a read form): each top-level
 /// field that holds such a path, as `theirs` has it, with the values of `after` put in.
-fn with_values(
+pub(super) fn with_values(
     schema: &SchemaDescription,
     theirs: &Fields,
     after: &Fields,
@@ -277,7 +277,7 @@ fn put(target: &mut Value, keys: &[&str], value: Value) {
 /// The stamp of the synced writes: the actor and source of `write`, at the time of the write to the
 /// leaf's own site, with the names that write stored. Without such a write by the same actor, the
 /// actor's current names and the app clock's now.
-async fn stamp_of(
+pub(super) async fn stamp_of(
     tx: &mut Tx,
     own: &LeafSummary,
     write: &WriteContext<'_>,
@@ -311,7 +311,7 @@ async fn stamp_of(
 
 /// The reference lookup of a synced value: the value was checked on the leaf's own site, whose
 /// group the other sites share, so nothing is looked up again.
-struct NoTargets;
+pub(super) struct NoTargets;
 
 impl RefLookup for NoTargets {
     fn leaf(&self, _id: LeafId) -> Option<LeafFacts> {

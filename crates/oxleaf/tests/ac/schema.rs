@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::schemas::describe;
 use crate::schemas::{bare, kitchen, kitchen_shelf, note_memo, page_landing, recursive, shape};
-use crate::schemas::{titled, twin};
+use crate::schemas::{follow, titled, twin};
 
 /// The boot failure of an app with the registration.
 async fn boot_failure(configure: fn(&mut Oxleaf)) -> BootFailure {
@@ -1251,4 +1251,124 @@ async fn ac_schema_47_an_editor_extends_an_option_list_without_a_schema_change()
         .expect("eddie reads the release notes");
     assert_eq!(read["fields"]["category"], id, "{read:#}");
     assert_eq!(app.resolve::<SchemaDescription>().to_json(), before);
+}
+
+/// Every field object of a description's JSON, with its owner: `page.local_note`, `block text.note`.
+fn field_objects(description: &Value) -> Vec<(String, Value)> {
+    let mut found = Vec::new();
+    for (kind, owners) in [
+        ("", &description["content_types"]),
+        ("block ", &description["blocks"]),
+        ("group ", &description["groups"]),
+    ] {
+        for owner in owners.as_array().expect("owners") {
+            for field in owner["fields"].as_array().expect("fields") {
+                found.push((
+                    format!(
+                        "{kind}{}.{}",
+                        owner["handle"].as_str().expect("a handle"),
+                        field["handle"].as_str().expect("a handle")
+                    ),
+                    field.clone(),
+                ));
+            }
+        }
+    }
+    found
+}
+
+#[laravel::test]
+async fn ac_schema_66_follows_is_false_exactly_where_it_is_declared_or_defaulted() {
+    let description = describe(follow::configure).await;
+    let opted_out = [
+        "page.local_note",
+        "page.own_blocks",
+        "block text.note",
+        "memo.title",
+        "memo.text",
+    ];
+
+    let mut seen = Vec::new();
+    for def in description.content_types() {
+        for field in &def.fields {
+            seen.push((format!("{}.{}", def.handle, field.handle), field.follows));
+        }
+    }
+    for def in description.blocks() {
+        for field in &def.fields {
+            seen.push((
+                format!("block {}.{}", def.handle, field.handle),
+                field.follows,
+            ));
+        }
+    }
+    for def in description.groups() {
+        for field in &def.fields {
+            seen.push((
+                format!("group {}.{}", def.handle, field.handle),
+                field.follows,
+            ));
+        }
+    }
+    assert!(
+        seen.iter()
+            .any(|(name, follows)| name == "memo.pinned" && *follows)
+    );
+    for (name, follows) in &seen {
+        assert_eq!(*follows, !opted_out.contains(&name.as_str()), "{name}");
+    }
+
+    let json: Value = serde_json::from_str(&description.to_json()).expect("JSON");
+    let mut with_member = Vec::new();
+    for (name, field) in field_objects(&json) {
+        let keys: Vec<&String> = field.as_object().expect("a field object").keys().collect();
+        if let Some(index) = keys.iter().position(|key| *key == "follows") {
+            assert_eq!(field["follows"], false, "{name}");
+            assert_eq!(keys[index - 1], "shared", "{name}: {keys:?}");
+            with_member.push(name);
+        }
+    }
+    with_member.sort();
+    let mut expected: Vec<String> = opted_out.iter().map(|name| (*name).to_owned()).collect();
+    expected.sort();
+    assert_eq!(with_member, expected);
+
+    let (ux, _) = ux().await;
+    assert!(!ux.to_json().contains("\"follows\""));
+}
+
+#[laravel::test]
+async fn ac_schema_68_a_field_object_without_follows_follows() {
+    let description = describe(follow::configure).await;
+    let json = description.to_json();
+
+    let read = SchemaDescription::from_json(&json).expect("the canonical JSON reads back");
+    assert_eq!(read.to_json(), json);
+
+    let mut value: Value = serde_json::from_str(&json).expect("JSON");
+    let page = value["content_types"]
+        .as_array_mut()
+        .expect("content types")
+        .iter_mut()
+        .find(|def| def["handle"] == "page")
+        .expect("page");
+    let local_note = page["fields"]
+        .as_array_mut()
+        .expect("fields")
+        .iter_mut()
+        .find(|field| field["handle"] == "local_note")
+        .expect("local_note");
+    local_note
+        .as_object_mut()
+        .expect("an object")
+        .remove("follows")
+        .expect("local_note has the member follows");
+    let without = serde_json::to_string_pretty(&value).expect("JSON") + "\n";
+
+    let read = SchemaDescription::from_json(&without).expect("it reads without the member");
+    let field = read
+        .content_type("page")
+        .and_then(|def| def.field("local_note"))
+        .expect("page.local_note");
+    assert!(field.follows);
 }

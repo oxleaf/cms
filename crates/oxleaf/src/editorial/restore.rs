@@ -15,7 +15,8 @@ use crate::audit::{AuditTargetDraft, TargetKind};
 use crate::auth::LeafAction;
 use crate::id::{LeafId, RevisionId};
 use crate::schema::Fields;
-use crate::site::shared::{WriteContext, sync_shared};
+use crate::site::follow::{SyncOutcome, sync_sites};
+use crate::site::shared::WriteContext;
 use crate::storage::{Document, DraftWrite, LeafSummary, Revision, StorageRead as _, Version};
 
 /// Makes the working draft of a leaf on one site hold the fields of one of its revisions again.
@@ -71,7 +72,7 @@ impl Action for RestoreRevision {
                 "Revisions are numbered from 1.",
             ));
         }
-        let target = save::draft_of(cx, self.leaf, &self.site).await?;
+        let target = save::locked_draft_of(cx, self.leaf, &self.site).await?;
         cx.access()
             .leaf(cx.principal(), LeafAction::Edit, self.leaf, &self.site)
             .await?;
@@ -142,8 +143,10 @@ impl Action for RestoreRevision {
             principal: &principal,
             autosave_run: None,
         };
-        let synced_sites =
-            sync_shared(cx.tx(), leaf, &site, &stored.fields, &fields, &write).await?;
+        let SyncOutcome {
+            synced_sites,
+            skipped,
+        } = sync_sites(cx.tx(), leaf, &site, &stored.fields, &fields, &write).await?;
         let saved = cx.tx().head(leaf, &site).await?.ok_or_else(|| {
             Error::new(
                 ErrorKind::Internal,
@@ -168,12 +171,18 @@ impl Action for RestoreRevision {
             }),
             site: Some(site.clone()),
             site_group: Some(summary.site_group.clone()),
-            details: json!({
-                "from_revision": self.revision,
-                "revision": revision,
-                "previous_revision": summary.draft_revision,
-                "synced_sites": synced_sites,
-            }),
+            details: {
+                let mut details = json!({
+                    "from_revision": self.revision,
+                    "revision": revision,
+                    "previous_revision": summary.draft_revision,
+                    "synced_sites": synced_sites,
+                });
+                if let Some(handles) = save::skipped_handles(&skipped) {
+                    details["sync_skipped"] = json!(handles);
+                }
+                details
+            },
         };
         let output = LeafSaved {
             leaf,
@@ -184,6 +193,7 @@ impl Action for RestoreRevision {
             slug: stored.slug,
             path: saved.path.unwrap_or_default(),
             synced_sites,
+            sync_skipped: skipped,
         };
         Ok(Outcome::changed(output, audit, vec![Box::new(event)]))
     }

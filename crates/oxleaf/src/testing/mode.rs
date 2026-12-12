@@ -135,7 +135,7 @@ pub(crate) fn is_on(config: &Config) -> bool {
 /// The `config` phase of test mode: the test kit's mailbox becomes the app's default mailer,
 /// whatever `MAIL_MAILER` says, so every mail is captured and none leaves the process. Returns the
 /// fixture whose registration takes the place of the app's own.
-pub(crate) fn configure(config: &mut Config) -> Option<Fixture> {
+pub(crate) fn configure(config: &mut Config) -> Option<super::FixtureRegistration> {
     let section = config.section::<TestModeConfig>();
     let (on, fixture) = (section.on, section.fixture);
     if on {
@@ -165,7 +165,9 @@ pub(crate) fn register(app: &mut Registrar, kit: &Kit, seeds: &[RegisteredSeed])
     app.instance_as::<QueuedJobs>(Arc::new(QueuedJobs::default()));
     app.instance(AppSeeds(seeds.to_vec()));
     app.instance_as::<TestMode>(Arc::new(TestMode {
-        seed: kit.seed.or(section.fixture),
+        seed: kit
+            .seed
+            .or(section.fixture.map(super::FixtureRegistration::seed)),
         start: section.now,
         hooks: kit.reset_hooks.clone(),
     }));

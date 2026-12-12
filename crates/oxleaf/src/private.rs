@@ -106,6 +106,9 @@ pub struct FieldSpec<'a> {
     pub required: bool,
     pub shared: bool,
     pub indexed: bool,
+    /// Whether the field follows on a site that follows another: its own `follows`, else the
+    /// default of its content type (`true` in a block or a field group).
+    pub follows: bool,
     pub tab: Option<&'a str>,
     pub width: Width,
     /// A declared default in the stored shape.
@@ -137,15 +140,17 @@ pub fn field(builder: &mut SchemaBuilder, spec: FieldSpec<'_>, describe: Describ
         shared: spec.shared,
         indexed: spec.indexed,
         implicit: false,
+        follows: spec.follows,
         tab: spec.tab.map(str::to_owned),
         width: spec.width,
         default: spec.default.unwrap_or(empty),
     }
 }
 
-/// The implicit title field of a content type without a declared one.
+/// The implicit title field of a content type without a declared one. It follows unless the
+/// content type declares `follows = false`.
 #[must_use]
-pub fn implicit_title(tab: Option<&str>) -> FieldDef {
+pub fn implicit_title(tab: Option<&str>, follows: bool) -> FieldDef {
     FieldDef {
         handle: "title".to_owned(),
         kind: FieldKind::Text {
@@ -158,6 +163,7 @@ pub fn implicit_title(tab: Option<&str>) -> FieldDef {
         shared: false,
         indexed: false,
         implicit: true,
+        follows,
         tab: tab.map(str::to_owned),
         width: Width::Full,
         default: Value::from(""),

@@ -126,6 +126,12 @@ pub(crate) fn keyed_in_block(attribute: &str) -> String {
 /// block.
 pub(crate) const KEYED_GROUP: &str = "a field group with a `#[shared]` or `#[indexed]` field is not allowed inside a block or a list item";
 
+/// `follows` in the `#[field(...)]` of a `#[shared]` field.
+pub(crate) const FOLLOWS_ON_SHARED: &str = "`follows` is not allowed on a `#[shared]` field: a shared field has the same value on every site";
+
+/// `follows = ...` with anything but `true` or `false`.
+pub(crate) const FOLLOWS_LITERAL: &str = "`follows` takes `true` or `false`";
+
 /// A flag such as `required` written with a value.
 pub(crate) fn takes_no_value(key: &str) -> String {
     format!("`{key}` takes no value")

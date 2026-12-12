@@ -437,6 +437,9 @@ pub(crate) fn token_rules(
             ));
         }
     }
+    if let (Some(_), Some(follows)) = (attrs.shared, &attrs.follows) {
+        return Err(syn::Error::new(follows.key, message::FOLLOWS_ON_SHARED));
+    }
     if container == Container::Block {
         if let Some(span) = attrs.shared {
             return Err(syn::Error::new(span, message::keyed_in_block("shared")));

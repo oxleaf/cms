@@ -271,6 +271,38 @@ async fn write_one(
     })
 }
 
+/// `lock_drafts`: the row locks of the leaf's localization rows in ascending site handle order on
+/// Postgres; on SQLite, where the transaction is the one writer, only the leaf's existence.
+pub(crate) async fn lock(exec: &mut Exec<'_>, leaf: LeafId) -> Result<(), StorageError> {
+    let lock = exec.backend().for_update_of("oxleaf_localizations");
+    let found = if lock.is_empty() {
+        exec.fetch_optional::<i64>(
+            "SELECT 1 FROM oxleaf_leaves WHERE id = $1",
+            vec![leaf.into()],
+        )
+        .await?
+        .is_some()
+    } else {
+        !exec
+            .fetch_all::<String>(
+                &format!(
+                    "SELECT site FROM oxleaf_localizations WHERE leaf_id = $1 ORDER BY site{lock}"
+                ),
+                vec![leaf.into()],
+            )
+            .await?
+            .is_empty()
+    };
+    if found {
+        Ok(())
+    } else {
+        Err(StorageError::NotFound {
+            leaf: Some(leaf),
+            site: None,
+        })
+    }
+}
+
 /// `check_version`: `Ok` when `expected` is the current version of the working draft, else the
 /// error that says why not. Writes nothing.
 pub(crate) async fn check_version(

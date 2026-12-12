@@ -61,6 +61,17 @@ pub fn configure(ox: &mut Oxleaf) {
     transforms(ox);
 }
 
+/// The registration of "the UX fixture with following": [`configure`] in which `demo-nl` follows
+/// `demo-en`, and nothing else differs. `OXLEAF_FIXTURE=ux-follow` serves it; it has no seed of its
+/// own, so the `ux` seed loads into it unchanged.
+pub fn configure_following(ox: &mut Oxleaf) {
+    content_types(ox);
+    site_groups_with(ox, true);
+    roles(ox);
+    asset_settings(ox);
+    transforms(ox);
+}
+
 /// The image transforms of the UX fixture, each a crop: `card` 600 × 400, `square` 400 × 400 and
 /// `wide` 1200 × 500.
 pub fn transforms(ox: &mut Oxleaf) {
@@ -97,11 +108,21 @@ pub fn content_types(ox: &mut Oxleaf) {
 
 /// The site groups and sites of the UX fixture, each with its panels of the UX fixture.
 pub fn site_groups(ox: &mut Oxleaf) {
+    site_groups_with(ox, false);
+}
+
+/// [`site_groups`]; with `following`, `demo-nl` follows `demo-en`.
+fn site_groups_with(ox: &mut Oxleaf, following: bool) {
     ox.site_group("demo", |group| {
         group.name("Oxleaf Demo");
         group.site("demo-en", |site| site.name("English").locale("en"));
         group.site("demo-nl", |site| {
-            site.name("Nederlands").locale("nl").prefix("/nl")
+            let site = site.name("Nederlands").locale("nl").prefix("/nl");
+            if following {
+                site.follows("demo-en")
+            } else {
+                site
+            }
         });
 
         group.panels(

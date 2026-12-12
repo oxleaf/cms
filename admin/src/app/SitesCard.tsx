@@ -14,6 +14,7 @@ import { Select } from "../ui/Select";
 import { StatusBadge } from "../ui/StatusBadge";
 import { SwitchControl } from "../ui/SwitchControl";
 import type { Toasts } from "../ui/Toast";
+import { followStateOf } from "../form/follow";
 import { holds, type LeafAccess, type LeafDoc } from "./leafDoc";
 
 function siteName(schema: SchemaDescription, site: string): string {
@@ -76,7 +77,11 @@ export function EnableDialog({
 }) {
   const { schema } = options;
   const [start, setStart] = useState<"copy" | "empty">(sources.length > 0 ? "copy" : "empty");
-  const [source, setSource] = useState(sources[0] ?? "");
+  // On a site that follows another, the followed site is the default source when it has a document.
+  const followed = siteOf(schema, site)?.site.follows ?? null;
+  const [source, setSource] = useState(
+    followed !== null && sources.includes(followed) ? followed : (sources[0] ?? ""),
+  );
   const [busy, setBusy] = useState(false);
   const enable = async () => {
     setBusy(true);
@@ -250,6 +255,7 @@ export function SitesCard({
   });
   const [enabling, setEnabling] = useState<string | null>(null);
   const rows = doc.localizations.filter((entry) => access[entry.site] !== undefined);
+  const untranslated = followStateOf(doc.follows)?.untranslated.length ?? 0;
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border-default bg-surface p-4">
       <h2 id="leaf-sites-heading" className="text-sm font-semibold text-text">
@@ -262,6 +268,7 @@ export function SitesCard({
           const locale = place?.site.locale ?? "";
           const enabled = entry.state === "enabled";
           const id = switchIdOf(entry.site);
+          const followed = place?.site.follows ?? null;
           return (
             <li key={entry.site} className="flex flex-col gap-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -273,6 +280,16 @@ export function SitesCard({
                   <span className="text-xs text-danger">{t("field.hasProblems")}</span>
                 ) : null}
               </div>
+              {followed === null ? null : (
+                <span className="text-sm text-muted">
+                  {t("sites.follows", { site: siteName(schema, followed) })}
+                </span>
+              )}
+              {entry.site === site && untranslated > 0 ? (
+                <span className="text-sm text-muted">
+                  {t("sites.untranslated", { n: untranslated })}
+                </span>
+              ) : null}
               <div className="flex flex-wrap items-center gap-3">
                 {entry.site === site ? (
                   <span className="text-sm text-muted">{t("sites.current")}</span>

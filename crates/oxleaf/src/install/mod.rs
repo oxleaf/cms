@@ -232,7 +232,8 @@ impl ServiceProvider for OxleafServiceProvider {
         // application is built (boot check 1).
         config.discover(env!("CARGO_CRATE_NAME"), env);
         // Test mode's `config` hook: the mailbox becomes the default mailer, and
-        // `OXLEAF_FIXTURE=ux` or `bench-10k` replaces the registration with the UX fixture's. Of the
+        // `OXLEAF_FIXTURE=ux`, `ux-follow` or `bench-10k` replaces the registration with the UX
+        // fixture's (with following for `ux-follow`). Of the
         // app's own `configure`, which runs once, the delivery registration and the extension
         // registration are kept: the renderer and its options, the extensions and the navigation.
         #[cfg(feature = "testing")]

@@ -59,6 +59,9 @@ pub struct SiteView {
     pub prefix: String,
     /// `Site::url("/")`: the origin followed by the path prefix and `/`.
     pub url: String,
+    /// The handle of the site this site follows; left out for a site that follows none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follows: Option<String>,
     /// The leaf actions the principal holds on this site, with any panel.
     pub can: Vec<LeafAction>,
     /// The scoped capabilities the principal holds on this site.
@@ -106,6 +109,7 @@ impl Read for SchemaDescribe {
                             origin: site.origin().to_owned(),
                             prefix: site.prefix().to_owned(),
                             url: site.url("/"),
+                            follows: site.follows().map(str::to_owned),
                             can: access.leaf_actions.clone(),
                             capabilities: access.capabilities.clone(),
                         })

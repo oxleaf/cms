@@ -979,3 +979,99 @@ async fn an_images_only_field_refuses_a_document_asset() {
         "{json:#}"
     );
 }
+
+#[laravel::test]
+async fn ac_msite_30_a_site_follows_another_site_of_its_group() {
+    let registry = Hosts::new()
+        .changed(|schema| schema.site("alpha-nl").follows = Some("alpha-en".to_owned()))
+        .registry()
+        .await;
+
+    let nl = registry.site("alpha-nl").expect("alpha-nl");
+    assert_eq!(nl.follows(), Some("alpha-en"));
+    for handle in ["alpha-en", "alpha-be"] {
+        assert_eq!(
+            registry.site(handle).expect("the site").follows(),
+            None,
+            "{handle}"
+        );
+    }
+    let followers: Vec<&str> = registry
+        .followers("alpha-en")
+        .into_iter()
+        .map(|site| site.handle())
+        .collect();
+    assert_eq!(followers, ["alpha-nl"]);
+}
+
+#[laravel::test]
+async fn ac_msite_31_a_site_follows_one_other_site_of_its_group_that_follows_none() {
+    for (followed, code) in [
+        ("no-such-site", "site.follows_unknown"),
+        ("beta-en", "site.follows_other_group"),
+        ("alpha-nl", "site.follows_self"),
+    ] {
+        let errors = Hosts::new()
+            .changed(|schema| schema.site("alpha-nl").follows = Some(followed.to_owned()))
+            .boot_failure()
+            .await;
+        let error = only(errors);
+        assert_eq!(error.code, code, "{followed}");
+        assert_eq!(error.site.as_deref(), Some("alpha-nl"), "{followed}");
+    }
+
+    let errors = Hosts::new()
+        .changed(|schema| {
+            schema.site("alpha-nl").follows = Some("alpha-en".to_owned());
+            schema.site("alpha-be").follows = Some("alpha-nl".to_owned());
+        })
+        .boot_failure()
+        .await;
+    let error = only(errors);
+    assert_eq!(error.code, "site.follows_chain");
+    assert_eq!(error.site.as_deref(), Some("alpha-be"));
+    assert!(error.message.contains("alpha-nl"), "{}", error.message);
+}
+
+#[laravel::test]
+async fn ac_msite_32_schema_describe_names_the_followed_site_directly_after_url() {
+    let following = crate::follow::ux_following().await;
+    let plain = TestApp::fixture(Fixture::Ux).await;
+
+    let sites = |view: &serde_json::Value| -> Vec<serde_json::Value> {
+        view["site_groups"]
+            .as_array()
+            .expect("site_groups")
+            .iter()
+            .flat_map(|group| group["sites"].as_array().expect("sites").clone())
+            .collect()
+    };
+    let view = following
+        .as_user("ada")
+        .read_json("schema_describe", serde_json::json!({}))
+        .await
+        .expect("ada describes the schema");
+    for site in sites(&view) {
+        let keys: Vec<&str> = site
+            .as_object()
+            .expect("a site object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        if site["handle"] == "demo-nl" {
+            assert_eq!(site["follows"], "demo-en");
+            let url = keys.iter().position(|key| *key == "url").expect("url");
+            assert_eq!(keys[url + 1], "follows", "{keys:?}");
+        } else {
+            assert!(!keys.contains(&"follows"), "{site:#}");
+        }
+    }
+    let view = plain
+        .as_user("ada")
+        .read_json("schema_describe", serde_json::json!({}))
+        .await
+        .expect("ada describes the schema");
+    for site in sites(&view) {
+        assert!(site.get("follows").is_none(), "{site:#}");
+    }
+}

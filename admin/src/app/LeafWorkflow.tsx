@@ -22,8 +22,9 @@ export function publishMenuButton(): HTMLElement | null {
 
 /**
  * "Publish" (or "Save and publish" while dirty) and the menu "More publish options" with
- * "Schedule…" (or "Save and schedule…"), "Unpublish" when the leaf is live and "Cancel schedule"
- * when something is scheduled.
+ * "Schedule…" (or "Save and schedule…"), "Unpublish" when the leaf is live, "Cancel schedule"
+ * when something is scheduled, and "Publish on sites…" when the user may publish the leaf on at
+ * least two sites of the group (`onPublishOnSites`).
  */
 export function PublishControls({
   doc,
@@ -32,6 +33,7 @@ export function PublishControls({
   onSchedule,
   onUnpublish,
   onCancelSchedule,
+  onPublishOnSites,
 }: {
   doc: LeafDoc;
   dirty: boolean;
@@ -39,6 +41,7 @@ export function PublishControls({
   onSchedule: () => void;
   onUnpublish: () => void;
   onCancelSchedule: () => void;
+  onPublishOnSites?: () => void;
 }) {
   const items: MenuItem[] = [
     { label: dirty ? t("leaf.saveAndSchedule") : t("leaf.schedule"), onSelect: onSchedule },
@@ -46,6 +49,8 @@ export function PublishControls({
   if (doc.live !== null) items.push({ label: t("leaf.unpublish"), onSelect: onUnpublish });
   if (doc.schedule !== null)
     items.push({ label: t("leaf.cancelSchedule"), onSelect: onCancelSchedule });
+  if (onPublishOnSites !== undefined)
+    items.push({ label: t("sites.publishOn"), onSelect: onPublishOnSites });
   return (
     <div className="inline-flex items-center">
       <Button variant="primary" className="rounded-r-none" onClick={onPublish}>

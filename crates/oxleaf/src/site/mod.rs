@@ -16,10 +16,12 @@
 //! `EnableLeaf` and `DisableLeaf` switch a leaf on and off per site (with [`StartFrom`] for a first
 //! localization); [`check_reference_groups`] finds the references of a document into another site group, and
 //! [`shared`] keeps the values of shared fields equal on every site of the group;
-//! [`translate`] merges one site's document of a leaf into another's for `TranslateLeaf`.
+//! [`translate`] merges one site's document of a leaf into another's for `TranslateLeaf`;
+//! [`follow`] carries a save into the working drafts of the sites that follow the saved site.
 
 mod enable;
 mod error;
+pub mod follow;
 mod host;
 mod localization;
 mod origin;
@@ -133,6 +135,7 @@ pub struct SiteBuilder {
     name: Option<String>,
     locale: Option<String>,
     prefix: Option<String>,
+    follows: Option<String>,
 }
 
 impl SiteBuilder {
@@ -142,6 +145,7 @@ impl SiteBuilder {
             name: None,
             locale: None,
             prefix: None,
+            follows: None,
         }
     }
 
@@ -163,6 +167,14 @@ impl SiteBuilder {
     #[must_use]
     pub fn prefix(mut self, prefix: &str) -> Self {
         self.prefix = Some(prefix.to_owned());
+        self
+    }
+
+    /// This site follows another site of its group: a save of that site's working draft carries
+    /// into this site's working draft. Default: it follows none.
+    #[must_use]
+    pub fn follows(mut self, site: &str) -> Self {
+        self.follows = Some(site.to_owned());
         self
     }
 
@@ -188,6 +200,12 @@ impl SiteBuilder {
     #[must_use]
     pub fn declared_prefix(&self) -> Option<&str> {
         self.prefix.as_deref()
+    }
+
+    /// The followed site's handle as written; `None` when `follows` was not called.
+    #[must_use]
+    pub fn declared_follows(&self) -> Option<&str> {
+        self.follows.as_deref()
     }
 }
 

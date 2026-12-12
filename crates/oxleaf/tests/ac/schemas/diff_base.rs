@@ -400,6 +400,36 @@ pub mod rating_shared {
     }
 }
 
+/// The variant "`rating` with `#[field(min = 1, max = 5, follows = false)]`".
+pub mod rating_not_following {
+    use oxleaf::prelude::*;
+
+    use super::{Format, Person, PostBlock};
+
+    #[derive(ContentType)]
+    #[content_type(children(Post))]
+    pub struct Post {
+        #[field(required, max = 120)]
+        pub title: String,
+        #[field(multiline, max = 300)]
+        pub summary: String,
+        #[field(default = Format::Standard)]
+        pub format: Format,
+        #[field(min = 1, max = 5, follows = false)]
+        pub rating: Option<i64>,
+        pub author: Option<Rel<Person>>,
+        #[field(accept(image))]
+        pub cover: Option<AssetId>,
+        pub body: RichText,
+        #[field(max = 10)]
+        pub blocks: Blocks<PostBlock>,
+    }
+
+    pub fn configure(ox: &mut Oxleaf) {
+        super::with_person::<Post>(ox);
+    }
+}
+
 /// The variant "`rating` with `#[indexed]`".
 pub mod rating_indexed {
     use oxleaf::prelude::*;

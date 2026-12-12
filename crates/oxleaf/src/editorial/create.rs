@@ -201,6 +201,7 @@ impl Action for CreateLeaf {
             slug: placement.slug,
             path: placement.path,
             synced_sites: Vec::new(),
+            sync_skipped: Vec::new(),
         };
         Ok(Outcome::changed(saved, audit, vec![Box::new(event)]))
     }

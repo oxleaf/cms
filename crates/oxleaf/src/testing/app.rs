@@ -1247,12 +1247,12 @@ impl TestAppBuilder {
         let test_mode = last_value(&chosen, "OXLEAF_TEST_MODE") == Some("1");
         let switched = last_value(&chosen, "OXLEAF_FIXTURE")
             .filter(|_| test_mode)
-            .and_then(|name| Fixture::from_name(name.trim()));
+            .and_then(|name| super::FixtureRegistration::from_name(name.trim()));
         let site_defaults = match switched {
             Some(fixture) => {
                 let mut sites = Oxleaf::new();
                 fixture.configure(&mut sites);
-                site_defaults(&sites, &self.env, Some(fixture))
+                site_defaults(&sites, &self.env, Some(fixture.seed()))
             }
             None => site_defaults(&registration, &self.env, self.registration_of),
         };

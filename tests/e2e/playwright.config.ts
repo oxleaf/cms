@@ -1,6 +1,6 @@
 // The Playwright suite of the admin.
 //
-// Chromium is the only browser. The five projects differ in the fixture app they run against:
+// Chromium is the only browser. The six projects differ in the fixture app they run against:
 //
 // | Project       | App           | Seed                         | Base port | SSR sidecar |
 // | inertia-vue   | starter       | ux                           | 4100      | yes         |
@@ -8,6 +8,7 @@
 // | minijinja     | minijinja     | ux                           | 4300      | no          |
 // | starter-seed  | starter       | starter                      | 4400      | yes         |
 // | extension     | minijinja     | ux, with the extension Shop  | 4600      | no          |
+// | follow        | starter       | ux, registration ux-follow   | 4700      | no          |
 //
 // A gate that runs the suite sends Playwright's JSON report to its own file through the
 // reporter's environment variable; `outputFile` below is the default.
@@ -35,10 +36,15 @@ export default defineConfig({
     video: "off",
   },
   projects: [
-    { name: "inertia-vue", testIgnore: /starter\.spec\.ts/, grepInvert: /@minijinja|@extension/ },
+    {
+      name: "inertia-vue",
+      testIgnore: /starter\.spec\.ts/,
+      grepInvert: /@minijinja|@extension|@follow/,
+    },
     { name: "inertia-react", testIgnore: /starter\.spec\.ts/, grep: /@renderer/ },
     { name: "minijinja", testIgnore: /starter\.spec\.ts/, grep: /@minijinja/ },
     { name: "starter-seed", testMatch: /starter\.spec\.ts/ },
     { name: "extension", testIgnore: /starter\.spec\.ts/, grep: /@extension/ },
+    { name: "follow", testIgnore: /starter\.spec\.ts/, grep: /@follow/ },
   ],
 });

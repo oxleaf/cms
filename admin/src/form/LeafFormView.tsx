@@ -171,6 +171,7 @@ export function LeafFormView({
   groupName,
   leaf,
   idPrefix = "",
+  follow = null,
 }: LeafFormViewProps) {
   const language = useLanguage();
   const type = contentTypeOf(form.schema, form.contentType);
@@ -189,8 +190,8 @@ export function LeafFormView({
   const pendingFocus = useRef<FieldPath | null>(null);
   const [, setFocusRequest] = useState(0);
   const contextValue = useMemo<FormContextValue>(
-    () => ({ form, readOnly, editShared, groupName, leaf, idPrefix }),
-    [form, readOnly, editShared, groupName, leaf, idPrefix],
+    () => ({ form, readOnly, editShared, groupName, leaf, idPrefix, follow }),
+    [form, readOnly, editShared, groupName, leaf, idPrefix, follow],
   );
 
   const select = (next: string) => {

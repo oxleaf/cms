@@ -55,6 +55,10 @@ pub(crate) mod code {
     pub(crate) const LOCALE_INVALID: &str = "site.locale_invalid";
     pub(crate) const PREFIX_INVALID: &str = "site.prefix_invalid";
     pub(crate) const PREFIX_RESERVED: &str = "site.prefix_reserved";
+    pub(crate) const FOLLOWS_UNKNOWN: &str = "site.follows_unknown";
+    pub(crate) const FOLLOWS_OTHER_GROUP: &str = "site.follows_other_group";
+    pub(crate) const FOLLOWS_SELF: &str = "site.follows_self";
+    pub(crate) const FOLLOWS_CHAIN: &str = "site.follows_chain";
     pub(crate) const URL_MISSING: &str = "site.url_missing";
     pub(crate) const URL_INVALID: &str = "site.url_invalid";
     pub(crate) const ADDRESS_DUPLICATE: &str = "site.address_duplicate";

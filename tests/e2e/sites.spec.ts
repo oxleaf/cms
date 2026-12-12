@@ -1,5 +1,6 @@
 import type { Page } from "./fixture.ts";
 import {
+  actAs,
   agent,
   expect,
   FIXTURE_AGENT_TOKEN,
@@ -8,6 +9,7 @@ import {
   setFault,
   statusBadge as badge,
   test,
+  updateAs,
 } from "./fixture.ts";
 
 const leafUrl = (name: string, site = "demo-en") => `/admin/sites/${site}/leaves/${ids[name]}`;
@@ -326,4 +328,406 @@ test("AC-SITE-14 disabling a site works with the keyboard and focus returns to t
 
   await expect(toggle).toHaveAttribute("aria-checked", "false");
   await expect(toggle).toBeFocused();
+});
+
+/** "More publish options" › "Publish on sites…", and the dialog it opens. */
+async function publishOnSites(page: Page, title: string) {
+  await page.getByRole("button", { name: "More publish options" }).click();
+  await page.getByRole("menuitem", { name: "Publish on sites…" }).click();
+  return page.getByRole("dialog", { name: `Publish ${title} on sites` });
+}
+
+/** A row of the dialog's list "Sites". */
+function dialogRow(dialog: ReturnType<Page["getByRole"]>, text: string) {
+  return dialog
+    .getByRole("list", { name: "Sites" })
+    .getByRole("listitem")
+    .filter({ hasText: text });
+}
+
+test("AC-SITE-15 Publish on sites publishes the Dutch changes of About us", async ({
+  page,
+  request,
+  staticHtml,
+}) => {
+  await loginAs(page, "paula");
+  await openEditor(page, leafUrl("leaf.about"), "About us");
+
+  const dialog = await publishOnSites(page, "About us");
+  const list = dialog.getByRole("list", { name: "Sites" });
+  await expect(list).not.toHaveAttribute("aria-busy", "true");
+  await expect(list.getByRole("listitem")).toHaveCount(2);
+  const english = dialogRow(dialog, "English · en");
+  await expect(english).toContainText("Published");
+  await expect(english).toContainText("Nothing to publish");
+  const englishBox = english.getByRole("checkbox", { name: "Publish on English" });
+  await expect(englishBox).toBeDisabled();
+  await expect(englishBox).not.toBeChecked();
+  const dutch = dialogRow(dialog, "Nederlands · nl");
+  await expect(dutch).toContainText("Changed");
+  await expect(dutch).toContainText("Ready");
+  await expect(dutch.getByRole("checkbox", { name: "Publish on Nederlands" })).toBeChecked();
+  const submit = dialog.getByRole("button", { name: "Publish on 1 site" });
+  await expect(submit).toBeEnabled();
+
+  await submit.click();
+
+  await expect(dialog).toHaveCount(0);
+  await expect(toast(page, "Published on 1 site.")).toBeVisible();
+  await expect(row(page, "Nederlands · nl")).toContainText("Published");
+  const response = await request.get("/nl/over-ons");
+  expect(response.status()).toBe(200);
+  const site = await staticHtml(await response.text());
+  await expect(site.locator("blockquote")).toContainText("Snel in gebruik, snel live.");
+});
+
+test("AC-SITE-16 a draft with problems and a site without the page are not ready", async ({
+  page,
+}) => {
+  await loginAs(page, "paula");
+  await openEditor(page, leafUrl("leaf.releaseNotes"), "Release notes 0.1");
+
+  const dialog = await publishOnSites(page, "Release notes 0.1");
+  const english = dialogRow(dialog, "English · en");
+  await expect(english).toContainText("Category: This field is required.");
+  await expect(english.getByRole("checkbox", { name: "Publish on English" })).toBeDisabled();
+  const dutch = dialogRow(dialog, "Nederlands · nl");
+  await expect(dutch).toContainText("Not on Nederlands yet");
+  const copy = dutch.getByRole("checkbox", { name: "Enable as a copy and publish" });
+  await expect(copy).toBeEnabled();
+  await expect(copy).not.toBeChecked();
+  await expect(dialog.getByRole("button", { name: "Publish on 0 sites" })).toBeDisabled();
+});
+
+test("AC-SITE-17 Publish on sites waits for unsaved changes to be saved", async ({ page }) => {
+  await loginAs(page, "paula");
+  await openEditor(page, leafUrl("leaf.about"), "About us");
+  await page.getByRole("textbox", { name: "Title" }).fill("About us, edited");
+
+  const dialog = await publishOnSites(page, "About us");
+
+  const submit = dialog.getByRole("button", { name: "Publish on 1 site" });
+  await expect(submit).toBeDisabled();
+  await expect(submit).toHaveAccessibleDescription("Save your changes first.");
+});
+
+test("AC-SITE-18 Publish on sites works with the keyboard and focus returns to the menu", async ({
+  page,
+}) => {
+  await loginAs(page, "paula");
+  await openEditor(page, leafUrl("leaf.services"), "Services");
+  const menu = page.getByRole("button", { name: "More publish options" });
+  await menu.focus();
+
+  await page.keyboard.press("Enter");
+  const item = page.getByRole("menuitem", { name: "Publish on sites…" });
+  for (let step = 0; step < 6; step += 1) {
+    if (await item.evaluate((element) => element === document.activeElement)) break;
+    await page.keyboard.press("ArrowDown");
+  }
+  await expect(item).toBeFocused();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Publish Services on sites" });
+  const submit = dialog.getByRole("button", { name: "Publish on 1 site" });
+  await expect(submit).toBeEnabled();
+  for (let step = 0; step < 8; step += 1) {
+    if (await submit.evaluate((element) => element === document.activeElement)) break;
+    await page.keyboard.press("Tab");
+  }
+  await expect(submit).toBeFocused();
+  await page.keyboard.press("Enter");
+
+  await expect(dialog).toHaveCount(0);
+  await expect(toast(page, "Published on 1 site.")).toBeVisible();
+  await expect(badge(page, "Published")).toBeVisible();
+  await expect(menu).toBeFocused();
+});
+
+test("AC-SITE-19 a site saved in the meantime is not published and counts as a problem", async ({
+  page,
+  request,
+}) => {
+  await loginAs(page, "paula");
+  await openEditor(page, leafUrl("leaf.contact"), "Contact");
+  const dialog = await publishOnSites(page, "Contact");
+  const dutchBox = dialogRow(dialog, "Nederlands · nl").getByRole("checkbox", {
+    name: "Publish on Nederlands",
+  });
+  await expect(dutchBox).toBeEnabled();
+  await dutchBox.click();
+  await expect(
+    dialogRow(dialog, "English · en").getByRole("checkbox", { name: "Publish on English" }),
+  ).toBeChecked();
+  await expect(dutchBox).toBeChecked();
+  await updateAs(request, "tess", ids["leaf.contact"] ?? "", "demo-nl", () => ({
+    title: "Contact NL",
+  }));
+
+  await dialog.getByRole("button", { name: "Publish on 2 sites" }).click();
+
+  await expect(toast(page, "Published on 1 of 2 sites. 1 has problems.")).toBeVisible();
+  await expect(row(page, "English · en")).toContainText("Published");
+  await expect(row(page, "Nederlands · nl")).toContainText("Draft");
+});
+
+test(
+  "AC-SITE-20 the Sites card shows which site follows and how many texts are not translated",
+  { tag: "@follow" },
+  async ({ page }) => {
+    await loginAs(page, "ada");
+    await openEditor(page, leafUrl("leaf.about"), "About us");
+
+    await expect(row(page, "Nederlands · nl")).toContainText("Follows English");
+    await expect(row(page, "English · en").getByText(/^Follows/)).toHaveCount(0);
+
+    await row(page, "Nederlands · nl")
+      .getByRole("link", { name: "Open Nederlands version" })
+      .click();
+
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Over ons");
+    const dutch = row(page, "Nederlands · nl");
+    await expect(dutch).toContainText("Current");
+    await expect(dutch).toContainText("Follows English");
+    await expect(dutch).toContainText("1 text not translated");
+    const quote = page.getByRole("group", { name: /^Quote:/ });
+    await expect(quote.getByRole("textbox", { name: "Author" })).toHaveAccessibleDescription(
+      /Not translated/,
+    );
+    await expect(quote.getByRole("textbox", { name: "Quote" })).not.toHaveAccessibleDescription(
+      /Not translated/,
+    );
+  },
+);
+
+/** AC-SITE-21's steps: `paula` adds a Text block "New paragraph." to About us (`demo-en`) and saves. */
+async function addParagraph(page: Page): Promise<void> {
+  await loginAs(page, "paula");
+  await openEditor(page, leafUrl("leaf.about"), "About us");
+  const blocks = page.getByRole("group", { name: "Blocks" });
+  await blocks.getByRole("button", { name: "Add block", exact: true }).first().click();
+  await page
+    .getByRole("dialog", { name: "Add block" })
+    .getByRole("option", { name: /^Text/ })
+    .click();
+  const added = page.getByRole("group", { name: /^Text: / }).last();
+  await expect(added.getByRole("textbox", { name: "Body" })).toBeFocused();
+  await page.keyboard.type("New paragraph.");
+  await expect(page.getByRole("group", { name: "Text: New paragraph." })).toBeVisible();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(toast(page, "Changes saved")).toBeVisible();
+}
+
+test(
+  "AC-SITE-21 a block added on English arrives on Nederlands, not translated",
+  { tag: "@follow" },
+  async ({ page }) => {
+    await addParagraph(page);
+
+    await row(page, "Nederlands · nl")
+      .getByRole("link", { name: "Open Nederlands version" })
+      .click();
+
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Over ons");
+    await expect(page.getByText("6 of 80", { exact: true })).toBeVisible();
+    const added = page.getByRole("group", { name: /^Text: New paragraph\./ });
+    await expect(added).toHaveCount(1);
+    const cta = page.getByRole("group", { name: /^Call to action:/ });
+    await expect(async () => {
+      const ctaBox = await cta.boundingBox();
+      const addedBox = await added.boundingBox();
+      expect((addedBox?.y ?? 0) > (ctaBox?.y ?? 0)).toBe(true);
+    }).toPass({ timeout: 5000 });
+    await expect(added.getByText("Not translated").first()).toBeVisible();
+    await expect(added.getByRole("textbox", { name: "Body" })).toHaveAccessibleDescription(
+      /Not translated/,
+    );
+    await expect(badge(page, "Changed")).toBeVisible();
+    await expect(row(page, "Nederlands · nl")).toContainText("2 texts not translated");
+  },
+);
+
+test(
+  "AC-SITE-22 a translated text loses its marker at once and after a save",
+  { tag: "@follow" },
+  async ({ page }) => {
+    await addParagraph(page);
+    await loginAs(page, "tess");
+    await openEditor(page, leafUrl("leaf.about", "demo-nl"), "Over ons");
+    const block = page.getByRole("group", { name: /^Tekst: New paragraph\./ });
+    const body = block.getByRole("textbox", { name: "Body" });
+    await expect(body).toHaveAccessibleDescription(/Niet vertaald/);
+
+    await body.click();
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.type("Nieuwe alinea.");
+
+    // The block's summary is its text, so its group now has the new name.
+    const typed = page
+      .getByRole("group", { name: /^Tekst: Nieuwe alinea\./ })
+      .getByRole("textbox", { name: "Body" });
+    await expect(typed).toBeVisible();
+    await expect(typed).not.toHaveAccessibleDescription(/Niet vertaald/);
+    await page.getByRole("button", { name: "Opslaan", exact: true }).click();
+    await expect(toast(page, "Wijzigingen opgeslagen")).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Over ons");
+    await expect(row(page, "Nederlands · nl")).toContainText("1 tekst niet vertaald");
+    const translated = page.getByRole("group", { name: /^Tekst: Nieuwe alinea\./ });
+    await expect(translated).toBeVisible();
+    await expect(translated.getByText("Niet vertaald")).toHaveCount(0);
+  },
+);
+
+test(
+  "AC-SITE-23 a value that differs can take the English version",
+  { tag: "@follow" },
+  async ({ page, request }) => {
+    await updateAs(request, "tess", ids["leaf.about"] ?? "", "demo-nl", (fields) => ({
+      blocks: (fields["blocks"] as Record<string, unknown>[]).map((block) =>
+        block["_uid"] === ids["uid.aboutHero"] ? { ...block, image: ids["asset.teamAda"] } : block,
+      ),
+    }));
+    await loginAs(page, "ada");
+    await openEditor(page, leafUrl("leaf.about", "demo-nl"), "Over ons");
+    const hero = page.getByRole("group", { name: /^Hero:/ });
+    const image = hero.getByRole("group", { name: "Image" });
+    await expect(image.getByText("Differs from English")).toBeVisible();
+    await expect(hero.getByText("Differs from English")).toHaveCount(2);
+
+    await image.getByRole("button", { name: "Use English version" }).click();
+
+    await expect(image.getByText("Differs from English")).toHaveCount(0);
+    await expect(page.getByRole("status").filter({ hasText: "Unsaved changes" })).toBeVisible();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(toast(page, "Changes saved")).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Over ons");
+    await expect(page.getByRole("group", { name: /^Hero:/ })).toBeVisible();
+    await expect(
+      page.getByRole("group", { name: /^Hero:/ }).getByText("Differs from English"),
+    ).toHaveCount(0);
+  },
+);
+
+test(
+  "AC-SITE-24 a save that Nederlands cannot take says so in a toast that stays",
+  { tag: "@follow" },
+  async ({ page, request }) => {
+    const extra = [1, 2, 3, 4].map((n) => ({
+      _uid: `00000000-0000-4000-8000-00000000000${n}`,
+      label: `Extra ${n}`,
+      link: null,
+    }));
+    await updateAs(request, "tess", ids["leaf.mainMenu"] ?? "", "demo-nl", (fields) => ({
+      items: [...(fields["items"] as unknown[]), ...extra],
+    }));
+    await loginAs(page, "ada");
+    await openEditor(page, leafUrl("leaf.mainMenu"), "Main menu");
+
+    await page.getByRole("button", { name: "Add menu item" }).click();
+    const label = page.getByRole("textbox", { name: "Label" }).last();
+    await expect(label).toBeFocused();
+    await label.fill("Blog");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+
+    const message = "Changes saved. Nederlands could not follow: Items: Maximum of 8 reached.";
+    await expect(toast(page, message)).toBeVisible();
+    // It stays: an alert that waits for "Dismiss", not a status that goes after 5 seconds.
+    const stays = page
+      .getByRole("region", { name: "Notifications" })
+      .getByRole("alert")
+      .filter({ hasText: message });
+    await expect(stays).toBeVisible();
+    await expect(stays.getByRole("button", { name: "Dismiss" })).toBeVisible();
+    await page.goto(`${leafUrl("leaf.mainMenu", "demo-nl")}/revisions`);
+    const first = page.getByRole("list", { name: "Revisions" }).getByRole("listitem").first();
+    await expect(first).toContainText("Tess Translator");
+  },
+);
+
+test(
+  "AC-SITE-25 the History of Nederlands shows the save that reached it from English",
+  { tag: "@follow" },
+  async ({ page }) => {
+    await addParagraph(page);
+    await loginAs(page, "ada");
+
+    await page.goto(`${leafUrl("leaf.about", "demo-nl")}/revisions`);
+
+    const first = page.getByRole("list", { name: "Revisions" }).getByRole("listitem").first();
+    await expect(first).toContainText("#4 · Updated from English");
+    await expect(first).toContainText("Paula Publisher");
+    await expect(first).toContainText("Draft");
+  },
+);
+
+test(
+  "AC-SITE-26 texts that are not translated do not block publishing on both sites",
+  { tag: "@follow" },
+  async ({ page }) => {
+    await addParagraph(page);
+    await openEditor(page, leafUrl("leaf.about", "demo-nl"), "Over ons");
+
+    const dialog = await publishOnSites(page, "Over ons");
+    const dutch = dialogRow(dialog, "Nederlands · nl");
+    await expect(dutch).toContainText("Changed");
+    await expect(dutch).toContainText("Ready");
+    await expect(dutch).toContainText("2 texts not translated");
+    await expect(dutch.getByRole("checkbox", { name: "Publish on Nederlands" })).toBeChecked();
+    const english = dialogRow(dialog, "English · en");
+    await expect(english).toContainText("Changed");
+    await expect(english).toContainText("Ready");
+    await expect(english.getByRole("checkbox", { name: "Publish on English" })).toBeChecked();
+
+    await dialog.getByRole("button", { name: "Publish on 2 sites" }).click();
+
+    await expect(toast(page, "Published on 2 sites.")).toBeVisible();
+    await expect(badge(page, "Published")).toBeVisible();
+  },
+);
+
+test("AC-SITE-27 Enable as a copy and publish brings Team to Nederlands in one step", async ({
+  page,
+  request,
+  staticHtml,
+}) => {
+  await loginAs(page, "paula");
+  await openEditor(page, leafUrl("leaf.team"), "Team");
+
+  const dialog = await publishOnSites(page, "Team");
+  await dialogRow(dialog, "Nederlands · nl")
+    .getByRole("checkbox", { name: "Enable as a copy and publish" })
+    .click();
+  await dialog.getByRole("button", { name: "Publish on 1 site" }).click();
+
+  await expect(toast(page, "Published on 1 site.")).toBeVisible();
+  const dutch = row(page, "Nederlands · nl");
+  await expect(dutch).toContainText("Published");
+  await expect(dutch.getByRole("switch", { name: "Enabled on Nederlands" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  const response = await request.get("/nl/over-ons/team");
+  expect(response.status()).toBe(200);
+  const site = await staticHtml(await response.text());
+  await expect(site.getByRole("heading", { level: 1 })).toHaveText("Team");
+});
+
+test("AC-SITE-28 a copy that cannot be published stays enabled as a draft", async ({ page }) => {
+  await loginAs(page, "paula");
+  await openEditor(page, leafUrl("leaf.releaseNotes"), "Release notes 0.1");
+
+  const dialog = await publishOnSites(page, "Release notes 0.1");
+  await dialogRow(dialog, "Nederlands · nl")
+    .getByRole("checkbox", { name: "Enable as a copy and publish" })
+    .click();
+  await dialog.getByRole("button", { name: "Publish on 1 site" }).click();
+
+  await expect(toast(page, "Published on 0 of 1 sites. 1 has problems.")).toBeVisible();
+  const dutch = row(page, "Nederlands · nl");
+  await expect(dutch).toContainText("Draft");
+  await expect(dutch.getByRole("switch", { name: "Enabled on Nederlands" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
 });

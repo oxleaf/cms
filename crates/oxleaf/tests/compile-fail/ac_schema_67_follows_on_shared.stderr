@@ -1,0 +1,5 @@
+error: `follows` is not allowed on a `#[shared]` field: a shared field has the same value on every site
+  --> tests/compile-fail/ac_schema_67_follows_on_shared.rs:11:13
+   |
+11 |     #[field(follows = false)]
+   |             ^^^^^^^

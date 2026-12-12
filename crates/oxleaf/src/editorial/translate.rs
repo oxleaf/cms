@@ -16,7 +16,8 @@ use crate::action::{
 use crate::auth::LeafAction;
 use crate::id::{LeafId, RevisionId};
 use crate::schema::Fields;
-use crate::site::shared::{WriteContext, sync_shared};
+use crate::site::follow::{SkippedSite, SyncOutcome, sync_sites};
+use crate::site::shared::WriteContext;
 use crate::site::translate::{self, MergeCounts, TranslateMode};
 use crate::site::tree::unknown_content_type;
 use crate::storage::{Document, DraftWrite, LeafSummary, StorageRead as _, Variant, Version};
@@ -42,6 +43,13 @@ pub struct LeafTranslated {
     pub blocks_added: u32,
     /// The blocks and list items of the target that were dropped (only in `replace`).
     pub blocks_removed: u32,
+    /// The sites that follow the target whose working draft the write changed; left out when
+    /// empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub synced_sites: Vec<String>,
+    /// The followers of the target that could not take the change; left out when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sync_skipped: Vec<SkippedSite>,
 }
 
 /// Copies content from the working draft of a leaf on `source` into its working draft on `site`,
@@ -117,7 +125,7 @@ impl Action for TranslateLeaf {
                 format!("There is no site {}.", self.source),
             ));
         };
-        let target = save::draft_of(cx, self.leaf, &self.site).await?;
+        let target = save::locked_draft_of(cx, self.leaf, &self.site).await?;
         cx.access()
             .update(cx.principal(), self.leaf, &self.site, false)
             .await?;
@@ -166,6 +174,8 @@ impl Action for TranslateLeaf {
                 fields_copied: 0,
                 blocks_added: 0,
                 blocks_removed: 0,
+                synced_sites: Vec::new(),
+                sync_skipped: Vec::new(),
             }));
         };
         let Checked {
@@ -206,13 +216,17 @@ impl Action for TranslateLeaf {
             },
         )
         .await?;
-        // The merge leaves every shared path as it was, so this writes no other site.
+        // The merge leaves every shared path as it was, so this writes only the sites that follow
+        // the target.
         let principal = cx.principal().clone();
         let write = WriteContext {
             principal: &principal,
             autosave_run: None,
         };
-        sync_shared(cx.tx(), leaf, &site, &stored.fields, &fields, &write).await?;
+        let SyncOutcome {
+            synced_sites,
+            skipped,
+        } = sync_sites(cx.tx(), leaf, &site, &stored.fields, &fields, &write).await?;
         let after = head(cx.tx(), leaf, &site).await?;
 
         let output = LeafTranslated {
@@ -225,6 +239,8 @@ impl Action for TranslateLeaf {
             fields_copied: counts.fields_copied,
             blocks_added: counts.blocks_added,
             blocks_removed: counts.blocks_removed,
+            synced_sites,
+            sync_skipped: skipped,
         };
         let event = events::LeafTranslated {
             meta: EventMeta::new(Self::META.name, cx.principal(), cx.now()),
@@ -248,16 +264,24 @@ impl Action for TranslateLeaf {
     }
 }
 
-/// The audit details of a translation.
+/// The audit details of a translation; `synced_sites` and `sync_skipped` (the handles) only when
+/// not empty.
 fn details(output: &LeafTranslated) -> Value {
-    json!({
+    let mut details = json!({
         "source": output.source,
         "mode": output.mode,
         "changed": output.changed,
         "fields_copied": output.fields_copied,
         "blocks_added": output.blocks_added,
         "blocks_removed": output.blocks_removed,
-    })
+    });
+    if !output.synced_sites.is_empty() {
+        details["synced_sites"] = json!(output.synced_sites);
+    }
+    if let Some(handles) = save::skipped_handles(&output.sync_skipped) {
+        details["sync_skipped"] = json!(handles);
+    }
+    details
 }
 
 /// What `validate` found, for `execute`.

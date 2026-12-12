@@ -127,7 +127,11 @@ impl Action for EnableLeaf {
             .any(|row| row.site == self.site.as_str() && row.state == LocalizationState::Absent);
         if absent
             && self.start_from.unwrap_or_default() == StartFrom::Copy
-            && let Some(reference) = site::reference_site(&rows, self.source.as_deref())
+            && let Some(reference) = site::reference_site(
+                &rows,
+                cx.sites().site(&self.site).and_then(site::Site::follows),
+                self.source.as_deref(),
+            )
             && rows.iter().any(|row| row.site == reference)
         {
             cx.access()

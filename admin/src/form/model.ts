@@ -82,6 +82,26 @@ export interface FormTexts {
   created?: () => string;
   /** The toast of a publish, from the output of `PublishLeaf`. */
   published?: (output: Readonly<Record<string, unknown>>) => string;
+  /**
+   * The persistent toast of a save that sites following this one could not take, in place of
+   * `saved`: the output's `sync_skipped`.
+   */
+  savedSkipped?: (skipped: readonly SkippedSite[]) => string;
+}
+
+/** A site that follows the saved site and could not take the save (`sync_skipped`). */
+export interface SkippedSite {
+  site: string;
+  problems: readonly { path: string; key: string; args?: Record<string, unknown>; tier?: string }[];
+}
+
+/** The `sync_skipped` of a save's output; empty when the member is absent. */
+function skippedOf(output: unknown): SkippedSite[] {
+  const list =
+    typeof output === "object" && output !== null
+      ? (output as Record<string, unknown>)["sync_skipped"]
+      : undefined;
+  return Array.isArray(list) ? (list as SkippedSite[]) : [];
 }
 
 /** What the re-sign-in dialog decides. */
@@ -621,7 +641,14 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
         options.onCreated?.(created.leaf);
       }
     } else {
-      if (run === null) options.toasts?.success(texts.saved());
+      const skipped = skippedOf(output);
+      if (run === null) {
+        if (skipped.length > 0 && texts.savedSkipped !== undefined) {
+          options.toasts?.persistent(texts.savedSkipped(skipped));
+        } else {
+          options.toasts?.success(texts.saved());
+        }
+      }
       await options.reload?.();
     }
     return true;

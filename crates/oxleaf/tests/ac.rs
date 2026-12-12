@@ -54,6 +54,8 @@ mod dbpar;
 mod draft;
 #[path = "ac/fixt.rs"]
 mod fixt;
+#[path = "ac/follow.rs"]
+mod follow;
 #[path = "ac/fts.rs"]
 mod fts;
 #[path = "ac/ftype.rs"]
