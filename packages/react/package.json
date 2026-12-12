@@ -25,7 +25,8 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
   },
   "dependencies": {
     "@oxleaf/core": "workspace:*"
@@ -39,5 +40,12 @@
     "@inertiajs/react": {
       "optional": true
     }
+  },
+  "devDependencies": {
+    "@inertiajs/react": "3.11.0",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   }
 }

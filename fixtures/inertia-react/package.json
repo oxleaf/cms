@@ -1,0 +1,25 @@
+{
+  "name": "fixture-inertia-react",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@inertiajs/react": "3.11.0",
+    "@oxleaf/core": "workspace:*",
+    "@oxleaf/react": "workspace:*",
+    "@vitejs/plugin-react": "6.3.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "vite": "8.4.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "laravel-vite-plugin": "3.2.1"
+  }
+}

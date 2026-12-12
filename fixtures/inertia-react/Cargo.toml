@@ -21,9 +21,14 @@ path = "src/main.rs"
 bench = false
 
 [features]
-# The test kit and the test-mode endpoints; the gates build the binary with it.
+# The test kit and the test-mode endpoints, which the app enables unconditionally below: it exists
+# only as a fixture, and its registration is the UX fixture's. The gates name the feature too.
 testing = ["oxleaf/testing"]
 
 [dependencies]
-laravel-rust = { workspace = true }
-oxleaf = { version = "=0.1.0", path = "../../crates/oxleaf", features = ["inertia"] }
+# The skeleton's default features: Inertia, and minijinja for the root view.
+laravel-rust = { workspace = true, features = ["inertia", "minijinja"] }
+oxleaf = { version = "=0.1.0", path = "../../crates/oxleaf", features = ["inertia", "testing"] }
+
+[dev-dependencies]
+serde_json = { workspace = true }

@@ -405,6 +405,43 @@ importers:
         specifier: 8.4.1
         version: 8.4.1(@types/node@26.6.11)(jiti@2.7.0)
 
+  fixtures/inertia-react:
+    dependencies:
+      '@inertiajs/react':
+        specifier: 3.11.0
+        version: 3.11.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@oxleaf/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@oxleaf/react':
+        specifier: workspace:*
+        version: link:../../packages/react
+      '@vitejs/plugin-react':
+        specifier: 6.3.1
+        version: 6.3.1(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0))
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
+      vite:
+        specifier: 8.4.1
+        version: 8.4.1(@types/node@26.6.11)(jiti@2.7.0)
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      '@types/react':
+        specifier: 19.3.3
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: 19.3.0
+        version: 19.3.0(@types/react@19.3.3)
+      laravel-vite-plugin:
+        specifier: 3.2.1
+        version: 3.2.1(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0))
+
   fixtures/starter:
     dependencies:
       '@inertiajs/vue3':
@@ -443,17 +480,24 @@ importers:
 
   packages/react:
     dependencies:
-      '@inertiajs/react':
-        specifier: ^3.0.0
-        version: 3.11.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@oxleaf/core':
         specifier: workspace:*
         version: link:../core
+    devDependencies:
+      '@inertiajs/react':
+        specifier: 3.11.0
+        version: 3.11.0(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@types/react':
+        specifier: 19.3.3
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: 19.3.0
+        version: 19.3.0(@types/react@19.3.3)
       react:
-        specifier: ^19.0.0
+        specifier: 19.3.1
         version: 19.3.1
       react-dom:
-        specifier: ^19.0.0
+        specifier: 19.3.1
         version: 19.3.1(react@19.3.1)
 
   packages/vue:

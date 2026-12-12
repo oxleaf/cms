@@ -1,0 +1,27 @@
+/* A readable default for the fixture site; nothing here is part of what the tests look for. */
+
+body {
+  margin: 0 auto;
+  max-width: 56rem;
+  padding: 1rem;
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+}
+
+nav ul {
+  display: flex;
+  gap: 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+img {
+  max-width: 100%;
+  height: auto;
+}
+
+blockquote {
+  margin: 0;
+  padding-left: 1rem;
+  border-left: 4px solid currentColor;
+}

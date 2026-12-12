@@ -5,13 +5,15 @@
     "moduleResolution": "nodenext",
     "lib": ["es2022", "dom"],
     "types": [],
+    "jsx": "react-jsx",
     "strict": true,
     "noEmit": true,
     "verbatimModuleSyntax": true,
     "noUncheckedIndexedAccess": true,
     "noFallthroughCasesInSwitch": true,
     "noImplicitOverride": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "paths": { "@oxleaf/core": ["../core/src/index.ts"] }
   },
   "include": ["src/**/*.ts", "src/**/*.tsx"]
 }
