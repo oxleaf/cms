@@ -71,9 +71,11 @@ pub struct SkippedSite {
 /// group order:
 ///
 /// 1. `D` is T's working draft with the changed shared paths set to the values of `after`.
-/// 2. When T follows `site`, `M` is [`merge`] of `before`, `after` and `D`, checked at the save
-///    tier. With a save-blocking problem T is skipped: its document is `D`, and it is listed with
-///    the problems.
+/// 2. When T follows `site`, `M` is [`merge`] of `before`, `after` and the read form of `D`. The
+///    top-level fields where `M` differs from that read form are applied to `D` as the input of a
+///    write (`SchemaDescription::apply`, the save tier), so the keys of `D` the schema does not
+///    know stay. With a save-blocking problem T is skipped: its document is `D`, and it is listed
+///    with the problems.
 /// 3. T is written when its document differs from its stored working draft.
 ///
 /// The sites are written with one `write_drafts`, without a version check; each written site's
@@ -140,10 +142,16 @@ pub async fn sync_sites(
         )?;
         let mut fields = shared_values.clone();
         if follower {
-            let merged = merge(&schema, &content_type, before, after, &shared_values);
+            // The merge runs on the read form of D (8.3); the top-level fields it changes are
+            // applied to D as an `UpdateLeaf` applies its input, so the keys of D that the schema
+            // does not know stay, and a field the merge leaves as it is stays untouched.
+            let theirs = schema
+                .read(&content_type, &shared_values)
+                .map_err(|_| unknown_content_type(&content_type))?;
+            let merged = merge(&schema, &content_type, before, after, &theirs);
             let input: Fields = merged
                 .iter()
-                .filter(|(key, value)| shared_values.get(*key) != Some(*value))
+                .filter(|(key, value)| theirs.get(*key) != Some(*value))
                 .map(|(key, value)| (key.clone(), value.clone()))
                 .collect();
             if !input.is_empty() {

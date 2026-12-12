@@ -11,6 +11,7 @@ use oxleaf::audit::{AuditList, AuditLog};
 use oxleaf::id::LeafId;
 use oxleaf::schema::{Fields, SchemaDescription};
 use oxleaf::site::follow::{compare, merge};
+use oxleaf::storage::{DraftWrite, Variant};
 use oxleaf::testing::ux::{FIXTURE_AGENT_TOKEN, configure_following};
 use oxleaf::testing::{Fixture, TestApp, fixture_id};
 use oxleaf::{Error, ErrorKind};
@@ -19,6 +20,7 @@ use serde_json::{Value, json};
 use crate::mcp::{call_tool, result, structured};
 use crate::publish::{audit_count, events_named, get_live, id, newest_entry};
 use crate::schemas::follow::{self, Base, base, base_fields, paragraph, text_block, uid, wide};
+use crate::schemas::lab;
 use crate::store::warm_pool;
 
 /// "The UX fixture with following".
@@ -1461,6 +1463,85 @@ async fn ac_follow_41_another_actor_starts_another_revision() {
         revision(&app, base.base, "shop-en", 2).await["fields"]["intro"],
         "A"
     );
+}
+
+/// The stored working draft of a leaf on a site, unknown keys included.
+async fn stored_draft(app: &TestApp, leaf: LeafId, site: &str) -> Value {
+    let draft = app
+        .storage()
+        .load(leaf, site, Variant::Draft)
+        .await
+        .expect("load reads")
+        .unwrap_or_else(|| panic!("{leaf} has no working draft on {site}"));
+    json!({ "fields": draft.document.fields })
+}
+
+#[laravel::test]
+async fn ac_follow_42_keys_and_blocks_the_schema_no_longer_has_do_not_stop_a_follower() {
+    let (app, base) = base().await;
+    let storage = app.storage();
+    let mut draft = storage
+        .load(base.base, "hq-nl", Variant::Draft)
+        .await
+        .expect("load reads")
+        .expect("a working draft on hq-nl")
+        .document;
+    draft.fields.insert("retired".to_owned(), json!("Old"));
+    let blocks = draft
+        .fields
+        .get_mut("blocks")
+        .and_then(Value::as_array_mut)
+        .expect("blocks");
+    item(blocks, "a")["retired"] = json!("Old a");
+    blocks.push(json!({ "_type": "quote", "_uid": uid("y"), "text": "Old quote" }));
+    draft
+        .fields
+        .get_mut("own_blocks")
+        .and_then(Value::as_array_mut)
+        .expect("own_blocks")
+        .push(json!({ "_type": "quote", "_uid": uid("o2"), "text": "Old quote" }));
+    let mut tx = storage.begin().await.expect("a transaction");
+    tx.write_draft(
+        base.base,
+        "hq-nl",
+        DraftWrite {
+            expected: None,
+            document: draft,
+            stamp: lab::stamp(),
+        },
+    )
+    .await
+    .expect("the stored draft is written");
+    tx.commit().await.expect("committed");
+    let blocks = stored_with(&app, base.base, "hq-en", "blocks", |list| {
+        item(list, "a")["body"] = json!("Alpha 2");
+        list.push(text_block("n", "New", ""));
+    })
+    .await;
+
+    let saved = update(&app, base.base, "hq-en", json!({ "blocks": blocks })).await;
+
+    assert_eq!(
+        saved["synced_sites"],
+        json!(["shop-en", "hq-nl"]),
+        "{saved:#}"
+    );
+    assert!(saved.get("sync_skipped").is_none(), "{saved:#}");
+    let nl = stored_draft(&app, base.base, "hq-nl").await;
+    assert_eq!(block(&nl, "a")["body"], "Alpha 2");
+    assert_eq!(block(&nl, "a")["retired"], "Old a");
+    assert_eq!(block(&nl, "n")["body"], "New");
+    assert_eq!(
+        names(&nl["fields"]["blocks"]),
+        ["h", "a", "b", "g", "n"],
+        "the block of a removed type goes, as with a save of blocks on hq-nl"
+    );
+    assert_eq!(
+        names(&nl["fields"]["own_blocks"]),
+        ["o1", "o2"],
+        "a field the sync does not write keeps its stored value"
+    );
+    assert_eq!(nl["fields"]["retired"], "Old");
 }
 
 // The merge on its own, as a pure function: the cases of the actions above on the documents of
