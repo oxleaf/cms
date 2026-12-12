@@ -8,6 +8,12 @@
 // stateless and the projects with a sidecar render the same bundle. The returned teardown stops
 // the sidecar and removes the templates.
 //
+// With `OXLEAF_E2E_DB=postgres` (the release gate `e2e-postgres`) the databases live on the
+// harness's Postgres cluster instead (`OXLEAF_TEST_PG_URL`): the template is the database
+// `oxleaf_tpl_e2e_<project>`, with the fixture snapshot in its schema `oxleaf_snapshot`, and the
+// template directory holds only the asset disk and its snapshot. The cluster is the harness's own
+// (`pnpm harness pg start`), and `pnpm harness pg sweep` drops what a crashed run left.
+//
 // The worker fixture of `fixture.ts` copies a template per worker and starts the app on it.
 
 import type { ChildProcess } from "node:child_process";
@@ -32,6 +38,19 @@ const TEST_APP_KEY = "base64:b3hsZWFmLWZpeGVkLXRlc3Qta2V5LTAxMjM0NTY3ODk=";
 
 /** The address the framework renders through when `INERTIA_SSR` is on. */
 export const SSR_PORT = 13714;
+
+/** The harness's Postgres cluster when the gate does not name it (`pnpm harness pg start`). */
+const DEFAULT_PG_URL = "postgres://oxleaf@127.0.0.1:54329/postgres";
+/** The advisory lock the test kit holds around a copy of a template database. */
+const TEMPLATE_LOCK = 7301;
+
+/** The database every app of this run uses: `OXLEAF_E2E_DB`, SQLite when it is not set. */
+export function e2eDatabase(): "sqlite" | "postgres" {
+  const value = process.env["OXLEAF_E2E_DB"];
+  if (value === undefined || value === "" || value === "sqlite") return "sqlite";
+  if (value === "postgres") return "postgres";
+  throw new Error(`tests/e2e: OXLEAF_E2E_DB must be "sqlite" or "postgres", not "${value}"`);
+}
 
 export interface E2eProject {
   name: string;
@@ -137,6 +156,88 @@ export function projectDirectory(project: E2eProject, slot: "template" | number)
 }
 
 /**
+ * The Postgres database of a slot: `oxleaf_tpl_e2e_<project>` for the template, `oxleaf_e2e_w<i>`
+ * for a worker. A worker's index is unique among the workers that run at one time, whatever
+ * their project, and the fixture drops the database when the worker ends.
+ */
+export function postgresDatabase(project: E2eProject, slot: "template" | number): string {
+  return slot === "template"
+    ? `oxleaf_tpl_e2e_${project.name.replace(/-/g, "_")}`
+    : `oxleaf_e2e_w${slot}`;
+}
+
+/** The URL of a database of the harness's cluster. */
+function postgresUrl(database: string): string {
+  const url = new URL(process.env["OXLEAF_TEST_PG_URL"] || DEFAULT_PG_URL);
+  url.pathname = `/${database}`;
+  return url.toString();
+}
+
+/** The database variables of a slot's app and commands. */
+function databaseEnvironment(
+  project: E2eProject,
+  slot: "template" | number,
+  directory: string,
+): Record<string, string> {
+  return e2eDatabase() === "postgres"
+    ? {
+        DB_CONNECTION: "postgres",
+        DATABASE_URL: postgresUrl(postgresDatabase(project, slot)),
+      }
+    : {
+        DB_CONNECTION: "sqlite",
+        DATABASE_URL: `sqlite://${join(directory, "db.sqlite")}?mode=rwc`,
+      };
+}
+
+/**
+ * Runs statements on the cluster's maintenance database with `psql`, in one session, each in a
+ * transaction of its own (`CREATE DATABASE` refuses a transaction block). Throws with the output
+ * when one fails; the session ends with `psql`, which releases an advisory lock it took.
+ */
+async function postgresStatements(statements: string[]): Promise<void> {
+  const args = ["-X", "-q", "-v", "ON_ERROR_STOP=1", "-d", postgresUrl("postgres")];
+  for (const statement of statements) args.push("-c", statement);
+  const child = spawn("psql", args, { stdio: ["ignore", "pipe", "pipe"] });
+  let output = "";
+  child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+  child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
+  const code = await new Promise<number | null>((resolve, reject) => {
+    child.on("error", reject);
+    child.on("close", resolve);
+  });
+  if (code !== 0) {
+    throw new Error(
+      `tests/e2e: psql exited with code ${code}:\n${statements.join("\n")}\n${output}`,
+    );
+  }
+}
+
+function identifier(name: string): string {
+  return `"${name.replace(/"/g, '""')}"`;
+}
+
+/**
+ * Creates a database of the cluster, replacing one a crashed run left, empty or as a copy of
+ * `template`. Postgres refuses two copies of one template at a time, so the copy holds the
+ * advisory lock the test kit uses for the same purpose.
+ */
+export async function createPostgresDatabase(name: string, template?: string): Promise<void> {
+  await postgresStatements([
+    `SELECT pg_advisory_lock(${TEMPLATE_LOCK})`,
+    `DROP DATABASE IF EXISTS ${identifier(name)} WITH (FORCE)`,
+    template === undefined
+      ? `CREATE DATABASE ${identifier(name)}`
+      : `CREATE DATABASE ${identifier(name)} TEMPLATE ${identifier(template)}`,
+  ]);
+}
+
+/** Drops a database of the cluster; its app has stopped. */
+export async function dropPostgresDatabase(name: string): Promise<void> {
+  await postgresStatements([`DROP DATABASE IF EXISTS ${identifier(name)} WITH (FORCE)`]);
+}
+
+/**
  * The environment of the app of worker `slot`, or of the commands that build the template:
  * the table of the harness's worker environment, with the database and the asset directory in the
  * slot's directory. A server listens on `SERVER_PORT` outside Laravel Cloud, which reads `PORT`;
@@ -160,8 +261,7 @@ export function appEnvironment(
     APP_URL: `http://localhost:${port}`,
     OXLEAF_TEST_MODE: "1",
     OXLEAF_ADMIN_POLL_INTERVAL_MS: "1000",
-    DB_CONNECTION: "sqlite",
-    DATABASE_URL: `sqlite://${join(directory, "db.sqlite")}?mode=rwc`,
+    ...databaseEnvironment(project, slot, directory),
     OXLEAF_ASSETS_LOCAL_ROOT: join(directory, "assets"),
     INERTIA_SSR: project.ssr ? "true" : "false",
     QUEUE_CONNECTION: "sync",
@@ -224,6 +324,9 @@ async function buildTemplate(project: E2eProject): Promise<void> {
   const directory = projectDirectory(project, "template");
   rmSync(directory, { recursive: true, force: true });
   mkdirSync(join(directory, "assets"), { recursive: true });
+  if (e2eDatabase() === "postgres") {
+    await createPostgresDatabase(postgresDatabase(project, "template"));
+  }
   const env = appEnvironment(project, "template");
   await runCommand(project, ["migrate", "--force"], env);
   if (project.seed === "starter") {
@@ -352,11 +455,7 @@ export function selectedProjects(argv: readonly string[], names: readonly string
 }
 
 export default async function globalSetup(config: FullConfig): Promise<() => Promise<void>> {
-  // The release gate's run on Postgres gives every worker a database of the cluster; until that
-  // exists a run that asks for it stops instead of passing on SQLite.
-  if (process.env["OXLEAF_E2E_DB"] === "postgres") {
-    throw new Error("tests/e2e: workers on Postgres (OXLEAF_E2E_DB=postgres) are not built yet");
-  }
+  const database = e2eDatabase();
   const configured = config.projects.map((project) => project.name);
   const selected = selectedProjects(process.argv, configured).map(projectNamed);
 
@@ -369,6 +468,9 @@ export default async function globalSetup(config: FullConfig): Promise<() => Pro
     if (sidecar !== null) await stopProcess(sidecar);
     for (const project of selected) {
       rmSync(join(E2E_DIR, project.name), { recursive: true, force: true });
+      if (database === "postgres") {
+        await dropPostgresDatabase(postgresDatabase(project, "template"));
+      }
     }
   };
 }

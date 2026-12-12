@@ -13,7 +13,11 @@ import {
   appEnvironment,
   baseEnvironment,
   binaryOf,
+  createPostgresDatabase,
+  dropPostgresDatabase,
+  e2eDatabase,
   FIXTURE_PASSWORD as PASSWORD,
+  postgresDatabase,
   projectDirectory,
   projectNamed,
   ROOT,
@@ -137,16 +141,30 @@ function logTail(file: string): string {
   }
 }
 
-/** Starts the app of worker `slot` on a copy of the project's template and waits for `GET /up`. */
-async function startWorkerApp(
-  projectName: string,
-  slot: number,
-): Promise<{ app: ChildProcess; baseURL: string; directory: string }> {
+/** A started app: its process, its `APP_URL` and the directory it was given. */
+interface StartedApp {
+  app: ChildProcess;
+  baseURL: string;
+  directory: string;
+}
+
+/**
+ * Starts the app of worker `slot` on a copy of the project's template and waits for `GET /up`.
+ * On Postgres the database is a copy of the template database, and the directory gets the asset
+ * disk and its snapshot.
+ */
+async function startWorkerApp(projectName: string, slot: number): Promise<StartedApp> {
   const project = projectNamed(projectName);
   const template = projectDirectory(project, "template");
   const directory = projectDirectory(project, slot);
   rmSync(directory, { recursive: true, force: true });
   mkdirSync(directory, { recursive: true });
+  if (e2eDatabase() === "postgres") {
+    await createPostgresDatabase(
+      postgresDatabase(project, slot),
+      postgresDatabase(project, "template"),
+    );
+  }
   // Every process that wrote the template has exited, so its files are complete; a `-wal` file such
   // a process left holds committed transactions and is copied with it, a `-shm` file is not.
   cpSync(template, directory, {
@@ -156,13 +174,22 @@ async function startWorkerApp(
   return serveApp(projectName, slot, appEnvironment(project, slot), directory);
 }
 
+/** Stops an app and removes its directory and, on Postgres, the database of its slot. */
+async function removeApp(projectName: string, slot: number, started: StartedApp): Promise<void> {
+  await stopProcess(started.app);
+  rmSync(started.directory, { recursive: true, force: true });
+  if (e2eDatabase() === "postgres") {
+    await dropPostgresDatabase(postgresDatabase(projectNamed(projectName), slot));
+  }
+}
+
 /** Starts the release binary of a project's app with `env` and waits for `GET /up`. */
 async function serveApp(
   projectName: string,
   slot: number,
   env: Record<string, string>,
   directory: string,
-): Promise<{ app: ChildProcess; baseURL: string; directory: string }> {
+): Promise<StartedApp> {
   const project = projectNamed(projectName);
   const binary = binaryOf(project);
   const baseURL = env["APP_URL"] as string;
@@ -203,15 +230,13 @@ const PLAIN_SLOT = 50;
  * of that state, so a reset that ran would visibly undo later changes. The fixture variables are
  * left out, so the app serves its own content model.
  */
-async function startPlainApp(
-  projectName: string,
-  workerIndex: number,
-): Promise<{ app: ChildProcess; baseURL: string; directory: string }> {
+async function startPlainApp(projectName: string, workerIndex: number): Promise<StartedApp> {
   const project = projectNamed(projectName);
   const slot = PLAIN_SLOT + workerIndex;
   const directory = projectDirectory(project, slot);
   rmSync(directory, { recursive: true, force: true });
   mkdirSync(join(directory, "assets"), { recursive: true });
+  if (e2eDatabase() === "postgres") await createPostgresDatabase(postgresDatabase(project, slot));
   const env = appEnvironment(project, slot);
   const port = env["PORT"] as string;
   delete env["OXLEAF_FIXTURE"];
@@ -248,15 +273,12 @@ export const test = base.extend<
   workerApp: [
     // Playwright reads a fixture's dependencies from the destructuring pattern, so it stays `{}`.
     async ({}, use, workerInfo) => {
-      const { app, baseURL, directory } = await startWorkerApp(
-        workerInfo.project.name,
-        workerInfo.parallelIndex,
-      );
+      const { name } = workerInfo.project;
+      const started = await startWorkerApp(name, workerInfo.parallelIndex);
       try {
-        await use({ baseURL });
+        await use({ baseURL: started.baseURL });
       } finally {
-        await stopProcess(app);
-        rmSync(directory, { recursive: true, force: true });
+        await removeApp(name, workerInfo.parallelIndex, started);
       }
     },
     { scope: "worker", timeout: 30_000 },
@@ -270,15 +292,12 @@ export const test = base.extend<
   // (`OXLEAF_TEST_MODE` unset) on a database of its own; stopped and removed after the test.
   plainApp: [
     async ({}, use, testInfo) => {
-      const { app, baseURL, directory } = await startPlainApp(
-        testInfo.project.name,
-        testInfo.parallelIndex,
-      );
+      const { name } = testInfo.project;
+      const started = await startPlainApp(name, testInfo.parallelIndex);
       try {
-        await use({ baseURL });
+        await use({ baseURL: started.baseURL });
       } finally {
-        await stopProcess(app);
-        rmSync(directory, { recursive: true, force: true });
+        await removeApp(name, PLAIN_SLOT + testInfo.parallelIndex, started);
       }
     },
     { timeout: 30_000 },

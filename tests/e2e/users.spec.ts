@@ -212,6 +212,10 @@ test("AC-USER-08 deactivating a user ends her sessions and her tokens", async ({
     const dialog = page.getByRole("alertdialog");
     await dialog.getByRole("button", { name: "Deactivate", exact: true }).click();
     await expect(dialog).toHaveCount(0);
+    // The dialog closes when the action is sent. The detail offers "Reactivate user" once
+    // `DeactivateUser` answered and the user was reloaded; leaving the page earlier aborts the
+    // request or reads the list before the action committed.
+    await expect(page.getByRole("button", { name: "Reactivate user" })).toBeVisible();
 
     await openUsers(page);
     await expect(await cellOf(page, userRow(page, "Paula Publisher"), "Status")).toHaveText(
