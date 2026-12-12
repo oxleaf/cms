@@ -1,0 +1,10 @@
+<section {{ attrs }}>
+  {%- if block.heading %}
+  <h2>{{ block.heading }}</h2>
+  {%- endif %}
+  <ul>
+    {%- for file in block.files %}
+    <li><a href="{{ file.url }}">{{ file.filename }}</a></li>
+    {%- endfor %}
+  </ul>
+</section>

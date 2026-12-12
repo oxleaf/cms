@@ -1,0 +1,9 @@
+<table {{ attrs }}>
+  {%- if block.caption %}
+  <caption>{{ block.caption }}</caption>
+  {%- endif %}
+  {%- for row in block.rows %}
+  {%- set cell = "th" if block.header_row and loop.first else "td" %}
+  <tr><{{ cell }}>{{ row.c1 }}</{{ cell }}><{{ cell }}>{{ row.c2 }}</{{ cell }}><{{ cell }}>{{ row.c3 }}</{{ cell }}><{{ cell }}>{{ row.c4 }}</{{ cell }}></tr>
+  {%- endfor %}
+</table>

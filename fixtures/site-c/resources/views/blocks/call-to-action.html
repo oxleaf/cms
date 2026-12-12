@@ -1,0 +1,10 @@
+<aside {{ attrs }}>
+  {{ oxleaf_image(block.image, transform="card", sizes="50vw") }}
+  <h2>{{ block.heading }}</h2>
+  {%- if block.body %}
+  <p>{{ block.body }}</p>
+  {%- endif %}
+  {%- if block.link %}
+  <a {{ oxleaf_link_attrs(block.link) }}>{{ block.link.text or block.heading }}</a>
+  {%- endif %}
+</aside>

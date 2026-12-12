@@ -1,0 +1,349 @@
+//! MJ: the minijinja adapter and its helpers, on `DeliveryMini` with the mini templates and on the
+//! UX fixture with view files of the test's own. Every request test runs on both databases.
+
+use oxleaf::delivery::{PreviewMode, Renderer as _};
+use oxleaf::render::minijinja;
+use oxleaf::testing::{Fixture, HtmlPage, TestApp, TestAppBuilder, TestResponse};
+use serde_json::{Value, json};
+
+use crate::schemas::delivery_mini::{self, FirstExtension, SecondExtension};
+
+/// The mini templates: the view files of `DeliveryMini`, without a trailing line break.
+pub(crate) const MINI_TEMPLATES: [(&str, &str); 5] = [
+    (
+        "page.html",
+        "<h1>{{ leaf.title }}</h1>{{ fields.intro|oxleaf_richtext }}{{ oxleaf_blocks(fields.blocks) }}",
+    ),
+    ("Special/Landing.html", "<h1>{{ leaf.title }}</h1>"),
+    (
+        "blocks/quote.html",
+        "<blockquote {{ attrs }}>{{ block.quote }}</blockquote>",
+    ),
+    (
+        "blocks/text.html",
+        "<div {{ attrs }}>{{ block.body|oxleaf_richtext }}</div>",
+    ),
+    (
+        "not-found.html",
+        "404 {{ site.handle }} {{ layout.menu.fields.items|length }}",
+    ),
+];
+
+/// The mini templates without the file at `left_out`.
+fn mini_templates_without(left_out: &str) -> Vec<(&'static str, &'static str)> {
+    MINI_TEMPLATES
+        .into_iter()
+        .filter(|(path, _)| *path != left_out)
+        .collect()
+}
+
+/// `DeliveryMini` with the minijinja adapter and the mini templates, `page.html` replaced when
+/// `page` is given.
+fn mini(page: Option<&str>) -> TestAppBuilder {
+    let builder = delivery_mini::with_renderer(minijinja::renderer()).views(&MINI_TEMPLATES);
+    match page {
+        Some(page) => builder.views(&[("page.html", page)]),
+        None => builder,
+    }
+}
+
+/// "Given the schema `DeliveryMini` with its seed and the minijinja adapter with the mini
+/// templates".
+async fn mini_app(page: Option<&str>) -> TestApp {
+    let app = mini(page).build().await;
+    delivery_mini::content(&app).await;
+    app
+}
+
+async fn get(app: &TestApp, site: &str, path: &str) -> TestResponse {
+    app.request("GET", path).site(site).send().await
+}
+
+/// The UX fixture with the minijinja adapter, `page.html` as given and every other page view
+/// empty.
+async fn ux_with_page(page: &str) -> TestApp {
+    TestApp::builder()
+        .fixture(Fixture::Ux)
+        .renderer(minijinja::renderer())
+        .views(&[
+            ("page.html", page),
+            ("article.html", ""),
+            ("category.html", ""),
+            ("not-found.html", ""),
+        ])
+        .build()
+        .await
+}
+
+/// `asset.heroMountains` as `demo-en` resolves it in leaf props.
+async fn hero_mountains(app: &TestApp) -> Value {
+    let id = app.id("asset.heroMountains").to_string();
+    let refs = app
+        .as_user("ada")
+        .read_json("refs_resolve", json!({ "site": "demo-en", "assets": [id] }))
+        .await
+        .expect("ada resolves the asset");
+    refs["assets"][&id].clone()
+}
+
+#[laravel::test]
+async fn ac_mj_01_a_page_renders_its_title_rich_text_and_blocks() {
+    let app = mini_app(None).await;
+
+    let response = get(&app, "mini-en", "/hello").await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    assert_eq!(
+        response.header("content-type"),
+        Some("text/html; charset=utf-8")
+    );
+    assert_eq!(
+        response.text(),
+        format!(
+            "<h1>Hello</h1><p>Hi <strong>there</strong></p><blockquote data-oxleaf-uid=\"{}\" \
+             data-oxleaf-block=\"quote\">Fast &amp; simple</blockquote><div data-oxleaf-uid=\"{}\" \
+             data-oxleaf-block=\"text\"><p>Body text</p></div>",
+            delivery_mini::uid(1),
+            delivery_mini::uid(2)
+        )
+    );
+}
+
+#[laravel::test]
+async fn ac_mj_02_a_page_gets_the_members_of_the_props_as_variables() {
+    let app = mini(Some(
+        "{{ site.locale }}|{{ leaf.path }}|{{ layout.menu.fields.items|length }}|{{ data.answer }}|\
+         {{ preview is none }}|{{ fields.cta.href }}",
+    ))
+    .delivery(|delivery| {
+        delivery
+            .extend("page", FirstExtension)
+            .extend("page", SecondExtension);
+    })
+    .build()
+    .await;
+    delivery_mini::content(&app).await;
+
+    let response = get(&app, "mini-en", "/hello").await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    assert_eq!(response.text(), "en|/hello|2|42|true|https://example.com");
+}
+
+#[test]
+fn ac_mj_03_page_names_are_handles_and_declared_paths_with_dots() {
+    let renderer = minijinja::renderer();
+
+    assert_eq!(renderer.page_name("article", None), "article");
+    assert_eq!(renderer.page_name("landing-page", None), "landing-page");
+    assert_eq!(
+        renderer.page_name("article", Some("blog/post")),
+        "blog.post"
+    );
+    assert_eq!(renderer.name(), "minijinja");
+    assert_eq!(renderer.preview_mode(), PreviewMode::AutosaveReload);
+}
+
+#[laravel::test]
+async fn ac_mj_04_a_missing_page_view_stops_the_boot() {
+    let without_landing = delivery_mini::with_renderer(minijinja::renderer())
+        .views(&mini_templates_without("Special/Landing.html"))
+        .try_build()
+        .await;
+    let gone = mini(None)
+        .delivery(|delivery| {
+            delivery.not_found_page("gone");
+        })
+        .try_build()
+        .await;
+
+    let Err(failure) = without_landing else {
+        panic!("an app without the view Special.Landing booted");
+    };
+    assert!(
+        failure.message.contains(
+            "oxleaf: template \"Special.Landing\" not found (content type \"landing-page\")"
+        ),
+        "{}",
+        failure.message
+    );
+    let Err(failure) = gone else {
+        panic!("an app without the view gone booted");
+    };
+    assert!(
+        failure
+            .message
+            .contains("oxleaf: template \"gone\" not found (not-found page)"),
+        "{}",
+        failure.message
+    );
+}
+
+#[laravel::test]
+async fn ac_mj_05_a_missing_block_view_fails_only_the_page_that_has_the_block() {
+    let app = delivery_mini::with_renderer(minijinja::renderer())
+        .views(&mini_templates_without("blocks/quote.html"))
+        .build()
+        .await;
+    delivery_mini::content(&app).await;
+
+    let hello = get(&app, "mini-en", "/hello").await;
+    let home = get(&app, "mini-en", "/").await;
+
+    assert_eq!(hello.status, 500, "{}", hello.text());
+    assert_eq!(home.status, 200, "{}", home.text());
+}
+
+#[laravel::test]
+async fn ac_mj_06_every_helper_gives_the_empty_string_for_none() {
+    let app = mini_app(Some(
+        "[{{ none|oxleaf_richtext }}][{{ oxleaf_image(none) }}][{{ oxleaf_image_url(none) }}]\
+         [{{ oxleaf_link_attrs(none) }}][{{ oxleaf_blocks(none) }}]",
+    ))
+    .await;
+
+    let response = get(&app, "mini-en", "/").await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    assert_eq!(response.text(), "[][][][][]");
+}
+
+#[laravel::test]
+async fn ac_mj_07_link_attributes_open_a_new_tab() {
+    let app = mini_app(Some("<a {{ oxleaf_link_attrs(fields.cta) }}>x</a>")).await;
+
+    let response = get(&app, "mini-en", "/hello").await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    assert_eq!(
+        response.text(),
+        "<a href=\"https://example.com\" target=\"_blank\" rel=\"noopener noreferrer\">x</a>"
+    );
+}
+
+#[laravel::test]
+async fn ac_mj_08_the_not_found_page_renders_with_the_site_and_the_layout() {
+    let app = mini(None)
+        .delivery(|delivery| {
+            delivery.not_found_page("not-found");
+        })
+        .build()
+        .await;
+    delivery_mini::content(&app).await;
+
+    let response = get(&app, "mini-en", "/nope").await;
+
+    assert_eq!(response.status, 404, "{}", response.text());
+    assert_eq!(response.text(), "404 mini-en 2");
+}
+
+#[laravel::test]
+async fn ac_mj_09_an_image_with_a_transform_and_its_urls() {
+    let app = ux_with_page(
+        "{{ oxleaf_image(fields.blocks[0].image, transform=\"card\", sizes=\"100vw\", class=\"hero\") }}\
+         |{{ oxleaf_image_url(fields.blocks[0].image, \"card\") }}|{{ oxleaf_image_url(fields.blocks[0].image) }}",
+    )
+    .await;
+    let asset = hero_mountains(&app).await;
+    let card = &asset["transforms"]["card"];
+    let sources = card["sources"].as_array().expect("the card's sources");
+
+    let response = get(&app, "demo-en", "/about").await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    let text = response.text();
+    let mut parts = text.rsplitn(3, '|');
+    let original = parts.next().expect("the original URL");
+    let transformed = parts.next().expect("the transform URL");
+    let markup = parts.next().expect("the markup");
+    assert_eq!(transformed, card["src"].as_str().expect("a src"));
+    assert_eq!(original, asset["url"].as_str().expect("a url"));
+    let page = HtmlPage::parse(markup);
+    let images = page.all("img");
+    assert_eq!(images.len(), 1, "{markup}");
+    let img = images[0];
+    assert_eq!(img.attr("src"), card["src"].as_str(), "{markup}");
+    assert_eq!(
+        img.attr("srcset"),
+        sources.last().and_then(|source| source["srcset"].as_str()),
+        "{markup}"
+    );
+    assert_eq!(img.attr("sizes"), Some("100vw"), "{markup}");
+    assert_eq!(img.attr("width"), Some("600"), "{markup}");
+    assert_eq!(img.attr("height"), Some("400"), "{markup}");
+    assert_eq!(
+        img.attr("alt"),
+        Some("Snowy mountains at sunrise"),
+        "{markup}"
+    );
+    assert_eq!(img.attr("class"), Some("hero"), "{markup}");
+    assert_eq!(img.attr("loading"), Some("lazy"), "{markup}");
+    let pictures = page.all("picture");
+    let wrapped = sources.len() > 1;
+    assert_eq!(pictures.len(), usize::from(wrapped), "{markup}");
+    if wrapped {
+        let inside = page.inside(pictures[0]);
+        let types: Vec<&str> = inside
+            .iter()
+            .filter(|element| element.tag == "source")
+            .map(|source| source.attr("type").expect("a type"))
+            .collect();
+        let expected: Vec<&str> = sources[..sources.len() - 1]
+            .iter()
+            .map(|source| source["type"].as_str().expect("a type"))
+            .collect();
+        assert_eq!(types, expected, "{markup}");
+        assert!(
+            inside.iter().any(|element| element.tag == "img"),
+            "{markup}"
+        );
+    }
+}
+
+#[laravel::test]
+async fn ac_mj_10_an_unknown_transform_gives_the_original() {
+    let app =
+        ux_with_page("{{ oxleaf_image(fields.blocks[0].image, transform=\"no-such\") }}").await;
+    let asset = hero_mountains(&app).await;
+
+    let response = get(&app, "demo-en", "/about").await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    let text = response.text();
+    let page = HtmlPage::parse(&text);
+    let images = page.all("img");
+    assert_eq!(images.len(), 1, "{text}");
+    assert_eq!(images[0].attr("src"), asset["url"].as_str(), "{text}");
+    assert_eq!(images[0].attr("width"), Some("2400"), "{text}");
+    assert_eq!(images[0].attr("height"), Some("1600"), "{text}");
+    assert_eq!(images[0].attr("srcset"), None, "{text}");
+    assert!(page.all("picture").is_empty(), "{text}");
+}
+
+#[laravel::test]
+async fn a_block_view_sees_the_page_variables_and_the_filter_takes_an_image_transform() {
+    let app = mini(Some(
+        "{{ oxleaf_blocks(fields.blocks) }}|{{ fields.intro|oxleaf_richtext(image_transform=\"card\") }}",
+    ))
+    .views(&[(
+        "blocks/quote.html",
+        "<q {{ oxleaf_block_attrs(block) }}>{{ leaf.title }}:{{ block.quote }}</q>",
+    )])
+    .build()
+    .await;
+    delivery_mini::content(&app).await;
+
+    let response = get(&app, "mini-en", "/hello").await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    assert_eq!(
+        response.text(),
+        format!(
+            "<q data-oxleaf-uid=\"{}\" data-oxleaf-block=\"quote\">Hello:Fast &amp; simple</q>\
+             <div data-oxleaf-uid=\"{}\" data-oxleaf-block=\"text\"><p>Body text</p></div>|\
+             <p>Hi <strong>there</strong></p>",
+            delivery_mini::uid(1),
+            delivery_mini::uid(2)
+        )
+    );
+}

@@ -1,0 +1,10 @@
+<section {{ attrs }}>
+  {%- if block.heading %}
+  <h2>{{ block.heading }}</h2>
+  {%- endif %}
+  <ul>
+    {%- for card in block.cards %}
+    <li><a href="{{ card.href }}">{{ card.title }}</a></li>
+    {%- endfor %}
+  </ul>
+</section>

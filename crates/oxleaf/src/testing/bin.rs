@@ -13,7 +13,8 @@
 //! - the in-memory fallbacks of the framework's test configuration (`CACHE_STORE=memory`, …);
 //! - `LOG_CHANNEL=daily` under a base path of its own (`APP_BASE_PATH`, a directory below
 //!   `target/harness/tmp/` removed after the run), so log lines such as test mode's boot warning
-//!   do not mix into standard error;
+//!   do not mix into standard error; the base path holds a copy of the app's views, so a renderer
+//!   that checks its views at boot finds them;
 //! - the working directory is the workspace root, so a path argument such as
 //!   `tests/e2e/fixture-ids.json` means what it means in a checkout, unless the test names another
 //!   with [`current_dir`](BinCommand::current_dir).
@@ -132,7 +133,7 @@ impl<'a> BinCommand<'a> {
     /// Panics with `fixture app binary not found: <path>; run: pnpm harness gate build` when the
     /// binary does not exist, and when it cannot be started.
     pub async fn run(self) -> CommandOutput {
-        let base = BaseDirectory::create();
+        let base = BaseDirectory::create(&self.name);
         let (binary, mut command) = self.command(&base);
         let stdin = self.stdin.unwrap_or_default();
         let output = tokio::task::spawn_blocking(move || {
@@ -167,7 +168,7 @@ impl<'a> BinCommand<'a> {
     ///
     /// As [`run`](Self::run).
     pub async fn spawn_stdio(self) -> StdioProcess {
-        let base = BaseDirectory::create();
+        let base = BaseDirectory::create(&self.name);
         let (binary, mut command) = self.command(&base);
         let mut child = command
             .spawn()
@@ -422,17 +423,19 @@ fn binary_path(name: &str) -> PathBuf {
     profile.join(name)
 }
 
-/// The base path of one run: a directory below `target/harness/tmp/` that holds only the
-/// `daily` log channel's directory `storage/logs` (the channel complains on standard error when
-/// it is missing), removed when the value is dropped.
+/// The base path of one run: a directory below `target/harness/tmp/` that holds the `daily` log
+/// channel's directory `storage/logs` (the channel complains on standard error when it is
+/// missing) and a copy of the app's views (`fixtures/<app>/resources/views`), which an app whose
+/// renderer checks its page views at boot needs; removed when the value is dropped.
 struct BaseDirectory(PathBuf);
 
 impl BaseDirectory {
-    fn create() -> BaseDirectory {
+    fn create(app: &str) -> BaseDirectory {
         let path = paths::harness_subdirectory("tmp").join(format!("bin_{}", paths::random_hex()));
         let logs = path.join("storage").join("logs");
         std::fs::create_dir_all(&logs)
             .unwrap_or_else(|error| panic!("cannot create {}: {error}", logs.display()));
+        paths::copy_app_views(app, &path);
         BaseDirectory(path)
     }
 }

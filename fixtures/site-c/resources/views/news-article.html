@@ -1,0 +1,22 @@
+{% extends "layout" %}
+{% block content %}
+<article>
+  <h1>{{ leaf.title }}</h1>
+  {%- if fields.published_at %}
+  <p><time datetime="{{ fields.published_at }}">{{ fields.published_at }}</time>{% if fields.author %} · {{ fields.author.title }}{% endif %}</p>
+  {%- endif %}
+  {%- if fields.topics %}
+  <ul>
+    {%- for topic in fields.topics %}
+    <li>{{ topic.title }}</li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+  {{ oxleaf_image(fields.image, transform="banner", sizes="100vw") }}
+  {%- if fields.summary %}
+  <p>{{ fields.summary }}</p>
+  {%- endif %}
+  {{ fields.body|oxleaf_richtext }}
+  {{ oxleaf_blocks(fields.blocks) }}
+</article>
+{% endblock %}

@@ -1,0 +1,5 @@
+<div {{ attrs }} class="gallery columns-{{ block.columns }}">
+  {%- for image in block.images %}
+  {{ oxleaf_image(image, transform="card", sizes="33vw") }}
+  {%- endfor %}
+</div>

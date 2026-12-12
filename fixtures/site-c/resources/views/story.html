@@ -1,0 +1,21 @@
+{% extends "layout" %}
+{% block content %}
+<h1>{{ leaf.title }}</h1>
+{{ oxleaf_image(fields.image, transform="card", sizes="50vw") }}
+{%- if fields.quote %}
+<blockquote>
+  <p>{{ fields.quote }}</p>
+  {%- if fields.customer_name %}
+  <footer>{{ fields.customer_name }}</footer>
+  {%- endif %}
+</blockquote>
+{%- endif %}
+{%- if fields.products %}
+<ul>
+  {%- for product in fields.products %}
+  <li><a href="{{ product.href }}">{{ product.title }}</a></li>
+  {%- endfor %}
+</ul>
+{%- endif %}
+{{ oxleaf_blocks(fields.blocks) }}
+{% endblock %}

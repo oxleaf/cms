@@ -291,13 +291,7 @@ pub(crate) fn boot_check(delivery: &Delivery, schema: &SchemaDescription) -> lar
     let not_found = delivery.not_found_page_name(renderer.as_ref());
     renderer
         .validate(&bindings, not_found.as_deref())
-        .map_err(|error| {
-            laravel::Error::msg(format!(
-                "oxleaf: the renderer `{}` refused the pages: {}",
-                renderer.name(),
-                error.message
-            ))
-        })
+        .map_err(|error| laravel::Error::msg(format!("oxleaf: {}", error.message)))
 }
 
 /// The page name a content type declares in code: the description's `page` when it is not the

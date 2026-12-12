@@ -88,6 +88,13 @@ pub fn resolve(stored: &Value, refs: &ResolvedRefs) -> Option<RichText> {
 }
 
 impl RichText {
+    /// A document [`resolve`] made before, in its JSON form, such as a rich text value of leaf
+    /// props: `None` for a value that is not a document.
+    pub(crate) fn from_resolved(doc: &Value) -> Option<RichText> {
+        (doc.get("type").and_then(Value::as_str) == Some("doc"))
+            .then(|| RichText { doc: doc.clone() })
+    }
+
     /// The document as JSON.
     #[must_use]
     pub fn as_json(&self) -> &Value {

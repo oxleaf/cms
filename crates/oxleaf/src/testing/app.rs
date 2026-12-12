@@ -298,6 +298,8 @@ pub struct TestAppBuilder {
     admin_bundle: Option<crate::admin::AdminBundle>,
     /// The app removes the framework's global `SecurityHeaders` middleware.
     without_security_headers: bool,
+    /// View files: their paths below `resources/views/` and their contents.
+    views: Vec<(String, String)>,
 }
 
 #[derive(Clone)]
@@ -385,6 +387,7 @@ impl TestApp {
             ssr_stub: false,
             admin_bundle: None,
             without_security_headers: false,
+            views: Vec::new(),
         }
     }
 
@@ -1132,6 +1135,34 @@ impl TestAppBuilder {
         self
     }
 
+    /// View files of the app, for the framework's view layer: each written below `resources/views/`
+    /// of the app's own base path, as `views(&[("page.html", "<h1>{{ leaf.title }}</h1>")])`. A
+    /// path uses `/` for directories (`blocks/quote.html` is the view `blocks.quote`). A later file
+    /// with the same path replaces an earlier one.
+    pub fn views(mut self, files: &[(&str, &str)]) -> Self {
+        for (path, contents) in files {
+            self.views.retain(|(known, _)| known != path);
+            self.views
+                .push(((*path).to_owned(), (*contents).to_owned()));
+        }
+        self
+    }
+
+    /// Every file below `directory`, such as an app's own `resources/views`, as view files of the
+    /// app ([`views`](Self::views)), with their paths relative to `directory`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the directory cannot be read or holds a file that is not UTF-8.
+    pub fn views_from(self, directory: impl AsRef<Path>) -> Self {
+        let files = paths::files_below(directory.as_ref());
+        let pairs: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(path, contents)| (path.as_str(), contents.as_str()))
+            .collect();
+        self.views(&pairs)
+    }
+
     /// Switches the page adapter's server-side rendering on and points it at a stub sidecar of
     /// this app's own, which records the component of every page it is asked to render
     /// ([`TestApp::ssr_requests`]) and answers with the page object and an app element that names
@@ -1215,6 +1246,8 @@ impl TestAppBuilder {
                 )
             }
         };
+
+        write_views(&directory.0, &self.views);
 
         // `configure` runs once, here: the default site origins need the site handles before the
         // app exists, and the provider takes the finished registration.
@@ -1413,9 +1446,24 @@ impl TestAppBuilder {
     }
 }
 
+/// Writes the view files below `resources/views/` of an app's base path.
+fn write_views(base: &Path, files: &[(String, String)]) {
+    let root = base.join("resources").join("views");
+    for (path, contents) in files {
+        let file = root.join(path);
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent)
+                .unwrap_or_else(|error| panic!("cannot create {}: {error}", parent.display()));
+        }
+        std::fs::write(&file, contents)
+            .unwrap_or_else(|error| panic!("cannot write {}: {error}", file.display()));
+    }
+}
+
 /// The kit's delivery registration: the test's renderer, or `PropsJsonRenderer`, when `configure`
 /// registered none and the test did not opt out; for a fixture's registration also the fixture's
-/// layout leaves and not-found page; then the test's own options.
+/// layout leaves and not-found page (`not-found` for the template adapter, `NotFound` for every
+/// other renderer); then the test's own options.
 fn add_delivery(
     registration: &mut Oxleaf,
     renderer: Option<Arc<dyn crate::delivery::Renderer>>,
@@ -1424,15 +1472,15 @@ fn add_delivery(
     options: &[DeliveryOptions],
 ) {
     if registration.delivery.renderer().is_none() && !without_renderer {
-        registration
-            .delivery
-            .set_renderer(renderer.unwrap_or_else(|| Arc::new(super::PropsJsonRenderer::new())));
+        let renderer = renderer.unwrap_or_else(|| Arc::new(super::PropsJsonRenderer::new()));
+        let not_found = crate::render::kit::not_found_page(renderer.name());
+        registration.delivery.set_renderer(renderer);
         if fixture.is_some() {
             registration
                 .delivery
                 .layout_leaf("main_menu", "/_data/main-menu")
                 .layout_leaf("settings", "/_data/settings")
-                .not_found_page("NotFound");
+                .not_found_page(not_found);
         }
     }
     for option in options {

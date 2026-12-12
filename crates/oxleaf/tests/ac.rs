@@ -85,6 +85,9 @@ mod ltree;
 mod mcp;
 #[path = "ac/migr.rs"]
 mod migr;
+#[cfg(feature = "minijinja")]
+#[path = "ac/mj.rs"]
+mod mj;
 #[path = "ac/msite.rs"]
 mod msite;
 #[path = "ac/panel.rs"]

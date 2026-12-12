@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 
 use oxleaf::schema::SchemaDescription;
+use oxleaf::testing::{HtmlPage, TestApp};
 use serde_json::{Value, json};
 
 use crate::support::{FIELD_TYPES, casey, fields, leaf, seeded, site_c};
@@ -212,4 +213,157 @@ async fn every_document_of_the_seed_reads_without_a_problem() {
             assert_eq!(seen, expected, "{site}");
         }
     }
+}
+
+/// The four sites of the seed.
+const SITES: [&str; 4] = ["north-main", "north-pro", "south-main", "south-pro"];
+
+/// The 20 block handles of the registration.
+const BLOCKS: [&str; 20] = [
+    "hero",
+    "text",
+    "image",
+    "gallery",
+    "video-embed",
+    "quote",
+    "call-to-action",
+    "button-row",
+    "button",
+    "columns",
+    "column",
+    "accordion",
+    "accordion-item",
+    "card-grid",
+    "product-highlight",
+    "location-map",
+    "faq-list",
+    "table",
+    "downloads",
+    "usp-bar",
+];
+
+/// Every routable leaf that is published on `site`, as `tree_list` gives it to `casey`: its path
+/// within the site and its title.
+async fn published_pages(app: &TestApp, site: &str) -> Vec<(String, String)> {
+    let casey = casey(app);
+    let mut pages = Vec::new();
+    let mut parents = vec![Value::Null];
+    while let Some(parent) = parents.pop() {
+        let input = if parent.is_null() {
+            json!({ "site": site, "root": "routable" })
+        } else {
+            json!({ "site": site, "parent": parent })
+        };
+        let page = casey
+            .read_json("tree_list", input)
+            .await
+            .expect("tree_list");
+        for item in page["items"].as_array().expect("items") {
+            parents.push(item["leaf"].clone());
+            let published = matches!(item["status"].as_str(), Some("published" | "changed"));
+            if published && !item["url"].is_null() {
+                pages.push((
+                    item["path"].as_str().expect("a path").to_owned(),
+                    item["title"].as_str().expect("a title").to_owned(),
+                ));
+            }
+        }
+    }
+    pages.sort();
+    pages
+}
+
+/// The text of the only `h1` of a page; fails when there is not exactly one.
+fn only_heading(html: &str, what: &str) -> String {
+    let page = HtmlPage::parse(html);
+    let headings = page.all("h1");
+    assert_eq!(headings.len(), 1, "{what}: one h1 in {html}");
+    page.text(headings[0])
+}
+
+#[laravel::test]
+async fn ac_fixt_21_every_published_leaf_renders_with_its_title() {
+    let app = seeded().await;
+    let mut answered = 0;
+
+    for site in SITES {
+        let pages = published_pages(&app, site).await;
+        let expected = if site.ends_with("-main") { 25 } else { 10 };
+        assert_eq!(pages.len(), expected, "{site}: {pages:?}");
+        for (path, title) in pages {
+            let response = app.request("GET", &path).site(site).send().await;
+            assert_eq!(response.status, 200, "{site} {path}: {}", response.text());
+            assert_eq!(
+                only_heading(&response.text(), &format!("{site} {path}")),
+                title,
+                "{site} {path}"
+            );
+            answered += 1;
+        }
+    }
+    assert_eq!(answered, 70);
+
+    let home = app.request("GET", "/").site("north-main").send().await;
+    assert_eq!(home.status, 200, "{}", home.text());
+    let html = home.text();
+    let page = HtmlPage::parse(&html);
+    let handles: BTreeSet<&str> = page
+        .with_attr("data-oxleaf-block")
+        .into_iter()
+        .filter_map(|element| element.attr("data-oxleaf-block"))
+        .collect();
+    assert_eq!(
+        handles,
+        BLOCKS.into_iter().collect::<BTreeSet<_>>(),
+        "{html}"
+    );
+    assert!(!page.all("table").is_empty(), "{html}");
+    let title = casey(&app)
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": leaf("north", "home"), "site": "north-main" }),
+        )
+        .await
+        .expect("casey reads the home page");
+    assert_eq!(
+        only_heading(&html, "the home of north-main"),
+        title["title"].as_str().expect("a title"),
+        "{title:#}"
+    );
+}
+
+#[laravel::test]
+async fn ac_fixt_22_disabled_and_unpublished_paths_are_not_found_per_site() {
+    let app = seeded().await;
+    let south_pro = published_pages(&app, "south-pro").await;
+    let p1 = south_pro
+        .iter()
+        .find(|(path, _)| path == "/products/category-a/product-1")
+        .map(|(_, title)| title.clone())
+        .unwrap_or_else(|| panic!("product 1 is published on south-pro: {south_pro:?}"));
+
+    let news = app.request("GET", "/news").site("north-pro").send().await;
+    let campaign = app
+        .request("GET", "/campaign")
+        .site("north-main")
+        .send()
+        .await;
+    let product = app
+        .request("GET", "/products/category-a/product-1")
+        .host("pro.south.localhost:8000")
+        .send()
+        .await;
+
+    assert_eq!(news.status, 404, "{}", news.text());
+    assert_eq!(campaign.status, 404, "{}", campaign.text());
+    assert_eq!(product.status, 200, "{}", product.text());
+    assert_eq!(only_heading(&product.text(), "product 1 on south-pro"), p1);
+    let detail = casey(&app)
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": leaf("south", "p1"), "site": "south-pro" }),
+        )
+        .await
+        .expect("casey reads product 1");
+    assert_eq!(detail["title"], p1.as_str(), "{detail:#}");
 }

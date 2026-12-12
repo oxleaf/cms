@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="{{ site.locale }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {{ head() }}
+</head>
+<body>
+  <header>
+    <p><a href="{{ site.url }}">{% if layout.settings %}{{ layout.settings.fields.site_name }}{% else %}{{ site.name }}{% endif %}</a></p>
+    <nav aria-label="Main menu">
+      <ul>
+        {%- if layout.navigation %}
+        {%- for item in layout.navigation.fields.items if item.link %}
+        <li><a {{ oxleaf_link_attrs(item.link) }}{% if item.highlight %} class="highlight"{% endif %}>{{ item.label }}</a></li>
+        {%- endfor %}
+        {%- endif %}
+      </ul>
+    </nav>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+  {%- if layout.footer %}
+  <footer>
+    {%- if layout.footer.fields.tagline %}
+    <p>{{ layout.footer.fields.tagline }}</p>
+    {%- endif %}
+    <ul>
+      {%- for item in layout.footer.fields.links if item.link %}
+      <li><a {{ oxleaf_link_attrs(item.link) }}>{{ item.label }}</a></li>
+      {%- endfor %}
+      {%- for item in layout.footer.fields.social if item.link %}
+      <li><a {{ oxleaf_link_attrs(item.link) }}>{{ item.network }}</a></li>
+      {%- endfor %}
+    </ul>
+    {{ layout.footer.fields.legal|oxleaf_richtext }}
+  </footer>
+  {%- endif %}
+</body>
+</html>

@@ -1,0 +1,6 @@
+{% extends "layout" %}
+{% block content %}
+<h1>{{ leaf.title }}</h1>
+{{ oxleaf_image(fields.image, transform="card", sizes="50vw") }}
+{{ fields.description|oxleaf_richtext }}
+{% endblock %}

@@ -1,0 +1,6 @@
+<blockquote {{ attrs }}>
+  <p>{{ block.quote }}</p>
+  {%- if block.author %}
+  <footer>{{ block.author }}</footer>
+  {%- endif %}
+</blockquote>

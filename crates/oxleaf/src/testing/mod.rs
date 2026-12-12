@@ -40,6 +40,7 @@ mod database;
 pub(crate) mod endpoints;
 mod events;
 pub mod faults;
+mod html;
 mod ids;
 pub(crate) mod mail;
 mod mcp;
@@ -60,6 +61,7 @@ pub use self::app::{BootFailure, CommandOutput, TestApp, TestAppBuilder, TestApp
 pub use self::bin::{BinCommand, StdioProcess};
 pub use self::database::database_connection;
 pub use self::events::CapturedEvent;
+pub use self::html::{HtmlElement, HtmlPage};
 pub use self::ids::fixture_id;
 pub use self::mail::CapturedMail;
 pub use self::mcp::{

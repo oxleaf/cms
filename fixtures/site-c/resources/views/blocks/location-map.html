@@ -1,0 +1,7 @@
+<section {{ attrs }} data-zoom="{{ block.zoom }}">
+  <ul>
+    {%- for location in block.locations %}
+    <li><a href="{{ location.href }}">{{ location.title }}</a>{% if location.fields %} · {{ location.fields.address.city }}{% endif %}</li>
+    {%- endfor %}
+  </ul>
+</section>

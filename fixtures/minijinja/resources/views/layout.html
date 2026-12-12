@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="{{ site.locale }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {{ head() }}
+  <link rel="stylesheet" href="/site.css">
+</head>
+<body>
+  <header>
+    <nav aria-label="Main menu">
+      <ul>
+        {%- if layout.main_menu %}
+        {%- for item in layout.main_menu.fields.items if item.link %}
+        <li><a {{ oxleaf_link_attrs(item.link) }}>{{ item.label }}</a></li>
+        {%- endfor %}
+        {%- endif %}
+      </ul>
+    </nav>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

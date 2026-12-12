@@ -1,0 +1,6 @@
+<section {{ attrs }}>
+  {%- if block.heading %}
+  <h2>{{ block.heading }}</h2>
+  {%- endif %}
+  {{ oxleaf_blocks(block.items) }}
+</section>

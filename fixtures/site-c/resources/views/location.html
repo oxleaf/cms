@@ -1,0 +1,22 @@
+{% extends "layout" %}
+{% block content %}
+<h1>{{ leaf.title }}</h1>
+<address>{{ fields.address.street }}<br>{{ fields.address.postal_code }} {{ fields.address.city }}</address>
+{%- if fields.phone %}
+<p><a {{ oxleaf_link_attrs(fields.phone) }}>{{ fields.phone.phone or fields.phone.href }}</a></p>
+{%- endif %}
+{%- if fields.email %}
+<p><a href="mailto:{{ fields.email }}">{{ fields.email }}</a></p>
+{%- endif %}
+{%- if fields.opening_hours %}
+<table>
+  {%- for row in fields.opening_hours %}
+  <tr><th>{{ row.day }}</th><td>{% if row.closed %}gesloten{% else %}{{ row.opens }}–{{ row.closes }}{% endif %}</td></tr>
+  {%- endfor %}
+</table>
+{%- endif %}
+{{ oxleaf_image(fields.image, transform="card", sizes="50vw") }}
+{%- if fields.route %}
+<p><a {{ oxleaf_link_attrs(fields.route) }}>{{ fields.route.text or fields.route.href }}</a></p>
+{%- endif %}
+{% endblock %}

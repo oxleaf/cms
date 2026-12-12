@@ -438,3 +438,39 @@ async fn ac_seo_11_hreflang_skips_a_repeated_locale_and_adds_x_default() {
         .meta("twitter:card", "summary")
         .missing("og:image");
 }
+
+#[cfg(feature = "minijinja")]
+#[laravel::test]
+async fn ac_seo_09_a_minijinja_layout_renders_the_head_with_head() {
+    let app = delivery_mini::with_renderer(oxleaf::render::minijinja::renderer())
+        .views(&crate::mj::MINI_TEMPLATES)
+        .views(&[(
+            "page.html",
+            "<!DOCTYPE html><html><head>{{ head() }}</head><body></body></html>",
+        )])
+        .build()
+        .await;
+    delivery_mini::content(&app).await;
+
+    let response = app.app().get("/hello").await;
+
+    response.assert_status(200);
+    let hello = format!("{}/hello", delivery_mini::ORIGIN);
+    response
+        .assert_head()
+        .title("Hello")
+        .link("canonical", &hello)
+        .meta("og:title", "Hello")
+        .meta("og:type", "website")
+        .meta("og:url", &hello)
+        .meta("twitter:card", "summary")
+        .missing("description")
+        .missing("robots")
+        .missing("alternate");
+    assert_eq!(
+        response.text().matches("<title").count(),
+        1,
+        "{}",
+        response.text()
+    );
+}

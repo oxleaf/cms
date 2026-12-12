@@ -1,0 +1,7 @@
+<section {{ attrs }}>
+  {{ oxleaf_image(block.image, transform="wide", sizes="100vw", loading="eager") }}
+  <p>{{ block.heading }}</p>
+  {%- if block.subheading %}
+  <p>{{ block.subheading }}</p>
+  {%- endif %}
+</section>

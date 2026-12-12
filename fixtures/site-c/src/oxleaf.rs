@@ -2,8 +2,9 @@
 //! group with a main site and a pro site, and has the same thirteen panels; the content model is
 //! in [`crate::model`].
 //!
-//! Until the app gets its templates, it renders with the test kit's renderer, whose pages are the
-//! props as JSON. A test build also registers the seed `site-c` (`oxleaf:fixture:load site-c`).
+//! The pages render with the minijinja adapter from the views under `resources/views`, with the
+//! navigation, the footer and the settings as layout leaves. A test build also registers the seed
+//! `site-c` (`oxleaf:fixture:load site-c`).
 
 use oxleaf::prelude::*;
 
@@ -37,20 +38,19 @@ pub fn configure(ox: &mut Oxleaf) {
     ox.transform(Transform::new("card").width(600).height(400));
     ox.transform(Transform::new("banner").width(1600).height(600));
 
+    ox.renderer(oxleaf::render::minijinja::renderer())
+        .layout_leaf("navigation", "/_data/navigation")
+        .layout_leaf("footer", "/_data/footer")
+        .layout_leaf("settings", "/_data/settings")
+        .not_found_page("not-found");
+
     #[cfg(feature = "testing")]
-    {
-        ox.renderer(oxleaf::testing::PropsJsonRenderer::new())
-            .layout_leaf("navigation", "/_data/navigation")
-            .layout_leaf("footer", "/_data/footer")
-            .layout_leaf("settings", "/_data/settings")
-            .not_found_page("not-found");
-        oxleaf::testing::seed::register(
-            ox,
-            "site-c",
-            oxleaf::testing::FIXTURE_NOW,
-            crate::seed::load,
-        );
-    }
+    oxleaf::testing::seed::register(
+        ox,
+        "site-c",
+        oxleaf::testing::FIXTURE_NOW,
+        crate::seed::load,
+    );
 }
 
 /// The 19 content types; the blocks, field groups and options are what they reach.

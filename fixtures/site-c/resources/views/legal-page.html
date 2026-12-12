@@ -1,0 +1,8 @@
+{% extends "layout" %}
+{% block content %}
+<h1>{{ leaf.title }}</h1>
+{%- if fields.updated_on %}
+<p><time datetime="{{ fields.updated_on }}">{{ fields.updated_on }}</time></p>
+{%- endif %}
+{{ fields.body|oxleaf_richtext }}
+{% endblock %}

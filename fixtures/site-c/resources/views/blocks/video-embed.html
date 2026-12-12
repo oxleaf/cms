@@ -1,0 +1,6 @@
+<figure {{ attrs }}>
+  {{ oxleaf_image(block.poster, transform="banner", sizes="100vw") }}
+  {%- if block.url %}
+  <a {{ oxleaf_link_attrs(block.url) }}>{{ block.title or block.url.href }}</a>
+  {%- endif %}
+</figure>

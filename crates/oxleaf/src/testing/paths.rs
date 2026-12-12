@@ -108,6 +108,68 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
         })
 }
 
+/// Every file below `directory`, with its path relative to it (`/` between parts), and its
+/// contents, sorted by path.
+///
+/// # Panics
+///
+/// Panics when the directory cannot be read or holds a file that is not UTF-8.
+pub(crate) fn files_below(directory: &Path) -> Vec<(String, String)> {
+    let mut files = Vec::new();
+    let mut pending = vec![directory.to_path_buf()];
+    while let Some(current) = pending.pop() {
+        let entries = std::fs::read_dir(&current)
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", current.display()));
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let relative = path
+                .strip_prefix(directory)
+                .expect("below the directory")
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            let contents = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
+            files.push((relative, contents));
+        }
+    }
+    files.sort();
+    files
+}
+
+/// The views of a fixture app of the workspace, `fixtures/<app>/resources/views`, copied below
+/// `resources/views` of `base`, so the app's binary run with that base path finds them. Nothing
+/// happens for an app without views.
+///
+/// # Panics
+///
+/// Panics when a view cannot be read or written.
+pub(crate) fn copy_app_views(app: &str, base: &Path) {
+    let source = workspace_root()
+        .join("fixtures")
+        .join(app)
+        .join("resources")
+        .join("views");
+    if !source.is_dir() {
+        return;
+    }
+    let target = base.join("resources").join("views");
+    for (path, contents) in files_below(&source) {
+        let file = target.join(&path);
+        if let Some(parent) = file.parent() {
+            std::fs::create_dir_all(parent)
+                .unwrap_or_else(|error| panic!("cannot create {}: {error}", parent.display()));
+        }
+        std::fs::write(&file, contents)
+            .unwrap_or_else(|error| panic!("cannot write {}: {error}", file.display()));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

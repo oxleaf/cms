@@ -1,0 +1,4 @@
+<details {{ attrs }}{% if block.open_by_default %} open{% endif %}>
+  <summary>{{ block.title }}</summary>
+  {{ oxleaf_blocks(block.content) }}
+</details>

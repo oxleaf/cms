@@ -1,0 +1,20 @@
+{% extends "layout" %}
+{% block content %}
+<h1>{{ leaf.title }}</h1>
+<ul>
+  <li>{{ fields.department }}</li>
+  {%- if fields.hours_per_week %}
+  <li>{{ fields.hours_per_week }} uur per week</li>
+  {%- endif %}
+  {%- if fields.location %}
+  <li><a href="{{ fields.location.href }}">{{ fields.location.title }}</a></li>
+  {%- endif %}
+  {%- if fields.closes_at %}
+  <li><time datetime="{{ fields.closes_at }}">{{ fields.closes_at }}</time></li>
+  {%- endif %}
+</ul>
+{{ fields.description|oxleaf_richtext }}
+{%- if fields.apply_email %}
+<p><a href="mailto:{{ fields.apply_email }}">{{ fields.apply_email }}</a></p>
+{%- endif %}
+{% endblock %}

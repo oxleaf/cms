@@ -1,5 +1,14 @@
-import type { FrameLocator, Locator, Page } from "./fixture.ts";
-import { actions, clearFaults, expect, ids, loginAs, setFault, test } from "./fixture.ts";
+import type { APIRequestContext, FrameLocator, Locator, Page } from "./fixture.ts";
+import {
+  actions,
+  clearFaults,
+  expect,
+  FIXTURE_NOW,
+  ids,
+  loginAs,
+  setFault,
+  test,
+} from "./fixture.ts";
 
 const ABOUT = `/admin/sites/demo-en/leaves/${ids["leaf.about"]}`;
 const HELLO = `/admin/sites/demo-en/leaves/${ids["leaf.helloOxleaf"]}`;
@@ -437,3 +446,227 @@ test("AC-PVW-28 every edit raises the rendered sequence number", async ({ page }
   const second = await renderedSeq(page);
   expect(Number.isInteger(second) && second >= 0).toBe(true);
 });
+
+// The autosave-and-reload preview of the `minijinja` project: the page has no bridge, the admin
+// saves the draft a second after the last change and loads the frame again.
+
+/** The save state of the edit screen with this text. */
+function saveState(page: Page, text: string): Locator {
+  return page.getByRole("status").filter({ hasText: text });
+}
+
+/** The `UpdateLeaf` actions of the write log for `leaf.about` on `demo-en`. */
+async function aboutUpdates(request: APIRequestContext): Promise<number> {
+  return (await actions(request)).filter(
+    (entry) =>
+      entry.action === "UpdateLeaf" &&
+      entry.leafId === ids["leaf.about"] &&
+      entry.site === "demo-en",
+  ).length;
+}
+
+/** Opens the autosave preview of About us and waits for its page: it has no handshake. */
+async function openReloadPreview(page: Page): Promise<void> {
+  await previewToggle(page).click();
+  await expect(frame(page).locator("h1")).toHaveText("About us", { timeout: 5000 });
+}
+
+/** Types at the end of "Title", runs the browser clock past the autosave's debounce and waits until the frame shows `heading`. */
+async function autosave(page: Page, typed: string, heading: string): Promise<void> {
+  const title = await titleAtEnd(page);
+  await title.pressSequentially(typed);
+  await page.clock.runFor(1500);
+  await expect(frame(page).locator("h1")).toHaveText(heading);
+}
+
+/** The links of the History of About us (`demo-en`), newest first. */
+async function aboutHistory(page: Page): Promise<Locator> {
+  await page.goto(`${ABOUT}/revisions`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^History of About us/);
+  return page.getByRole("list", { name: "Revisions" }).getByRole("link");
+}
+
+test(
+  "AC-PREV-16 the template preview shows the page without a handshake",
+  { tag: "@minijinja" },
+  async ({ page }) => {
+    await loginAs(page, "ada");
+    await openEditor(page, ABOUT, "About us");
+
+    await previewToggle(page).click();
+
+    await expect(frame(page).locator("h1")).toHaveText("About us", { timeout: 5000 });
+    await expect(frame(page).locator("html")).not.toHaveAttribute("data-oxleaf-preview");
+  },
+);
+
+test(
+  "AC-PREV-17 a typed title is autosaved once and shown after the reload",
+  { tag: "@minijinja" },
+  async ({ page }) => {
+    let sockets = 0;
+    page.on("websocket", () => {
+      sockets += 1;
+    });
+    await page.clock.setFixedTime(FIXTURE_NOW);
+    await loginAs(page, "ada");
+    await openEditor(page, ABOUT, "About us");
+    await openReloadPreview(page);
+    const before = await aboutUpdates(page.request);
+
+    const title = await titleAtEnd(page);
+    await title.pressSequentially(" and more");
+
+    await expect(frame(page).locator("h1")).toHaveText("About us and more", { timeout: 3000 });
+    await expect(saveState(page, "Saved at 13:00")).toBeVisible();
+    expect((await aboutUpdates(page.request)) - before).toBe(1);
+    expect(sockets).toBe(0);
+    const history = await aboutHistory(page);
+    await expect(history).toHaveText(["#3 · Updated", "#2 · Published", "#1 · Created"]);
+    await expect(
+      page.getByRole("list", { name: "Revisions" }).getByRole("listitem").first(),
+    ).toContainText("Ada Admin");
+  },
+);
+
+test(
+  "AC-PREV-18 with the preview closed nothing is autosaved",
+  { tag: "@minijinja" },
+  async ({ page }) => {
+    await page.clock.install();
+    await loginAs(page, "ada");
+    await openEditor(page, ABOUT, "About us");
+    const before = (await actions(page.request)).length;
+
+    const title = await titleAtEnd(page);
+    await title.pressSequentially(" and more");
+    await page.clock.runFor(3000);
+
+    await expect(saveState(page, "Unsaved changes")).toBeVisible();
+    expect(await actions(page.request)).toHaveLength(before);
+  },
+);
+
+test(
+  "AC-PREV-19 a failed autosave keeps the edit and the preview",
+  { tag: "@minijinja" },
+  async ({ page }) => {
+    await loginAs(page, "ada");
+    await openEditor(page, ABOUT, "About us");
+    await openReloadPreview(page);
+    await setFault(page.request, { target: "leaf.save", status: 500 });
+
+    const title = await titleAtEnd(page);
+    await title.pressSequentially(" and more");
+
+    await expect(
+      page.getByRole("alert").filter({ hasText: "Couldn't save. Your changes are still here." }),
+    ).toBeVisible({ timeout: 3000 });
+    await expect(saveState(page, "Save failed")).toBeVisible();
+    await expect(frame(page).locator("h1")).toHaveText("About us");
+  },
+);
+
+test(
+  "AC-PREV-20 a title that is too long is not autosaved",
+  { tag: "@minijinja" },
+  async ({ page }) => {
+    await page.clock.install();
+    await loginAs(page, "ada");
+    await openEditor(page, ABOUT, "About us");
+    await openReloadPreview(page);
+    const before = (await actions(page.request)).length;
+
+    const title = page.getByRole("textbox", { name: "Title" });
+    await title.fill("x".repeat(121));
+    await page.clock.runFor(3000);
+
+    await expect(title).toHaveAccessibleDescription(/Use 120 characters or fewer\./);
+    await expect(page.getByText("Use 120 characters or fewer.", { exact: true })).toBeVisible();
+    expect(await actions(page.request)).toHaveLength(before);
+    await expect(frame(page).locator("h1")).toHaveText("About us");
+  },
+);
+
+test(
+  "AC-PREV-23 two autosaves of one run write one revision",
+  { tag: "@minijinja" },
+  async ({ page }) => {
+    await page.clock.install();
+    await loginAs(page, "ada");
+    await openEditor(page, ABOUT, "About us");
+    await openReloadPreview(page);
+    const before = await aboutUpdates(page.request);
+
+    await autosave(page, " and more", "About us and more");
+    await autosave(page, " again", "About us and more again");
+
+    expect((await aboutUpdates(page.request)) - before).toBe(2);
+    const history = await aboutHistory(page);
+    await expect(history).toHaveText(["#3 · Updated", "#2 · Published", "#1 · Created"]);
+    await expect(
+      page.getByRole("list", { name: "Revisions" }).getByRole("listitem").first(),
+    ).toContainText("Ada Admin");
+  },
+);
+
+test(
+  "AC-PREV-24 an explicit save ends the autosave run",
+  { tag: "@minijinja" },
+  async ({ page }) => {
+    await page.clock.install();
+    await loginAs(page, "ada");
+    await openEditor(page, ABOUT, "About us");
+    await openReloadPreview(page);
+    await autosave(page, " and more", "About us and more");
+
+    const title = await titleAtEnd(page);
+    await title.pressSequentially(" now");
+    await page.keyboard.press("ControlOrMeta+S");
+    await expect(page.getByRole("status").filter({ hasText: "Changes saved" })).toBeVisible();
+    await autosave(page, " later", "About us and more now later");
+
+    const history = await aboutHistory(page);
+    await expect(history).toHaveText([
+      "#5 · Updated",
+      "#4 · Updated",
+      "#3 · Updated",
+      "#2 · Published",
+      "#1 · Created",
+    ]);
+  },
+);
+
+test(
+  "AC-PREV-25 leaving the edit screen ends the autosave run",
+  { tag: "@minijinja" },
+  async ({ page }) => {
+    await page.clock.install();
+    await loginAs(page, "ada");
+    await openEditor(page, ABOUT, "About us");
+    await openReloadPreview(page);
+    await autosave(page, " and more", "About us and more");
+
+    await page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: "Pages", exact: true })
+      .click();
+    const about = page.getByRole("tree", { name: "Pages" }).getByRole("treeitem", {
+      name: "About us and more",
+      exact: true,
+    });
+    await about.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("About us and more");
+    await expect(frame(page).locator("h1")).toHaveText("About us and more", { timeout: 5000 });
+    await autosave(page, " too", "About us and more too");
+
+    const history = await aboutHistory(page);
+    await expect(history).toHaveText([
+      "#4 · Updated",
+      "#3 · Updated",
+      "#2 · Published",
+      "#1 · Created",
+    ]);
+  },
+);

@@ -1,0 +1,6 @@
+{% extends "layout" %}
+{% block content %}
+<h1>{{ leaf.title }}</h1>
+{{ fields.intro|oxleaf_richtext }}
+{{ oxleaf_blocks(fields.blocks) }}
+{% endblock %}

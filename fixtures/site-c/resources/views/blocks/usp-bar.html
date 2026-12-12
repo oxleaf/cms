@@ -1,0 +1,5 @@
+<ul {{ attrs }}>
+  {%- for item in block.items %}
+  <li data-icon="{{ item.icon }}">{{ item.text }}</li>
+  {%- endfor %}
+</ul>

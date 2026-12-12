@@ -375,10 +375,12 @@ impl ServiceProvider for OxleafServiceProvider {
         });
 
         // The renderer and its delivery options, as a finished instance: `PropsBuilder` and the site
-        // handler read them. Their registration errors are reported by `boot` (check 8). With a
-        // renderer, the site handler is the fallback route of the `web` group, per site host and at
-        // the root; without one no site page is served.
+        // handler read them. Their registration errors are reported by `boot` (check 8). The
+        // adapters add their template helpers to the app's views. With a renderer, the site handler
+        // is the fallback route of the `web` group, per site host and at the root; without one no
+        // site page is served.
         app.instance(registration.delivery.clone());
+        crate::render::register(app);
         if registration.delivery.renderer().is_some()
             && let Ok(registry) = sites
         {

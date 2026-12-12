@@ -1,0 +1,7 @@
+{% extends "layout" %}
+{% block content %}
+<h1>{{ leaf.title }}</h1>
+{%- if fields.description %}
+<p>{{ fields.description }}</p>
+{%- endif %}
+{% endblock %}

@@ -1,13 +1,26 @@
-//! The renderer adapters: [`inertia`] behind the cargo feature `inertia`.
+//! The renderer adapters: [`inertia`] behind the cargo feature `inertia`, and [`minijinja`] behind
+//! the cargo feature `minijinja`.
 //!
 //! A renderer turns the leaf props of a page into the response; the contract is
 //! [`Renderer`](crate::delivery::Renderer). An app registers one with `Oxleaf::renderer`.
 //!
 //! This module also holds what other modules need to know of the adapters without naming them:
-//! what `oxleaf:install` writes for each, and what the test kit sets up for them.
+//! what the provider registers for them, what `oxleaf:install` writes for each, and what the test
+//! kit sets up for them.
 
 #[cfg(feature = "inertia")]
 pub mod inertia;
+#[cfg(feature = "minijinja")]
+pub mod minijinja;
+
+/// What the adapters add to the app in the provider's `register`: the template helpers of the
+/// app's views.
+pub(crate) fn register(app: &mut laravel::container::Registrar) {
+    #[cfg(feature = "minijinja")]
+    minijinja::register_helpers(app.views());
+    #[cfg(not(feature = "minijinja"))]
+    let _ = app;
+}
 
 /// The variable that switches Inertia's server-side rendering, off for a fixture app's binary that
 /// the test kit runs: the fallback of the framework's test configuration.
@@ -85,4 +98,15 @@ pub(crate) mod kit {
 
     /// The variable that switches the adapter's server-side rendering on.
     pub(crate) const SSR_ON: (&str, &str) = ("INERTIA_SSR", "true");
+
+    /// The page a fixture's not-found answer renders with a renderer of this name: the template
+    /// adapter names its views in lower case, a component adapter its components in Pascal case.
+    pub(crate) fn not_found_page(renderer: &str) -> &'static str {
+        #[cfg(feature = "minijinja")]
+        if renderer == super::minijinja::NAME {
+            return "not-found";
+        }
+        let _ = renderer;
+        "NotFound"
+    }
 }

@@ -1,0 +1,10 @@
+<section {{ attrs }}>
+  {{ oxleaf_image(block.image, transform="banner", sizes="100vw", loading="eager") }}
+  <h2>{{ block.heading }}</h2>
+  {%- if block.subheading %}
+  <p>{{ block.subheading }}</p>
+  {%- endif %}
+  {%- if block.link %}
+  <a {{ oxleaf_link_attrs(block.link) }}>{{ block.link.text or block.link.href }}</a>
+  {%- endif %}
+</section>

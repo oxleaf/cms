@@ -1,0 +1,5 @@
+<div {{ attrs }}>
+  {%- if block.link %}
+  <a {{ oxleaf_link_attrs(block.link) }}>{{ block.label }}</a>
+  {%- endif %}
+</div>

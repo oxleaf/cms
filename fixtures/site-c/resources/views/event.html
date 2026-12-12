@@ -1,0 +1,13 @@
+{% extends "layout" %}
+{% block content %}
+<h1>{{ leaf.title }}</h1>
+<p>
+  {%- if fields.starts_at %}<time datetime="{{ fields.starts_at }}">{{ fields.starts_at }}</time>{% endif %}
+  {%- if fields.ends_at %} – <time datetime="{{ fields.ends_at }}">{{ fields.ends_at }}</time>{% endif %}
+  {%- if fields.location %} · <a href="{{ fields.location.href }}">{{ fields.location.title }}</a>{% endif %}
+</p>
+{{ fields.description|oxleaf_richtext }}
+{%- if fields.signup %}
+<p><a {{ oxleaf_link_attrs(fields.signup) }}>{{ fields.signup.text or fields.signup.href }}</a></p>
+{%- endif %}
+{% endblock %}

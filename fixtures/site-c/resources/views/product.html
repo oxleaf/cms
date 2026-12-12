@@ -1,0 +1,27 @@
+{% extends "layout" %}
+{% block content %}
+<h1>{{ leaf.title }}</h1>
+<p>{{ fields.sku }}{% if fields.price is not none %} · € {{ fields.price }}{% endif %}{% if not fields.in_stock %} · niet op voorraad{% endif %}</p>
+{%- for image in fields.images %}
+{{ oxleaf_image(image, transform="card", sizes="50vw") }}
+{%- endfor %}
+{{ fields.description|oxleaf_richtext }}
+{%- if fields.specs %}
+<table>
+  {%- for row in fields.specs %}
+  <tr><th>{{ row.label }}</th><td>{{ row.value }}{% if row.unit %} {{ row.unit }}{% endif %}</td></tr>
+  {%- endfor %}
+</table>
+{%- endif %}
+{%- if fields.related %}
+<ul>
+  {%- for product in fields.related %}
+  <li><a href="{{ product.href }}">{{ product.title }}</a></li>
+  {%- endfor %}
+</ul>
+{%- endif %}
+{%- if fields.brochure %}
+<p><a href="{{ fields.brochure.url }}">{{ fields.brochure.filename }}</a></p>
+{%- endif %}
+{{ oxleaf_blocks(fields.blocks) }}
+{% endblock %}

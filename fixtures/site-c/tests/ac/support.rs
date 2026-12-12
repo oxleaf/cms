@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use oxleaf::action::Principal;
 use oxleaf::id::UserId;
 use oxleaf::testing::{Acting, TestApp, TestAppBuilder, fixture_id};
@@ -15,10 +17,12 @@ pub(crate) const SITE_ORIGINS: [(&str, &str); 4] = [
     ),
 ];
 
-/// An app with this site's registration and the site origins of the tests.
+/// An app with this site's registration, its views and the site origins of the tests.
 pub(crate) fn builder() -> TestAppBuilder {
     SITE_ORIGINS.iter().fold(
-        TestApp::builder().configure(fixture_site_c::oxleaf::configure),
+        TestApp::builder()
+            .configure(fixture_site_c::oxleaf::configure)
+            .views_from(Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/views")),
         |builder, (variable, origin)| builder.env(variable, origin),
     )
 }

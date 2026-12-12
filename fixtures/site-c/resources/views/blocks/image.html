@@ -1,0 +1,6 @@
+<figure {{ attrs }} class="{{ block.width }}">
+  {{ oxleaf_image(block.image, transform="card", sizes="100vw") }}
+  {%- if block.caption %}
+  <figcaption>{{ block.caption }}</figcaption>
+  {%- endif %}
+</figure>

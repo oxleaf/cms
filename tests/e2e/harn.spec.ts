@@ -38,6 +38,28 @@ test(
   },
 );
 
+test(
+  "AC-HARN-52 the minijinja site serves About with its blocks and without any script",
+  { tag: "@minijinja" },
+  async ({ page }) => {
+    const scripts: string[] = [];
+    page.on("request", (request) => {
+      if (request.resourceType() === "script") scripts.push(request.url());
+    });
+
+    const response = await page.goto("/about");
+
+    expect(response?.status()).toBe(200);
+    await expect(page.locator("h1")).toHaveCount(1);
+    await expect(page.locator("h1")).toHaveText("About us");
+    await expect(page.locator("[data-oxleaf-block]")).toHaveCount(10);
+    await expect(page.locator("html")).not.toHaveAttribute("data-oxleaf-preview");
+    await page.waitForLoadState("load");
+    await expect(page.locator("script")).toHaveCount(0);
+    expect(scripts).toEqual([]);
+  },
+);
+
 test("AC-HARN-54 an agent with an unknown token is refused and writes nothing", async ({
   request,
   baseURL,

@@ -1,0 +1,11 @@
+{% extends "layout" %}
+{% block content %}
+<article>
+  <h1>{{ leaf.title }}</h1>
+  {%- if fields.category and fields.category.href %}
+  <p><a href="{{ fields.category.href }}">{{ fields.category.title }}</a></p>
+  {%- endif %}
+  <p data-oxleaf-field="summary">{{ fields.summary }}</p>
+  <div data-oxleaf-field="body">{{ fields.body|oxleaf_richtext }}</div>
+</article>
+{% endblock %}

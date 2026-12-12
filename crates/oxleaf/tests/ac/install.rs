@@ -1152,6 +1152,156 @@ async fn the_inertia_scaffold_boots_with_one_type_one_block_and_one_site() {
     assert_eq!(sites.sites().count(), 1);
 }
 
+/// The minijinja scaffold of `oxleaf:install`, as the command writes it with the default options.
+#[cfg(feature = "minijinja")]
+#[path = "../../src/install/scaffold/oxleaf_minijinja.rs"]
+mod scaffold_minijinja;
+
+/// The page and block views the minijinja scaffold writes.
+#[cfg(feature = "minijinja")]
+const SCAFFOLD_VIEWS: [(&str, &str); 2] = [
+    (
+        "page.html",
+        include_str!("../../src/install/scaffold/page.html"),
+    ),
+    (
+        "blocks/text.html",
+        include_str!("../../src/install/scaffold/text.html"),
+    ),
+];
+
+/// What a scaffold registers: its content types, blocks, site groups with their sites and
+/// locales, the panels of `main` and the roles.
+#[cfg(feature = "minijinja")]
+fn scaffold_shape(app: &TestApp) -> Value {
+    let schema = app.resolve::<oxleaf::schema::SchemaDescription>();
+    let sites = app.resolve::<SiteRegistry>();
+    let roles = app.resolve::<oxleaf::auth::Roles>();
+    json!({
+        "content_types": schema
+            .content_types()
+            .iter()
+            .map(|content_type| content_type.handle.clone())
+            .collect::<Vec<_>>(),
+        "blocks": schema
+            .blocks()
+            .iter()
+            .map(|block| block.handle.clone())
+            .collect::<Vec<_>>(),
+        "site_groups": sites
+            .groups()
+            .iter()
+            .map(|group| json!({
+                "handle": group.handle(),
+                "sites": group
+                    .sites()
+                    .iter()
+                    .map(|site| json!([site.handle(), site.locale()]))
+                    .collect::<Vec<_>>(),
+            }))
+            .collect::<Vec<_>>(),
+        "panels": schema
+            .panels("main")
+            .iter()
+            .map(|panel| panel.handle.clone())
+            .collect::<Vec<_>>(),
+        "roles": roles.iter().map(|role| role.handle().to_owned()).collect::<Vec<_>>(),
+    })
+}
+
+/// `wes` creates a page of the scaffold on `main` and publishes it; returns its id.
+#[cfg(feature = "minijinja")]
+async fn publish_scaffold_page(
+    app: &TestApp,
+    parent: Option<Value>,
+    slug: &str,
+    fields: Value,
+) -> Value {
+    let wes = app.as_user("wes");
+    let created = wes
+        .dispatch_json(
+            "leaf_create",
+            json!({
+                "content_type": "page",
+                "site": "main",
+                "parent": parent,
+                "slug": slug,
+                "fields": fields,
+            }),
+        )
+        .await
+        .expect("wes creates the page");
+    wes.dispatch_json(
+        "leaf_publish",
+        json!({ "leaf": created["leaf"], "site": "main", "base_version": created["version"] }),
+    )
+    .await
+    .expect("wes publishes the page");
+    created["leaf"].clone()
+}
+
+#[cfg(feature = "inertia")]
+#[cfg(feature = "minijinja")]
+#[laravel::test]
+async fn ac_install_18_both_scaffolds_boot_and_the_minijinja_one_renders_a_page() {
+    let components = TestApp::builder()
+        .configure(scaffold_inertia::configure)
+        .build()
+        .await;
+    let templates = TestApp::builder()
+        .configure(scaffold_minijinja::configure)
+        .views(&SCAFFOLD_VIEWS)
+        .user(oxleaf::testing::SeedUser {
+            name: "Wes",
+            email: "wes@scaffold.test",
+            admin_language: "en",
+            assignments: vec![("administrator", "main", None)],
+        })
+        .build()
+        .await;
+
+    let expected = json!({
+        "content_types": ["page"],
+        "blocks": ["text"],
+        "site_groups": [{ "handle": "main", "sites": [["main", "en"]] }],
+        "panels": ["pages"],
+        "roles": ["administrator", "publisher", "editor", "translator", "viewer"],
+    });
+    assert_eq!(scaffold_shape(&components), expected);
+    assert_eq!(scaffold_shape(&templates), expected);
+
+    let home = publish_scaffold_page(&templates, None, "", json!({ "title": "Home" })).await;
+    publish_scaffold_page(
+        &templates,
+        Some(home),
+        "hello",
+        json!({
+            "title": "Hello",
+            "blocks": [{
+                "_type": "text",
+                "body": { "type": "doc", "content": [{ "type": "paragraph", "content": [
+                    { "type": "text", "text": "Hi" }
+                ] }] }
+            }]
+        }),
+    )
+    .await;
+
+    let response = templates.request("GET", "/hello").site("main").send().await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    let page = oxleaf::testing::HtmlPage::parse(&response.text());
+    let headings = page.all("h1");
+    assert_eq!(headings.len(), 1, "{}", response.text());
+    assert_eq!(page.text(headings[0]), "Hello");
+    let blocks: Vec<&str> = page
+        .with_attr("data-oxleaf-block")
+        .into_iter()
+        .filter_map(|element| element.attr("data-oxleaf-block"))
+        .collect();
+    assert_eq!(blocks, ["text"], "{}", response.text());
+}
+
 #[laravel::test]
 async fn ac_install_01_a_configured_app_has_the_commands_and_the_admin() {
     let app = harness_mini::builder().build().await;

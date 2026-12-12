@@ -1,0 +1,11 @@
+<aside {{ attrs }}>
+  {%- if block.product %}
+  <h2><a href="{{ block.product.href }}">{{ block.product.title }}</a></h2>
+  {%- if block.product.fields %}
+  <p>{{ block.product.fields.sku }}{% if block.product.fields.price is not none %} · € {{ block.product.fields.price }}{% endif %}</p>
+  {%- endif %}
+  {%- endif %}
+  {%- if block.note %}
+  <p>{{ block.note }}</p>
+  {%- endif %}
+</aside>

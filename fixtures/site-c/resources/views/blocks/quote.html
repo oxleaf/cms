@@ -1,0 +1,7 @@
+<blockquote {{ attrs }}>
+  {{ oxleaf_image(block.photo, transform="card", sizes="96px") }}
+  <p>{{ block.quote }}</p>
+  {%- if block.author %}
+  <footer>{{ block.author }}</footer>
+  {%- endif %}
+</blockquote>

@@ -1,0 +1,10 @@
+{% extends "layout" %}
+{% block content %}
+<h1>{{ leaf.title }}</h1>
+<section>
+  {{ oxleaf_image(fields.hero_image, transform="banner", sizes="100vw", loading="eager") }}
+  <p>{{ fields.hero_heading }}</p>
+</section>
+{{ fields.intro|oxleaf_richtext }}
+{{ oxleaf_blocks(fields.blocks) }}
+{% endblock %}

@@ -1,0 +1,23 @@
+{% extends "layout" %}
+{% block content %}
+<h1>{{ leaf.title }}</h1>
+{{ fields.intro|oxleaf_richtext }}
+{%- if fields.departments %}
+<table>
+  {%- for row in fields.departments %}
+  <tr>
+    <td>{{ row.label }}</td>
+    <td>{% if row.email %}<a href="mailto:{{ row.email }}">{{ row.email }}</a>{% endif %}</td>
+    <td>{% if row.phone %}<a {{ oxleaf_link_attrs(row.phone) }}>{{ row.phone.phone or row.phone.href }}</a>{% endif %}</td>
+  </tr>
+  {%- endfor %}
+</table>
+{%- endif %}
+{%- if fields.locations %}
+<ul>
+  {%- for location in fields.locations %}
+  <li><a href="{{ location.href }}">{{ location.title }}</a></li>
+  {%- endfor %}
+</ul>
+{%- endif %}
+{% endblock %}
