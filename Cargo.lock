@@ -1454,7 +1454,7 @@ checksum = "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
 
 [[package]]
 name = "fixture-extension"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "laravel-rust",
  "oxleaf",
@@ -1465,7 +1465,7 @@ dependencies = [
 
 [[package]]
 name = "fixture-inertia-react"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "laravel-rust",
  "oxleaf",
@@ -1474,7 +1474,7 @@ dependencies = [
 
 [[package]]
 name = "fixture-minijinja"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "fixture-extension",
  "laravel-rust",
@@ -1484,7 +1484,7 @@ dependencies = [
 
 [[package]]
 name = "fixture-site-c"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "laravel-rust",
  "oxleaf",
@@ -3279,7 +3279,7 @@ checksum = "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e"
 
 [[package]]
 name = "oxleaf"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "argon2",
  "async-trait",
@@ -3312,7 +3312,7 @@ dependencies = [
 
 [[package]]
 name = "oxleaf-macros"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4269,7 +4269,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "starter"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "laravel-rust",
  "oxleaf",

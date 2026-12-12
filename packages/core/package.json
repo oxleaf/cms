@@ -1,6 +1,6 @@
 {
   "name": "@oxleaf/core",
-  "version": "0.1.0",
+  "version": "0.1.0-alpha.1",
   "description": "Framework-neutral types and helpers for sites built on the Oxleaf CMS.",
   "license": "MIT",
   "repository": {
