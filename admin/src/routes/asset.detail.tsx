@@ -21,6 +21,7 @@ import {
 import { useUnsavedGuard } from "../form/guard";
 import { t, tEnum, useLanguage } from "../i18n";
 import { formatDate, formatDimensions, formatFileSize } from "../i18n/format";
+import { isShortcut, modalOpen } from "../lib/shortcuts";
 import { actorName } from "../state/conflict";
 import { AlertDialog } from "../ui/AlertDialog";
 import { Button } from "../ui/Button";
@@ -109,6 +110,21 @@ function Detail({
   const guard = useUnsavedGuard(dirty, asset.filename);
   const mayEdit = hasCapability(session, "assets.edit");
   const mayDelete = hasCapability(session, "assets.delete");
+
+  // Mod+S saves, wherever focus is on the screen; a dialog over the screen keeps the key from it.
+  useEffect(() => {
+    if (!mayEdit) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isShortcut(event, "s")) return;
+      event.preventDefault();
+      if (!modalOpen()) void form.save();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [form, mayEdit]);
+
   const previews: CropPreview[] = useMemo(
     () =>
       (asset.transforms ?? []).flatMap((transform) =>

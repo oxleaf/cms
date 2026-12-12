@@ -1,16 +1,11 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { screenErrorView } from "../data/errors";
-import { useSchema } from "../data/schema";
-import { t, useLanguage } from "../i18n";
-import { Breadcrumbs } from "../ui/Breadcrumbs";
+import { t } from "../i18n";
 import { useAdminRouter, type ScreenState } from "./adminRouter";
-import { crumbsFor } from "./crumbs";
-import { useCurrentSite } from "./currentSite";
+import { useChrome } from "./chromeLoader";
 import { Crash, ErrorBoundary } from "./ErrorBoundary";
 import { recordScreen } from "./history";
 import { NavigationContext, RouteAnnouncer } from "./ScreenHeading";
-import { Sidebar } from "./Sidebar";
-import { UserMenu } from "./UserMenu";
 import { ChunkLoadError, type ViewComponent } from "./views";
 
 /** Loads a view module by name. */
@@ -62,34 +57,18 @@ function useNavigationCount(screen: ScreenState): number {
   return state.seq;
 }
 
-/** The header: the breadcrumbs and the user menu. */
-function Header() {
-  const router = useAdminRouter();
-  const screen = router.useScreen();
-  const schema = useSchema();
-  const place = useCurrentSite();
-  const language = useLanguage();
-  return (
-    <header className="sticky top-0 z-10 flex h-12 items-center justify-between gap-4 border-b border-border-default bg-surface px-4">
-      <Breadcrumbs
-        label={t("nav.breadcrumbs")}
-        items={crumbsFor(screen, schema, place, language)}
-      />
-      <UserMenu />
-    </header>
-  );
-}
-
 /**
- * The global layout: the skip link, the main navigation, the header with the breadcrumbs and the
- * user menu, and `main`, which holds the current screen. The public sign-in screens get `main`
- * alone.
+ * The global layout: the skip link, the main navigation, the header with the breadcrumbs, the
+ * search button and the user menu, and `main`, which holds the current screen. The public sign-in
+ * screens get `main` alone. The navigation and the header load as a chunk of their own.
  */
 export function Shell() {
   const router = useAdminRouter();
   const screen = router.useScreen();
   const pending = router.usePending();
   const seq = useNavigationCount(screen);
+  const publicScreen = isPublic(screen.screen) && screen.error === null;
+  const chrome = useChrome(!publicScreen);
   useEffect(() => {
     if (screen.screen !== null) recordScreen(window.location.pathname + window.location.search);
   }, [screen]);
@@ -111,7 +90,7 @@ export function Shell() {
     content = null;
   }
 
-  if (isPublic(screen.screen) && screen.error === null) {
+  if (publicScreen) {
     return (
       <main
         id="main"
@@ -137,9 +116,9 @@ export function Shell() {
         >
           {t("nav.skip")}
         </a>
-        <Sidebar />
+        {chrome === null ? null : <chrome.Sidebar />}
         <div className="flex min-w-0 flex-1 flex-col">
-          <Header />
+          {chrome === null ? null : <chrome.Header />}
           <main id="main" tabIndex={-1} className="flex-1 p-6 outline-none">
             {content}
           </main>

@@ -28,6 +28,7 @@ export function Dialog({
   finalFocus,
   variant = "center",
   size = "md",
+  titleHidden = false,
   onKeyDown,
   children,
 }: {
@@ -36,9 +37,12 @@ export function Dialog({
   title: string;
   description?: string;
   initialFocus?: RefObject<HTMLElement | null> | (() => HTMLElement | null);
-  finalFocus?: () => HTMLElement | null;
+  /** The element that gets focus on close; `false` leaves focus where it is. */
+  finalFocus?: () => HTMLElement | boolean | null;
   variant?: "center" | "sheet";
   size?: "md" | "lg";
+  /** The title names the dialog but is not shown. */
+  titleHidden?: boolean;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
   children: ReactNode;
 }) {
@@ -72,11 +76,13 @@ export function Dialog({
                 ),
           )}
         >
-          <Base.Title className="text-lg font-semibold">{title}</Base.Title>
+          <Base.Title className={titleHidden ? "sr-only" : "text-lg font-semibold"}>
+            {title}
+          </Base.Title>
           {description === undefined ? null : (
             <Base.Description className="mt-2 text-base text-muted">{description}</Base.Description>
           )}
-          <div className="mt-4">{children}</div>
+          <div className={titleHidden ? undefined : "mt-4"}>{children}</div>
         </Base.Popup>
       </Base.Portal>
     </Base.Root>

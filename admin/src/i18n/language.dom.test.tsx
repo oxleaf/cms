@@ -1,15 +1,21 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { createDataStub } from "../../tests/stubs/data";
 import { FormProviders } from "../../tests/stubs/providers";
 import { leafForm } from "../../tests/ux";
 import { App } from "../app/App";
+import { loadChrome } from "../app/chromeLoader";
 import { createAppRouter, createQueryClient } from "../app/router";
 import type { ViewComponent } from "../app/views";
 import { createSessionStore } from "../data/session";
 import { createVersionWatcher } from "../data/version";
 import { LeafFormView } from "../form/LeafFormView";
 import { loadLocale, localeImporters, setLanguage, t } from "./index";
+
+beforeAll(async () => {
+  // The document's boot loads the signed-in chrome before its first render; so do these tests.
+  await loadChrome();
+});
 
 afterEach(() => {
   cleanup();

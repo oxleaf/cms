@@ -8,7 +8,7 @@ export type ShortcutEvent = Pick<
 >;
 
 /** Whether the platform's Mod key is Cmd (macOS and iOS); it is Ctrl everywhere else. */
-function modIsMeta(): boolean {
+export function modIsMeta(): boolean {
   return /Mac|iPhone|iPad|iPod/.test(navigator.platform);
 }
 
@@ -45,4 +45,56 @@ export function ownKey(event: { target: EventTarget | null; currentTarget: Eleme
     target !== null &&
     target.closest("[data-modal]") === event.currentTarget.closest("[data-modal]")
   );
+}
+
+/** The names of the keys that the platform writes out ("Ctrl", "Alt", "Enter"), translated. */
+export interface KeyNames {
+  ctrl: string;
+  alt: string;
+  enter: string;
+}
+
+const MAC_KEYS: Readonly<Record<string, string>> = { mod: "⌘", alt: "⌥", enter: "↵" };
+
+/**
+ * A shortcut in the platform's form: "⌘K" and "⌥⌘P" on macOS, "Ctrl K" and "Ctrl Alt P"
+ * elsewhere. `parts` lists the modifiers ("mod", "alt") and the last key, a letter or "enter".
+ */
+export function shortcutText(parts: readonly string[], names: KeyNames): string {
+  if (modIsMeta()) {
+    // macOS writes Option before Command, without spaces.
+    const ordered = [...parts].sort((a, b) => (a === "alt" ? -1 : b === "alt" ? 1 : 0));
+    return ordered.map((part) => MAC_KEYS[part] ?? part.toUpperCase()).join("");
+  }
+  const named: Record<string, string> = { mod: names.ctrl, alt: names.alt, enter: names.enter };
+  return parts.map((part) => named[part] ?? part.toUpperCase()).join(" ");
+}
+
+/** The value of `aria-keyshortcuts` for Mod and a letter: "Meta+K" on macOS, else "Control+K". */
+export function keyShortcuts(letter: string): string {
+  return `${modIsMeta() ? "Meta" : "Control"}+${letter.toUpperCase()}`;
+}
+
+const TEXT_INPUTS = new Set([
+  "text",
+  "search",
+  "email",
+  "url",
+  "tel",
+  "password",
+  "number",
+  "date",
+  "datetime-local",
+  "time",
+  "month",
+  "week",
+]);
+
+/** Whether a key event's target takes typed text: a text input, a textarea, a select or an editor. */
+export function isEditable(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
+  if (target instanceof HTMLInputElement) return TEXT_INPUTS.has(target.type);
+  return target.getAttribute("role") === "textbox" || target.getAttribute("role") === "combobox";
 }

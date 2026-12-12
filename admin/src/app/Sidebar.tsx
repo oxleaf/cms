@@ -79,14 +79,44 @@ export function switchTarget(
   return `/admin/sites/${site}`;
 }
 
-/** The site switcher: the current site, and a menu of every site the user may access. */
-function SiteSwitcher({ place, collapsed }: { place: SitePlace; collapsed: boolean }) {
+/**
+ * Choosing a site, as the site switcher does: the target of the URL scheme's rules, or on a screen
+ * of no site only the stored current site. Returns whether it navigated.
+ */
+export function useSwitchSite(): (handle: string) => boolean {
   const schema = useSchema();
-  const session = useSession();
   const store = useSessionStore();
   const data = useContext(DataContext);
   const router = useAdminRouter();
   const screen = router.useScreen();
+  const place = useCurrentSite();
+  return (handle) => {
+    if (schema === null || place === null || handle === place.site.handle) return false;
+    const group = schema.site_groups.find((entry) =>
+      entry.sites.some((site) => site.handle === handle),
+    );
+    const site = group?.sites.find((entry) => entry.handle === handle);
+    if (group === undefined || site === undefined) return false;
+    const to = switchTarget(screen, place, { site, group });
+    if (to === null) {
+      // A screen of no site stays open; only the stored current site changes.
+      const current = store?.get();
+      if (current !== null && current !== undefined) {
+        store?.set({ ...current, ui_state: { ...current.ui_state, last_site: handle } });
+      }
+      void data?.session("ui_state_set", { last_site: handle }).catch(() => undefined);
+      return false;
+    }
+    void router.navigate(to);
+    return true;
+  };
+}
+
+/** The site switcher: the current site, and a menu of every site the user may access. */
+function SiteSwitcher({ place, collapsed }: { place: SitePlace; collapsed: boolean }) {
+  const schema = useSchema();
+  const session = useSession();
+  const switchSite = useSwitchSite();
   const navigated = useRef(false);
   if (schema === null || session === null) return null;
   const accessible = new Set(session.access.sites.map((entry) => entry.site));
@@ -99,24 +129,7 @@ function SiteSwitcher({ place, collapsed }: { place: SitePlace; collapsed: boole
     }))
     .filter((group) => group.items.length > 0);
   const choose = (handle: string) => {
-    if (handle === place.site.handle) return;
-    const group = schema.site_groups.find((entry) =>
-      entry.sites.some((site) => site.handle === handle),
-    );
-    const site = group?.sites.find((entry) => entry.handle === handle);
-    if (group === undefined || site === undefined) return;
-    const to = switchTarget(screen, place, { site, group });
-    if (to === null) {
-      // A screen of no site stays open; only the stored current site changes.
-      const current = store?.get();
-      if (current !== null && current !== undefined) {
-        store?.set({ ...current, ui_state: { ...current.ui_state, last_site: handle } });
-      }
-      void data?.session("ui_state_set", { last_site: handle }).catch(() => undefined);
-      return;
-    }
-    navigated.current = true;
-    void router.navigate(to);
+    if (switchSite(handle)) navigated.current = true;
   };
   return (
     <RadioMenu

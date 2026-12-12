@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { App } from "../app/App";
 import type { AdminRouter } from "../app/adminRouter";
+import { loadChrome } from "../app/chromeLoader";
 import { createAppRouter, createQueryClient } from "../app/router";
 import { DescriptionContext } from "../data/resources";
 import type { ScreenRequest } from "../data/screens";
@@ -25,8 +26,10 @@ import type { ResourceDescription } from "./types";
 
 const described = extensionSnapshot as unknown as ResourceDescription;
 
-beforeAll(() => {
+beforeAll(async () => {
   setMessages("en", english);
+  // The document's boot loads the signed-in chrome before its first render; so do these tests.
+  await loadChrome();
 });
 
 beforeEach(() => {

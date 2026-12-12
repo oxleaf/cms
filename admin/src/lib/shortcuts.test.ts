@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { isShortcut, type ShortcutEvent } from "./shortcuts";
+import { isShortcut, keyShortcuts, shortcutText, type ShortcutEvent } from "./shortcuts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -68,4 +68,20 @@ test("elsewhere only Ctrl is Mod, and AltGr, Shift or a missing or extra Alt is 
   expect(isShortcut(key({ key: "s", code: "KeyS", ctrlKey: true, altGraph: true }), "s")).toBe(
     false,
   );
+});
+
+const NAMES = { ctrl: "Ctrl", alt: "Alt", enter: "Enter" };
+
+test("a shortcut is written in the platform's form", () => {
+  vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+  expect(shortcutText(["mod", "k"], NAMES)).toBe("Ctrl K");
+  expect(shortcutText(["mod", "alt", "p"], NAMES)).toBe("Ctrl Alt P");
+  expect(shortcutText(["mod", "enter"], NAMES)).toBe("Ctrl Enter");
+  expect(keyShortcuts("k")).toBe("Control+K");
+
+  vi.stubGlobal("navigator", { platform: "MacIntel" });
+  expect(shortcutText(["mod", "k"], NAMES)).toBe("⌘K");
+  expect(shortcutText(["mod", "alt", "p"], NAMES)).toBe("⌥⌘P");
+  expect(shortcutText(["mod", "enter"], NAMES)).toBe("⌘↵");
+  expect(keyShortcuts("k")).toBe("Meta+K");
 });

@@ -606,3 +606,87 @@ test("AC-TRASH-18 the trash filters by kind, site group and text", async ({ page
   await expect(bodyRows(page)).toHaveCount(1);
   expect((await rowCells(bodyRows(page).first()))[0]).toBe("Old promo");
 });
+
+/** Opens the command palette with Mod+K and types a query. */
+async function paletteSearch(page: Page, query: string): Promise<Locator> {
+  await page.keyboard.press("ControlOrMeta+K");
+  const palette = page.getByRole("dialog", { name: "Search", exact: true });
+  await expect(palette).toBeVisible();
+  await palette.getByRole("combobox", { name: "Search content, assets and actions" }).fill(query);
+  await expect(palette.getByRole("listbox")).not.toHaveAttribute("aria-busy", "true");
+  return palette;
+}
+
+test("AC-TRASH-11 a trashed asset is absent from the library, the pickers and the palette", async ({
+  page,
+}) => {
+  await loginAs(page, "ada");
+  await page.goto("/admin/assets");
+  await expect(heading(page)).toHaveText("Assets");
+  const grid = page.getByRole("list", { name: "Assets", exact: true });
+  await expect(grid.getByRole("listitem")).toHaveCount(5);
+  await expect(grid.getByRole("link", { name: "old-banner.jpg", exact: true })).toHaveCount(0);
+  await page.getByRole("searchbox", { name: "Search assets" }).fill("old-banner");
+  await expect(page.getByText("No assets match these filters.", { exact: true })).toBeVisible();
+
+  await page.goto(leafUrl("leaf.helloOxleaf"));
+  await expect(heading(page)).toHaveText("Hello Oxleaf");
+  await page
+    .getByRole("group", { name: "Hero image", exact: true })
+    .getByRole("button", { name: "Replace" })
+    .click();
+  const picker = page.getByRole("dialog", { name: "Choose hero image" });
+  await expect(picker.getByRole("option", { name: "office.png" })).toBeVisible();
+  await expect(picker.getByRole("option", { name: "old-banner.jpg" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+
+  const palette = await paletteSearch(page, "old-banner");
+  await expect(palette.getByText("No results for “old-banner”", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  const response = await page.goto(`/admin/assets/${ids["asset.oldBanner"] ?? ""}`);
+  expect(response?.status()).toBe(404);
+  await expect(heading(page)).toHaveText("Page not found");
+});
+
+test("AC-TRASH-14 a trashed leaf is absent from the palette, the pickers, the panel and the site", async ({
+  page,
+}) => {
+  await loginAs(page, "ada");
+  await page.goto(leafUrl("leaf.helloOxleaf"));
+  await expect(heading(page)).toHaveText("Hello Oxleaf");
+
+  const palette = await paletteSearch(page, "old promo");
+  await expect(
+    palette.getByRole("group", { name: "Content", exact: true }).getByRole("option", {
+      name: /Old promo/,
+    }),
+  ).toHaveCount(0);
+  await expect(palette.getByRole("option").filter({ hasText: "Old promo" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(palette).toHaveCount(0);
+
+  await page
+    .getByRole("group", { name: "Related articles", exact: true })
+    .getByRole("button", { name: "Add article" })
+    .click();
+  const picker = page.getByRole("dialog", { name: "Choose article" });
+  const unfiltered = picker.getByRole("option", { name: "Generated article 01" });
+  await expect(unfiltered).toBeVisible();
+  await picker.getByRole("searchbox", { name: "Search" }).fill("old");
+  // The search answered: the unfiltered list's first article is gone.
+  await expect(unfiltered).toHaveCount(0);
+  await expect(picker.getByRole("option", { name: "Old promo" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await page.goto("/admin/sites/demo-en/panels/news");
+  await expect(heading(page)).toHaveText("News");
+  await page.getByRole("searchbox", { name: "Search News" }).fill("old");
+  await expect(page.getByText("No articles match these filters.", { exact: true })).toBeVisible();
+
+  const response = await page.goto(leafUrl("leaf.oldPromo"));
+  expect(response?.status()).toBe(404);
+  await expect(heading(page)).toHaveText("Page not found");
+  expect((await page.request.get("/news/old-promo")).status()).toBe(404);
+});

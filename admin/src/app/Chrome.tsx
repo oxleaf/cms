@@ -1,0 +1,181 @@
+// The signed-in chrome: the sidebar, and the header with the breadcrumbs, the search button and the
+// user menu. The header also owns the global shortcuts: Mod+K opens the command palette and "?" the
+// shortcuts dialog. Both open in chunks of their own, loaded on first use.
+
+import { Search } from "lucide-react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
+import { useSchema } from "../data/schema";
+import { t, useLanguage } from "../i18n";
+import { isEditable, isShortcut, keyShortcuts, modalOpen, shortcutText } from "../lib/shortcuts";
+import { Breadcrumbs } from "../ui/Breadcrumbs";
+import { Icon } from "../ui/Icon";
+import { useAdminRouter } from "./adminRouter";
+import { crumbsFor } from "./crumbs";
+import { useCurrentSite } from "./currentSite";
+import { UserMenu } from "./UserMenu";
+
+export { Sidebar } from "./Sidebar";
+
+/** What the palette and the shortcuts dialog are given. */
+export interface OverlayProps {
+  open: boolean;
+  /** Closes it; `navigating` leaves focus to the screen the palette opens. */
+  onClose: (navigating?: boolean) => void;
+  /** Where focus goes when it closes. */
+  finalFocus: () => HTMLElement | boolean | null;
+  /** Opens the shortcuts dialog in its place (the palette's action "Keyboard shortcuts"). */
+  onShortcuts: () => void;
+}
+
+type OverlayKind = "palette" | "shortcuts";
+
+const IMPORTERS: Readonly<
+  Record<OverlayKind, () => Promise<{ default: ComponentType<OverlayProps> }>>
+> = {
+  palette: () => import("../palette/Palette"),
+  shortcuts: () => import("./ShortcutsDialog"),
+};
+
+interface OverlayState {
+  kind: OverlayKind;
+  Component: ComponentType<OverlayProps>;
+  open: boolean;
+  /** The element focused when it opened, which gets focus back. */
+  opener: HTMLElement | null;
+  /** A new instance per opening, so the palette starts empty. */
+  seq: number;
+  navigating: boolean;
+}
+
+/** The element that has focus, unless it is the page itself. */
+function focused(): HTMLElement | null {
+  const active = document.activeElement;
+  return active instanceof HTMLElement && active !== document.body ? active : null;
+}
+
+/** The palette and the shortcuts dialog: which one is open, and the window's shortcuts for them. */
+function useOverlays() {
+  const [state, setState] = useState<OverlayState | null>(null);
+  const seq = useRef(0);
+
+  const open = (kind: OverlayKind, opener: HTMLElement | null) => {
+    IMPORTERS[kind]().then(
+      (module) => {
+        seq.current += 1;
+        setState({
+          kind,
+          Component: module.default,
+          open: true,
+          opener,
+          seq: seq.current,
+          navigating: false,
+        });
+      },
+      (error: unknown) => {
+        console.error(error);
+      },
+    );
+  };
+  const openRef = useRef(open);
+  useEffect(() => {
+    openRef.current = open;
+  });
+
+  useEffect(() => {
+    // The capture phase: Mod+K reaches the palette before an editor or a field can take it.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isShortcut(event, "k")) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!modalOpen()) openRef.current("palette", focused());
+        return;
+      }
+      if (
+        event.key === "?" &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.getModifierState("AltGraph") &&
+        !event.defaultPrevented &&
+        !isEditable(event.target) &&
+        !modalOpen()
+      ) {
+        event.preventDefault();
+        openRef.current("shortcuts", focused());
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, []);
+
+  let overlay = null;
+  if (state !== null) {
+    const { Component } = state;
+    overlay = (
+      <Component
+        key={`${state.kind}-${String(state.seq)}`}
+        open={state.open}
+        onClose={(navigating = false) => {
+          setState((current) =>
+            current === null ? null : { ...current, open: false, navigating },
+          );
+        }}
+        finalFocus={() => {
+          if (state.navigating) return false;
+          return state.opener?.isConnected === true ? state.opener : true;
+        }}
+        onShortcuts={() => {
+          const opener = state.opener;
+          setState((current) => (current === null ? null : { ...current, open: false }));
+          open("shortcuts", opener);
+        }}
+      />
+    );
+  }
+  return { open, overlay };
+}
+
+/** The header: the breadcrumbs, the search button and the user menu. */
+export function Header() {
+  const router = useAdminRouter();
+  const screen = router.useScreen();
+  const schema = useSchema();
+  const place = useCurrentSite();
+  const language = useLanguage();
+  const overlays = useOverlays();
+  const hint = shortcutText(["mod", "k"], {
+    ctrl: t("shortcuts.key.ctrl"),
+    alt: t("shortcuts.key.alt"),
+    enter: t("shortcuts.key.enter"),
+  });
+  return (
+    <header className="sticky top-0 z-10 flex h-12 items-center justify-between gap-4 border-b border-border-default bg-surface px-4">
+      <Breadcrumbs
+        label={t("nav.breadcrumbs")}
+        items={crumbsFor(screen, schema, place, language)}
+      />
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          aria-keyshortcuts={keyShortcuts("k")}
+          onClick={(event) => {
+            overlays.open("palette", event.currentTarget);
+          }}
+          className="inline-flex h-8 items-center gap-2 rounded-md border border-border-default px-2 text-base text-text hover:bg-surface-sunken"
+        >
+          <Icon icon={Search} name="search" />
+          <span>{t("nav.search")}</span>
+          <kbd className="rounded-sm bg-surface-sunken px-1 text-sm text-muted">{hint}</kbd>
+        </button>
+        <UserMenu
+          onShortcuts={(opener) => {
+            overlays.open("shortcuts", opener());
+          }}
+        />
+      </div>
+      {overlays.overlay}
+    </header>
+  );
+}

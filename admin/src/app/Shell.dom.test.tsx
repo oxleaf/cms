@@ -6,12 +6,15 @@ import { AdminError } from "../data/errors";
 import { setMessages } from "../i18n";
 import english from "../i18n/locales/en.json";
 import { RouterContext } from "./adminRouter";
+import { loadChrome } from "./chromeLoader";
 import { ToastProvider } from "../ui/Toast";
 import { Shell, ViewLoaderContext, type LoadView } from "./Shell";
 import { VIEW_IMPORTERS, type ViewComponent } from "./views";
 
-beforeAll(() => {
+beforeAll(async () => {
   setMessages("en", english);
+  // The document's boot loads the signed-in chrome before its first render; so do these tests.
+  await loadChrome();
 });
 
 afterEach(() => {

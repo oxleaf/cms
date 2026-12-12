@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./app/App";
+import { loadChrome } from "./app/chromeLoader";
 import { createAppRouter, createBrowserHistory, createQueryClient } from "./app/router";
 import { createViewLoader } from "./app/views";
 import { readBoot } from "./data/boot";
@@ -87,10 +88,12 @@ data = client;
 let schema: SchemaDescription | null = null;
 let description = EMPTY_DESCRIPTION;
 if (session.get() !== null) {
-  // Both descriptions arrive before the first authenticated screen renders.
+  // Both descriptions and the chrome's chunk arrive before the first authenticated screen
+  // renders, so the navigation never appears after the screen.
   const [schemaOutput, describeOutput] = await Promise.allSettled([
     client.read("schema_describe", {}),
     client.read("resource_describe", {}),
+    loadChrome(),
   ]);
   schema = schemaOutput.status === "fulfilled" ? toSchema(schemaOutput.value) : null;
   if (describeOutput.status === "fulfilled") {

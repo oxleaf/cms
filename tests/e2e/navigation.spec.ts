@@ -376,3 +376,22 @@ test("AC-PERM-01 the permission-denied screen keeps the sidebar and links home",
   await expect(sidebar(page)).toBeVisible();
   await expect(sidebar(page).getByRole("link", { name: "Pages" })).toBeVisible();
 });
+
+test("AC-NAV-17 the user menu holds the account, tokens, shortcuts and sign out", async ({
+  page,
+}) => {
+  await loginAs(page, "ada");
+  await page.goto("/admin/sites/demo-en/panels/pages");
+  await expect(heading(page)).toHaveText("Pages");
+
+  await page.getByRole("button", { name: "User menu, Ada Admin" }).click();
+
+  await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText([
+    "Account settings",
+    "Agent tokens",
+    "Keyboard shortcuts",
+    "Sign out",
+  ]);
+  await page.getByRole("menuitem", { name: "Keyboard shortcuts" }).click();
+  await expect(page.getByRole("dialog", { name: "Keyboard shortcuts", exact: true })).toBeVisible();
+});

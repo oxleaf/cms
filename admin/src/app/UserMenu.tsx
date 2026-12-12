@@ -1,5 +1,5 @@
 import { UserRound } from "lucide-react";
-import { useContext } from "react";
+import { useContext, useId } from "react";
 import { DataContext } from "../data/context";
 import { AdminError } from "../data/errors";
 import { useSession } from "../data/session";
@@ -16,17 +16,12 @@ export interface SignOutTarget {
 }
 
 /**
- * The user menu of the header: account settings, agent tokens and sign out. Signing out leaves the
- * screen only once the session has ended (or had already ended: `unauthenticated`); any other
- * failure shows `error.actionFailed` with "Try again" and stays (admin-architecture.md 11.1).
+ * Signing out: it leaves the screen only once the session has ended (or had already ended:
+ * `unauthenticated`); any other failure shows `error.actionFailed` with "Try again" and stays.
  */
-export function UserMenu({ location = window.location }: { location?: SignOutTarget }) {
-  const session = useSession();
-  const router = useAdminRouter();
+export function useSignOut(location: SignOutTarget = window.location): () => Promise<void> {
   const data = useContext(DataContext);
   const toasts = useToasts();
-  if (session === null) return null;
-  const name = session.user.name;
   const signOut = async (): Promise<void> => {
     try {
       await data?.session("sign_out", {});
@@ -42,9 +37,30 @@ export function UserMenu({ location = window.location }: { location?: SignOutTar
     setFlash("signedOut");
     location.assign("/admin/login");
   };
+  return signOut;
+}
+
+/**
+ * The user menu of the header: account settings, agent tokens, the keyboard shortcuts and sign
+ * out. `onShortcuts` opens the shortcuts dialog, which returns focus to the menu's button.
+ */
+export function UserMenu({
+  location = window.location,
+  onShortcuts,
+}: {
+  location?: SignOutTarget;
+  onShortcuts?: (opener: () => HTMLElement | null) => void;
+}) {
+  const session = useSession();
+  const router = useAdminRouter();
+  const signOut = useSignOut(location);
+  const triggerId = useId();
+  if (session === null) return null;
+  const name = session.user.name;
   return (
     <Menu
       label={t("nav.userMenu", { name })}
+      triggerId={triggerId}
       trigger={
         <>
           <Icon icon={UserRound} name="user" />
@@ -64,6 +80,16 @@ export function UserMenu({ location = window.location }: { location?: SignOutTar
             void router.navigate("/admin/account/tokens");
           },
         },
+        ...(onShortcuts === undefined
+          ? []
+          : [
+              {
+                label: t("nav.shortcuts"),
+                onSelect: () => {
+                  onShortcuts(() => document.getElementById(triggerId));
+                },
+              },
+            ]),
         {
           label: t("nav.signOut"),
           onSelect: () => {

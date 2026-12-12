@@ -1,5 +1,5 @@
 import type { APIRequestContext, Page } from "./fixture.ts";
-import { actAs, expect, ids, loginAs, statusBadge, test } from "./fixture.ts";
+import { actAs, expect, FIXTURE_PASSWORD, ids, loginAs, statusBadge, test } from "./fixture.ts";
 
 /** The Given of AC-ACCT-01: `ada` switched her admin language to Nederlands. */
 async function adaInDutch(page: Page, request: APIRequestContext): Promise<void> {
@@ -119,4 +119,45 @@ test("AC-I18N-05 the status card of a Dutch draft is Dutch", async ({ page }) =>
   await expect(page.getByRole("complementary", { name: "Details" })).toContainText(
     "Niet gepubliceerd op Nederlands",
   );
+});
+
+test("AC-I18N-01 a Dutch user signs in to a Dutch admin", async ({ page }) => {
+  await page.goto("/admin/login");
+  await page.getByLabel("Email").fill("tess@oxleaf.test");
+  await page.getByLabel("Password").fill(FIXTURE_PASSWORD);
+  await page.getByLabel("Password").press("Enter");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Pagina's");
+
+  await expect(page.locator("html")).toHaveAttribute("lang", "nl");
+  const search = page.getByRole("banner").getByRole("button", { name: /^Zoeken/ });
+  await expect(search).toBeVisible();
+  await expect(search).toContainText("Zoeken");
+  const nav = page.getByRole("navigation", { name: "Hoofdnavigatie" });
+  for (const name of [
+    "Pagina's",
+    "Nieuws",
+    "Categorieën",
+    "Hoofdmenu",
+    "Instellingen",
+    "Bestanden",
+  ]) {
+    await expect(nav.getByRole("link", { name, exact: true })).toBeVisible();
+  }
+  for (const name of ["Doorverwijzingen", "Prullenbak", "Gebruikers", "Auditlog"]) {
+    await expect(nav.getByRole("link", { name, exact: true })).toHaveCount(0);
+  }
+
+  await page.getByRole("button", { name: "Gebruikersmenu, Tess Translator" }).click();
+  const items = page.getByRole("menu").getByRole("menuitem");
+  await expect(items).toHaveText([
+    "Accountinstellingen",
+    "Agenttokens",
+    "Sneltoetsen",
+    "Uitloggen",
+  ]);
+
+  // The header button opens the palette.
+  await page.keyboard.press("Escape");
+  await search.click();
+  await expect(page.getByRole("dialog", { name: "Zoeken", exact: true })).toBeVisible();
 });

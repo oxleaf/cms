@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useData } from "../../data/context";
 import { t } from "../../i18n";
+import { isShortcut, ownKey } from "../../lib/shortcuts";
 import { AlertDialog } from "../../ui/AlertDialog";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
@@ -64,6 +65,12 @@ export function AltSlideOver({
       }}
       title={title}
       variant="sheet"
+      onKeyDown={(event) => {
+        // Mod+S saves the slide-over's form; a dialog it opened keeps the key from it.
+        if (!isShortcut(event.nativeEvent, "s")) return;
+        event.preventDefault();
+        if (ownKey(event)) void formRef.current?.save();
+      }}
     >
       {doc === null ? (
         <p aria-busy="true" className="text-base text-muted" />
