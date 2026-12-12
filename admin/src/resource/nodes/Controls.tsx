@@ -153,6 +153,14 @@ function FormDialog({
   const [asking, setAsking] = useState(false);
   const keepRef = useRef<HTMLButtonElement>(null);
   const lastFocus = useRef<HTMLElement | null>(null);
+  // A form opened from a leaf slot sends the slot's value for the field whose input is the slot's
+  // leaf or site input, which it does not render; a form without that field gets neither
+  // (admin-resources.md 11.3), since an action input denies unknown members.
+  const fixed = Object.fromEntries(
+    Object.entries(scope.slot?.fixed ?? {}).filter(([key]) =>
+      form.fields.some((field) => field.input === key),
+    ),
+  );
   const close = () => {
     if (result === null && formRef.current?.dirty === true) {
       lastFocus.current =
@@ -176,8 +184,8 @@ function FormDialog({
             form={form}
             resource={resource}
             scope={scope}
-            input={{ ...input, ...scope.slot?.fixed }}
-            hidden={Object.keys(scope.slot?.fixed ?? {})}
+            input={{ ...input, ...fixed }}
+            hidden={Object.keys(fixed)}
             record={record}
             source={source ?? null}
             idPrefix={idPrefix}

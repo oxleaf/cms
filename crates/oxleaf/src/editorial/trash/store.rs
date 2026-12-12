@@ -276,6 +276,16 @@ pub(crate) async fn all_on(exec: &Exec<'_>) -> Result<Vec<TrashItem>, Error> {
     rows.into_iter().map(stored).collect()
 }
 
+/// The number of trash items, install-wide: what `EmptyTrash` removes, whatever a principal may
+/// list.
+///
+/// # Errors
+///
+/// The errors of the read.
+pub(crate) async fn count_on(exec: &Exec<'_>) -> Result<u64, Error> {
+    exec.table(TABLE)?.count().await.map_err(query_error)
+}
+
 /// Every trash item, newest first, read inside the scope of `tx`.
 ///
 /// # Errors

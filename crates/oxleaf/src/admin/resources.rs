@@ -488,6 +488,11 @@ fn redirects() -> Resource {
         ))
 }
 
+/// The member of the trash screen's `data` beside `rows`: the number of items in the whole trash,
+/// install-wide, which "Empty trash" removes whatever the filters show and whatever the principal
+/// may restore (UX 5.27 flow 2). The loader adds it for a holder of `trash.empty`.
+pub(crate) const TRASH_TOTAL: &str = "trash_total";
+
 fn trash() -> Resource {
     let detail = |name: &'static str| Ref::Data(name);
     Resource::new("trash", key("nav.trash"))
@@ -537,12 +542,12 @@ fn trash() -> Resource {
                     Control::dispatch("trash_empty", key("trash.empty"))
                         .confirm(
                             Confirm::new(key("trash.empty.title"))
-                                .text(key("trash.empty.text").arg("n", Ref::Data("rows.total")))
+                                .text(key("trash.empty.text").arg("n", Ref::Data(TRASH_TOTAL)))
                                 .confirm_label(key("trash.empty"))
                                 .danger(),
                         )
                         .disabled_when(
-                            Cond::Eq(Ref::Data("rows.total"), json!(0)),
+                            Cond::Eq(Ref::Data(TRASH_TOTAL), json!(0)),
                             key("trash.empty.disabled"),
                         )
                         .success(Success::toast(key("trash.emptied"))),

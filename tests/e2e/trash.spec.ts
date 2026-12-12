@@ -607,6 +607,50 @@ test("AC-TRASH-18 the trash filters by kind, site group and text", async ({ page
   expect((await rowCells(bodyRows(page).first()))[0]).toBe("Old promo");
 });
 
+test("AC-TRASH-19 Empty trash counts the whole trash, whatever the filters show", async ({
+  page,
+}) => {
+  const removed =
+    "2 items are removed permanently, with their files and revisions. This can't be undone.";
+  const empty = page.getByRole("button", { name: "Empty trash" });
+  const dialog = page.getByRole("alertdialog", { name: "Empty the trash?" });
+  await loginAs(page, "ada");
+  await page.goto(`${TRASH}?kind=asset`);
+  await expect(heading(page)).toHaveText("Trash");
+  await expect(bodyRows(page)).toHaveCount(1);
+  expect((await rowCells(bodyRows(page).first()))[0]).toBe("old-banner.jpg");
+
+  await empty.click();
+  await expect(dialog).toContainText(removed);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await page.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: "All" }).check();
+  await page.getByRole("searchbox", { name: "Search trash" }).fill("no such item");
+  await expect(page).toHaveURL(/[?&]q=no(\+|%20)such(\+|%20)item(&|$)/);
+  await expect(page.getByText("No items match these filters.", { exact: true })).toBeVisible();
+  await empty.click();
+  await expect(dialog).toContainText(removed);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(bodyRows(page)).toHaveCount(2);
+  await page.getByRole("button", { name: "Restore old-banner.jpg", exact: true }).click();
+  await expect(toast(page, "old-banner.jpg restored")).toBeVisible();
+  await page.getByRole("button", { name: "Restore Old promo", exact: true }).click();
+  await expect(toast(page, "Old promo restored")).toBeVisible();
+
+  await expect(
+    page
+      .getByRole("main")
+      .getByRole("paragraph")
+      .filter({ hasText: /^The trash is empty\.$/ }),
+  ).toBeVisible();
+  await expect(empty).toBeDisabled();
+  await expect(empty).toHaveAccessibleDescription("The trash is empty.");
+});
+
 /** Opens the command palette with Mod+K and types a query. */
 async function paletteSearch(page: Page, query: string): Promise<Locator> {
   await page.keyboard.press("ControlOrMeta+K");

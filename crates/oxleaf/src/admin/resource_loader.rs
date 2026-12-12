@@ -10,7 +10,9 @@ use super::loaders::{LoadCx, Loaded, Request, denied, not_found, view};
 use super::resource::{
     ControlKind, FieldKind, Filter, FilterKind, Form, Layout, Options, Ref, Section, Table, Widget,
 };
-use crate::action::{Error, ErrorKind};
+use super::resources::TRASH_TOTAL;
+use crate::action::{Error, ErrorKind, Permission};
+use crate::auth::Capability;
 
 /// Which view of a resource a screen shows.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -63,6 +65,21 @@ pub(crate) async fn load(cx: &LoadCx, request: &Request<'_>) -> Result<Loaded, E
             };
             if scope.wants("rows") {
                 data.insert("rows".into(), index_rows(&scope, table).await?);
+            }
+            // "Empty trash" states and is disabled by the whole trash, which it removes whatever the
+            // filters show (admin-resources.md 14); only its holders see the button.
+            if described.namespace.is_none()
+                && resource.name == "trash"
+                && scope.wants(TRASH_TOTAL)
+                && describe::holds(
+                    &Permission::Capability(Capability::TrashEmpty),
+                    summary,
+                    None,
+                )
+            {
+                let exec = cx.runtime.reader.exec();
+                let total = crate::editorial::trash::store::count_on(&exec).await?;
+                data.insert(TRASH_TOTAL.into(), json!(total));
             }
             if scope.wants("options") {
                 let mut forms: Vec<&Form> = control_forms(table);

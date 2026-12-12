@@ -205,6 +205,60 @@ test("AC-ASLOT-04 the tab reads its rows for the leaf and creates a variant of t
   expect(created?.input).toMatchObject({ leaf: doc.leaf, sku: "HO-RED", price: 1999 });
 });
 
+test("a form opened from the tab slot sends the slot's leaf only for a field that takes it", async () => {
+  const doc = uxDocument("leaf.helloOxleaf@demo-en");
+  const variant = {
+    id: "v1",
+    leaf: doc.leaf,
+    sku: "HO-RED",
+    label: "Red",
+    price: 1999,
+    active: true,
+    version: 4,
+    updated_at: "2026-12-01T12:00:00Z",
+  };
+  const { data } = renderEditScreen(doc, {
+    query: { tab: "shop.variants" },
+    answers: {
+      shop_variant_list: () =>
+        Promise.resolve({ items: [variant], total: 1, page: 1, per_page: 20 }),
+      shop_variant_update: (input) => Promise.resolve({ ...variant, ...(input as object) }),
+      shop_variant_delete: () => Promise.resolve({ id: "v1" }),
+    },
+  });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Actions for HO-RED" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+  const dialog = await screen.findByRole("dialog", { name: "Edit variant" });
+  const label = within(dialog).getByRole("textbox", { name: /^Label/ });
+  await user.clear(label);
+  await user.type(label, "Crimson");
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  await waitFor(() => {
+    expect(data.calls.filter((call) => call.kind === "dispatch")).toHaveLength(1);
+  });
+  // The update form has no field with the slot's leaf input, so it sends no `leaf`
+  // (admin-resources.md 11.3): `shop_variant_update` denies unknown members.
+  expect(data.calls.find((call) => call.name === "shop_variant_update")?.input).toEqual({
+    variant: "v1",
+    base_version: 4,
+    label: "Crimson",
+    price: 1999,
+    active: true,
+  });
+
+  await user.click(await screen.findByRole("button", { name: "Actions for HO-RED" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
+  const confirm = await screen.findByRole("alertdialog", { name: "Delete HO-RED?" });
+  await user.click(within(confirm).getByRole("button", { name: "Delete" }));
+  await waitFor(() => {
+    expect(data.calls.filter((call) => call.kind === "dispatch")).toHaveLength(2);
+  });
+  expect(data.calls.find((call) => call.name === "shop_variant_delete")?.input).toEqual({
+    variant: "v1",
+  });
+});
+
 test("AC-ASLOT-05 the slot never touches the leaf form or its guard", async () => {
   for (const edited of [false, true]) {
     const doc = uxDocument("leaf.helloOxleaf@demo-en");

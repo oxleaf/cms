@@ -350,3 +350,83 @@ async fn ac_ares_21_the_tokens_trash_and_redirects_descriptions() {
     assert_eq!(redirects["scope"], "site");
     assert_eq!(redirects["paths"]["index"], "/sites/{site}/redirects");
 }
+
+/// A screen of the admin through the screens endpoint, as a fixture user: the screen's props.
+async fn screen_props(app: &TestApp, user: &str, screen: &str, body: Value) -> Value {
+    let response = post(
+        app,
+        Some(user),
+        &format!("/admin/api/screens/{screen}"),
+        body,
+    )
+    .await;
+    assert_eq!(response.status, 200, "{}", response.text());
+    response.json()["data"]["props"].clone()
+}
+
+#[laravel::test]
+async fn empty_trash_counts_the_whole_trash_whatever_the_filters_show() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+
+    let described = describe(&app, "ada").await;
+    let assets = screen_props(
+        &app,
+        "ada",
+        "trash",
+        json!({ "params": {}, "query": { "kind": "asset" } }),
+    )
+    .await;
+    let nothing = screen_props(
+        &app,
+        "ada",
+        "trash",
+        json!({ "params": {}, "query": { "q": "no such item" } }),
+    )
+    .await;
+    let paula = screen_props(&app, "paula", "trash", json!({ "params": {}, "query": {} })).await;
+
+    // UX 5.27 flow 2: "Empty trash" removes every item, install-wide, whatever the filters show,
+    // so its confirmation and its disabled state count the whole trash, not the filtered rows.
+    let empty = &resource(&described, "trash")["index"]["header_controls"][0];
+    assert_eq!(empty["action"], "trash_empty");
+    assert_eq!(
+        empty["confirm"]["text"]["args"]["n"],
+        json!({ "data": "trash_total" })
+    );
+    assert_eq!(
+        empty["disabled_when"]["when"],
+        json!({ "eq": [{ "data": "trash_total" }, 0] })
+    );
+    assert_eq!(assets["data"]["rows"]["total"], 1);
+    assert_eq!(assets["data"]["trash_total"], 2);
+    assert_eq!(nothing["data"]["rows"]["total"], 0);
+    assert_eq!(nothing["data"]["trash_total"], 2);
+    // Only a holder of `trash.empty` sees the button, and only it learns the install-wide count.
+    assert_eq!(paula["data"]["rows"]["total"], 2);
+    assert_eq!(paula["data"].get("trash_total"), None);
+}
+
+#[laravel::test]
+async fn a_partial_reload_of_a_detail_answers_only_the_named_members_of_data() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let paula = id(&app, "user.paula");
+
+    let props = screen_props(
+        &app,
+        "ada",
+        "user.detail",
+        json!({ "params": { "userId": paula }, "query": { "tab": "tokens" }, "only": ["related"] }),
+    )
+    .await;
+
+    // admin-resources.md 5.3 step 5: `only` selects members of `data`; the router merges them
+    // into the shown `data` (admin-architecture.md 4.5).
+    assert_eq!(props["resource"], "users");
+    let data = props["data"].as_object().expect("data");
+    assert_eq!(data.keys().collect::<Vec<_>>(), ["related"]);
+    let tokens = props["data"]["related"]["tokens"]["items"]
+        .as_array()
+        .expect("the related tokens");
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(tokens[0]["name"], "Content agent");
+}

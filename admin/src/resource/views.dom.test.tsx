@@ -1,7 +1,11 @@
+import { createMemoryHistory } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { createAppRouter, createQueryClient, screenKey, type ScreenData } from "../app/router";
 import { AdminError } from "../data/errors";
+import type { ScreenRequest } from "../data/screens";
+import { createVersionWatcher } from "../data/version";
 import { setMessages } from "../i18n";
 import { PICKER_SEARCH_DEBOUNCE_MS } from "../lib/timing";
 import english from "../i18n/locales/en.json";
@@ -387,6 +391,88 @@ test("AC-AVIEW-17 a tab switch replaces the URL and reloads the related tables",
   expect(
     new URL(router.navigations[0]?.to ?? "", "http://admin.test").searchParams.get("tab"),
   ).toBe("tokens");
+});
+
+test("a tab switch with the app's router keeps the record and the options of the detail", async () => {
+  const item = resource({
+    title: "name",
+    detail: {
+      read: "kit_item_get",
+      key_input: "item",
+      header_controls: [],
+      badges: [],
+      tabs: [
+        { handle: "roles", label: text("Roles"), sections: [] },
+        { handle: "tokens", label: text("Tokens"), sections: [] },
+      ],
+      sections: [],
+    },
+  });
+  const record = { id: "r1", name: "Paula" };
+  const options = { roles: { items: [{ handle: "editor" }] } };
+  const params = { namespace: "kit", resource: "items", recordId: "r1" };
+  const requests: ScreenRequest[] = [];
+  const queryClient = createQueryClient();
+  // The loader of admin-resources.md 5.3: `only` selects members of `data`.
+  const app = createAppRouter({
+    queryClient,
+    fetchScreen: (request) => {
+      requests.push(request);
+      const tokens = { items: [{ id: request.only === undefined ? "loaded" : "reloaded" }] };
+      const data: Record<string, unknown> = { record, options, related: { tokens } };
+      const only = request.only;
+      const answered =
+        only === undefined
+          ? data
+          : Object.fromEntries(Object.entries(data).filter(([key]) => only.includes(key)));
+      return Promise.resolve({
+        kind: "view",
+        view: "resource.detail",
+        props: { resource: item.handle, data: answered },
+      });
+    },
+    watcher: createVersionWatcher("a.b"),
+    location: { assign: vi.fn(), reload: vi.fn() },
+    history: createMemoryHistory({ initialEntries: ["/admin/kit/items/r1"] }),
+    initial: {
+      screen: "resource.detail",
+      view: "resource.detail",
+      params,
+      query: {},
+      props: { resource: item.handle, data: { record, options, related: {} } },
+    },
+  });
+  await app.router.load();
+  function Shown() {
+    return <Detail props={app.adapter.useScreen().props} />;
+  }
+  render(
+    <ResourceProviders router={app.adapter} description={description([item])}>
+      <main>
+        <Shown />
+      </main>
+    </ResourceProviders>,
+  );
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Paula");
+
+  await userEvent.setup().click(screen.getByRole("tab", { name: "Tokens" }));
+  const shownTokens = () =>
+    (app.screen().props["data"] as { related?: { tokens?: { items: { id: string }[] } } }).related
+      ?.tokens?.items[0]?.id;
+  await waitFor(() => {
+    expect(shownTokens()).toBe("reloaded");
+  });
+
+  expect(requests.map((request) => request.only)).toEqual([undefined, ["related"]]);
+  const data = app.screen().props["data"] as Record<string, unknown>;
+  expect(data["record"]).toEqual(record);
+  expect(data["options"]).toEqual(options);
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Paula");
+  expect(screen.getByRole("tab", { name: "Tokens" }).getAttribute("aria-selected")).toBe("true");
+  const cached = queryClient.getQueryData<ScreenData>(
+    screenKey("resource.detail", params, { tab: "tokens" }),
+  );
+  expect(cached?.props).toEqual(app.screen().props);
 });
 
 function leaf(value: string): [string, { key: string }] {

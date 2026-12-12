@@ -96,6 +96,29 @@ export function screenKey(
   return ["screen", screen, params, query];
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The props of a partial reload merged into the shown ones: at the top level, except for the
+ * views `resource.*`, whose `only` names members of `data` (admin-resources.md 5.3), so their
+ * `data` is merged one level deep.
+ */
+export function mergeProps(
+  view: string,
+  shown: Record<string, unknown>,
+  reloaded: Record<string, unknown>,
+): Record<string, unknown> {
+  const merged = { ...shown, ...reloaded };
+  const data = shown["data"];
+  const reloadedData = reloaded["data"];
+  if (view.startsWith("resource.") && isRecord(data) && isRecord(reloadedData)) {
+    merged["data"] = { ...data, ...reloadedData };
+  }
+  return merged;
+}
+
 function stringRecord(value: unknown): Record<string, string> {
   const out: Record<string, string> = {};
   if (typeof value === "object" && value !== null) {
@@ -313,7 +336,7 @@ export function createAppRouter(options: AppRouterOptions) {
       const result = await fetchScreen({ screen, params, query, only });
       if (result.kind !== "view" || !latest()) return;
       const previous = queryClient.getQueryData<ScreenData>(key) ?? current;
-      const merged = { ...previous, props: { ...previous.props, ...result.props } };
+      const merged = { ...previous, props: mergeProps(result.view, previous.props, result.props) };
       queryClient.setQueryData(key, merged);
       show(merged, error);
     } catch (failure) {

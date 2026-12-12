@@ -74,3 +74,44 @@ test(
     ).toHaveCount(0);
   },
 );
+
+test(
+  "AC-ASLOT-09 a variant is edited and deleted in the tab Variants of an article",
+  { tag: "@extension" },
+  async ({ page, request }) => {
+    await actAs(request, "ada", "shop_variant_create", {
+      leaf: ids["leaf.helloOxleaf"],
+      sku: "HO-RED",
+      label: "Red",
+      price: 1999,
+    });
+    await loginAs(page, "ada");
+    await page.goto(`/admin/sites/demo-en/leaves/${ids["leaf.helloOxleaf"]}`);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Hello Oxleaf");
+
+    await page.getByRole("tab", { name: "Variants" }).click();
+    const panel = page.getByRole("tabpanel");
+    const rows = panel.getByRole("table").getByRole("rowgroup").nth(1).getByRole("row");
+    await expect(rows).toHaveCount(1);
+
+    await panel.getByRole("button", { name: "Actions for HO-RED" }).click();
+    await page.getByRole("menuitem", { name: "Edit" }).click();
+    const dialog = page.getByRole("dialog", { name: "Edit variant" });
+    await dialog.getByRole("textbox", { name: /^Label/ }).fill("Crimson");
+    await dialog.getByRole("button", { name: "Save" }).click();
+
+    await expect(toast(page, "Changes saved")).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+    await expect(rows).toHaveCount(1);
+    for (const text of ["HO-RED", "Crimson"]) await expect(rows.first()).toContainText(text);
+
+    await panel.getByRole("button", { name: "Actions for HO-RED" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    const confirm = page.getByRole("alertdialog", { name: "Delete HO-RED?" });
+    await confirm.getByRole("button", { name: "Delete" }).click();
+
+    await expect(toast(page, "Variant deleted")).toBeVisible();
+    await expect(panel.getByText("No variants yet.")).toBeVisible();
+    await expect(saveStates(page)).toHaveCount(0);
+  },
+);
