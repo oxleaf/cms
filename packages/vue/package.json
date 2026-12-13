@@ -1,6 +1,6 @@
 {
   "name": "@oxleaf/vue",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "description": "Vue components for sites built on the Oxleaf CMS, with the Inertia entry @oxleaf/vue/inertia.",
   "license": "MIT",
   "repository": {

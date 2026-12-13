@@ -50,17 +50,17 @@ base64ct = { workspace = true }
 getrandom = { workspace = true }
 # Resizing for the image transforms: crop and Lanczos3 on 8-bit RGB and RGBA. Default features
 # only (`std`); its `image` feature would pull `image` with other formats.
-fast_image_resize = "=6.2.0"
+fast_image_resize = "6.2.0"
 # The signature of the ad-hoc transform URLs: HMAC-SHA256 keyed with `APP_KEY`.
 hmac = { workspace = true }
 # Decoding and encoding images: the checks of an upload (a full decode and the EXIF orientation) and
 # the transforms (JPEG, PNG and lossless WebP). Pure Rust; no default features, so no other format
 # is compiled. Declared here rather than in the workspace, with its exact requirement and features,
 # because a static check of the harness reads this line.
-image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 laravel-rust = { workspace = true }
 # The exact requirement keeps the two crates in step; the path is for the monorepo.
-oxleaf-macros = { version = "=0.1.0-alpha.1", path = "../oxleaf-macros" }
+oxleaf-macros = { version = "=0.1.0-alpha.2", path = "../oxleaf-macros" }
 # The JSON Schemas of the action and read inputs and outputs.
 schemars = { workspace = true }
 serde = { workspace = true }
@@ -69,7 +69,7 @@ serde_json = { workspace = true }
 http-body-util = { workspace = true, optional = true }
 # The MCP server, behind the feature `mcp`. Declared here rather than in the workspace, with its
 # exact requirement and features, because a static check of the harness reads this line.
-rmcp = { version = "=3.12.1", default-features = false, optional = true, features = ["server", "transport-io", "transport-streamable-http-server"] }
+rmcp = { version = "3.12.1", default-features = false, optional = true, features = ["server", "transport-io", "transport-streamable-http-server"] }
 # The SVG check of an upload.
 quick-xml = { workspace = true }
 # The pointer of the first decoding problem of an action or read input.
