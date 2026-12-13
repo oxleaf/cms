@@ -1,6 +1,7 @@
-// The signed-in chrome: the sidebar, and the header with the breadcrumbs, the search button and the
-// user menu. The header also owns the global shortcuts: Mod+K opens the command palette and "?" the
-// shortcuts dialog. Both open in chunks of their own, loaded on first use.
+// The signed-in chrome: the sidebar (with the user menu at its bottom), and the header with the
+// breadcrumbs and the search button. The header also owns the global shortcuts: Mod+K opens the
+// command palette and "?" the shortcuts dialog. Both open in chunks of their own, loaded on first
+// use; the user menu opens the shortcuts dialog through `overlayBridge`.
 
 import { Search } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentType } from "react";
@@ -12,7 +13,7 @@ import { Icon } from "../ui/Icon";
 import { useAdminRouter } from "./adminRouter";
 import { crumbsFor } from "./crumbs";
 import { useCurrentSite } from "./currentSite";
-import { UserMenu } from "./UserMenu";
+import { provideShortcuts } from "./overlayBridge";
 
 export { Sidebar } from "./Sidebar";
 
@@ -80,6 +81,13 @@ function useOverlays() {
   useEffect(() => {
     openRef.current = open;
   });
+  useEffect(
+    () =>
+      provideShortcuts((opener) => {
+        openRef.current("shortcuts", opener);
+      }),
+    [],
+  );
 
   useEffect(() => {
     // The capture phase: Mod+K reaches the palette before an editor or a field can take it.
@@ -137,7 +145,7 @@ function useOverlays() {
   return { open, overlay };
 }
 
-/** The header: the breadcrumbs, the search button and the user menu. */
+/** The header: the breadcrumbs and the search button. */
 export function Header() {
   const router = useAdminRouter();
   const screen = router.useScreen();
@@ -151,30 +159,25 @@ export function Header() {
     enter: t("shortcuts.key.enter"),
   });
   return (
-    <header className="sticky top-0 z-10 flex h-12 items-center justify-between gap-4 border-b border-border-default bg-surface px-4">
+    <header className="sticky top-0 z-10 flex h-12 items-center justify-between gap-4 border-b border-border-default bg-bg px-6">
       <Breadcrumbs
         label={t("nav.breadcrumbs")}
         items={crumbsFor(screen, schema, place, language)}
       />
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          aria-keyshortcuts={keyShortcuts("k")}
-          onClick={(event) => {
-            overlays.open("palette", event.currentTarget);
-          }}
-          className="inline-flex h-8 items-center gap-2 rounded-md border border-border-default px-2 text-base text-text hover:bg-surface-sunken"
-        >
-          <Icon icon={Search} name="search" />
-          <span>{t("nav.search")}</span>
-          <kbd className="rounded-sm bg-surface-sunken px-1 text-sm text-muted">{hint}</kbd>
-        </button>
-        <UserMenu
-          onShortcuts={(opener) => {
-            overlays.open("shortcuts", opener());
-          }}
-        />
-      </div>
+      <button
+        type="button"
+        aria-keyshortcuts={keyShortcuts("k")}
+        onClick={(event) => {
+          overlays.open("palette", event.currentTarget);
+        }}
+        className="inline-flex h-[30px] w-60 shrink-0 items-center gap-2 rounded-md border border-border-strong bg-surface pr-1 pl-2.5 text-base text-muted transition-colors duration-(--duration-fast) hover:text-text"
+      >
+        <Icon icon={Search} name="search" />
+        <span className="flex-1 text-left">{t("nav.search")}</span>
+        <kbd className="rounded-sm bg-surface-sunken px-1.5 font-sans text-xs text-muted">
+          {hint}
+        </kbd>
+      </button>
       {overlays.overlay}
     </header>
   );

@@ -309,7 +309,7 @@ export default function PublishOnSitesDialog({
           );
         })}
       </ul>
-      <div className="mt-6 flex items-center justify-end gap-2">
+      <div className="mt-6 flex flex-wrap items-center justify-end gap-2">
         {dirty ? (
           <span id={reasonId} className="text-sm text-muted">
             {t("copy.saveFirst")}

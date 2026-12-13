@@ -141,6 +141,10 @@ test("AC-AUTH-08 a reset request for an unknown address reads the same and sends
     ),
   ).toBeVisible();
   expect((await mail(request)).filter((entry) => entry.to === "nobody@oxleaf.test")).toEqual([]);
+  await expect(page.getByRole("link", { name: "Back to sign in" })).toHaveAttribute(
+    "href",
+    "/admin/login",
+  );
 });
 
 test("AC-AUTH-09 the reset link sets a new password that signs in", async ({ page, request }) => {

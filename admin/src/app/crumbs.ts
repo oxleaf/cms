@@ -50,7 +50,6 @@ const FIXED: Readonly<Record<string, Parameters<typeof t>[0]>> = {
   assets: "nav.assets",
   users: "nav.users",
   "user.invite": "nav.users",
-  roles: "nav.roles",
   audit: "nav.audit",
   account: "nav.account",
   "account.tokens": "nav.tokens",
@@ -136,6 +135,29 @@ export function crumbsFor(
       { label: asset.filename ?? "" },
     ];
   }
+  // Roles are reached from Users, so their breadcrumbs start there (admin-ux.md 3.4).
+  const users: Crumb = { label: t("nav.users"), to: "/admin/users" };
+  const record = (member: string, field: string): string => {
+    const data = props["data"];
+    const value =
+      typeof data === "object" && data !== null
+        ? (data as Record<string, unknown>)[member]
+        : undefined;
+    const text =
+      typeof value === "object" && value !== null
+        ? (value as Record<string, unknown>)[field]
+        : undefined;
+    return typeof text === "string" ? text : "";
+  };
+  if (screen.screen === "roles") return [users, { label: t("nav.roles") }];
+  if (screen.screen === "role.detail") {
+    return [
+      users,
+      { label: t("nav.roles"), to: "/admin/roles" },
+      { label: record("record", "label") },
+    ];
+  }
+  if (screen.screen === "user.detail") return [users, { label: record("record", "name") }];
   const fixed = FIXED[screen.screen];
   return fixed === undefined ? [] : [{ label: t(fixed) }];
 }

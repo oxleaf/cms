@@ -1,3 +1,6 @@
+import { AssetsEmptyDrawing } from "../ui/drawings/AssetsEmptyDrawing";
+import { EmptyState } from "../ui/EmptyState";
+import { ActionBar } from "../app/ActionBar";
 import { TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { hasCapability } from "../app/access";
@@ -272,7 +275,7 @@ export default function View({ props }: ViewProps) {
 
   return (
     <section className="relative flex flex-col gap-4" {...dropzone}>
-      <div className="flex items-center justify-between gap-4">
+      <ActionBar className="justify-between">
         <ScreenHeading title={t("nav.assets")} />
         {mayUpload ? (
           <div className="flex items-center gap-2">
@@ -296,7 +299,7 @@ export default function View({ props }: ViewProps) {
             />
           </div>
         ) : null}
-      </div>
+      </ActionBar>
 
       <div className="flex gap-6">
         <aside className="w-56 shrink-0">
@@ -363,10 +366,12 @@ export default function View({ props }: ViewProps) {
                 <Button onClick={clearFilters}>{t("list.clearFilters")}</Button>
               </div>
             ) : (
-              <div className="flex flex-col items-start gap-3 py-8">
-                <p className="text-base text-text">{t("assets.empty")}</p>
+              <EmptyState
+                drawing={<AssetsEmptyDrawing />}
+                heading={<p className="text-xl font-semibold text-text">{t("assets.empty")}</p>}
+              >
                 {uploadButton}
-              </div>
+              </EmptyState>
             )
           ) : (
             <>

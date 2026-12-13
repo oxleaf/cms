@@ -6,6 +6,7 @@ import { Icon } from "./Icon";
 export function SearchInput({
   label,
   ref,
+  placeholder,
   ...rest
 }: { label: string; ref?: Ref<HTMLInputElement> } & Omit<
   InputHTMLAttributes<HTMLInputElement>,
@@ -20,6 +21,7 @@ export function SearchInput({
         ref={ref}
         type="search"
         aria-label={label}
+        placeholder={placeholder ?? label}
         className="h-8 w-64 rounded-md border border-border-strong bg-surface pr-2.5 pl-8 text-base text-text placeholder:text-muted"
         {...rest}
       />

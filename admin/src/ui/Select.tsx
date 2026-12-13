@@ -14,12 +14,15 @@ export function Select<V extends string>({
   options,
   onValueChange,
   disabled,
+  hideLabel = false,
 }: {
   label: string;
   value: V;
   options: readonly SelectOption<V>[];
   onValueChange: (value: V) => void;
   disabled?: boolean;
+  /** Keeps the label for assistive technology only, as in a toolbar of filters. */
+  hideLabel?: boolean;
 }) {
   return (
     <Base.Root
@@ -32,7 +35,9 @@ export function Select<V extends string>({
       }}
     >
       <div className="flex flex-col gap-1">
-        <Base.Label className="text-base font-medium text-text">{label}</Base.Label>
+        <Base.Label className={hideLabel ? "sr-only" : "text-base font-medium text-text"}>
+          {label}
+        </Base.Label>
         <Base.Trigger className="flex h-8 min-w-48 items-center justify-between gap-3 rounded-md border border-border-strong bg-surface px-2.5 text-base text-text">
           <Base.Value />
           <Base.Icon>

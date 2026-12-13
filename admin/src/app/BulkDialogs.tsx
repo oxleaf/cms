@@ -133,7 +133,7 @@ export function BulkPublishDialog({
           </li>
         ))}
       </ul>
-      <div className="mt-6 flex justify-end gap-2">
+      <div className="mt-6 flex flex-wrap justify-end gap-2">
         <Button onClick={onClose}>{t("common.cancel")}</Button>
         <Button
           variant="primary"
@@ -197,7 +197,7 @@ export function BulkUnpublishDialog({
       }}
       title={t("list.bulkUnpublish.title", { n: rows.length, site: siteName })}
     >
-      <div className="mt-2 flex justify-end gap-2">
+      <div className="mt-2 flex flex-wrap justify-end gap-2">
         <Button onClick={onClose}>{t("common.cancel")}</Button>
         <Button
           variant="primary"

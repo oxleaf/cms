@@ -131,7 +131,7 @@ export function CopyFromSiteDialog({
           <p role="alert" className="text-base text-danger">
             {t("copy.failed")}
           </p>
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
             <Button onClick={close}>{t("common.close")}</Button>
             <Button
               variant="primary"
@@ -163,7 +163,7 @@ export function CopyFromSiteDialog({
               { value: "replace", label: t("copy.replace") },
             ]}
           />
-          <div className="flex items-center justify-end gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
             {dirty ? (
               <span id={reasonId} className="text-sm text-muted">
                 {t("copy.saveFirst")}

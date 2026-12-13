@@ -67,11 +67,11 @@ export function Dialog({
           {...(finalFocus === undefined ? {} : { finalFocus: () => finalFocus() ?? true })}
           {...(onKeyDown === undefined ? {} : { onKeyDown })}
           className={clsx(
-            "z-40 overflow-y-auto bg-surface-raised text-text shadow-modal",
+            "z-40 overflow-y-auto border-border-default bg-surface-raised text-text shadow-modal",
             variant === "sheet"
-              ? "fixed top-0 right-0 h-full w-full max-w-xl p-6"
+              ? "fixed top-0 right-0 h-full w-full max-w-xl border-l p-6"
               : clsx(
-                  "fixed top-1/2 left-1/2 max-h-[85vh] w-full -translate-x-1/2 -translate-y-1/2 rounded-xl p-6",
+                  "fixed top-[45%] left-1/2 max-h-[85vh] w-full -translate-x-1/2 -translate-y-1/2 rounded-xl border p-6",
                   size === "lg" ? "max-w-2xl" : "max-w-md",
                 ),
           )}

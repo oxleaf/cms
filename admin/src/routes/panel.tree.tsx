@@ -1,3 +1,5 @@
+import { clsx } from "clsx";
+import { ActionBar, ScreenToolbar } from "../app/ActionBar";
 import { ChevronDown, ChevronRight, Ellipsis, Plus } from "lucide-react";
 import {
   useCallback,
@@ -657,8 +659,8 @@ export default function View({ props }: ViewProps) {
       const level = cache.get(node.id.slice(MORE.length));
       return (
         <div
-          className="flex h-9 items-center rounded-md pr-2 hover:bg-surface-sunken"
-          style={{ paddingLeft: `${String((node.level - 1) * 20 + 4 + 28)}px` }}
+          className="flex h-10 items-center border-b border-border-default pr-2 hover:bg-surface-sunken"
+          style={{ paddingLeft: `${String((node.level - 1) * 20 + 12 + 28)}px` }}
         >
           <span
             id={`tree-title-${node.id}`}
@@ -683,8 +685,8 @@ export default function View({ props }: ViewProps) {
       childPanel === null ? "" : t("tree.openIn", { panel: pickLabel(childPanel.label, language) });
     return (
       <div
-        className="flex h-9 items-center gap-2 rounded-md pr-2 hover:bg-surface-sunken"
-        style={{ paddingLeft: `${String((node.level - 1) * 20 + 4)}px` }}
+        className="flex h-10 items-center gap-2 border-b border-border-default pr-3 hover:bg-surface-sunken"
+        style={{ paddingLeft: `${String((node.level - 1) * 20 + 12)}px` }}
         onPointerDown={(event) => {
           onRowPointerDown(row, event);
         }}
@@ -715,12 +717,6 @@ export default function View({ props }: ViewProps) {
         >
           {title}
         </span>
-        {/* The item is named by its title; the rest of the row describes it (`VisualText`). */}
-        <span id={`tree-type-${row.leaf}`} className="sr-only">
-          {typeLabel(row.content_type)}
-        </span>
-        <VisualText className="text-sm text-muted" text={typeLabel(row.content_type)} />
-        <StatusBadge status={row.status} textId={`tree-status-${row.leaf}`} />
         <span className="flex-1" />
         {childPanel === null ? null : (
           <Link
@@ -732,6 +728,16 @@ export default function View({ props }: ViewProps) {
             <VisualText text={openIn} />
           </Link>
         )}
+        {/* The item is named by its title; the rest of the row describes it (`VisualText`). */}
+        <span id={`tree-type-${row.leaf}`} className="sr-only">
+          {typeLabel(row.content_type)}
+        </span>
+        <span className="w-36 shrink-0 pl-4">
+          <VisualText className="text-sm text-muted" text={typeLabel(row.content_type)} />
+        </span>
+        <span className="w-44 shrink-0">
+          <StatusBadge status={row.status} textId={`tree-status-${row.leaf}`} />
+        </span>
         <Menu
           label={t("tree.actionsFor", { title })}
           open={menuFor === row.leaf}
@@ -756,11 +762,11 @@ export default function View({ props }: ViewProps) {
 
   return (
     <section className="flex flex-col gap-4">
-      <div className="flex items-center justify-between gap-4">
+      <ActionBar className="justify-between">
         <ScreenHeading title={panelName} />
         {emptySubtree ? null : addControl}
-      </div>
-      <div className="flex items-center gap-3">
+      </ActionBar>
+      <ScreenToolbar>
         <SearchInput
           label={t("list.search", { panel: panelName })}
           value={text}
@@ -771,8 +777,14 @@ export default function View({ props }: ViewProps) {
         {searching ? (
           <span className="text-base text-muted">{t("tree.matches", { n: matches })}</span>
         ) : null}
-      </div>
-      <div ref={wrapper} className={drag === null ? "relative" : "relative select-none"}>
+      </ScreenToolbar>
+      <div
+        ref={wrapper}
+        className={clsx(
+          "relative border border-border-default bg-surface [&_[role=treeitem]:last-child>div]:border-b-0",
+          drag !== null && "select-none",
+        )}
+      >
         <Tree
           label={panelName}
           nodes={nodes}

@@ -1,3 +1,6 @@
+import { ListEmptyDrawing } from "../ui/drawings/ListEmptyDrawing";
+import { EmptyState } from "../ui/EmptyState";
+import { ActionBar, ScreenToolbar } from "../app/ActionBar";
 import { ArrowDown, ArrowUp, ArrowUpDown, Plus } from "lucide-react";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { mayInPanel } from "../app/access";
@@ -365,21 +368,25 @@ export default function View({ props }: ViewProps) {
 
   return (
     <section className="flex flex-col gap-4">
-      <div className="flex items-center justify-between gap-4">
+      <ActionBar className="justify-between">
         <ScreenHeading title={panelName} />
         {mayCreate && !empty ? addButton : null}
-      </div>
+      </ActionBar>
 
       {empty ? (
-        <div className="flex flex-col items-start gap-3 py-8">
-          <h2 className="text-lg font-semibold text-text">
-            {t("list.empty", { plural: pluralLabel })}
-          </h2>
+        <EmptyState
+          drawing={<ListEmptyDrawing />}
+          heading={
+            <h2 className="text-xl font-semibold text-text">
+              {t("list.empty", { plural: pluralLabel })}
+            </h2>
+          }
+        >
           {mayCreate ? addButton : null}
-        </div>
+        </EmptyState>
       ) : (
         <>
-          <div className="flex flex-wrap items-end gap-3">
+          <ScreenToolbar>
             <SearchInput
               label={t("list.search", { panel: panelName })}
               value={text}
@@ -388,6 +395,7 @@ export default function View({ props }: ViewProps) {
               }}
             />
             <Select
+              hideLabel
               label={t("list.status")}
               value={
                 query["status"] !== undefined && query["status"] !== "" ? query["status"] : ALL
@@ -430,6 +438,7 @@ export default function View({ props }: ViewProps) {
               const value = query[field.handle];
               return (
                 <Select
+                  hideLabel
                   key={field.handle}
                   label={pickLabel(field.label, language)}
                   value={value !== undefined && value !== "" ? value : ALL}
@@ -443,7 +452,7 @@ export default function View({ props }: ViewProps) {
             {filtered && rows.total > 0 ? (
               <Button onClick={clearFilters}>{t("list.clearFilters")}</Button>
             ) : null}
-          </div>
+          </ScreenToolbar>
 
           <div role="status" className="sr-only">
             {selected.size > 0 ? t("list.selected", { n: selected.size }) : ""}

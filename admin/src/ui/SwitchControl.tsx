@@ -23,16 +23,21 @@ export const SwitchControl = forwardRef<
         if (!event.defaultPrevented) onCheckedChange(!checked);
       }}
       className={clsx(
-        "relative inline-flex h-6 w-10 shrink-0 items-center rounded-full border border-border-strong bg-surface-sunken transition-colors duration-(--duration-fast) aria-checked:bg-accent disabled:opacity-60",
+        // A 36 × 20 track inside a 24 px tall target (AC-A11Y-03).
+        "group relative inline-flex h-6 w-9 shrink-0 items-center rounded-full disabled:opacity-50",
         className,
       )}
       {...rest}
     >
       <span
         aria-hidden="true"
+        className="absolute inset-x-0 top-0.5 h-5 rounded-full border border-border-strong bg-surface-sunken transition-colors duration-(--duration-fast) group-aria-checked:border-accent group-aria-checked:bg-accent"
+      />
+      <span
+        aria-hidden="true"
         className={clsx(
-          "size-5 rounded-full bg-surface shadow-raised transition-transform duration-(--duration-fast)",
-          checked ? "translate-x-4" : "translate-x-0.5",
+          "relative size-3.5 rounded-full bg-surface shadow-raised transition-transform duration-(--duration-fast)",
+          checked ? "translate-x-[19px]" : "translate-x-[3px]",
         )}
       />
     </button>

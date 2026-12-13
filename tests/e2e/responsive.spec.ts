@@ -34,7 +34,9 @@ test.describe("at the minimum supported viewport", () => {
     await expect(page.getByText(NARROW_TEXT)).toHaveCount(0);
   });
 
-  test("AC-RESP-02 the Details aside sits below the form and Save is in view", async ({ page }) => {
+  test("AC-RESP-02 the Details aside sits below the form in two columns and Save is in view", async ({
+    page,
+  }) => {
     await loginAs(page, "ada");
     await page.goto(HELLO);
     await expect(heading(page)).toHaveText("Hello Oxleaf");
@@ -44,6 +46,11 @@ test.describe("at the minimum supported viewport", () => {
     expect(title).not.toBeNull();
     expect(aside).not.toBeNull();
     expect(aside?.y ?? 0).toBeGreaterThan((title?.y ?? 0) + (title?.height ?? 0));
+    // The aside's cards stand in two columns: Sites to the right of Status.
+    const details = page.getByRole("complementary", { name: "Details" });
+    const status = await details.locator('[data-card="status"]').boundingBox();
+    const sites = await details.locator('[data-card="sites"]').boundingBox();
+    expect(sites?.x ?? 0).toBeGreaterThanOrEqual((status?.x ?? 0) + (status?.width ?? 0));
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
     await expect(page.getByRole("button", { name: "Save", exact: true })).toBeInViewport({
       ratio: 1,

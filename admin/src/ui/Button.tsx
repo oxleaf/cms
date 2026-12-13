@@ -4,9 +4,9 @@ import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 export type ButtonVariant = "primary" | "secondary" | "danger" | "ghost";
 
 const VARIANTS: Record<ButtonVariant, string> = {
-  primary: "bg-accent text-on-accent hover:bg-accent-hover border-transparent",
+  primary: "bg-accent text-on-accent shadow-button hover:bg-accent-hover border-transparent",
   secondary: "bg-surface text-text border-border-strong hover:bg-surface-sunken",
-  danger: "bg-danger text-on-accent border-transparent",
+  danger: "bg-danger text-on-accent shadow-button border-transparent",
   ghost: "bg-transparent text-text border-transparent hover:bg-surface-sunken",
 };
 
@@ -29,7 +29,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       disabled={disabled === true || busy}
       aria-busy={busy ? true : undefined}
       className={clsx(
-        "inline-flex h-8 items-center justify-center gap-2 rounded-md border px-3 text-base font-medium transition-colors duration-(--duration-fast) disabled:opacity-60",
+        "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border px-3 text-base font-medium whitespace-nowrap transition-colors duration-(--duration-fast) disabled:opacity-50 [&_svg]:shrink-0",
         VARIANTS[variant],
         className,
       )}
@@ -50,7 +50,7 @@ export const IconButton = forwardRef<
       ref={ref}
       variant={variant}
       aria-label={label}
-      className={clsx("w-8 px-0", className)}
+      className={clsx("w-8 px-0!", className)}
       {...rest}
     >
       {children}

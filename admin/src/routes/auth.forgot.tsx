@@ -4,6 +4,7 @@ import { useData } from "../data/context";
 import { t } from "../i18n";
 import { AuthCard } from "../ui/AuthCard";
 import { Button } from "../ui/Button";
+import { Link } from "../ui/Link";
 import { TextInput } from "../ui/TextInput";
 
 /** The view `auth.forgot`: ask for a reset link. The answer is the same for every address. */
@@ -61,6 +62,9 @@ export default function View() {
           {t("auth.forgot.sent", { email: sent })}
         </p>
       )}
+      <p className="mt-4 text-center">
+        <Link to="/admin/login">{t("auth.forgot.back")}</Link>
+      </p>
     </AuthCard>
   );
 }

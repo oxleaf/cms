@@ -15,14 +15,17 @@ export interface Crumb {
 export function Breadcrumbs({ label, items }: { label: string; items: readonly Crumb[] }) {
   return (
     <nav aria-label={label} className="min-w-0">
-      <ol className="flex min-w-0 items-center gap-1 text-base text-muted">
+      <ol className="flex min-w-0 items-center gap-1.5 text-sm text-muted">
         {items.map((item, index) => {
           const last = index === items.length - 1;
           return (
-            <li key={`${String(index)}-${item.label}`} className="flex min-w-0 items-center gap-1">
+            <li
+              key={`${String(index)}-${item.label}`}
+              className="flex min-w-0 items-center gap-1.5"
+            >
               {index > 0 ? <Icon icon={ChevronRight} name="chevron-right" /> : null}
               {last ? (
-                <span aria-current="page" className="truncate font-medium text-text">
+                <span aria-current="page" className="truncate text-text">
                   {item.label}
                 </span>
               ) : item.to === undefined ? (

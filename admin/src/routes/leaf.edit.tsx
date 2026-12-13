@@ -1,3 +1,4 @@
+import { ActionBar } from "../app/ActionBar";
 import { clsx } from "clsx";
 import {
   lazy,
@@ -667,11 +668,7 @@ function Editor({
 
   return (
     <section data-view="leaf.edit" data-loaded="yes" className="flex flex-col gap-4">
-      <div
-        role="group"
-        aria-labelledby={headingId}
-        className="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-border-default bg-bg pb-3"
-      >
+      <ActionBar sticky role="group" aria-labelledby={headingId}>
         {pane.open ? (
           <a
             href="#preview"
@@ -758,7 +755,7 @@ function Editor({
           }
           items={moreItems}
         />
-      </div>
+      </ActionBar>
       {readOnly ? <Banner>{t("leaf.readOnly", { site: siteName })}</Banner> : null}
       <BackupBanner form={form} />
       <ConflictBanner conflict={conflict} />
@@ -821,31 +818,36 @@ function Editor({
         <aside
           aria-label={t("leaf.details")}
           className={clsx(
-            "flex flex-col gap-4",
-            !pane.open && "w-full xl:w-80",
+            // From 1024 to 1279 px the aside sits below the form with its cards in two columns:
+            // Status and URL on the left, Sites and History on the right (admin-ux.md 6.8).
+            !pane.open &&
+              "grid w-full grid-cols-2 items-start gap-4 xl:flex xl:w-80 xl:flex-col max-xl:[&>[data-history]~*]:col-span-2",
+            pane.open && "flex flex-col gap-4",
             pane.open &&
               (detailsOpen
                 ? "fixed top-24 right-6 bottom-6 z-20 w-80 overflow-y-auto rounded-lg border border-border-default bg-bg p-4 shadow-lg"
                 : "hidden"),
           )}
         >
-          <StatusCard
-            doc={doc}
-            siteName={siteName}
-            mayPublish={mayPublish}
-            readOnly={readOnly}
-            onChangeSchedule={() => {
-              openSchedule("card");
-            }}
-            onCancelSchedule={() => {
-              void cancelSchedule();
-            }}
-            onUpdateScheduled={() => {
-              void updateScheduled();
-            }}
-          />
+          <div data-card="status" className="flex flex-col max-xl:col-start-1 max-xl:row-start-1">
+            <StatusCard
+              doc={doc}
+              siteName={siteName}
+              mayPublish={mayPublish}
+              readOnly={readOnly}
+              onChangeSchedule={() => {
+                openSchedule("card");
+              }}
+              onCancelSchedule={() => {
+                void cancelSchedule();
+              }}
+              onUpdateScheduled={() => {
+                void updateScheduled();
+              }}
+            />
+          </div>
           {routable ? (
-            <div className="flex flex-col gap-2 rounded-lg border border-border-default bg-surface p-4">
+            <div className="flex flex-col gap-2 rounded-lg border border-border-default bg-surface p-5 max-xl:col-start-1 max-xl:row-start-2">
               <SlugField form={form} parentPath={parentPath} disabled={readOnly} />
               {doc.url !== null && (doc.status === "published" || doc.status === "changed") ? (
                 <a
@@ -859,14 +861,20 @@ function Editor({
               ) : null}
             </div>
           ) : null}
-          <SitesCard
-            site={site}
-            access={access}
-            hasProblems={hasProblems}
-            dirty={dirty}
-            options={{ doc, title, data, toasts, schema, onError: onFailure }}
-          />
-          <Link to={`/admin/sites/${site}/leaves/${doc.leaf}/revisions`} className="leading-6">
+          <div data-card="sites" className="flex flex-col max-xl:col-start-2 max-xl:row-start-1">
+            <SitesCard
+              site={site}
+              access={access}
+              hasProblems={hasProblems}
+              dirty={dirty}
+              options={{ doc, title, data, toasts, schema, onError: onFailure }}
+            />
+          </div>
+          <Link
+            to={`/admin/sites/${site}/leaves/${doc.leaf}/revisions`}
+            data-history=""
+            className="self-start leading-6 max-xl:col-start-2 max-xl:row-start-2"
+          >
             {t("leaf.historyCount", { n: revisionCount })}
           </Link>
           {slots.filter((slot) => slot.kind === "card").map(slotView)}
@@ -1019,15 +1027,11 @@ function DisabledState({
   };
   return (
     <section data-view="leaf.edit" data-loaded="yes" className="flex flex-col gap-4">
-      <div
-        role="group"
-        aria-labelledby={headingId}
-        className="flex flex-wrap items-center gap-3 border-b border-border-default pb-3"
-      >
+      <ActionBar role="group" aria-labelledby={headingId}>
         <ScreenHeading id={headingId} title={title} />
         <StatusBadge status={doc.status} />
         <span className="text-base text-muted">{siteName}</span>
-      </div>
+      </ActionBar>
       <div className="flex flex-col items-start gap-2">
         <p className="text-base text-text">{t("sites.notEnabled", { site: siteName })}</p>
         {holds(access, site, "publish") ? (

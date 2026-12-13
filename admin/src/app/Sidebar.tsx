@@ -1,6 +1,7 @@
 import { clsx } from "clsx";
 import {
   ArrowRightLeft,
+  Bot,
   ChevronsUpDown,
   FileText,
   FolderTree,
@@ -21,13 +22,18 @@ import { useSession, useSessionStore } from "../data/session";
 import { pickLabel, t, useLanguage } from "../i18n";
 import { useMediaQuery, WIDE } from "../lib/media";
 import { UI_STATE_DEBOUNCE_MS } from "../lib/timing";
+import { BrandLogo, BrandMark } from "../ui/BrandLogo";
+import { IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
+import { VisualText } from "../ui/VisualText";
 import { RadioMenu } from "../ui/Menu";
 import { hasCapability, hasSiteCapability, mayOpenTrash, viewablePanels } from "./access";
 import type { TextJson } from "../resource/types";
 import { useAdminRouter, type ScreenState } from "./adminRouter";
 import { leafPanel } from "./crumbs";
 import { useCurrentSite } from "./currentSite";
+import { canOpenShortcuts, openShortcuts } from "./overlayBridge";
+import { initials, UserMenu } from "./UserMenu";
 
 const PANEL_ICONS: Readonly<Record<PanelKind, LucideIcon>> = {
   tree: FolderTree,
@@ -143,15 +149,28 @@ function SiteSwitcher({ place, collapsed }: { place: SitePlace; collapsed: boole
         navigated.current = false;
         return restore;
       }}
-      triggerClassName="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-surface-sunken data-popup-open:bg-surface-sunken"
+      triggerClassName={clsx(
+        "flex h-[52px] w-full items-center gap-2.5 text-left hover:bg-surface-sunken data-popup-open:bg-surface-sunken",
+        collapsed ? "justify-center" : "px-4",
+      )}
       trigger={
         <>
+          <span
+            aria-hidden="true"
+            className="inline-flex size-7 shrink-0 items-center justify-center rounded-sm bg-text text-xs font-medium text-inverse"
+          >
+            <VisualText text={initials(place.group.name)} />
+          </span>
           <span className={clsx("flex min-w-0 flex-1 flex-col", collapsed && "sr-only")}>
             {/* The space keeps the visible text "{group} {site}" inside the accessible name. */}
             <span className="truncate text-xs text-muted">{`${place.group.name} `}</span>
             <span className="truncate text-base font-medium text-text">{place.site.name}</span>
           </span>
-          <Icon icon={ChevronsUpDown} name="chevrons-up-down" />
+          {collapsed ? null : (
+            <span className="text-muted">
+              <Icon icon={ChevronsUpDown} name="chevrons-up-down" />
+            </span>
+          )}
         </>
       }
     />
@@ -168,7 +187,10 @@ function isCurrent(match: boolean): "page" | undefined {
   return match ? "page" : undefined;
 }
 
-/** One link of the sidebar: an icon and the name, which stays the accessible name when collapsed. */
+/**
+ * One link of the sidebar: an icon and the name, which stays the accessible name when collapsed.
+ * Its left edge is the group's 1.5 px rule; the current link draws that rule in the text colour.
+ */
 function NavLink({
   to,
   icon,
@@ -183,6 +205,7 @@ function NavLink({
   children: string;
 }) {
   const RouterLink = useAdminRouter().Link;
+  const active = current !== undefined;
   return (
     <li>
       <RouterLink
@@ -190,9 +213,14 @@ function NavLink({
         aria-current={current}
         title={collapsed ? children : undefined}
         className={clsx(
-          "flex h-8 items-center gap-2 rounded-md px-2 text-base text-text hover:bg-surface-sunken",
-          current !== undefined && "bg-accent-subtle font-medium",
-          collapsed && "justify-center",
+          "flex h-8 items-center gap-2.5 text-base transition-colors duration-(--duration-fast)",
+          collapsed ? "mx-2 justify-center rounded-sm" : "-ml-[1.5px] border-l-[1.5px] px-3",
+          active
+            ? "border-text bg-surface font-medium text-text"
+            : "border-transparent text-muted hover:bg-surface-sunken hover:text-text",
+          collapsed &&
+            active &&
+            "relative before:absolute before:inset-y-0 before:left-0 before:w-[1.5px] before:bg-text",
         )}
       >
         <Icon icon={icon} name="nav" />
@@ -202,30 +230,52 @@ function NavLink({
   );
 }
 
+/** A group of links under a heading; the links share one continuous rule on their left. */
 function Group({
   heading,
   collapsed,
   children,
 }: {
-  heading?: string;
+  heading: string;
   collapsed: boolean;
   children: ReactNode;
 }) {
   return (
-    <div className="flex flex-col gap-1 px-2 py-2">
-      {heading === undefined ? null : (
-        <h2 className={clsx("px-2 text-xs font-medium text-muted", collapsed && "sr-only")}>
-          {heading}
-        </h2>
-      )}
-      <ul className="flex flex-col gap-0.5">{children}</ul>
+    <div className="flex flex-col gap-1.5">
+      <h2 className={clsx("px-4 text-xs text-muted", collapsed && "sr-only")}>{heading}</h2>
+      <ul
+        className={clsx(
+          "flex flex-col",
+          collapsed ? "gap-0.5" : "mr-4 ml-4 border-l-[1.5px] border-border-default",
+        )}
+      >
+        {children}
+      </ul>
     </div>
   );
 }
 
 /**
- * The sidebar: the site switcher, the panels of the current site's group under their headings,
- * the links to the screens the user may open, and the collapse button.
+ * A crosshair marker: two 1 px lines, 9 px long, where the sidebar's right hairline meets a
+ * horizontal hairline of the shell (admin-visual.md 4.3).
+ */
+function Crosshair({ className }: { className: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      data-crosshair=""
+      className={clsx(
+        "pointer-events-none absolute -right-1 z-10 size-[9px] before:absolute before:top-1 before:left-0 before:h-px before:w-[9px] before:bg-border-raised after:absolute after:top-0 after:left-1 after:h-[9px] after:w-px after:bg-border-raised",
+        className,
+      )}
+    />
+  );
+}
+
+/**
+ * The sidebar: the brand row with the collapse button, the site switcher, the panels of the current
+ * site's group under their headings, the groups "Library" and "Admin" with the links the user may
+ * open, the user menu at the bottom, and the shell's two crosshair markers.
  */
 export function Sidebar() {
   const session = useSession();
@@ -287,12 +337,36 @@ export function Sidebar() {
     const shown = name.startsWith("resource.")
       ? `${screen.params["namespace"] ?? ""}.${screen.params["resource"] ?? ""}`
       : "";
+    const library = [
+      hasCapability(session, "assets.view") ? (
+        <NavLink
+          key="assets"
+          to="/admin/assets"
+          icon={Image}
+          collapsed={collapsed}
+          current={isCurrent(name === "assets")}
+        >
+          {t("nav.assets")}
+        </NavLink>
+      ) : null,
+      mayOpenTrash(session) ? (
+        <NavLink
+          key="trash"
+          to="/admin/trash"
+          icon={Trash2}
+          collapsed={collapsed}
+          current={isCurrent(name === "trash")}
+        >
+          {t("nav.trash")}
+        </NavLink>
+      ) : null,
+    ].filter((link) => link !== null);
     content = (
       <>
-        <div className="border-b border-border-default p-2">
+        <div className="border-b border-border-default">
           <SiteSwitcher place={place} collapsed={collapsed} />
         </div>
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex flex-1 flex-col gap-4 overflow-y-auto py-4">
           {sections.map((section) => (
             <Group key={section.heading} heading={section.heading} collapsed={collapsed}>
               {section.panels.map((panel) => (
@@ -335,18 +409,30 @@ export function Sidebar() {
               ))}
             </Group>
           ))}
-          <div className="border-t border-border-default" />
-          <Group collapsed={collapsed}>
-            {hasCapability(session, "assets.view") ? (
+          {library.length > 0 ? (
+            <Group heading={t("nav.group.library")} collapsed={collapsed}>
+              {library}
+            </Group>
+          ) : null}
+          <Group heading={t("nav.group.admin")} collapsed={collapsed}>
+            {hasCapability(session, "users.manage") ? (
               <NavLink
-                to="/admin/assets"
-                icon={Image}
+                to="/admin/users"
+                icon={Users}
                 collapsed={collapsed}
-                current={isCurrent(name === "assets")}
+                current={isCurrent(name === "users")}
               >
-                {t("nav.assets")}
+                {t("nav.users")}
               </NavLink>
             ) : null}
+            <NavLink
+              to="/admin/account/tokens"
+              icon={Bot}
+              collapsed={collapsed}
+              current={isCurrent(name === "account.tokens")}
+            >
+              {t("nav.tokens")}
+            </NavLink>
             {hasSiteCapability(session, site, "redirects.view") ? (
               <NavLink
                 to={`/admin/sites/${site}/redirects`}
@@ -357,64 +443,32 @@ export function Sidebar() {
                 {t("nav.redirects")}
               </NavLink>
             ) : null}
-            {mayOpenTrash(session) ? (
+            {hasCapability(session, "audit.view") ? (
               <NavLink
-                to="/admin/trash"
-                icon={Trash2}
+                to="/admin/audit"
+                icon={ScrollText}
                 collapsed={collapsed}
-                current={isCurrent(name === "trash")}
+                current={isCurrent(name === "audit")}
               >
-                {t("nav.trash")}
+                {t("nav.audit")}
               </NavLink>
             ) : null}
           </Group>
-          {hasCapability(session, "users.manage") || hasCapability(session, "audit.view") ? (
-            <>
-              <div className="border-t border-border-default" />
-              <Group collapsed={collapsed}>
-                {hasCapability(session, "users.manage") ? (
-                  <NavLink
-                    to="/admin/users"
-                    icon={Users}
-                    collapsed={collapsed}
-                    current={isCurrent(name === "users")}
-                  >
-                    {t("nav.users")}
-                  </NavLink>
-                ) : null}
-                {hasCapability(session, "audit.view") ? (
-                  <NavLink
-                    to="/admin/audit"
-                    icon={ScrollText}
-                    collapsed={collapsed}
-                    current={isCurrent(name === "audit")}
-                  >
-                    {t("nav.audit")}
-                  </NavLink>
-                ) : null}
-              </Group>
-            </>
-          ) : null}
-        </div>
-        <div className="border-t border-border-default p-2">
-          <button
-            type="button"
-            aria-expanded={!collapsed}
-            onClick={toggle}
-            className={clsx(
-              "flex h-8 w-full items-center gap-2 rounded-md px-2 text-base text-muted hover:bg-surface-sunken",
-              collapsed && "justify-center",
-            )}
-          >
-            <Icon icon={collapsed ? PanelLeftOpen : PanelLeftClose} name="collapse" />
-            <span className={clsx(collapsed && "sr-only")}>
-              {collapsed ? t("nav.expand") : t("nav.collapse")}
-            </span>
-          </button>
         </div>
       </>
     );
   }
+
+  const collapseButton = (
+    <IconButton
+      label={collapsed ? t("nav.expand") : t("nav.collapse")}
+      aria-expanded={!collapsed}
+      onClick={toggle}
+      className="text-muted hover:text-text"
+    >
+      <Icon icon={collapsed ? PanelLeftOpen : PanelLeftClose} name="collapse" />
+    </IconButton>
+  );
 
   const sidebar = (
     <nav
@@ -423,12 +477,34 @@ export function Sidebar() {
         if (overlay && event.key === "Escape") setOverlayOn(null);
       }}
       className={clsx(
-        "flex h-screen shrink-0 flex-col border-r border-border-default bg-surface",
+        "relative z-20 flex h-screen shrink-0 flex-col border-r border-border-default bg-bg",
         collapsed ? "w-14" : "w-60",
         overlay ? "fixed top-0 left-0 z-30 shadow-modal" : "sticky top-0",
       )}
     >
+      <div
+        className={clsx(
+          "flex h-12 shrink-0 items-center border-b border-border-default",
+          collapsed ? "justify-center" : "justify-between pr-2 pl-4",
+        )}
+      >
+        {collapsed ? <BrandMark size={20} /> : <BrandLogo height={20} />}
+        {collapsed ? null : collapseButton}
+      </div>
       {content}
+      {collapsed ? <div className="flex justify-center pb-2">{collapseButton}</div> : null}
+      {session === null ? null : (
+        <div className="border-t border-border-default">
+          <UserMenu
+            collapsed={collapsed}
+            onShortcuts={(opener) => {
+              if (canOpenShortcuts()) openShortcuts(opener());
+            }}
+          />
+        </div>
+      )}
+      <Crosshair className="top-[43px]" />
+      <Crosshair className="bottom-[60px]" />
     </nav>
   );
   // The collapsed width stays in the layout while the expanded sidebar lies over the content.

@@ -234,6 +234,8 @@ export interface ResourceTableProps {
   heading: () => HTMLElement | null;
   /** Prefixes the DOM ids of the rows' menus. */
   idBase: string;
+  /** False when the screen shows the header controls itself, in its action bar. */
+  headerControls?: boolean;
 }
 
 /** A table of a description. */
@@ -340,7 +342,7 @@ export function ResourceTable(props: ResourceTableProps) {
     );
   } else {
     content = (
-      <Table caption={textOf(table.caption, textScope)}>
+      <Table caption={textOf(table.caption, textScope)} rows="resource">
         <thead>
           <tr>
             {table.columns.map((column, index) => {
@@ -438,7 +440,7 @@ export function ResourceTable(props: ResourceTableProps) {
   return (
     <div className="flex flex-col gap-4">
       {table.intro === null ? null : <p>{textOf(table.intro, textScope)}</p>}
-      {table.header_controls.length === 0 ? null : (
+      {props.headerControls === false || table.header_controls.length === 0 ? null : (
         <div className="flex gap-2">
           {table.header_controls.map((control, index) => (
             <ControlHost

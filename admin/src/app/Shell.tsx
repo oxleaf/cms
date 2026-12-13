@@ -117,7 +117,7 @@ export function Shell() {
       <main
         id="main"
         tabIndex={-1}
-        className="flex min-h-screen flex-col items-center justify-center gap-4 bg-bg p-4"
+        className="flex min-h-screen flex-col items-center justify-center gap-4 overflow-hidden bg-bg p-4"
       >
         <NarrowScreenBanner />
         {content}

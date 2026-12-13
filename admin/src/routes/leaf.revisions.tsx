@@ -1,3 +1,4 @@
+import { ActionBar } from "../app/ActionBar";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useAdminRouter } from "../app/adminRouter";
 import { failureHandler } from "../app/failure";
@@ -334,7 +335,9 @@ export default function View({ props }: ViewProps) {
 
   return (
     <section data-view="leaf.revisions" data-loaded="yes" className="flex flex-col gap-4">
-      <ScreenHeading title={t("revisions.title", { title })} />
+      <ActionBar>
+        <ScreenHeading title={t("revisions.title", { title })} />
+      </ActionBar>
       <div className="flex flex-col gap-6 lg:flex-row">
         <ol aria-label={t("revisions.list")} className="flex w-full flex-col gap-2 lg:w-80">
           {revisions.map((revision) => {

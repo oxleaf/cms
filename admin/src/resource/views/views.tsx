@@ -1,3 +1,4 @@
+import { ActionBar } from "../../app/ActionBar";
 // The three views of a resource: its index (a table), its create form on a page of its own, and
 // the detail of one record. Each gets the screen's props `{ resource, data }` and finds the
 // description by its handle.
@@ -59,8 +60,24 @@ export function IndexView({ props }: { props: Record<string, unknown> }) {
   const textScope = { ...scope, resource, schema };
   return (
     <section className="flex flex-col gap-4">
-      <ScreenHeading id={HEADING_ID} title={textOf(resource.label, textScope)} />
+      <ActionBar className="justify-between">
+        <ScreenHeading id={HEADING_ID} title={textOf(resource.label, textScope)} />
+        {resource.index.header_controls.length === 0 ? null : (
+          <div className="flex gap-2">
+            {resource.index.header_controls.map((control, index) => (
+              <ControlHost
+                key={index}
+                control={control}
+                resource={resource}
+                scope={scope}
+                mode="button"
+              />
+            ))}
+          </div>
+        )}
+      </ActionBar>
       <ResourceTable
+        headerControls={false}
         table={resource.index}
         resource={resource}
         rows={memberAt(scope.data, "rows") as Rows | null}
@@ -92,7 +109,9 @@ export function FormView({ props }: { props: Record<string, unknown> }) {
       : textOf(form.title, textScope);
   return (
     <section className="flex max-w-2xl flex-col gap-4">
-      <ScreenHeading id={HEADING_ID} title={title} />
+      <ActionBar>
+        <ScreenHeading id={HEADING_ID} title={title} />
+      </ActionBar>
       <ResourceForm
         form={form}
         resource={resource}
@@ -160,7 +179,7 @@ export function DetailView({ props }: { props: Record<string, unknown> }) {
   });
   return (
     <section className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <ActionBar className="justify-between">
         <div className="flex items-center gap-2">
           <ScreenHeading id={HEADING_ID} title={title} />
           {badges}
@@ -180,7 +199,7 @@ export function DetailView({ props }: { props: Record<string, unknown> }) {
             ))}
           </div>
         )}
-      </div>
+      </ActionBar>
       {sections(detail.sections)}
       {detail.tabs.length === 0 || tab === null ? null : (
         <Tabs

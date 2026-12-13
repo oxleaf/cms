@@ -1,3 +1,4 @@
+import { ActionBar } from "../app/ActionBar";
 import { useState, type SubmitEvent } from "react";
 import { checkPair, problemOn } from "../app/auth";
 import { ScreenHeading } from "../app/ScreenHeading";
@@ -128,103 +129,106 @@ export default function View() {
   };
 
   return (
-    <div className="flex max-w-[768px] flex-col gap-8">
-      <ScreenHeading title={title} />
+    <div className="flex flex-col gap-8">
+      <ActionBar>
+        <ScreenHeading title={title} />
+      </ActionBar>
+      <div className="flex max-w-[768px] flex-col gap-8">
+        <section aria-labelledby="account-profile" className="flex flex-col gap-4">
+          <h2 id="account-profile" className="text-lg font-semibold">
+            {t("account.profile")}
+          </h2>
+          <form className="flex flex-col gap-4" onSubmit={(event) => void saveProfile(event)}>
+            <TextInput
+              label={t("account.name")}
+              name="name"
+              autoComplete="name"
+              value={name}
+              error={nameError}
+              onChange={(event) => {
+                setName(event.target.value);
+              }}
+            />
+            <div className="flex flex-col gap-1">
+              <span className="text-base font-medium">{t("account.email")}</span>
+              <span className="text-base text-muted">{user?.email}</span>
+            </div>
+            <div>
+              <Button type="submit" busy={savingName}>
+                {t("account.saveProfile")}
+              </Button>
+            </div>
+          </form>
+        </section>
 
-      <section aria-labelledby="account-profile" className="flex flex-col gap-4">
-        <h2 id="account-profile" className="text-lg font-semibold">
-          {t("account.profile")}
-        </h2>
-        <form className="flex flex-col gap-4" onSubmit={(event) => void saveProfile(event)}>
-          <TextInput
-            label={t("account.name")}
-            name="name"
-            autoComplete="name"
-            value={name}
-            error={nameError}
-            onChange={(event) => {
-              setName(event.target.value);
+        <section aria-labelledby="account-preferences" className="flex flex-col gap-4">
+          <h2 id="account-preferences" className="text-lg font-semibold">
+            {t("account.preferences")}
+          </h2>
+          <Select
+            label={t("account.language")}
+            value={language}
+            options={LANGUAGES.map((value) => ({ value, label: tEnum("language", value) }))}
+            onValueChange={(next) => {
+              if (next !== language) void chooseLanguage(next);
             }}
           />
-          <div className="flex flex-col gap-1">
-            <span className="text-base font-medium">{t("account.email")}</span>
-            <span className="text-base text-muted">{user?.email}</span>
-          </div>
-          <div>
-            <Button type="submit" busy={savingName}>
-              {t("account.saveProfile")}
-            </Button>
-          </div>
-        </form>
-      </section>
+          <RadioGroup
+            label={t("account.theme")}
+            value={theme}
+            options={THEMES.map((value) => ({ value, label: tEnum("theme", value) }))}
+            onValueChange={(next) => {
+              if (next !== theme) void chooseTheme(next);
+            }}
+          />
+        </section>
 
-      <section aria-labelledby="account-preferences" className="flex flex-col gap-4">
-        <h2 id="account-preferences" className="text-lg font-semibold">
-          {t("account.preferences")}
-        </h2>
-        <Select
-          label={t("account.language")}
-          value={language}
-          options={LANGUAGES.map((value) => ({ value, label: tEnum("language", value) }))}
-          onValueChange={(next) => {
-            if (next !== language) void chooseLanguage(next);
-          }}
-        />
-        <RadioGroup
-          label={t("account.theme")}
-          value={theme}
-          options={THEMES.map((value) => ({ value, label: tEnum("theme", value) }))}
-          onValueChange={(next) => {
-            if (next !== theme) void chooseTheme(next);
-          }}
-        />
-      </section>
-
-      <section aria-labelledby="account-password" className="flex flex-col gap-4">
-        <h2 id="account-password" className="text-lg font-semibold">
-          {t("account.password")}
-        </h2>
-        <form className="flex flex-col gap-4" onSubmit={(event) => void changePassword(event)}>
-          <TextInput
-            label={t("account.currentPassword")}
-            type="password"
-            name="current-password"
-            autoComplete="current-password"
-            value={passwords.current}
-            error={passwordErrors.current}
-            onChange={(event) => {
-              setPasswords({ ...passwords, current: event.target.value });
-            }}
-          />
-          <TextInput
-            label={t("account.newPassword")}
-            type="password"
-            name="new-password"
-            autoComplete="new-password"
-            value={passwords.next}
-            error={passwordErrors.next}
-            onChange={(event) => {
-              setPasswords({ ...passwords, next: event.target.value });
-            }}
-          />
-          <TextInput
-            label={t("account.confirmPassword")}
-            type="password"
-            name="confirm-password"
-            autoComplete="new-password"
-            value={passwords.confirm}
-            error={passwordErrors.confirm}
-            onChange={(event) => {
-              setPasswords({ ...passwords, confirm: event.target.value });
-            }}
-          />
-          <div>
-            <Button type="submit" busy={changingPassword}>
-              {t("account.changePassword")}
-            </Button>
-          </div>
-        </form>
-      </section>
+        <section aria-labelledby="account-password" className="flex flex-col gap-4">
+          <h2 id="account-password" className="text-lg font-semibold">
+            {t("account.password")}
+          </h2>
+          <form className="flex flex-col gap-4" onSubmit={(event) => void changePassword(event)}>
+            <TextInput
+              label={t("account.currentPassword")}
+              type="password"
+              name="current-password"
+              autoComplete="current-password"
+              value={passwords.current}
+              error={passwordErrors.current}
+              onChange={(event) => {
+                setPasswords({ ...passwords, current: event.target.value });
+              }}
+            />
+            <TextInput
+              label={t("account.newPassword")}
+              type="password"
+              name="new-password"
+              autoComplete="new-password"
+              value={passwords.next}
+              error={passwordErrors.next}
+              onChange={(event) => {
+                setPasswords({ ...passwords, next: event.target.value });
+              }}
+            />
+            <TextInput
+              label={t("account.confirmPassword")}
+              type="password"
+              name="confirm-password"
+              autoComplete="new-password"
+              value={passwords.confirm}
+              error={passwordErrors.confirm}
+              onChange={(event) => {
+                setPasswords({ ...passwords, confirm: event.target.value });
+              }}
+            />
+            <div>
+              <Button type="submit" busy={changingPassword}>
+                {t("account.changePassword")}
+              </Button>
+            </div>
+          </form>
+        </section>
+      </div>
     </div>
   );
 }

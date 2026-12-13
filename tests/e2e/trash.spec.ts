@@ -314,6 +314,7 @@ test("AC-TRASH-06 a leaf used outside its subtree can't be deleted", async ({ pa
   await deleteFromEditScreen(page);
   const dialog = page.getByRole("alertdialog", { name: "News can't be deleted" });
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByText("It's used in 2 places. Remove it there first.")).toBeVisible();
   await expect(dialog.getByRole("link")).toHaveText([
     "Main menu · English · Items › Link",
     "Hoofdmenu · Nederlands · Items › Link",

@@ -17,7 +17,7 @@ export function ToneBadge({ tone, children }: { tone: string; children: ReactNod
     <span
       data-tone={known}
       className={clsx(
-        "inline-flex items-center rounded-sm px-1.5 text-xs font-medium",
+        "inline-flex h-5 items-center rounded-sm px-1.5 text-xs font-medium",
         TONES[known],
       )}
     >

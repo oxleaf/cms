@@ -140,8 +140,12 @@ test("AC-I18N-01 a Dutch user signs in to a Dutch admin", async ({ page }) => {
     "Hoofdmenu",
     "Instellingen",
     "Bestanden",
+    "Agenttokens",
   ]) {
     await expect(nav.getByRole("link", { name, exact: true })).toBeVisible();
+  }
+  for (const name of ["Bibliotheek", "Beheer"]) {
+    await expect(nav.getByRole("heading", { name, exact: true })).toBeVisible();
   }
   for (const name of ["Doorverwijzingen", "Prullenbak", "Gebruikers", "Auditlog"]) {
     await expect(nav.getByRole("link", { name, exact: true })).toHaveCount(0);
@@ -149,12 +153,7 @@ test("AC-I18N-01 a Dutch user signs in to a Dutch admin", async ({ page }) => {
 
   await page.getByRole("button", { name: "Gebruikersmenu, Tess Translator" }).click();
   const items = page.getByRole("menu").getByRole("menuitem");
-  await expect(items).toHaveText([
-    "Accountinstellingen",
-    "Agenttokens",
-    "Sneltoetsen",
-    "Uitloggen",
-  ]);
+  await expect(items).toHaveText(["Accountinstellingen", "Sneltoetsen", "Uitloggen"]);
 
   // The header button opens the palette.
   await page.keyboard.press("Escape");

@@ -122,10 +122,7 @@ const ROWS: readonly ErrorRow[] = [
     row: 10,
     start: { url: PAGES, heading: "Pages" },
     target: "tokens.load",
-    navigate: async (page) => {
-      await page.getByRole("button", { name: "User menu, Ada Admin" }).click();
-      await page.getByRole("menuitem", { name: "Agent tokens" }).click();
-    },
+    navigate: (page) => sidebarLink(page, "Agent tokens").click(),
     ready: (page) =>
       expect(page.getByText("You have no agent tokens yet.", { exact: true })).toBeVisible(),
   },

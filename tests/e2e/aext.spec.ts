@@ -76,9 +76,10 @@ test(
       "Settings",
       "Variants",
       "Assets",
-      "Redirects",
       "Trash",
       "Users",
+      "Agent tokens",
+      "Redirects",
       "Audit log",
     ]);
     const shop = sidebar(page).getByRole("heading", { name: "Shop", exact: true });

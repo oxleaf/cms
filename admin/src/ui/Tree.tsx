@@ -1,4 +1,3 @@
-import { clsx } from "clsx";
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 
 /** One visible item of a tree, in display order. */
@@ -135,7 +134,7 @@ export function Tree({
           onKeyDown={(event) => {
             onKeyDown(event, node, index);
           }}
-          className={clsx("rounded-md outline-offset-[-2px]")}
+          className="rounded-sm outline-offset-[-2px]"
         >
           {renderRow(node)}
         </li>

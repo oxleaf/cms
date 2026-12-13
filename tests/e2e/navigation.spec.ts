@@ -304,9 +304,10 @@ test("AC-NAV-02 an administrator's sidebar lists the panels and every management
     "Main menu",
     "Settings",
     "Assets",
-    "Redirects",
     "Trash",
     "Users",
+    "Agent tokens",
+    "Redirects",
     "Audit log",
   ]);
   const order = await sidebar(page).evaluate((nav) =>
@@ -314,9 +315,11 @@ test("AC-NAV-02 an administrator's sidebar lists the panels and every management
       element.tagName === "H2" ? `# ${element.textContent ?? ""}` : (element.textContent ?? ""),
     ),
   );
-  expect(order.indexOf("# Content")).toBeLessThan(order.indexOf("Pages"));
-  expect(order.indexOf("# Data")).toBeGreaterThan(order.indexOf("News"));
-  expect(order.indexOf("# Data")).toBeLessThan(order.indexOf("Categories"));
+  // Each heading sits right before the first link of its group.
+  expect(order.indexOf("# Content")).toBe(order.indexOf("Pages") - 1);
+  expect(order.indexOf("# Data")).toBe(order.indexOf("Categories") - 1);
+  expect(order.indexOf("# Library")).toBe(order.indexOf("Assets") - 1);
+  expect(order.indexOf("# Admin")).toBe(order.indexOf("Users") - 1);
   await expect(sidebar(page).getByRole("link", { name: "Pages" })).toHaveAttribute(
     "aria-current",
     "page",
@@ -335,6 +338,7 @@ test("AC-NAV-03 an editor's sidebar has no Trash, Users or Audit log", async ({ 
     "Main menu",
     "Settings",
     "Assets",
+    "Agent tokens",
     "Redirects",
   ]);
   for (const name of ["Trash", "Users", "Audit log"]) {
@@ -350,7 +354,7 @@ test("AC-NAV-22 a panel-limited editor lands on her panel and is denied the othe
 
   await expect(page).toHaveURL(/\/admin\/sites\/demo-en\/panels\/news$/);
   await expect(heading(page)).toHaveText("News");
-  for (const name of ["News", "Assets", "Redirects"]) {
+  for (const name of ["News", "Assets", "Agent tokens", "Redirects"]) {
     await expect(sidebar(page).getByRole("link", { name, exact: true })).toBeVisible();
   }
   for (const name of ["Pages", "Categories", "Main menu", "Settings", "Trash"]) {
@@ -377,18 +381,20 @@ test("AC-PERM-01 the permission-denied screen keeps the sidebar and links home",
   await expect(sidebar(page).getByRole("link", { name: "Pages" })).toBeVisible();
 });
 
-test("AC-NAV-17 the user menu holds the account, tokens, shortcuts and sign out", async ({
+test("AC-NAV-17 the user menu at the bottom of the sidebar holds the account, shortcuts and sign out", async ({
   page,
 }) => {
   await loginAs(page, "ada");
   await page.goto("/admin/sites/demo-en/panels/pages");
   await expect(heading(page)).toHaveText("Pages");
 
-  await page.getByRole("button", { name: "User menu, Ada Admin" }).click();
+  await expect(
+    page.getByRole("banner").getByRole("button", { name: "User menu, Ada Admin" }),
+  ).toHaveCount(0);
+  await sidebar(page).getByRole("button", { name: "User menu, Ada Admin" }).click();
 
   await expect(page.getByRole("menu").getByRole("menuitem")).toHaveText([
     "Account settings",
-    "Agent tokens",
     "Keyboard shortcuts",
     "Sign out",
   ]);

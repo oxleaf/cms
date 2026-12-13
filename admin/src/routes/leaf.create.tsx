@@ -1,3 +1,4 @@
+import { ActionBar } from "../app/ActionBar";
 import { useEffect, useState } from "react";
 import { siteAccess } from "../app/access";
 import { useAdminRouter } from "../app/adminRouter";
@@ -123,7 +124,7 @@ function Creator({
 
   return (
     <section className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-3 border-b border-border-default pb-3">
+      <ActionBar sticky>
         <ScreenHeading title={heading} />
         <span className="flex-1" />
         <Button
@@ -159,7 +160,7 @@ function Creator({
             {t("leaf.saveAndPublish")}
           </Button>
         ) : null}
-      </div>
+      </ActionBar>
       <div className="flex flex-col gap-6 xl:flex-row">
         <div className="flex max-w-3xl min-w-0 flex-1 flex-col">
           <LeafFormView

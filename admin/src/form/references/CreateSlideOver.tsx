@@ -223,7 +223,7 @@ function SlideOverForm({
       {type.routable ? (
         <SlugField form={form} parentPath={null} disabled={false} idPrefix={ID_PREFIX} />
       ) : null}
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
         <Button onClick={onCancel}>{t("common.cancel")}</Button>
         <Button
           variant="primary"

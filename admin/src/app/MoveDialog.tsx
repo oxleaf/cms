@@ -284,7 +284,7 @@ export function MoveDialog({
             }}
           />
           {failure}
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
             <Button onClick={onClose}>{t("common.cancel")}</Button>
             <Button
               variant="primary"
@@ -327,7 +327,7 @@ export function MoveDialog({
             )}
           </div>
           {failure}
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
             <Button
               variant="primary"
               busy={busy}

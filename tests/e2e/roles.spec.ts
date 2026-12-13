@@ -45,6 +45,9 @@ test("AC-ROLE-02 a role's detail lists its leaf actions and has no controls", as
   await loginAs(page, "ada");
   await page.goto("/admin/roles/editor");
   await expect(heading(page)).toHaveText("Editor");
+  const crumbs = page.getByRole("navigation", { name: "Breadcrumbs" });
+  await expect(crumbs.getByRole("listitem")).toHaveText(["Users", "Roles", "Editor"]);
+  await expect(crumbs.getByRole("link")).toHaveText(["Users", "Roles"]);
 
   const actions = page.getByRole("table", { name: "Leaf actions" });
   for (const [action, cell] of [

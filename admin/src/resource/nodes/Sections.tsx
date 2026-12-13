@@ -110,7 +110,7 @@ export function DetailSection({
       const held = memberAt(record, section.member);
       const values = Array.isArray(held) ? held.map(String) : [];
       return (
-        <Table caption={textOf(section.heading, textScope)}>
+        <Table caption={textOf(section.heading, textScope)} rows="resource">
           <tbody>
             {section.rows.map(([value, label]) => (
               <tr key={value}>
@@ -144,7 +144,7 @@ export function DetailSection({
       }
       const items = memberAt(record, section.member);
       return (
-        <Table caption={textOf(section.heading, textScope)}>
+        <Table caption={textOf(section.heading, textScope)} rows="resource">
           <thead>
             <tr>
               {section.columns.map((column, index) => (

@@ -88,7 +88,7 @@ export function ToastRegion() {
               // Base UI marks its default dialog role non-modal; a status or an alert takes no
               // `aria-modal`.
               aria-modal={undefined}
-              className="rounded-lg border border-border-default bg-surface-raised p-3 text-base text-text shadow-overlay data-limited:hidden"
+              className="rounded-lg border border-border-default bg-surface-raised px-3.5 py-3 text-base text-text shadow-overlay data-limited:hidden"
             >
               <Base.Content className="flex items-start gap-3">
                 <Base.Description className="flex-1" />

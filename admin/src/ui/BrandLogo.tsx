@@ -1,10 +1,14 @@
+import markUrl from "@brand/favicon.svg";
 import logoDarkUrl from "@brand/oxleaf-logo-dark.svg";
 import logoUrl from "@brand/oxleaf-logo.svg";
 
 /** The lockup's aspect ratio: 740 by 220. */
 const ASPECT = 740 / 220;
 
-/** The horizontal lockup of the sign-in screens: one image per theme, the other hidden by CSS. */
+/**
+ * The horizontal lockup of the sign-in screens and the sidebar's brand row: one image per theme,
+ * the other hidden by CSS.
+ */
 export function BrandLogo({ height = 40 }: { height?: number }) {
   const width = Math.round(height * ASPECT);
   // The stylesheet's reset gives images `height: auto`, which would size the lockup by its rounded
@@ -30,4 +34,12 @@ export function BrandLogo({ height = 40 }: { height?: number }) {
       />
     </>
   );
+}
+
+/**
+ * The symbol of the collapsed sidebar: `favicon.svg`, the only symbol file in the Optical Small
+ * geometry that small sizes need (brand.md 6). Its colours suit both themes.
+ */
+export function BrandMark({ size = 20 }: { size?: number }) {
+  return <img data-brand="mark" src={markUrl} alt="" height={size} width={size} />;
 }

@@ -31,13 +31,13 @@ export function Tabs<V extends string>({
         if (tab !== undefined) onValueChange(tab.value);
       }}
     >
-      <Base.List aria-label={label} className="flex gap-4 border-b border-border-default">
+      <Base.List aria-label={label} className="flex gap-6 border-b border-border-default">
         {tabs.map((tab) => (
           <Base.Tab
             key={tab.value}
             value={tab.value}
             aria-label={tab.name}
-            className="inline-flex h-9 items-center gap-1.5 border-b-2 border-transparent text-base text-muted data-active:border-accent data-active:text-text"
+            className="-mb-px inline-flex h-9 items-center gap-1.5 border-b-[1.5px] border-transparent text-base text-muted transition-colors duration-(--duration-fast) hover:text-text data-active:border-text data-active:font-medium data-active:text-text"
           >
             {tab.label}
             {/* A space keeps the label and the count apart in the tab's visible text, which its

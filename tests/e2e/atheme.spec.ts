@@ -40,7 +40,7 @@ test("AC-ATHEME-10 the sign-in logo follows the colour scheme", async ({ browser
       await expect(logo).toHaveAttribute("data-brand", shown);
       await expect(logo).toHaveAttribute("alt", "");
       const box = await logo.boundingBox();
-      expect(box?.height, scheme).toBe(40);
+      expect(box?.height, scheme).toBe(32);
       const src = new URL((await logo.getAttribute("src")) ?? "", page.url()).pathname;
       await expect.poll(() => responses.has(src)).toBe(true);
       expect(responses.get(src)?.equals(brandFile(file)), `${src} is ${file}`).toBe(true);

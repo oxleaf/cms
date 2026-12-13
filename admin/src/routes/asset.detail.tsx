@@ -1,3 +1,4 @@
+import { ActionBar } from "../app/ActionBar";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { hasCapability } from "../app/access";
 import { useAdminRouter } from "../app/adminRouter";
@@ -196,14 +197,14 @@ function Detail({
   const image = asset.kind === "image" && focal !== null;
   return (
     <section className="flex flex-col gap-6">
-      <div className="flex items-center justify-between gap-4">
+      <ActionBar className="justify-between">
         <ScreenHeading title={asset.filename} />
         {mayDelete ? (
           <Button variant="danger" onClick={startDelete}>
             {t("asset.delete")}
           </Button>
         ) : null}
-      </div>
+      </ActionBar>
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div>

@@ -28,6 +28,8 @@ const ALLOWED = [
   "diff",
   "lucide-react",
   "clsx",
+  "@fontsource-variable/geist",
+  "@fontsource-variable/geist-mono",
 ];
 /** The scopes a development dependency may have beside those of the allow-list. */
 const TOOL_SCOPES = [
