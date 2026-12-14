@@ -23,6 +23,7 @@ Stricter repository conventions always win over these defaults.
 
 ## Pull Requests
 
+- Use the GitHub CLI `gh` for pull requests, reviews, issues, releases and other GitHub operations. Never use a GitHub connector or MCP server for them.
 - The title follows the commit format and describes the overall change.
 - Use the repository's pull request template when one exists, and preserve its structure.
 - Pass the PR body through a file or stdin, never as an inline shell argument, so backticks and shell syntax are not interpolated.
