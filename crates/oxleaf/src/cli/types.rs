@@ -11,7 +11,7 @@ use crate::site::SiteRegistry;
 use crate::typegen::{TransformHandles, TypegenInput, generate};
 
 /// Where the file goes, relative to the working directory.
-const DEFAULT_OUT: &str = "resources/js/types/oxleaf.d.ts";
+pub(super) const DEFAULT_OUT: &str = "resources/js/types/oxleaf.d.ts";
 
 /// The exit code of `--check` when the file is missing or differs.
 const OUT_OF_DATE: u8 = 10;
