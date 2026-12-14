@@ -381,6 +381,12 @@ async fn ac_harn_36_a_site_origin_that_is_not_http_is_a_site_error() {
 
 #[test]
 fn ac_harn_64_outcome_reads_what_the_harness_prints() {
+    // The harness is not part of the public repository; without it there is nothing to compare.
+    if !workspace_root().join("tests/harness/cli.ts").exists() {
+        eprintln!("skipped: this checkout has no tests/harness");
+        return;
+    }
+
     /// What `pnpm harness outcome` prints for the arguments; `None` for `not recorded`.
     fn harness(arguments: &[&str]) -> Option<String> {
         let output = Command::new("pnpm")
