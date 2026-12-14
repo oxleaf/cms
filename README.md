@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/oxleaf/cms/actions/workflows/pr.yml"><img src="https://github.com/oxleaf/cms/actions/workflows/pr.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/oxleaf/cms/actions/workflows/ci.yml"><img src="https://github.com/oxleaf/cms/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://crates.io/crates/oxleaf"><img src="https://img.shields.io/crates/v/oxleaf?label=crates.io&color=A9481E" alt="crates.io version"></a>
   <a href="https://www.npmjs.com/package/@oxleaf/core"><img src="https://img.shields.io/npm/v/@oxleaf/core?label=npm&color=A9481E" alt="npm version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-4A2416" alt="MIT license"></a>
