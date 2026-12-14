@@ -1,0 +1,96 @@
+# Quick checks on every pull request. They catch most mistakes before a maintainer looks.
+#
+# This is not the full test suite. Before a change lands, a maintainer also runs PostgreSQL, the
+# end-to-end suite, the benchmarks and a production-like build on their own machine.
+#
+# The workflow gets no secrets and a read-only token, and every action is pinned to a commit.
+
+name: PR
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+  RUST_FEATURES: oxleaf/testing,oxleaf/inertia,oxleaf/minijinja
+
+jobs:
+  js:
+    name: JavaScript
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+
+  rust:
+    name: Rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Disk before
+        run: df -h /
+      - run: pnpm install --frozen-lockfile
+      # The crate embeds the admin bundle, and some tests render the fixture apps' frontends.
+      - run: pnpm build
+      # Installs the toolchain of rust-toolchain.toml. It runs before the cache, whose key holds
+      # the rustc version.
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        with:
+          tool: cargo-nextest@0.9.152
+      - run: cargo --locked fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets --features "$RUST_FEATURES" -- -D warnings
+      # SQLite only. ac_fixt_18 needs the production build of the starter kit, which a maintainer
+      # runs locally.
+      - name: cargo nextest (SQLite)
+        env:
+          OXLEAF_TEST_DB: sqlite
+          DB_CONNECTION: sqlite
+        run: |
+          mkdir -p target/harness/db
+          export DATABASE_URL="sqlite://$PWD/target/harness/db/t_site.sqlite?mode=rwc"
+          cargo nextest run --locked --workspace --features "$RUST_FEATURES" -E 'not test(ac_fixt_18_)'
+      - name: Disk use
+        if: always()
+        run: |
+          df -h /
+          du -sh target ~/.cargo || true
