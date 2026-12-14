@@ -390,7 +390,11 @@ impl ServiceProvider for OxleafServiceProvider {
         // Every site's sitemap, with or without a renderer: system routes outside every middleware
         // group, per site host and at the root.
         if let Ok(registry) = sites {
-            crate::delivery::register_sitemap(app, registry);
+            crate::delivery::register_sitemap(
+                app,
+                registry,
+                registration.delivery.renderer().is_some(),
+            );
         }
 
         // The admin's request guard, a container service that

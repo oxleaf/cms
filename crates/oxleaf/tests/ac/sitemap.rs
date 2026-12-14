@@ -333,6 +333,8 @@ async fn ac_sitemap_07_a_small_page_size_gives_an_index_and_pages() {
             .collect::<Vec<_>>()
     );
     assert_eq!(first.status, 200, "{}", first.text());
+    assert_eq!(first.header("cache-control"), Some("public, max-age=300"));
+    assert_eq!(first.header("set-cookie"), None);
     let first = parse(&first.text());
     assert_eq!(first.root, "urlset");
     assert_eq!(first.paths(ORIGIN), demo_en_paths()[..10]);

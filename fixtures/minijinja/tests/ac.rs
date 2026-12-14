@@ -427,3 +427,13 @@ async fn every_page_view_renders_its_published_leaves() {
         assert_eq!(only_text(&page, "h1", &html), title, "{path}");
     }
 }
+
+#[laravel::test]
+async fn ac_cache_02_site_responses_set_no_cookies() {
+    let app = served().await;
+    for (path, status) in [("/about", 200), ("/does-not-exist", 404)] {
+        let response = app.request("GET", path).site("demo-en").send().await;
+        assert_eq!(response.status, status, "{}", response.text());
+        assert_eq!(response.header("set-cookie"), None, "{path}");
+    }
+}

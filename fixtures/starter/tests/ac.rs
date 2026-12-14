@@ -3,6 +3,8 @@
 //!
 //! A test function that carries an AC ID is named `ac_<prefix>_<nn>_<words>`.
 
+#[path = "ac/cache.rs"]
+mod cache;
 #[path = "ac/fixt.rs"]
 mod fixt;
 #[path = "ac/harn.rs"]

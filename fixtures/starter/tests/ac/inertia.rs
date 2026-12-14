@@ -146,3 +146,42 @@ async fn ac_inertia_12_the_root_view_carries_the_head_tags() {
         .title("Hello Oxleaf")
         .link("canonical", &format!("{ORIGIN}/news/hello-oxleaf"));
 }
+
+/// A site's own error metadata, applied on both a first visit and an Inertia navigation.
+struct ErrorHead;
+
+impl laravel::foundation::ServiceProvider for ErrorHead {
+    fn register(&self, app: &mut laravel::container::Registrar) {
+        app.head().error(
+            404,
+            laravel::head::Head::new()
+                .exact_title("Missing page · Example")
+                .description("We could not find this page."),
+        );
+    }
+}
+
+#[laravel::test]
+async fn the_not_found_component_uses_the_sites_error_head() {
+    let app = TestApp::builder()
+        .configure(app::oxleaf::configure)
+        .env("OXLEAF_FIXTURE", "ux")
+        .seed(oxleaf::testing::Fixture::Ux)
+        .provider(ErrorHead)
+        .build()
+        .await;
+    for inertia in [false, true] {
+        let request = app.app().get("/does-not-exist");
+        let response = if inertia {
+            request.header("X-Inertia", "true")
+        } else {
+            request
+        }
+        .await;
+        response.assert_status(404);
+        response
+            .assert_head()
+            .title("Missing page · Example")
+            .meta("description", "We could not find this page.");
+    }
+}
