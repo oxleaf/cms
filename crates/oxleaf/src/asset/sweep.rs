@@ -4,8 +4,8 @@
 //! failed finalize may have left, then their row) and the objects waiting in the garbage table
 //! (the object, then the row), and finishes the moves of trashed or restored assets' objects that a
 //! disk error interrupted (the objects, then the flag). Each step takes at most 500
-//! rows, oldest first. A disk error on one row leaves that row for the next run and does not stop
-//! the run. It writes no audit entry, emits no event and is not in the write log.
+//! rows, oldest first. A disk error leaves one row for the next run. A stalled move ends the
+//! batch. The job writes no audit entry, emits no event and is not in the write log.
 
 use std::sync::Arc;
 
@@ -19,6 +19,7 @@ use super::config::{AssetSettings, FileClass};
 use super::derivatives::derivative_key;
 use super::rows::query_error;
 use super::store::Fetched;
+use super::trash::MoveOutcome;
 use super::upload::{UPLOADS, UploadRow};
 use super::validate::{image_facts, validate_file};
 use crate::action::Error;
@@ -106,11 +107,13 @@ impl UploadsSweep {
             .read(async |exec| super::trash::out_of_place(exec, BATCH).await)
             .await?;
         for asset in unsettled {
-            if let Err(error) = super::trash::settle_on(&*self.storage, asset).await {
-                tracing::warn!(
+            match super::trash::settle_on(&*self.storage, asset).await {
+                Ok(MoveOutcome::Done) => {}
+                Ok(MoveOutcome::Stalled) => break,
+                Err(error) => tracing::warn!(
                     target: "oxleaf",
                     "oxleaf: the objects of the asset {asset} stay for the next sweep: {error}"
-                );
+                ),
             }
         }
         Ok((gone_uploads.len(), gone_garbage.len()))

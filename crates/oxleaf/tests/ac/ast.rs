@@ -8,6 +8,7 @@ use oxleaf::asset::{AssetKind, AssetStore, FileType};
 use oxleaf::testing::{Fixture, TestApp};
 use serde_json::{Value, json};
 
+use crate::assets_support::bytes_of;
 use crate::schemas::asset_lab;
 
 async fn ux() -> TestApp {
@@ -663,7 +664,7 @@ async fn ac_ast_71_a_video_is_a_plain_asset_without_derivatives() {
 
 #[laravel::test]
 async fn ac_ast_72_a_resolved_video_has_its_url_and_no_transforms() {
-    use crate::assets_support::{bytes_of, file, resolved, uploads, url_of};
+    use crate::assets_support::{file, resolved, uploads, url_of};
     let app = ux().await;
     let uploaded = uploads(&app, &app.as_user("ada"), "clip.mp4", "")
         .await
@@ -2486,6 +2487,182 @@ async fn a_restore_while_the_move_to_the_trash_runs_brings_every_object_back() {
 /// budget of 2 seconds (assets.md 9.2 rule 5), and finite, so a move that holds its lock for as
 /// long as the disk call hangs fails the test instead of hanging it.
 const STALL_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Exercise the bucket move path with Laravel's storage fake. No network or credentials.
+async fn fake_bucket() -> TestApp {
+    TestApp::builder()
+        .fixture(Fixture::Ux)
+        .asset_disk(laravel::config::filesystems::S3Disk::new(
+            "assets",
+            "us-east-1",
+        ))
+        .fake_asset_disk()
+        .build()
+        .await
+}
+
+async fn wait_for_copy(app: &TestApp, key: &str) {
+    use oxleaf::asset::testing::DiskOp;
+    tokio::time::timeout(STALL_LIMIT, async {
+        while !app
+            .asset_faults()
+            .operations()
+            .contains(&(DiskOp::Rename, key.to_owned()))
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the move reaches the copy");
+}
+
+#[laravel::test]
+async fn a_bucket_move_finishes_a_slow_original_without_restarting_it() {
+    use oxleaf::asset::testing::DiskOp;
+    let app = fake_bucket().await;
+    let office = app.id("asset.office").to_string();
+    let original = &crate::bin::live_keys(&app, &office).await[0];
+    let bytes = bytes_of(&app, original).await.expect("seed bytes");
+    let hold = app.asset_faults().hold_next_on(DiskOp::Rename, original);
+    let ada = app.as_user("ada");
+
+    let (deleted, ()) = tokio::join!(crate::bin::asset_delete(&ada, &office), async {
+        wait_for_copy(&app, original).await;
+        tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
+        hold.release();
+    });
+    deleted.expect("the delete succeeds");
+    assert_eq!(
+        app.asset_faults()
+            .operations()
+            .iter()
+            .filter(|(op, key)| *op == DiskOp::Rename && key == original)
+            .count(),
+        1
+    );
+    let row = crate::bin::trash_columns(&app, &office)
+        .await
+        .expect("the row");
+    assert!(crate::assets_support::truthy(&row["objects_in_trash"]));
+    let hidden = crate::bin::hidden(row["trash_token"].as_str().expect("a token"), original);
+    assert_eq!(bytes_of(&app, original).await, None);
+    assert_eq!(bytes_of(&app, &hidden).await, Some(bytes));
+}
+
+#[laravel::test]
+async fn a_bucket_copy_finishing_after_a_restore_discards_only_its_obsolete_trash_key() {
+    use oxleaf::asset::testing::DiskOp;
+    let app = fake_bucket().await;
+    let office = app.id("asset.office").to_string();
+    let original = &crate::bin::live_keys(&app, &office).await[0];
+    let bytes = bytes_of(&app, original).await.expect("seed bytes");
+    let hold = app.asset_faults().hold_next_on(DiskOp::Rename, original);
+    let ada = app.as_user("ada");
+    let (deleted, hidden) = tokio::join!(crate::bin::asset_delete(&ada, &office), async {
+        wait_for_copy(&app, original).await;
+        let row = crate::bin::trash_columns(&app, &office)
+            .await
+            .expect("the row");
+        let hidden = crate::bin::hidden(row["trash_token"].as_str().expect("a token"), original);
+        tokio::time::timeout(STALL_LIMIT, crate::bin::asset_restore(&ada, &office))
+            .await
+            .expect("the slow copy holds no writer lock")
+            .expect("the restore succeeds");
+        hold.release();
+        hidden
+    });
+    deleted.expect("the delete succeeds");
+
+    let row = crate::bin::trash_columns(&app, &office)
+        .await
+        .expect("the row");
+    assert_eq!(row["trash_token"], Value::Null);
+    assert_eq!(bytes_of(&app, original).await, Some(bytes));
+    assert_eq!(bytes_of(&app, &hidden).await, None);
+}
+
+#[laravel::test]
+async fn a_bucket_copy_finishing_after_a_second_delete_does_not_expose_the_asset() {
+    use oxleaf::asset::testing::DiskOp;
+    let app = fake_bucket().await;
+    let office = app.id("asset.office").to_string();
+    let original = &crate::bin::live_keys(&app, &office).await[0];
+    let bytes = bytes_of(&app, original).await.expect("seed bytes");
+    let ada = app.as_user("ada");
+    crate::bin::asset_delete(&ada, &office)
+        .await
+        .expect("trashed");
+    let row = crate::bin::trash_columns(&app, &office)
+        .await
+        .expect("the row");
+    let hidden = crate::bin::hidden(row["trash_token"].as_str().expect("a token"), original);
+    let hold = app.asset_faults().hold_next_on(DiskOp::Rename, &hidden);
+    let (restored, ()) = tokio::join!(crate::bin::asset_restore(&ada, &office), async {
+        wait_for_copy(&app, &hidden).await;
+        tokio::time::timeout(STALL_LIMIT, crate::bin::asset_delete(&ada, &office))
+            .await
+            .expect("the slow copy holds no writer lock")
+            .expect("the second delete succeeds");
+        hold.release();
+    });
+    restored.expect("the restore succeeds");
+
+    let row = crate::bin::trash_columns(&app, &office)
+        .await
+        .expect("the row");
+    assert!(crate::assets_support::truthy(&row["objects_in_trash"]));
+    assert_eq!(bytes_of(&app, original).await, None);
+    assert_eq!(bytes_of(&app, &hidden).await, Some(bytes));
+}
+
+#[laravel::test]
+async fn the_sweep_stops_after_one_stalled_bucket_delete_and_retries_next_time() {
+    use oxleaf::asset::testing::DiskOp;
+    let app = fake_bucket().await;
+    let faults = app.asset_faults();
+    let assets = [
+        app.id("asset.office").to_string(),
+        app.id("asset.unusedBanner").to_string(),
+    ];
+    let mut holds = Vec::new();
+    for asset in &assets {
+        let original = &crate::bin::live_keys(&app, asset).await[0];
+        faults.fail_next_on(DiskOp::Rename, original);
+        crate::bin::asset_delete(&app.as_user("ada"), asset)
+            .await
+            .expect("trashed");
+        holds.push(faults.hold_next_on(DiskOp::Delete, original));
+    }
+
+    faults.clear();
+    tokio::time::timeout(STALL_LIMIT, app.run_scheduler())
+        .await
+        .expect("the writer lock is bounded");
+    drop(holds);
+    assert_eq!(
+        faults
+            .operations()
+            .iter()
+            .filter(|(op, _)| *op == DiskOp::Rename)
+            .count(),
+        1,
+        "the sweep must not acquire the writer lock for a second stalled delete"
+    );
+    for asset in &assets {
+        let row = crate::bin::trash_columns(&app, asset)
+            .await
+            .expect("the row");
+        assert!(!crate::assets_support::truthy(&row["objects_in_trash"]));
+    }
+
+    app.run_scheduler().await;
+    for asset in &assets {
+        let row = crate::bin::trash_columns(&app, asset)
+            .await
+            .expect("the row");
+        assert!(crate::assets_support::truthy(&row["objects_in_trash"]));
+    }
+}
 
 #[laravel::test]
 async fn a_disk_call_that_stalls_holds_the_asset_of_a_move_for_its_time_budget_only() {
