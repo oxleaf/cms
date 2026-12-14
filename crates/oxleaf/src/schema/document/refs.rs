@@ -32,9 +32,9 @@ pub enum RefVia {
     Relation,
     /// An asset field.
     Asset,
-    /// A link field of type `page`.
+    /// A link field of type `page` or `asset`.
     Link,
-    /// A `page` link mark in rich text.
+    /// A `page` or `asset` link mark in rich text.
     RichTextLink,
     /// An `image` node in rich text.
     RichTextImage,
@@ -68,10 +68,21 @@ pub struct Reference {
     pub via: RefVia,
 }
 
+impl Link {
+    /// References use the stored identifier, independent of the current path or file URL.
+    pub(super) fn reference(&self) -> Option<RefTarget> {
+        match self {
+            Self::Page { leaf, .. } => Some(RefTarget::Leaf(*leaf)),
+            Self::Asset { asset, .. } => Some(RefTarget::Asset(*asset)),
+            Self::Url { .. } | Self::Phone { .. } | Self::Email { .. } => None,
+        }
+    }
+}
+
 impl SchemaDescription {
     /// The references of a stored document, found on its read form, in document order: every
-    /// leaf of a relation field, every asset of an asset field, the leaf of a link of type
-    /// `page`, and in rich text the leaf of every `page` link mark and the asset of every `image`
+    /// leaf of a relation field, every asset of an asset field, a `page` or `asset` link field,
+    /// and in rich text the target of every such link mark and the asset of every `image`
     /// node, at any depth of blocks, lists and embedded structs, one entry per distinct pair of
     /// field path and target. Nothing is looked up: a reference to a target that no longer exists
     /// is still returned.
@@ -153,8 +164,10 @@ impl SchemaDescription {
                     }
                 }
                 FieldKind::Link { .. } => {
-                    if let Some(Some(Link::Page { leaf, .. })) = read::link(value) {
-                        found.add(&path, &schema, RefTarget::Leaf(leaf), RefVia::Link);
+                    if let Some(Some(link)) = read::link(value)
+                        && let Some(target) = link.reference()
+                    {
+                        found.add(&path, &schema, target, RefVia::Link);
                     }
                 }
                 FieldKind::Struct { group } => {
@@ -171,7 +184,7 @@ impl SchemaDescription {
                         self.references_in(at.fields, at.object, &path, &at.schema, found);
                     }
                 }
-                // Every `page` link mark and every `image` node, at the rich text field's path.
+                // Every page or asset link mark and every image node, at the rich text field's path.
                 FieldKind::RichText(_) => {
                     rich_text::references(value, &mut |target, via| {
                         found.add(&path, &schema, target, via);

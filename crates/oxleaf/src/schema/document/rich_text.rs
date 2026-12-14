@@ -320,8 +320,8 @@ enum Violation {
     /// `validation.richText` with its reason and the JSON Pointer of the node.
     Structure { reason: &'static str, at: String },
     /// Another key, without arguments: `validation.controlCharacter`, `validation.linkType`,
-    /// `validation.url`, `validation.email`, `validation.phone`, `validation.targetType`,
-    /// `validation.assetType`.
+    /// `validation.url`, `validation.urlSuffix`, `validation.email`, `validation.phone`,
+    /// `validation.targetType`, `validation.assetType`.
     Rule(&'static str),
 }
 
@@ -455,7 +455,7 @@ impl Walk<'_, '_> {
     /// The marks of a text node at `at`, one by one in input order: a known type, allowed by the
     /// profile, and for a `link` a link object with a target (else `invalid_attr`), of a type in
     /// the profile's link types (`validation.linkType`) whose target passes its rule
-    /// (`validation.url`, `validation.email`, `validation.phone`). Then `code` together with a mark
+    /// (`target_problem`). Then `code` together with a mark
     /// of another type, or any mark on text inside a `codeBlock`: `invalid_marks`. A duplicate mark
     /// is not a problem (canonicalization keeps the first), but it is checked like the others.
     fn marks(&self, marks: &[Value], in_code_block: bool, at: &str) -> Result<(), Violation> {
@@ -622,8 +622,8 @@ pub(crate) fn is_empty_text(node: &Value) -> bool {
     Node::of(node) == Some(Node::Text) && node.get("text").and_then(Value::as_str) == Some("")
 }
 
-/// The references of a rich text value in document order: the leaf of every `page` link mark of a
-/// text node (`rich-text-link`) and the asset of every `image` node (`rich-text-image`). Nothing is
+/// The references of a rich text value in document order: the target of every page or asset link
+/// mark (`rich-text-link`) and the asset of every `image` node (`rich-text-image`). Nothing is
 /// looked up.
 pub(crate) fn references<F: FnMut(RefTarget, RefVia)>(node: &Value, found: &mut F) {
     match Node::of(node) {
@@ -641,9 +641,9 @@ pub(crate) fn references<F: FnMut(RefTarget, RefVia)>(node: &Value, found: &mut 
             let marks = node.get("marks").and_then(Value::as_array);
             for mark in marks.into_iter().flatten() {
                 if Mark::of(mark) == Some(Mark::Link)
-                    && let Some(Link::Page { leaf, .. }) = mark_link(mark)
+                    && let Some(target) = mark_link(mark).and_then(|link| link.reference())
                 {
-                    found(RefTarget::Leaf(leaf), RefVia::RichTextLink);
+                    found(target, RefVia::RichTextLink);
                 }
             }
         }

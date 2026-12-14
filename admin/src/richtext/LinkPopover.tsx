@@ -5,7 +5,7 @@ import { useState } from "react";
 import { t } from "../i18n";
 import { AnchoredPopover } from "../ui/Popover";
 import { Button } from "../ui/Button";
-import { linkTargetProblem } from "../form/validation/richtext";
+import { markProblem } from "../form/validation/link";
 import { LinkEditor, type LinkValue } from "../form/references/LinkEditor";
 import type { LinkAnswer } from "./linkEditor";
 
@@ -71,7 +71,7 @@ function Body({
   const apply = () => {
     setAttempted(true);
     if (draft === null) return;
-    if (linkTargetProblem(draft, schemes) !== null) return;
+    if (markProblem(draft, schemes) !== null) return;
     onAnswer({ action: "apply", link: draft });
   };
 
@@ -80,7 +80,7 @@ function Body({
       <LinkEditor
         id={id}
         types={linkTypes}
-        value={current}
+        value={draft}
         onChange={setDraft}
         withText={false}
         ownProblems

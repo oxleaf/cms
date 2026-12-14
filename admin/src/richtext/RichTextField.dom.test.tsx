@@ -384,6 +384,95 @@ test("AC-AFORM-42 an internal link from the link editor is a leaf reference on t
   form.destroy();
 });
 
+test("the field and rich text popover pick an asset, retain its reference and support new tabs", async () => {
+  const asset = id("asset.priceList");
+  const row = {
+    id: asset,
+    filename: "price-list.pdf",
+    folder: "",
+    kind: "document",
+    media_type: "application/pdf",
+    width: null,
+    height: null,
+    url: "/files/price-list.pdf",
+    thumbnail_url: null,
+    meta: { "demo-en": { alt: "", title: "Prices" } },
+  };
+  const data = createDataStub({
+    asset_list: () => Promise.resolve({ items: [row], total: 1 }),
+  });
+  const form = formOn("leaf.helloOxleaf@demo-en", { data });
+  renderForm(form, { data });
+  const pick = async (control: HTMLElement) => {
+    const editor = within(control);
+    await userEvent.click(editor.getByRole("radio", { name: "Asset" }));
+    await userEvent.click(editor.getByRole("button", { name: "Choose asset" }));
+    const picker = await screen.findByRole("dialog", { name: "Choose asset" });
+    await userEvent.click(await within(picker).findByRole("option", { name: row.filename }));
+    await userEvent.click(within(picker).getByRole("button", { name: "Choose" }));
+    await editor.findByText(row.filename);
+    await userEvent.click(editor.getByRole("checkbox", { name: "Open in a new tab" }));
+  };
+  const area = await editable("Body");
+  const field = screen.getByRole("group", { name: "Call to action link" });
+  await pick(field);
+  const target = { type: "asset", asset, new_tab: true };
+  expect(form.getValue("fields.cta")).toEqual({ ...target, text: null });
+  expect(extractReferences(form.values.fields, uxSchema, "article").assets).toContain(asset);
+  await userEvent.click(within(field).getByRole("button", { name: "Remove" }));
+  expect(form.getValue("fields.cta")).toBeNull();
+  select(editorOf(area), "Welcome");
+  await userEvent.click(screen.getByRole("button", { name: "Link" }));
+  const popover = await screen.findByRole("dialog", { name: "Link" });
+  await pick(popover);
+  await userEvent.click(within(popover).getByRole("button", { name: "Apply" }));
+  await waitFor(() => {
+    expect(extractReferences(form.values.fields, uxSchema, "article").assets).toContain(asset);
+  });
+  expect(form.getValue("fields.body")).toMatchObject({
+    content: [
+      {
+        content: [
+          { text: "Welcome", marks: [{ type: "link", attrs: target }] },
+          { text: " to Oxleaf." },
+        ],
+      },
+    ],
+  });
+  form.destroy();
+});
+
+test("a page keeps its query and new tab when switching link types", async () => {
+  const leaf = id("leaf.about");
+  const form = formOn("leaf.helloOxleaf@demo-en", {
+    patch: (fields) => {
+      fields["cta"] = { type: "page", leaf, text: "More" };
+    },
+  });
+  renderForm(form);
+  const field = within(screen.getByRole("group", { name: "Call to action link" }));
+  const suffix = field.getByRole("textbox", { name: "Page anchor or query (optional)" });
+  await userEvent.type(suffix, " ?view=all#intro ");
+  await userEvent.click(field.getByRole("checkbox", { name: "Open in a new tab" }));
+  await userEvent.click(field.getByRole("radio", { name: "URL" }));
+  await userEvent.type(field.getByRole("textbox", { name: "URL" }), " #top ");
+  expect(form.getValue("fields.cta")).toEqual({
+    type: "url",
+    url: "#top",
+    text: "More",
+    new_tab: false,
+  });
+  await userEvent.click(field.getByRole("radio", { name: "Page" }));
+  expect(form.getValue("fields.cta")).toEqual({
+    type: "page",
+    leaf,
+    suffix: "?view=all#intro",
+    text: "More",
+    new_tab: true,
+  });
+  form.destroy();
+});
+
 test("AC-AFORM-43 content the profile no longer allows makes the field read only and keeps its value", async () => {
   const callout = {
     type: "callout",

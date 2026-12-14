@@ -1684,5 +1684,128 @@
     "expected": {
       "title": "Kept"
     }
+  },
+  {
+    "name": "asset-page-anchor-links",
+    "plan": {
+      "content_type": "thing",
+      "title_field": null,
+      "seo_field": null,
+      "root": [
+        {
+          "handle": "download",
+          "type": "link"
+        },
+        {
+          "handle": "missing",
+          "type": "link"
+        },
+        {
+          "handle": "section",
+          "type": "link"
+        },
+        {
+          "handle": "invalid",
+          "type": "link"
+        },
+        {
+          "handle": "anchor",
+          "type": "link"
+        }
+      ],
+      "blocks": {},
+      "structs": {}
+    },
+    "fields": {
+      "download": {
+        "type": "asset",
+        "asset": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "text": "Prices",
+        "new_tab": true
+      },
+      "missing": {
+        "type": "asset",
+        "asset": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+      },
+      "section": {
+        "type": "page",
+        "leaf": "44444444-4444-4444-8444-444444444444",
+        "suffix": "?topic=products#price",
+        "new_tab": true
+      },
+      "invalid": {
+        "type": "page",
+        "leaf": "44444444-4444-4444-8444-444444444444",
+        "suffix": "/override"
+      },
+      "anchor": {
+        "type": "url",
+        "url": "#prices"
+      }
+    },
+    "refs": {
+      "leaves": {
+        "44444444-4444-4444-8444-444444444444": {
+          "id": "44444444-4444-4444-8444-444444444444",
+          "content_type": "page",
+          "title": "Contact",
+          "href": "/nl/contact",
+          "fields": {
+            "title": "Contact"
+          }
+        }
+      },
+      "assets": {
+        "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb": {
+          "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "filename": "prices.pdf",
+          "media_type": "application/pdf",
+          "size": 1024,
+          "title": "Price list",
+          "kind": "document",
+          "url": "/files/prices.pdf",
+          "width": null,
+          "height": null,
+          "alt": "",
+          "credit": "",
+          "focal_point": null,
+          "transforms": {}
+        }
+      }
+    },
+    "expected": {
+      "download": {
+        "type": "asset",
+        "href": "/files/prices.pdf",
+        "text": "Prices",
+        "new_tab": true,
+        "asset": {
+          "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "filename": "prices.pdf",
+          "media_type": "application/pdf",
+          "size": 1024,
+          "title": "Price list"
+        }
+      },
+      "missing": null,
+      "section": {
+        "type": "page",
+        "href": "/nl/contact?topic=products#price",
+        "text": null,
+        "new_tab": true,
+        "leaf": {
+          "id": "44444444-4444-4444-8444-444444444444",
+          "content_type": "page",
+          "title": "Contact"
+        }
+      },
+      "invalid": null,
+      "anchor": {
+        "type": "url",
+        "href": "#prices",
+        "text": null,
+        "new_tab": false
+      }
+    }
   }
 ]

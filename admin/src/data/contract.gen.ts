@@ -7177,7 +7177,8 @@ export const ENUMS = {
     "page",
     "url",
     "email",
-    "phone"
+    "phone",
+    "asset"
   ],
   "panel_kind": [
     "list",

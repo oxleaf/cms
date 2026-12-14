@@ -460,6 +460,7 @@ fn ac_rtr_20_resolve_and_to_html_give_the_shared_vectors() {
             "internal-link-resolved",
             "internal-link-missing",
             "external-link-new-tab",
+            "asset-page-anchor-marks",
             "bad-scheme-link",
             "unknown-node-unwrapped",
             "unknown-mark-dropped",

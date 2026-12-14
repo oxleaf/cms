@@ -109,6 +109,16 @@ function assetName(id: unknown, refs: RefStore): string {
   return typeof summary?.filename === "string" ? summary.filename : id;
 }
 
+function linkTarget(value: Json, refs: RefStore): string {
+  if (value["type"] === "asset") return assetName(value["asset"], refs);
+  if (value["type"] === "page") {
+    const suffix = typeof value["suffix"] === "string" ? value["suffix"] : "";
+    return leafTitle(value["leaf"], refs) + suffix;
+  }
+  const raw = value[String(value["type"])];
+  return typeof raw === "string" ? raw : "";
+}
+
 function optionLabel(field: FieldDescription, value: unknown, language: Language): string {
   const options =
     (field.options["options"] as readonly { value: string; label: { en: string } }[] | undefined) ??
@@ -149,16 +159,11 @@ function formatted(
       return (Array.isArray(value) ? value : [value]).map((id) => assetName(id, refs)).join(", ");
     case "link": {
       if (!isObject(value)) return "";
-      const target =
-        value["type"] === "page"
-          ? leafTitle(value["leaf"], refs)
-          : (() => {
-              const raw = value[String(value["type"])];
-              return typeof raw === "string" ? raw : "";
-            })();
+      const target = linkTarget(value, refs);
       const text =
         typeof value["text"] === "string" && value["text"] !== "" ? ` (${value["text"]})` : "";
-      return `${target}${text}`;
+      const tab = value["new_tab"] === true ? ` · ${t("link.newTab")}` : "";
+      return `${target}${text}${tab}`;
     }
     default:
       return typeof value === "string" ? value : JSON.stringify(value);

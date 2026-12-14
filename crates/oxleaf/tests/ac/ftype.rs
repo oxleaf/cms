@@ -365,6 +365,7 @@ fn ac_ftype_19_message_keys_are_the_table_of_5_8_without_missing_item() {
         "validation.minItems",
         "validation.duplicate",
         "validation.url",
+        "validation.urlSuffix",
         "validation.phone",
         "validation.linkType",
         "validation.targetType",
@@ -855,10 +856,101 @@ async fn ac_ftype_48_a_link_is_stored_in_its_canonical_form() {
 }
 
 #[laravel::test]
-async fn ac_ftype_49_a_url_link_needs_a_full_http_or_https_url() {
+async fn asset_links_and_page_suffixes_are_typed_and_indexed_by_identifier() {
+    let description = describe(kitchen::configure).await;
+    let result = applied(apply(
+        &description,
+        json!({
+            "link": { "type": "asset", "asset": A_DOC.to_uppercase(), "text": "Prices", "new_tab": true, "href": "ignored" },
+            "cta": { "type": "page", "leaf": L_KITCHEN, "suffix": " ?show=all#intro ", "new_tab": true }
+        }),
+    ));
+    let fields = result.document;
+    assert_eq!(
+        fields["link"],
+        json!({ "type": "asset", "asset": A_DOC, "text": "Prices", "new_tab": true })
+    );
+    assert_eq!(
+        fields["cta"],
+        json!({ "type": "page", "leaf": L_KITCHEN, "suffix": "?show=all#intro", "new_tab": true, "text": null })
+    );
+    let typed = Kitchen::from_fields(&fields);
+    assert_eq!(typed.to_fields(), fields);
+    let references = description
+        .references("kitchen", &fields)
+        .expect("known content type");
+    assert_eq!(references.len(), 2);
+    assert_eq!(
+        references[0].target,
+        RefTarget::Leaf(L_KITCHEN.parse().expect("a leaf id"))
+    );
+    assert_eq!(
+        references[1].target,
+        RefTarget::Asset(A_DOC.parse().expect("an asset id"))
+    );
+    assert!(
+        references
+            .iter()
+            .all(|reference| reference.via == RefVia::Link)
+    );
+    assert_eq!(
+        refused(apply(
+            &description,
+            json!({
+                "cta": { "type": "asset", "asset": A_DOC }
+            })
+        )),
+        [save("cta", "validation.linkType")]
+    );
+}
+
+#[laravel::test]
+async fn a_page_suffix_never_takes_the_place_of_the_route() {
+    let description = describe(kitchen::configure).await;
+    for suffix in [
+        "/rss.xml",
+        "//example.com",
+        "javascript:void(0)",
+        "#",
+        "?",
+        "#a b",
+        "?foo\nbar",
+    ] {
+        let invalid = apply(
+            &description,
+            json!({
+                "link": { "type": "page", "leaf": L_KITCHEN, "suffix": suffix }
+            }),
+        );
+        assert_eq!(
+            refused(invalid),
+            [save("link", "validation.urlSuffix")],
+            "{suffix}"
+        );
+    }
+    let anchor = applied(apply(
+        &description,
+        json!({
+            "link": { "type": "url", "url": "#section" }
+        }),
+    ));
+    assert_eq!(
+        anchor.document["link"],
+        json!({
+            "type": "url", "url": "#section", "new_tab": false, "text": null
+        })
+    );
+}
+
+#[laravel::test]
+async fn ac_ftype_49_a_url_link_needs_a_full_http_or_https_url_or_an_anchor() {
     let description = describe(kitchen::configure).await;
 
     for url in [
+        "/rss.xml",
+        "#",
+        "#bad anchor",
+        "?foo",
         "ftp://example.com",
         "javascript:alert(1)",
         "example.com",
@@ -1650,7 +1742,7 @@ async fn read_returns_readable_values_in_their_canonical_shape() {
     assert_eq!(read["friends"], json!([L_PERSON, L_PERSON, L_UNKNOWN]));
     assert_eq!(
         read["link"],
-        json!({ "type": "page", "leaf": L_KITCHEN, "text": null })
+        json!({ "type": "page", "leaf": L_KITCHEN, "new_tab": true, "text": null })
     );
     assert!(!read.contains_key("legacy"));
     assert_eq!(keys(&read), KITCHEN_FIELDS);

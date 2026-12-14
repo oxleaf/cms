@@ -28,13 +28,21 @@ interface LinkOptions {
 }
 
 /** Every link member is an attribute; the field keeps only the members of the link's type. */
-const LINK_ATTRIBUTES = ["type", "leaf", "url", "new_tab", "email", "phone"] as const;
+const LINK_ATTRIBUTES = [
+  "type",
+  "leaf",
+  "suffix",
+  "asset",
+  "url",
+  "new_tab",
+  "email",
+  "phone",
+] as const;
 
 /**
- * The `link` mark: an internal link is a leaf reference without a URL; an external, email or
- * phone link carries its checked value. It renders as an `a` without `href`, so a click selects
- * instead of following. A pasted `a` keeps its link only when its `href` is a URL of an allowed
- * scheme and the field allows `url` links.
+ * The `link` mark stores internal pages and assets by identifier. It renders as an `a` without
+ * `href`, so a click selects instead of following. A pasted `a` keeps its link when its `href`
+ * is an allowed URL or fragment and the field allows `url` links.
  */
 export const OxleafLink = Mark.create<LinkOptions>({
   name: "link",

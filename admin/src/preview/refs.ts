@@ -28,7 +28,7 @@ function ids(value: unknown): unknown[] {
 
 /**
  * The references of `fields`, a document of `contentType`: relation and asset fields, links of
- * type `page`, and links and images inside rich text, in blocks, structs and lists at any depth.
+ * type `page` or `asset`, and links and images inside rich text, in blocks, structs and lists at any depth.
  */
 export function extractReferences(
   fields: Fields,
@@ -51,8 +51,10 @@ export function extractReferences(
           for (const id of ids(value)) add(assets, id);
           break;
         case "link": {
-          const link = value as { type?: unknown; leaf?: unknown } | null | undefined;
+          const link = value as
+            { type?: unknown; leaf?: unknown; asset?: unknown } | null | undefined;
           if (link?.type === "page") add(leaves, link.leaf);
+          if (link?.type === "asset") add(assets, link.asset);
           break;
         }
         case "rich-text": {

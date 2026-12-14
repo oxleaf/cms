@@ -12,6 +12,7 @@ import {
   notFoundProps,
   pageProps,
   pageUpdate,
+  pdfAsset,
   withPreview,
 } from "../../core/test/fixtures/props.ts";
 
@@ -191,11 +192,21 @@ test("AC-INERTIA-16 OxleafLink visits paths with Inertia and leaves other links 
   const t = await load();
   const visit = vi.spyOn(t.router, "visit").mockImplementation(() => {});
   const { OxleafLink } = t;
+  const pageLink = {
+    type: "page",
+    leaf: pageProps.leaf,
+    href: "/about",
+    new_tab: true,
+    text: null,
+  } as const;
+  const overrides = { className: "cta", target: "_self", rel: "opener" };
   function Links() {
     return (
       <div>
         <p id="path">
-          <OxleafLink href="/contact">Go</OxleafLink>
+          <OxleafLink href="/contact" className="cta" aria-label="Contact">
+            Go
+          </OxleafLink>
         </p>
         <p id="url">
           <OxleafLink href="https://example.com/x">Go</OxleafLink>
@@ -208,6 +219,30 @@ test("AC-INERTIA-16 OxleafLink visits paths with Inertia and leaves other links 
         <p id="none">
           <OxleafLink href={null}>Go</OxleafLink>
         </p>
+        <p id="empty">
+          <OxleafLink href="" className="unused">
+            Go
+          </OxleafLink>
+        </p>
+        <p id="field">
+          <OxleafLink link={pageLink} {...overrides}>
+            Go
+          </OxleafLink>
+        </p>
+        <p id="remote">
+          <OxleafLink href="//other.example/x">Go</OxleafLink>
+        </p>
+        <p id="backslash">
+          <OxleafLink href={"/\\other.example/x"}>Go</OxleafLink>
+        </p>
+        <p id="file">
+          <OxleafLink
+            link={{ type: "asset", href: "/file.pdf", text: null, asset: pdfAsset, new_tab: false }}
+            download={pdfAsset.filename}
+          >
+            Download
+          </OxleafLink>
+        </p>
       </div>
     );
   }
@@ -215,19 +250,42 @@ test("AC-INERTIA-16 OxleafLink visits paths with Inertia and leaves other links 
   const anchor = (id: string) => document.querySelector(`#${id} a`) as HTMLAnchorElement | null;
 
   expect(anchor("path")?.getAttribute("href")).toBe("/contact");
+  expect(anchor("path")?.className).toBe("cta");
+  expect(anchor("path")?.getAttribute("aria-label")).toBe("Contact");
+  expect(anchor("path")?.getAttribute("target")).toBeNull();
+  expect(anchor("path")?.getAttribute("rel")).toBeNull();
   anchor("path")?.click();
   expect(visit).toHaveBeenCalledTimes(1);
+  expect(visit.mock.calls[0]?.[0]).toBe("/contact");
 
-  expect(anchor("url")?.getAttribute("href")).toBe("https://example.com/x");
-  anchor("url")?.click();
-  expect(visit).toHaveBeenCalledTimes(1);
+  for (const [id, href] of [
+    ["url", "https://example.com/x"],
+    ["remote", "//other.example/x"],
+    ["backslash", "/\\other.example/x"],
+  ] as const) {
+    expect(anchor(id)?.getAttribute("href")).toBe(href);
+    expect(anchor(id)?.getAttribute("target")).toBeNull();
+    expect(anchor(id)?.getAttribute("rel")).toBeNull();
+    anchor(id)?.click();
+    expect(visit).toHaveBeenCalledTimes(1);
+  }
 
-  expect(anchor("tab")?.getAttribute("target")).toBe("_blank");
-  expect(anchor("tab")?.getAttribute("rel")).toBe("noopener noreferrer");
-  anchor("tab")?.click();
-  expect(visit).toHaveBeenCalledTimes(1);
+  expect(anchor("field")?.className).toBe("cta");
+  expect(anchor("field")?.getAttribute("href")).toBe("/about");
+  for (const id of ["tab", "field"]) {
+    expect(anchor(id)?.getAttribute("target")).toBe("_blank");
+    expect(anchor(id)?.getAttribute("rel")).toBe("noopener noreferrer");
+    anchor(id)?.click();
+    expect(visit).toHaveBeenCalledTimes(1);
+  }
 
   expect(anchor("none")).toBeNull();
+  expect(anchor("empty")).toBeNull();
+  expect(document.querySelector("#empty")?.textContent).toBe("Go");
+  expect(document.querySelector(".unused")).toBeNull();
+  expect(anchor("file")?.getAttribute("download")).toBe(pdfAsset.filename);
+  anchor("file")?.click();
+  expect(visit).toHaveBeenCalledTimes(1);
   expect(document.querySelector("#none")?.textContent).toBe("Go");
 });
 
@@ -245,6 +303,21 @@ test("AC-INERTIA-17 a rich text link is an OxleafLink", async () => {
             text: "About",
             marks: [{ type: "link", attrs: { href: "/about", leaf: null, new_tab: false } }],
           },
+          {
+            type: "text",
+            text: "Contact",
+            marks: [{ type: "link", attrs: { href: "/contact", leaf: null, new_tab: true } }],
+          },
+          {
+            type: "text",
+            text: "Download",
+            marks: [
+              {
+                type: "link",
+                attrs: { href: "/file.pdf", leaf: null, asset: pdfAsset, new_tab: false },
+              },
+            ],
+          },
         ],
       },
     ],
@@ -255,7 +328,15 @@ test("AC-INERTIA-17 a rich text link is an OxleafLink", async () => {
   }
   await start(t, pageProps, Prose);
 
-  (document.querySelector("a") as HTMLAnchorElement).click();
+  const about = document.querySelector<HTMLAnchorElement>('a[href="/about"]');
+  expect(about?.getAttribute("target")).toBeNull();
+  expect(about?.getAttribute("rel")).toBeNull();
+  about?.click();
+  const contact = document.querySelector<HTMLAnchorElement>('a[href="/contact"]');
+  expect(contact?.getAttribute("target")).toBe("_blank");
+  expect(contact?.getAttribute("rel")).toBe("noopener noreferrer");
+  contact?.click();
+  (document.querySelector('a[href="/file.pdf"]') as HTMLAnchorElement).click();
 
   expect(visit).toHaveBeenCalledTimes(1);
   expect(visit.mock.calls[0]?.[0]).toBe("/about");

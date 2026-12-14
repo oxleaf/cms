@@ -826,29 +826,32 @@ impl PickerGroup {
     }
 }
 
-/// A link type; wire form `page`, `url`, `email`, `phone`.
+/// A link type shared by link fields and rich text marks.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum LinkType {
     /// A link to a leaf; wire form `page`.
     Page,
-    /// A link to a URL; wire form `url`.
+    /// A web URL or same-page anchor, wire form `url`.
     Url,
     /// A link to an email address; wire form `email`.
     Email,
     /// A link to a phone number; wire form `phone`.
     Phone,
+    /// A link to the original file of an asset; wire form `asset`.
+    Asset,
 }
 
 impl LinkType {
-    /// The four link types, in their canonical order.
-    pub const ALL: [LinkType; 4] = [
+    /// The link types in their canonical order.
+    pub const ALL: [LinkType; 5] = [
         LinkType::Page,
         LinkType::Url,
         LinkType::Email,
         LinkType::Phone,
+        LinkType::Asset,
     ];
 
-    /// The wire form: `page`, `url`, `email` or `phone`.
+    /// The wire form of the link type.
     #[must_use]
     pub const fn wire(self) -> &'static str {
         match self {
@@ -856,6 +859,7 @@ impl LinkType {
             LinkType::Url => "url",
             LinkType::Email => "email",
             LinkType::Phone => "phone",
+            LinkType::Asset => "asset",
         }
     }
 
