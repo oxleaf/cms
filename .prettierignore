@@ -4,7 +4,7 @@ docs/
 AGENTS.md
 CLAUDE.md
 
-# The agent skills of the Laravel Rust app skeleton, kept verbatim so an upgrade can copy them again.
+# The agent skills, kept as the skills CLI installs them (skills-lock.json).
 .agents/
 
 # Golden files that tests compare byte for byte: the storage parity dump is canonical JSON, one

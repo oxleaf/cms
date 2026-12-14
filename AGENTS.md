@@ -22,8 +22,9 @@ and a built-in MCP server. [VISION.md](VISION.md) says what Oxleaf is and will n
   `tests/e2e/` the end-to-end tests.
 - **Checks:** run the commands under "Checks" in CONTRIBUTING.md before you push. A bug fix adds a
   test that fails without it.
-- **Skills:** `.agents/skills/` holds the Laravel Rust skills and the shared skills of
-  [oxleaf/skills](https://github.com/oxleaf/skills), pinned in `skills-lock.json`; `.claude/skills/`
-  links each one for Claude Code. Follow `git-conventions` for branches, commits and pull requests.
+- **Skills:** `.agents/skills/` holds the Laravel Rust skills, `rust-best-practices` and the shared
+  skills of [oxleaf/skills](https://github.com/oxleaf/skills), pinned in `skills-lock.json`;
+  `.claude/skills/` links each one for Claude Code. Follow `git-conventions` for branches, commits
+  and pull requests. Where `rust-best-practices` differs from the Laravel Rust skills, those win.
 - **Language:** write code, comments and docs in English.
 - **Brand:** the logo, favicons and palette are in `docs/brand/`.
