@@ -34,7 +34,7 @@ inertia-laravel-rust = "0.1.2"
 # signatures. The framework switches `preserve_order` on for every build; naming it here states that
 # Oxleaf relies on it: a JSON object keeps the key order it was built or read with, which the
 # canonical member order of the description needs.
-serde_json = { version = "1.0.154", features = ["preserve_order"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
 # The wire forms of the document types: `FieldPath` as its string, `Tier`, `Problem`, which
 # `ValidationFailed` carries on every transport.
 serde = { version = "1.0.230", features = ["derive"] }
