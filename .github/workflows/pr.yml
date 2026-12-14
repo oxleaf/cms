@@ -44,6 +44,8 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The admin's component tests run in Chromium.
+      - run: pnpm --filter @oxleaf/admin exec playwright install --with-deps --only-shell chromium
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck
@@ -88,7 +90,8 @@ jobs:
         run: |
           mkdir -p target/harness/db
           export DATABASE_URL="sqlite://$PWD/target/harness/db/t_site.sqlite?mode=rwc"
-          cargo nextest run --locked --workspace --features "$RUST_FEATURES" -E 'not test(ac_fixt_18_)'
+          cargo nextest run --locked --workspace --no-fail-fast --features "$RUST_FEATURES" \
+            -E 'not test(ac_fixt_18_)'
       - name: Disk use
         if: always()
         run: |
