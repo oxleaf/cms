@@ -17,7 +17,9 @@ use oxleaf::editorial::{
     LeafSaved, RestoreRevision, RevisionEvent, Status, UpdateLeaf, record_revision,
 };
 use oxleaf::id::{LeafId, UserId};
-use oxleaf::storage::{PublishFrom, Stamp, StampActor, StampNames, StampSource, Version};
+use oxleaf::storage::{
+    Document, DraftWrite, PublishFrom, Stamp, StampActor, StampNames, StampSource, Variant, Version,
+};
 use oxleaf::testing::seed::By;
 use oxleaf::testing::{Fixture, TestApp, fixture_id};
 use oxleaf::{Error, ErrorKind};
@@ -26,7 +28,7 @@ use uuid::Uuid;
 
 use crate::cli::{current_version, leaf_update_args, one_json_line, starter};
 use crate::mcp::{agent_version, call_tool, result as mcp_result, structured};
-use crate::schemas::harness_mini;
+use crate::schemas::{harness_mini, lab};
 
 /// The UUID string of a symbolic name of the UX fixture.
 fn id(name: &str) -> String {
@@ -636,6 +638,140 @@ async fn draft_of(app: &TestApp, name: &str, site: &str) -> Value {
         .read_json("leaf_get", json!({ "leaf": id(name), "site": site }))
         .await
         .unwrap_or_else(|error| panic!("ada reads {name} on {site}: {error}"))
+}
+
+/// The stored About draft, including fields hidden by the current schema.
+pub(crate) async fn stored_about(app: &TestApp) -> Document {
+    app.storage()
+        .load(leaf("leaf.about"), "demo-nl", Variant::Draft)
+        .await
+        .expect("load")
+        .expect("About has a Dutch draft")
+        .document
+}
+
+/// Simulate a previous schema. A title-only save records the old blocks and SEO as stored.
+pub(crate) async fn about_before_schema_change(
+    app: &TestApp,
+    edit_hero: impl FnOnce(&mut Value),
+) -> u32 {
+    let mut document = stored_about(app).await;
+    document.fields.insert("retired".to_owned(), json!("page"));
+    document.fields.insert(
+        "seo".to_owned(),
+        json!({"retired": "seo", "meta_title": null}),
+    );
+    let blocks = document.fields["blocks"].as_array_mut().expect("blocks");
+    blocks[0]["retired"] = json!("hero");
+    blocks[2]["columns"][0]["retired"] = json!("column");
+    blocks.push(json!({"_type": "retired", "_uid": id("uid.retired")}));
+    edit_hero(&mut blocks[0]);
+    let mut tx = app.storage().begin().await.expect("transaction");
+    tx.write_draft(
+        leaf("leaf.about"),
+        "demo-nl",
+        DraftWrite {
+            expected: None,
+            document,
+            stamp: lab::stamp(),
+        },
+    )
+    .await
+    .expect("store the old document");
+    tx.commit().await.expect("commit");
+    save(
+        app,
+        "ada",
+        "leaf.about",
+        "demo-nl",
+        json!({"title": "Original"}),
+        None,
+    )
+    .await
+    .revision
+}
+
+#[laravel::test]
+async fn a_restore_applies_the_old_revisions_read_form_to_its_own_stored_fields() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let old = about_before_schema_change(&app, |_| {}).await;
+    save(
+        &app,
+        "ada",
+        "leaf.about",
+        "demo-nl",
+        json!({"title": "Today", "blocks": []}),
+        None,
+    )
+    .await;
+
+    let restored = restore_at_current(&app, "ada", "leaf.about", "demo-nl", old)
+        .await
+        .expect("restore after the schema change");
+
+    let fields = stored_about(&app).await.fields;
+    assert_eq!(fields["title"], "Original");
+    assert_eq!(fields["retired"], "page");
+    assert_eq!(fields["seo"]["retired"], "seo");
+    assert_eq!(fields["seo"]["meta_title"], "");
+    assert_eq!(fields["blocks"][0]["heading"], "Over Oxleaf");
+    assert_eq!(fields["blocks"][0]["retired"], "hero");
+    assert_eq!(fields["blocks"][2]["columns"][0]["retired"], "column");
+    assert_eq!(fields["blocks"].as_array().expect("blocks").len(), 5);
+    let storage = app.storage();
+    let revision = |number| storage.revision(leaf("leaf.about"), "demo-nl", number);
+    assert_eq!(
+        revision(restored.revision)
+            .await
+            .expect("read")
+            .expect("restored")
+            .document
+            .fields,
+        fields
+    );
+    assert_eq!(
+        revision(old)
+            .await
+            .expect("read")
+            .expect("old")
+            .document
+            .fields["blocks"][5]["_type"],
+        "retired"
+    );
+}
+
+#[laravel::test]
+async fn a_restore_still_rejects_an_old_value_over_the_current_limit() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let old =
+        about_before_schema_change(&app, |hero| hero["heading"] = json!("x".repeat(81))).await;
+    let saved = save(
+        &app,
+        "ada",
+        "leaf.about",
+        "demo-nl",
+        json!({"blocks": []}),
+        None,
+    )
+    .await;
+
+    let error = restore_at_current(&app, "ada", "leaf.about", "demo-nl", old)
+        .await
+        .expect_err("the current limit is 80");
+
+    assert_eq!(error.kind, ErrorKind::ValidationFailed);
+    assert_eq!(
+        error.to_json()["error"]["problems"],
+        json!([{
+            "path": format!("blocks.{}.heading", id("uid.aboutHero")),
+            "key": "validation.maxLength", "args": {"max": 80}, "tier": "save"
+        }])
+    );
+    assert_eq!(
+        current(&app, "ada", "leaf.about", "demo-nl").await,
+        saved.version
+    );
+    assert_eq!(stored_about(&app).await.fields["blocks"], json!([]));
 }
 
 #[laravel::test]
