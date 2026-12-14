@@ -132,7 +132,7 @@ impl SchemaDescription {
     }
 
     /// The canonical JSON form: two-space indentation, `\n` line ends, one `\n` after the closing
-    /// brace, every member always present. Building the description twice from the same code yields
+    /// brace. The optional monospace hint is omitted unless enabled. Building the description twice from the same code yields
     /// the same bytes.
     #[must_use]
     pub fn to_json(&self) -> String {
@@ -485,6 +485,8 @@ pub enum FieldKind {
     Text {
         /// Whether the text may hold line breaks; a single-line text refuses them.
         multiline: bool,
+        /// Use a fixed-width font for multiline text in the editor.
+        monospace: bool,
         /// The most characters (Unicode scalar values) the text may have; `None` for no limit.
         max: Option<u32>,
     },
@@ -607,8 +609,17 @@ impl FieldKind {
     #[must_use]
     pub fn options(&self) -> Value {
         match self {
-            FieldKind::Text { multiline, max } => {
-                object([("multiline", Value::Bool(*multiline)), ("max", count(*max))])
+            FieldKind::Text {
+                multiline,
+                monospace,
+                max,
+            } => {
+                let mut options =
+                    object([("multiline", Value::Bool(*multiline)), ("max", count(*max))]);
+                if *monospace {
+                    options["monospace"] = Value::Bool(true);
+                }
+                options
             }
             FieldKind::RichText(profile) => profile.to_value(),
             FieldKind::Number {

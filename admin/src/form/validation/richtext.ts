@@ -44,6 +44,8 @@ const NODES: Readonly<Record<string, { group: Group; content: Content }>> = {
 
 const MARKS = ["link", "bold", "italic", "underline", "strike", "code"] as const;
 
+export const CODE_LANGUAGE = /^[a-z0-9-]{1,32}$/;
+
 const MAX_DEPTH = 32;
 const MAX_LIST_START = 99_999;
 
@@ -168,7 +170,7 @@ export function richTextViolation(
       valid =
         language === undefined ||
         language === null ||
-        (typeof language === "string" && /^[a-z0-9-]{1,32}$/.test(language));
+        (typeof language === "string" && CODE_LANGUAGE.test(language));
     } else if (type === "image") {
       valid = identifier(attrs["asset"]) !== null;
     }

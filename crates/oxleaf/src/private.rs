@@ -155,6 +155,7 @@ pub fn implicit_title(tab: Option<&str>, follows: bool) -> FieldDef {
         handle: "title".to_owned(),
         kind: FieldKind::Text {
             multiline: false,
+            monospace: false,
             max: Some(120),
         },
         label: Label::new("Title").with("nl", "Titel"),

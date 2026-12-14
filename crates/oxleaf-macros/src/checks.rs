@@ -452,6 +452,11 @@ pub(crate) fn token_rules(
         // Reported by the caller at the field's name; nothing more to check here.
         return Ok(());
     }
+    if let Some(span) = attrs.monospace
+        && attrs.multiline.is_none()
+    {
+        return Err(syn::Error::new(span, message::MONOSPACE));
+    }
     if let Some(span) = attrs.multiline {
         match title {
             TitleRole::Marked => return Err(syn::Error::new(span, message::TITLE_TYPE)),

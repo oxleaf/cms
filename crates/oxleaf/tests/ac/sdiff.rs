@@ -623,6 +623,9 @@ async fn ac_sdiff_23_the_snapshot_refuses_an_uncovered_change_unless_accepted() 
             .contains("breaking  content-type.post.field.summary.removed (no migration)"),
         "{refused:?}"
     );
+    for hint in ["No file was written", "--accept-breaking", "migration"] {
+        assert!(refused.stderr.contains(hint), "{refused:?}");
+    }
     assert_eq!(unchanged, before);
     assert_eq!(accepted.exit_code, 0, "{accepted:?}");
     assert_eq!(

@@ -9,6 +9,7 @@ export function TextField(props: FieldProps) {
   const control = useControlProps(props);
   const text = typeof value === "string" ? value : "";
   if (props.field.options["multiline"] === true) {
+    const monospace = props.field.options["monospace"] === true;
     return (
       <textarea
         {...control}
@@ -16,7 +17,8 @@ export function TextField(props: FieldProps) {
         onChange={(event) => {
           setValue(event.target.value);
         }}
-        className={TEXTAREA}
+        spellCheck={monospace ? false : undefined}
+        className={monospace ? TEXTAREA + " font-mono" : TEXTAREA}
       />
     );
   }

@@ -26,12 +26,12 @@ export function Toolbar({
   );
 }
 
-/** A toggle button of a toolbar: `pressed` is its `aria-pressed`; it stays focusable when disabled. */
+/** Omit pressed for a one-shot action. Disabled buttons stay focusable. */
 export const ToolbarToggle = forwardRef<
   HTMLButtonElement,
   {
     label: string;
-    pressed: boolean;
+    pressed?: boolean | undefined;
     disabled?: boolean;
     onPress: () => void;
     children: ReactNode;

@@ -10,17 +10,28 @@ import {
 } from "@tiptap/react";
 import {
   Bold,
+  Code,
+  CodeXml,
+  CornerDownLeft,
+  Heading1,
   Heading2,
   Heading3,
+  Heading4,
+  Heading5,
+  Heading6,
   Image,
   Italic,
   Link,
   List,
   ListOrdered,
+  Minus,
+  Strikethrough,
   TextQuote,
+  Underline,
   type LucideIcon,
 } from "lucide-react";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { CODE_LANGUAGE } from "../form/validation/richtext";
 import { t, type MessageKey } from "../i18n";
 import { Icon } from "../ui/Icon";
 import { Toolbar, ToolbarToggle } from "../ui/Toolbar";
@@ -64,11 +75,21 @@ const CONTROLS: Readonly<Record<ControlName, { key: MessageKey; icon: LucideIcon
   {
     bold: { key: "richtext.bold", icon: Bold, name: "bold" },
     italic: { key: "richtext.italic", icon: Italic, name: "italic" },
+    underline: { key: "richtext.underline", icon: Underline, name: "underline" },
+    strike: { key: "richtext.strike", icon: Strikethrough, name: "strikethrough" },
+    code: { key: "richtext.code", icon: Code, name: "code" },
+    heading1: { key: "richtext.heading1", icon: Heading1, name: "heading-1" },
     heading2: { key: "richtext.heading2", icon: Heading2, name: "heading-2" },
     heading3: { key: "richtext.heading3", icon: Heading3, name: "heading-3" },
+    heading4: { key: "richtext.heading4", icon: Heading4, name: "heading-4" },
+    heading5: { key: "richtext.heading5", icon: Heading5, name: "heading-5" },
+    heading6: { key: "richtext.heading6", icon: Heading6, name: "heading-6" },
+    codeBlock: { key: "richtext.codeBlock", icon: CodeXml, name: "code-xml" },
+    horizontalRule: { key: "richtext.horizontalRule", icon: Minus, name: "minus" },
+    hardBreak: { key: "richtext.hardBreak", icon: CornerDownLeft, name: "corner-down-left" },
     bulletList: { key: "richtext.bulletList", icon: List, name: "list" },
     orderedList: { key: "richtext.orderedList", icon: ListOrdered, name: "list-ordered" },
-    quote: { key: "richtext.quote", icon: TextQuote, name: "text-quote" },
+    blockquote: { key: "richtext.quote", icon: TextQuote, name: "text-quote" },
     link: { key: "richtext.link", icon: Link, name: "link" },
     image: { key: "richtext.image", icon: Image, name: "image" },
   };
@@ -77,12 +98,21 @@ function isDocument(value: unknown): value is JSONContent {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Whether a control is on for the editor's selection. */
-function isOn(editor: Editor, control: ControlName): boolean {
-  if (control === "heading2") return editor.isActive("heading", { level: 2 });
-  if (control === "heading3") return editor.isActive("heading", { level: 3 });
-  if (control === "quote") return editor.isActive("blockquote");
+/** Insertion buttons have no on/off state. */
+function isOn(editor: Editor, control: ControlName): boolean | undefined {
+  if (control.startsWith("heading"))
+    return editor.isActive("heading", { level: Number(control.at(-1)) });
+  if (control === "hardBreak" || control === "horizontalRule" || control === "image")
+    return undefined;
   return editor.isActive(control);
+}
+
+/** Show the language only for a selection within one code block. */
+function codeLanguage(editor: Editor): string | null {
+  const { $from, $to } = editor.state.selection;
+  if (!$from.sameParent($to) || $from.parent.type.name !== "codeBlock") return null;
+  const language: unknown = $from.parent.attrs["language"];
+  return typeof language === "string" ? language : "";
 }
 
 interface Wiring {
@@ -100,7 +130,7 @@ function attributes(props: Wiring): Record<string, string> {
     "aria-multiline": "true",
     "aria-labelledby": `${props.id}-label`,
     class:
-      "min-h-32 px-3 py-2 text-base text-text outline-none [&_blockquote]:border-l-2 [&_blockquote]:border-border-strong [&_blockquote]:pl-3 [&_code]:rounded-sm [&_code]:bg-surface-sunken [&_code]:px-1 [&_code]:font-mono [&_code]:text-sm [&_h2]:text-xl [&_h2]:font-semibold [&_h3]:text-lg [&_h3]:font-semibold [&_hr]:my-3 [&_hr]:border-border-default [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-1 [&_pre]:my-2 [&_pre]:rounded-md [&_pre]:bg-surface-sunken [&_pre]:p-2 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_ul]:list-disc [&_ul]:pl-6",
+      "min-h-32 px-3 py-2 text-base text-text outline-none [&_blockquote]:border-l-2 [&_blockquote]:border-border-strong [&_blockquote]:pl-3 [&_code]:rounded-sm [&_code]:bg-surface-sunken [&_code]:px-1 [&_code]:font-mono [&_code]:text-sm [&_h1]:text-2xl [&_h1]:font-semibold [&_h2]:text-xl [&_h2]:font-semibold [&_h3]:text-lg [&_h3]:font-semibold [&_h4]:font-semibold [&_h5]:text-sm [&_h5]:font-semibold [&_h6]:text-xs [&_h6]:font-semibold [&_hr]:my-3 [&_hr]:border-border-default [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-1 [&_pre]:my-2 [&_pre]:rounded-md [&_pre]:bg-surface-sunken [&_pre]:p-2 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_ul]:list-disc [&_ul]:pl-6",
   };
   if (props.describedBy !== undefined) out["aria-describedby"] = props.describedBy;
   if (props.invalid) out["aria-invalid"] = "true";
@@ -250,11 +280,13 @@ export default function RichTextEditor(props: RichTextEditorProps) {
   );
 
   const controls = useMemo(() => controlsOf(profile), [profile]);
-  const pressed = useEditorState({
+  const { pressed, language } = useEditorState({
     editor,
-    selector: ({ editor: state }) => controls.map((control) => isOn(state, control)).join(","),
+    selector: ({ editor: state }) => ({
+      pressed: controls.map((control) => isOn(state, control)),
+      language: codeLanguage(state),
+    }),
   });
-  const on = pressed.split(",");
 
   const override = useContext(LinkEditorContext);
   const [linkOpen, setLinkOpen] = useState(false);
@@ -281,11 +313,31 @@ export default function RichTextEditor(props: RichTextEditorProps) {
       case "italic":
         chain.toggleItalic().run();
         break;
-      case "heading2":
-        chain.toggleHeading({ level: 2 }).run();
+      case "underline":
+        chain.toggleUnderline().run();
         break;
+      case "strike":
+        chain.toggleStrike().run();
+        break;
+      case "code":
+        chain.toggleCode().run();
+        break;
+      case "codeBlock":
+        chain.toggleCodeBlock().run();
+        break;
+      case "horizontalRule":
+        chain.setHorizontalRule().run();
+        break;
+      case "hardBreak":
+        chain.setHardBreak().run();
+        break;
+      case "heading1":
+      case "heading2":
       case "heading3":
-        chain.toggleHeading({ level: 3 }).run();
+      case "heading4":
+      case "heading5":
+      case "heading6":
+        chain.toggleHeading({ level: Number(control.at(-1)) as 1 | 2 | 3 | 4 | 5 | 6 }).run();
         break;
       case "bulletList":
         chain.toggleBulletList().run();
@@ -293,7 +345,7 @@ export default function RichTextEditor(props: RichTextEditorProps) {
       case "orderedList":
         chain.toggleOrderedList().run();
         break;
-      case "quote":
+      case "blockquote":
         chain.toggleBlockquote().run();
         break;
       case "link": {
@@ -331,7 +383,7 @@ export default function RichTextEditor(props: RichTextEditorProps) {
               key={control}
               {...(control === "link" ? { ref: setLinkButton } : {})}
               label={t(look.key)}
-              pressed={on[index] === "true"}
+              pressed={pressed[index]}
               disabled={props.disabled}
               onPress={() => {
                 press(control);
@@ -342,6 +394,39 @@ export default function RichTextEditor(props: RichTextEditorProps) {
           );
         })}
       </Toolbar>
+      {language !== null && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-border-default px-2 py-1 text-sm">
+          <label htmlFor={`${props.id}-language`}>{t("richtext.language")}</label>
+          <input
+            type="text"
+            id={`${props.id}-language`}
+            aria-describedby={`${props.id}-language-hint`}
+            value={language}
+            disabled={props.disabled}
+            spellCheck={false}
+            autoCapitalize="none"
+            maxLength={32}
+            placeholder={t("richtext.plainText")}
+            className="h-7 w-36 rounded-sm border border-border-strong bg-surface px-2 font-mono"
+            onChange={(event) => {
+              const next = event.target.value.toLowerCase();
+              if (next === "" || CODE_LANGUAGE.test(next)) {
+                editor.commands.updateAttributes("codeBlock", { language: next || null });
+              }
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                editor.commands.focus();
+              }
+            }}
+          />
+          <span id={`${props.id}-language-hint`} className="text-muted">
+            {t("richtext.languageHint")}
+          </span>
+        </div>
+      )}
       <EditorContent editor={editor} />
       <LinkPopover
         id={`${props.id}-link`}
