@@ -137,8 +137,13 @@ impl From<Label> for Text {
     }
 }
 
-/// The `needs` (as wire forms) and `user_only` of an action.
-pub(crate) type ActionFacts = (Vec<String>, bool);
+/// The action metadata used to build a control.
+#[derive(Clone, Debug)]
+pub(crate) struct ActionFacts {
+    pub(crate) needs: Vec<String>,
+    pub(crate) user_only: bool,
+    pub(crate) destructive: bool,
+}
 
 /// The badges of a member's values: value, tone and text.
 pub(crate) type Tones = Vec<(&'static str, Tone, Text)>;
@@ -148,7 +153,7 @@ pub(crate) type Tones = Vec<(&'static str, Tone, Text)>;
 pub(crate) struct Cx<'a> {
     /// The language texts resolve to; `None` writes them unresolved.
     pub(crate) language: Option<&'a str>,
-    /// The `needs` (as wire forms) and `user_only` of an action, by wire name.
+    /// The facts of an action, by wire name.
     pub(crate) action: &'a dyn Fn(&str) -> Option<ActionFacts>,
     /// The wire values of an enumeration family, in declaration order.
     pub(crate) enums: &'a dyn Fn(&str) -> Vec<Value>,
@@ -1863,14 +1868,18 @@ impl Control {
         };
         let mut needs: Vec<String> = Vec::new();
         let mut user_only = false;
+        let mut destructive = true;
         let mut facts_of = |action: &str| {
-            if let Some((action_needs, only)) = (cx.action)(action) {
-                for need in action_needs {
+            if let Some(facts) = (cx.action)(action) {
+                for need in facts.needs {
                     if !needs.contains(&need) {
                         needs.push(need);
                     }
                 }
-                user_only |= only;
+                user_only |= facts.user_only;
+                destructive &= facts.destructive;
+            } else {
+                destructive = false;
             }
         };
         match &self.kind {
@@ -1907,11 +1916,11 @@ impl Control {
             .clone()
             .unwrap_or_else(|| Success::new().then(Then::Reload));
         // A toast an extension's dispatch leaves out is the renderer's default: its form's, or
-        // `toast.deleted` when the record goes.
+        // a delete toast only when every possible action is destructive.
         if resource.core.is_none() && matches!(self.kind, ControlKind::Dispatch(_)) {
             let default = match (&self.form, success.then) {
                 (Some(form), _) => Some(form.default_toast()),
-                (None, Then::RemoveRow | Then::ToIndex) => {
+                (None, Then::RemoveRow | Then::ToIndex) if destructive => {
                     Some(Text::key("toast.deleted").singular("type"))
                 }
                 (None, _) => None,
@@ -2322,6 +2331,32 @@ impl LeafSlot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leaving_the_row_is_not_enough_to_claim_a_deletion() {
+        let resource = Resource::new("variants", ("Variants", "Varianten"));
+        let cx = Cx {
+            language: Some("en"),
+            action: &|name| {
+                Some(ActionFacts {
+                    needs: Vec::new(),
+                    user_only: false,
+                    destructive: name == "delete",
+                })
+            },
+            enums: &|_| Vec::new(),
+        };
+        for then in [Then::RemoveRow, Then::ToIndex] {
+            let toast = |action| {
+                Control::dispatch(action, ("Run", "Uitvoeren"))
+                    .success(Success::new().then(then))
+                    .json(&cx, &resource)["success"]["toast"]
+                    .clone()
+            };
+            assert!(toast("restore").is_null());
+            assert_eq!(toast("delete")["key"], "toast.deleted");
+        }
+    }
 
     #[test]
     fn templates_name_their_placeholders() {

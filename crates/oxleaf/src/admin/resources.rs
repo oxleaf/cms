@@ -3,6 +3,7 @@
 //! admin's catalogue. They have no namespace and no sidebar group; their links stay among the
 //! admin's management items.
 
+use laravel::config::mail::{Mail, MailerConfig};
 use serde_json::json;
 
 use super::resource::{
@@ -32,8 +33,15 @@ const fn fixed(
 }
 
 /// The six core descriptions, in the order `resource_describe` lists them.
-pub(crate) fn core() -> Vec<Resource> {
-    vec![users(), roles(), tokens(), audit(), redirects(), trash()]
+pub(crate) fn core(mail: &Mail) -> Vec<Resource> {
+    vec![
+        users(mail),
+        roles(),
+        tokens(),
+        audit(),
+        redirects(),
+        trash(),
+    ]
 }
 
 fn never() -> Text {
@@ -94,7 +102,12 @@ fn token_table(read_input: Option<Ref>, revoke_needs: Option<Permission>) -> Tab
         .empty(key("tokens.empty"))
 }
 
-fn users() -> Resource {
+fn users(mail: &Mail) -> Resource {
+    let invitation = if matches!(mail.mailers.get(&mail.default), Some(MailerConfig::Log)) {
+        "users.invitationLogged"
+    } else {
+        "users.invited"
+    };
     let status = |value: &'static str| Cond::Eq(Ref::Record("status"), json!(value));
     let invite = Form::create("user_invite")
         .page()
@@ -109,8 +122,7 @@ fn users() -> Resource {
         .titled(key("users.invite"))
         .submit(key("users.sendInvitation"))
         .success(
-            Success::toast(key("users.invited").arg("email", Ref::Input("email")))
-                .then(Then::ToIndex),
+            Success::toast(key(invitation).arg("email", Ref::Input("email"))).then(Then::ToIndex),
         );
     // No client check for an empty list: the server refuses it, the last administrator's
     // conflict first, which the form shows in its own words.
@@ -160,7 +172,7 @@ fn users() -> Resource {
                         .input("user", Ref::Record("id"))
                         .visible_when(status("invited"))
                         .success(Success::toast(
-                            key("users.invited").arg("email", Ref::Record("email")),
+                            key(invitation).arg("email", Ref::Record("email")),
                         )),
                 )
                 .header_control(
@@ -587,4 +599,34 @@ fn trash() -> Resource {
             [Some("/trash"), None, None],
             Some("trash.load"),
         ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::admin::resource::Cx;
+
+    #[test]
+    fn invite_and_resend_distinguish_the_log_transport_even_under_an_alias() {
+        let mut mail = Mail::default();
+        mail.add_mailer("local", MailerConfig::Log);
+        let cx = Cx {
+            language: Some("en"),
+            action: &|_| None,
+            enums: &|_| Vec::new(),
+        };
+        for (mailer, expected) in [
+            ("log", "users.invitationLogged"),
+            ("local", "users.invitationLogged"),
+            ("resend", "users.invited"),
+        ] {
+            mail.default = mailer.to_owned();
+            let description = users(&mail).json(None, &cx);
+            assert_eq!(description["create"]["success"]["toast"]["key"], expected);
+            assert_eq!(
+                description["detail"]["header_controls"][0]["success"]["toast"]["key"],
+                expected
+            );
+        }
+    }
 }
