@@ -243,6 +243,10 @@ impl ServiceProvider for OxleafServiceProvider {
                 let mut registration = Oxleaf::new();
                 fixture.configure(&mut registration);
                 registration.delivery = own.delivery.clone();
+                registration.strings = own
+                    .strings
+                    .as_ref()
+                    .map(crate::site::strings::StringFiles::for_fixture);
                 registration.extensions = own.extensions.clone();
                 registration.navigation = own.navigation.clone();
                 registration

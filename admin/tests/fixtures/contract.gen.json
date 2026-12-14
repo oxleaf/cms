@@ -11154,6 +11154,117 @@
         "type": "object"
       }
     },
+    "strings_missing": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Lists missing site strings with source text, translator context and fallback locale, 50 per page. Choose a site from schema_describe. Translations are reviewed changes to the site's JSON files.",
+        "properties": {
+          "page": {
+            "description": "The page number, starting at 1.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "site": {
+            "description": "A site visible to this principal, as returned by `schema_describe`.",
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "site"
+        ],
+        "title": "StringsMissing",
+        "type": "object"
+      },
+      "output": {
+        "$defs": {
+          "MissingString": {
+            "description": "One key whose text comes from a fallback instead of the site's own locale or overlay.",
+            "properties": {
+              "description": {
+                "description": "Context for the translator.",
+                "type": "string"
+              },
+              "editable": {
+                "description": "The source's editable flag. All files remain read-only.",
+                "type": "boolean"
+              },
+              "fallback": {
+                "description": "Which step supplied the message: `language`, `group`, `configured` or `source`.",
+                "type": "string"
+              },
+              "fallback_locale": {
+                "description": "The locale of the message that was used.",
+                "type": "string"
+              },
+              "key": {
+                "description": "The namespaced source key.",
+                "type": "string"
+              },
+              "source": {
+                "description": "The original message, including its ICU arguments.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "source",
+              "description",
+              "editable",
+              "fallback",
+              "fallback_locale"
+            ],
+            "type": "object"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "A site's missing translations, in key order.",
+        "properties": {
+          "items": {
+            "description": "The rows of this page, in the order of the read.",
+            "items": {
+              "$ref": "#/$defs/MissingString"
+            },
+            "type": "array"
+          },
+          "locale": {
+            "description": "The target language tag.",
+            "type": "string"
+          },
+          "page": {
+            "description": "The number of this page, from 1.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "per_page": {
+            "description": "The most rows a page holds.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "site": {
+            "description": "The requested site.",
+            "type": "string"
+          },
+          "total": {
+            "description": "Every matching row, on every page.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "site",
+          "locale",
+          "items",
+          "total",
+          "page",
+          "per_page"
+        ],
+        "title": "StringsReport",
+        "type": "object"
+      }
+    },
     "token_list": {
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",

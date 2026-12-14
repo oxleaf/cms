@@ -135,6 +135,8 @@ mod shared;
 mod sitemap;
 #[path = "ac/store.rs"]
 mod store;
+#[path = "ac/strings.rs"]
+mod strings;
 #[path = "ac/structure.rs"]
 mod structure;
 #[path = "ac/tmode.rs"]

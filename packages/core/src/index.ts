@@ -49,6 +49,7 @@ export type { PreviewBridge, PreviewBridgeOptions } from "./preview/bridge.js";
 export type { UrlPolicy } from "./url.js";
 export type { ImageMarkup, ImageOptions } from "./image.js";
 export type { BlockAttrs } from "./blocks.js";
+export type { SiteStrings, StringArguments, Translate } from "./strings.js";
 
 export { PREVIEW_SOURCE, PREVIEW_VERSION, isPreviewMessage } from "./preview/messages.js";
 export { createPreviewBridge } from "./preview/bridge.js";
@@ -59,3 +60,4 @@ export { deriveSeo } from "./head.js";
 export { sanitizeUrl } from "./url.js";
 export { blockAttrs } from "./blocks.js";
 export { imageMarkup } from "./image.js";
+export { translate } from "./strings.js";

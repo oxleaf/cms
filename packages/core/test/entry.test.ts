@@ -26,7 +26,7 @@ test("AC-CORE-08 the entry and its functions run in Node without DOM globals", a
   expect(apply).not.toHaveBeenCalled();
 });
 
-test("AC-CORE-09 the entry exports exactly the twelve values", async () => {
+test("AC-CORE-09 the entry exports exactly the declared values", async () => {
   const core = await import("@oxleaf/core");
 
   expect(Object.keys(core).sort()).toEqual(
@@ -43,6 +43,7 @@ test("AC-CORE-09 the entry exports exactly the twelve values", async () => {
       "imageMarkup",
       "isPreviewMessage",
       "createPreviewBridge",
+      "translate",
     ].sort(),
   );
 });

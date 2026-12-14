@@ -62,6 +62,9 @@ getrandom = { workspace = true }
 fast_image_resize = "6.2.0"
 # The signature of the ad-hoc transform URLs: HMAC-SHA256 keyed with `APP_KEY`.
 hmac = { workspace = true }
+icu_locale_core = { workspace = true }
+icu_plurals = { workspace = true }
+fixed_decimal = { workspace = true }
 # Decoding and encoding images: the checks of an upload (a full decode and the EXIF orientation) and
 # the transforms (JPEG, PNG and lossless WebP). Pure Rust; no default features, so no other format
 # is compiled. Declared here rather than in the workspace, with its exact requirement and features,

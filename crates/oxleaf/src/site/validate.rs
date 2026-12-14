@@ -1,7 +1,7 @@
 //! Building [`SiteRegistry`] at boot: the canonical forms of the handles, hosts and prefixes, the
 //! origins and the validation of the site configuration.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use laravel::config::Env;
 
@@ -385,8 +385,23 @@ pub(crate) fn build_registry(
     let Ok(admin) = admin else {
         unreachable!("an invalid admin origin is an error");
     };
+    let strings = match &registration.strings {
+        None => BTreeMap::new(),
+        Some(files) => files
+            .compile(
+                declared
+                    .iter()
+                    .filter_map(|site| Some((site.handle, site.group, site.locale.as_deref()?))),
+            )
+            .map_err(|message| {
+                SiteConfigErrors(vec![SiteConfigError::general(
+                    code::STRINGS_INVALID,
+                    message,
+                )])
+            })?,
+    };
     Ok(SiteRegistry::new(
-        groups(registration, declared),
+        groups(registration, declared, strings),
         admin.origin,
         admin.host_key,
         app.ok().flatten().map(|origin| origin.host_key),
@@ -512,7 +527,11 @@ fn mixed_routability(description: &SchemaDescription) -> Vec<SiteConfigError> {
 }
 
 /// The registry's groups, from a declaration that passed the validation.
-fn groups(registration: &Oxleaf, declared: Vec<Declared<'_>>) -> Vec<SiteGroup> {
+fn groups(
+    registration: &Oxleaf,
+    declared: Vec<Declared<'_>>,
+    mut strings: BTreeMap<String, super::strings::SiteStrings>,
+) -> Vec<SiteGroup> {
     let mut declared = declared.into_iter();
     registration
         .site_groups()
@@ -531,6 +550,7 @@ fn groups(registration: &Oxleaf, declared: Vec<Declared<'_>>) -> Vec<SiteGroup> 
                         handle: site.handle.to_owned(),
                         name: name_or_humanized(site.name, site.handle),
                         locale,
+                        strings: strings.remove(site.handle),
                         site_group: site.group.to_owned(),
                         origin: origin.origin,
                         host_key: origin.host_key,

@@ -53,7 +53,11 @@ const http = {
 function pageObject(props: LeafProps | NotFoundProps, url = "/about", component = "Page") {
   return {
     component,
-    props: { oxleaf: props, errors: {} },
+    props: {
+      oxleaf: props,
+      errors: {},
+      oxleafStrings: { "nav.home": props.site.locale === "nl" ? "Start" : "Home" },
+    },
     url,
     version: "1",
     clearHistory: false,
@@ -289,9 +293,10 @@ test("AC-INERTIA-24 a visit leaves the preview and drops the merged props", asyn
 
 test("AC-INERTIA-27 after a visit <html lang> is the locale of the new page's site", async () => {
   const t = await load();
-  const { useSite } = t;
+  const { useSite, useStrings } = t;
   function SiteName() {
-    return <p>{useSite().name}</p>;
+    const text = useStrings();
+    return <p title={text("nav.home")}>{useSite().name}</p>;
   }
   html().setAttribute("lang", "en");
   await start(t, pageProps, SiteName);
@@ -309,12 +314,14 @@ test("AC-INERTIA-27 after a visit <html lang> is the locale of the new page's si
   response = pageObject(dutch, "/nl/over-ons");
   t.router.visit("/nl/over-ons");
   await vi.waitFor(() => expect(document.querySelector("p")?.textContent).toBe("Nederlands"));
+  expect(document.querySelector("p")?.title).toBe("Start");
   await vi.waitFor(() => expect(html().getAttribute("lang")).toBe("nl"));
 
   status = 404;
   response = pageObject(notFoundProps, "/missing");
   t.router.visit("/missing");
   await vi.waitFor(() => expect(document.querySelector("p")?.textContent).toBe("English"));
+  expect(document.querySelector("p")?.title).toBe("Home");
   await vi.waitFor(() => expect(html().getAttribute("lang")).toBe("en"));
 });
 

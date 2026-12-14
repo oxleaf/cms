@@ -88,6 +88,8 @@ pub struct Oxleaf {
     pub(crate) content_types: Vec<RegisteredType>,
     /// The site groups in declaration order.
     pub(crate) site_groups: Vec<SiteGroupBuilder>,
+    /// The site's source catalogue and optional translations.
+    pub(crate) strings: Option<crate::site::strings::StringFiles>,
     /// The roles in registration order. They are not part of the schema description.
     pub(crate) roles: Vec<Role>,
     /// The content migrations in registration order, each Rust type once.
@@ -125,6 +127,7 @@ impl Oxleaf {
         Self {
             content_types: Vec::new(),
             site_groups: Vec::new(),
+            strings: None,
             roles: Vec::new(),
             migrations: Vec::new(),
             transforms: Vec::new(),

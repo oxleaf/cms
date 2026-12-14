@@ -1,3 +1,4 @@
+import { translate, type SiteStrings, type Translate } from "@oxleaf/core";
 import type {
   ContentTypeHandle,
   LeafData,
@@ -29,6 +30,8 @@ export interface RichTextComponents {
 export interface OxleafOptions extends RichTextComponents {
   /** Where the current page's props come from. */
   props: Ref<LeafProps | NotFoundProps> | (() => LeafProps | NotFoundProps);
+  /** Resolved interface strings for the current site. */
+  strings?: Ref<SiteStrings | undefined> | (() => SiteStrings | undefined);
   /** Block type handle to component. */
   blocks?: Record<string, Component>;
 }
@@ -36,6 +39,7 @@ export interface OxleafOptions extends RichTextComponents {
 /** What the plugin provides to the app's components. */
 export interface OxleafContext {
   props: ComputedRef<LeafProps | NotFoundProps>;
+  strings: ComputedRef<SiteStrings | undefined>;
   blocks: Record<string, Component>;
   nodes: Partial<Record<RichTextNodeType, Component>>;
   marks: Partial<Record<RichTextMarkType, Component>>;
@@ -48,8 +52,10 @@ export const OXLEAF: InjectionKey<OxleafContext> = Symbol("oxleaf");
 /** Installs the page's props and the site's components for the Oxleaf components and functions. */
 export function createOxleaf(options: OxleafOptions): Plugin {
   const source = options.props;
+  const strings = options.strings;
   const context: OxleafContext = {
     props: computed(() => (isRef(source) ? source.value : source())),
+    strings: computed(() => (isRef(strings) ? strings.value : strings?.())),
     blocks: options.blocks ?? {},
     nodes: options.nodes ?? {},
     marks: options.marks ?? {},
@@ -105,4 +111,10 @@ export function useLayoutLeaf<H extends ContentTypeHandle = ContentTypeHandle>(
 export function useSite(): ComputedRef<SiteProps> {
   const context = required();
   return computed(() => context.props.value.site);
+}
+
+/** Call once during setup. The returned `t(key, args)` follows the current site's locale. */
+export function useStrings(): Translate {
+  const context = required();
+  return (key, args) => translate(context.strings.value, key, args);
 }

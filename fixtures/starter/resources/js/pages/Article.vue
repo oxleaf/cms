@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { OxleafImage, RichText, useLeaf } from "@oxleaf/vue";
+import { OxleafImage, RichText, useLeaf, useStrings } from "@oxleaf/vue";
 import { OxleafLink } from "@oxleaf/vue/inertia";
 import { computed } from "vue";
 
 import SiteLayout from "../components/SiteLayout.vue";
 import { formatDate } from "../date";
-import { t } from "../strings";
 
+const t = useStrings();
 const article = useLeaf<"article">();
 const published = computed(() =>
   formatDate(article.value.fields.published_at, article.value.site.locale),
@@ -19,7 +19,7 @@ const published = computed(() =>
       <h1 class="text-4xl font-semibold">{{ article.leaf.title }}</h1>
       <p class="text-sm text-ink/70">
         <template v-if="published">
-          {{ t(article.site.locale, "published") }}
+          {{ t("article.published") }}
           <time :datetime="article.fields.published_at ?? undefined">{{ published }}</time>
         </template>
         <template v-if="article.fields.category">

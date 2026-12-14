@@ -1,27 +1,24 @@
 import { describe, expect, test } from "vitest";
 
-import { strings } from "./strings";
+import en from "../strings/en.json";
+import nl from "../strings/nl.json";
 
-const KEYS = [
-  "readMore",
+const DEMO_KEYS = [
+  "article.published",
   "category.empty",
-  "notFound.title",
-  "notFound.home",
+  "not_found.title",
+  "not_found.home",
   "language.switch",
-  "published",
-];
+] as const;
 
 describe("strings", () => {
-  test("AC-STARTER-09 English and Dutch have the same keys, all filled in and all translated", () => {
-    const en: Record<string, string> = strings.en;
-    const nl: Record<string, string> = strings.nl;
-
-    expect(Object.keys(en).sort()).toEqual([...KEYS].sort());
-    expect(Object.keys(nl).sort()).toEqual([...KEYS].sort());
-    for (const key of KEYS) {
-      expect(en[key]?.trim()).not.toBe("");
-      expect(nl[key]?.trim()).not.toBe("");
-      expect(nl[key]).not.toBe(en[key]);
+  test("AC-STARTER-09 English and Dutch have the same keys and translate the demo labels", () => {
+    expect(Object.keys(nl).sort()).toEqual(Object.keys(en).sort());
+    for (const key of DEMO_KEYS) {
+      expect(en[key].text.trim()).not.toBe("");
+      expect(en[key].description.trim()).not.toBe("");
+      expect(nl[key].trim()).not.toBe("");
+      expect(nl[key]).not.toBe(en[key].text);
     }
   });
 });

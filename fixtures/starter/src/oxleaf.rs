@@ -19,6 +19,9 @@ pub fn configure(ox: &mut Oxleaf) {
     ox.content_type::<Menu>();
     ox.content_type::<Settings>();
 
+    ox.strings("en", include_str!("../resources/strings/en.json"))
+        .locale("nl", include_str!("../resources/strings/nl.json"));
+
     ox.site_group("main", |group| {
         group.name("Website");
         group.site("en", |site| site.name("English").locale("en"));

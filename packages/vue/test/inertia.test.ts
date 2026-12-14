@@ -2,7 +2,14 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createApp, defineComponent, h, ref, type App, type Component } from "vue";
 import { createInertiaApp, router, usePage, type HttpClient } from "@inertiajs/vue3";
-import { RichText, useLeaf, useSite, type LeafProps, type NotFoundProps } from "@oxleaf/vue";
+import {
+  RichText,
+  useLeaf,
+  useSite,
+  useStrings,
+  type LeafProps,
+  type NotFoundProps,
+} from "@oxleaf/vue";
 import { OxleafLink, oxleafInertia } from "@oxleaf/vue/inertia";
 import {
   ADMIN_ORIGIN,
@@ -37,7 +44,11 @@ const http: HttpClient = {
 function pageObject(props: LeafProps | NotFoundProps, url = "/about", component = "Page") {
   return {
     component,
-    props: { oxleaf: props, errors: {} },
+    props: {
+      oxleaf: props,
+      errors: {},
+      oxleafStrings: { "nav.home": props.site.locale === "nl" ? "Start" : "Home" },
+    },
     url,
     version: "1",
     clearHistory: false,
@@ -235,10 +246,11 @@ test("AC-INERTIA-23 a visit leaves the preview and drops the merged props", asyn
 
 test("AC-INERTIA-26 after a visit <html lang> is the locale of the new page's site", async () => {
   const SiteName = defineComponent({
-    props: { oxleaf: Object, errors: Object },
+    props: { oxleaf: Object, errors: Object, oxleafStrings: Object },
     setup() {
       const site = useSite();
-      return () => h("p", site.value.name);
+      const t = useStrings();
+      return () => h("p", { title: t("nav.home") }, site.value.name);
     },
   });
   html().setAttribute("lang", "en");
@@ -257,12 +269,14 @@ test("AC-INERTIA-26 after a visit <html lang> is the locale of the new page's si
   response = pageObject(dutch, "/nl/over-ons");
   router.visit("/nl/over-ons");
   await vi.waitFor(() => expect(document.querySelector("p")?.textContent).toBe("Nederlands"));
+  expect(document.querySelector("p")?.title).toBe("Start");
   expect(html().getAttribute("lang")).toBe("nl");
 
   status = 404;
   response = pageObject(notFoundProps, "/missing");
   router.visit("/missing");
   await vi.waitFor(() => expect(document.querySelector("p")?.textContent).toBe("English"));
+  expect(document.querySelector("p")?.title).toBe("Home");
   expect(html().getAttribute("lang")).toBe("en");
 });
 

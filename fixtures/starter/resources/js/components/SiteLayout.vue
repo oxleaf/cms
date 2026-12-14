@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import type { Alternate } from "@oxleaf/core";
-import { useLayoutLeaf, useSite } from "@oxleaf/vue";
+import { useLayoutLeaf, useSite, useStrings } from "@oxleaf/vue";
 import { OxleafLink } from "@oxleaf/vue/inertia";
 import { computed } from "vue";
 
-import { t } from "../strings";
 import MainMenu from "./MainMenu.vue";
 
 const props = withDefaults(defineProps<{ alternates?: Alternate[] }>(), { alternates: () => [] });
 
+const t = useStrings();
 const site = useSite();
 const settings = useLayoutLeaf<"settings">("settings");
 
@@ -32,7 +32,7 @@ const networks: Record<string, string> = {
         </OxleafLink>
         <MainMenu />
         <div v-if="otherSites.length > 0" class="text-sm">
-          <span class="sr-only">{{ t(site.locale, "language.switch") }}</span>
+          <span class="sr-only">{{ t("language.switch") }}</span>
           <a
             v-for="alternate in otherSites"
             :key="alternate.site"

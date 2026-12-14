@@ -10,8 +10,8 @@
 //! ```
 //!
 //! The page of a content type is its handle in Pascal case (`landing-page` renders the component
-//! `LandingPage`), or the page name it declares, unchanged. The component gets exactly one prop,
-//! [`PROP_KEY`], holding the leaf props.
+//! `LandingPage`), or the page name it declares, unchanged. [`PROP_KEY`] holds the leaf props.
+//! A site with interface strings also gets `oxleafStrings` once per site and catalogue version.
 //!
 //! The adapter adds nothing to the app's Inertia setup: the root view, the shared props of the
 //! app's own Inertia middleware, the asset version and server-side rendering stay the app's. The
@@ -30,6 +30,7 @@ use serde::Serialize;
 
 use crate::action::Error;
 use crate::delivery::{BoxFuture, LeafProps, NotFoundProps, PreviewMode, RenderContext, Renderer};
+use crate::site::Site;
 
 #[cfg(feature = "testing")]
 pub(crate) mod kit;
@@ -53,9 +54,18 @@ pub struct InertiaRenderer {
 }
 
 impl InertiaRenderer {
-    /// The framework's Inertia page of the component `page`, with `props` under [`PROP_KEY`].
-    fn page(page: &str, props: &impl Serialize) -> laravel::inertia::Page {
-        laravel::inertia::render(page, Props::new().with(PROP_KEY, props))
+    /// The props shared by normal and not-found pages.
+    fn props(site: &Site, props: &impl Serialize) -> Props {
+        let mut props = Props::new().with(PROP_KEY, props);
+        if let Some(strings) = site.strings() {
+            let key = strings.once_key().to_owned();
+            let strings = strings.clone();
+            props = props.with(
+                "oxleafStrings",
+                laravel::inertia::once(async move || strings).once_as(key),
+            );
+        }
+        props
     }
 }
 
@@ -63,6 +73,7 @@ impl InertiaRenderer {
 /// Keep Oxleaf's component and layout props while letting Laravel render the 404.
 #[derive(Debug)]
 struct MissingPage {
+    site: Site,
     component: String,
     props: NotFoundProps,
 }
@@ -77,7 +88,7 @@ impl std::error::Error for MissingPage {}
 
 pub(super) fn register(app: &mut laravel::container::Registrar) {
     app.errors().render(|error: &MissingPage, request, status| {
-        let props = Props::new().with(PROP_KEY, &error.props);
+        let props = InertiaRenderer::props(&error.site, &error.props);
         Some(
             request
                 .inertia()?
@@ -105,21 +116,24 @@ impl Renderer for InertiaRenderer {
 
     fn render<'a>(
         &'a self,
-        _cx: &'a RenderContext<'a>,
+        cx: &'a RenderContext<'a>,
         page: &'a str,
         props: &'a LeafProps,
     ) -> BoxFuture<'a, Result<Response, Error>> {
-        Box::pin(async move { Ok(Self::page(page, props).into_response()) })
+        Box::pin(async move {
+            Ok(laravel::inertia::render(page, Self::props(&cx.site.site, props)).into_response())
+        })
     }
 
     fn render_not_found<'a>(
         &'a self,
-        _cx: &'a RenderContext<'a>,
+        cx: &'a RenderContext<'a>,
         page: &'a str,
         props: &'a NotFoundProps,
     ) -> BoxFuture<'a, Result<Response, Error>> {
         Box::pin(async move {
             let missing = MissingPage {
+                site: cx.site.site.clone(),
                 component: page.to_owned(),
                 props: props.clone(),
             };

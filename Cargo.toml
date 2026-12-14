@@ -99,6 +99,10 @@ boon = "0.6.1"
 # The XML parser of the SVG check: it reports a document type declaration with its internal
 # subset, so entity declarations are seen and never expanded. Pure Rust, MIT, no default features.
 quick-xml = "0.42.0"
+# CLDR cardinal categories for site messages, with ICU4X's compiled locale data.
+icu_locale_core = "2.4.0"
+icu_plurals = "2.4.0"
+fixed_decimal = { version = "0.7.3", default-features = false }
 
 # These profile settings are part of what the benchmark gates measure. A change to
 # `[profile.release]` is made here and in the starter kit's own manifest together.

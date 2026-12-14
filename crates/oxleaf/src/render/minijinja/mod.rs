@@ -20,6 +20,7 @@
 //!
 //! | Helper | Gives |
 //! |---|---|
+//! | `oxleaf_t("cta.read_more", name=value)` | A translated interface string rendered as ordinary escaped text |
 //! | `oxleaf_blocks(value)` | every block of a blocks field, each through the view `blocks.{type}` with the page's variables, `block` and `attrs` |
 //! | `oxleaf_block_attrs(block)` | `data-oxleaf-uid="…" data-oxleaf-block="…"`, for a block's root element |
 //! | `value\|oxleaf_richtext` | the HTML of a rich text value; `image_transform="…"` renders its images with a transform |

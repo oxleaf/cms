@@ -11,6 +11,9 @@ export type {
   LeafData,
   NotFoundProps,
   SiteProps,
+  SiteStrings,
+  StringArguments,
+  Translate,
   Alternate,
   SeoProps,
   OgImage,
@@ -51,7 +54,7 @@ export type {
 } from "@oxleaf/core";
 export type { OxleafProviderProps, RichTextComponents, BlockComponentProps } from "./provider.js";
 
-export { OxleafProvider, useLeaf, useLayoutLeaf, useSite } from "./provider.js";
+export { OxleafProvider, useLeaf, useLayoutLeaf, useSite, useStrings } from "./provider.js";
 export { OxleafBlocks } from "./blocks.js";
 export { RichText } from "./rich-text.js";
 export { OxleafImage } from "./image.js";
