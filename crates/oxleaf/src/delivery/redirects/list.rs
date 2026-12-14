@@ -70,7 +70,7 @@ impl Read for RedirectList {
         needs: &[Permission::Capability(Capability::RedirectsView)],
         user_only: false,
         cli: true,
-        mcp: false,
+        mcp: true,
     };
 
     async fn run(self, cx: &ReadCx<'_>) -> Result<Page<RedirectListItem>, Error> {

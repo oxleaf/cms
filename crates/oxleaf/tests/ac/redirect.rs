@@ -680,6 +680,29 @@ async fn ac_redirect_34_a_token_without_publish_neither_lists_nor_calls_redirect
     )
     .await;
 
+    assert!(listed.contains(&"redirect_list".to_owned()), "{listed:?}");
+    let listing = call_tool(
+        &app,
+        FIXTURE_AGENT_TOKEN,
+        "redirect_list",
+        json!({ "site": "demo-en" }),
+    )
+    .await;
+    assert_eq!(result(&listing)["isError"], false, "{:#}", listing.message);
+    assert_eq!(
+        structured(&listing),
+        list(&app, "eddie", json!({ "site": "demo-en" }))
+            .await
+            .expect("view redirects")
+    );
+    let denied = call_tool(
+        &app,
+        FIXTURE_AGENT_TOKEN,
+        "redirect_list",
+        json!({ "site": "brand-b-en" }),
+    )
+    .await;
+    assert_eq!(result(&denied)["isError"], true, "{:#}", denied.message);
     for tool in ["redirect_create", "redirect_update", "redirect_delete"] {
         assert!(!listed.contains(&tool.to_owned()), "{tool}: {listed:?}");
     }
@@ -964,7 +987,7 @@ async fn the_redirect_actions_and_read_have_the_meta_and_inputs_of_the_catalogue
     );
     assert_eq!(
         (read.meta.cli, read.meta.mcp, read.meta.user_only),
-        (true, false, false)
+        (true, true, false)
     );
     assert_eq!(read.input_schema["required"], json!(["site"]));
 }
