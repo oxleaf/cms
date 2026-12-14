@@ -924,6 +924,7 @@ function Editor({
       {publishingOnSites ? (
         <Suspense fallback={null}>
           <PublishOnSitesDialog
+            key={[doc.leaf, site, ...publishSites].join(":")}
             doc={doc}
             site={site}
             sites={publishSites}
