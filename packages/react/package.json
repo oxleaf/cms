@@ -1,6 +1,6 @@
 {
   "name": "@oxleaf/react",
-  "version": "0.1.0-alpha.2",
+  "version": "0.1.0-alpha.3",
   "description": "React components for sites built on the Oxleaf CMS, with the Inertia entry @oxleaf/react/inertia.",
   "license": "MIT",
   "repository": {

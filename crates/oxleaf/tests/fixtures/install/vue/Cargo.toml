@@ -7,4 +7,4 @@ publish = false
 
 [dependencies]
 laravel-rust = { version = "0.3.0", default-features = false, features = ["inertia"] }
-oxleaf = { version = "0.1.0-alpha.2", features = ["inertia"] }
+oxleaf = { version = "0.1.0-alpha.3", features = ["inertia"] }
