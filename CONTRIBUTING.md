@@ -90,6 +90,9 @@ a production-like build. You do not need to.
 
 ## Commits and pull requests
 
+The [`git-conventions`](.agents/skills/git-conventions/SKILL.md) skill holds these rules for your
+agent.
+
 - Commit subjects follow [Conventional Commits](https://www.conventionalcommits.org), with the area
   in brackets: `fix(admin): keep the form when a tab switches`, `perf(content): …`, `docs: …`.
 - Write the pull request description yourself: what changes, why, and how you tested it.
