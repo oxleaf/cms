@@ -315,6 +315,32 @@ async fn ac_host_20_an_app_route_reads_the_site_and_its_locale() {
 }
 
 #[laravel::test]
+async fn only_a_dedicated_admin_host_has_a_root_shortcut() {
+    let app = Hosts::new().boot().await;
+    for method in ["GET", "HEAD"] {
+        let response = app.request(method, "/").host("admin.test").send().await;
+        assert_eq!(response.status, 302);
+        assert_eq!(response.header("location"), Some("/admin"));
+        assert_eq!(response.header("cache-control"), Some("no-store"));
+        assert!(response.header("set-cookie").is_none());
+    }
+    let shared = Hosts::new()
+        .except("OXLEAF_ADMIN_URL", "https://alpha.test")
+        .boot()
+        .await;
+    for (app, host) in [
+        (&app, "alpha.test"),
+        (&app, "app.test"),
+        (&shared, "alpha.test"),
+    ] {
+        let response = app.request("GET", "/").host(host).send().await;
+        assert_ne!(response.header("location"), Some("/admin"));
+    }
+    let post = app.request("POST", "/").host("admin.test").send().await;
+    assert_ne!(post.status, 302);
+}
+
+#[laravel::test]
 async fn ac_host_21_a_site_on_the_admin_origin_is_both() {
     let app = Hosts::new()
         .except("OXLEAF_ADMIN_URL", "https://alpha.test")

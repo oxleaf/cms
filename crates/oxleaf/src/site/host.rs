@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::task::Poll;
 
 use laravel::config::app::Environment;
-use laravel::http::{Middleware, Next, Request, Response, header};
+use laravel::http::{Method, Middleware, Next, Request, Response, header};
 use serde_json::{Value, json};
 
 use super::registry::{Site, SiteGroup, SiteRegistry};
@@ -184,6 +184,22 @@ impl Middleware for HostResolver {
         match self.registry.resolve_key(key.as_deref(), request.path()) {
             HostResolution::UnknownHost => Ok(unknown_host(&self.registry, key.as_deref())),
             HostResolution::Known(host_match) => {
+                // A dedicated admin host needs a landing page. Keep the cookie path, mail
+                // links and every existing admin URL under the canonical /admin prefix.
+                if host_match.admin_origin
+                    && request.path() == "/"
+                    && matches!(*request.method(), Method::GET | Method::HEAD)
+                    && self.registry.app_host_key() != key.as_deref()
+                    && !self
+                        .registry
+                        .sites()
+                        .any(|site| site.host_key() == self.registry.admin_host_key())
+                {
+                    return Ok(Response::new("")
+                        .with_status(302)
+                        .with_header(header::LOCATION, "/admin")
+                        .with_header(header::CACHE_CONTROL, "no-store"));
+                }
                 attach(&host_match);
                 Ok(next.run(request).await)
             }
