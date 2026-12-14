@@ -10,6 +10,7 @@ import { resolvePage } from "./pages";
 void createInertiaApp({
   // The head tags come from the server; the client applies them on every visit.
   serverHead: true,
+  progress: { includeCSS: false },
   resolve: resolvePage,
   setup({ el, App, props, plugin }) {
     createSSRApp({ render: () => h(App, props) })

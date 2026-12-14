@@ -2,6 +2,7 @@ packages:
   - admin
   - packages/*
   - fixtures/*
+  - fixtures/starter/react
   - fixtures/experiments/**
   - tests/*
 

@@ -1,40 +1,29 @@
 ---
 name: oxleaf-content
-description: Changes the Oxleaf content model and the content itself. Use when declaring or changing content types, blocks, field groups or options in src/content/ or src/oxleaf.rs, shipping a schema change, or creating, editing or publishing pages, articles, menus or settings.
+description: Scaffold an Oxleaf content type or block, change a schema or migration, or create, edit and publish content through actions.
 ---
 
-# Oxleaf content model and content
+# Oxleaf content
 
-The content model is code; the content is data. A schema change is made here, locally, and ships with a deploy. What editors change in production (pages, menus, categories, settings) is content and never belongs in code.
+Choose the branch that owns the change. A new field is a schema change. Filling a field on an existing page is a content edit.
 
-## Find what Oxleaf offers
+## Change the model locally
 
-Oxleaf's actions, reads and commands come from its registries, so look them up instead of guessing:
+1. Check the existing model in `src/content/` and run `cargo run -- oxleaf:schema:diff`. Account for any pending changes before generating files.
+2. For a new type or block, preview the matching command. Replace the example name, review every listed path, then repeat without `--dry-run` to apply.
 
-- `cargo run -- oxleaf:catalogue` prints every action, read and command as JSON, with each input and output schema.
-- `cargo run -- <command> --help` shows one command's input.
-- Over MCP, `tools/list` lists the tools the current token may use.
-- The `oxleaf` crate's API documentation describes the derives and the registration API.
+   ```sh
+   cargo run -- oxleaf:make:content-type NewsItem --dry-run --json
+   cargo run -- oxleaf:make:block PromoCard --dry-run --json
+   ```
 
-## Change the content model
-
-1. Declare content types, blocks, field groups and options in `src/content/`, one file per content type, with the derives of `oxleaf::prelude` (`ContentType`, `Block`, `BlockSet`, `FieldGroup`, `Options`). Follow the sibling files for labels in English and Dutch, tabs and field rules.
-2. Register a new content type in `configure` in `src/oxleaf.rs`; panels, sites, roles and transforms are declared there too.
-3. Run `cargo run -- oxleaf:schema:diff`. It lists every change and says which ones are breaking.
-4. A breaking change needs a content migration that rewrites the stored documents; register it in `configure`. `oxleaf:content:migrate` runs pending ones (a deploy runs it for you).
-5. Write the new snapshot with `cargo run -- oxleaf:schema:snapshot` and the types of the site with `cargo run -- oxleaf:types`. Both files are committed: `database/oxleaf-schema.json` and `resources/js/types/oxleaf.d.ts`. CI fails while either is out of date.
-6. Render a new routable content type with a page of the same name in `resources/js/pages/` and a new block type with a component in `resources/js/blocks/`; see the `oxleaf-vue-site` skill.
+   Verify the new type is registered and allowed under the intended parent, or the new block appears in the intended picker and renderer. For an existing model, edit its Rust declaration directly. Match sibling field rules and tabs. Review the generated singular and plural labels in each admin language. Set `#[label]` and `#[label_plural]` for translations or irregular plurals such as “summaries”. Check site and panel registration in `src/oxleaf.rs`.
+3. After custom edits, review `cargo run -- oxleaf:schema:diff` again. Cover each breaking change with a registered content migration. The deploy runs pending migrations through `oxleaf:content:migrate`.
+4. Refresh with `cargo run -- oxleaf:schema:snapshot` and `cargo run -- oxleaf:types`. Exit 10 from the snapshot command leaves the previous file intact. Use `--accept-breaking` only after verifying that no stored content needs a migration, for example on a new empty site.
+5. Inspect the changes in `database/oxleaf-schema.json` and `resources/js/types/oxleaf.d.ts`. Run `cargo run -- oxleaf:schema:diff --strict`, `cargo run -- oxleaf:types --check` and `cargo test`. Resolve failures before handing off. For renderable changes, follow `oxleaf-vue-site` and verify the new output on a page.
 
 ## Change content
 
-Content changes go through Oxleaf's actions, which check permissions, validate, keep revisions and write the audit log:
-
-- From the command line: the generated `oxleaf:` commands of the catalogue, acting as a user with `--as <email>`. Pass the input as flags or as one JSON object with `--input`, and read a result as JSON with `--json`.
-- From an agent: the MCP server at `/mcp`, with an agent token.
-- In the admin at `/admin`.
-
-Oxleaf's tables belong to Oxleaf: read and write content through the actions and reads above, and Oxleaf's query API (`oxleaf::Leaf`) in Rust code.
-
-## Done when
-
-The schema diff shows only the changes you meant, the snapshot and the type file are written, `cargo test` passes, and the site renders the new content.
+1. Discover the permitted operation. Run `cargo run -- oxleaf:catalogue` and `cargo run -- <command> --help` for CLI input, or use `tools/list` and `schema_describe` over MCP.
+2. Read the target on the intended site. Use its current version for writes. If the version is stale, reread and reconcile the intervening edit before retrying.
+3. Dispatch the action with the authorized CLI actor (`--as <email>` or `OXLEAF_TOKEN`) or the scoped MCP token. Save as a draft unless publication was requested. Read the result back on the same site and verify the requested fields and publication state.

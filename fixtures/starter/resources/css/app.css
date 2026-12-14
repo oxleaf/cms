@@ -13,6 +13,33 @@
   --color-leaf: #3f8f7f;
 }
 
+/* Inertia's progress popover uses the site's stylesheet under style-src 'self'. */
+#nprogress {
+  position: fixed;
+  inset: 0 0 auto;
+  width: 100%;
+  height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  pointer-events: none;
+  background: none;
+  border: none;
+}
+
+#nprogress::backdrop {
+  display: none;
+}
+
+#nprogress .bar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 1031;
+  width: 100%;
+  height: 2px;
+  background: var(--color-rust);
+}
+
 /* Rich text: the elements the rich text component renders, without a typography plugin. */
 .rich-text > * + * {
   margin-top: 1em;

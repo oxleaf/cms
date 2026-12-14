@@ -1,0 +1,26 @@
+{
+  "name": "create-oxleaf",
+  "private": true,
+  "version": "0.1.0-alpha.3",
+  "description": "Create an Oxleaf site with Vue or React.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/oxleaf/create-oxleaf.git"
+  },
+  "type": "module",
+  "bin": {
+    "create-oxleaf": "bin/create-oxleaf.js"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "files": [
+    "bin",
+    "src",
+    "starters.json"
+  ],
+  "scripts": {
+    "test": "vitest run"
+  }
+}

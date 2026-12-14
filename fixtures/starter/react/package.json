@@ -1,0 +1,23 @@
+{
+  "name": "starter-react",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@inertiajs/react": "3.11.0",
+    "@oxleaf/core": "workspace:*",
+    "@oxleaf/react": "workspace:*",
+    "@tailwindcss/vite": "4.3.5",
+    "@vitejs/plugin-react": "6.3.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwindcss": "4.3.5",
+    "vite": "8.4.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "laravel-vite-plugin": "3.2.1"
+  }
+}

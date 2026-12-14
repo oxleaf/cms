@@ -11,6 +11,9 @@ use serde_json::{Map, Value};
 
 use crate::content::{Article, Category, Menu, Page, Settings};
 
+/// The first site owns the root URL and the paths the panels use.
+pub(crate) const SITES: &[&str] = &["en", "nl"];
+
 /// What this site registers. Everything here is fixed at boot.
 pub fn configure(ox: &mut Oxleaf) {
     ox.content_type::<Page>();
@@ -24,19 +27,33 @@ pub fn configure(ox: &mut Oxleaf) {
 
     ox.site_group("main", |group| {
         group.name("Website");
-        group.site("en", |site| site.name("English").locale("en"));
-        group.site("nl", |site| {
-            site.name("Nederlands").locale("nl").prefix("/nl")
-        });
+        if SITES.contains(&"en") {
+            group.site("en", |site| site.name("English").locale("en"));
+        }
+        if SITES.contains(&"nl") {
+            group.site("nl", |site| {
+                let dutch = site.name("Nederlands").locale("nl");
+                if SITES[0] == "nl" {
+                    dutch
+                } else {
+                    dutch.prefix("/nl")
+                }
+            });
+        }
+        let (news, categories) = if SITES[0] == "nl" {
+            ("/nieuws", "/categorieen")
+        } else {
+            ("/news", "/categories")
+        };
 
         group.panels(
             "Content",
             [
                 Panel::tree(Label::new("Pages").with("nl", "Pagina's"))
                     .from("/")
-                    .exclude(["/news", "/categories"]),
+                    .exclude([news, categories]),
                 Panel::list(Label::new("News").with("nl", "Nieuws"))
-                    .from("/news")
+                    .from(news)
                     .content_type::<Article>()
                     .sort_by("-published_at")
                     .columns(["title", "status", "published_at", "category"]),
@@ -46,7 +63,7 @@ pub fn configure(ox: &mut Oxleaf) {
             "Data",
             [
                 Panel::list(Label::new("Categories").with("nl", "Categorieën"))
-                    .from("/categories")
+                    .from(categories)
                     .content_type::<Category>()
                     .sort_by("title"),
                 Panel::single(Label::new("Main menu").with("nl", "Hoofdmenu"))

@@ -1,5 +1,5 @@
 //! The demo content, run by `db:seed`: three images and twelve pages, articles, categories, a menu
-//! and the settings, each published in English and Dutch.
+//! and the settings, each published in the configured languages.
 //!
 //! The content is written through Oxleaf's actions as the first administrator, through the CLI,
 //! so every write is checked and audited as an editor's would be. It runs once: a second run finds
@@ -16,6 +16,8 @@ use oxleaf::id::UserId;
 use oxleaf::prelude::*;
 use oxleaf::storage::{Storage, Variant};
 use serde_json::{Value, json};
+
+use crate::oxleaf::SITES;
 
 /// What the seeder says when it ran.
 const CREATED: &str = "Demo content created: 12 leaves, 3 assets.";
@@ -57,7 +59,7 @@ pub async fn demo_content() -> laravel::Result<()> {
         return Err(laravel::Error::msg(NO_ADMINISTRATOR));
     };
     let storage = laravel::resolve::<dyn Storage>().await?;
-    for site in ["en", "nl"] {
+    for &site in SITES {
         if oxleaf::query::by_path(&*storage, site, "/", Variant::Draft)
             .await
             .map_err(oxleaf_error)?
@@ -89,22 +91,16 @@ async fn import_images(
     let mut tx = storage.begin().await.map_err(oxleaf_error)?;
     let mut ids = Vec::new();
     for (filename, bytes, en, nl) in IMAGES {
-        let meta = BTreeMap::from([
-            (
-                "en".to_owned(),
+        let mut meta = BTreeMap::new();
+        for &site in SITES {
+            meta.insert(
+                site.to_owned(),
                 AssetMeta {
-                    alt: en.to_owned(),
+                    alt: pick(site == "nl", en, nl).to_owned(),
                     title: String::new(),
                 },
-            ),
-            (
-                "nl".to_owned(),
-                AssetMeta {
-                    alt: nl.to_owned(),
-                    title: String::new(),
-                },
-            ),
-        ]);
+            );
+        }
         let asset = import(
             &mut tx,
             ImportAsset {
@@ -178,17 +174,22 @@ impl Demo {
                 ),
             ])
         };
+        let dutch = SITES[0] == "nl";
         let home = self
             .create(
                 None,
                 "page",
                 None,
-                json!({ "title": "Welcome to Oxleaf", "blocks": home_intro(false) }),
+                json!({ "title": pick(dutch, "Welcome to Oxleaf", "Welkom bij Oxleaf"), "blocks": home_intro(dutch) }),
             )
             .await?;
-        let home_nl = self
-            .call("leaf_enable", json!({ "leaf": home.0, "site": "nl" }))
-            .await?;
+        let mut versions = vec![(SITES[0], home.1)];
+        for &site in &SITES[1..] {
+            let enabled = self
+                .call("leaf_enable", json!({ "leaf": home.0, "site": site }))
+                .await?;
+            versions.push((site, enabled["version"].clone()));
+        }
 
         let about = self
             .leaf(
@@ -370,37 +371,21 @@ impl Demo {
             )
             .await?;
 
-        // The home page gets its call to action, then goes live on both sites.
-        let mut blocks = home_intro(false);
-        push(
-            &mut blocks,
-            block(
-                "cta",
-                json!({ "label": "Get in touch", "link": page_link(&contact) }),
-            ),
-        );
-        let version = self
-            .update(&home.0, "en", home.1, None, json!({ "blocks": blocks }))
-            .await?;
-        self.publish(&home.0, "en", version).await?;
-        let mut blocks = home_intro(true);
-        push(
-            &mut blocks,
-            block(
-                "cta",
-                json!({ "label": "Neem contact op", "link": page_link(&contact) }),
-            ),
-        );
-        let version = self
-            .update(
-                &home.0,
-                "nl",
-                home_nl["version"].clone(),
-                None,
-                json!({ "title": "Welkom bij Oxleaf", "blocks": blocks }),
-            )
-            .await?;
-        self.publish(&home.0, "nl", version).await?;
+        for (site, version) in versions {
+            let dutch = site == "nl";
+            let mut blocks = home_intro(dutch);
+            let label = pick(dutch, "Get in touch", "Neem contact op");
+            push(
+                &mut blocks,
+                block(
+                    "cta",
+                    json!({ "label": label, "link": page_link(&contact) }),
+                ),
+            );
+            let fields = json!({ "title": pick(dutch, "Welcome to Oxleaf", "Welkom bij Oxleaf"), "blocks": blocks });
+            let next = self.update(&home.0, site, version, None, fields).await?;
+            self.publish(&home.0, site, next).await?;
+        }
 
         let menu = |labels: [&str; 4]| {
             let targets = [&home.0, &about, &news, &contact];
@@ -445,19 +430,30 @@ impl Demo {
         Ok(())
     }
 
-    /// Creates a leaf on `en` and publishes it, then enables it on `nl` as a copy, saves its Dutch
-    /// slug and texts and publishes it there.
+    /// Dutch overrides only the localized fields. On a Dutch-only site the shared fields are
+    /// supplied at creation instead of being copied by `leaf_enable`.
     async fn leaf(
         &self,
         parent: Option<&String>,
         content_type: &str,
-        en: Localized,
+        mut en: Localized,
         nl: Localized,
     ) -> laravel::Result<String> {
+        if SITES[0] == "nl" {
+            en.slug = nl.slug.or(en.slug);
+            if let (Value::Object(fields), Value::Object(translations)) =
+                (&mut en.fields, &nl.fields)
+            {
+                fields.extend(translations.clone());
+            }
+        }
         let (leaf, version) = self
             .create(parent, content_type, en.slug, en.fields)
             .await?;
-        self.publish(&leaf, "en", version).await?;
+        self.publish(&leaf, SITES[0], version).await?;
+        if SITES.len() == 1 {
+            return Ok(leaf);
+        }
         let enabled = self
             .call("leaf_enable", json!({ "leaf": leaf, "site": "nl" }))
             .await?;
@@ -468,7 +464,7 @@ impl Demo {
         Ok(leaf)
     }
 
-    /// Creates a leaf on `en`: its id and version.
+    /// Creates a leaf on the primary site and returns its id and version.
     async fn create(
         &self,
         parent: Option<&String>,
@@ -476,7 +472,7 @@ impl Demo {
         slug: Option<&str>,
         fields: Value,
     ) -> laravel::Result<(String, Value)> {
-        let mut input = json!({ "site": "en", "content_type": content_type, "parent": parent, "fields": fields });
+        let mut input = json!({ "site": SITES[0], "content_type": content_type, "parent": parent, "fields": fields });
         if let Some(slug) = slug {
             input["slug"] = json!(slug);
         }
