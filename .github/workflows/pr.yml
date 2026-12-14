@@ -45,7 +45,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # The admin's component tests run in Chromium.
-      - run: pnpm --filter @oxleaf/admin exec playwright install --with-deps --only-shell chromium
+      - run: pnpm --filter @oxleaf/admin exec playwright install chromium --with-deps --only-shell
       - run: pnpm format:check
       - run: pnpm lint
       - run: pnpm typecheck
