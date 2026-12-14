@@ -1,368 +1,200 @@
-//! The catch-up: a scheduled publish or unpublish whose time has come is executed before anybody
-//! reads around it (editorial-access.md 6.6, D-COST-03).
-//!
-//! The framework tasks of the scheduler run at minutes 0 to 2 of every hour. Between two runs the
-//! [`DueGate`] of the process runs the job `schedule.run_due` on the first request, generated
-//! command or `oxleaf:mcp` tool call after a due time: the global middleware [`CatchUpSchedules`]
-//! calls it for every HTTP request, the generated commands right before their dispatch or read,
-//! and `oxleaf:mcp` before each `tools/call`. The dispatcher, the reads and the query API never
-//! call it.
-//!
-//! What keeps it cheap: the gate keeps its last read of the next due time (or that nothing is
-//! scheduled) with the app-clock time of that read, and reads again only after 60 seconds, when
-//! the clock went back, or once that time has come and the job ran. So a request that finds
-//! nothing due runs no statement. `forget` drops the kept read when a `ScheduleLeaf` of this
-//! process commits; a generation number makes sure that a read in flight cannot bring the older
-//! answer back, and a read is kept from an after-commit callback, so a read made inside a caller's
-//! transaction is kept only when that transaction commits.
-//!
-//! The catch-up runs on the calling task and joins a transaction the caller has open there, like
-//! every action (D-FIT-07). It never fails and never unwinds into its caller: a failed read, a
-//! failed operation or a panic is reported, and the gate then reads and runs nothing for 60
-//! seconds of the app clock. The job delivers its events to the app's listeners that are not
-//! queued on that task, so it never waits for itself: a catch-up that one of them starts on the
-//! same task returns at once, and one on another task waits for the job at most 5 seconds.
+//! Check the database once per content request, generated command or stdio tool call.
+//! The process that scheduled a change can be another replica, a CLI or a long-lived agent.
+//! Only reads in the same request may share a result. Non-content routes do no extra work.
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex};
 
 use laravel::http::{Middleware, Next, Request, Response};
-use laravel::time::{SignedDuration, Timestamp};
+use laravel::time::SignedDuration;
+use tokio::sync::watch;
 
 use super::{due, store};
 use crate::action::{CatchUnwind, Dispatcher};
 use crate::clock::Clock;
-use crate::editorial::{ExecutedJob, JobOutcome, SchedulerRunner};
+use crate::editorial::{ExecutedJob, SchedulerRunner};
+use crate::storage::StorageError;
 
-/// How long a kept read decides alone: after it, the next catch-up reads again.
-const KEPT_FOR: SignedDuration = SignedDuration::from_secs(60);
-
-/// How long the gate reads and runs nothing after a failure.
-const PAUSE_AFTER_FAILURE: SignedDuration = SignedDuration::from_secs(60);
-
-/// How long a catch-up waits for the one that runs the job before it goes on without it: as long
-/// as a second process waits for SQLite's lock (storage.md 5.5 rule 8).
 const FLIGHT_WAIT: SignedDuration = SignedDuration::from_secs(5);
 
 tokio::task_local! {
-    /// Set on the task that runs the job, for as long as it runs: the job's events reach the
-    /// app's listeners that are not queued on that task, and a catch-up that such a listener
-    /// starts there (a generated command it runs in process) returns at once instead of waiting
-    /// for the flight its own task holds. A task-local of its own, not the framework's context:
-    /// a command run in process opens a context of its own (`laravel-rust-0.3.0/src/foundation/
-    /// console.rs:109-112`).
+    /// An inline listener can run a console command, which opens a new Laravel context on
+    /// the task that already holds the flight. The listener must not wait for itself.
     static RUNNING: ();
 }
 
-/// A boxed future the gate can poll inside `catch_unwind`.
 type Boxed<T> = Pin<Box<dyn Future<Output = T> + Send>>;
-
-/// The read of the next due time: the earliest pending time, or `None` without any schedule.
-type ReadNext = Arc<dyn Fn() -> Boxed<Result<Option<Timestamp>, crate::Error>> + Send + Sync>;
-
-/// The job the gate runs when something is due: `schedule.run_due`.
+type ReadNext = Arc<dyn Fn() -> Boxed<Result<store::NextDue, crate::Error>> + Send + Sync>;
 type RunJob = Arc<dyn Fn() -> Boxed<Vec<ExecutedJob>> + Send + Sync>;
 
-/// The global middleware that runs the catch-up of editorial-access.md 6.6 before the request
-/// goes on. `OxleafServiceProvider` appends it to the app's global middleware, so it runs after
-/// `HostResolver`, which refuses an unknown host before it, on every request the app serves: site
-/// pages, previews, the sitemap, the admin, `/mcp`, the asset endpoints and the app's own routes.
-/// The framework answers a health check before any middleware.
+/// Run scheduled changes before the admin or MCP handles a request. Editors must still be
+/// able to fix a broken schedule. Public reads check the outcome before serving content.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CatchUpSchedules;
 
 impl Middleware for CatchUpSchedules {
     async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
-        if let Some(gate) = DueGate::current().await
-            && !gate.skips(request.path())
-        {
-            gate.catch_up().await;
-        }
+        let _ = DueGate::before_read().await;
         Ok(next.run(request).await)
     }
 }
 
-/// The catch-up of one process: the kept read of the next due time, the generation number that
-/// `forget` raises, single flight and the pause after a failure. A singleton of the app's
-/// container, resolved at boot.
+/// One local job at a time. Database claims coordinate different processes.
 pub(crate) struct DueGate {
     clock: Arc<dyn Clock>,
     read_next: ReadNext,
     run_job: RunJob,
-    /// Behind a lock that a catch-up with nothing due only reads.
-    state: Arc<RwLock<State>>,
-    /// At most one catch-up runs the job at a time; the others wait for it at most 5 seconds,
-    /// then look again.
-    flight: tokio::sync::Mutex<()>,
-    /// Test mode: a request for a test-mode endpoint skips the catch-up (harness.md 5.5, 5.6).
-    skips_test_endpoints: bool,
+    flight: Mutex<Option<watch::Receiver<()>>>,
 }
 
-/// What the gate remembers between two catch-ups.
-#[derive(Debug, Default)]
-struct State {
-    /// The last read that was kept.
-    kept: Option<Kept>,
-    /// Raised by every `forget`: a read is kept only when it is still the one it started with.
-    generation: u64,
-    /// The app-clock time of the last failure.
-    failed_at: Option<Timestamp>,
-}
-
-/// A kept read: the next due time it found, or `None` when nothing was scheduled, and the
-/// app-clock time of the read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Kept {
-    next: Option<Timestamp>,
-    read_at: Timestamp,
-}
-
-/// What a catch-up does at a time, by what the gate remembers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Step {
-    /// Nothing is due, or the gate pauses after a failure: no statement.
-    Nothing,
-    /// The kept read is missing or too old: read again.
-    Read,
-    /// The kept read found a time that has come: run the job.
-    Run,
-}
-
-/// The app's gate, built from its clock, its dispatcher's reader and its scheduler runner.
-#[cfg(feature = "testing")]
-#[laravel::container::singleton]
-async fn due_gate(
-    clock: Arc<dyn Clock>,
-    dispatcher: Arc<Dispatcher>,
-    runner: Arc<SchedulerRunner>,
-    mode: laravel::config::Section<crate::install::TestModeConfig>,
-) -> laravel::Result<DueGate> {
-    Ok(DueGate::of_app(clock, dispatcher, runner, mode.on))
-}
-
-/// The app's gate, built from its clock, its dispatcher's reader and its scheduler runner.
-#[cfg(not(feature = "testing"))]
 #[laravel::container::singleton]
 async fn due_gate(
     clock: Arc<dyn Clock>,
     dispatcher: Arc<Dispatcher>,
     runner: Arc<SchedulerRunner>,
 ) -> laravel::Result<DueGate> {
-    Ok(DueGate::of_app(clock, dispatcher, runner, false))
+    let read_next: ReadNext = Arc::new(move || {
+        let dispatcher = Arc::clone(&dispatcher);
+        Box::pin(async move { store::next_due(&mut dispatcher.reader().exec()).await })
+    });
+    let run_job: RunJob = Arc::new(move || {
+        let runner = Arc::clone(&runner);
+        Box::pin(async move { runner.run_job(due::NAME).await })
+    });
+    Ok(DueGate::new(clock, read_next, run_job))
 }
 
 impl DueGate {
-    /// A gate that reads with `read_next` and runs `run_job`, with no kept read.
-    fn new(
-        clock: Arc<dyn Clock>,
-        read_next: ReadNext,
-        run_job: RunJob,
-        skips_test_endpoints: bool,
-    ) -> DueGate {
+    fn new(clock: Arc<dyn Clock>, read_next: ReadNext, run_job: RunJob) -> DueGate {
         DueGate {
             clock,
             read_next,
             run_job,
-            state: Arc::default(),
-            flight: tokio::sync::Mutex::new(()),
-            skips_test_endpoints,
+            flight: Mutex::new(None),
         }
     }
 
-    /// The gate of an app: it reads `oxleaf_schedules` on the dispatcher's connection and runs the
-    /// runner's job `schedule.run_due`.
-    fn of_app(
-        clock: Arc<dyn Clock>,
-        dispatcher: Arc<Dispatcher>,
-        runner: Arc<SchedulerRunner>,
-        test_mode: bool,
-    ) -> DueGate {
-        let read_next: ReadNext = Arc::new(move || {
-            let dispatcher = Arc::clone(&dispatcher);
-            Box::pin(async move { store::next_due(&mut dispatcher.reader().exec()).await })
-        });
-        let run_job: RunJob = Arc::new(move || {
-            let runner = Arc::clone(&runner);
-            Box::pin(async move { runner.run_job(due::NAME).await })
-        });
-        DueGate::new(clock, read_next, run_job, test_mode)
-    }
-
-    /// The gate of the running app; `None` in an app without one, such as an app without a
-    /// database connection.
-    pub(crate) async fn current() -> Option<Arc<DueGate>> {
-        laravel::resolve::<DueGate>().await.ok().map(Into::into)
-    }
-
-    /// Runs the catch-up of the running app, when it has a gate.
+    /// The console and stdio transport call this explicitly before each operation.
     pub(crate) async fn catch_up_current() {
-        if let Some(gate) = DueGate::current().await {
+        if let Ok(gate) = laravel::resolve::<DueGate>().await {
             gate.catch_up().await;
         }
     }
 
-    /// Whether a request for `path` skips the catch-up: in test mode, the paths of the test-mode
-    /// endpoints, which move the clock and run the scheduler without effects of their own.
-    #[cfg(feature = "testing")]
-    fn skips(&self, path: &str) -> bool {
-        self.skips_test_endpoints && crate::testing::endpoints::is_endpoint_path(path)
-    }
-
-    /// Whether a request for `path` skips the catch-up: never without test mode.
-    #[cfg(not(feature = "testing"))]
-    fn skips(&self, _path: &str) -> bool {
-        false
-    }
-
-    /// Executes every scheduled publish and unpublish due at the app clock's now, unless the kept
-    /// read says nothing is. Never fails and never unwinds: an error or a panic is reported, the
-    /// gate pauses for 60 seconds, and the caller goes on.
-    ///
-    /// A catch-up on the task that runs the job (from a listener of the job's events) returns at
-    /// once, and one that waits for another catch-up's job goes on after 5 seconds without
-    /// catching up.
-    pub(crate) async fn catch_up(&self) {
-        if RUNNING.try_with(|&()| ()).is_ok() || self.step(self.clock.now()) == Step::Nothing {
-            return;
-        }
-        let Ok(_flight) = laravel::task::timeout(FLIGHT_WAIT, self.flight.lock()).await else {
-            tracing::warn!(
-                target: "oxleaf",
-                "oxleaf: went on without the catch-up of scheduled changes, whose job another task \
-                 has been running for more than {} seconds",
-                FLIGHT_WAIT.as_secs()
-            );
-            return;
-        };
-        // Another catch-up may have run the job while this one waited.
-        let now = self.clock.now();
-        let mut step = self.step(now);
-        if step == Step::Read {
-            step = match self.read(now).await {
-                Some(Some(next)) if next <= now => Step::Run,
-                _ => Step::Nothing,
-            };
-        }
-        if step == Step::Run && RUNNING.scope((), self.run(now)).await {
-            self.read(self.clock.now()).await;
-        }
-    }
-
-    /// Forgets the kept read and raises the generation, so the next `catch_up` reads again and a
-    /// read in flight is discarded.
-    pub(crate) fn forget(&self) {
-        let mut state = exclusive(&self.state);
-        state.kept = None;
-        state.generation = state.generation.wrapping_add(1);
-    }
-
-    /// What a catch-up does at `now`.
-    fn step(&self, now: Timestamp) -> Step {
-        let state = shared(&self.state);
-        if let Some(failed_at) = state.failed_at
-            && now >= failed_at
-            && now.duration_since(failed_at) < PAUSE_AFTER_FAILURE
+    /// Public API calls outside HTTP can be inside an application's own transaction. Only
+    /// an HTTP request asks the framework to coalesce a check with the other reads in it.
+    pub(crate) async fn before_read() -> Result<(), StorageError> {
+        if RUNNING.try_with(|&()| ()).is_ok()
+            || !laravel::context::Context::current().is_some_and(|cx| cx.is_request())
         {
-            return Step::Nothing;
+            return Ok(());
         }
-        match state.kept {
-            Some(kept) if now >= kept.read_at && now.duration_since(kept.read_at) < KEPT_FOR => {
-                match kept.next {
-                    Some(next) if next <= now => Step::Run,
-                    _ => Step::Nothing,
+        if laravel::once(async || {
+            let gate = match laravel::resolve::<DueGate>().await {
+                Ok(gate) => gate,
+                Err(error) => {
+                    laravel::report(error);
+                    return false;
                 }
+            };
+            let safe = gate.catch_up().await;
+            if let Ok(runner) = laravel::resolve::<SchedulerRunner>().await {
+                RUNNING.scope((), runner.on_wake()).await;
             }
-            _ => Step::Read,
+            safe
+        })
+        .await
+        {
+            Ok(())
+        } else {
+            Err(StorageError::Busy)
         }
     }
 
-    /// Reads the next due time at `now` and keeps the read once what it read is committed, when no
-    /// `forget` overtook it. `None` when the read failed.
-    async fn read(&self, now: Timestamp) -> Option<Option<Timestamp>> {
-        let generation = shared(&self.state).generation;
-        let next = match CatchUnwind((self.read_next)()).await {
-            Ok(Ok(next)) => next,
-            Ok(Err(error)) => {
-                self.fail(
-                    now,
-                    &format!("the read of the next due time failed: {error}"),
-                );
-                return None;
-            }
-            Err(panic) => {
-                self.fail(
-                    now,
-                    &format!(
-                        "the read of the next due time panicked: {}",
-                        panic_message(&*panic)
-                    ),
-                );
-                return None;
+    /// Whether a public read is safe. A failed operation stays pending. A failed publish
+    /// alone keeps the previous live page, but serving an expired page would leak content.
+    async fn catch_up(&self) -> bool {
+        if RUNNING.try_with(|&()| ()).is_ok() {
+            return true;
+        }
+        let Some(next) = self.read().await else {
+            return false;
+        };
+        if !next.due(self.clock.now()) {
+            return true;
+        }
+
+        let deadline = match self.begin() {
+            Ok(deadline) => deadline,
+            Err(mut running) => {
+                // A notification means this job's shared wait expired. A closed channel
+                // means the job ended or was cancelled. In both cases check the database.
+                let timed_out = running.changed().await.is_ok();
+                return self.read().await.is_some_and(|next| {
+                    if timed_out {
+                        !next.due(self.clock.now())
+                    } else {
+                        !next.expired(self.clock.now())
+                    }
+                });
             }
         };
-        // Runs at once without a transaction; inside a caller's transaction once the outermost one
-        // has committed, and never after a rollback.
-        let state = Arc::clone(&self.state);
-        let kept = Kept { next, read_at: now };
-        let registered = laravel::db::after_commit(move || async move {
-            let mut state = exclusive(&state);
-            if state.generation == generation {
-                state.kept = Some(kept);
+
+        let job = RUNNING.scope((), CatchUnwind((self.run_job)()));
+        tokio::pin!(job);
+        let result = tokio::select! {
+            result = &mut job => result,
+            () = laravel::task::sleep(FLIGHT_WAIT) => {
+                deadline.send_replace(());
+                tracing::warn!(target: "oxleaf", "scheduled changes still running after 5 seconds");
+                job.await
             }
-            Ok(())
-        })
-        .await;
-        if let Err(error) = registered {
-            // The caller's transaction has rolled back: nothing is kept, and the next catch-up
-            // reads again.
-            tracing::debug!(target: "oxleaf", "oxleaf: the catch-up keeps no read: {error}");
+        };
+        drop(deadline);
+        if let Err(panic) = result {
+            report(&format!(
+                "the job {} panicked: {}",
+                due::NAME,
+                panic_message(&*panic)
+            ));
         }
-        Some(next)
+        // This also covers a failed selection, a claim lost to another process, and a
+        // pending publish that prevented an unpublish from being claimed.
+        self.read()
+            .await
+            .is_some_and(|next| !next.expired(self.clock.now()))
     }
 
-    /// Runs the job; `false` when it failed: an operation ended `failed`, which the job reported,
-    /// or the job panicked.
-    async fn run(&self, now: Timestamp) -> bool {
-        match CatchUnwind((self.run_job)()).await {
-            Ok(executed) => {
-                let failed = executed.iter().any(|job| job.outcome == JobOutcome::Failed);
-                if failed {
-                    // The job reported each failed operation; the gate only pauses.
-                    exclusive(&self.state).failed_at = Some(now);
-                }
-                !failed
-            }
-            Err(panic) => {
-                self.fail(
-                    now,
-                    &format!(
-                        "the job {} panicked, and what it had not committed is rolled back: {}",
-                        due::NAME,
-                        panic_message(&*panic)
-                    ),
-                );
-                false
-            }
+    /// Only the job owns the sender. Dropping it releases all readers, including on
+    /// cancellation. Keep the original receiver unread so late arrivals see the same deadline.
+    fn begin(&self) -> Result<watch::Sender<()>, watch::Receiver<()>> {
+        let mut flight = self.flight.lock().expect("the schedule flight");
+        if let Some(running) = flight.as_ref()
+            && running.has_changed().is_ok()
+        {
+            return Err(running.clone());
         }
+        let (deadline, running) = watch::channel(());
+        *flight = Some(running);
+        Ok(deadline)
     }
 
-    /// Reports a failure and pauses the gate from `now`.
-    fn fail(&self, now: Timestamp, message: &str) {
-        laravel::report(laravel::Error::msg(format!(
-            "oxleaf: the catch-up of scheduled changes pauses for 60 seconds: {message}"
-        )));
-        exclusive(&self.state).failed_at = Some(now);
+    async fn read(&self) -> Option<store::NextDue> {
+        match CatchUnwind((self.read_next)()).await {
+            Ok(Ok(next)) => return Some(next),
+            Ok(Err(error)) => report(&format!("the read of scheduled changes failed: {error}")),
+            Err(panic) => report(&format!(
+                "the read of scheduled changes panicked: {}",
+                panic_message(&*panic)
+            )),
+        }
+        None
     }
 }
 
-impl std::fmt::Debug for DueGate {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DueGate")
-            .field("state", &*shared(&self.state))
-            .field("skips_test_endpoints", &self.skips_test_endpoints)
-            .finish_non_exhaustive()
-    }
+fn report(message: &str) {
+    laravel::report(laravel::Error::msg(format!("oxleaf: {message}")));
 }
 
 /// The text of a caught panic.
@@ -374,19 +206,11 @@ fn panic_message(panic: &(dyn std::any::Any + Send)) -> &str {
         .unwrap_or("a panic without a message")
 }
 
-fn shared(state: &RwLock<State>) -> RwLockReadGuard<'_, State> {
-    state.read().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn exclusive(state: &RwLock<State>) -> RwLockWriteGuard<'_, State> {
-    state.write().unwrap_or_else(PoisonError::into_inner)
-}
-
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use laravel::time::Timestamp;
     use tokio::sync::Notify;
 
     use super::*;
@@ -423,16 +247,12 @@ mod tests {
         let next = next.map(at);
         Arc::new(move || {
             reads.fetch_add(1, Ordering::SeqCst);
-            Box::pin(async move { Ok(next) })
-        })
-    }
-
-    /// A job that counts its runs and executes nothing.
-    fn counted_job(runs: &Arc<AtomicUsize>) -> RunJob {
-        let runs = Arc::clone(runs);
-        Arc::new(move || {
-            runs.fetch_add(1, Ordering::SeqCst);
-            Box::pin(async { Vec::new() })
+            Box::pin(async move {
+                Ok(store::NextDue {
+                    next_publish: next,
+                    next_unpublish: None,
+                })
+            })
         })
     }
 
@@ -444,107 +264,7 @@ mod tests {
     }
 
     #[laravel::test]
-    async fn a_read_that_finds_no_schedule_is_kept_for_60_seconds() {
-        let clock = Arc::new(Moved(Mutex::new(at(NOW))));
-        let (reads, runs) = (Arc::default(), Arc::default());
-        let gate = DueGate::new(
-            clock.clone(),
-            counted_read(&reads, None),
-            counted_job(&runs),
-            false,
-        );
-
-        for _ in 0..3 {
-            gate.catch_up().await;
-        }
-        assert_eq!(reads.load(Ordering::SeqCst), 1);
-        clock.advance(59);
-        gate.catch_up().await;
-        assert_eq!(reads.load(Ordering::SeqCst), 1);
-        clock.advance(1);
-        gate.catch_up().await;
-
-        assert_eq!(reads.load(Ordering::SeqCst), 2);
-        assert_eq!(runs.load(Ordering::SeqCst), 0);
-    }
-
-    #[laravel::test]
-    async fn a_read_overtaken_by_forget_is_not_kept() {
-        let clock = Arc::new(Moved(Mutex::new(at(NOW))));
-        let reads = Arc::new(AtomicUsize::new(0));
-        let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
-        let read_next: ReadNext = {
-            let (reads, started, release) = (
-                Arc::clone(&reads),
-                Arc::clone(&started),
-                Arc::clone(&release),
-            );
-            Arc::new(move || {
-                let first = reads.fetch_add(1, Ordering::SeqCst) == 0;
-                let (started, release) = (Arc::clone(&started), Arc::clone(&release));
-                Box::pin(async move {
-                    if first {
-                        // The read is in flight when a `ScheduleLeaf` commits.
-                        started.notify_one();
-                        release.notified().await;
-                    }
-                    Ok(None)
-                })
-            })
-        };
-        let gate = DueGate::new(clock, read_next, counted_job(&Arc::default()), false);
-
-        tokio::join!(gate.catch_up(), async {
-            started.notified().await;
-            gate.forget();
-            release.notify_one();
-        });
-        gate.catch_up().await;
-        gate.catch_up().await;
-
-        // The first read was discarded, so the second catch-up read again; its read was kept.
-        assert_eq!(reads.load(Ordering::SeqCst), 2);
-    }
-
-    #[laravel::test]
-    async fn a_read_inside_a_transaction_that_rolls_back_is_not_kept() {
-        let app = TestApp::builder().configure(one_site).build().await;
-        let clock = Arc::new(Moved(Mutex::new(at(NOW))));
-        let (reads, runs) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-        let gate = Arc::new(DueGate::new(
-            clock,
-            counted_read(&reads, Some(DUE)),
-            counted_job(&runs),
-            false,
-        ));
-
-        let inside = Arc::clone(&gate);
-        let rolled_back = app
-            .scope(async move || {
-                laravel::db::transaction(async |_| {
-                    inside.catch_up().await;
-                    Err::<(), _>(laravel::Error::msg("the caller rolls back"))
-                })
-                .await
-            })
-            .await;
-        assert!(rolled_back.is_err());
-        assert_eq!(runs.load(Ordering::SeqCst), 1);
-        assert_eq!(shared(&gate.state).kept, None);
-
-        let outside = Arc::clone(&gate);
-        app.scope(async move || outside.catch_up().await).await;
-
-        // Nothing of the rolled-back transaction was kept: the next catch-up read again and ran
-        // the job again, and its own read was kept.
-        assert_eq!(runs.load(Ordering::SeqCst), 2);
-        assert_eq!(reads.load(Ordering::SeqCst), 4);
-        assert!(shared(&gate.state).kept.is_some());
-    }
-
-    #[laravel::test]
-    async fn a_job_that_panics_is_reported_pauses_the_gate_for_60_seconds_and_lets_the_caller_go_on()
-     {
+    async fn a_panicking_publish_is_reported_and_cannot_hide_a_later_schedule() {
         let reported = Arc::new(Mutex::new(Vec::<String>::new()));
         let reports = Arc::clone(&reported);
         let app = TestApp::builder()
@@ -570,7 +290,6 @@ mod tests {
             clock.clone(),
             counted_read(&reads, Some(DUE)),
             run_job,
-            false,
         ));
 
         let first = Arc::clone(&gate);
@@ -590,26 +309,38 @@ mod tests {
             "{reports:?}"
         );
 
-        // For 60 seconds nothing is read or run.
-        clock.advance(59);
-        let paused = Arc::clone(&gate);
-        app.scope(async move || paused.catch_up().await).await;
-        assert_eq!(
-            (reads.load(Ordering::SeqCst), runs.load(Ordering::SeqCst)),
-            (1, 1)
-        );
-
         clock.advance(1);
         let again = Arc::clone(&gate);
-        app.scope(async move || again.catch_up().await).await;
-        assert_eq!(
-            (reads.load(Ordering::SeqCst), runs.load(Ordering::SeqCst)),
-            (2, 2)
-        );
+        assert!(app.scope(async move || again.catch_up().await).await);
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
+        assert_eq!(reads.load(Ordering::SeqCst), 4);
     }
 
     #[laravel::test]
-    async fn a_catch_up_waits_for_the_running_one_at_most_5_seconds_and_goes_on() {
+    async fn a_nested_command_never_waits_for_its_own_job() {
+        let clock = Arc::new(Moved(Mutex::new(at(NOW))));
+        let reads = Arc::new(AtomicUsize::new(0));
+        let gate = Arc::<DueGate>::new_cyclic(|this| {
+            let this = this.clone();
+            let run: RunJob = Arc::new(move || {
+                let gate = this.upgrade().expect("outer gate");
+                Box::pin(async move {
+                    assert!(gate.catch_up().await);
+                    Vec::new()
+                })
+            });
+            DueGate::new(clock, counted_read(&reads, Some(DUE)), run)
+        });
+        assert!(
+            laravel::task::timeout(SignedDuration::from_secs(1), gate.catch_up())
+                .await
+                .expect("a nested command must not wait on the job it is running in")
+        );
+        assert_eq!(reads.load(Ordering::SeqCst), 2);
+    }
+
+    #[laravel::test]
+    async fn readers_share_one_five_second_wait_for_a_slow_job() {
         let clock = Arc::new(Moved(Mutex::new(at(NOW))));
         let (reads, runs) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
@@ -630,53 +361,32 @@ mod tests {
                 })
             })
         };
-        let gate = DueGate::new(clock, counted_read(&reads, Some(DUE)), run_job, false);
+        let gate = DueGate::new(clock, counted_read(&reads, Some(DUE)), run_job);
 
-        // A timer measures the wait, not a clock (AC-HARN-29): one of 5 seconds, started before
-        // the second catch-up, fires while that catch-up still waits. Its deadline is never later
-        // than the catch-up's own, and the biased select polls it first.
-        let waited = tokio::time::timeout(std::time::Duration::from_secs(30), async {
-            let ((), waited) = tokio::join!(gate.catch_up(), async {
-                started.notified().await;
-                let second = gate.catch_up();
-                tokio::pin!(second);
-                let waited = tokio::select! {
-                    biased;
-                    () = laravel::task::sleep(SignedDuration::from_secs(5)) => true,
-                    () = &mut second => false,
-                };
-                if waited {
-                    second.await;
-                }
-                release.notify_one();
-                waited
-            });
-            waited
-        })
-        .await
-        .expect("the second catch-up went on while the job still ran");
-
-        assert!(waited, "the second catch-up went on before 5 seconds");
-        assert_eq!(runs.load(Ordering::SeqCst), 1);
-    }
-
-    #[test]
-    fn only_the_test_endpoints_skip_the_catch_up_and_only_in_test_mode() {
-        let gate = |test_mode| {
-            DueGate::new(
-                Arc::new(Moved(Mutex::new(at(NOW)))),
-                counted_read(&Arc::default(), None),
-                counted_job(&Arc::default()),
-                test_mode,
-            )
+        // A late reader cannot start its own five-second wait. Timers measure both
+        // bounds without changing the app clock used for publication decisions.
+        let readers = async {
+            started.notified().await;
+            let second = gate.catch_up();
+            tokio::pin!(second);
+            tokio::select! {
+                () = laravel::task::sleep(SignedDuration::from_secs(4)) => {}
+                _ = &mut second => panic!("a reader stopped waiting too soon"),
+            }
+            assert!(
+                !laravel::task::timeout(SignedDuration::from_secs(2), second)
+                    .await
+                    .expect("the first reader was not released after five seconds")
+            );
+            assert!(
+                !laravel::task::timeout(SignedDuration::from_secs(1), gate.catch_up())
+                    .await
+                    .expect("a late reader waited again")
+            );
+            release.notify_one();
         };
-
-        let endpoint = format!("{}/scheduler/run", crate::testing::endpoints::PREFIX);
-        let beside = format!("{}ing", crate::testing::endpoints::PREFIX);
-
-        assert!(gate(true).skips(&endpoint));
-        assert!(!gate(true).skips(&beside));
-        assert!(!gate(true).skips("/spring-campaign"));
-        assert!(!gate(false).skips(&endpoint));
+        let (safe, ()) = tokio::join!(gate.catch_up(), readers);
+        assert!(safe);
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
     }
 }

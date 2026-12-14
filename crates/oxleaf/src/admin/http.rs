@@ -100,6 +100,12 @@ pub(crate) fn register(app: &mut laravel::container::Registrar, state: AdminStat
 fn routes(router: &mut laravel::routing::Router) {
     router.get("/admin/_static/{*path}", static_file);
     router
+        .middleware(crate::editorial::CatchUpSchedules)
+        .group(admin_routes);
+}
+
+fn admin_routes(router: &mut laravel::routing::Router) {
+    router
         .any("/admin/api/actions/{wire_name}", action)
         .middleware((Front::data(true), Authenticate::via::<AdminSessions>()));
     router

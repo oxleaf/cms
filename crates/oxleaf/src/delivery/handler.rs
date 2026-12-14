@@ -144,6 +144,8 @@ impl SiteHandler {
     ///
     /// When storage fails, and what a props extension returns.
     pub async fn resolve(&self, request: SiteRequest<'_>) -> Result<Resolution, Error> {
+        // Even an invalid or reserved path can render a 404 with live layout leaves.
+        crate::editorial::DueGate::before_read().await?;
         let mut path = request.path;
         if !path.starts_with('/') || path.contains("//") {
             return Ok(Resolution::NotFound);

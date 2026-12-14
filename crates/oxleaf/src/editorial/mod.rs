@@ -23,7 +23,7 @@
 //! which records a user as present and lists the other users who have the leaf open; and the
 //! [`SchedulerRunner`] with its list of jobs, among them `schedule.run_due`, which publishes and
 //! unpublishes what was scheduled once its time has come, as the user who scheduled it, and the
-//! global middleware [`CatchUpSchedules`], which runs that job on the first request after a due
+//! middleware [`CatchUpSchedules`], which runs that job on the first admin request after a due
 //! time, so a scheduled change takes effect before anybody reads around it. There are
 //! no locks: every write of a working draft carries the version it was based on and is refused as
 //! stale when another write came first, a scheduled time is claimed by the one run that executes

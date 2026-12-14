@@ -318,7 +318,7 @@ impl<T> LeafQuery<T> {
     /// for handles the app does not know, and a `StorageError` when the database fails.
     pub async fn get(mut self, src: impl Source) -> Result<Vec<Leaf<T>>, StorageError> {
         self.spec.load = Load::Documents;
-        let found = reads(&src).find(&self.spec).await?;
+        let found = reads(&src).await?.find(&self.spec).await?;
         Ok(self.leaves(found))
     }
 
@@ -338,7 +338,7 @@ impl<T> LeafQuery<T> {
     ///
     /// As [`get`](Self::get).
     pub async fn count(self, src: impl Source) -> Result<u64, StorageError> {
-        reads(&src).count(&self.spec).await
+        reads(&src).await?.count(&self.spec).await
     }
 
     /// Whether the query finds a leaf.
@@ -368,7 +368,7 @@ impl<T> LeafQuery<T> {
         per_page: u32,
     ) -> Result<Page<Leaf<T>>, StorageError> {
         self.spec.load = Load::Documents;
-        let (found, total) = paged(reads(&src), &mut self.spec, page, per_page).await?;
+        let (found, total) = paged(reads(&src).await?, &mut self.spec, page, per_page).await?;
         Ok(Page {
             items: self.leaves(found),
             total,
@@ -384,7 +384,7 @@ impl<T> LeafQuery<T> {
     /// As [`get`](Self::get).
     pub async fn summaries(mut self, src: impl Source) -> Result<Vec<LeafSummary>, StorageError> {
         self.spec.load = Load::Summaries;
-        Ok(reads(&src).find(&self.spec).await?.summaries)
+        Ok(reads(&src).await?.find(&self.spec).await?.summaries)
     }
 
     /// One page of the rows without documents, and their total, with the rules of
@@ -400,7 +400,7 @@ impl<T> LeafQuery<T> {
         per_page: u32,
     ) -> Result<Page<LeafSummary>, StorageError> {
         self.spec.load = Load::Summaries;
-        let (found, total) = paged(reads(&src), &mut self.spec, page, per_page).await?;
+        let (found, total) = paged(reads(&src).await?, &mut self.spec, page, per_page).await?;
         Ok(Page {
             items: found.summaries,
             total,

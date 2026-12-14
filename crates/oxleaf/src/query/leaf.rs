@@ -69,6 +69,7 @@ impl<T: ContentType> Leaf<T> {
         id: LeafId,
     ) -> Result<Option<Leaf<T>>, StorageError> {
         let stored = reads(&src)
+            .await?
             .load(id, site.site_handle(), Variant::Live)
             .await?;
         Ok(of_type(stored))
@@ -86,6 +87,7 @@ impl<T: ContentType> Leaf<T> {
         path: &str,
     ) -> Result<Option<Leaf<T>>, StorageError> {
         let stored = reads(&src)
+            .await?
             .resolve_path(site.site_handle(), path, Variant::Live)
             .await?;
         Ok(of_type(stored))
@@ -146,6 +148,7 @@ pub async fn by_path(
     variant: Variant,
 ) -> Result<Option<Leaf<Fields>>, StorageError> {
     let stored = reads(&src)
+        .await?
         .resolve_path(site.site_handle(), path, variant)
         .await?;
     Ok(stored.map(|stored| Leaf::from_stored(stored, raw)))
@@ -162,7 +165,7 @@ pub async fn ancestors(
     site: &(impl SiteKey + ?Sized),
     leaf: LeafId,
 ) -> Result<Vec<LeafSummary>, StorageError> {
-    reads(&src).ancestors(leaf, site.site_handle()).await
+    reads(&src).await?.ancestors(leaf, site.site_handle()).await
 }
 
 fn typed<T: ContentType>(fields: Fields) -> T {

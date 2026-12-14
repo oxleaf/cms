@@ -365,6 +365,8 @@ impl PropsBuilder {
         leaf: LeafId,
         variant: Variant,
     ) -> Result<Option<StoredLeaf>, Error> {
+        // An application's own route may request props without going through SiteHandler.
+        crate::editorial::DueGate::before_read().await?;
         let stored = self.storage.load(leaf, site.handle(), variant).await?;
         Ok(stored.filter(|stored| {
             variant == Variant::Live

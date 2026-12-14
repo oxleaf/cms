@@ -236,7 +236,8 @@ pub(crate) async fn take_of_leaves(tx: &mut Tx, leaves: &[LeafId]) -> Result<Vec
 /// Claims one due time of the schedule `id` inside the scope of `tx`: the time is set to null with
 /// a conditional update that matches only while it still holds `due`, the time the runner read.
 /// Returns whether this transaction claimed it; `false` means another runner did the work, or the
-/// schedule changed since it was read.
+/// schedule changed since it was read. An unpublish must never overtake a pending publish:
+/// another process might commit the scheduled snapshot after this operation otherwise.
 ///
 /// # Errors
 ///
@@ -253,7 +254,11 @@ pub(crate) async fn claim(tx: &mut Tx, id: i64, time: Time, due: Timestamp) -> R
             }
             Time::Unpublish => {
                 table
-                    .filter(col("id").eq(id) & col("unpublish_at").eq(due))
+                    .filter(
+                        col("id").eq(id)
+                            & col("unpublish_at").eq(due)
+                            & col("publish_at").is_null(),
+                    )
                     .update(values! { unpublish_at: Option::<Timestamp>::None })
                     .await
             }
@@ -301,38 +306,33 @@ pub(crate) async fn due(exec: &Exec<'_>, now: Timestamp) -> Result<Vec<Schedule>
     rows.into_iter().map(stored).collect()
 }
 
-/// The earliest pending time of every schedule, a publish or an unpublish, read through `exec` (the
-/// app's connection; inside a transaction its task has open, the read joins it); `None` when the
-/// table holds no schedule. One statement, whose two subqueries each read one index of the table,
-/// so it costs the same however many schedules are pending. Not counted among storage's own
-/// statements, like every statement of this table.
-///
-/// # Errors
-///
-/// The errors of the read.
-pub(crate) async fn next_due(exec: &mut Exec<'_>) -> Result<Option<Timestamp>, Error> {
-    // Two scalar subqueries rather than `MIN(a), MIN(b)` of one scan: SQLite answers a lone
-    // `MIN` of an indexed column from the index, and two aggregates in one query from a scan.
+/// The earliest publish and unpublish across all processes. The two scalar subqueries each
+/// use an index, including on SQLite where two minima in one aggregate would scan the table.
+pub(super) async fn next_due(exec: &mut Exec<'_>) -> Result<NextDue, Error> {
     const NEXT_DUE: &str = "SELECT (SELECT MIN(publish_at) FROM oxleaf_schedules) AS next_publish, \
                             (SELECT MIN(unpublish_at) FROM oxleaf_schedules) AS next_unpublish";
-    let row: Option<NextDueRow> = exec
-        .uncounted()
+    exec.uncounted()
         .fetch_optional(NEXT_DUE, Vec::new())
         .await
-        .map_err(Error::from)?;
-    Ok(
-        row.and_then(|row| match (row.next_publish, row.next_unpublish) {
-            (Some(publish), Some(unpublish)) => Some(publish.min(unpublish)),
-            (publish, unpublish) => publish.or(unpublish),
-        }),
-    )
+        .map_err(Error::from)?
+        .ok_or_else(|| internal("missing schedule minima"))
 }
 
-/// The two earliest times of [`next_due`].
-#[derive(FromRow)]
-struct NextDueRow {
-    next_publish: Option<Timestamp>,
-    next_unpublish: Option<Timestamp>,
+/// Separate minima let us distinguish a delayed publication from expired public content.
+#[derive(FromRow, Clone, Copy, Default)]
+pub(super) struct NextDue {
+    pub(super) next_publish: Option<Timestamp>,
+    pub(super) next_unpublish: Option<Timestamp>,
+}
+
+impl NextDue {
+    pub(super) fn expired(self, now: Timestamp) -> bool {
+        self.next_unpublish.is_some_and(|at| at <= now)
+    }
+
+    pub(super) fn due(self, now: Timestamp) -> bool {
+        self.expired(now) || self.next_publish.is_some_and(|at| at <= now)
+    }
 }
 
 /// The schedules of the localizations `keys` (leaf and site), read through `exec` (the app's

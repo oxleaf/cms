@@ -20,7 +20,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use laravel::time::Timestamp;
+use laravel::time::{SignedDuration, Timestamp};
 use serde::Serialize;
 
 use crate::action::Dispatcher;
@@ -115,6 +115,7 @@ async fn scheduler_runner(
 /// Runs the scheduled jobs: a singleton of the app's container.
 pub struct SchedulerRunner {
     clock: Arc<dyn Clock>,
+    wake_hour: tokio::sync::Mutex<Option<i64>>,
     /// The jobs of [`FIXED_ORDER`] that exist so far, in that order.
     fixed: Vec<Box<dyn ScheduledJob>>,
     /// The other jobs, in the order they were added.
@@ -171,6 +172,7 @@ impl SchedulerRunner {
     pub(crate) fn new(clock: Arc<dyn Clock>) -> SchedulerRunner {
         SchedulerRunner {
             clock,
+            wake_hour: tokio::sync::Mutex::new(None),
             fixed: Vec::new(),
             others: Vec::new(),
         }
@@ -219,6 +221,47 @@ impl SchedulerRunner {
             Some(job) => job.run(now).await,
             None => Vec::new(),
         }
+    }
+
+    /// A restored fixture has an empty cache and a clock of its own.
+    #[cfg(feature = "testing")]
+    pub(crate) async fn reset_wake_hour(&self) {
+        *self.wake_hour.lock().await = None;
+    }
+
+    /// The first content request of the hour tries each housekeeping task. Other requests
+    /// go straight through. A cancelled check or failed cache connection can be retried.
+    pub(crate) async fn on_wake(&self) {
+        let hour = self.clock.now().as_second().div_euclid(3600);
+        let Ok(mut last) = self.wake_hour.try_lock() else {
+            return;
+        };
+        if *last == Some(hour) {
+            return;
+        }
+        for job in OXLEAF_JOBS {
+            if job.name != super::schedule::due::NAME
+                && let Err(error) = self.run_task(job.name).await
+            {
+                laravel::report(error);
+                return;
+            }
+        }
+        *last = Some(hour);
+    }
+
+    /// Task and wake share a claim per UTC hour. Including the hour in the key keeps a claim
+    /// made just before the boundary from suppressing the next hour's work.
+    pub(crate) async fn run_task(&self, name: &str) -> laravel::Result<()> {
+        if name != super::schedule::due::NAME {
+            let hour = self.clock.now().as_second().div_euclid(3600);
+            let key = format!("oxleaf:housekeeping:{name}:{hour}");
+            if !laravel::cache::add(&key, true, SignedDuration::from_secs(3600)).await? {
+                return Ok(());
+            }
+        }
+        self.run_job(name).await;
+        Ok(())
     }
 
     /// The names of the jobs in the order a run runs them.
@@ -337,6 +380,53 @@ mod tests {
                 "site": "demo-en",
                 "outcome": "done",
             })
+        );
+    }
+
+    #[cfg(feature = "testing")]
+    #[laravel::test]
+    async fn wakes_and_the_scheduler_share_claims_only_within_the_same_utc_hour() {
+        let app = crate::testing::TestApp::fixture(crate::testing::Fixture::Ux).await;
+        let log = Log::default();
+        let process = |now: &str| {
+            let mut runner = SchedulerRunner::new(Arc::new(Fixed(now.parse().expect("time"))));
+            for job in OXLEAF_JOBS {
+                runner.add(Box::new(Recorder {
+                    name: job.name,
+                    log: log.clone(),
+                    reports: false,
+                }));
+            }
+            runner
+        };
+        let first = process("2026-12-08T09:59:59.999Z");
+        let replica = process("2026-12-08T09:59:59.999Z");
+        let next = process("2026-12-08T10:00:00Z");
+        app.scope(async || {
+            first.run_task("auth.prune").await.expect("regular task");
+            first.on_wake().await;
+            first.on_wake().await;
+            replica.on_wake().await;
+            next.on_wake().await;
+            next.run_task("trash.purge").await.expect("regular task");
+        })
+        .await;
+        let called: Vec<_> = log
+            .lock()
+            .expect("log")
+            .iter()
+            .map(|(name, _)| *name)
+            .collect();
+        assert_eq!(
+            called,
+            [
+                "auth.prune",
+                "trash.purge",
+                "uploads.sweep",
+                "trash.purge",
+                "auth.prune",
+                "uploads.sweep"
+            ]
         );
     }
 
