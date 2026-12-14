@@ -1,0 +1,107 @@
+# Publishes a release when a maintainer pushes a tag `v*`; the release-tag ruleset lets only admins
+# create one. The crates go to crates.io and the packages to npm through trusted publishing: both
+# registries trust this workflow by name, so no token is stored anywhere.
+#
+# A pull request that changes this file runs the same steps as a dry run, which publishes nothing.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [".github/workflows/release.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: always
+  DRY_RUN: ${{ github.event_name != 'push' }}
+
+jobs:
+  publish:
+    name: Publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      # The registries' trusted publishing reads the workflow's OIDC token.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Check the version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          for manifest in packages/*/package.json; do
+            package_version=$(node -p "require('./$manifest').version")
+            if [ "$package_version" != "$version" ]; then
+              echo "$manifest has version $package_version, the Cargo workspace $version"
+              exit 1
+            fi
+          done
+          if [ "$DRY_RUN" = false ] && [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+            echo "The tag $GITHUB_REF_NAME does not match the version $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >>"$GITHUB_ENV"
+      - run: pnpm install --frozen-lockfile
+      # The crate embeds the admin bundle, and the packages publish their build output.
+      - run: pnpm build
+      - run: rustup toolchain install
+      - name: Authenticate with crates.io
+        id: crates-io
+        if: env.DRY_RUN == 'false'
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - name: Publish the crates
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
+        run: |
+          # The admin bundle is build output that git ignores, so the tree counts as dirty.
+          flags=(--locked --allow-dirty -p oxleaf-macros -p oxleaf)
+          if [ "$DRY_RUN" = true ]; then
+            cargo publish --dry-run "${flags[@]}"
+          else
+            cargo publish "${flags[@]}"
+          fi
+      - name: Publish the npm packages
+        run: |
+          mkdir -p target/npm
+          for dir in packages/core packages/vue packages/react; do
+            # pnpm pack turns the workspace:* ranges into the released version.
+            (cd "$dir" && pnpm pack --pack-destination "$GITHUB_WORKSPACE/target/npm")
+          done
+          for tarball in target/npm/*.tgz; do
+            name=$(tar -xOzf "$tarball" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).name')
+            # Until the package has a stable version, every release is `latest`; after that a
+            # pre-release is `next`.
+            tag=latest
+            case "$VERSION" in
+              *-*)
+                if npm view "$name" versions --json 2>/dev/null |
+                  node -e 'const v = [].concat(JSON.parse(require("fs").readFileSync(0, "utf8") || "[]")); process.exit(v.some((x) => !x.includes("-")) ? 0 : 1)'; then
+                  tag=next
+                fi
+                ;;
+            esac
+            if [ "$DRY_RUN" = true ]; then
+              npm publish "$tarball" --access public --tag "$tag" --dry-run
+            else
+              npm publish "$tarball" --access public --tag "$tag"
+            fi
+          done
