@@ -1,0 +1,4 @@
+# Who reviews what. GitHub asks the owners of the changed files for a review when a pull request
+# opens. The team must be visible and have write access to this repository.
+
+* @oxleaf/maintainers

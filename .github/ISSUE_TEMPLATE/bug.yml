@@ -1,0 +1,96 @@
+name: Bug
+description: Something in Oxleaf does not work as it should.
+labels: ["kind/bug", "status/needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time to report this.
+
+        **Security problems never go in an issue.** Report them privately instead: [open a private report](https://github.com/oxleaf/cms/security/advisories/new).
+
+        Issues are for bugs and performance problems. Feature ideas are not taken as issues; see the [roadmap](https://github.com/oxleaf/cms/blob/main/ROADMAP.md) and the [vision](https://github.com/oxleaf/cms/blob/main/VISION.md).
+  - type: input
+    id: version
+    attributes:
+      label: Oxleaf version
+      description: The git tag or commit your site uses.
+      placeholder: v0.1.0-alpha.2
+    validations:
+      required: true
+  - type: dropdown
+    id: database
+    attributes:
+      label: Database
+      options:
+        - PostgreSQL
+        - SQLite
+        - Both
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where does it happen?
+      multiple: true
+      options:
+        - Admin
+        - CLI
+        - MCP
+        - Site rendering with Inertia Vue
+        - Site rendering with Inertia React
+        - Site rendering with minijinja
+        - Assets and image transforms
+        - Starter kit or deploy
+        - Somewhere else
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did and what you saw. Screenshots help for the admin.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The fewest steps that show the problem. A small public repository or a failing test helps most.
+      placeholder: |
+        1. Declare a content type with ...
+        2. Run `cargo run -- oxleaf:...`
+        3. See ...
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system, `rustc --version`, `node --version`, and where the site runs.
+      placeholder: |
+        macOS 26.1, rustc 1.99.0, Node 26.14.0, local
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant log output, if any. Remove keys and personal data first.
+      render: shell
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you submit
+      options:
+        - label: I searched the open and closed issues for this problem.
+          required: true
+        - label: This is not a security vulnerability.
+          required: true

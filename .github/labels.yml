@@ -1,0 +1,82 @@
+# The labels of oxleaf/cms. This file is the source of truth: change a label here first.
+#
+# Format: a list of `name`, `color` (6 hex digits) and `description`. `from_name` renames an existing
+# label, so issues that carry it keep it. The format is the one crazy-max/ghaction-github-labeler
+# reads; the proposal also shows how to apply it once with `gh label create --force`.
+#
+# GitHub default labels that are not listed here are deleted when the list is applied:
+# duplicate, invalid and wontfix (an issue is closed as "Duplicate" or "Not planned" instead),
+# help wanted (status/accepted says a pull request is welcome), question (questions are not issues)
+# and accessibility (an accessibility problem is a kind/bug).
+#
+# One colour per prefix, taken from the Oxleaf palette where it reads well as a label.
+
+# kind: what the issue or pull request is. Exactly one.
+- name: kind/bug
+  from_name: bug
+  color: A9481E
+  description: Does not work as documented or as the code intends.
+- name: kind/performance
+  color: A9481E
+  description: "Too slow or too heavy: time, memory, binary or bundle size."
+- name: kind/docs
+  from_name: documentation
+  color: A9481E
+  description: README, rustdoc or other written guidance.
+- name: kind/chore
+  color: A9481E
+  description: CI, dependencies, refactors or tests, with no change in behaviour.
+- name: kind/feature
+  from_name: enhancement
+  color: A9481E
+  description: New behaviour. Designed by the maintainers; see CONTRIBUTING.md.
+
+# area: where in Oxleaf. One or more.
+- name: area/content
+  color: 3F8F7F
+  description: Content model, storage, queries, search, revisions, publishing, sites.
+- name: area/actions
+  color: 3F8F7F
+  description: Action layer, CLI, MCP, users, permissions, audit log, extension API.
+- name: area/admin
+  color: 3F8F7F
+  description: The admin app and its screens.
+- name: area/assets
+  color: 3F8F7F
+  description: Asset library and image transforms.
+- name: area/delivery
+  color: 3F8F7F
+  description: Site delivery, renderers, SEO, redirects and the @oxleaf packages.
+- name: area/starter
+  color: 3F8F7F
+  description: The starter kit and deploying a site.
+
+# priority: only when it is more urgent than normal. No label means normal.
+- name: priority/critical
+  color: 2B1A12
+  description: Data loss or a site that cannot run, with no workaround.
+- name: priority/high
+  color: 2B1A12
+  description: Breaks a common task; a workaround exists.
+
+# status: where the issue or pull request stands. At most one.
+- name: status/needs-triage
+  color: D8D2C8
+  description: A maintainer has not looked at this yet.
+- name: status/needs-repro
+  color: D8D2C8
+  description: Needs steps or a repository that show the problem.
+- name: status/accepted
+  color: D8D2C8
+  description: Agreed by the maintainers. A pull request is welcome.
+- name: status/blocked
+  color: D8D2C8
+  description: Waits on something else, named in a comment.
+- name: status/waiting-on-author
+  color: D8D2C8
+  description: Waits on the person who opened it.
+
+# Kept without a prefix: GitHub fills the repository's contribute page from this exact name.
+- name: good first issue
+  color: 7057FF
+  description: A small, well-described fix for a first contribution.

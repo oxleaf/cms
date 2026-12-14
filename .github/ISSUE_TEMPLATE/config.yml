@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/oxleaf/cms/security/advisories/new
+    about: Never in a public issue. This opens a private report that only the maintainers see.
+  - name: Feature idea
+    url: https://github.com/oxleaf/cms/blob/main/ROADMAP.md
+    about: The maintainers design new features and list them on the roadmap. Issues are for bugs and performance.
+  - name: Questions and support
+    url: https://github.com/oxleaf/cms/blob/main/CONTRIBUTING.md
+    about: Oxleaf is free and open source and comes as is. There is no support; issues are for bugs and performance.
+  - name: What Oxleaf is and is not
+    url: https://github.com/oxleaf/cms/blob/main/VISION.md
+    about: Read this before you propose a change in behaviour.

@@ -38,19 +38,20 @@ Oxleaf is a lightweight, agent-first CMS built on [Laravel Rust](https://crates.
 
 ## Status
 
-Oxleaf is being built toward a first beta. [ROADMAP.md](ROADMAP.md) lists what the beta contains and
-the order it is built in.
+Oxleaf `0.1.0-alpha` is out: the crates `oxleaf` and `oxleaf-macros` on
+[crates.io](https://crates.io/crates/oxleaf), and `@oxleaf/core`, `@oxleaf/vue` and `@oxleaf/react`
+on npm. [oxleaf.dev](https://oxleaf.dev) runs on it. The first beta is next: [ROADMAP.md](ROADMAP.md)
+lists what it contains, and [VISION.md](VISION.md) what Oxleaf is and will not become.
 
-The `0.0.x` packages on [crates.io](https://crates.io/crates/oxleaf) and
-[npm](https://www.npmjs.com/package/oxleaf) only print their version and links to the project. The CMS
-itself arrives with `0.1`.
+The `0.0.x` packages on crates.io and npm are name placeholders that only print links to the
+project.
 
 ## Contributing
 
-**Contributions are not accepted yet.** While the foundations are being built, pull requests are
-limited to the maintainers. You are welcome to
-[open an issue](https://github.com/oxleaf/cms/issues) with a question or an idea. See
-[CONTRIBUTING.md](CONTRIBUTING.md).
+Bug fixes and performance improvements are welcome. A pull request for a new feature without prior
+agreement is closed. Read [CONTRIBUTING.md](CONTRIBUTING.md) first, and
+[report a bug or a performance problem](https://github.com/oxleaf/cms/issues/new/choose) with one of
+the issue forms. Security problems go through a private report: see [SECURITY.md](SECURITY.md).
 
 ## License
 
