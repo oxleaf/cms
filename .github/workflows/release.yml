@@ -72,12 +72,26 @@ jobs:
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
         run: |
+          # A crate version can be published only once, so a rerun after a partial release skips
+          # what is out already. A dry run still packages and builds every crate.
+          packages=()
+          for crate in oxleaf-macros oxleaf; do
+            if curl -sf -o /dev/null -A "oxleaf-release (https://github.com/oxleaf/cms)" \
+              "https://crates.io/api/v1/crates/$crate/$VERSION"; then
+              echo "$crate $VERSION is on crates.io already"
+              if [ "$DRY_RUN" = true ]; then packages+=(-p "$crate"); fi
+            else
+              packages+=(-p "$crate")
+            fi
+          done
+          if [ ${#packages[@]} -eq 0 ]; then
+            exit 0
+          fi
           # The admin bundle is build output that git ignores, so the tree counts as dirty.
-          flags=(--locked --allow-dirty -p oxleaf-macros -p oxleaf)
           if [ "$DRY_RUN" = true ]; then
-            cargo publish --dry-run "${flags[@]}"
+            cargo publish --dry-run --locked --allow-dirty "${packages[@]}"
           else
-            cargo publish "${flags[@]}"
+            cargo publish --locked --allow-dirty "${packages[@]}"
           fi
       - name: Publish the npm packages
         run: |
@@ -88,6 +102,11 @@ jobs:
           done
           for tarball in target/npm/*.tgz; do
             name=$(tar -xOzf "$tarball" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0)).name')
+            # A rerun after a partial release skips what is out already.
+            if [ "$(npm view "$name@$VERSION" version 2>/dev/null)" = "$VERSION" ]; then
+              echo "$name@$VERSION is on npm already"
+              if [ "$DRY_RUN" = false ]; then continue; fi
+            fi
             # Until the package has a stable version, every release is `latest`; after that a
             # pre-release is `next`.
             tag=latest
