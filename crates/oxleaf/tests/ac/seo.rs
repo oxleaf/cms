@@ -84,6 +84,7 @@ fn absolute(url: &str) -> String {
 async fn head_app() -> TestApp {
     TestApp::builder()
         .fixture(Fixture::Ux)
+        .env("APP_ENV", "production")
         .renderer(PropsJsonRenderer::new().head_page())
         .build()
         .await
@@ -194,7 +195,11 @@ async fn ac_seo_02_a_meta_title_longer_than_60_is_refused() {
 
 #[laravel::test]
 async fn ac_seo_03_seo_falls_back_to_the_leaf() {
-    let app = TestApp::fixture(Fixture::Ux).await;
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .env("APP_ENV", "production")
+        .build()
+        .await;
 
     let hello = props(&app, "leaf.helloOxleaf", "demo-en").await;
     let about = props(&app, "leaf.about", "demo-en").await;
@@ -211,7 +216,11 @@ async fn ac_seo_03_seo_falls_back_to_the_leaf() {
 
 #[laravel::test]
 async fn ac_seo_04_seo_takes_the_trimmed_meta_values_and_the_og_image() {
-    let app = TestApp::fixture(Fixture::Ux).await;
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .env("APP_ENV", "production")
+        .build()
+        .await;
     publish_team_seo(&app).await;
 
     let about = props(&app, "leaf.about", "demo-en").await;
@@ -443,6 +452,7 @@ async fn ac_seo_11_hreflang_skips_a_repeated_locale_and_adds_x_default() {
 #[laravel::test]
 async fn ac_seo_09_a_minijinja_layout_renders_the_head_with_head() {
     let app = delivery_mini::with_renderer(oxleaf::render::minijinja::renderer())
+        .env("APP_ENV", "production")
         .views(&crate::mj::MINI_TEMPLATES)
         .views(&[(
             "page.html",

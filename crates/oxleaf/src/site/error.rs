@@ -54,6 +54,7 @@ pub(crate) mod code {
     pub(crate) const LOCALE_MISSING: &str = "site.locale_missing";
     pub(crate) const LOCALE_INVALID: &str = "site.locale_invalid";
     pub(crate) const PREFIX_INVALID: &str = "site.prefix_invalid";
+    pub(crate) const ROBOTS_INVALID: &str = "site.robots_invalid";
     pub(crate) const PREFIX_RESERVED: &str = "site.prefix_reserved";
     pub(crate) const FOLLOWS_UNKNOWN: &str = "site.follows_unknown";
     pub(crate) const FOLLOWS_OTHER_GROUP: &str = "site.follows_other_group";

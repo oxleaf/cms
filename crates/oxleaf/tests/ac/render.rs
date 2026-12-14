@@ -897,7 +897,11 @@ async fn leaf_refs_keep_the_input_order_and_leave_out_what_does_not_resolve() {
 
 #[laravel::test]
 async fn the_seo_member_falls_back_to_the_leaf() {
-    let app = TestApp::fixture(Fixture::Ux).await;
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .env("APP_ENV", "production")
+        .build()
+        .await;
 
     let hello = props(&app, "leaf.helloOxleaf", "demo-en").await;
     let about = props(&app, "leaf.about", "demo-en").await;

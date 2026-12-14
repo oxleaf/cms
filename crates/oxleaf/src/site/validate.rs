@@ -276,6 +276,13 @@ pub(crate) fn build_registry(
                     ),
                 ));
             }
+            if let Err(message) = site.robots.validate() {
+                errors.push(SiteConfigError::site(
+                    code::ROBOTS_INVALID,
+                    site_handle,
+                    format!("site {site_handle:?}: {message}"),
+                ));
+            }
             if let Some(followed) = site.declared_follows() {
                 errors.extend(follows_error(site_handle, handle, followed, &every_site));
             }

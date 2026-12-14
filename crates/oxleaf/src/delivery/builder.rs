@@ -17,7 +17,7 @@ use super::props::{
     SeoProps, SiteProps,
 };
 use super::renderer::Delivery;
-use super::seo::{SeoInput, derive_seo};
+use super::seo::{NO_INDEX, SeoInput, derive_seo};
 use crate::action::{Error, ErrorData, ErrorKind};
 use crate::id::{AssetId, LeafId};
 use crate::schema::{FieldType, Fields, RefTarget, SchemaDescription};
@@ -668,14 +668,18 @@ impl PropsBuilder {
                 Some(PropValue::Struct(fields)) => Some(fields),
                 _ => None,
             });
-        derive_seo(SeoInput {
+        let mut props = derive_seo(SeoInput {
             title: &data.leaf.title,
             canonical: data.leaf.url.as_deref(),
             preview,
             seo,
             og_image_transform: self.delivery.og_transform(),
             site_origin: site.origin(),
-        })
+        });
+        if !laravel::config().app.env.is_production() {
+            props.robots = Some(NO_INDEX.to_owned());
+        }
+        props
     }
 }
 

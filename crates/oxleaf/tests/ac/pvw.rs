@@ -136,6 +136,7 @@ async fn ac_pvw_03_a_preview_request_renders_the_working_draft() {
     let response = fetch(&app, &url).await;
 
     assert_eq!(response.status, 200, "{}", response.text());
+    assert_eq!(response.header("x-robots-tag"), Some("noindex, nofollow"));
     let props = response.json();
     assert_eq!(props["fields"]["summary"], "Updated by the content agent.");
     assert_eq!(props["seo"]["robots"], "noindex");
@@ -154,7 +155,11 @@ async fn ac_pvw_03_a_preview_request_renders_the_working_draft() {
 
 #[laravel::test]
 async fn ac_pvw_04_only_a_preview_response_may_be_framed_by_the_admin() {
-    let app = TestApp::fixture(Fixture::Ux).await;
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .env("APP_ENV", "production")
+        .build()
+        .await;
     let url = url_of(&app, "leaf.about", "demo-en").await;
     let admin = admin_origin(&app);
 

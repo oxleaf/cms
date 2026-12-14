@@ -28,6 +28,7 @@ mod origin;
 pub(crate) mod panel_paths;
 mod references;
 mod registry;
+mod robots;
 pub mod shared;
 pub mod translate;
 pub mod tree;
@@ -48,6 +49,8 @@ pub use self::localization::{LocalizationInfo, LocalizationState, localizations}
 pub(crate) use self::origin::{PathRule, parse_origin, route_domain};
 pub use self::references::{LeafOnSite, check_reference_groups, resolve_leaf};
 pub use self::registry::{Site, SiteGroup, SiteRegistry};
+pub use self::robots::RobotsRules;
+pub(crate) use self::robots::register as register_robots;
 pub(crate) use self::validate::url_variable;
 pub(crate) use self::validate::{SiteEnvironment, build_registry, configured_admin_origin};
 pub(crate) use self::validate::{canonical_locale, is_type_handle};
@@ -136,6 +139,7 @@ pub struct SiteBuilder {
     locale: Option<String>,
     prefix: Option<String>,
     follows: Option<String>,
+    robots: RobotsRules,
 }
 
 impl SiteBuilder {
@@ -146,6 +150,7 @@ impl SiteBuilder {
             locale: None,
             prefix: None,
             follows: None,
+            robots: RobotsRules::default(),
         }
     }
 
@@ -175,6 +180,13 @@ impl SiteBuilder {
     #[must_use]
     pub fn follows(mut self, site: &str) -> Self {
         self.follows = Some(site.to_owned());
+        self
+    }
+
+    /// Add crawler rules to the production robots.txt served at the root of this site's host.
+    #[must_use]
+    pub fn robots(mut self, rules: RobotsRules) -> Self {
+        self.robots = rules;
         self
     }
 
