@@ -1,10 +1,13 @@
 //! MJ: the minijinja adapter and its helpers, on `DeliveryMini` with the mini templates and on the
 //! UX fixture with view files of the test's own. Every request test runs on both databases.
 
-use oxleaf::delivery::{PreviewMode, Renderer as _};
+use oxleaf::Error;
+use oxleaf::delivery::{
+    BoxFuture, LeafProps, PreviewMode, PropsContext, PropsExtension, Renderer as _,
+};
 use oxleaf::render::minijinja;
 use oxleaf::testing::{Fixture, HtmlPage, TestApp, TestAppBuilder, TestResponse};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::schemas::delivery_mini::{self, FirstExtension, SecondExtension};
 
@@ -344,6 +347,75 @@ async fn a_block_view_sees_the_page_variables_and_the_filter_takes_an_image_tran
              <p>Hi <strong>there</strong></p>",
             delivery_mini::uid(1),
             delivery_mini::uid(2)
+        )
+    );
+}
+
+/// `data` that never passed `resolve`: a document with a script link, a size that is not a number
+/// and 40 nested blockquotes, and a link with a script `href`.
+struct UnresolvedExtension;
+
+impl PropsExtension for UnresolvedExtension {
+    fn extend<'a>(
+        &'a self,
+        _cx: &'a PropsContext<'a>,
+        _props: &'a LeafProps,
+    ) -> BoxFuture<'a, Result<Map<String, Value>, Error>> {
+        let mut nested =
+            json!({ "type": "paragraph", "content": [{ "type": "text", "text": "deep" }] });
+        for _ in 0..40 {
+            nested = json!({ "type": "blockquote", "content": [nested] });
+        }
+        let data = json!({
+            "doc": {
+                "type": "doc",
+                "content": [
+                    { "type": "paragraph", "content": [{
+                        "type": "text",
+                        "text": "click",
+                        "marks": [{
+                            "type": "link",
+                            "attrs": { "href": "javascript:alert(1)", "new_tab": true }
+                        }]
+                    }] },
+                    { "type": "image", "attrs": { "asset": {
+                        "url": "/a.png", "alt": "", "width": "1\" onerror=\"alert(1)", "height": 10
+                    } } },
+                    nested
+                ]
+            },
+            "link": { "href": " javascript:alert(1)" }
+        });
+        Box::pin(async move {
+            let Value::Object(data) = data else {
+                unreachable!("an object literal")
+            };
+            Ok(data)
+        })
+    }
+}
+
+#[laravel::test]
+async fn ac_mj_15_the_markup_helpers_stay_safe_for_data_that_never_passed_resolve() {
+    let app = mini(Some(
+        "{{ data.doc|oxleaf_richtext }}<a {{ oxleaf_link_attrs(data.link) }}>x</a>",
+    ))
+    .delivery(|delivery| {
+        delivery.extend("page", UnresolvedExtension);
+    })
+    .build()
+    .await;
+    delivery_mini::content(&app).await;
+
+    let response = get(&app, "mini-en", "/hello").await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    assert_eq!(
+        response.text(),
+        format!(
+            "<p>click</p><img src=\"/a.png\" height=\"10\" alt=\"\" loading=\"lazy\">{}{}<a >x</a>",
+            "<blockquote>".repeat(32),
+            "</blockquote>".repeat(32)
         )
     );
 }

@@ -5,7 +5,7 @@ use laravel::view::minijinja::value::{Kwargs, Rest};
 use laravel::view::minijinja::{Environment, Error, ErrorKind, State, Value};
 use serde_json::Value as Json;
 
-use crate::delivery::{RenderOptions, RichText};
+use crate::delivery::{RenderOptions, RichText, UrlPolicy, sanitize_url};
 
 /// Adds the helpers to the environment. Their names start with `oxleaf_`, so they do not take the
 /// place of an app's own helper.
@@ -167,11 +167,16 @@ fn image_url(asset: Value, transform: Option<String>, kwargs: Kwargs) -> Result<
 }
 
 /// The attributes of a link: `href`, and `target` and `rel` for a link that opens a new tab.
+/// Nothing for a link whose `href` [`sanitize_url`] refuses.
 fn link_attrs(link: &Json) -> String {
-    let Some(href) = link.get("href").and_then(Json::as_str) else {
+    let Some(href) = link
+        .get("href")
+        .and_then(Json::as_str)
+        .and_then(|href| sanitize_url(href, UrlPolicy::Link))
+    else {
         return String::new();
     };
-    let mut attrs = format!("href=\"{}\"", escape(href));
+    let mut attrs = format!("href=\"{}\"", escape(&href));
     if link.get("new_tab").and_then(Json::as_bool) == Some(true) {
         attrs.push_str(" target=\"_blank\" rel=\"noopener noreferrer\"");
     }
