@@ -1,6 +1,6 @@
 ---
 name: oxleaf-vue-site
-description: Render Oxleaf pages, blocks, links and images in Vue, change layouts or live preview, or localize site interface text.
+description: Render Oxleaf pages, blocks, links and images in Vue, change layouts or live preview, localize site interface text, or edit shared Inertia props and forms.
 ---
 
 # Oxleaf Vue site
@@ -11,6 +11,10 @@ description: Render Oxleaf pages, blocks, links and images in Vue, change layout
 2. Match the page name in `resources/js/pages/` to the content type in PascalCase. Read typed fields with `useLeaf<"article">()` and pass alternates to `SiteLayout.vue`. Get the menu and settings with `useLayoutLeaf`. The server supplies head tags for both SSR and Inertia navigation.
 3. Match each block handle to a component in `resources/js/blocks.ts`. Keep one root element per block so the preview receives `data-oxleaf-uid` and `data-oxleaf-block`. Render nested blocks with `OxleafBlocks`, rich text with `RichText` and the starter’s `rich-text` class, and image transforms with `OxleafImage`.
 4. Use `OxleafLink` from `@oxleaf/vue/inertia` with the resolved link. Check that internal visits use Inertia and that fragments, downloads and new tabs follow the link's intent.
+
+## Shared props and forms
+
+Oxleaf pages and 404s run without a session. In `HandleInertiaRequests::share`, read optional values with `request.session().ok()` as the starter does. Use explicit `web` routes for signed-in pages and form redirects that need flash messages or validation errors. After changing shared props, check both a published page and a missing URL. Expect 200 and 404 without a session cookie.
 
 ## Translate interface text
 

@@ -31,6 +31,7 @@ For PostgreSQL, set `DB_CONNECTION=postgres` and `DATABASE_URL` in `.env` before
 - `database/oxleaf-schema.json` and `resources/js/types/oxleaf.d.ts`: the schema snapshot and the site's field types, both generated and committed.
 - `src/seed.rs`: the demo content behind `db:seed`.
 - `tests/site.rs`: an example test of the site.
+- [Shared Inertia props](src/http/middleware/handle_inertia_requests.rs) run on site pages and 404s without a session. Read it with `request.session().ok()`. Use explicit `web` routes for signed-in pages and form redirects that need flash messages or validation errors.
 - `AGENTS.md` and `.agents/skills/` give coding agents instructions for Oxleaf and Laravel Rust.
 
 Menus, categories, settings and which blocks a page uses are content: editors change them in the admin, agents through MCP or the CLI.

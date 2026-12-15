@@ -473,9 +473,6 @@ fn with_frame_ancestors(policies: &[String], directive: &str) -> Vec<String> {
 
 /// The handler of the fallback route.
 async fn site_fallback(request: Request) -> laravel::Result<Response> {
-    if let Some(page) = super::sitemap::numbered(&request).await {
-        return page;
-    }
     let token = request.uri().query().and_then(preview_token);
     let result = async {
         let handler = laravel::resolve::<SiteHandler>().await?;

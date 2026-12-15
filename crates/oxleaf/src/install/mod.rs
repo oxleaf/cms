@@ -423,6 +423,11 @@ impl ServiceProvider for OxleafServiceProvider {
         // (editorial-access.md 6.6).
         middleware.append(crate::editorial::CatchUpSchedules);
 
+        // The site context must be available before a numbered sitemap can answer.
+        if registration.delivery.renderer().is_some() {
+            middleware.append(crate::delivery::numbered_sitemap);
+        }
+
         // Exactly one `Arc<dyn Clock>`, registered as a finished instance so that
         // `oxleaf::clock::now()` can read it without waiting for a factory. Test mode replaces
         // it with its `TestClock` below.

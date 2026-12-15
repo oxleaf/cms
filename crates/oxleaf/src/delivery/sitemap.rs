@@ -1,9 +1,8 @@
 //! The sitemap of every site: `GET {prefix}/sitemap.xml` and its numbered pages.
 //!
-//! The index is an exact route. With a site renderer, the sessionless fallback recognizes
-//! numbered pages before rendering a leaf. The router cannot constrain a parameter to a positive
-//! integer followed by ".xml", and claiming every sitemap-* URL would hide old sitemap redirects.
-//! An app without a renderer has no site fallback, so it gets a root parameter route instead.
+//! The index is an exact route. The router cannot constrain a parameter to a positive integer
+//! followed by ".xml". On a rendered site, recognize numbered pages before routing so legacy
+//! names can still reach site redirects. Without a site fallback a system route serves the pages.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -11,7 +10,7 @@ use std::sync::Arc;
 
 use laravel::container::Registrar;
 use laravel::http::middleware::CacheHeaders;
-use laravel::http::{Method, Request, Response, header};
+use laravel::http::{Method, Next, Request, Response, header, middleware};
 use laravel::routing::Router;
 use laravel::time::{Timestamp, ToSpan as _};
 use serde_json::Value;
@@ -215,20 +214,18 @@ fn whole_seconds(at: Timestamp) -> String {
     format!("{second:.0}")
 }
 
-/// A numbered page on a site with a renderer. The query string plays no part in it.
-pub(super) async fn numbered(request: &Request) -> Option<laravel::Result<Response>> {
-    if !request.path().contains(PAGE_PREFIX) {
-        return None;
+/// Publicly cacheable XML must bypass the app's web middleware, including Inertia and cookies.
+#[middleware]
+pub(crate) async fn numbered_sitemap(request: Request, next: Next) -> laravel::Result<Response> {
+    if matches!(*request.method(), Method::GET | Method::HEAD)
+        && request.path().contains(PAGE_PREFIX)
+        && let Some(context) = crate::site::current()
+        && let Some(page @ Asked::Page(_)) = asked(&context.path)
+    {
+        let xml = response(&request, &context.site, page).await?;
+        return Ok(xml.with_header(header::CACHE_CONTROL, "public, max-age=300"));
     }
-    let context = crate::site::current()?;
-    let page @ Asked::Page(_) = asked(&context.path)? else {
-        return None;
-    };
-    Some(
-        response(request, &context.site, page)
-            .await
-            .map(|response| response.with_header(header::CACHE_CONTROL, "public, max-age=300")),
-    )
+    Ok(next.run(request).await)
 }
 
 async fn sitemap(request: Request) -> laravel::Result<Response> {
