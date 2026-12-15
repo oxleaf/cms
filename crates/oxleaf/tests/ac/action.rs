@@ -902,7 +902,7 @@ async fn the_reads_of_the_slice_are_in_the_registry_with_their_meta() {
             ("move_preview", false, true, false),
             ("presence_poll", false, false, false),
             ("preview_url", false, false, false),
-            ("redirect_list", false, true, false),
+            ("redirect_list", false, true, true),
             ("refs_resolve", false, false, false),
             ("revision_get", false, true, false),
             ("revision_list", false, true, false),
@@ -6136,6 +6136,7 @@ async fn ac_action_44_the_read_registry_holds_exactly_the_29_reads() {
             "extension_list",
             "leaf_get",
             "leaf_search",
+            "redirect_list",
             "schema_describe",
             "tree_list",
         ]
