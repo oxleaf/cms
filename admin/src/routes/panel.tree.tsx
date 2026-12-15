@@ -32,7 +32,6 @@ import { SearchInput } from "../ui/SearchInput";
 import { StatusBadge, type Status } from "../ui/StatusBadge";
 import { useToasts } from "../ui/Toast";
 import { Tree, type TreeNode } from "../ui/Tree";
-import { VisualText } from "../ui/VisualText";
 import { Link } from "../ui/Link";
 
 /** One row of `tree_list`. */
@@ -722,18 +721,14 @@ export default function View({ props }: ViewProps) {
           <Link
             to={`/admin/sites/${site}/panels/${childPanel.handle}`}
             tabIndex={-1}
-            aria-label={openIn}
             className="text-sm"
           >
-            <VisualText text={openIn} />
+            {openIn}
           </Link>
         )}
-        {/* The item is named by its title; the rest of the row describes it (`VisualText`). */}
-        <span id={`tree-type-${row.leaf}`} className="sr-only">
+        {/* The item is named by its title and described by its type and status (`describedBy`). */}
+        <span id={`tree-type-${row.leaf}`} className="w-36 shrink-0 pl-4 text-sm text-muted">
           {typeLabel(row.content_type)}
-        </span>
-        <span className="w-36 shrink-0 pl-4">
-          <VisualText className="text-sm text-muted" text={typeLabel(row.content_type)} />
         </span>
         <span className="w-44 shrink-0">
           <StatusBadge status={row.status} textId={`tree-status-${row.leaf}`} />

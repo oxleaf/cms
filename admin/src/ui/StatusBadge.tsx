@@ -2,7 +2,6 @@ import { clsx } from "clsx";
 import { Circle, CircleSlash, Clock, Contrast, type LucideIcon } from "lucide-react";
 import { tEnum } from "../i18n";
 import { Icon } from "./Icon";
-import { VisualText } from "./VisualText";
 
 export type Status = "draft" | "published" | "changed" | "scheduled" | "disabled";
 
@@ -30,8 +29,7 @@ const PRESENTATION: Record<
 
 /**
  * A leaf's status on a site: an icon of its own shape and the status's text. With `textId` the
- * text is painted (`VisualText`) and kept in a visually hidden element of that id, for a widget
- * that names the status as its description rather than in its name.
+ * text is an element of that id, for a widget described by the status (a tree item).
  */
 export function StatusBadge({ status, textId }: { status: Status; textId?: string }) {
   const look = PRESENTATION[status];
@@ -44,16 +42,7 @@ export function StatusBadge({ status, textId }: { status: Status; textId?: strin
       )}
     >
       <Icon icon={look.icon} name={look.name} filled={look.filled} />
-      {textId === undefined ? (
-        text
-      ) : (
-        <>
-          <span id={textId} className="sr-only">
-            {text}
-          </span>
-          <VisualText text={text} />
-        </>
-      )}
+      {textId === undefined ? text : <span id={textId}>{text}</span>}
     </span>
   );
 }
