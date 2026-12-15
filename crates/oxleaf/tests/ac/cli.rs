@@ -136,8 +136,10 @@ async fn the_help_of_a_generated_command_needs_no_actor_and_names_its_flags() {
 
 #[laravel::test]
 async fn ac_cli_02_the_help_of_each_fixed_command_exits_0() {
-    const COMMANDS: [&str; 8] = [
+    const COMMANDS: [&str; 10] = [
         "oxleaf:install",
+        "oxleaf:make:block",
+        "oxleaf:make:content-type",
         "oxleaf:user",
         "oxleaf:types",
         "oxleaf:schema:diff",
@@ -152,6 +154,24 @@ async fn ac_cli_02_the_help_of_each_fixed_command_exits_0() {
         let output = app.bin("starter").args(&[command, "--help"]).run().await;
 
         assert_eq!(output.exit_code, 0, "{command}: {output:?}");
+    }
+}
+
+#[laravel::test]
+async fn make_requires_a_name_without_a_prompt_in_automation() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    for command in ["oxleaf:make:block", "oxleaf:make:content-type"] {
+        let output = app.command(&[command, "--dry-run", "--json"]).await;
+        assert_eq!(output.exit_code, 2, "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        let refusal = one_json_line(&output.stdout);
+        assert_eq!(refusal["dry_run"], true);
+        assert!(refusal["error"].as_str().unwrap().contains("PascalCase"));
+
+        let output = app.command(&[command, "--no-interaction"]).await;
+        assert_eq!(output.exit_code, 2, "{output:?}");
+        assert!(output.stderr.contains("PascalCase"), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
     }
 }
 
@@ -226,6 +246,8 @@ async fn the_app_has_one_command_per_entry_with_cli_and_the_commands_of_this_sli
             "oxleaf:leaf:unschedule",
             "oxleaf:leaf:update",
             "oxleaf:leaf:usages",
+            "oxleaf:make:block",
+            "oxleaf:make:content-type",
             "oxleaf:mcp",
             "oxleaf:move:preview",
             "oxleaf:redirect:create",
@@ -1895,6 +1917,8 @@ async fn ac_cli_32_the_catalogue_lists_every_oxleaf_command_sorted_with_its_entr
     // The commands of the CLI's command table that are not generated from an entry.
     const FIXED: &[&str] = &[
         "oxleaf:install",
+        "oxleaf:make:block",
+        "oxleaf:make:content-type",
         "oxleaf:user",
         "oxleaf:types",
         "oxleaf:schema:diff",

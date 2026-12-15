@@ -31,6 +31,23 @@ The site answers on `http://localhost:8000/` (English) and `http://localhost:800
 
 Menus, categories, settings and which blocks a page uses are content: editors change them in the admin, agents through MCP or the CLI.
 
+## Add a content type or block
+
+Start with a clean schema diff. Preview either command locally, then remove `--dry-run` to apply it.
+
+```sh
+cargo run -- oxleaf:schema:diff
+cargo run -- oxleaf:make:content-type NewsItem --dry-run --json
+cargo run -- oxleaf:make:block PromoCard --dry-run --json
+```
+
+Omit the name and `--json` to get an interactive prompt. `make:content-type` adds a page type
+under Page. `make:block` adds a block to the content picker. Each command creates its component,
+rebuilds the app and refreshes the schema
+snapshot and TypeScript declarations. Review the labels, fields and allowed parents before
+committing the changed files. For later field edits, update the Rust model directly and check
+`oxleaf:schema:diff` for changes that need a content migration.
+
 ## Deploying
 
 - [Laravel Cloud](docs/deploy-laravel-cloud.md)

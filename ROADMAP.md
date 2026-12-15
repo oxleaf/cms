@@ -19,7 +19,8 @@ the plan, not dates.
   SEO fields with a sitemap and robots.txt per site, redirects and admin search.
 - Your site's own interface texts per language, for every renderer.
 - A CLI and an MCP server that use the same actions, validation, permissions and audit log as the
-  admin.
+  admin. Developers can scaffold a content type or block locally with `oxleaf:make:content-type`
+  and `oxleaf:make:block`.
 - Extensions: Rust crates you add and compile in, which bring their own actions, permissions,
   audit entries and admin screens. Admin screens are described in Rust and drawn by the admin
   itself, so no extension code runs in the browser.
@@ -44,6 +45,6 @@ screen for it.
 | ✅  | **Admin**                 | Sign-in, panels and navigation, the edit screen and field types, blocks and relations, publishing and revisions, the asset library, live preview, admin screens described in Rust (for extensions, and the users, tokens, audit log, redirects and trash screens), search and the command palette                                                                                                       |
 | ✅  | **Renderers and quality** | Inertia React, minijinja views, and the admin's accessibility, responsive layout and performance budgets                                                                                                                                                                                                                                                                                                |
 | ✅  | **Alpha**                 | `0.1.0-alpha` on crates.io and npm, the admin in its new design, and oxleaf.dev running on Oxleaf                                                                                                                                                                                                                                                                                                       |
-|     | **Beta**                  | Cacheable public pages, the link field, robots.txt and site texts, the React starter and `npm create oxleaf`, then the first beta release                                                                                                                                                                                                                                                               |
+|     | **Beta**                  | Cookie-free public pages, scheduled publishing across processes, links, robots.txt and site texts, the React starter, the local generators and `npm create oxleaf`, then the first beta release                                                                                                                                                                                                         |
 
 Follow [oxleaf.dev](https://oxleaf.dev) for news.

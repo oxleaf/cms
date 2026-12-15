@@ -16,6 +16,22 @@ Sites render through Inertia (cargo feature `inertia`) or minijinja views (cargo
 `minijinja`). The admin is embedded in the crate. Every write goes through one action layer that
 the admin, the `oxleaf:` commands and the built-in MCP server share.
 
+## Generate a content type or block
+
+Run these commands in a local starter or a standard `oxleaf:install` app. Omit `--dry-run`
+to write the listed files and rebuild the snapshot and, for Inertia, the TypeScript declarations.
+
+```sh
+cargo run -- oxleaf:make:content-type NewsItem --dry-run --json
+cargo run -- oxleaf:make:block PromoCard --dry-run --json
+```
+
+Omit the name and `--json` to enter the name interactively. The type becomes a child of Page.
+The block joins PageBlock. After a bare Inertia install,
+pass the `blocks` export from `resources/js/blocks.ts` to `oxleafInertia({ blocks })` in Vue
+or `<OxleafInertia blocks={blocks} …>` in React in both client and SSR setup. The starters
+already do this. If the app has a custom layout, register the new model and renderer by hand.
+
 ## Site interface text
 
 Keep interface labels in JSON alongside the site code. Define each key in the source

@@ -3,6 +3,7 @@
 //! file: they read the description, the sites and the registered migrations, and never the
 //! database.
 
+use std::io::Write as _;
 use std::path::Path;
 
 use laravel::console::{Command, Console, clap};
@@ -15,7 +16,7 @@ use crate::schema::SchemaDescription;
 use crate::site::SiteRegistry;
 
 /// Where the snapshot lives, relative to the working directory.
-const DEFAULT_PATH: &str = "database/oxleaf-schema.json";
+pub(super) const DEFAULT_PATH: &str = "database/oxleaf-schema.json";
 
 /// The exit code when a breaking change has no migration.
 const UNCOVERED: u8 = 10;
@@ -183,7 +184,8 @@ pub(super) fn write(path: &Path, content: &str) -> std::io::Result<()> {
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
     let temporary = directory.join(format!(".{name}.{}.tmp", std::process::id()));
-    std::fs::write(&temporary, content)
+    let mut file = std::fs::File::create_new(&temporary)?;
+    file.write_all(content.as_bytes())
         .and_then(|()| std::fs::rename(&temporary, path))
         .inspect_err(|_| {
             let _ = std::fs::remove_file(&temporary);
@@ -313,6 +315,12 @@ mod tests {
             })
             .collect();
         assert_eq!(names, ["s.json"]);
+        let temporary = path.with_file_name(format!(".s.json.{}.tmp", std::process::id()));
+        std::fs::write(&temporary, "unrelated").expect("existing file");
+        let error = write(&path, "three\n").expect_err("do not reuse another writer's file");
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(&temporary).unwrap(), "unrelated");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "two\n");
         std::fs::remove_dir_all(&root).expect("removed");
     }
 }
