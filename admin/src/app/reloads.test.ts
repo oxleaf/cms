@@ -44,7 +44,10 @@ test("the reload after an action follows the table of 4.8 for the screen it was 
     "asset",
     "usages",
   ]);
-  expect(reloadAfter("token_revoke", {}, "user.detail", "user.detail")).toEqual(["user", "tokens"]);
+  expect(reloadAfter("token_revoke", {}, "user.detail", "resource.detail")).toEqual([
+    "record",
+    "related",
+  ]);
   expect(reloadAfter("account_update", {}, "account", "account")).toBe("none");
   expect(reloadAfter("password_change", {}, "account", "account")).toBe("none");
 });

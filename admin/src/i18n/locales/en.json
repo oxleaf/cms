@@ -765,6 +765,7 @@
   "users.emailTaken": "A user with this email already exists.",
   "users.filteredEmpty": "No users match these filters.",
   "users.invite": "Invite user",
+  "users.invitationLogged": "Invitation for {email} logged only. Configure a mailer and resend the invitation.",
   "users.invited": "Invitation sent to {email}",
   "users.lastAdmin": "At least one administrator is required.",
   "users.reactivate": "Reactivate user",

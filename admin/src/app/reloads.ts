@@ -66,7 +66,7 @@ export function reloadAfter(
       if (action === "asset_delete") return "none";
       return action === "asset_update" || action === "asset_move" ? ["asset", "usages"] : "all";
     case "user.detail":
-      return USER_ACTIONS.has(action) ? ["user", "tokens"] : "all";
+      return USER_ACTIONS.has(action) ? ["record", "related"] : "all";
     default:
       return "all";
   }

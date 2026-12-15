@@ -765,6 +765,7 @@
   "users.emailTaken": "Er bestaat al een gebruiker met dit e-mailadres.",
   "users.filteredEmpty": "Geen gebruikers gevonden met deze filters.",
   "users.invite": "Gebruiker uitnodigen",
+  "users.invitationLogged": "Uitnodiging voor {email} alleen gelogd. Stel een maildienst in en verstuur de uitnodiging opnieuw.",
   "users.invited": "Uitnodiging verstuurd naar {email}",
   "users.lastAdmin": "Er moet minstens één beheerder zijn.",
   "users.reactivate": "Gebruiker heractiveren",

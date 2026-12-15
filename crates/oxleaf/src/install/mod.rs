@@ -467,6 +467,7 @@ impl ServiceProvider for OxleafServiceProvider {
                         reads,
                         &registration.navigation,
                         &content_type,
+                        &app.config().mail,
                     )
                     .map(Arc::new),
                 )
