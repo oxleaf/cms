@@ -149,7 +149,8 @@ export function AssetField(props: FieldProps) {
   const wiring = {
     "aria-describedby": control["aria-describedby"],
     "aria-invalid": control["aria-invalid"],
-    // `aria-required` belongs to inputs, not to the buttons this field's control is made of.
+    // `aria-required` belongs to inputs, not to the buttons this field's control is made of: the
+    // description, which starts with "Required" on a required field (`Field`), says it instead.
     onBlur: () => {
       control.onBlur();
     },

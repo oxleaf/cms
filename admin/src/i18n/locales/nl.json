@@ -306,6 +306,7 @@
   "field.removed": "{label} verwijderd",
   "field.reorder": "{label} verplaatsen",
   "field.reorderCancelled": "Verplaatsen geannuleerd. {label} staat weer op positie {i}.",
+  "field.required": "Verplicht",
   "field.shared": "Gedeeld",
   "field.sharedHelp": "Gedeeld met alle sites in {group}.",
   "field.sharedLocked": "Je kunt gedeelde velden niet bewerken.",

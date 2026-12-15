@@ -306,6 +306,7 @@
   "field.removed": "{label} removed",
   "field.reorder": "Reorder {label}",
   "field.reorderCancelled": "Reorder cancelled. {label} returned to position {i}.",
+  "field.required": "Required",
   "field.shared": "Shared",
   "field.sharedHelp": "Shared with all sites in {group}.",
   "field.sharedLocked": "You can't edit shared fields.",
