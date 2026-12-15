@@ -719,6 +719,24 @@ async fn ac_upload_37_the_sweep_removes_an_expired_upload_silently() {
 }
 
 #[laravel::test]
+async fn a_request_after_sleep_sweeps_expired_uploads_without_a_scheduler_tick() {
+    let app = ux().await;
+    let answer = ticket_of(&app, "ada", "quad.png", "").await;
+    assert_eq!(put(&app, &answer, file("quad.png")).await.status, 204);
+    let key = answer["key"].as_str().expect("a key").to_owned();
+    for (time, remaining) in [("2026-12-01T12:05:00Z", 1), ("2026-12-02T12:17:42Z", 0)] {
+        app.clock().set(at(time));
+        let response = app.request("GET", "/about").site("demo-en").send().await;
+        assert_eq!(response.status, 200, "{}", response.text());
+        assert_eq!(
+            app.database().count("oxleaf_asset_uploads").await,
+            remaining
+        );
+    }
+    assert_eq!(size_of(&app, &key).await, None);
+}
+
+#[laravel::test]
 async fn ac_upload_38_the_sweep_keeps_an_upload_until_it_expires() {
     let app = ux().await;
     let answer = ticket_of(&app, "ada", "quad.png", "").await;

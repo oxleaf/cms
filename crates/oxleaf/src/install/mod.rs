@@ -412,11 +412,6 @@ impl ServiceProvider for OxleafServiceProvider {
             middleware.replace((TrustHosts::new(), HostResolver::new(Arc::clone(registry))));
         }
         middleware.remove::<TrustHosts>();
-        // The catch-up of scheduled changes, at the end of the global middleware: after
-        // `HostResolver`, so a refused host never reaches it, and before routing, so every request
-        // the app serves reads the state after every schedule whose time has come
-        // (editorial-access.md 6.6).
-        middleware.append(crate::editorial::CatchUpSchedules);
 
         // The site context must be available before a numbered sitemap can answer.
         if registration.delivery.renderer().is_some() {
@@ -848,9 +843,7 @@ fn schedule_jobs(app: &mut Registrar) {
         let name = job.name;
         let task = app
             .schedule()
-            .call(move |runner: Inject<SchedulerRunner>| async move {
-                runner.run_job(name).await;
-            })
+            .call(move |runner: Inject<SchedulerRunner>| async move { runner.run_task(name).await })
             .name(format!("oxleaf:{name}"))
             .cron(OXLEAF_TASKS_CRON)
             .on_one_runner();
