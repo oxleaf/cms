@@ -1893,7 +1893,7 @@ async fn ac_cli_31_the_catalogue_prints_the_registries_without_an_actor_or_a_wri
 #[laravel::test]
 async fn ac_cli_32_the_catalogue_lists_every_oxleaf_command_sorted_with_its_entry() {
     // The commands of the CLI's command table that are not generated from an entry.
-    const FIXED: [&str; 18] = [
+    const FIXED: &[&str] = &[
         "oxleaf:install",
         "oxleaf:user",
         "oxleaf:types",
