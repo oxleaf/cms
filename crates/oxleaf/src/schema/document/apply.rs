@@ -123,6 +123,7 @@ impl SchemaDescription {
     /// normalized as `apply` normalizes it, so a value that the read form would replace with its
     /// default (a fraction in an integer field) is still reported. In document order. The admin
     /// validates its form values the same way in the browser, so its vectors use this.
+    #[cfg(feature = "testing")]
     pub(crate) fn input_problems(
         &self,
         content_type: &str,
@@ -333,7 +334,7 @@ impl<'a> Check<'a> {
         path: &FieldPath,
     ) -> Value {
         let normalized = match &field.kind {
-            FieldKind::Text { multiline, max } => self.text(*multiline, *max, input, path),
+            FieldKind::Text { multiline, max, .. } => self.text(*multiline, *max, input, path),
             FieldKind::Number {
                 integer,
                 min,

@@ -140,6 +140,8 @@ pub(crate) fn takes_no_value(key: &str) -> String {
 /// `width` other than "full" or "half".
 pub(crate) const WIDTH: &str = r#"`width` is "full" or "half""#;
 
+pub(crate) const MONOSPACE: &str = "`monospace` requires `multiline` on a text field";
+
 /// `headings(...)` without levels or with a level outside 1 to 6.
 pub(crate) const HEADING_LEVELS: &str = "`headings` takes heading levels from 1 to 6";
 

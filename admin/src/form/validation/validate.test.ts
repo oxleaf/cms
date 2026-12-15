@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { uxSchema, vectors } from "../../../tests/ux";
+import { id, uxSchema, vectors } from "../../../tests/ux";
 import { createLeafForm } from "../model";
 import { formatFieldPath, parseFieldPath } from "../paths";
 import { createRefStore } from "../refs";
@@ -107,6 +107,15 @@ test("links, emails and lists follow the server's rules", () => {
   expect(
     keys({ cta: { type: "url", url: "ftp://example.com", new_tab: false, text: null } }),
   ).toEqual(["validation.url"]);
+  const page = { type: "page", leaf: id("leaf.about"), new_tab: true };
+  expect(keys({ cta: { ...page, suffix: "?tab=1#about" } })).toEqual([]);
+  expect(keys({ cta: { ...page, suffix: "/rss.xml" } })).toEqual(["validation.urlSuffix"]);
+  expect(keys({ cta: { ...page, suffix: "#" } })).toEqual(["validation.urlSuffix"]);
+  expect(keys({ cta: { ...page, new_tab: "yes" } })).toEqual(["validation.type"]);
+  expect(keys({ cta: { type: "asset", asset: id("asset.priceList"), new_tab: true } })).toEqual([]);
+  expect(keys({ cta: { type: "asset", asset: "/file.pdf" } })).toEqual(["validation.type"]);
+  expect(keys({ cta: { type: "url", url: "#intro" } })).toEqual([]);
+  expect(keys({ cta: { type: "url", url: "/rss.xml" } })).toEqual(["validation.url"]);
   expect(keys({ cta: { type: "phone", phone: "12ab", text: null } })).toEqual(["validation.phone"]);
   expect(keys({ cta: { type: "phone", phone: "+31 20 123 4567", text: null } })).toEqual([]);
   expect(keys({ author_email: "  ada@oxleaf.test " })).toEqual([]);

@@ -20,6 +20,7 @@ export type {
   RefFields,
   AssetRef,
   TransformRef,
+  LinkedAsset,
   LinkValue,
   RichTextDoc,
   RichTextBlock,

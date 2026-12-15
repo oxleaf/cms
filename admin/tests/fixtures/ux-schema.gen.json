@@ -227,7 +227,8 @@
                 "page",
                 "url",
                 "email",
-                "phone"
+                "phone",
+                "asset"
               ]
             },
             "required": true,
@@ -504,7 +505,8 @@
                 "page",
                 "url",
                 "email",
-                "phone"
+                "phone",
+                "asset"
               ],
               "marks": [
                 "link",
@@ -818,7 +820,8 @@
                 "page",
                 "url",
                 "email",
-                "phone"
+                "phone",
+                "asset"
               ],
               "marks": [
                 "link",
@@ -855,7 +858,8 @@
                 "page",
                 "url",
                 "email",
-                "phone"
+                "phone",
+                "asset"
               ]
             },
             "required": false,
@@ -1350,7 +1354,8 @@
                 "page",
                 "url",
                 "email",
-                "phone"
+                "phone",
+                "asset"
               ]
             },
             "required": true,
@@ -1506,7 +1511,8 @@
                 "page",
                 "url",
                 "email",
-                "phone"
+                "phone",
+                "asset"
               ]
             },
             "required": true,

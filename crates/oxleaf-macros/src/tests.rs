@@ -36,6 +36,8 @@ fn valid_declarations_expand() {
             name: String,
             #[field(tab = "extra-info", allow(image), deny(blockquote), headings(2, 3, 4))]
             body: RichText,
+            #[field(link_types(page, url, asset))]
+            cta: Option<Link>,
             title: Option<i64>,
             #[shared]
             #[indexed]
@@ -604,5 +606,18 @@ fn rules_without_a_ce_number() {
     assert_eq!(
         error(expand::block_set(&set)),
         "unknown picker group `media`: `#[picker(...)]` on the enum does not declare it"
+    );
+}
+
+#[test]
+fn monospace_needs_multiline() {
+    assert_eq!(
+        content_type(parse_quote!(
+            struct Page {
+                #[field(monospace)]
+                code: String,
+            }
+        )),
+        "`monospace` requires `multiline` on a text field"
     );
 }

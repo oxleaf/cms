@@ -1,15 +1,8 @@
 // The rules of a rich text value on write, in the browser: its structure against the node table and
 // the field's profile, and the values of its link marks.
 
-import {
-  hasControlCharacter,
-  identifier,
-  integer,
-  trimBlank,
-  validEmail,
-  validPhone,
-  validUrl,
-} from "./rules";
+import { linkTargetProblem, parseLink } from "./link";
+import { hasControlCharacter, identifier, integer } from "./rules";
 
 /** The profile of a rich text field, from its options in the schema description. */
 export interface RichTextProfile {
@@ -44,6 +37,8 @@ const NODES: Readonly<Record<string, { group: Group; content: Content }>> = {
 
 const MARKS = ["link", "bold", "italic", "underline", "strike", "code"] as const;
 
+export const CODE_LANGUAGE = /^[a-z0-9-]{1,32}$/;
+
 const MAX_DEPTH = 32;
 const MAX_LIST_START = 99_999;
 
@@ -74,63 +69,11 @@ function isEmptyText(node: unknown): boolean {
   return isObject(node) && node["type"] === "text" && node["text"] === "";
 }
 
-/** The link of a `link` mark's attributes, as a link field reads it without `text`. */
-type MarkLink =
-  | { type: "page"; leaf: string }
-  | { type: "url"; url: string }
-  | { type: "email"; email: string }
-  | { type: "phone"; phone: string };
-
-function markLink(mark: Json): MarkLink | null {
+function markLink(mark: Json) {
   const attrs = mark["attrs"];
   if (!isObject(attrs)) return null;
-  const type = attrs["type"];
-  if (type === "url" && attrs["new_tab"] !== undefined && typeof attrs["new_tab"] !== "boolean") {
-    return null;
-  }
-  const target = (member: string): string | null => {
-    const value = attrs[member];
-    if (typeof value !== "string") return null;
-    const trimmed = trimBlank(value);
-    return trimmed === "" ? null : trimmed;
-  };
-  switch (type) {
-    case "page": {
-      const leaf = identifier(attrs["leaf"]);
-      return leaf === null ? null : { type, leaf };
-    }
-    case "url": {
-      const url = target("url");
-      return url === null ? null : { type, url };
-    }
-    case "email": {
-      const email = target("email");
-      return email === null ? null : { type, email };
-    }
-    case "phone": {
-      const phone = target("phone");
-      return phone === null ? null : { type, phone };
-    }
-    default:
-      return null;
-  }
-}
-
-/** The key of the rule a link's target breaks, if any. */
-export function linkTargetProblem(
-  link: { type: string; url?: string; email?: string; phone?: string },
-  schemes: readonly string[],
-): string | null {
-  switch (link.type) {
-    case "url":
-      return validUrl(link.url ?? "", schemes) ? null : "validation.url";
-    case "email":
-      return validEmail(link.email ?? "") ? null : "validation.email";
-    case "phone":
-      return validPhone(link.phone ?? "") ? null : "validation.phone";
-    default:
-      return null;
-  }
+  const link = parseLink(attrs, false);
+  return link === "malformed" || link.target === null ? null : link;
 }
 
 function allowedNode(type: string, profile: RichTextProfile): boolean {
@@ -168,7 +111,7 @@ export function richTextViolation(
       valid =
         language === undefined ||
         language === null ||
-        (typeof language === "string" && /^[a-z0-9-]{1,32}$/.test(language));
+        (typeof language === "string" && CODE_LANGUAGE.test(language));
     } else if (type === "image") {
       valid = identifier(attrs["asset"]) !== null;
     }
@@ -306,7 +249,7 @@ export function richTextIsEmpty(value: unknown): boolean {
   return visit(value);
 }
 
-/** The `page` link marks and `image` nodes of a rich text value: leaf and asset identifiers. */
+/** The page and asset link marks and image nodes of a rich text value. */
 export function richTextReferences(value: unknown): { leaves: string[]; assets: string[] } {
   const leaves: string[] = [];
   const assets: string[] = [];
@@ -321,7 +264,9 @@ export function richTextReferences(value: unknown): { leaves: string[]; assets: 
       for (const mark of marks) {
         if (isObject(mark) && mark["type"] === "link") {
           const link = markLink(mark);
-          if (link?.type === "page" && !leaves.includes(link.leaf)) leaves.push(link.leaf);
+          if (link === null || link.target === null) continue;
+          if (link.type === "page" && !leaves.includes(link.target)) leaves.push(link.target);
+          if (link.type === "asset" && !assets.includes(link.target)) assets.push(link.target);
         }
       }
     }

@@ -4,6 +4,7 @@
 
 import type { FieldDescription, GroupDescription, SchemaDescription } from "../data/schema";
 import type { SessionData } from "../data/session";
+import { LINK_TYPES } from "../form/validation/link";
 import { t, tEnum, type EnumFamily } from "../i18n";
 import { memberAt, str } from "./refs";
 import { siteName, textOf, type TextScope } from "./texts";
@@ -133,7 +134,7 @@ export function describeFields(
         options["max"] = null;
         break;
       case "link":
-        options["link_types"] = field.link_types ?? ["page", "url", "email", "phone"];
+        options["link_types"] = field.link_types ?? LINK_TYPES;
         options["url_accepts_path"] = field.url_accepts_path;
         options["with_text"] = false;
         break;
@@ -194,6 +195,7 @@ function blank(field: FormFieldJson): unknown {
 /** The members of a link that name its target, by link type. */
 const LINK_TARGETS: Readonly<Record<string, string | undefined>> = {
   page: "leaf",
+  asset: "asset",
   url: "url",
   email: "email",
   phone: "phone",

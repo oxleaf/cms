@@ -199,7 +199,8 @@
                 "page",
                 "url",
                 "email",
-                "phone"
+                "phone",
+                "asset"
               ]
             }
           },
@@ -729,7 +730,8 @@
                 "page",
                 "url",
                 "email",
-                "phone"
+                "phone",
+                "asset"
               ]
             }
           }
@@ -1019,7 +1021,8 @@
                 "page",
                 "url",
                 "email",
-                "phone"
+                "phone",
+                "asset"
               ]
             }
           }
@@ -1071,7 +1074,8 @@
                 "page",
                 "url",
                 "email",
-                "phone"
+                "phone",
+                "asset"
               ]
             }
           }
@@ -1227,7 +1231,8 @@
                 "page",
                 "url",
                 "email",
-                "phone"
+                "phone",
+                "asset"
               ]
             }
           }

@@ -1225,49 +1225,39 @@ async fn a_listener_that_runs_a_generated_command_in_process_is_not_held_up_by_t
 }
 
 #[laravel::test]
-async fn ac_sched_30_a_request_with_nothing_due_runs_no_statement_also_without_any_schedule() {
+async fn ac_sched_30_only_content_requests_check_the_index_once_each() {
     let app = with_ping(TestApp::builder().fixture(Fixture::Ux))
         .build()
         .await;
     let counted = count_schedule_statements(&app).await;
-
-    let (first, during_first) = ping(&app, "demo-en", &counted).await;
-    let mut during_next = 0;
-    for _ in 0..20 {
+    for _ in 0..21 {
         let (response, during) = ping(&app, "demo-en", &counted).await;
-        assert_eq!(response.status, 200, "{}", response.text());
-        during_next += during;
+        assert_eq!(response.status, 200);
+        assert_eq!(during, 0);
     }
     app.clock().advance(Duration::from_secs(60));
-    let (last, during_last) = ping(&app, "demo-en", &counted).await;
-
-    assert_eq!(first.status, 200, "{}", first.text());
-    assert_eq!(last.status, 200, "{}", last.text());
-    assert_eq!(during_first, 1, "the first request");
-    assert_eq!(during_next, 0, "the next 20 requests");
-    assert_eq!(during_last, 1, "the request 60 seconds later");
+    assert_eq!(ping(&app, "demo-en", &counted).await.1, 0);
+    for expected in 1..=3 {
+        let response = visit(&app, "/about").await;
+        assert_eq!(response.status, 200, "{}", response.text());
+        assert_eq!(counted.load(Ordering::SeqCst), expected);
+    }
     assert_eq!(revision_count(&app, "leaf.spring", "demo-en").await, 2);
 
-    // Nothing scheduled at all: the read that found none is kept too.
     let mini = with_ping(crate::schemas::harness_mini::builder())
         .build()
         .await;
     let counted = count_schedule_statements(&mini).await;
-    let mut during_each = Vec::new();
     for _ in 0..21 {
         let (response, during) = ping(&mini, "lab-en", &counted).await;
-        assert_eq!(response.status, 200, "{}", response.text());
-        during_each.push(during);
+        assert_eq!(response.status, 200);
+        assert_eq!(during, 0);
     }
-    assert_eq!(during_each[0], 1, "{during_each:?}");
-    assert_eq!(during_each.iter().sum::<usize>(), 1, "{during_each:?}");
 }
 
 #[laravel::test]
-async fn ac_sched_31_a_failing_catch_up_never_fails_the_request_and_waits_60_seconds() {
-    let app = with_ping(TestApp::builder().fixture(Fixture::Ux))
-        .build()
-        .await;
+async fn ac_sched_31_a_failing_publish_never_hides_an_unpublish_on_the_next_request() {
+    let app = TestApp::fixture(Fixture::Ux).await;
     let counted = count_schedule_statements(&app).await;
     // The row of `oxleaf_schedules` stays, so `PublishScheduled` fails with `Internal`.
     let storage = app.storage();
@@ -1277,21 +1267,94 @@ async fn ac_sched_31_a_failing_catch_up_never_fails_the_request_and_waits_60_sec
         .expect("the snapshot is removed");
     tx.commit().await.expect("committed");
     app.clock().set(at("2026-12-08T09:00:01Z"));
-
-    let (first, during_first) = ping(&app, "demo-en", &counted).await;
-    let (second, during_second) = ping(&app, "demo-en", &counted).await;
-    app.clock().advance(Duration::from_secs(60));
-    let (third, during_third) = ping(&app, "demo-en", &counted).await;
-
-    for response in [&first, &second, &third] {
-        assert_eq!(response.status, 200, "{}", response.text());
-        assert_eq!(response.text(), "pong");
-    }
+    assert_eq!(visit(&app, "/about").await.status, 200);
+    let after_first = counted.load(Ordering::SeqCst);
+    assert!(after_first > 0);
     assert!(app.write_log().is_empty(), "{:?}", app.write_log());
+    schedule_now(
+        &app,
+        "paula",
+        "leaf.about",
+        "demo-en",
+        None,
+        Some("2026-12-08T09:00:02Z"),
+    )
+    .await
+    .expect("schedule an unpublish");
+    app.clock().advance(Duration::from_secs(1));
+    let before = counted.load(Ordering::SeqCst);
+    assert_eq!(visit(&app, "/about").await.status, 404);
+    assert!(counted.load(Ordering::SeqCst) > before);
     assert_eq!(revision_count(&app, "leaf.spring", "demo-en").await, 2);
-    assert!(during_first >= 1, "the first request: {during_first}");
-    assert_eq!(during_second, 0, "the second request");
-    assert!(during_third >= 1, "the third request: {during_third}");
+}
+
+#[laravel::test]
+async fn an_unpublish_never_overtakes_its_pending_publish_or_serves_expired_content() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    schedule_now(
+        &app,
+        "paula",
+        "leaf.about",
+        "demo-en",
+        Some("2026-12-01T12:00:10Z"),
+        Some("2026-12-01T12:00:20Z"),
+    )
+    .await
+    .expect("schedule a replacement and expiry");
+    let storage = app.storage();
+    let mut tx = storage.begin().await.expect("a transaction");
+    tx.clear_scheduled(leaf("leaf.about"), "demo-en")
+        .await
+        .expect("the snapshot is removed");
+    tx.commit().await.expect("committed");
+    app.clock().set(at("2026-12-01T12:00:20Z"));
+    // Even a reserved path can render a not-found page with live layout leaves.
+    for path in ["/about", "/_data/settings"] {
+        let response = visit(&app, path).await;
+        assert_eq!(response.status, 503, "{path}: {}", response.text());
+        assert_eq!(response.header("cache-control"), Some("private, no-store"));
+    }
+    assert!(events_named(&app, "LeafUnpublished").is_empty());
+    let schedule = &get(&app, "leaf.about", "demo-en").await["schedule"];
+    assert_eq!(schedule["unpublish_at"], "2026-12-01T12:00:20Z");
+}
+
+#[laravel::test]
+async fn app_routes_read_live_props_only_after_the_schedule_check() {
+    use oxleaf::delivery::{PropsBuilder, Variant};
+
+    for page in [true, false] {
+        let app = TestApp::builder()
+            .fixture(Fixture::Ux)
+            .routing(move |routing| {
+                routing.routes(move |router| {
+                    router.get("/direct", move || async move {
+                        let builder = laravel::resolve::<PropsBuilder>().await.expect("builder");
+                        let site = oxleaf::site::current().expect("site").site;
+                        let id = leaf("leaf.spring");
+                        let live = if page {
+                            builder
+                                .page(&site, id, Variant::Live)
+                                .await
+                                .expect("props")
+                                .is_some()
+                        } else {
+                            builder
+                                .leaf_data(&site, id, Variant::Live)
+                                .await
+                                .expect("data")
+                                .is_some()
+                        };
+                        if live { "live" } else { "unpublished" }
+                    });
+                });
+            })
+            .build()
+            .await;
+        assert_eq!(visit(&app, "/direct").await.text(), "unpublished");
+        app.clock().set(at("2026-12-08T09:00:01Z"));
+        assert_eq!(visit(&app, "/direct").await.text(), "live");
+    }
 }
 
 #[laravel::test]
@@ -1328,7 +1391,7 @@ async fn ac_sched_32_a_site_request_publishes_a_due_schedule_before_the_page() {
 }
 
 #[laravel::test]
-async fn ac_sched_33_a_kept_next_due_time_never_hides_a_time_that_has_come() {
+async fn ac_sched_33_a_schedule_takes_effect_at_its_exact_due_time() {
     let app = TestApp::fixture(Fixture::Ux).await;
 
     app.clock().set(at("2026-12-08T08:59:30Z"));
@@ -1399,12 +1462,12 @@ async fn ac_sched_35_a_request_on_an_unknown_host_never_reaches_the_catch_up() {
 }
 
 #[laravel::test]
-async fn ac_sched_36_a_schedule_another_process_wrote_reaches_the_catch_up_within_60_seconds() {
+async fn ac_sched_36_another_process_can_publish_and_unpublish_within_the_same_minute() {
     let app = TestApp::fixture(Fixture::Ux).await;
     let before = visit(&app, "/contact").await;
     assert_eq!(before.status, 404, "{}", before.text());
     let v = version(&app, "leaf.contact", "demo-en").await;
-    let args = [
+    let command = [
         "oxleaf:leaf:schedule",
         "--as",
         "paula@oxleaf.test",
@@ -1412,20 +1475,44 @@ async fn ac_sched_36_a_schedule_another_process_wrote_reaches_the_catch_up_withi
         &id("leaf.contact"),
         "--site",
         "demo-en",
-        "--base-version",
-        &serde_json::to_value(v).expect("a version").to_string(),
-        "--publish-at",
-        "2026-12-01T12:00:10Z",
     ]
     .map(str::to_owned);
+    let mut args = command.to_vec();
+    args.extend(
+        [
+            "--base-version",
+            &serde_json::to_value(v).expect("a version").to_string(),
+            "--publish-at",
+            "2026-12-01T12:00:10Z",
+            "--unpublish-at",
+            "2026-12-01T12:00:30Z",
+        ]
+        .map(str::to_owned),
+    );
 
     let scheduled = crate::cli::starter(&app, &args, &[]).await;
-    app.clock().set(at("2026-12-01T12:01:00Z"));
+    app.clock().set(at("2026-12-01T12:00:10Z"));
     let after = visit(&app, "/contact").await;
 
     assert_eq!(scheduled.exit_code, 0, "{scheduled:?}");
     assert_eq!(after.status, 200, "{}", after.text());
     assert_eq!(after.json()["leaf"]["id"], id("leaf.contact"));
+
+    // Replace the expiry the web process has already seen with one ten seconds earlier.
+    let v = version(&app, "leaf.contact", "demo-en").await;
+    let mut args = command.to_vec();
+    args.extend([
+        "--base-version".to_owned(),
+        serde_json::to_value(v).expect("a version").to_string(),
+        "--unpublish-at".to_owned(),
+        "2026-12-01T12:00:20Z".to_owned(),
+    ]);
+    let scheduled = crate::cli::starter(&app, &args, &[]).await;
+    assert_eq!(scheduled.exit_code, 0, "{scheduled:?}");
+    app.clock().set(at("2026-12-01T12:00:19Z"));
+    assert_eq!(visit(&app, "/contact").await.status, 200);
+    app.clock().set(at("2026-12-01T12:00:20Z"));
+    assert_eq!(visit(&app, "/contact").await.status, 404);
 }
 
 #[laravel::test]
@@ -1442,7 +1529,7 @@ async fn ac_sched_37_everything_due_runs_in_due_order_however_late() {
         .map(|entry| {
             (
                 entry["action"].clone(),
-                entry["leafId"].clone(),
+                entry.get("leafId").unwrap_or(&entry["assetId"]).clone(),
                 entry["source"].clone(),
             )
         })
@@ -1460,6 +1547,16 @@ async fn ac_sched_37_everything_due_runs_in_due_order_however_late() {
                 json!(id("leaf.winterSale")),
                 json!("scheduler")
             ),
+            (
+                json!("PurgeTrashItem"),
+                json!(id("leaf.oldPromo")),
+                json!("scheduler")
+            ),
+            (
+                json!("PurgeTrashItem"),
+                json!(id("asset.oldBanner")),
+                json!("scheduler")
+            ),
         ],
         "{log:#?}"
     );
@@ -1475,4 +1572,32 @@ async fn ac_sched_37_everything_due_runs_in_due_order_however_late() {
     assert_eq!(entry["code"], "unpublished", "{entry:#}");
     assert_eq!(entry["source"], "scheduler");
     assert_eq!(entry["details"]["scheduled_for"], "2026-12-31T23:00:00Z");
+}
+
+#[laravel::test]
+async fn scheduled_times_must_still_be_in_order_at_stored_precision() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let refused = schedule_now(
+        &app,
+        "paula",
+        "leaf.contact",
+        "demo-en",
+        Some("2026-12-10T09:00:00.0001Z"),
+        Some("2026-12-10T09:00:00.0002Z"),
+    )
+    .await
+    .expect_err("publish and unpublish would coincide at millisecond precision");
+    assert_eq!(problems(&refused)[0]["key"], "schedule.order");
+
+    let refused = schedule_now(
+        &app,
+        "paula",
+        "leaf.contact",
+        "demo-en",
+        Some("2026-12-01T12:00:00.0001Z"),
+        None,
+    )
+    .await
+    .expect_err("the publish time would be the current millisecond");
+    assert_eq!(problems(&refused)[0]["key"], "schedule.future");
 }

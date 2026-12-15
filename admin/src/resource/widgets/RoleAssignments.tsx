@@ -263,6 +263,16 @@ export function RoleAssignmentsEditor({
         const panels = panelsOfGroup(schema, group).filter(
           (panel) => limited === null || limited.includes(panel.handle),
         );
+        // A select with no matching option would display its first option as the saved value.
+        const canEdit =
+          offered.some((role) => role.handle === row.role) &&
+          scopes.some((option) => option.value === scopeValue(row.scope)) &&
+          (row.panels === "all"
+            ? limited === null
+            : row.panels.every((handle) => panels.some((panel) => panel.handle === handle)));
+        if (!canEdit) {
+          return <RoleAssignmentsSummary key={index} value={[row]} roles={roles} />;
+        }
         const roleId = `${base}-${String(index)}-role`;
         const scopeId = `${base}-${String(index)}-scope`;
         return (

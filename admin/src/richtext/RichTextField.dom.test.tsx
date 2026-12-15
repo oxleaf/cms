@@ -192,6 +192,7 @@ test("AC-AFORM-35 the editor's nodes and marks are the profile's, and the toolba
     "Numbered list",
     "Quote",
     "Link",
+    "Line break",
   ]);
   form.destroy();
 });
@@ -379,6 +380,95 @@ test("AC-AFORM-42 an internal link from the link editor is a leaf reference on t
           ((call.input as { leaves?: string[] }).leaves ?? []).includes(contact),
       ),
     ).toBe(true);
+  });
+  form.destroy();
+});
+
+test("the field and rich text popover pick an asset, retain its reference and support new tabs", async () => {
+  const asset = id("asset.priceList");
+  const row = {
+    id: asset,
+    filename: "price-list.pdf",
+    folder: "",
+    kind: "document",
+    media_type: "application/pdf",
+    width: null,
+    height: null,
+    url: "/files/price-list.pdf",
+    thumbnail_url: null,
+    meta: { "demo-en": { alt: "", title: "Prices" } },
+  };
+  const data = createDataStub({
+    asset_list: () => Promise.resolve({ items: [row], total: 1 }),
+  });
+  const form = formOn("leaf.helloOxleaf@demo-en", { data });
+  renderForm(form, { data });
+  const pick = async (control: HTMLElement) => {
+    const editor = within(control);
+    await userEvent.click(editor.getByRole("radio", { name: "Asset" }));
+    await userEvent.click(editor.getByRole("button", { name: "Choose asset" }));
+    const picker = await screen.findByRole("dialog", { name: "Choose asset" });
+    await userEvent.click(await within(picker).findByRole("option", { name: row.filename }));
+    await userEvent.click(within(picker).getByRole("button", { name: "Choose" }));
+    await editor.findByText(row.filename);
+    await userEvent.click(editor.getByRole("checkbox", { name: "Open in a new tab" }));
+  };
+  const area = await editable("Body");
+  const field = screen.getByRole("group", { name: "Call to action link" });
+  await pick(field);
+  const target = { type: "asset", asset, new_tab: true };
+  expect(form.getValue("fields.cta")).toEqual({ ...target, text: null });
+  expect(extractReferences(form.values.fields, uxSchema, "article").assets).toContain(asset);
+  await userEvent.click(within(field).getByRole("button", { name: "Remove" }));
+  expect(form.getValue("fields.cta")).toBeNull();
+  select(editorOf(area), "Welcome");
+  await userEvent.click(screen.getByRole("button", { name: "Link" }));
+  const popover = await screen.findByRole("dialog", { name: "Link" });
+  await pick(popover);
+  await userEvent.click(within(popover).getByRole("button", { name: "Apply" }));
+  await waitFor(() => {
+    expect(extractReferences(form.values.fields, uxSchema, "article").assets).toContain(asset);
+  });
+  expect(form.getValue("fields.body")).toMatchObject({
+    content: [
+      {
+        content: [
+          { text: "Welcome", marks: [{ type: "link", attrs: target }] },
+          { text: " to Oxleaf." },
+        ],
+      },
+    ],
+  });
+  form.destroy();
+});
+
+test("a page keeps its query and new tab when switching link types", async () => {
+  const leaf = id("leaf.about");
+  const form = formOn("leaf.helloOxleaf@demo-en", {
+    patch: (fields) => {
+      fields["cta"] = { type: "page", leaf, text: "More" };
+    },
+  });
+  renderForm(form);
+  const field = within(screen.getByRole("group", { name: "Call to action link" }));
+  const suffix = field.getByRole("textbox", { name: "Page anchor or query (optional)" });
+  await userEvent.type(suffix, " ?view=all#intro ");
+  await userEvent.click(field.getByRole("checkbox", { name: "Open in a new tab" }));
+  await userEvent.click(field.getByRole("radio", { name: "URL" }));
+  await userEvent.type(field.getByRole("textbox", { name: "URL" }), " #top ");
+  expect(form.getValue("fields.cta")).toEqual({
+    type: "url",
+    url: "#top",
+    text: "More",
+    new_tab: false,
+  });
+  await userEvent.click(field.getByRole("radio", { name: "Page" }));
+  expect(form.getValue("fields.cta")).toEqual({
+    type: "page",
+    leaf,
+    suffix: "?view=all#intro",
+    text: "More",
+    new_tab: true,
   });
   form.destroy();
 });
@@ -821,5 +911,89 @@ test("a typed character still waiting for its frame is not written into another 
 
   expect(form.getValue("fields.blocks")).toEqual([kept]);
   expect(form.getValue("fields.blocks[0].body")).toBe(kept.body);
+  form.destroy();
+});
+
+test("each allowed feature has a control, including every configured heading and opt-in mark", async () => {
+  const schema = schemaWithOptIns();
+  const body = fieldOf(contentTypeOf(schema, "article"), "body");
+  if (body === null) throw new Error("no article.body");
+  (body.options as Record<string, unknown>)["heading_levels"] = [1, 4, 5, 6];
+  const form = formOn("leaf.helloOxleaf@demo-en", { schema });
+  renderForm(form, { schema });
+  const area = await editable("Body");
+  const editor = editorOf(area);
+  const toolbar = within(screen.getByRole("toolbar", { name: "Formatting for Body" }));
+  for (const [name, tag] of [
+    ["Underline", "u"],
+    ["Strikethrough", "s"],
+    ["Inline code", "code"],
+    ["Heading 1", "h1"],
+    ["Heading 4", "h4"],
+    ["Heading 5", "h5"],
+    ["Heading 6", "h6"],
+  ] as const) {
+    select(editor, "Welcome");
+    const button = toolbar.getByRole("button", { name });
+    await userEvent.click(button);
+    expect(area.querySelector(tag)?.textContent).toContain("Welcome");
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    await userEvent.click(button);
+  }
+  expect(toolbar.queryByRole("button", { name: "Heading 2" })).toBeNull();
+  editor.commands.focus("end");
+  await userEvent.click(toolbar.getByRole("button", { name: "Line break" }));
+  expect(
+    editor
+      .getJSON()
+      .content.some((node) => node.content?.some((part) => part.type === "hardBreak")),
+  ).toBe(true);
+  await userEvent.click(toolbar.getByRole("button", { name: "Horizontal rule" }));
+  expect(area.querySelector("hr")).not.toBeNull();
+  form.destroy();
+});
+
+test("code language follows one selected block, updates the form and can be cleared", async () => {
+  const schema = schemaWithOptIns();
+  const form = formOn("leaf.helloOxleaf@demo-en", {
+    schema,
+    patch: (fields) => {
+      fields["body"] = {
+        type: "doc",
+        content: [
+          { type: "paragraph", content: [{ type: "text", text: "First" }] },
+          {
+            type: "codeBlock",
+            attrs: { language: "rust" },
+            content: [{ type: "text", text: "Second" }],
+          },
+        ],
+      };
+    },
+  });
+  renderForm(form, { schema });
+  const area = await editable("Body");
+  const editor = editorOf(area);
+  expect(screen.queryByRole("textbox", { name: "Code language" })).toBeNull();
+  select(editor, "First");
+  const toolbar = screen.getByRole("toolbar", { name: "Formatting for Body" });
+  await userEvent.click(within(toolbar).getByRole("button", { name: "Code block" }));
+  const language = await screen.findByRole<HTMLInputElement>("textbox", { name: "Code language" });
+  expect(language.value).toBe("");
+  await userEvent.type(language, "TypeScript{Enter}");
+  await frame();
+  expect(language.value).toBe("typescript");
+  select(editor, "Second");
+  await waitFor(() => {
+    expect(language.value).toBe("rust");
+  });
+  await userEvent.clear(language);
+  await frame();
+  expect(form.toSaveInput().fields["body"]).toMatchObject({
+    content: [
+      { type: "codeBlock", attrs: { language: "typescript" }, content: [{ text: "First" }] },
+      { type: "codeBlock", attrs: { language: null }, content: [{ text: "Second" }] },
+    ],
+  });
   form.destroy();
 });

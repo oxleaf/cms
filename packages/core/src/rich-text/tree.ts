@@ -7,13 +7,20 @@ import type {
 } from "../types.js";
 import { sanitizeUrl } from "../url.js";
 import { normalizeDoc } from "./normalize.js";
+import { linkedAsset } from "./resolve.js";
 
 function link(attrs: unknown): JsonObject | undefined {
   const href = string(own(attrs, "href"));
   const clean = href === undefined ? null : sanitizeUrl(href, "link");
   if (clean === null) return undefined;
   const leaf = string(own(attrs, "leaf")) ?? null;
-  return { href: clean, leaf, new_tab: own(attrs, "new_tab") === true };
+  const asset = linkedAsset(own(attrs, "asset"));
+  return {
+    href: clean,
+    leaf,
+    new_tab: own(attrs, "new_tab") === true,
+    ...(asset === undefined ? {} : { asset }),
+  };
 }
 
 function asArray(value: unknown): JsonObject[] {

@@ -84,7 +84,7 @@ function renderEditScreen(
   holder.reload = (next) => {
     view.rerender(ui(propsOf(next, access)));
   };
-  return { data, stub };
+  return { data, stub, reload: holder.reload };
 }
 
 function notifications(): string {
@@ -328,6 +328,30 @@ function dispatched(data: ReturnType<typeof createDataStub>) {
     .filter((call) => call.kind === "dispatch")
     .map((call) => ({ name: call.name, input: call.input }));
 }
+
+test("refreshing the open editor keeps a site unchecked and reads each site only once", async () => {
+  const { data, reload } = renderEditScreen(
+    contact("demo-en"),
+    { "demo-en": ALL, "demo-nl": ALL },
+    () => ({
+      leaf_get: bySite((site) => Promise.resolve(contact(site as "demo-en" | "demo-nl"))),
+      leaf_publish: () => Promise.resolve({ leaf: id("leaf.contact"), version: 5 }),
+    }),
+  );
+  const dialog = await openPublishOnSites("Services");
+  const dutch = await within(dialog).findByRole("checkbox", { name: "Publish on Nederlands" });
+  await userEvent.click(dutch);
+  expect(dutch).toHaveProperty("ariaChecked", "false");
+  reload(contact("demo-en"));
+  await userEvent.click(within(dialog).getByRole("button", { name: "Publish on 1 site" }));
+  expect(data.calls.filter((call) => call.name === "leaf_get")).toHaveLength(2);
+  expect(dispatched(data)).toEqual([
+    {
+      name: "leaf_publish",
+      input: { leaf: id("leaf.contact"), site: "demo-en", base_version: 4 },
+    },
+  ]);
+});
 
 test("AC-ADATA-50 Publish on sites publishes each checked site with its own version, then reloads once", async () => {
   const { data, stub } = renderEditScreen(

@@ -137,16 +137,31 @@ impl AssetStore {
     ///
     /// `Unavailable` when the disk fails, and when neither `from` nor `to` exists.
     pub async fn rename(&self, from: &str, to: &str) -> Result<(), Error> {
+        self.transfer(from, to, true).await.map(|_| ())
+    }
+
+    /// Copies the object for a move whose source must survive until the asset row is locked
+    /// again. Returns false if an earlier attempt already moved the object.
+    pub(crate) async fn copy_for_move(&self, from: &str, to: &str) -> Result<bool, Error> {
+        self.transfer(from, to, false).await
+    }
+
+    async fn transfer(&self, from: &str, to: &str, remove_source: bool) -> Result<bool, Error> {
         self.before(Op::Rename, from).await?;
         let (source, target) = (from.to_owned(), to.to_owned());
         let moved = on_disk(move |disk| async move {
-            match disk.move_to(&source, &target).await {
+            let result = if remove_source {
+                disk.move_to(&source, &target).await
+            } else {
+                disk.copy(&source, &target).await
+            };
+            match result {
                 Err(error) if error.is::<NotFound>() => match disk.exists(&target).await {
-                    Ok(true) => Ok(()),
+                    Ok(true) => Ok(false),
                     Ok(false) => Err(error),
                     Err(other) => Err(other),
                 },
-                outcome => outcome,
+                outcome => outcome.map(|()| true),
             }
         })?;
         moved.await.map_err(unavailable)

@@ -20,7 +20,7 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use super::sanitize::sanitize;
-use crate::id::{LeafId, parse_uuid};
+use crate::id::{AssetId, LeafId, parse_uuid};
 use crate::schema::description::{
     ContentTypeDef, FieldDef, FieldKind, MAX_SAFE_INTEGER, OptionDef, Precision,
 };
@@ -344,9 +344,8 @@ pub(crate) fn block_type(object: &Map<String, Value>) -> Option<&str> {
 
 /// A link: `null` (`Some(None)`), or an object with a known `type` whose target is complete, in its
 /// canonical form: only the members of its type, `text` a non-empty string or `null`, `new_tab` a
-/// boolean (missing or of another type: `false`), `leaf` a UUID string (stored in lowercase),
-/// `url`, `email` and `phone` with leading and trailing tabs, line breaks and spaces removed and
-/// not empty.
+/// boolean (missing or of another type: `false`), `leaf` and `asset` lowercase UUID strings.
+/// Trim the optional `suffix` and the required `url`, `email` or `phone` target.
 pub(crate) fn link(value: &Value) -> Option<Option<Link>> {
     if value.is_null() {
         return Some(None);
@@ -365,17 +364,25 @@ pub(crate) fn link(value: &Value) -> Option<Option<Link>> {
             .filter(|target| !target.is_empty())
             .map(str::to_owned)
     };
+    let new_tab = object
+        .get("new_tab")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let link = match object.get("type").and_then(Value::as_str)? {
         "page" => Link::Page {
             leaf: LeafId::from_uuid(object.get("leaf").and_then(identifier)?).ok()?,
+            suffix: target("suffix"),
+            new_tab,
+            text,
+        },
+        "asset" => Link::Asset {
+            asset: AssetId::from_uuid(object.get("asset").and_then(identifier)?).ok()?,
+            new_tab,
             text,
         },
         "url" => Link::Url {
             url: target("url")?,
-            new_tab: object
-                .get("new_tab")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
+            new_tab,
             text,
         },
         "email" => Link::Email {

@@ -312,17 +312,27 @@ test("AC-AVIEW-11 a combobox filter queries its read after 250 ms", async () => 
   const { data } = renderIndex(item, page([{ id: "a", name: "A" }]), {
     answers: { leaf_search: () => Promise.resolve({ items }) },
   });
-  const user = userEvent.setup();
-  await user.type(screen.getByRole("combobox", { name: "Leaf" }), "hel");
-  await new Promise((resolve) => setTimeout(resolve, PICKER_SEARCH_DEBOUNCE_MS - 50));
-  expect(data.calls.filter((call) => call.name === "leaf_search")).toHaveLength(0);
-  await waitFor(() => {
-    expect(data.calls.filter((call) => call.name === "leaf_search")).toHaveLength(1);
-  });
-  await new Promise((resolve) => setTimeout(resolve, PICKER_SEARCH_DEBOUNCE_MS + 50));
-  const reads = data.calls.filter((call) => call.name === "leaf_search");
-  expect(reads).toHaveLength(1);
-  expect(reads[0]?.input).toEqual({ scope: "picker", q: "hel" });
+  const input = screen.getByRole("combobox", { name: "Leaf" });
+  await userEvent.click(input);
+  const clock = vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const reads = () => data.calls.filter((call) => call.name === "leaf_search");
+  const advance = (ms: number) =>
+    act(async () => {
+      await clock.advanceTimersByTimeAsync(ms);
+    });
+
+  fireEvent.change(input, { target: { value: "he" } });
+  await advance(PICKER_SEARCH_DEBOUNCE_MS - 1);
+  fireEvent.change(input, { target: { value: "hel" } });
+  await advance(PICKER_SEARCH_DEBOUNCE_MS - 1);
+  expect(reads()).toHaveLength(0);
+  await advance(1);
+  expect(reads()).toHaveLength(1);
+  expect(reads()[0]?.input).toEqual({ scope: "picker", q: "hel" });
+  await advance(PICKER_SEARCH_DEBOUNCE_MS);
+  expect(reads()).toHaveLength(1);
+
+  clock.useRealTimers();
   await waitFor(() => {
     expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
       "Hello Oxleaf",

@@ -30,6 +30,7 @@ pub const MESSAGE_KEYS: &[&str] = &[
     MIN_ITEMS,
     DUPLICATE,
     URL,
+    URL_SUFFIX,
     PHONE,
     LINK_TYPE,
     TARGET_TYPE,
@@ -90,6 +91,8 @@ pub(crate) const MIN_ITEMS: &str = "validation.minItems";
 pub(crate) const DUPLICATE: &str = "validation.duplicate";
 /// Not a valid URL.
 pub(crate) const URL: &str = "validation.url";
+/// A page link's query or fragment is invalid.
+pub(crate) const URL_SUFFIX: &str = "validation.urlSuffix";
 /// Not a valid phone number.
 pub(crate) const PHONE: &str = "validation.phone";
 /// A link type the field does not allow.

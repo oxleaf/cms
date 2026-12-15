@@ -336,15 +336,21 @@ impl TranslateLeaf {
         };
 
         let content_type = summary.content_type.clone();
+        // Merge and compare the same read form. The save below carries the target's unknown
+        // keys from storage, without submitting them as editor input.
+        let target = cx
+            .schema()
+            .read(&content_type, &stored.fields)
+            .map_err(|_| unknown_content_type(&content_type))?;
         let merged = translate::merge(
             cx.schema(),
             &content_type,
             &source.document.fields,
-            &stored.fields,
+            &target,
             self.mode,
         )
         .map_err(|_| unknown_content_type(&content_type))?;
-        let changed = merged.changed_keys(&stored.fields);
+        let changed = merged.changed_keys(&target);
         if changed.is_empty() {
             return Ok(Checked {
                 summary,

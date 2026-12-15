@@ -17,7 +17,7 @@ use crate::mcp::{agent_version, call_tool, result, structured};
 use crate::publish::{
     audit_count, conflict_reason, events_named, get, get_live, id, newest_entry, update, version,
 };
-use crate::revision::{revision_count, revision_list};
+use crate::revision::{about_before_schema_change, revision_count, revision_list, stored_about};
 use crate::schemas::tree;
 
 /// `TranslateLeaf` as a user: a leaf of the UX fixture, the target site, the source, the mode (left
@@ -268,6 +268,75 @@ async fn ac_transl_04_fill_empty_copies_an_empty_value_inside_a_matched_block() 
     let hero = block(&get(&app, "leaf.about", "demo-nl").await, "uid.aboutHero");
     assert_eq!(hero["subheading"], "A fast CMS for agencies", "{hero:#}");
     assert_eq!(hero["heading"], "Over Oxleaf", "{hero:#}");
+}
+
+#[laravel::test]
+async fn a_translation_changes_only_the_fields_merged_after_a_schema_change() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    about_before_schema_change(&app, |hero| hero["subheading"] = json!("")).await;
+    let before = stored_about(&app).await;
+
+    let output = translate_now(&app, "tess", "leaf.about", "demo-nl", "demo-en", None)
+        .await
+        .expect("fill the empty subheading");
+
+    assert_eq!(output["fields_copied"], 1);
+    assert_eq!(output["blocks_removed"], 0);
+    let fields = stored_about(&app).await.fields;
+    assert_eq!(fields["blocks"][0]["subheading"], "A fast CMS for agencies");
+    assert_eq!(fields["blocks"][0]["retired"], "hero");
+    assert_eq!(fields["blocks"][2]["columns"][0]["retired"], "column");
+    assert_eq!(fields["blocks"].as_array().expect("blocks").len(), 5);
+    assert_eq!(fields["retired"], "page");
+    assert_eq!(
+        fields["seo"], before.fields["seo"],
+        "a field outside the merge stays stored as is"
+    );
+}
+
+#[laravel::test]
+async fn a_translation_leaves_hidden_blocks_alone_when_no_readable_field_changes() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let old = about_before_schema_change(&app, |_| {}).await;
+    let before = stored_about(&app).await;
+    let base = version(&app, "leaf.about", "demo-nl").await;
+
+    let output = translate_now(&app, "tess", "leaf.about", "demo-nl", "demo-en", None)
+        .await
+        .expect("there is nothing to fill");
+
+    assert_eq!(output["changed"], false);
+    assert_eq!(output["version"], base.get());
+    assert_eq!(stored_about(&app).await, before);
+    assert_eq!(
+        revision_count(&app, "leaf.about", "demo-nl").await,
+        usize::try_from(old).expect("a small revision number")
+    );
+}
+
+#[laravel::test]
+async fn a_translation_still_rejects_an_invalid_value_in_a_changed_container() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    about_before_schema_change(&app, |hero| {
+        hero["heading"] = json!("x".repeat(81));
+        hero["subheading"] = json!("");
+    })
+    .await;
+    let before = stored_about(&app).await;
+
+    let error = translate_now(&app, "tess", "leaf.about", "demo-nl", "demo-en", None)
+        .await
+        .expect_err("the current limit is 80");
+
+    assert_eq!(error.kind, ErrorKind::ValidationFailed);
+    assert_eq!(
+        error.to_json()["error"]["problems"],
+        json!([{
+            "path": format!("blocks.{}.heading", id("uid.aboutHero")),
+            "key": "validation.maxLength", "args": {"max": 80}, "tier": "save"
+        }])
+    );
+    assert_eq!(stored_about(&app).await, before);
 }
 
 #[laravel::test]

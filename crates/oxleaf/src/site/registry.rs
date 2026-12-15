@@ -256,10 +256,6 @@ impl SiteRegistry {
     /// The host key of `APP_URL`; `None` when `APP_URL` is no origin and the admin origin came
     /// from `OXLEAF_ADMIN_URL`.
     #[must_use]
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the known host keys are computed from it at boot")
-    )]
     pub(crate) fn app_host_key(&self) -> Option<&str> {
         self.app_host_key.as_deref()
     }

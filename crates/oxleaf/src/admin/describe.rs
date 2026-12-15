@@ -10,7 +10,8 @@ use serde_json::{Value, json};
 use super::navigation::Navigation;
 use super::resource::LeafSlot;
 use super::resource::{
-    Control, ControlKind, Cx, FieldKind, Form, Options, Resource, Section, Table, permission_wire,
+    ActionFacts, Control, ControlKind, Cx, FieldKind, Form, Options, Resource, Section, Table,
+    permission_wire,
 };
 use crate::action::{ActionEntry, Error, ExtensionInfo, Extensions, Principal, ReadEntry, Runtime};
 use crate::audit::TargetKind;
@@ -119,8 +120,8 @@ impl Described {
 #[derive(Debug)]
 pub(crate) struct Descriptions {
     items: Vec<Described>,
-    /// The `needs` (wire forms) and `user_only` of every action, by wire name.
-    facts: BTreeMap<String, (Vec<String>, bool)>,
+    /// Control metadata indexed by the action's wire name.
+    facts: BTreeMap<String, ActionFacts>,
     /// The canonical JSON of every description, which the admin version hashes.
     canonical: String,
     /// The site's order of the extension groups and the hidden ones.
@@ -144,6 +145,7 @@ impl Descriptions {
         reads: &[ReadEntry],
         navigation: &Navigation,
         content_type: &dyn Fn(&str) -> bool,
+        mail: &laravel::config::mail::Mail,
     ) -> Result<Descriptions, String> {
         if let Some(namespace) = navigation.unknown(|namespace| {
             extensions
@@ -168,7 +170,7 @@ impl Descriptions {
                 }
             }
         }
-        let mut items: Vec<Described> = super::resources::core()
+        let mut items: Vec<Described> = super::resources::core(mail)
             .into_iter()
             .map(|resource| Described {
                 namespace: None,
@@ -206,15 +208,16 @@ impl Descriptions {
                     .map_err(|problem| format!("leaf slot {handle}: {problem}"))?;
             }
         }
-        let facts: BTreeMap<String, (Vec<String>, bool)> = actions
+        let facts: BTreeMap<String, ActionFacts> = actions
             .iter()
             .map(|entry| {
                 (
                     entry.meta.wire_name.to_owned(),
-                    (
-                        entry.meta.needs.iter().map(permission_wire).collect(),
-                        entry.meta.user_only,
-                    ),
+                    ActionFacts {
+                        needs: entry.meta.needs.iter().map(permission_wire).collect(),
+                        user_only: entry.meta.user_only,
+                        destructive: entry.meta.destructive,
+                    },
                 )
             })
             .collect();

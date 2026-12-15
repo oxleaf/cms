@@ -308,6 +308,7 @@ fn number(meta: &ParseNestedMeta<'_>) -> syn::Result<Number> {
 pub(crate) struct FieldAttrs {
     pub(crate) required: Option<Span>,
     pub(crate) multiline: Option<Span>,
+    pub(crate) monospace: Option<Span>,
     pub(crate) title: Option<Span>,
     pub(crate) min: Option<Number>,
     pub(crate) max: Option<Number>,
@@ -393,6 +394,7 @@ impl FieldAttrs {
         match key(meta).as_str() {
             "required" => self.required = Some(flag(meta)?),
             "multiline" => self.multiline = Some(flag(meta)?),
+            "monospace" => self.monospace = Some(flag(meta)?),
             "title" => self.title = Some(flag(meta)?),
             "min" => self.min = Some(number(meta)?),
             "max" => self.max = Some(number(meta)?),

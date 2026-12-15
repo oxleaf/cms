@@ -132,7 +132,7 @@ impl SchemaDescription {
     }
 
     /// The canonical JSON form: two-space indentation, `\n` line ends, one `\n` after the closing
-    /// brace, every member always present. Building the description twice from the same code yields
+    /// brace. The optional monospace hint is omitted unless enabled. Building the description twice from the same code yields
     /// the same bytes.
     #[must_use]
     pub fn to_json(&self) -> String {
@@ -485,6 +485,8 @@ pub enum FieldKind {
     Text {
         /// Whether the text may hold line breaks; a single-line text refuses them.
         multiline: bool,
+        /// Use a fixed-width font for multiline text in the editor.
+        monospace: bool,
         /// The most characters (Unicode scalar values) the text may have; `None` for no limit.
         max: Option<u32>,
     },
@@ -607,8 +609,17 @@ impl FieldKind {
     #[must_use]
     pub fn options(&self) -> Value {
         match self {
-            FieldKind::Text { multiline, max } => {
-                object([("multiline", Value::Bool(*multiline)), ("max", count(*max))])
+            FieldKind::Text {
+                multiline,
+                monospace,
+                max,
+            } => {
+                let mut options =
+                    object([("multiline", Value::Bool(*multiline)), ("max", count(*max))]);
+                if *monospace {
+                    options["monospace"] = Value::Bool(true);
+                }
+                options
             }
             FieldKind::RichText(profile) => profile.to_value(),
             FieldKind::Number {
@@ -815,29 +826,32 @@ impl PickerGroup {
     }
 }
 
-/// A link type; wire form `page`, `url`, `email`, `phone`.
+/// A link type shared by link fields and rich text marks.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum LinkType {
     /// A link to a leaf; wire form `page`.
     Page,
-    /// A link to a URL; wire form `url`.
+    /// A web URL or same-page anchor, wire form `url`.
     Url,
     /// A link to an email address; wire form `email`.
     Email,
     /// A link to a phone number; wire form `phone`.
     Phone,
+    /// A link to the original file of an asset; wire form `asset`.
+    Asset,
 }
 
 impl LinkType {
-    /// The four link types, in their canonical order.
-    pub const ALL: [LinkType; 4] = [
+    /// The link types in their canonical order.
+    pub const ALL: [LinkType; 5] = [
         LinkType::Page,
         LinkType::Url,
         LinkType::Email,
         LinkType::Phone,
+        LinkType::Asset,
     ];
 
-    /// The wire form: `page`, `url`, `email` or `phone`.
+    /// The wire form of the link type.
     #[must_use]
     pub const fn wire(self) -> &'static str {
         match self {
@@ -845,6 +859,7 @@ impl LinkType {
             LinkType::Url => "url",
             LinkType::Email => "email",
             LinkType::Phone => "phone",
+            LinkType::Asset => "asset",
         }
     }
 

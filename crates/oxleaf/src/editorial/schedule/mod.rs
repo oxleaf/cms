@@ -139,6 +139,7 @@ impl Action for ScheduleLeaf {
                 checked(cx.tx(), target, self.leaf, &self.site, self.base_version).await?
             }
         };
+        let (publish_at, unpublish_at) = self.times();
         let leaf = self.leaf;
         let site = self.site.into_string();
         let stamp = save::stamp(cx).await?;
@@ -148,7 +149,7 @@ impl Action for ScheduleLeaf {
             .await
             .map_err(|error| save::refused(error, self.base_version))?;
 
-        let revision = match self.publish_at {
+        let revision = match publish_at {
             Some(_) => {
                 cx.tx()
                     .snapshot_scheduled(leaf, &site, stamp.clone())
@@ -161,8 +162,8 @@ impl Action for ScheduleLeaf {
                         id: RevisionId::new(),
                         event: RevisionEvent::Scheduled,
                         detail: json!({
-                            "publish_at": wire(self.publish_at),
-                            "unpublish_at": wire(self.unpublish_at),
+                            "publish_at": wire(publish_at),
+                            "unpublish_at": wire(unpublish_at),
                         }),
                         stamp: &stamp,
                         autosave_run: None,
@@ -189,24 +190,13 @@ impl Action for ScheduleLeaf {
             leaf,
             &site,
             &NewSchedule {
-                publish_at: self.publish_at,
-                unpublish_at: self.unpublish_at,
+                publish_at,
+                unpublish_at,
                 scheduled_at: now,
                 by: &by,
             },
         )
         .await?;
-        // The next due time the catch-up of this process keeps may be later than this schedule's:
-        // it forgets it once the schedule has committed (editorial-access.md 6.6 rule 3).
-        cx.tx()
-            .after_commit(|| async {
-                if let Some(gate) = catch_up::DueGate::current().await {
-                    gate.forget();
-                }
-                Ok(())
-            })
-            .await
-            .map_err(Error::from)?;
         let after = head(cx.tx(), leaf, &site).await?;
         let schedule = store::read(cx.tx(), leaf, &site)
             .await?
@@ -216,16 +206,16 @@ impl Action for ScheduleLeaf {
             meta: EventMeta::new(Self::META.name, cx.principal(), now),
             leaf,
             site: site.clone(),
-            publish_at: self.publish_at,
-            unpublish_at: self.unpublish_at,
+            publish_at,
+            unpublish_at,
         };
         let audit = AuditDraft {
             target: Some(target_of(leaf, &after)),
             site: Some(site.clone()),
             site_group: Some(summary.site_group.clone()),
             details: json!({
-                "publish_at": wire(self.publish_at),
-                "unpublish_at": wire(self.unpublish_at),
+                "publish_at": wire(publish_at),
+                "unpublish_at": wire(unpublish_at),
                 "revision": revision,
             }),
         };
@@ -241,27 +231,36 @@ impl Action for ScheduleLeaf {
 }
 
 impl ScheduleLeaf {
+    /// Compare, record and announce the times at the same precision as the schedule row.
+    fn times(&self) -> (Option<Timestamp>, Option<Timestamp>) {
+        (
+            self.publish_at.map(crate::clock::truncate_to_millis),
+            self.unpublish_at.map(crate::clock::truncate_to_millis),
+        )
+    }
+
     /// The problems of the times at `now`, in the order of the rules: at least one time; each time
     /// later than now; the unpublish later than the publish; and without a publish time, a live
     /// version to remove. Without any time only the first rule is reported.
     fn time_problems(&self, now: Timestamp, has_live: bool) -> Vec<Problem> {
+        let (publish_at, unpublish_at) = self.times();
         let problem = |path: &str, key: &str| Problem::new(FieldPath::from(path), key, Tier::Save);
-        if self.publish_at.is_none() && self.unpublish_at.is_none() {
+        if publish_at.is_none() && unpublish_at.is_none() {
             return vec![problem(PUBLISH_AT, REQUIRED)];
         }
         let mut problems = Vec::new();
-        if self.publish_at.is_some_and(|at| at <= now) {
+        if publish_at.is_some_and(|at| at <= now) {
             problems.push(problem(PUBLISH_AT, FUTURE));
         }
-        if self.unpublish_at.is_some_and(|at| at <= now) {
+        if unpublish_at.is_some_and(|at| at <= now) {
             problems.push(problem(UNPUBLISH_AT, FUTURE));
         }
-        if let (Some(publish), Some(unpublish)) = (self.publish_at, self.unpublish_at)
+        if let (Some(publish), Some(unpublish)) = (publish_at, unpublish_at)
             && unpublish <= publish
         {
             problems.push(problem(UNPUBLISH_AT, ORDER));
         }
-        if self.publish_at.is_none() && !has_live {
+        if publish_at.is_none() && !has_live {
             problems.push(problem(PUBLISH_AT, PUBLISH_REQUIRED));
         }
         problems

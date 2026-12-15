@@ -250,9 +250,8 @@ async fn restore() -> Result<bool, laravel::Error> {
         hook();
     }
     laravel::cache::flush().await?;
-    // The catch-up's kept read describes the schedules before the reset.
-    if let Some(gate) = crate::editorial::DueGate::current().await {
-        gate.forget();
+    if let Ok(runner) = laravel::resolve::<crate::editorial::SchedulerRunner>().await {
+        runner.reset_wake_hour().await;
     }
     service::<TestClock>().await?.set(mode.now_after_reset());
     Ok(true)

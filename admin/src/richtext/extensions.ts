@@ -17,6 +17,7 @@ import { Strike } from "@tiptap/extension-strike";
 import { Text } from "@tiptap/extension-text";
 import { Underline } from "@tiptap/extension-underline";
 import { Dropcursor, Gapcursor, UndoRedo } from "@tiptap/extensions";
+import { CODE_LANGUAGE } from "../form/validation/richtext";
 import { validUrl } from "../form/validation/rules";
 import { linkOfMark } from "./normalize";
 import type { RichTextProfile } from "./profile";
@@ -27,13 +28,21 @@ interface LinkOptions {
 }
 
 /** Every link member is an attribute; the field keeps only the members of the link's type. */
-const LINK_ATTRIBUTES = ["type", "leaf", "url", "new_tab", "email", "phone"] as const;
+const LINK_ATTRIBUTES = [
+  "type",
+  "leaf",
+  "suffix",
+  "asset",
+  "url",
+  "new_tab",
+  "email",
+  "phone",
+] as const;
 
 /**
- * The `link` mark: an internal link is a leaf reference without a URL; an external, email or
- * phone link carries its checked value. It renders as an `a` without `href`, so a click selects
- * instead of following. A pasted `a` keeps its link only when its `href` is a URL of an allowed
- * scheme and the field allows `url` links.
+ * The `link` mark stores internal pages and assets by identifier. It renders as an `a` without
+ * `href`, so a click selects instead of following. A pasted `a` keeps its link when its `href`
+ * is an allowed URL or fragment and the field allows `url` links.
  */
 export const OxleafLink = Mark.create<LinkOptions>({
   name: "link",
@@ -92,9 +101,6 @@ export const OxleafLink = Mark.create<LinkOptions>({
   },
 });
 
-/** A code block's language as stored: lowercase letters, digits and dashes, at most 32. */
-const LANGUAGE = /^[a-z0-9-]{1,32}$/;
-
 /**
  * The `codeBlock` node, whose `language` is `null` or a valid language name: a pasted
  * `<pre><code class="language-…">` keeps its language only when the name is valid.
@@ -109,7 +115,7 @@ export const OxleafCodeBlock = CodeBlock.extend({
           const classes = element.firstElementChild?.classList ?? element.classList;
           const named = [...classes].find((name) => name.startsWith("language-"));
           const language = named?.slice("language-".length) ?? "";
-          return LANGUAGE.test(language) ? language : null;
+          return CODE_LANGUAGE.test(language) ? language : null;
         },
       },
     };

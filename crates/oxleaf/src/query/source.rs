@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::storage::{Storage, StorageRead, Tx};
+use crate::storage::{Storage, StorageError, StorageRead, Tx};
 
 /// What a read runs on: the storage handle, or the transaction of an action, whose reads see its
 /// own writes.
@@ -44,9 +44,15 @@ impl sealed::Reads for &mut Tx {
     }
 }
 
-/// The storage reads of a source.
-pub(super) fn reads(src: &impl Source) -> &dyn StorageRead {
-    sealed::Reads::reads(src)
+/// App routes that use the query API share the site's one schedule check per request.
+pub(super) fn reads(
+    src: &impl Source,
+) -> impl Future<Output = Result<&dyn StorageRead, StorageError>> {
+    let reader = sealed::Reads::reads(src);
+    async move {
+        crate::editorial::DueGate::before_read().await?;
+        Ok(reader)
+    }
 }
 
 /// Anything that names a site: a handle (`&str`, `String`), a `Site` of the registry, or the

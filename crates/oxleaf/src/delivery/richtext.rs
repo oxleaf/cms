@@ -8,7 +8,8 @@
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 
-use super::plan::{ResolvedRefs, tel_href};
+use super::plan::{ResolvedRefs, page_href, tel_href};
+use super::props::LinkedAsset;
 use super::url::{UrlPolicy, sanitize_url};
 use crate::asset::AssetKind;
 use crate::id::{AssetId, LeafId};
@@ -68,7 +69,7 @@ pub struct RenderOptions {
 }
 
 /// Resolves a stored rich text value for one site: `None` for a value that is not a document.
-/// Links of type `page` and images are looked up in `refs`; a link that does not resolve loses its
+/// Page and asset links and images are looked up in `refs`; a link that does not resolve loses its
 /// mark, an image that does not resolve to an image asset is dropped.
 #[must_use]
 pub fn resolve(stored: &Value, refs: &ResolvedRefs) -> Option<RichText> {
@@ -244,24 +245,31 @@ impl Resolver<'_> {
     fn link(&self, attrs: Option<&Value>) -> Option<Value> {
         let attrs = attrs?.as_object()?;
         let text = |key: &str| attrs.get(key).and_then(Value::as_str);
+        let new_tab = attrs
+            .get("new_tab")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let (href, leaf, new_tab) = match text("type")? {
             "page" => {
                 let id: LeafId = text("leaf")?.parse().ok()?;
                 let target = self.refs.leaves.get(&id)?;
                 let leaf = serde_json::to_value(target.id).ok()?;
-                (target.href.clone()?, leaf, false)
+                (page_href(target, attrs.get("suffix"))?, leaf, new_tab)
             }
-            "url" => {
-                let new_tab = attrs
-                    .get("new_tab")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                (
-                    sanitize_url(text("url")?, UrlPolicy::Link)?,
-                    Value::Null,
-                    new_tab,
-                )
+            "asset" => {
+                let id: AssetId = text("asset")?.parse().ok()?;
+                let target = self.refs.assets.get(&id)?;
+                let href = sanitize_url(&target.url, UrlPolicy::Link)?;
+                return Some(serde_json::json!({
+                    "href": href, "leaf": null, "new_tab": new_tab,
+                    "asset": LinkedAsset::from(target)
+                }));
             }
+            "url" => (
+                sanitize_url(text("url")?, UrlPolicy::Link)?,
+                Value::Null,
+                new_tab,
+            ),
             "email" => (
                 sanitize_url(&format!("mailto:{}", text("email")?), UrlPolicy::Link)?,
                 Value::Null,

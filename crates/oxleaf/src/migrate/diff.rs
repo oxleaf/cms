@@ -345,9 +345,15 @@ fn kind_changes(old: &FieldKind, new: &FieldKind) -> KindChanges {
             FieldKind::Text {
                 multiline: old_multiline,
                 max: old_max,
+                monospace: old_monospace,
             },
-            FieldKind::Text { multiline, max },
+            FieldKind::Text {
+                multiline,
+                max,
+                monospace,
+            },
         ) => {
+            found.meta = old_monospace != monospace;
             found.max(*old_max, *max);
             if *old_multiline && !*multiline {
                 found.narrowed.push("single-line".to_owned());

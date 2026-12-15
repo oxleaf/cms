@@ -333,16 +333,34 @@ fn profile(attrs: &FieldAttrs<'_>) -> RichTextProfile {
 }
 
 /// The value of a link field.
+///
+/// Use [`Link::Page`] for internal pages. A suffix such as `#team` or `?view=list#team` follows
+/// the page when it moves. [`Link::Asset`] points to the original file and counts as a usage of
+/// that asset. [`Link::Url`] accepts HTTP and HTTPS URLs or a same-page anchor such as `#top`.
+/// A field can restrict the choices with `#[field(link_types(page, url, asset))]`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Link {
     /// A link to a leaf; stored with `"type": "page"`.
     Page {
         /// The leaf the link points at.
         leaf: LeafId,
+        /// A query or fragment appended after resolving the leaf on the current site.
+        suffix: Option<String>,
+        /// Whether the link opens in a new tab.
+        new_tab: bool,
         /// The link's text; `None` for none. An empty text is stored as `null`.
         text: Option<String>,
     },
-    /// A link to a URL; stored with `"type": "url"`.
+    /// A link to the original file of an asset.
+    Asset {
+        /// The asset the link points at.
+        asset: AssetId,
+        /// Whether the link opens in a new tab.
+        new_tab: bool,
+        /// The link's text; `None` for none. An empty text is stored as `null`.
+        text: Option<String>,
+    },
+    /// A web URL or same-page anchor, stored with `"type": "url"`.
     Url {
         /// The URL.
         url: String,
@@ -376,8 +394,29 @@ impl Link {
                 .map_or(Value::Null, Value::from)
         };
         match self {
-            Link::Page { leaf, text: t } => serde_json::json!({
-                "type": "page", "leaf": leaf.to_string(), "text": text(t),
+            Link::Page {
+                leaf,
+                suffix,
+                new_tab,
+                text: t,
+            } => {
+                // Preserve the stored shape of existing page links and rich text marks.
+                let mut value = serde_json::json!({ "type": "page", "leaf": leaf.to_string() });
+                if let Some(suffix) = suffix.as_deref().filter(|s| !s.is_empty()) {
+                    value["suffix"] = Value::from(suffix);
+                }
+                if *new_tab {
+                    value["new_tab"] = Value::Bool(true);
+                }
+                value["text"] = text(t);
+                value
+            }
+            Link::Asset {
+                asset,
+                new_tab,
+                text: t,
+            } => serde_json::json!({
+                "type": "asset", "asset": asset.to_string(), "new_tab": new_tab, "text": text(t),
             }),
             Link::Url {
                 url,
@@ -421,6 +460,7 @@ impl SealedFieldValue for String {
         described(
             FieldKind::Text {
                 multiline: attrs.multiline,
+                monospace: attrs.monospace,
                 max: count(attrs.max),
             },
             Value::from(""),

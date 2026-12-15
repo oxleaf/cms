@@ -20,9 +20,8 @@ const UUID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a
 const BLANK = /^[\t\n\r ]+|[\t\n\r ]+$/g;
 
 /**
- * A `link` mark's attributes as a link object of its type: `page` with `leaf` (lower case),
- * `url` with `url` and `new_tab` (false when missing), `email` with `email`, `phone` with `phone`;
- * targets trimmed. `null` when the attributes name no complete link.
+ * A `link` mark's attributes as a link object of its type, with lowercase identifiers and
+ * trimmed targets. `null` when the attributes name no complete link.
  */
 export function linkOfMark(attrs: unknown): Json | null {
   if (!isObject(attrs)) return null;
@@ -35,7 +34,20 @@ export function linkOfMark(attrs: unknown): Json | null {
   switch (attrs["type"]) {
     case "page": {
       const leaf = target("leaf");
-      return leaf !== null && UUID.test(leaf) ? { type: "page", leaf: leaf.toLowerCase() } : null;
+      if (leaf === null || !UUID.test(leaf)) return null;
+      const suffix = target("suffix");
+      return {
+        type: "page",
+        leaf: leaf.toLowerCase(),
+        ...(suffix === null ? {} : { suffix }),
+        ...(attrs["new_tab"] === true ? { new_tab: true } : {}),
+      };
+    }
+    case "asset": {
+      const asset = target("asset");
+      return asset !== null && UUID.test(asset)
+        ? { type: "asset", asset: asset.toLowerCase(), new_tab: attrs["new_tab"] === true }
+        : null;
     }
     case "url": {
       const url = target("url");

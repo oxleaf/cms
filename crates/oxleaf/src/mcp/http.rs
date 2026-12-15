@@ -135,7 +135,7 @@ fn routes(router: &mut Router, stages: Stages) {
             // Stage 4: the agent token.
             AgentTokenAuth,
             // Stage 5: the rate limit, on the framework's rate limiter.
-            stages.rate,
+            (stages.rate, crate::editorial::CatchUpSchedules),
         ));
 }
 

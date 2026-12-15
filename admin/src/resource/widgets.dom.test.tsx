@@ -191,6 +191,32 @@ test("AC-AWID-04 the role assignments offer only nora's role, scopes and panels"
   expect(isChecked(others[0] as HTMLElement)).toBe(true);
 });
 
+test("an assignment outside the editor's roles, scopes or panels stays visible and unchanged", async () => {
+  const foreign = [
+    { role: "publisher", scope: { site_group: "demo" }, panels: ["news"] },
+    { role: "editor", scope: { site_group: "brand-b" }, panels: "all" },
+    { role: "editor", scope: { site_group: "demo" }, panels: ["pages"] },
+    { role: "editor", scope: { site_group: "demo" }, panels: "all" },
+  ];
+  const data = renderWidgetForm("role_assignments", { user: "nora", value: foreign });
+  expect(screen.getByText("Publisher · Oxleaf Demo · Panels: News")).toBeTruthy();
+  expect(screen.getByText("Editor · Brand B")).toBeTruthy();
+  expect(screen.getByText("Editor · Oxleaf Demo · Panels: Pages")).toBeTruthy();
+  expect(screen.getByText("Editor · Oxleaf Demo")).toBeTruthy();
+  expect(screen.queryByRole("combobox")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Add role assignment" }));
+  await userEvent.click(screen.getByRole("button", { name: "Create" }));
+  await waitFor(() => {
+    expect(data.calls[0]?.input).toEqual({
+      assignments: [
+        ...foreign,
+        { role: "editor", scope: { site_group: "demo" }, panels: ["news"] },
+      ],
+    });
+  });
+});
+
 test("AC-AWID-05 editing role assignments: a panel is required, rows are added and removed", async () => {
   const data = renderWidgetForm("role_assignments", {
     user: "ada",

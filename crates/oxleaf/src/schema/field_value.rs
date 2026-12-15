@@ -124,6 +124,7 @@ pub type NoDefault = dyn core::any::Any;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct FieldAttrs<'a> {
     pub multiline: bool,
+    pub monospace: bool,
     pub min: Option<f64>,
     pub max: Option<f64>,
     /// The handles of `to(A, B)`.
@@ -139,6 +140,7 @@ impl FieldAttrs<'static> {
     /// No option set.
     pub const DEFAULT: FieldAttrs<'static> = FieldAttrs {
         multiline: false,
+        monospace: false,
         min: None,
         max: None,
         to: &[],

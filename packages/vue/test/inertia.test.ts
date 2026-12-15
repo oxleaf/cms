@@ -20,6 +20,7 @@ import {
   notFoundProps,
   pageProps,
   pageUpdate,
+  pdfAsset,
   withPreview,
 } from "../../core/test/fixtures/props.ts";
 import { blocks } from "./fixtures/components.ts";
@@ -161,33 +162,91 @@ test("AC-INERTIA-08 an update of the menu re-renders the layout, not the page", 
 
 test("AC-INERTIA-09 OxleafLink visits paths with Inertia and leaves other links to the browser", async () => {
   const visit = vi.spyOn(router, "visit").mockImplementation(() => {});
+  const pageLink = {
+    type: "page",
+    leaf: pageProps.leaf,
+    href: "/about",
+    new_tab: true,
+    text: null,
+  } as const;
   const Links = defineComponent({
     props: { oxleaf: Object, errors: Object },
     setup: () => () =>
       h("div", [
-        h("p", { id: "path" }, [h(OxleafLink, { href: "/contact" }, () => "Go")]),
+        h("p", { id: "path" }, [
+          h(OxleafLink, { href: "/contact", class: "cta", "aria-label": "Contact" }, () => "Go"),
+        ]),
         h("p", { id: "url" }, [h(OxleafLink, { href: "https://example.com/x" }, () => "Go")]),
         h("p", { id: "tab" }, [h(OxleafLink, { href: "/contact", newTab: true }, () => "Go")]),
         h("p", { id: "none" }, [h(OxleafLink, { href: null }, () => "Go")]),
+        h("p", { id: "empty" }, [h(OxleafLink, { href: "", class: "unused" }, () => "Go")]),
+        h("p", { id: "field" }, [
+          h(
+            OxleafLink,
+            { link: pageLink, class: "cta", target: "_self", rel: "opener" },
+            () => "Go",
+          ),
+        ]),
+        h("p", { id: "remote" }, [h(OxleafLink, { href: "//other.example/x" }, () => "Go")]),
+        h("p", { id: "backslash" }, [h(OxleafLink, { href: "/\\other.example/x" }, () => "Go")]),
+        h("p", { id: "file" }, [
+          h(
+            OxleafLink,
+            {
+              link: {
+                type: "asset",
+                href: "/file.pdf",
+                text: null,
+                asset: pdfAsset,
+                new_tab: false,
+              },
+              download: pdfAsset.filename,
+            },
+            () => "Download",
+          ),
+        ]),
       ]),
   });
   await start(pageProps, Links);
   const anchor = (id: string) => document.querySelector(`#${id} a`) as HTMLAnchorElement | null;
 
   expect(anchor("path")?.getAttribute("href")).toBe("/contact");
+  expect(anchor("path")?.className).toBe("cta");
+  expect(anchor("path")?.getAttribute("aria-label")).toBe("Contact");
+  expect(anchor("path")?.getAttribute("target")).toBeNull();
+  expect(anchor("path")?.getAttribute("rel")).toBeNull();
   anchor("path")?.click();
   expect(visit).toHaveBeenCalledTimes(1);
+  expect(visit.mock.calls[0]?.[0]).toBe("/contact");
 
-  expect(anchor("url")?.getAttribute("href")).toBe("https://example.com/x");
-  anchor("url")?.click();
-  expect(visit).toHaveBeenCalledTimes(1);
+  for (const [id, href] of [
+    ["url", "https://example.com/x"],
+    ["remote", "//other.example/x"],
+    ["backslash", "/\\other.example/x"],
+  ] as const) {
+    expect(anchor(id)?.getAttribute("href")).toBe(href);
+    expect(anchor(id)?.getAttribute("target")).toBeNull();
+    expect(anchor(id)?.getAttribute("rel")).toBeNull();
+    anchor(id)?.click();
+    expect(visit).toHaveBeenCalledTimes(1);
+  }
 
-  expect(anchor("tab")?.getAttribute("target")).toBe("_blank");
-  expect(anchor("tab")?.getAttribute("rel")).toBe("noopener noreferrer");
-  anchor("tab")?.click();
-  expect(visit).toHaveBeenCalledTimes(1);
+  expect(anchor("field")?.className).toBe("cta");
+  expect(anchor("field")?.getAttribute("href")).toBe("/about");
+  for (const id of ["tab", "field"]) {
+    expect(anchor(id)?.getAttribute("target")).toBe("_blank");
+    expect(anchor(id)?.getAttribute("rel")).toBe("noopener noreferrer");
+    anchor(id)?.click();
+    expect(visit).toHaveBeenCalledTimes(1);
+  }
 
   expect(anchor("none")).toBeNull();
+  expect(anchor("empty")).toBeNull();
+  expect(document.querySelector("#empty")?.textContent).toBe("Go");
+  expect(document.querySelector(".unused")).toBeNull();
+  expect(anchor("file")?.getAttribute("download")).toBe(pdfAsset.filename);
+  anchor("file")?.click();
+  expect(visit).toHaveBeenCalledTimes(1);
   expect(document.querySelector("#none")?.textContent).toBe("Go");
 });
 
@@ -204,6 +263,21 @@ test("AC-INERTIA-10 a rich text link is an OxleafLink", async () => {
             text: "About",
             marks: [{ type: "link", attrs: { href: "/about", leaf: null, new_tab: false } }],
           },
+          {
+            type: "text",
+            text: "Contact",
+            marks: [{ type: "link", attrs: { href: "/contact", leaf: null, new_tab: true } }],
+          },
+          {
+            type: "text",
+            text: "Download",
+            marks: [
+              {
+                type: "link",
+                attrs: { href: "/file.pdf", leaf: null, asset: pdfAsset, new_tab: false },
+              },
+            ],
+          },
         ],
       },
     ],
@@ -214,7 +288,15 @@ test("AC-INERTIA-10 a rich text link is an OxleafLink", async () => {
   });
   await start(pageProps, Prose);
 
-  (document.querySelector("a") as HTMLAnchorElement).click();
+  const about = document.querySelector<HTMLAnchorElement>('a[href="/about"]');
+  expect(about?.getAttribute("target")).toBeNull();
+  expect(about?.getAttribute("rel")).toBeNull();
+  about?.click();
+  const contact = document.querySelector<HTMLAnchorElement>('a[href="/contact"]');
+  expect(contact?.getAttribute("target")).toBe("_blank");
+  expect(contact?.getAttribute("rel")).toBe("noopener noreferrer");
+  contact?.click();
+  (document.querySelector('a[href="/file.pdf"]') as HTMLAnchorElement).click();
 
   expect(visit).toHaveBeenCalledTimes(1);
   expect(visit.mock.calls[0]?.[0]).toBe("/about");
