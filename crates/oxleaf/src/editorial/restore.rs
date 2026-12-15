@@ -17,6 +17,7 @@ use crate::id::{LeafId, RevisionId};
 use crate::schema::Fields;
 use crate::site::follow::{SyncOutcome, sync_sites};
 use crate::site::shared::WriteContext;
+use crate::site::tree::unknown_content_type;
 use crate::storage::{Document, DraftWrite, LeafSummary, Revision, StorageRead as _, Version};
 
 /// Makes the working draft of a leaf on one site hold the fields of one of its revisions again.
@@ -210,7 +211,7 @@ struct Checked {
     summary: LeafSummary,
     /// The working draft before the restore.
     stored: Document,
-    /// The revision's fields: the working draft's fields after the restore.
+    /// The revision's fields after applying the current schema.
     fields: Fields,
 }
 
@@ -243,10 +244,8 @@ impl RestoreRevision {
     /// `base_version` is the working draft's version, and the revision's fields pass the save tier
     /// as the document that is written.
     ///
-    /// The save tier runs over the revision's own document with its fields of the content type as
-    /// input, so a stored key that the schema no longer knows stays and is not refused, and a field
-    /// the revision lacks is not a problem. What is written is the revision's fields as stored, so
-    /// the restored working draft is equal to the revision's document.
+    /// Apply the revision's read form to its own stored fields. The usual save rules preserve
+    /// unknown keys on retained items and validate every value an editor can still read.
     async fn checked(&self, cx: &mut ActionCx<'_>, found: Found) -> Result<Checked, Error> {
         let Found { target, revision } = found;
         let Draft { summary, document } = target;
@@ -263,29 +262,23 @@ impl RestoreRevision {
         };
 
         let fields = revision.document.fields;
-        let known: Fields = match cx.schema().content_type(&summary.content_type) {
-            Some(def) => fields
-                .iter()
-                .filter(|(key, _)| def.fields.iter().any(|field| field.handle == **key))
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect(),
-            None => Fields::new(),
-        };
-        let content = save::save_tier(
+        let input = cx
+            .schema()
+            .read(&summary.content_type, &fields)
+            .map_err(|_| unknown_content_type(&summary.content_type))?;
+        let applied = save::save_tier(
             cx.tx(),
             &summary.content_type,
             &self.site,
             Some(&fields),
-            &known,
+            &input,
         )
-        .await?;
-        if let Err(problems) = content {
-            return Err(Error::validation_failed(problems));
-        }
+        .await?
+        .map_err(Error::validation_failed)?;
         Ok(Checked {
             summary,
             stored,
-            fields,
+            fields: applied.document,
         })
     }
 }
