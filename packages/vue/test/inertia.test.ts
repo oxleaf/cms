@@ -8,7 +8,9 @@ import {
   useSite,
   useStrings,
   type LeafProps,
+  type LinkValue,
   type NotFoundProps,
+  type RichTextTreeNode,
 } from "@oxleaf/vue";
 import { OxleafLink, oxleafInertia } from "@oxleaf/vue/inertia";
 import {
@@ -219,16 +221,15 @@ test("AC-INERTIA-09 OxleafLink visits paths with Inertia and leaves other links 
   expect(visit).toHaveBeenCalledTimes(1);
   expect(visit.mock.calls[0]?.[0]).toBe("/contact");
 
-  for (const [id, href] of [
-    ["url", "https://example.com/x"],
-    ["remote", "//other.example/x"],
-    ["backslash", "/\\other.example/x"],
-  ] as const) {
-    expect(anchor(id)?.getAttribute("href")).toBe(href);
-    expect(anchor(id)?.getAttribute("target")).toBeNull();
-    expect(anchor(id)?.getAttribute("rel")).toBeNull();
-    anchor(id)?.click();
-    expect(visit).toHaveBeenCalledTimes(1);
+  expect(anchor("url")?.getAttribute("href")).toBe("https://example.com/x");
+  expect(anchor("url")?.getAttribute("target")).toBeNull();
+  expect(anchor("url")?.getAttribute("rel")).toBeNull();
+  anchor("url")?.click();
+  expect(visit).toHaveBeenCalledTimes(1);
+  // `sanitizeUrl` refuses a path that names another host, so neither becomes a link.
+  for (const id of ["remote", "backslash"]) {
+    expect(anchor(id)).toBeNull();
+    expect(document.querySelector(`#${id}`)?.textContent).toBe("Go");
   }
 
   expect(anchor("field")?.className).toBe("cta");
@@ -300,6 +301,52 @@ test("AC-INERTIA-10 a rich text link is an OxleafLink", async () => {
 
   expect(visit).toHaveBeenCalledTimes(1);
   expect(visit.mock.calls[0]?.[0]).toBe("/about");
+});
+
+test("OxleafLink renders only the children for an href that sanitizeUrl refuses", async () => {
+  const visit = vi.spyOn(router, "visit").mockImplementation(() => {});
+  const hostile = "javascript:alert(1)";
+  const linkMark = (href: string): RichTextTreeNode => ({
+    kind: "mark",
+    key: "0",
+    type: "link",
+    attrs: { href, leaf: null, new_tab: false },
+    children: [],
+  });
+  const urlLink = (href: string): LinkValue => ({ type: "url", href, text: null, new_tab: false });
+  const Links = defineComponent({
+    props: { oxleaf: Object, errors: Object },
+    setup: () => () =>
+      h("div", [
+        h("p", { id: "prop" }, [h(OxleafLink, { href: hostile, class: "unused" }, () => "Prop")]),
+        h("p", { id: "field" }, [h(OxleafLink, { link: urlLink(hostile) }, () => "Field")]),
+        h("p", { id: "mark" }, [h(OxleafLink, { mark: linkMark(hostile) }, () => "Mark")]),
+        h("p", { id: "path" }, [h(OxleafLink, { mark: linkMark("/about") }, () => "About")]),
+        h("p", { id: "url" }, [
+          h(OxleafLink, { link: urlLink(" https://example.com/x\n") }, () => "Example"),
+        ]),
+      ]),
+  });
+  await start(pageProps, Links);
+  const anchor = (id: string) => document.querySelector(`#${id} a`) as HTMLAnchorElement | null;
+
+  const refused = ["prop", "field", "mark"];
+  expect(refused.map((id) => anchor(id)?.outerHTML ?? null)).toEqual([null, null, null]);
+  expect(refused.map((id) => document.querySelector(`#${id}`)?.textContent)).toEqual([
+    "Prop",
+    "Field",
+    "Mark",
+  ]);
+  expect(document.querySelector(".unused")).toBeNull();
+  expect(document.body.innerHTML).not.toContain("javascript");
+
+  expect(anchor("path")?.getAttribute("href")).toBe("/about");
+  anchor("path")?.click();
+  expect(visit).toHaveBeenCalledTimes(1);
+  expect(visit.mock.calls[0]?.[0]).toBe("/about");
+  expect(anchor("url")?.getAttribute("href")).toBe("https://example.com/x");
+  anchor("url")?.click();
+  expect(visit).toHaveBeenCalledTimes(1);
 });
 
 test("AC-INERTIA-23 a visit leaves the preview and drops the merged props", async () => {
