@@ -1,4 +1,22 @@
+use laravel::testing::MakesHttpRequests as _;
+
 use crate::support::ux;
+
+// The test kit substitutes its own Inertia middleware. Use the starter's application here.
+#[laravel::test]
+async fn the_starter_shares_props_without_a_session_on_site_pages(app: laravel::Application) {
+    let response = app
+        .get("/does-not-exist")
+        .header("Host", "localhost:8000")
+        .await;
+    response
+        .assert_status(404)
+        .assert_header_missing("set-cookie");
+    response
+        .assert_inertia()
+        .component("NotFound")
+        .equals("status", serde_json::Value::Null);
+}
 
 #[laravel::test]
 async fn ac_cache_01_site_responses_set_no_cookies() {

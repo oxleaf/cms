@@ -1,6 +1,6 @@
 ---
 name: oxleaf-vue-site
-description: Builds the site's Vue pages, blocks and layout on @oxleaf/vue. Use when creating or editing files under resources/js/ or resources/views/, rendering a new content type or block, changing the menu, the layout or the site's own strings, or touching head tags.
+description: Build Vue pages and blocks with @oxleaf/vue, change layouts, menus, head tags or site strings, or edit shared Inertia props and forms.
 ---
 
 # The Oxleaf site in Vue
@@ -26,6 +26,10 @@ The site renders Oxleaf's leaf props through Inertia: every page gets one prop, 
 6. Interface texts go in `strings.ts` for every language; the content itself comes from Oxleaf.
 7. Style with Tailwind utility classes; the few rich text rules are in `resources/css/app.css`.
 8. Menus, categories and settings are content: change them in the admin or through Oxleaf's actions, never in code.
+
+## Shared props and forms
+
+Oxleaf pages and 404s run without a session. In `HandleInertiaRequests::share`, read optional values with `request.session().ok()` as the starter does. Use explicit `web` routes for signed-in pages and form redirects that need flash messages or validation errors. After changing shared props, check both a published page and a missing URL. Expect 200 and 404 without a session cookie.
 
 ## Done when
 

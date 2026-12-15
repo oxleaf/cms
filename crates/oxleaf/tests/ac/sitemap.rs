@@ -2,6 +2,7 @@
 //!
 //! The answers are parsed as XML with namespaces. Every test runs on both databases.
 
+use laravel::http::{Next, Request, Response, header, middleware};
 use oxleaf::editorial::DisableLeaf;
 use oxleaf::testing::{Fixture, TestApp, TestResponse};
 use quick_xml::events::Event;
@@ -357,6 +358,73 @@ async fn ac_sitemap_07_a_small_page_size_gives_an_index_and_pages() {
     assert_eq!(fifth.status, 404);
     assert_eq!(zero.status, 404);
     assert_eq!(leading.status, 404);
+}
+
+struct WebCookies;
+
+impl laravel::foundation::ServiceProvider for WebCookies {
+    fn register(&self, app: &mut laravel::container::Registrar) {
+        app.middleware().web(|web| {
+            web.append(set_locale_cookie);
+        });
+    }
+}
+
+#[middleware]
+async fn set_locale_cookie(request: Request, next: Next) -> Response {
+    next.run(request)
+        .await
+        .with_header(header::SET_COOKIE, "locale=en; Path=/")
+}
+
+#[laravel::test]
+async fn numbered_sitemaps_bypass_the_apps_web_middleware() {
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .delivery(|delivery| {
+            delivery.sitemap_page_size(5);
+        })
+        .provider(WebCookies)
+        .route("POST", "/sitemap-1.xml", 202, "app route")
+        .build()
+        .await;
+
+    let page = get(&app, "demo-en", "/about").await;
+    assert_eq!(page.status, 200);
+    assert!(page.header("set-cookie").is_some());
+
+    for (method, site, path) in [
+        ("GET", "demo-en", "/sitemap.xml"),
+        ("GET", "demo-en", "/sitemap-1.xml?token=ignored"),
+        ("GET", "demo-nl", "/sitemap-1.xml"),
+        ("HEAD", "demo-en", "/sitemap-2.xml"),
+    ] {
+        let response = app.request(method, path).site(site).send().await;
+        assert_eq!(response.status, 200, "{method} {site} {path}");
+        assert_eq!(
+            response.header("set-cookie"),
+            None,
+            "{method} {site} {path}"
+        );
+        assert_eq!(
+            response.header("cache-control"),
+            Some("public, max-age=300")
+        );
+        if method == "HEAD" {
+            assert!(response.text().is_empty());
+        }
+    }
+    let missing = get(&app, "demo-en", "/sitemap-99.xml").await;
+    assert_eq!(missing.status, 404);
+    assert_eq!(missing.header("set-cookie"), None);
+
+    let post = app
+        .request("POST", "/sitemap-1.xml")
+        .site("demo-en")
+        .send()
+        .await;
+    assert_eq!(post.status, 202);
+    assert_eq!(post.text(), "app route");
 }
 
 #[laravel::test]

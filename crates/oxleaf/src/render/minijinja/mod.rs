@@ -30,6 +30,10 @@
 //! The head of a page comes from the framework: a layout renders it with `{{ head() }}`. A page
 //! has no preview script: a preview request renders the working draft as it is stored, and the
 //! admin saves and reloads.
+//!
+//! Oxleaf renders public pages and 404s without a session. The template helpers `session()`,
+//! `csrf_token()` and `csrf_field()` require one and will fail during rendering. Use an explicit
+//! application `web` route for a form that needs a CSRF field, flash data or validation errors.
 
 #![allow(
     clippy::result_large_err,

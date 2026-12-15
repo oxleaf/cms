@@ -18,6 +18,17 @@
 //! site handler runs in the `web` group, where that middleware is. The head tags of a page reach
 //! the root view's `{{ inertia_head }}` and the page object's `head` prop through the framework's
 //! head layer.
+//!
+//! # Sessions on site pages
+//!
+//! Oxleaf's public GET and HEAD fallbacks, including 404s, skip the session and CSRF middleware.
+//! Other web middleware still runs. In `HandleInertiaRequests::share`, requiring a session with
+//! `request.session()?` turns a site visit into a 500. Read shared values conditionally, for example
+//! `request.session().ok().and_then(|session| session.get::<String>("status"))`.
+//!
+//! A site page cannot recover a signed-in user, flash messages or validation errors from a session.
+//! Use explicit `web` routes for pages that need them, including the redirect target of a form.
+//! Those routes keep the application's session and CSRF protection.
 
 #![allow(
     clippy::result_large_err,
