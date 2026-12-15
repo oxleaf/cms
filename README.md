@@ -21,11 +21,6 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-4A2416" alt="MIT license"></a>
 </p>
 
-> [!WARNING]
-> **Oxleaf is under construction.** There is no usable release yet. The code changes daily, APIs and
-> data formats break without notice, and nothing here is ready for production. Follow
-> [oxleaf.dev](https://oxleaf.dev) for the beta.
-
 ## What Oxleaf is
 
 Oxleaf is a lightweight, agent-first CMS built on [Laravel Rust](https://crates.io/crates/laravel-rust).
@@ -43,6 +38,9 @@ Oxleaf `0.1.0-alpha` is out: the crates `oxleaf` and `oxleaf-macros` on
 [crates.io](https://crates.io/crates/oxleaf), and `@oxleaf/core`, `@oxleaf/vue` and `@oxleaf/react`
 on npm. [oxleaf.dev](https://oxleaf.dev) runs on it. The first beta is next: [ROADMAP.md](ROADMAP.md)
 lists what it contains, and [VISION.md](VISION.md) what Oxleaf is and will not become.
+
+Until the beta, alpha releases can change APIs and data formats without a migration path, so pin an
+exact version.
 
 The `0.0.x` packages on crates.io and npm are name placeholders that only print links to the
 project.
