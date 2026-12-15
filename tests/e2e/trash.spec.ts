@@ -652,13 +652,18 @@ test("AC-TRASH-19 Empty trash counts the whole trash, whatever the filters show"
   await expect(empty).toHaveAccessibleDescription("The trash is empty.");
 });
 
-/** Opens the command palette with Mod+K and types a query. */
+/**
+ * Opens the command palette with Mod+K, types a query and waits until the search has answered
+ * successfully: the listbox is no longer busy and the palette shows no alert. A failed search ends
+ * the busy state too, with the alert "Search is unavailable. Try again.", and lists no content.
+ */
 async function paletteSearch(page: Page, query: string): Promise<Locator> {
   await page.keyboard.press("ControlOrMeta+K");
   const palette = page.getByRole("dialog", { name: "Search", exact: true });
   await expect(palette).toBeVisible();
   await palette.getByRole("combobox", { name: "Search content, assets and actions" }).fill(query);
   await expect(palette.getByRole("listbox")).not.toHaveAttribute("aria-busy", "true");
+  await expect(palette.getByRole("alert")).toHaveCount(0);
   return palette;
 }
 
@@ -703,6 +708,8 @@ test("AC-TRASH-14 a trashed leaf is absent from the palette, the pickers, the pa
   await expect(heading(page)).toHaveText("Hello Oxleaf");
 
   const palette = await paletteSearch(page, "old promo");
+  // The search answered, and found nothing.
+  await expect(palette.getByText("No results for “old promo”", { exact: true })).toBeVisible();
   await expect(
     palette.getByRole("group", { name: "Content", exact: true }).getByRole("option", {
       name: /Old promo/,
