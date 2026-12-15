@@ -211,7 +211,7 @@ impl Middleware for HostResolver {
 /// the `X-Forwarded-Host` of a trusted proxy, else the `Host` header, else the URI's authority (the
 /// `:authority` of HTTP/2), with its port. `None` when the request has none of them: the
 /// framework's origin then falls back to a host of its own.
-fn request_host(request: &Request) -> Option<String> {
+pub(super) fn request_host(request: &Request) -> Option<String> {
     let origin = request.origin();
     let reported = origin
         .split_once("://")

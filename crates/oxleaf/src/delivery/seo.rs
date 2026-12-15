@@ -9,7 +9,7 @@ use super::props::{Alternate, AssetRef, OgImage, PropMap, PropValue, SeoProps};
 use crate::asset::AssetKind;
 
 /// The robots rule of a page that search engines must not index.
-const NO_INDEX: &str = "noindex";
+pub(super) const NO_INDEX: &str = "noindex";
 
 /// What the SEO members of a page are derived from.
 #[derive(Clone, Copy, Debug)]

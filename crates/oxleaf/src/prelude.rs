@@ -24,4 +24,5 @@ pub use crate::schema::{
     AnyLeaf, Block, BlockSet, Blocks, ContentType, Email, FieldGroup, Item, Label, Link, List,
     Options, Rel, RichText, Uid,
 };
+pub use crate::site::RobotsRules;
 pub use oxleaf_macros::{Block, BlockSet, ContentType, FieldGroup, Options};

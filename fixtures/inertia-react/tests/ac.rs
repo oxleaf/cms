@@ -49,7 +49,12 @@ async fn ac_fixt_25_the_about_page_renders_with_the_react_page_component() {
 
 #[laravel::test]
 async fn ac_inertia_18_the_page_object_carries_the_head_tags() {
-    let app = ux().await;
+    let app = TestApp::builder()
+        .configure(fixture_inertia_react::oxleaf::configure)
+        .seed(Fixture::Ux)
+        .env("APP_ENV", "production")
+        .build()
+        .await;
 
     let response = app
         .app()
@@ -97,5 +102,7 @@ async fn ac_inertia_19_the_root_view_carries_the_head_tags() {
     response
         .assert_head()
         .title("Hello Oxleaf")
+        .meta("robots", "noindex")
+        .missing("alternate")
         .link("canonical", &format!("{ORIGIN}/news/hello-oxleaf"));
 }

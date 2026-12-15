@@ -96,7 +96,13 @@ async fn ac_inertia_05_a_first_visit_gets_the_root_view_with_the_page_object() {
 
 #[laravel::test]
 async fn ac_inertia_11_the_page_object_carries_the_head_tags() {
-    let app = ux().await;
+    let app = TestApp::builder()
+        .configure(app::oxleaf::configure)
+        .env("OXLEAF_FIXTURE", "ux")
+        .seed(oxleaf::testing::Fixture::Ux)
+        .env("APP_ENV", "production")
+        .build()
+        .await;
 
     let response = app
         .app()
@@ -144,6 +150,8 @@ async fn ac_inertia_12_the_root_view_carries_the_head_tags() {
     response
         .assert_head()
         .title("Hello Oxleaf")
+        .meta("robots", "noindex")
+        .missing("alternate")
         .link("canonical", &format!("{ORIGIN}/news/hello-oxleaf"));
 }
 

@@ -110,6 +110,8 @@ mod relidx;
 mod render;
 #[path = "ac/revision.rs"]
 mod revision;
+#[path = "ac/robots.rs"]
+mod robots;
 #[path = "ac/route.rs"]
 mod route;
 #[path = "ac/rtext.rs"]

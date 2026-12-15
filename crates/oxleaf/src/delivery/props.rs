@@ -395,7 +395,7 @@ pub struct SeoProps {
     pub description: Option<String>,
     /// The canonical URL: the leaf's absolute URL; `None` for a non-routable leaf.
     pub canonical: Option<String>,
-    /// `"noindex"` when the page is hidden from search engines or in preview; else `None`.
+    /// `"noindex"` outside production, in preview or on a page hidden from search engines.
     pub robots: Option<String>,
     /// The sharing image; `None` without an image asset in the `Seo` field.
     pub og_image: Option<OgImage>,

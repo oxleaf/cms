@@ -395,6 +395,7 @@ impl ServiceProvider for OxleafServiceProvider {
                 registry,
                 registration.delivery.renderer().is_some(),
             );
+            crate::site::register_robots(app, registry, registration);
         }
 
         // The admin's request guard, a container service that
