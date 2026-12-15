@@ -101,10 +101,16 @@ export default function PublishOnSitesDialog({
   const language = useLanguage();
   const toasts = useToasts();
   const reasonId = useId();
+  // The editor keys the dialog by leaf and permitted sites. A refreshed document with
+  // the same sites must not restart reads or change the editor's selection.
+  const [targets] = useState(sites);
   const [rows, setRows] = useState<readonly Row[]>(() =>
-    sites.map((entry) => ({ site: entry, state: "loading" as const })),
+    targets.map((entry) => ({ site: entry, state: "loading" as const })),
   );
-  const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
+  const [choices, setChoices] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const checked = (row: LoadedRow) =>
+    (row.kind === "ready" || row.kind === "absent") &&
+    (choices.get(row.site) ?? checkedAtOpen(row, site));
   const [busy, setBusy] = useState(false);
   const name = (handle: string) =>
     (schema === null ? null : siteOf(schema, handle))?.site.name ?? handle;
@@ -135,29 +141,24 @@ export default function PublishOnSitesDialog({
     [data, doc.leaf, schema, language],
   );
 
-  const show = useCallback(
-    (loaded: Row) => {
-      setRows((current) => current.map((row) => (row.site === loaded.site ? loaded : row)));
-      if (loaded.state === "loaded" && checkedAtOpen(loaded.row, site)) {
-        setChecked((current) => new Set([...current, loaded.site]));
-      }
-    },
-    [site],
-  );
+  const show = useCallback((loaded: Row) => {
+    setRows((current) => current.map((row) => (row.site === loaded.site ? loaded : row)));
+  }, []);
 
   // The dialog is mounted when it opens: each row reads its site once, one after the other.
   useEffect(() => {
     let active = true as boolean;
     void (async () => {
-      for (const target of sites) {
+      for (const target of targets) {
         const loaded = await load(target);
-        if (active) show(loaded);
+        if (!active) return;
+        show(loaded);
       }
     })();
     return () => {
       active = false;
     };
-  }, [sites, load, show]);
+  }, [targets, load, show]);
 
   const retry = (target: string) => {
     setRows((current) =>
@@ -168,7 +169,7 @@ export default function PublishOnSitesDialog({
 
   const loadedRows = rows.flatMap((row) => (row.state === "loaded" ? [row.row] : []));
   const allLoaded = loadedRows.length === rows.length;
-  const selected = loadedRows.filter((row) => checked.has(row.site));
+  const selected = loadedRows.filter(checked);
   const k = selected.length;
 
   const publish = async () => {
@@ -264,7 +265,7 @@ export default function PublishOnSitesDialog({
           return (
             <li key={row.site} className="flex items-start gap-3">
               <Checkbox
-                checked={checked.has(row.site)}
+                checked={checked(loaded)}
                 disabled={!canCheck}
                 label={
                   absent
@@ -272,12 +273,7 @@ export default function PublishOnSitesDialog({
                     : t("sites.publishOn.checkbox", { site: name(row.site) })
                 }
                 onCheckedChange={(next) => {
-                  setChecked((current) => {
-                    const updated = new Set(current);
-                    if (next) updated.add(row.site);
-                    else updated.delete(row.site);
-                    return updated;
-                  });
+                  setChoices((current) => new Map(current).set(row.site, next));
                 }}
               />
               <div className="flex min-w-0 flex-col gap-0.5">
