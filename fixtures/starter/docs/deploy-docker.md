@@ -12,6 +12,12 @@ The `Dockerfile` builds one image with the app binary, the built frontend and No
 
 `starter` is the name of the app binary. If you renamed the package, change it in the `Dockerfile` and in `docker/entrypoint.sh`.
 
+## Sessions on public pages
+
+Oxleaf serves site pages without a session. In `HandleInertiaRequests::share` and other web middleware, read it with `request.session().ok()`. Requiring a session breaks these pages. Flash messages and validation errors from the session are unavailable here. Keep shared props, props extensions and templates independent of visitor cookies and headers so that a cached response never contains another visitor's data.
+
+Your own web routes still use sessions and CSRF protection. For forms that post to those routes over HTTPS, modern browsers send `Sec-Fetch-Site: same-origin`. For clients without that header, fetch a CSRF token from an uncached web route of your application before submitting.
+
 ## Running the site with Compose
 
 `compose.yaml` runs the site on one Docker host: Postgres, the deploy commands once, then the `web`, `worker` and `scheduler` services. Every service that runs the app takes its environment from `.env`:
@@ -71,7 +77,7 @@ fn schedule(schedule: &mut Schedule) {
 
 Each due item still runs once, whichever task or request gets to it first.
 
-A listener of your app on the events of a scheduled change, such as `LeafPublished`, that is not queued runs inside the request that publishes the change, before that request is answered, and the other requests wait for it up to 5 seconds. Make a listener that does slow work, such as a webhook or a cache purge, a queued listener with `#[listener(queued)]`.
+Queue slow listeners such as webhooks on `LeafPublished` with `#[listener(queued)]`. An inline listener holds up the request that publishes the change. Other requests that still see due work share one wait of up to 5 seconds from the start of that job. They then check the database again. A public page returns 503 while an expired version might still be live.
 
 ## The admin on its own domain
 

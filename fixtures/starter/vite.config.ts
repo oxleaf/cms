@@ -12,7 +12,9 @@ export default defineConfig(({ isSsrBuild }) => ({
       // The Rust server uses HTTP by default.
       detectTls: false,
     }),
-    vue(),
+    vue({
+      template: { transformAssetUrls: { base: null, includeAbsolute: false } },
+    }),
     tailwindcss(),
   ],
   // The SSR bundle is bootstrap/ssr/app.js, where the framework looks for it.

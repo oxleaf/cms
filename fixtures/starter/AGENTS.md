@@ -42,16 +42,11 @@ Load the relevant skill under `.agents/skills/` when working on these areas:
 - `queues-and-workflows` — Queued jobs, durable workflows, events, listeners, and scheduled tasks.
 - `testing-laravel-rust-apps` — Writing feature tests, database/factory/seeder setup, faking subsystems, and testing jobs and scheduled code directly.
 - `upgrading-laravel-rust` — Upgrading `laravel-rust` to the latest release and applying applicable changes from the bundled `docs/upgrade.md`.
-- `oxleaf-content` — The content model in `src/content/` and `src/oxleaf.rs`, schema changes, and changing content through Oxleaf's actions.
-- `oxleaf-vue-site` — Pages, blocks, layout, links, images and the site's strings in `resources/js/`.
+- `oxleaf-content` — Add a content type or block, change fields or migrations, or edit and publish content through the CLI or MCP.
+- `oxleaf-vue-site` — Render pages and blocks, change layouts or preview behavior, or translate interface text.
 
 ## Oxleaf
 
-The site's content lives in Oxleaf, a CMS that runs inside this app: the admin is at `/admin`, the MCP server at `/mcp`, and every page of the site is a leaf that Oxleaf renders through the Inertia page of its content type.
+Developers own the model in `src/content/` and its registration in `src/oxleaf.rs`. Editors own pages, menus and settings. Use actions for content writes and the query API for Rust reads.
 
-- The content model is code: content types, blocks and field groups in `src/content/`, registered with the sites, panels, roles and image transforms in `configure` in `src/oxleaf.rs`. A schema change is made locally and ships with a deploy.
-- Content is data: pages, articles, the main menu and the settings are changed through Oxleaf's actions (the generated CLI commands, MCP, the admin), never by writing Oxleaf's tables or by hard-coding them in the frontend.
-- `oxleaf:catalogue` lists every action, read and command Oxleaf offers; `--help` shows one command's input.
-- After a schema change: `oxleaf:schema:diff` shows what changed and what breaks, `oxleaf:content:migrate` runs the content migrations a breaking change needs, and `oxleaf:types` regenerates `resources/js/types/oxleaf.d.ts`. CI checks that the type file and `database/oxleaf-schema.json` are current.
-- A deploy runs, once and in this order: `migrate --force`, `oxleaf:deploy` (pending content migrations, stale indexes, new image derivatives), `queue:restart` and `schedule:interrupt`. `docs/` has the guide per host.
-- `cargo run -- db:seed` loads the demo content once, as the first administrator.
+The admin lives at `/admin` and the MCP server at `/mcp`. For deployment, follow the guide for the target host in `docs/`.

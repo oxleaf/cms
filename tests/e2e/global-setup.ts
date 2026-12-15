@@ -4,9 +4,8 @@
 // with the project's release binary: a migrated SQLite database, its asset directory, the seed and
 // the fixture snapshot beside both, which `POST /__oxleaf/test/reset` restores. For a project with
 // an SSR sidecar it starts one `node bootstrap/ssr/app.js` in the app's directory, on the
-// framework's fixed address; every worker of every project shares it, because rendering is
-// stateless and the projects with a sidecar render the same bundle. The returned teardown stops
-// the sidecar and removes the templates.
+// framework's fixed address. The renderer gate runs the React starter separately from Vue.
+// The returned teardown stops the sidecar and removes the templates.
 //
 // With `OXLEAF_E2E_DB=postgres` (the release gate `e2e-postgres`) the databases live on the
 // harness's Postgres cluster instead (`OXLEAF_TEST_PG_URL`): the template is the database
@@ -17,12 +16,13 @@
 // The worker fixture of `fixture.ts` copies a template per worker and starts the app on it.
 
 import type { ChildProcess } from "node:child_process";
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { connect } from "node:net";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FullConfig } from "@playwright/test";
+import { copyReactFile } from "../../fixtures/starter/react/overlay.ts";
 
 /** The repository root. */
 export const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -114,6 +114,19 @@ export const PROJECTS: readonly E2eProject[] = [
     seed: "starter",
     fixture: null,
     basePort: 4400,
+    ssr: true,
+    sites: [
+      ["OXLEAF_SITE_EN_URL", "localhost"],
+      ["OXLEAF_SITE_NL_URL", "localhost"],
+    ],
+  },
+  {
+    name: "starter-react",
+    appDir: "target/harness/e2e/starter-react/app",
+    binary: "target/release/starter",
+    seed: "starter",
+    fixture: null,
+    basePort: 4800,
     ssr: true,
     sites: [
       ["OXLEAF_SITE_EN_URL", "localhost"],
@@ -454,11 +467,39 @@ export function selectedProjects(argv: readonly string[], names: readonly string
   return names.filter((name) => matchers.some((matcher) => matcher.test(name)));
 }
 
+/** Build the same frontend as the release, using dependencies from the workspace. */
+function buildReactStarter(project: E2eProject): void {
+  const out = join(ROOT, project.appDir);
+  const starter = join(ROOT, "fixtures/starter");
+  rmSync(out, { recursive: true, force: true });
+  const files = [
+    "package.json",
+    "tsconfig.json",
+    "vite.config.ts",
+    "vitest.config.ts",
+    "public/favicon.svg",
+  ];
+  for (const entry of readdirSync(join(starter, "resources"), {
+    recursive: true,
+    withFileTypes: true,
+  })) {
+    if (entry.isFile())
+      files.push(relative(starter, join(entry.parentPath, entry.name)).split(sep).join("/"));
+  }
+  for (const file of files) copyReactFile(starter, file, out);
+  symlinkSync(join(starter, "react/node_modules"), join(out, "node_modules"), "dir");
+  for (const script of ["typecheck", "test", "build:ssr"]) {
+    execFileSync("npm", ["run", script], { cwd: out, env: baseEnvironment(), stdio: "inherit" });
+  }
+}
+
 export default async function globalSetup(config: FullConfig): Promise<() => Promise<void>> {
   const database = e2eDatabase();
   const configured = config.projects.map((project) => project.name);
   const selected = selectedProjects(process.argv, configured).map(projectNamed);
 
+  const react = selected.find((project) => project.name === "starter-react");
+  if (react) buildReactStarter(react);
   for (const project of selected) await buildTemplate(project);
 
   const withSidecar = selected.find((project) => project.ssr);

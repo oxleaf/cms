@@ -1,6 +1,6 @@
 // The Playwright suite of the admin.
 //
-// Chromium is the only browser. The six projects differ in the fixture app they run against:
+// Chromium is the only browser. The projects differ in the fixture app they run against:
 //
 // | Project       | App           | Seed                         | Base port | SSR sidecar |
 // | inertia-vue   | starter       | ux                           | 4100      | yes         |
@@ -9,6 +9,9 @@
 // | starter-seed  | starter       | starter                      | 4400      | yes         |
 // | extension     | minijinja     | ux, with the extension Shop  | 4600      | no          |
 // | follow        | starter       | ux, registration ux-follow   | 4700      | no          |
+//
+// The React starter runs in playwright.renderers.config.ts. Its SSR sidecar uses the same
+// framework port as the Vue starter.
 //
 // A gate that runs the suite sends Playwright's JSON report to its own file through the
 // reporter's environment variable; `outputFile` below is the default.

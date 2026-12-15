@@ -1,4 +1,4 @@
-// The starter kit with its own demo content (the project `starter-seed`).
+// The same demo content in the Vue and React starters.
 
 import { expect, FIXTURE_PASSWORD, test } from "./fixture.ts";
 
@@ -75,13 +75,35 @@ test("AC-STARTER-15 every page of the demo content renders in the browser", asyn
 });
 
 test("AC-STARTER-16 a category lists its articles, newest first", async ({ page }) => {
+  // Keep the real page and visit, with the production policy for styles.
+  await page.route("**/categories/guides", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      headers: { ...response.headers(), "content-security-policy": "style-src 'self'" },
+    });
+  });
   await page.goto("/categories/guides");
+  await page.waitForLoadState("networkidle");
 
   const guides = page.getByRole("main").getByRole("link");
   await expect(guides).toHaveCount(2);
   await expect(guides).toHaveText([/Going live/, /Editing content/]);
 
-  await guides.first().click();
+  // Hold the article until Inertia displays its progress popover.
+  const visit = Promise.withResolvers<void>();
+  await page.route("**/news/going-live", async (route) => {
+    await visit.promise;
+    await route.continue();
+  });
+  try {
+    await guides.first().click();
+    await expect(page.locator("#nprogress")).toHaveCSS("border-top-width", "0px");
+    await expect(page.locator("#nprogress .bar")).toHaveCSS("height", "2px");
+    await expect(page.locator("style").filter({ hasText: "#nprogress" })).toHaveCount(0);
+  } finally {
+    visit.resolve();
+  }
 
   await expect(page.locator("h1")).toHaveText("Going live");
   await expect(page.locator('[data-oxleaf-field="summary"]')).toHaveCount(1);
