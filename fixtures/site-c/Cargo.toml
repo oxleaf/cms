@@ -29,12 +29,12 @@ testing = ["oxleaf/testing"]
 
 [dependencies]
 laravel-rust = { workspace = true }
-oxleaf = { version = "=0.1.0-alpha.3", path = "../../crates/oxleaf", features = ["minijinja"] }
+oxleaf = { version = "=0.1.0-alpha.4", path = "../../crates/oxleaf", features = ["minijinja"] }
 # The seed's documents.
 serde_json = { workspace = true }
 
 [dev-dependencies]
-oxleaf = { version = "=0.1.0-alpha.3", path = "../../crates/oxleaf", features = ["minijinja", "testing"] }
+oxleaf = { version = "=0.1.0-alpha.4", path = "../../crates/oxleaf", features = ["minijinja", "testing"] }
 serde_json = { workspace = true }
 
 # The benchmark of the schema description. The target registers it with the runner of the test

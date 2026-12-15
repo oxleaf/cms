@@ -1,7 +1,7 @@
 {
   "name": "create-oxleaf",
   "private": true,
-  "version": "0.1.0-alpha.3",
+  "version": "0.1.0-alpha.4",
   "description": "Create an Oxleaf site with Vue or React.",
   "license": "MIT",
   "repository": {

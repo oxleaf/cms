@@ -72,7 +72,7 @@ fixed_decimal = { workspace = true }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 laravel-rust = { workspace = true }
 # The exact requirement keeps the two crates in step; the path is for the monorepo.
-oxleaf-macros = { version = "=0.1.0-alpha.3", path = "../oxleaf-macros" }
+oxleaf-macros = { version = "=0.1.0-alpha.4", path = "../oxleaf-macros" }
 # The JSON Schemas of the action and read inputs and outputs.
 schemars = { workspace = true }
 serde = { workspace = true }

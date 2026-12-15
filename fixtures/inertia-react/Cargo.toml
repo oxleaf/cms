@@ -28,7 +28,7 @@ testing = ["oxleaf/testing"]
 [dependencies]
 # The skeleton's default features: Inertia, and minijinja for the root view.
 laravel-rust = { workspace = true, features = ["inertia", "minijinja"] }
-oxleaf = { version = "=0.1.0-alpha.3", path = "../../crates/oxleaf", features = ["inertia", "testing"] }
+oxleaf = { version = "=0.1.0-alpha.4", path = "../../crates/oxleaf", features = ["inertia", "testing"] }
 
 [dev-dependencies]
 serde_json = { workspace = true }
