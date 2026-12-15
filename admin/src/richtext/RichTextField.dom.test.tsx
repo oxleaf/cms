@@ -192,6 +192,7 @@ test("AC-AFORM-35 the editor's nodes and marks are the profile's, and the toolba
     "Numbered list",
     "Quote",
     "Link",
+    "Line break",
   ]);
   form.destroy();
 });
@@ -821,5 +822,89 @@ test("a typed character still waiting for its frame is not written into another 
 
   expect(form.getValue("fields.blocks")).toEqual([kept]);
   expect(form.getValue("fields.blocks[0].body")).toBe(kept.body);
+  form.destroy();
+});
+
+test("each allowed feature has a control, including every configured heading and opt-in mark", async () => {
+  const schema = schemaWithOptIns();
+  const body = fieldOf(contentTypeOf(schema, "article"), "body");
+  if (body === null) throw new Error("no article.body");
+  (body.options as Record<string, unknown>)["heading_levels"] = [1, 4, 5, 6];
+  const form = formOn("leaf.helloOxleaf@demo-en", { schema });
+  renderForm(form, { schema });
+  const area = await editable("Body");
+  const editor = editorOf(area);
+  const toolbar = within(screen.getByRole("toolbar", { name: "Formatting for Body" }));
+  for (const [name, tag] of [
+    ["Underline", "u"],
+    ["Strikethrough", "s"],
+    ["Inline code", "code"],
+    ["Heading 1", "h1"],
+    ["Heading 4", "h4"],
+    ["Heading 5", "h5"],
+    ["Heading 6", "h6"],
+  ] as const) {
+    select(editor, "Welcome");
+    const button = toolbar.getByRole("button", { name });
+    await userEvent.click(button);
+    expect(area.querySelector(tag)?.textContent).toContain("Welcome");
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    await userEvent.click(button);
+  }
+  expect(toolbar.queryByRole("button", { name: "Heading 2" })).toBeNull();
+  editor.commands.focus("end");
+  await userEvent.click(toolbar.getByRole("button", { name: "Line break" }));
+  expect(
+    editor
+      .getJSON()
+      .content.some((node) => node.content?.some((part) => part.type === "hardBreak")),
+  ).toBe(true);
+  await userEvent.click(toolbar.getByRole("button", { name: "Horizontal rule" }));
+  expect(area.querySelector("hr")).not.toBeNull();
+  form.destroy();
+});
+
+test("code language follows one selected block, updates the form and can be cleared", async () => {
+  const schema = schemaWithOptIns();
+  const form = formOn("leaf.helloOxleaf@demo-en", {
+    schema,
+    patch: (fields) => {
+      fields["body"] = {
+        type: "doc",
+        content: [
+          { type: "paragraph", content: [{ type: "text", text: "First" }] },
+          {
+            type: "codeBlock",
+            attrs: { language: "rust" },
+            content: [{ type: "text", text: "Second" }],
+          },
+        ],
+      };
+    },
+  });
+  renderForm(form, { schema });
+  const area = await editable("Body");
+  const editor = editorOf(area);
+  expect(screen.queryByRole("textbox", { name: "Code language" })).toBeNull();
+  select(editor, "First");
+  const toolbar = screen.getByRole("toolbar", { name: "Formatting for Body" });
+  await userEvent.click(within(toolbar).getByRole("button", { name: "Code block" }));
+  const language = await screen.findByRole<HTMLInputElement>("textbox", { name: "Code language" });
+  expect(language.value).toBe("");
+  await userEvent.type(language, "TypeScript{Enter}");
+  await frame();
+  expect(language.value).toBe("typescript");
+  select(editor, "Second");
+  await waitFor(() => {
+    expect(language.value).toBe("rust");
+  });
+  await userEvent.clear(language);
+  await frame();
+  expect(form.toSaveInput().fields["body"]).toMatchObject({
+    content: [
+      { type: "codeBlock", attrs: { language: "typescript" }, content: [{ text: "First" }] },
+      { type: "codeBlock", attrs: { language: null }, content: [{ text: "Second" }] },
+    ],
+  });
   form.destroy();
 });

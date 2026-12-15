@@ -1372,3 +1372,39 @@ async fn ac_schema_68_a_field_object_without_follows_follows() {
         .expect("page.local_note");
     assert!(field.follows);
 }
+
+#[laravel::test]
+async fn monospace_is_an_opt_in_editor_hint_and_round_trips() {
+    #[derive(oxleaf::ContentType)]
+    struct Snippet {
+        pub title: String,
+        #[field(multiline, monospace)]
+        pub code: String,
+        #[field(multiline)]
+        pub description: String,
+    }
+
+    let schema = describe_with(|ox| {
+        ox.content_type::<Snippet>();
+        crate::schemas::main_group(ox);
+    })
+    .await;
+    let value: Value = serde_json::from_str(&schema.to_json()).expect("schema");
+    let code = content_type_field(&value, "snippet", "code");
+    let plain = content_type_field(&value, "snippet", "description");
+    assert_eq!(
+        code["options"],
+        json!({ "multiline": true, "max": null, "monospace": true })
+    );
+    assert_eq!(plain["options"], json!({ "multiline": true, "max": null }));
+    let read = SchemaDescription::from_json(&schema.to_json()).expect("read type");
+    assert_eq!(read.to_json(), schema.to_json());
+    assert!(
+        SchemaDescription::from_json(
+            &schema
+                .to_json()
+                .replace("\"multiline\": true", "\"multiline\": false")
+        )
+        .is_err()
+    );
+}

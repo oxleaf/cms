@@ -67,38 +67,31 @@ export function profileNodes(profile: RichTextProfile): string[] {
 }
 
 /** The toolbar controls, in toolbar order. */
+const MARKS = ["bold", "italic", "underline", "strike", "code"] as const;
+const NODES = ["bulletList", "orderedList", "blockquote", "codeBlock", "horizontalRule"] as const;
+const HEADINGS = ["heading1", "heading2", "heading3", "heading4", "heading5", "heading6"] as const;
+
 export type ControlName =
-  | "bold"
-  | "italic"
-  | "heading2"
-  | "heading3"
-  | "bulletList"
-  | "orderedList"
-  | "quote"
+  | (typeof MARKS)[number]
+  | (typeof NODES)[number]
+  | (typeof HEADINGS)[number]
   | "link"
-  | "image";
+  | "image"
+  | "hardBreak";
 
-const CONTROLS: readonly { name: ControlName; on: (profile: RichTextProfile) => boolean }[] = [
-  { name: "bold", on: (profile) => profile.marks.includes("bold") },
-  { name: "italic", on: (profile) => profile.marks.includes("italic") },
-  {
-    name: "heading2",
-    on: (profile) => profile.nodes.includes("heading") && profile.heading_levels.includes(2),
-  },
-  {
-    name: "heading3",
-    on: (profile) => profile.nodes.includes("heading") && profile.heading_levels.includes(3),
-  },
-  { name: "bulletList", on: (profile) => profile.nodes.includes("bulletList") },
-  { name: "orderedList", on: (profile) => profile.nodes.includes("orderedList") },
-  { name: "quote", on: (profile) => profile.nodes.includes("blockquote") },
-  { name: "link", on: (profile) => profile.marks.includes("link") },
-  { name: "image", on: (profile) => profile.nodes.includes("image") },
-];
-
-/** The toolbar controls a profile turns on, in toolbar order. */
+/** List items are created with their list. Every configurable feature has a control. */
 export function controlsOf(profile: RichTextProfile): ControlName[] {
-  return CONTROLS.filter((control) => control.on(profile)).map((control) => control.name);
+  const controls: ControlName[] = MARKS.filter((mark) => profile.marks.includes(mark));
+  if (profile.nodes.includes("heading")) {
+    for (const heading of HEADINGS) {
+      if (profile.heading_levels.includes(Number(heading.at(-1)))) controls.push(heading);
+    }
+  }
+  controls.push(...NODES.filter((node) => profile.nodes.includes(node)));
+  if (profile.marks.includes("link")) controls.push("link");
+  if (profile.nodes.includes("image")) controls.push("image");
+  if (profile.nodes.includes("hardBreak")) controls.push("hardBreak");
+  return controls;
 }
 
 /**

@@ -203,9 +203,22 @@ fn field(value: &Value, at: &str) -> Result<FieldDef> {
 fn kind(field_type: FieldType, value: &Value, at: &str) -> Result<FieldKind> {
     Ok(match field_type {
         FieldType::Text => {
-            let mut object = Object::new(value, at, &["multiline", "max"])?;
+            let monospace = value.get("monospace").is_some();
+            let members: &[&str] = if monospace {
+                &["multiline", "max", "monospace"]
+            } else {
+                &["multiline", "max"]
+            };
+            let mut object = Object::new(value, at, members)?;
+            let multiline = object.bool("multiline")?;
+            if monospace && (!multiline || !object.bool("monospace")?) {
+                return Err(format!(
+                    "{at}.monospace must be true on a multiline text field"
+                ));
+            }
             FieldKind::Text {
-                multiline: object.bool("multiline")?,
+                multiline,
+                monospace,
                 max: object.count("max")?,
             }
         }

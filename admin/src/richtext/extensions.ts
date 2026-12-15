@@ -17,6 +17,7 @@ import { Strike } from "@tiptap/extension-strike";
 import { Text } from "@tiptap/extension-text";
 import { Underline } from "@tiptap/extension-underline";
 import { Dropcursor, Gapcursor, UndoRedo } from "@tiptap/extensions";
+import { CODE_LANGUAGE } from "../form/validation/richtext";
 import { validUrl } from "../form/validation/rules";
 import { linkOfMark } from "./normalize";
 import type { RichTextProfile } from "./profile";
@@ -92,9 +93,6 @@ export const OxleafLink = Mark.create<LinkOptions>({
   },
 });
 
-/** A code block's language as stored: lowercase letters, digits and dashes, at most 32. */
-const LANGUAGE = /^[a-z0-9-]{1,32}$/;
-
 /**
  * The `codeBlock` node, whose `language` is `null` or a valid language name: a pasted
  * `<pre><code class="language-…">` keeps its language only when the name is valid.
@@ -109,7 +107,7 @@ export const OxleafCodeBlock = CodeBlock.extend({
           const classes = element.firstElementChild?.classList ?? element.classList;
           const named = [...classes].find((name) => name.startsWith("language-"));
           const language = named?.slice("language-".length) ?? "";
-          return LANGUAGE.test(language) ? language : null;
+          return CODE_LANGUAGE.test(language) ? language : null;
         },
       },
     };

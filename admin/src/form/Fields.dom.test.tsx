@@ -164,3 +164,22 @@ test("a select that is not nullable has no empty option, required or not", async
   expect(options.map((option) => option.textContent)).toEqual(["Standard", "Long read", "Video"]);
   form.destroy();
 });
+
+test("multiline code uses monospace and preserves the text as typed", async () => {
+  const schema = structuredClone(uxSchema);
+  const summary = contentTypeOf(schema, "article")?.fields.find(
+    (field) => field.handle === "summary",
+  );
+  if (summary === undefined) throw new Error("no article.summary");
+  Object.assign(summary.options, { multiline: true, monospace: true });
+  const form = helloForm(schema);
+  renderForm(form, schema);
+  const area = screen.getByRole("textbox", { name: "Summary" });
+  expect(area.tagName).toBe("TEXTAREA");
+  expect(area.classList.contains("font-mono")).toBe(true);
+  expect(area.getAttribute("spellcheck")).toBe("false");
+  await userEvent.clear(area);
+  await userEvent.type(area, "code{Enter}  example");
+  expect(form.toSaveInput().fields["summary"]).toBe("code\n  example");
+  form.destroy();
+});

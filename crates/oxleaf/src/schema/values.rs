@@ -421,6 +421,7 @@ impl SealedFieldValue for String {
         described(
             FieldKind::Text {
                 multiline: attrs.multiline,
+                monospace: attrs.monospace,
                 max: count(attrs.max),
             },
             Value::from(""),
