@@ -214,7 +214,8 @@ fn whole_seconds(at: Timestamp) -> String {
     format!("{second:.0}")
 }
 
-/// Publicly cacheable XML must bypass the app's web middleware, including Inertia and cookies.
+/// Publicly cacheable XML must bypass the app's web middleware, including the renderer's and the
+/// session's, so it sets no cookie.
 #[middleware]
 pub(crate) async fn numbered_sitemap(request: Request, next: Next) -> laravel::Result<Response> {
     if matches!(*request.method(), Method::GET | Method::HEAD)

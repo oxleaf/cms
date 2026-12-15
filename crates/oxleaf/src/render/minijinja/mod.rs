@@ -26,7 +26,7 @@
 //! | `value\|oxleaf_richtext` | the HTML of a rich text value; `image_transform="…"` renders its images with a transform |
 //! | `oxleaf_image(asset, transform=none, sizes=none, class=none, loading="lazy")` | an `img`, in a `picture` when the transform has several formats |
 //! | `oxleaf_image_url(asset, transform=none)` | the URL of the transform, or of the original |
-//! | `oxleaf_link_attrs(link)` | `href="…"`, and `target` and `rel` for a link that opens a new tab |
+//! | `oxleaf_link_attrs(link)` | `href="…"`, and `target` and `rel` for a link that opens a new tab; nothing for an `href` that `sanitize_url` refuses |
 //!
 //! The head of a page comes from the framework: a layout renders it with `{{ head() }}`. A page
 //! has no preview script: a preview request renders the working draft as it is stored, and the

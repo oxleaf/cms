@@ -89,8 +89,9 @@ pub fn resolve(stored: &Value, refs: &ResolvedRefs) -> Option<RichText> {
 }
 
 impl RichText {
-    /// A document [`resolve`] made before, in its JSON form, such as a rich text value of leaf
-    /// props: `None` for a value that is not a document.
+    /// A document in the JSON form of a resolved one, such as a rich text value of leaf props:
+    /// `None` for a value that is not a document. The value need not have passed [`resolve`]:
+    /// [`RichText::to_html`] keeps its output safe for any document.
     pub(crate) fn from_resolved(doc: &Value) -> Option<RichText> {
         (doc.get("type").and_then(Value::as_str) == Some("doc"))
             .then(|| RichText { doc: doc.clone() })
@@ -110,10 +111,14 @@ impl RichText {
 
     /// The HTML of the document's children, without a wrapper element and without white space
     /// between elements. An empty document renders as the empty string.
+    ///
+    /// The output is safe for a document that did not pass [`resolve`]: a link renders only with
+    /// an `href` that [`sanitize_url`] allows, image sizes only as integers, and nothing deeper
+    /// than [`RICH_TEXT_MAX_DEPTH`].
     #[must_use]
     pub fn to_html(&self, options: &RenderOptions) -> String {
         let mut html = String::new();
-        Html { options }.blocks(content(&self.doc), &mut html);
+        Html { options }.blocks(content(&self.doc), 1, &mut html);
         html
     }
 }
@@ -442,25 +447,30 @@ struct Html<'a> {
 }
 
 impl Html<'_> {
-    fn blocks(&self, nodes: &[Value], html: &mut String) {
+    /// Sibling nodes at `depth` below `doc`. Like [`resolve`], nothing deeper than
+    /// [`RICH_TEXT_MAX_DEPTH`] renders.
+    fn blocks(&self, nodes: &[Value], depth: usize, html: &mut String) {
+        if depth > RICH_TEXT_MAX_DEPTH {
+            return;
+        }
         for node in nodes {
-            self.block(node, html);
+            self.block(node, depth, html);
         }
     }
 
-    fn block(&self, node: &Value, html: &mut String) {
+    fn block(&self, node: &Value, depth: usize, html: &mut String) {
         let node_type = node.get("type").and_then(Value::as_str).unwrap_or("");
         match node_type {
-            "paragraph" => self.wrapped_inline("p", node, html),
+            "paragraph" => self.wrapped_inline("p", node, depth, html),
             "heading" => {
                 let level = attr(node, "level")
                     .and_then(Value::as_i64)
                     .unwrap_or(2)
                     .clamp(1, 6);
-                self.wrapped_inline(&format!("h{level}"), node, html);
+                self.wrapped_inline(&format!("h{level}"), node, depth, html);
             }
-            "blockquote" => self.wrapped_blocks("blockquote", "", node, html),
-            "bulletList" => self.wrapped_blocks("ul", "", node, html),
+            "blockquote" => self.wrapped_blocks("blockquote", "", node, depth, html),
+            "bulletList" => self.wrapped_blocks("ul", "", node, depth, html),
             "orderedList" => {
                 let start = attr(node, "start").and_then(Value::as_i64).unwrap_or(1);
                 let attrs = if start == 1 {
@@ -468,9 +478,9 @@ impl Html<'_> {
                 } else {
                     format!(" start=\"{start}\"")
                 };
-                self.wrapped_blocks("ol", &attrs, node, html);
+                self.wrapped_blocks("ol", &attrs, node, depth, html);
             }
-            "listItem" => self.wrapped_blocks("li", "", node, html),
+            "listItem" => self.wrapped_blocks("li", "", node, depth, html),
             "codeBlock" => {
                 html.push_str("<pre><code");
                 if let Some(language) = attr(node, "language").and_then(Value::as_str) {
@@ -479,16 +489,16 @@ impl Html<'_> {
                     html.push('"');
                 }
                 html.push('>');
-                self.inline(content(node), html);
+                self.inline(content(node), depth + 1, html);
                 html.push_str("</code></pre>");
             }
             "horizontalRule" => html.push_str("<hr>"),
             "table" => {
                 html.push_str("<table><tbody>");
-                self.blocks(content(node), html);
+                self.blocks(content(node), depth + 1, html);
                 html.push_str("</tbody></table>");
             }
-            "tableRow" => self.wrapped_blocks("tr", "", node, html),
+            "tableRow" => self.wrapped_blocks("tr", "", node, depth, html),
             "tableHeader" | "tableCell" => {
                 let tag = if node_type == "tableHeader" {
                     "th"
@@ -502,29 +512,39 @@ impl Html<'_> {
                         attrs.push_str(&format!(" {key}=\"{n}\""));
                     }
                 }
-                self.wrapped_blocks(tag, &attrs, node, html);
+                self.wrapped_blocks(tag, &attrs, node, depth, html);
             }
             "image" => self.image(node, html),
-            "text" | "hardBreak" => self.inline(std::slice::from_ref(node), html),
+            "text" | "hardBreak" => self.inline(std::slice::from_ref(node), depth, html),
             _ => {}
         }
     }
 
-    fn wrapped_blocks(&self, tag: &str, attrs: &str, node: &Value, html: &mut String) {
+    fn wrapped_blocks(
+        &self,
+        tag: &str,
+        attrs: &str,
+        node: &Value,
+        depth: usize,
+        html: &mut String,
+    ) {
         html.push_str(&format!("<{tag}{attrs}>"));
-        self.blocks(content(node), html);
+        self.blocks(content(node), depth + 1, html);
         html.push_str(&format!("</{tag}>"));
     }
 
-    fn wrapped_inline(&self, tag: &str, node: &Value, html: &mut String) {
+    fn wrapped_inline(&self, tag: &str, node: &Value, depth: usize, html: &mut String) {
         html.push_str(&format!("<{tag}>"));
-        self.inline(content(node), html);
+        self.inline(content(node), depth + 1, html);
         html.push_str(&format!("</{tag}>"));
     }
 
-    /// Inline siblings with a stack of open marks, so a mark that spans several nodes is one
-    /// element.
-    fn inline(&self, nodes: &[Value], html: &mut String) {
+    /// Inline siblings at `depth` below `doc`, with a stack of open marks, so a mark that spans
+    /// several nodes is one element.
+    fn inline(&self, nodes: &[Value], depth: usize, html: &mut String) {
+        if depth > RICH_TEXT_MAX_DEPTH {
+            return;
+        }
         let mut open: Vec<&Value> = Vec::new();
         for node in nodes {
             let wanted = marks(node);
@@ -598,16 +618,26 @@ impl Html<'_> {
             escape_attr(&text(asset, "url"))
         ));
         for key in ["width", "height"] {
-            if let Some(n) = asset.get(key).filter(|value| !value.is_null()) {
-                html.push_str(&format!(" {key}=\"{}\"", number(Some(n))));
+            if let Some(n) = asset.get(key).and_then(Value::as_u64) {
+                html.push_str(&format!(" {key}=\"{n}\""));
             }
         }
         html.push_str(&format!(" alt=\"{alt}\" loading=\"lazy\">"));
     }
 }
 
+/// An image size: the digits of an integer, else the empty string.
 fn number(value: Option<&Value>) -> String {
-    value.map(ToString::to_string).unwrap_or_default()
+    value
+        .and_then(Value::as_u64)
+        .map(|n| n.to_string())
+        .unwrap_or_default()
+}
+
+/// The `href` of a link mark when [`sanitize_url`] allows it. A link mark without one opens and
+/// closes no element, so its text stays.
+fn link_href(mark: &Value) -> Option<String> {
+    sanitize_url(attr(mark, "href")?.as_str()?, UrlPolicy::Link)
 }
 
 fn open_tag(mark: &Value) -> String {
@@ -618,19 +648,19 @@ fn open_tag(mark: &Value) -> String {
         Some("strike") => "<s>".to_owned(),
         Some("code") => "<code>".to_owned(),
         Some("link") => {
-            let href = attr(mark, "href")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+            let Some(href) = link_href(mark) else {
+                return String::new();
+            };
             let new_tab = attr(mark, "new_tab")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             if new_tab {
                 format!(
                     "<a href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">",
-                    escape_attr(href)
+                    escape_attr(&href)
                 )
             } else {
-                format!("<a href=\"{}\">", escape_attr(href))
+                format!("<a href=\"{}\">", escape_attr(&href))
             }
         }
         _ => String::new(),
@@ -644,7 +674,7 @@ fn close_tag(mark: &Value) -> &'static str {
         Some("underline") => "</u>",
         Some("strike") => "</s>",
         Some("code") => "</code>",
-        Some("link") => "</a>",
+        Some("link") if link_href(mark).is_some() => "</a>",
         _ => "",
     }
 }
