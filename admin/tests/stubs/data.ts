@@ -15,8 +15,9 @@ export type Answer = (input: unknown, opts?: CallOptions) => Promise<unknown>;
 export function createDataStub(answers: Record<string, Answer> = {}): AdminData & {
   calls: RecordedCall[];
   /**
-   * The after-dispatch step of the real client, for a test that sets it: a successful action
-   * dispatched with a `batch` holds it until the batch ends, which runs it once for all of them.
+   * The after-dispatch step of the real client, for a test that sets it: it runs after each
+   * successful action, and an action dispatched with a `batch` holds it until the batch ends, which
+   * runs it once for all of them.
    */
   afterDispatch?: (dispatched: readonly Dispatched[]) => Promise<void> | void;
 } {
@@ -33,7 +34,8 @@ export function createDataStub(answers: Record<string, Answer> = {}): AdminData 
   };
   const dispatch = async (name: string, input: unknown, opts?: CallOptions) => {
     const result = await answer("dispatch", name, input, opts);
-    opts?.batch?.hold(held, { action: name, input });
+    if (opts?.batch === undefined) await held([{ action: name, input }]);
+    else opts.batch.hold(held, { action: name, input });
     return result;
   };
   const stub: {

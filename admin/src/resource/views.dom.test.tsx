@@ -59,6 +59,8 @@ function variants(extra: Partial<TableJson> = {}): ResourceJson {
         {
           kind: "radio",
           key: "active",
+          input: "active",
+          type: "boolean",
           label: text("Status"),
           options: {
             fixed: [
@@ -248,6 +250,8 @@ test("AC-AVIEW-10 radio and date filters keep instants in the URL", async () => 
         {
           kind: "radio",
           key: "active",
+          input: "active",
+          type: "boolean",
           label: text("Status"),
           options: {
             fixed: [
@@ -257,8 +261,22 @@ test("AC-AVIEW-10 radio and date filters keep instants in the URL", async () => 
             ],
           },
         },
-        { kind: "date_from", key: "from", label: text("From"), options: null },
-        { kind: "date_to", key: "to", label: text("To"), options: null },
+        {
+          kind: "date_from",
+          key: "from",
+          input: "from",
+          type: "string",
+          label: text("From"),
+          options: null,
+        },
+        {
+          kind: "date_to",
+          key: "to",
+          input: "to",
+          type: "string",
+          label: text("To"),
+          options: null,
+        },
       ],
     }),
   });
@@ -296,6 +314,8 @@ test("AC-AVIEW-11 a combobox filter queries its read after 250 ms", async () => 
         {
           kind: "combobox",
           key: "leaf",
+          input: "leaf",
+          type: "string",
           label: text("Leaf"),
           options: {
             read: {
@@ -1042,4 +1062,373 @@ test("AC-ASTATE-22 the user form's conflict offers Reload and Cancel, and Reload
   expect(data.calls.filter((call) => call.name === "user_update")).toHaveLength(1);
   expect(data.calls.filter((call) => call.name === "user_get")).toHaveLength(1);
   expect(data.calls.find((call) => call.name === "user_get")?.input).toEqual({ user: "u-paula" });
+});
+
+/** The core `trash` description of the snapshot. */
+function trashDescription(): ResourceJson {
+  const found = resourcesSnapshot.resources.find((entry) => entry.handle === "trash");
+  if (found === undefined) throw new Error("no trash");
+  return found as unknown as ResourceJson;
+}
+
+/** A leaf in the trash; `parent` names the trashed parent that blocks its restore. */
+function trashRow(label: string, parent: string | null = null): Record<string, unknown> {
+  return {
+    id: label.toLowerCase(),
+    kind: "leaf",
+    label,
+    content_type: "page",
+    site_group: "demo",
+    trashed_by: { kind: "user", name: "Ada Admin" },
+    trashed_at: "2026-12-01T10:00:00Z",
+    purge_at: "2026-12-31T10:00:00Z",
+    blocked_by: parent === null ? null : { kind: "leaf", id: parent.toLowerCase(), label: parent },
+  };
+}
+
+/**
+ * A screen shown by the app's router over a fake server: `props(query)` answers every load and
+ * reload of the screen, and `requests` records them.
+ */
+async function renderWithAppRouter(options: {
+  url: string;
+  screen: ScreenData["screen"];
+  params: Record<string, string>;
+  query: Record<string, string>;
+  description: ResourceDescription;
+  props: (query: Record<string, string>) => Record<string, unknown>;
+  answers: Record<string, Answer>;
+  reloadAfterActions?: boolean;
+}) {
+  const requests: ScreenRequest[] = [];
+  const queryClient = createQueryClient();
+  const app = createAppRouter({
+    queryClient,
+    fetchScreen: (request) => {
+      requests.push(request);
+      return Promise.resolve({
+        kind: "view",
+        view: "resource.index",
+        props: options.props(request.query),
+      });
+    },
+    watcher: createVersionWatcher("a.b"),
+    location: { assign: vi.fn(), reload: vi.fn() },
+    history: createMemoryHistory({ initialEntries: [options.url] }),
+    initial: {
+      screen: options.screen,
+      view: "resource.index",
+      params: options.params,
+      query: options.query,
+      props: options.props(options.query),
+    },
+  });
+  await app.router.load();
+  const data = createDataStub(options.answers);
+  // As in the app, for a test that asks: the screen reloads after every action.
+  if (options.reloadAfterActions === true) data.afterDispatch = app.afterDispatch;
+  function Shown() {
+    return <Index props={app.adapter.useScreen().props} />;
+  }
+  render(
+    <ResourceProviders data={data} router={app.adapter} description={options.description}>
+      <main>
+        <Shown />
+      </main>
+    </ResourceProviders>,
+  );
+  return { app, data, requests, queryClient };
+}
+
+test("AC-AVIEW-21 every way out of a show-once result reloads once and keeps the value nowhere", async () => {
+  const item = resource({
+    handle: "kit.tokens",
+    label: text("Agent tokens"),
+    singular: text("Token"),
+    paths: { index: "/kit/tokens", create: null, detail: null },
+    index: table("kit_token_list", {
+      columns: [column("text", "name", "Name")],
+      header_controls: [
+        control("dispatch", "Create token", {
+          action: "kit_token_create",
+          form: form("kit_token_create", [field("text", "name", "Name", { required: true })], {
+            title: text("Create token"),
+          }),
+          result: {
+            text: text("Copy this token now. You won't see it again."),
+            member: "secret",
+            label: text("Token"),
+            copy: text("Copy token"),
+            copied: text("Token copied"),
+            done: text("Done"),
+          },
+        }),
+      ],
+    }),
+  });
+  for (const way of ["Done", "Escape", "outside", "Cancel"] as const) {
+    const names: string[] = [];
+    const { app, data, requests, queryClient } = await renderWithAppRouter({
+      url: "/admin/kit/tokens",
+      screen: "resource.index",
+      params: { namespace: "kit", resource: "tokens" },
+      query: {},
+      description: description([item]),
+      props: () => ({
+        resource: item.handle,
+        data: {
+          rows: {
+            items: names.map((name, index) => ({ id: `t${String(index)}`, name })),
+            total: names.length,
+            page: 1,
+            per_page: 50,
+          },
+        },
+      }),
+      answers: {
+        kit_token_create: (input) => {
+          names.push((input as { name: string }).name);
+          return Promise.resolve({ secret: "oxl_abc", token: "t1" });
+        },
+      },
+    });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Create token" }));
+    const dialog = await screen.findByRole("dialog", { name: "Create token" });
+    if (way === "Cancel") {
+      // Before the creation: nothing was dispatched, so nothing follows.
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      expect(requests).toHaveLength(0);
+      expect(data.calls).toHaveLength(0);
+      cleanup();
+      continue;
+    }
+    await user.type(within(dialog).getByRole("textbox", { name: /Name/ }), "Bot");
+    await user.click(within(dialog).getByRole("button", { name: "Create" }));
+    const secret = await within(dialog).findByRole("textbox", { name: "Token" });
+    expect((secret as HTMLInputElement).value).toBe("oxl_abc");
+    expect(requests).toHaveLength(0);
+
+    if (way === "Done") await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    else if (way === "Escape") await user.keyboard("{Escape}");
+    else await user.click(document.body);
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    // The success step ran once: the list was read again and shows the new token.
+    expect(await screen.findByRole("cell", { name: "Bot" })).toBeTruthy();
+    expect(requests).toHaveLength(1);
+    expect(data.calls.filter((call) => call.kind === "dispatch")).toHaveLength(1);
+
+    expect(document.body.innerHTML, way).not.toContain("oxl_abc");
+    expect(window.location.href).not.toContain("oxl_abc");
+    expect(app.router.history.location.href).not.toContain("oxl_abc");
+    for (const storage of [localStorage, sessionStorage]) {
+      for (let index = 0; index < storage.length; index += 1) {
+        expect(storage.getItem(storage.key(index) ?? "") ?? "").not.toContain("oxl_abc");
+      }
+    }
+    expect(await indexedDbText()).not.toContain("oxl_abc");
+    const cached = queryClient
+      .getQueryCache()
+      .getAll()
+      .map((query) => query.state.data);
+    expect(JSON.stringify(cached)).toContain("Bot");
+    expect(JSON.stringify(cached)).not.toContain("oxl_abc");
+    const mutations = queryClient
+      .getMutationCache()
+      .getAll()
+      .map((mutation) => mutation.state);
+    expect(JSON.stringify(mutations)).not.toContain("oxl_abc");
+    cleanup();
+  }
+});
+
+/** The accessible description of the disabled button `name`. */
+function reasonOf(name: string): string | null | undefined {
+  const button = screen.getByRole("button", { name });
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  return document.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent;
+}
+
+/** The "Restore" button of the trash row `title`. */
+function restoreButton(title: string): HTMLElement {
+  return screen.getByRole("button", { name: `Restore ${title}` });
+}
+
+test("AC-AVIEW-23 each disabled row control describes its own row, also after a reorder", () => {
+  const trash = trashDescription();
+  const router = createRouterStub({ screen: "trash", view: "resource.index" });
+  const hero = trashRow("Hero", "Services");
+  const team = trashRow("Team", "About us");
+  const tree = (items: Record<string, unknown>[]) => (
+    <ResourceProviders router={router.router} description={description([trash])}>
+      <main>
+        <Index props={{ resource: "trash", data: { rows: page(items), trash_total: 2 } }} />
+      </main>
+    </ResourceProviders>
+  );
+  const view = render(tree([hero, team]));
+  expect(reasonOf("Restore Hero")).toBe("Restore Services first.");
+  expect(reasonOf("Restore Team")).toBe("Restore About us first.");
+
+  view.rerender(tree([team, hero]));
+  expect(bodyRows().map((row) => row.dataset["key"])).toEqual(["team", "hero"]);
+  expect(reasonOf("Restore Hero")).toBe("Restore Services first.");
+  expect(reasonOf("Restore Team")).toBe("Restore About us first.");
+});
+
+test("AC-AVIEW-24 after a restore the rows are read again: range, total, an emptied page, an empty trash", async () => {
+  let trashed = ["T1", "T2", "T3", "T4"];
+  const perPage = 2;
+  const { app, requests } = await renderWithAppRouter({
+    url: "/admin/trash?kind=leaf&page=2",
+    screen: "trash",
+    params: {},
+    query: { kind: "leaf", page: "2" },
+    description: description([trashDescription()]),
+    props: (query) => {
+      const at = Number(query["page"] ?? "1");
+      return {
+        resource: "trash",
+        data: {
+          rows: {
+            items: trashed.slice((at - 1) * perPage, at * perPage).map((label) => trashRow(label)),
+            total: trashed.length,
+            page: at,
+            per_page: perPage,
+          },
+          trash_total: trashed.length,
+        },
+      };
+    },
+    reloadAfterActions: true,
+    answers: {
+      leaf_restore: (input) => {
+        const id = (input as { leaf: string }).leaf;
+        trashed = trashed.filter((label) => label.toLowerCase() !== id);
+        return Promise.resolve({ leaf: id });
+      },
+    },
+  });
+  const user = userEvent.setup();
+  expect(screen.getByText("3–4 of 4")).toBeTruthy();
+
+  // A row of a page that keeps rows: focus moves to the next row; the page is read again.
+  await user.click(restoreButton("T3"));
+  await waitFor(() => {
+    expect(document.activeElement).toBe(restoreButton("T4"));
+  });
+  expect(await screen.findByText("3–3 of 3")).toBeTruthy();
+  expect(requests.at(-1)?.query).toEqual({ kind: "leaf", page: "2" });
+
+  // The last row of page 2: the page before it shows, with the filter kept.
+  await user.click(restoreButton("T4"));
+  await waitFor(() => {
+    expect(bodyRows().map((row) => row.dataset["key"])).toEqual(["t1", "t2"]);
+  });
+  expect(screen.queryByText("The trash is empty.", { selector: "p" })).toBeNull();
+  expect(screen.queryByRole("navigation", { name: "Pagination" })).toBeNull();
+  expect(requests.at(-1)?.query).toEqual({ kind: "leaf", page: "1" });
+  expect(new URLSearchParams(app.router.history.location.search).get("kind")).toBe("leaf");
+  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+
+  await user.click(restoreButton("T1"));
+  await waitFor(() => {
+    expect(bodyRows().map((row) => row.dataset["key"])).toEqual(["t2"]);
+  });
+  expect(document.activeElement).toBe(restoreButton("T2"));
+  // "Empty trash" counts what is left.
+  await user.click(screen.getByRole("button", { name: "Empty trash" }));
+  const confirm = await screen.findByRole("alertdialog", { name: "Empty the trash?" });
+  expect(confirm.textContent).toContain("1 item is removed permanently");
+  await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => {
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  // Without the filter, the last item: the trash is empty.
+  await user.click(screen.getByRole("radio", { name: "All" }));
+  await waitFor(() => {
+    expect(requests.at(-1)?.query).toEqual({});
+  });
+  await user.click(restoreButton("T2"));
+  expect(await screen.findByText("The trash is empty.", { selector: "p" })).toBeTruthy();
+  await waitFor(() => {
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  });
+  const empty = screen.getByRole("button", { name: "Empty trash" });
+  expect(empty.getAttribute("aria-disabled")).toBe("true");
+});
+
+test("a related table reads as the index loader does, and a failed read offers Try again", async () => {
+  const parts = table("kit_part_list", {
+    input: { item: { record: "id" } },
+    columns: [column("text", "name", "Part")],
+    filters: [
+      {
+        kind: "radio",
+        key: "active",
+        input: "active",
+        type: "boolean",
+        label: text("Status"),
+        options: {
+          fixed: [
+            ["", text("All")],
+            ["true", text("Active")],
+            ["false", text("Inactive")],
+          ],
+        },
+      },
+    ],
+    sort: { keys: ["name"], default: "name" },
+    empty: text("No parts yet."),
+    filtered_empty: text("No parts match these filters."),
+  });
+  const item = resource({
+    title: "name",
+    detail: {
+      read: "kit_item_get",
+      key_input: "item",
+      header_controls: [],
+      badges: [],
+      tabs: [],
+      sections: [{ kind: "related", name: "parts", heading: text("Parts"), table: parts }],
+    },
+  });
+  let failing = false;
+  const { data } = renderDetail(
+    item,
+    { id: "r1", name: "Paula" },
+    {
+      data: { related: { parts: { items: [{ id: "p1", name: "Bolt" }], total: 1, page: 1 } } },
+      answers: {
+        kit_part_list: () =>
+          failing
+            ? Promise.reject(new AdminError("internal", 500, "boom"))
+            : Promise.resolve({ items: [], total: 0, page: 1, per_page: 20 }),
+      },
+    },
+  );
+  const reads = () =>
+    data.calls.filter((call) => call.name === "kit_part_list").map((call) => call.input);
+  expect(screen.getByRole("cell", { name: "Bolt" })).toBeTruthy();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("radio", { name: "Inactive" }));
+  expect(await screen.findByText("No parts match these filters.")).toBeTruthy();
+  expect(reads()).toEqual([{ item: "r1", sort: "name", active: false }]);
+
+  failing = true;
+  await user.click(screen.getByRole("radio", { name: "Active" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Something went wrong. Try again.");
+  expect(screen.queryByText("No parts match these filters.")).toBeNull();
+  expect(reads().at(-1)).toEqual({ item: "r1", sort: "name", active: true });
+  failing = false;
+  await user.click(within(alert).getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("No parts match these filters.")).toBeTruthy();
+  expect(reads()).toHaveLength(3);
 });

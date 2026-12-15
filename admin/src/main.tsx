@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./app/App";
 import { loadChrome } from "./app/chromeLoader";
 import { createAppRouter, createBrowserHistory, createQueryClient } from "./app/router";
-import { createViewLoader } from "./app/views";
+import { createViewLoader, DOCUMENT_PAGE } from "./app/views";
 import { readBoot } from "./data/boot";
 import { createDataClient, type AdminData } from "./data/client";
 import { AdminError } from "./data/errors";
@@ -84,12 +84,15 @@ const client = createDataClient({
 });
 data = client;
 // With a session, the schema description is read before the first screen renders: every panel,
-// label and column comes from it. Without it the shell still renders, without panels.
+// label and column comes from it. Without it the shell still renders, without panels. A failed
+// `resource_describe` keeps `EMPTY_DESCRIPTION`, which a resource screen shows as a load error
+// whose "Try again" reads it again.
 let schema: SchemaDescription | null = null;
 let description = EMPTY_DESCRIPTION;
 if (session.get() !== null) {
   // Both descriptions and the chrome's chunk arrive before the first authenticated screen
-  // renders, so the navigation never appears after the screen.
+  // renders, so the navigation never appears after the screen. A chrome chunk that fails to load
+  // reloads the page once (`loadChrome`).
   const [schemaOutput, describeOutput] = await Promise.allSettled([
     client.read("schema_describe", {}),
     client.read("resource_describe", {}),
@@ -115,7 +118,7 @@ if (root !== null) {
         schema={schema}
         description={description}
         watcher={watcher}
-        loadView={createViewLoader({ storage: window.sessionStorage, location: window.location })}
+        loadView={createViewLoader(DOCUMENT_PAGE)}
       />
     </StrictMode>,
   );

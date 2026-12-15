@@ -3264,6 +3264,57 @@ async fn ac_ident_32_the_last_administrator_keeps_users_manage() {
 }
 
 #[laravel::test]
+async fn update_user_without_assignments_is_refused_after_the_version_and_administrator_checks() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let as_ada = app.as_user("ada");
+    let (paula, ada) = (user_id(&app, "paula"), user_id(&app, "ada"));
+    let (paula_v, ada_v) = (version_of(&app, paula).await, version_of(&app, ada).await);
+
+    let regular = as_ada
+        .dispatch(reassign(paula, paula_v, Vec::new()))
+        .await
+        .expect_err("paula needs an assignment");
+    let last = as_ada
+        .dispatch(reassign(ada, ada_v, Vec::new()))
+        .await
+        .expect_err("ada is the last administrator");
+
+    assert_eq!(
+        problems(&regular),
+        [(
+            "assignments".to_owned(),
+            "users.rolesRequired".to_owned(),
+            json!({})
+        )]
+    );
+    assert_eq!(conflict_reason(&last), "last_administrator");
+
+    // A change moves both versions on; the empty assignments at the old version are stale first.
+    for (user, version) in [(paula, paula_v), (ada, ada_v)] {
+        as_ada
+            .dispatch(UpdateUser {
+                user,
+                base_version: version,
+                name: Some("Renamed".to_owned()),
+                admin_language: None,
+                assignments: None,
+            })
+            .await
+            .expect("ada renames the user");
+        let stale = as_ada
+            .dispatch(reassign(user, version, Vec::new()))
+            .await
+            .expect_err("the version moved on");
+        assert_eq!(stale.kind, ErrorKind::StaleVersion, "{stale}");
+    }
+    assert_eq!(
+        assignments_of(&user_detail(&app, paula).await),
+        [json!(["publisher", { "site_group": "demo" }, "all"])]
+    );
+    assert_eq!(assignments_of(&user_detail(&app, ada).await).len(), 2);
+}
+
+#[laravel::test]
 async fn ac_ident_34_update_account_shows_in_the_session_and_a_token_may_not_update_it() {
     let app = TestApp::fixture(Fixture::Ux).await;
     let ada = user_id(&app, "ada");

@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 import { contentTypeOf, type SchemaDescription } from "../data/schema";
@@ -181,5 +181,35 @@ test("multiline code uses monospace and preserves the text as typed", async () =
   await userEvent.clear(area);
   await userEvent.type(area, "code{Enter}  example");
   expect(form.toSaveInput().fields["summary"]).toBe("code\n  example");
+  form.destroy();
+});
+
+test("required asset and relation fields say so in their description before any submit", () => {
+  // `hero_image` is optional in the fixture; made required here, it stands for every asset field.
+  const schema = structuredClone(uxSchema);
+  const heroImage = contentTypeOf(schema, "article")?.fields.find(
+    (field) => field.handle === "hero_image",
+  );
+  if (heroImage === undefined) throw new Error("no article.hero_image");
+  Object.assign(heroImage, { required: true });
+  const form = helloForm(schema);
+  renderForm(form, schema);
+  const required = /^Required\b/;
+
+  for (const name of ["Category", "Hero image"]) {
+    // The group keeps its visible label and its name; its description starts with "Required".
+    const group = screen.getByRole("group", { name, description: required });
+    expect(group.querySelector("legend")?.textContent, name).toBe(`${name}*`);
+    // So does the description of the field's control, a button, which has no `aria-required`.
+    expect(within(group).getAllByRole("button", { description: required }), name).toHaveLength(1);
+    expect(group.querySelector("[aria-required]"), name).toBeNull();
+  }
+
+  const optional = screen.getByRole("group", { name: "Related articles" });
+  expect(
+    screen.queryByRole("group", { name: "Related articles", description: /Required/ }),
+  ).toBeNull();
+  expect(within(optional).queryAllByRole("button", { description: /Required/ })).toHaveLength(0);
+  expect(optional.textContent).not.toContain("Required");
   form.destroy();
 });

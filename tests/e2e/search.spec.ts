@@ -34,10 +34,17 @@ async function openPalette(page: Page, name = "Search"): Promise<void> {
   await expect(palette(page, name)).toBeVisible();
 }
 
-/** Types a query and waits until the palette's search for it has answered. */
-async function search(page: Page, query: string): Promise<void> {
-  await combobox(page).fill(query);
+/**
+ * Types a query and waits until the palette's search for it has answered successfully: the
+ * listbox is no longer busy and the palette shows no alert. A failed search ends the busy state
+ * too, with the alert "Search is unavailable. Try again.", and lists no content, so a check that
+ * an option is absent would otherwise also pass on a search that failed. `name` and `label` are
+ * the palette's and the combobox's names, English by default.
+ */
+async function search(page: Page, query: string, name?: string, label?: string): Promise<void> {
+  await combobox(page, label).fill(query);
   await expect(listbox(page)).not.toHaveAttribute("aria-busy", "true");
+  await expect(palette(page, name).getByRole("alert")).toHaveCount(0);
 }
 
 /** Moves the active option with ArrowDown until `option` is the active one. */
@@ -180,9 +187,10 @@ test("AC-SEARCH-08 a user never finds a site she may not access", async ({ page 
   ).toBeVisible();
 
   await page.getByRole("radio", { name: "Al mijn sites", exact: true }).click();
-  await combobox(page, "Zoek content, bestanden en acties").fill("brand");
-  await expect(listbox(page)).not.toHaveAttribute("aria-busy", "true");
+  await search(page, "brand", "Zoeken", "Zoek content, bestanden en acties");
 
+  // The search answered, and found nothing on her sites.
+  await expect(page.getByText("Geen resultaten voor “brand”", { exact: true })).toBeVisible();
   await expect(listbox(page).getByRole("option").filter({ hasText: "Brand B" })).toHaveCount(0);
   await expect(
     listbox(page).getByRole("option", { name: "Wissel naar Brand B", exact: true }),

@@ -38,3 +38,13 @@ test("AC-ATHEME-08 a status badge carries its text, an icon of its own shape and
   }
   expect(new Set(icons).size).toBe(5);
 });
+
+test("a status badge with a text id shows its text in the element of that id, once", () => {
+  const { container } = render(<StatusBadge status="draft" textId="row-status" />);
+  const text = document.getElementById("row-status");
+  expect(text?.textContent).toBe("Draft");
+  // A widget described by this element describes it with the words on screen, not with a
+  // visually hidden copy of words that CSS paints.
+  expect(text?.classList.contains("sr-only")).toBe(false);
+  expect(container.firstElementChild?.textContent).toBe("Draft");
+});

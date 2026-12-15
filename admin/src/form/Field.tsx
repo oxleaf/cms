@@ -1,6 +1,7 @@
 // `<Field>`: the one caller of the field registry. It renders the shell around a field's control:
-// the label, the "*" of a required field, the "Shared" badge with its help text, the schema's help
-// text, the length counter, the visible problems, and the `aria-*` wiring of the control.
+// the label, the "*" of a required field (and a hidden "Required" where the control cannot carry
+// `aria-required`), the "Shared" badge with its help text, the schema's help text, the length
+// counter, the visible problems, and the `aria-*` wiring of the control.
 
 import { useSelector } from "@tanstack/react-form";
 import { clsx } from "clsx";
@@ -19,6 +20,7 @@ import { pickLabel, t, tMessage, useLanguage } from "../i18n";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
+import { VisuallyHidden } from "../ui/VisuallyHidden";
 import { followMark, type FollowContext } from "./follow";
 import { isVisible, useFormState, valueAt, type LeafForm } from "./model";
 import { messageArgs } from "./messages";
@@ -258,6 +260,9 @@ function FieldShell({ field, name, path }: FieldShellProps) {
   const max =
     field.type === "text" && typeof field.options["max"] === "number" ? field.options["max"] : null;
   const group = GROUP_TYPES.has(field.type);
+  // `aria-required` fits an input, not a group of buttons, checkboxes or fields; such a group says
+  // it in its description. The rich text editor is a textbox and carries `aria-required` itself.
+  const requiredText = field.required && group && field.type !== "rich-text";
   const registered = (
     fieldRegistry as Readonly<
       Record<string, (typeof fieldRegistry)[keyof typeof fieldRegistry] | undefined>
@@ -275,6 +280,7 @@ function FieldShell({ field, name, path }: FieldShellProps) {
         : null;
   const describedBy =
     [
+      requiredText ? `${id}-required` : null,
       markText === null ? null : `${id}-follow`,
       sharedHelp === null ? null : `${id}-shared`,
       help === null ? null : `${id}-help`,
@@ -360,6 +366,9 @@ function FieldShell({ field, name, path }: FieldShellProps) {
             {label}
             {marker}
           </legend>
+          {requiredText ? (
+            <VisuallyHidden id={`${id}-required`}>{t("field.required")}</VisuallyHidden>
+          ) : null}
           {badge === null && followMarker === null ? null : (
             <div className="flex flex-wrap items-center gap-2">
               {badge}

@@ -1,8 +1,12 @@
 // The signed-in chrome: the sidebar and the header with their menus, the command palette and the
 // shortcuts dialog. It is a chunk of its own, so the public screens never load it; a document with
-// a session loads it before its first render.
+// a session loads it before its first render. A chunk that fails to load follows the one-reload
+// rule of `views.ts`; when the page does not reload again, the crash screen takes the header's
+// place.
 
-import { useEffect, useState, type ComponentType } from "react";
+import { createElement, useEffect, useState, type ComponentType } from "react";
+import { Crash } from "./ErrorBoundary";
+import { DOCUMENT_PAGE, loadChunk } from "./chunks";
 
 /** What the chrome's chunk provides. */
 export interface ChromeModule {
@@ -10,12 +14,24 @@ export interface ChromeModule {
   Header: ComponentType;
 }
 
+/** How the chrome's chunk is imported; tests replace `load`. */
+export const CHROME_CHUNK = { load: (): Promise<ChromeModule> => import("./Chrome") };
+
+/** The chrome of a chunk that could not be loaded: no sidebar, and the crash screen. */
+const CRASHED: ChromeModule = {
+  Sidebar: () => null,
+  Header: () => createElement("div", { className: "p-6" }, createElement(Crash)),
+};
+
 let loaded: ChromeModule | null = null;
 let loading: Promise<ChromeModule> | null = null;
 
-/** Loads the chrome's chunk once; a failed load is tried again on the next call. */
+/**
+ * Loads the chrome's chunk once, with the one-reload rule; a failed load rejects with a
+ * `ChunkLoadError` and is tried again on the next call.
+ */
 export function loadChrome(): Promise<ChromeModule> {
-  loading ??= import("./Chrome").then(
+  loading ??= loadChunk(() => CHROME_CHUNK.load(), DOCUMENT_PAGE).then(
     (module) => {
       loaded = module;
       return module;
@@ -28,7 +44,10 @@ export function loadChrome(): Promise<ChromeModule> {
   return loading;
 }
 
-/** The chrome, once loaded; `wanted` starts the load when it has not happened yet. */
+/**
+ * The chrome, once loaded; `wanted` starts the load when it has not happened yet. A load that
+ * fails gives the crash screen in the header's place.
+ */
 export function useChrome(wanted: boolean): ChromeModule | null {
   const [chrome, setChrome] = useState<ChromeModule | null>(loaded);
   useEffect(() => {
@@ -40,6 +59,7 @@ export function useChrome(wanted: boolean): ChromeModule | null {
       },
       (error: unknown) => {
         console.error(error);
+        if (active) setChrome(CRASHED);
       },
     );
     return () => {

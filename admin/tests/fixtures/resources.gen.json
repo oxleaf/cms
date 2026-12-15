@@ -1533,6 +1533,7 @@
         },
         "filters": [
           {
+            "input": "actor",
             "key": "actor",
             "kind": "combobox",
             "label": {
@@ -1545,9 +1546,11 @@
                 "name": "audit_actor_list",
                 "value": "value"
               }
-            }
+            },
+            "type": "string"
           },
           {
+            "input": "actor_type",
             "key": "actor_type",
             "kind": "radio",
             "label": {
@@ -1574,9 +1577,11 @@
                   }
                 ]
               ]
-            }
+            },
+            "type": "string"
           },
           {
+            "input": "action",
             "key": "action",
             "kind": "select",
             "label": {
@@ -1615,9 +1620,11 @@
                 "user_deactivated",
                 "user_reactivated"
               ]
-            }
+            },
+            "type": "string"
           },
           {
+            "input": "site",
             "key": "site",
             "kind": "select",
             "label": {
@@ -1625,9 +1632,11 @@
             },
             "options": {
               "sites": true
-            }
+            },
+            "type": "string"
           },
           {
+            "input": "leaf",
             "key": "leaf",
             "kind": "combobox",
             "label": {
@@ -1640,23 +1649,28 @@
                 "name": "leaf_search",
                 "value": "leaf"
               }
-            }
+            },
+            "type": "string"
           },
           {
+            "input": "from",
             "key": "from",
             "kind": "date_from",
             "label": {
               "key": "audit.filter.from"
             },
-            "options": null
+            "options": null,
+            "type": "string"
           },
           {
+            "input": "to",
             "key": "to",
             "kind": "date_to",
             "label": {
               "key": "audit.filter.to"
             },
-            "options": null
+            "options": null,
+            "type": "string"
           }
         ],
         "header_controls": [],
@@ -1915,6 +1929,7 @@
         },
         "filters": [
           {
+            "input": "origin",
             "key": "origin",
             "kind": "radio",
             "label": {
@@ -1941,7 +1956,8 @@
                   }
                 ]
               ]
-            }
+            },
+            "type": "string"
           }
         ],
         "header_controls": [
@@ -2327,6 +2343,7 @@
         },
         "filters": [
           {
+            "input": "kind",
             "key": "kind",
             "kind": "radio",
             "label": {
@@ -2353,9 +2370,11 @@
                   }
                 ]
               ]
-            }
+            },
+            "type": "string"
           },
           {
+            "input": "site_group",
             "key": "group",
             "kind": "select",
             "label": {
@@ -2363,7 +2382,8 @@
             },
             "options": {
               "site_groups": true
-            }
+            },
+            "type": "string"
           }
         ],
         "header_controls": [

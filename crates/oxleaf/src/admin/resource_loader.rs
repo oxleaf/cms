@@ -312,17 +312,11 @@ async fn index_rows(scope: &Scope<'_, '_>, table: &Table) -> Result<Value, Error
         });
         input["sort"] = json!(wanted.unwrap_or(default));
     }
-    let schema = scope
-        .cx
-        .reads
-        .get(table.read)
-        .map(|entry| &entry.input_schema);
     for filter in &table.filters {
         if let Some(value) = request.query(filter.key)
             && accepts(filter, value)
         {
-            let key = filter.input_key();
-            input[key] = typed(schema, key, value);
+            input[filter.input_key()] = typed(filter.value, value);
         }
     }
     run_read(scope.cx, table.read, input).await
@@ -337,9 +331,22 @@ fn type_names(types: Option<&Value>) -> Vec<&str> {
     }
 }
 
-/// A query value as the read's input takes it: `true` and `false` for a boolean input, a number
-/// for a numeric one, else the text. The URL holds every filter value as text.
-fn typed(schema: Option<&Value>, key: &str, value: &str) -> Value {
+/// A query value as the read's input takes it: `true` and `false` for a `boolean` input, a number
+/// for an `integer` one (`value_type`), else the text. The URL holds every filter value as text.
+fn typed(value_type: &str, value: &str) -> Value {
+    match (value_type, value) {
+        ("boolean", "true") => json!(true),
+        ("boolean", "false") => json!(false),
+        ("integer", _) => value
+            .parse::<i64>()
+            .map_or_else(|_| json!(value), |number| json!(number)),
+        _ => json!(value),
+    }
+}
+
+/// The type a query value takes in the input `key` of a read with the input schema `schema`:
+/// `boolean`, `integer` (an integer or number input) or `string`.
+pub(crate) fn value_type(schema: Option<&Value>, key: &str) -> &'static str {
     let types = schema
         .and_then(|schema| schema.get("properties"))
         .and_then(|properties| properties.get(key))
@@ -357,18 +364,12 @@ fn typed(schema: Option<&Value>, key: &str, value: &str) -> Value {
         })
         .unwrap_or_default();
     if types.contains(&"boolean") {
-        match value {
-            "true" => return json!(true),
-            "false" => return json!(false),
-            _ => {}
-        }
+        "boolean"
+    } else if types.contains(&"integer") || types.contains(&"number") {
+        "integer"
+    } else {
+        "string"
     }
-    if (types.contains(&"integer") || types.contains(&"number"))
-        && let Ok(number) = value.parse::<i64>()
-    {
-        return json!(number);
-    }
-    json!(value)
 }
 
 /// Whether a filter takes a query value: one of its fixed options, an RFC 3339 instant for a date
@@ -475,10 +476,12 @@ mod tests {
             "kind": { "type": "string" },
             "count": { "anyOf": [{ "type": "integer" }, { "type": "null" }] }
         } });
-        assert_eq!(typed(Some(&schema), "active", "true"), json!(true));
-        assert_eq!(typed(Some(&schema), "active", "false"), json!(false));
-        assert_eq!(typed(Some(&schema), "kind", "true"), json!("true"));
-        assert_eq!(typed(Some(&schema), "count", "3"), json!(3));
-        assert_eq!(typed(None, "active", "true"), json!("true"));
+        let typed = |key: &str, value: &str| typed(value_type(Some(&schema), key), value);
+        assert_eq!(typed("active", "true"), json!(true));
+        assert_eq!(typed("active", "false"), json!(false));
+        assert_eq!(typed("kind", "true"), json!("true"));
+        assert_eq!(typed("count", "3"), json!(3));
+        assert_eq!(typed("count", "x"), json!("x"));
+        assert_eq!(value_type(None, "active"), "string");
     }
 }

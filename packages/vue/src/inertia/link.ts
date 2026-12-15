@@ -1,4 +1,4 @@
-import type { LinkValue, RichTextTreeNode } from "@oxleaf/core";
+import { sanitizeUrl, type LinkValue, type RichTextTreeNode } from "@oxleaf/core";
 import { Link } from "@inertiajs/vue3";
 import { defineComponent, h, type PropType } from "vue";
 
@@ -43,7 +43,8 @@ function isPath(href: string): boolean {
  * A link to `href` (with `newTab`), else to a link field's value (`link`), else to a rich text
  * link mark (`mark`). A page path that does not open a new tab becomes an Inertia visit; any other
  * target is a plain anchor, with `target="_blank"` and `rel="noopener noreferrer"` for a new tab.
- * Without a target it renders its children only.
+ * The `href` is the one `sanitizeUrl` returns for the policy `link`: without a target, or with one
+ * it refuses, it renders its children only.
  */
 export const OxleafLink = defineComponent({
   name: "OxleafLink",
@@ -56,8 +57,10 @@ export const OxleafLink = defineComponent({
   },
   setup(props, { attrs, slots }) {
     return () => {
-      const { href, newTab, asset } = target(props);
-      if (href === null || href === "") return slots.default?.();
+      const { href: raw, newTab, asset } = target(props);
+      // Data that never passed `resolve` can hold any `href`.
+      const href = raw === null ? null : sanitizeUrl(raw, "link");
+      if (href === null) return slots.default?.();
       if (isPath(href) && !newTab && !asset) return h(Link, { ...attrs, href }, slots);
       // Forward attributes before setting the new-tab pair, which callers cannot override.
       const anchor = newTab

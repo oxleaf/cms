@@ -2,6 +2,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, expect, test } from "vitest";
 import { useState } from "react";
+import { AdminError } from "../data/errors";
 import { setMessages } from "../i18n";
 import english from "../i18n/locales/en.json";
 import { createDataStub, type Answer } from "../../tests/stubs/data";
@@ -61,6 +62,8 @@ function renderWidgetForm(
     user: Parameters<typeof sessionOf>[0];
     value?: unknown;
     answers?: Record<string, Answer>;
+    /** `false`: the server checks that a value is given, as `UpdateUser` does. */
+    required?: boolean;
   },
 ) {
   const data = createDataStub(options.answers ?? {});
@@ -70,7 +73,7 @@ function renderWidgetForm(
     widget === "scope_matrix" ? "Scopes" : "Role assignments",
     {
       widget,
-      required: true,
+      required: options.required ?? true,
       ...(options.value === undefined ? {} : { default: options.value }),
     },
   );
@@ -346,4 +349,55 @@ test("the role assignment editor of an administrator offers every role", () => {
       .getAllByRole("option")
       .map((option) => option.textContent),
   ).toEqual(["Administrator", "Publisher", "Editor", "Translator", "Viewer"]);
+});
+
+/** A `validation_failed` answer with one problem. */
+function refusedWith(path: string, key: string) {
+  return Promise.reject(
+    new AdminError("validation_failed", 422, "invalid", { problems: [{ path, key, args: {} }] }),
+  );
+}
+
+test("the server's problems on role assignments show at the picker, take focus and clear on a valid edit", async () => {
+  let refusal: [string, string] | null = ["assignments", "users.rolesRequired"];
+  const data = renderWidgetForm("role_assignments", {
+    user: "ada",
+    required: false,
+    value: [{ role: "editor", scope: { site_group: "demo" }, panels: "all" }],
+    answers: {
+      kit_thing_create: () =>
+        refusal === null ? Promise.resolve({}) : refusedWith(refusal[0], refusal[1]),
+    },
+  });
+  const dispatched = () => data.calls.filter((call) => call.kind === "dispatch");
+  const user = userEvent.setup();
+  const picker = screen.getByRole("group", { name: "Role assignments" });
+  await user.click(within(picker).getByRole("button", { name: "Remove" }));
+  await user.click(screen.getByRole("button", { name: "Create" }));
+  expect(await within(picker).findByText("Add at least one role.")).toBeTruthy();
+  expect(dispatched()[0]?.input).toEqual({ assignments: [] });
+  expect(screen.queryByText("Fix these problems:")).toBeNull();
+  await waitFor(() => {
+    expect(document.activeElement).toBe(
+      within(picker).getByRole("button", { name: "Add role assignment" }),
+    );
+  });
+
+  await user.click(within(picker).getByRole("button", { name: "Add role assignment" }));
+  expect(within(picker).queryByText("Add at least one role.")).toBeNull();
+
+  // A problem below the input, on one assignment's panels, shows at the picker too.
+  refusal = ["assignments.0.panels", "users.choosePanel"];
+  await user.click(screen.getByRole("button", { name: "Create" }));
+  expect(await within(picker).findByText("Choose at least one panel.")).toBeTruthy();
+  expect(screen.queryByText("Fix these problems:")).toBeNull();
+  await user.selectOptions(within(picker).getByRole("combobox", { name: "Role" }), "viewer");
+  expect(within(picker).queryByText("Choose at least one panel.")).toBeNull();
+
+  refusal = null;
+  await user.click(screen.getByRole("button", { name: "Create" }));
+  await waitFor(() => {
+    expect(dispatched()).toHaveLength(3);
+  });
+  expect(within(picker).queryByRole("alert")).toBeNull();
 });

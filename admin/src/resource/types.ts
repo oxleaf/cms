@@ -74,7 +74,12 @@ export type OptionsJson =
 
 export interface FilterJson {
   kind: string;
+  /** The query parameter. */
   key: string;
+  /** The read's input the value goes to. */
+  input: string;
+  /** The type the value takes in that input: `boolean`, `integer` or `string`. */
+  type: string;
   label: TextJson;
   options: OptionsJson | null;
 }

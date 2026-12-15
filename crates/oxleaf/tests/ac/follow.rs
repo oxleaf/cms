@@ -4,7 +4,8 @@
 //!
 //! The tests whose names start with `ac_` are the checks of their ACs; the others test the merge
 //! itself, on documents of the schema `Follow`, and carry no AC ID. Every test runs on both
-//! databases.
+//! databases, except the checks of AC-FOLLOW-31 that hold the draft lock, which need PostgreSQL's
+//! row locks (SQLite has one writer).
 
 use oxleaf::action::ErrorData;
 use oxleaf::audit::{AuditList, AuditLog};
@@ -13,7 +14,7 @@ use oxleaf::schema::{Fields, SchemaDescription};
 use oxleaf::site::follow::{compare, merge};
 use oxleaf::storage::{DraftWrite, Variant};
 use oxleaf::testing::ux::{FIXTURE_AGENT_TOKEN, configure_following};
-use oxleaf::testing::{Fixture, TestApp, fixture_id};
+use oxleaf::testing::{Db, Fixture, TestApp, fixture_id};
 use oxleaf::{Error, ErrorKind};
 use serde_json::{Value, json};
 
@@ -1123,6 +1124,127 @@ async fn ac_follow_31_the_sync_never_overwrites_a_followers_own_save() {
             );
         }
     }
+}
+
+/// Dispatches `action` as `root` from another task while a transaction holds the draft lock of
+/// `leaf` (`Tx::lock_drafts`) and has written its working draft on `hq-nl` with `intro` "Synced",
+/// as the sync of a save on `hq-en` does; then commits. `input` gets the version that write makes:
+/// an action that reads the draft only after the lock accepts it, one that read the draft before
+/// would refuse it as stale at once. Returns that version, whether the action was still pending
+/// after 300 ms, and its result.
+async fn behind_the_draft_lock(
+    app: &TestApp,
+    leaf: LeafId,
+    action: &'static str,
+    input: impl FnOnce(u64) -> Value,
+) -> (u64, bool, Result<Value, Error>) {
+    let storage = app.storage();
+    let mut draft = storage
+        .load(leaf, "hq-nl", Variant::Draft)
+        .await
+        .expect("load reads")
+        .expect("a working draft on hq-nl")
+        .document;
+    draft.fields.insert("intro".to_owned(), json!("Synced"));
+    warm_pool(app, 2).await;
+
+    let mut tx = storage.begin().await.expect("a transaction");
+    tx.lock_drafts(leaf).await.expect("the lock");
+    let synced = tx
+        .write_draft(
+            leaf,
+            "hq-nl",
+            DraftWrite {
+                expected: None,
+                document: draft,
+                stamp: lab::stamp(),
+            },
+        )
+        .await
+        .expect("the synced draft is written")
+        .get();
+    let dispatched = {
+        let app = app.clone();
+        let input = input(synced);
+        tokio::spawn(async move { app.as_user("root").dispatch_json(action, input).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let pending = !dispatched.is_finished();
+    tx.commit().await.expect("committed");
+    let result = dispatched.await.expect("the task ran");
+    (synced, pending, result)
+}
+
+#[laravel::test]
+async fn ac_follow_31_a_followers_save_waits_for_the_draft_lock() {
+    oxleaf::testing::skip_unless_db!(Db::Postgres);
+    let (app, base) = base().await;
+    let leaf = base.base;
+
+    let (synced, pending, saved) = behind_the_draft_lock(&app, leaf, "leaf_update", |v| {
+        json!({
+            "leaf": leaf, "site": "hq-nl", "base_version": v,
+            "fields": { "local_note": "Own" },
+        })
+    })
+    .await;
+
+    assert!(pending, "the save finished while the draft lock was held");
+    saved.expect("the save succeeds after the commit");
+    let after = doc(&app, leaf, "hq-nl").await;
+    assert_eq!(after["version"], synced + 1, "{after:#}");
+    assert_eq!(after["fields"]["intro"], "Synced", "{after:#}");
+    assert_eq!(after["fields"]["local_note"], "Own", "{after:#}");
+}
+
+#[laravel::test]
+async fn ac_follow_31_a_followers_restore_waits_for_the_draft_lock() {
+    oxleaf::testing::skip_unless_db!(Db::Postgres);
+    let (app, base) = base().await;
+    let leaf = base.base;
+
+    let (synced, pending, restored) = behind_the_draft_lock(
+        &app,
+        leaf,
+        "revision_restore",
+        |v| json!({ "leaf": leaf, "site": "hq-nl", "base_version": v, "revision": 1 }),
+    )
+    .await;
+
+    assert!(
+        pending,
+        "the restore finished while the draft lock was held"
+    );
+    restored.expect("the restore succeeds after the commit");
+    let after = doc(&app, leaf, "hq-nl").await;
+    assert_eq!(after["version"], synced + 1, "{after:#}");
+    assert_eq!(after["fields"]["intro"], "Intro", "{after:#}");
+    assert_eq!(revisions(&app, leaf, "hq-nl").await[0]["event"], "restored");
+}
+
+#[laravel::test]
+async fn ac_follow_31_a_followers_translation_waits_for_the_draft_lock() {
+    oxleaf::testing::skip_unless_db!(Db::Postgres);
+    let (app, base) = base().await;
+    let leaf = base.base;
+    update(&app, leaf, "hq-de", json!({ "intro": "Einleitung" })).await;
+
+    let (synced, pending, translated) = behind_the_draft_lock(&app, leaf, "leaf_translate", |v| {
+        json!({
+            "leaf": leaf, "site": "hq-nl", "source": "hq-de", "mode": "replace",
+            "base_version": v,
+        })
+    })
+    .await;
+
+    assert!(
+        pending,
+        "the translation finished while the draft lock was held"
+    );
+    translated.expect("the translation succeeds after the commit");
+    let after = doc(&app, leaf, "hq-nl").await;
+    assert_eq!(after["version"], synced + 1, "{after:#}");
+    assert_eq!(after["fields"]["intro"], "Einleitung", "{after:#}");
 }
 
 #[laravel::test]

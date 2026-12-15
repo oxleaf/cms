@@ -599,15 +599,31 @@ export function statusBadge(page: Page, text: string): Locator {
     .getByText(text, { exact: true });
 }
 
+const NAME_MISMATCH = "label-content-name-mismatch";
+
+/**
+ * The widgets named by the visible words they start with: a tree item by its title, an "Add block"
+ * option by its label. The rest of their visible text (type and status, or the block's
+ * description) is their accessible description. WCAG 2.5.3 holds, since the name is the visible
+ * label, but axe's label-content-name-mismatch wants every visible word in the name, so that one
+ * rule skips these elements; every other rule scans them. The selectors follow the ids of their
+ * descriptions: when those change, the rule fails the scan instead of skipping more.
+ */
+const NAMED_BY_FIRST_WORDS =
+  '[role="treeitem"][aria-describedby^="tree-type-"], [role="option"][aria-describedby$="-description"]';
+
 /** The axe run every admin screen passes. */
 export async function expectNoSeriousA11yViolations(page: Page): Promise<void> {
   await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
-  const results = await new AxeBuilder({ page })
+  // Excludes the preview document inside the iframe; the iframe element itself is still scanned.
+  const axe = () =>
+    new AxeBuilder({ page }).exclude({ fromFrames: ['iframe[title^="Preview of"]', "html"] });
+  const results = await axe()
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
-    // Excludes the preview document inside the iframe; the iframe element itself is still scanned.
-    .exclude({ fromFrames: ['iframe[title^="Preview of"]', "html"] })
+    .disableRules(NAME_MISMATCH)
     .analyze();
-  const serious = results.violations.filter(
+  const mismatch = await axe().withRules(NAME_MISMATCH).exclude(NAMED_BY_FIRST_WORDS).analyze();
+  const serious = [...results.violations, ...mismatch.violations].filter(
     (v) => v.impact === "serious" || v.impact === "critical",
   );
   expect(serious, JSON.stringify(serious, null, 2)).toEqual([]);

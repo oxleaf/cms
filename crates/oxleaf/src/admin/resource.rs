@@ -412,6 +412,22 @@ impl Resource {
         [Some(base), create, detail]
     }
 
+    /// Every table: the index and the related tables of the detail.
+    pub(crate) fn tables_mut(&mut self) -> impl Iterator<Item = &mut Table> {
+        let related = self.detail.iter_mut().flat_map(|detail| {
+            detail
+                .tabs
+                .iter_mut()
+                .flat_map(|(_, _, sections)| sections.iter_mut())
+                .chain(detail.sections.iter_mut())
+                .filter_map(|section| match section {
+                    Section::Related { table, .. } => Some(table),
+                    _ => None,
+                })
+        });
+        self.index.iter_mut().chain(related)
+    }
+
     /// The screen names of the index, create and detail views.
     pub(crate) fn screens(&self) -> [Option<&'static str>; 3] {
         if let Some(core) = &self.core {
@@ -986,6 +1002,9 @@ pub struct Filter {
     pub(crate) input: Option<&'static str>,
     pub(crate) label: Text,
     pub(crate) options: Option<Options>,
+    /// The type a query value takes in the read's input: `boolean`, `integer` or `string`. The
+    /// descriptions set it from the read's input schema when they are built.
+    pub(crate) value: &'static str,
 }
 
 impl Filter {
@@ -996,6 +1015,7 @@ impl Filter {
             input: None,
             label,
             options,
+            value: "string",
         }
     }
 
@@ -1051,6 +1071,8 @@ impl Filter {
         json!({
             "kind": kind,
             "key": self.key,
+            "input": self.input_key(),
+            "type": self.value,
             "label": self.label.json(cx),
             "options": self.options.as_ref().map(|options| options.json(cx)),
         })

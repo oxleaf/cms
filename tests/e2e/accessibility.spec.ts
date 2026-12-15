@@ -70,7 +70,10 @@ async function dismiss(dialog: Locator, page: Page): Promise<void> {
   await expect(dialog).toHaveCount(0);
 }
 
-/** Chooses the dark theme in account settings, as a user does. */
+/**
+ * Chooses the dark theme in account settings, as a user does, and waits until it is saved: the
+ * page shows it at once, and leaving before the save lands would load the next pages light.
+ */
 async function chooseDark(page: Page): Promise<void> {
   await open(page, "/admin/account", "Account settings");
   await page
@@ -78,6 +81,15 @@ async function chooseDark(page: Page): Promise<void> {
     .getByRole("radio", { name: "Dark" })
     .check();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(toast(page, "Preferences saved")).toBeVisible();
+}
+
+type Theme = "light" | "dark";
+
+/** A scan of rows 4, 6, 12 and 22: the page must render in `theme`, so a light page fails row 22. */
+async function scanIn(page: Page, theme: Theme, state: string): Promise<void> {
+  await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+  await scan(page, `${theme}: ${state}`);
 }
 
 /** A valid 1 × 1 PNG. */
@@ -87,51 +99,51 @@ const PNG = Buffer.from(
 );
 
 /** Row 4: the News list with a selection, its bulk bar and the bulk publish dialog. */
-async function newsBulk(page: Page, state: string): Promise<void> {
+async function newsBulk(page: Page, theme: Theme): Promise<void> {
   await open(page, NEWS, "News");
   await page.getByRole("checkbox", { name: "Select Release notes 0.1" }).check();
   await page.getByRole("checkbox", { name: "Select Generated article 01" }).check();
   const bar = page.getByRole("toolbar", { name: "Bulk actions" });
   await expect(bar).toBeVisible();
-  await scan(page, `${state}: News list with the bulk bar`);
+  await scanIn(page, theme, "News list with the bulk bar");
   await bar.getByRole("button", { name: "Publish", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Publish 2 items on English?" });
   await expect(dialog.getByRole("listitem").filter({ hasText: "Release notes 0.1" })).toContainText(
     "Category: This field is required.",
   );
-  await scan(page, `${state}: the bulk publish dialog`);
+  await scanIn(page, theme, "the bulk publish dialog");
 }
 
 /** Row 6: Hello Oxleaf on its Content tab and SEO tab, then with the error summary. */
-async function helloTabs(page: Page, state: string): Promise<void> {
+async function helloTabs(page: Page, theme: Theme): Promise<void> {
   await open(page, leafUrl("leaf.helloOxleaf"), "Hello Oxleaf");
-  await scan(page, `${state}: Hello Oxleaf, Content tab`);
+  await scanIn(page, theme, "Hello Oxleaf, Content tab");
   await page.getByRole("tab", { name: "SEO" }).click();
   await expect(page.getByLabel("Meta title")).toBeVisible();
-  await scan(page, `${state}: Hello Oxleaf, SEO tab`);
+  await scanIn(page, theme, "Hello Oxleaf, SEO tab");
   await page.getByLabel("Meta title").fill("a".repeat(61));
   await page.getByRole("tab", { name: "Content" }).click();
   await page.keyboard.press("ControlOrMeta+S");
   await expect(page.getByRole("heading", { level: 2, name: "1 problem to fix" })).toBeVisible();
-  await scan(page, `${state}: Hello Oxleaf with the error summary`);
+  await scanIn(page, theme, "Hello Oxleaf with the error summary");
 }
 
 /** Row 12: the library as a grid, as a list, and with an upload in progress. */
-async function library(page: Page, state: string): Promise<void> {
+async function library(page: Page, theme: Theme): Promise<void> {
   await open(page, "/admin/assets", "Assets");
   await expect(page.getByRole("list", { name: "Assets", exact: true })).toBeVisible();
-  await scan(page, `${state}: asset library grid`);
+  await scanIn(page, theme, "asset library grid");
   const list = page.getByRole("radiogroup", { name: "View" }).getByRole("radio", { name: "List" });
   await list.click();
   await expect(page.getByRole("main").getByRole("table")).toBeVisible();
-  await scan(page, `${state}: asset library list view`);
+  await scanIn(page, theme, "asset library list view");
   await setFault(page.request, { target: "asset.put", delayMs: 8000 });
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Upload", exact: true }).click();
   await (await chooser).setFiles([{ name: "a11y.png", mimeType: "image/png", buffer: PNG }]);
   const uploads = page.getByRole("region", { name: "Uploads", exact: true });
   await expect(uploads.getByRole("progressbar", { name: "a11y.png" })).toBeVisible();
-  await scan(page, `${state}: the Uploads panel during an upload`);
+  await scanIn(page, theme, "the Uploads panel during an upload");
 }
 
 test(

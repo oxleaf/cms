@@ -8,6 +8,7 @@ import { App } from "../app/App";
 import type { AdminRouter } from "../app/adminRouter";
 import { loadChrome } from "../app/chromeLoader";
 import { createAppRouter, createQueryClient } from "../app/router";
+import { AdminError } from "../data/errors";
 import { DescriptionContext } from "../data/resources";
 import type { ScreenRequest } from "../data/screens";
 import { SessionContext, createSessionStore, type SessionData } from "../data/session";
@@ -189,7 +190,7 @@ test("AC-ASLOT-04 the tab reads its rows for the leaf and creates a variant of t
   expect(reads[0]).toEqual({
     kind: "read",
     name: "shop_variant_list",
-    input: { leaf: doc.leaf, page: 1 },
+    input: { leaf: doc.leaf, sort: "sku" },
   });
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Add variant" }));
@@ -383,4 +384,110 @@ test("AC-AEXT-10 a language switch reads the descriptions again and reloads a re
   await act(async () => {
     await setLanguage("en");
   });
+});
+
+/** The inputs of the slot's reads of `shop_variant_list`, oldest first. */
+function variantReads(data: { calls: { name: string; input: unknown }[] }): unknown[] {
+  return data.calls.filter((call) => call.name === "shop_variant_list").map((call) => call.input);
+}
+
+test("the slot reads as the index loader does: fixed input, default sort and typed filters", async () => {
+  const doc = uxDocument("leaf.helloOxleaf@demo-en");
+  const value = structuredClone(extensionSnapshot) as unknown as ResourceDescription;
+  const variants = value.resources.find((entry) => entry.handle === "shop.variants");
+  if (variants === undefined) throw new Error("no shop.variants");
+  // A fixed input member of the table, as a description may give one.
+  (variants.index as { input: unknown }).input = { channel: { value: "web" } };
+  const { data } = renderEditScreen(doc, {
+    query: { tab: "shop.variants" },
+    value,
+    answers: { shop_variant_list: () => Promise.resolve(EMPTY) },
+  });
+  await screen.findByText("No variants yet.");
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("radio", { name: "Inactive" }));
+  await waitFor(() => {
+    expect(variantReads(data)).toHaveLength(2);
+  });
+  await user.click(screen.getByRole("radio", { name: "Active" }));
+  await waitFor(() => {
+    expect(variantReads(data)).toHaveLength(3);
+  });
+  // The radio's values are text; the read takes the boolean its input schema gives `active`.
+  expect(variantReads(data)).toEqual([
+    { channel: "web", sort: "sku", leaf: doc.leaf },
+    { channel: "web", sort: "sku", active: false, leaf: doc.leaf },
+    { channel: "web", sort: "sku", active: true, leaf: doc.leaf },
+  ]);
+});
+
+test("a failed slot read shows its error and Try again; an empty answer the empty state", async () => {
+  const doc = uxDocument("leaf.helloOxleaf@demo-en");
+  let failing = true;
+  const { data } = renderEditScreen(doc, {
+    query: { tab: "shop.variants" },
+    answers: {
+      shop_variant_list: () =>
+        failing ? Promise.reject(new AdminError("internal", 500, "boom")) : Promise.resolve(EMPTY),
+    },
+  });
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Something went wrong. Try again.");
+  expect(screen.queryByText("No variants yet.")).toBeNull();
+  expect(screen.queryByText("No variants match these filters.")).toBeNull();
+  expect(screen.getByRole("button", { name: "Add variant" })).toBeTruthy();
+
+  failing = false;
+  await userEvent.setup().click(within(alert).getByRole("button", { name: "Try again" }));
+  await screen.findByText("No variants yet.");
+  expect(screen.queryByText("Something went wrong. Try again.")).toBeNull();
+  expect(variantReads(data)).toHaveLength(2);
+});
+
+test("Reload in the conflict dialog of a slot's form reads the slot's rows again", async () => {
+  const doc = uxDocument("leaf.helloOxleaf@demo-en");
+  const variant = {
+    id: "v1",
+    leaf: doc.leaf,
+    sku: "HO-RED",
+    label: "Red",
+    price: 1999,
+    active: true,
+    version: 4,
+    updated_at: "2026-12-01T12:00:00Z",
+  };
+  const theirs = { ...variant, label: "Scarlet", version: 5 };
+  const { data, stub } = renderEditScreen(doc, {
+    query: { tab: "shop.variants" },
+    answers: {
+      shop_variant_list: () =>
+        Promise.resolve({ items: [variant], total: 1, page: 1, per_page: 20 }),
+      shop_variant_get: () => Promise.resolve(theirs),
+      shop_variant_update: () =>
+        Promise.reject(
+          new AdminError("stale_version", 409, "stale", {
+            current_version: 5,
+            actor: { kind: "user", name: "Eddie Editor" },
+            at: "2026-12-01T12:00:00Z",
+          }),
+        ),
+    },
+  });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Actions for HO-RED" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+  const dialog = await screen.findByRole("dialog", { name: "Edit variant" });
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  const conflict = await screen.findByRole("alertdialog", {
+    name: "This variant changed while you were editing",
+  });
+  expect(variantReads(data)).toHaveLength(1);
+  await user.click(within(conflict).getByRole("button", { name: "Reload" }));
+  await waitFor(() => {
+    expect(variantReads(data)).toHaveLength(2);
+  });
+  expect(within(dialog).getByRole<HTMLInputElement>("textbox", { name: /^Label/ }).value).toBe(
+    "Scarlet",
+  );
+  expect(stub.reloads).toEqual([]);
 });

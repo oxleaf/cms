@@ -1,4 +1,4 @@
-import type { LinkValue, RichTextTreeNode } from "@oxleaf/core";
+import { sanitizeUrl, type LinkValue, type RichTextTreeNode } from "@oxleaf/core";
 import { Link } from "@inertiajs/react";
 import type { AnchorHTMLAttributes, JSX, ReactNode } from "react";
 
@@ -50,7 +50,8 @@ function isPath(href: string): boolean {
  * A link to `href` (with `newTab`), else to a link field's value (`link`), else to a rich text
  * link mark (`mark`). A page path that does not open a new tab becomes an Inertia visit; any other
  * target is a plain anchor, with `target="_blank"` and `rel="noopener noreferrer"` for a new tab.
- * Without a target it renders its children only.
+ * The `href` is the one `sanitizeUrl` returns for the policy `link`: without a target, or with one
+ * it refuses, it renders its children only.
  */
 export function OxleafLink({
   href,
@@ -61,22 +62,24 @@ export function OxleafLink({
   ...rest
 }: OxleafLinkProps): JSX.Element {
   const resolved = target({ href, newTab, link, mark });
+  // Data that never passed `resolve` can hold any `href`.
+  const safe = resolved.href === null ? null : sanitizeUrl(resolved.href, "link");
   // Inertia's link takes the same attributes and passes them on to its anchor.
   const attributes = rest as Record<string, unknown>;
-  if (resolved.href === null || resolved.href === "") return <>{children}</>;
-  if (isPath(resolved.href) && !resolved.newTab && !resolved.asset) {
+  if (safe === null) return <>{children}</>;
+  if (isPath(safe) && !resolved.newTab && !resolved.asset) {
     return (
-      <Link {...attributes} href={resolved.href}>
+      <Link {...attributes} href={safe}>
         {children}
       </Link>
     );
   }
   return resolved.newTab ? (
-    <a {...rest} href={resolved.href} target="_blank" rel="noopener noreferrer">
+    <a {...rest} href={safe} target="_blank" rel="noopener noreferrer">
       {children}
     </a>
   ) : (
-    <a {...rest} href={resolved.href}>
+    <a {...rest} href={safe}>
       {children}
     </a>
   );

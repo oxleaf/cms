@@ -109,19 +109,33 @@ test("AC-TREE-05 Enter opens the focused item's edit screen", async ({ page }) =
   await expect(page).toHaveURL(new RegExp(`/admin/sites/demo-en/leaves/${ids["leaf.services"]}$`));
 });
 
+/**
+ * The row of the item named `title` shows its status as text on screen, and the item, named by the
+ * title alone, has the type and status as its description. The two are checked apart, so a visually
+ * hidden copy (1 px, clipped) of the status cannot stand in for the visible one.
+ */
+async function expectStatus(page: Page, title: string, status: string): Promise<void> {
+  const row = item(page, title);
+  const shown = row.getByText(status, { exact: true });
+  await expect(shown).toBeVisible();
+  expect((await shown.boundingBox())?.width ?? 0, `${title}: ${status}`).toBeGreaterThan(1);
+  await expect(row).toHaveAccessibleName(title);
+  await expect(row).toHaveAccessibleDescription(`Page ${status}`);
+}
+
 test("AC-TREE-06 rows show the status per site and the title of the current site", async ({
   page,
 }) => {
   await loginAs(page, "ada");
   await openPages(page);
-  await expect(item(page, "Contact")).toContainText("Draft");
-  await expect(item(page, "Spring campaign")).toContainText("Scheduled");
-  await expect(item(page, "Services")).toContainText("Changed");
+  await expectStatus(page, "Contact", "Draft");
+  await expectStatus(page, "Spring campaign", "Scheduled");
+  await expectStatus(page, "Services", "Changed");
 
   await openPages(page, "/admin/sites/demo-nl/panels/pages");
   await expect(level(page, 2).first()).toHaveAccessibleName("Over ons");
-  await expect(item(page, "Over ons")).toContainText("Changed");
-  await expect(item(page, "Long page")).toContainText("Disabled");
+  await expectStatus(page, "Over ons", "Changed");
+  await expectStatus(page, "Long page", "Disabled");
 });
 
 test("AC-TREE-07 Move up reorders siblings and the order is kept", async ({ page }) => {
