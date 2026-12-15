@@ -96,6 +96,11 @@ impl Command for SchemaSnapshotCommand {
                 let found = code.diff(&snapshot);
                 if !found.uncovered().is_empty() && !self.accept_breaking {
                     console.line(diff_lines(&found));
+                    console.error(format!(
+                        "Snapshot unchanged. No file was written to {}. Add a content migration for \
+                         the uncovered changes, or use --accept-breaking only if you have verified \
+                         that no stored content needs a migration.", self.path
+                    ));
                     return Ok(UNCOVERED);
                 }
                 Some(found.changes.len())
