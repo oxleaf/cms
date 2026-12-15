@@ -64,6 +64,13 @@ export interface SuccessHandlers {
   onRemoveRow?: () => void;
 }
 
+/** A show-once result: the value, and the output and input of the action that gave it. */
+interface ShowOnce {
+  value: string;
+  output: unknown;
+  input: Record<string, unknown>;
+}
+
 /** What a host's owner may ask of it. */
 export interface ControlHandle {
   activate(): void;
@@ -309,11 +316,11 @@ export function ControlHost(props: ControlHostProps) {
   const busy = useRef(false);
   const [confirming, setConfirming] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
-  const [once, setOnce] = useState<{
-    value: string;
-    output: unknown;
-    input: Record<string, unknown>;
-  } | null>(null);
+  const [once, setOnce] = useState<ShowOnce | null>(null);
+  // The shown result, for the one dismissal that completes it.
+  const onceRef = useRef<ShowOnce | null>(null);
+  // Per instance: repeated controls with the same label (one per row) need their own ids.
+  const reasonId = useId();
   const [panelOpen, setPanelOpen] = useState(false);
   const confirmRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -418,6 +425,18 @@ export function ControlHost(props: ControlHostProps) {
     }
   };
 
+  /**
+   * Closes the form dialog. After a show-once result, every way out ("Done", Escape, a press
+   * outside) drops the value and runs the success step once; before it, nothing runs.
+   */
+  const dismiss = () => {
+    const shown = onceRef.current;
+    onceRef.current = null;
+    setOnce(null);
+    setFormOpen(false);
+    if (shown !== null) void after(control.success, shown.output, shown.input);
+  };
+
   useImperativeHandle(props.handle, () => ({ activate }));
 
   if (!state.visible) return null;
@@ -428,10 +447,6 @@ export function ControlHost(props: ControlHostProps) {
     props.rowTitle === undefined || props.rowTitle === null
       ? undefined
       : t("resource.control", { label, title: props.rowTitle });
-  const reasonId = `${resource.handle}-${control.kind}-${label}-reason`.replace(
-    /[^A-Za-z0-9_-]/g,
-    "-",
-  );
   const danger = control.confirm?.danger === true;
   return (
     <>
@@ -501,15 +516,14 @@ export function ControlHost(props: ControlHostProps) {
           record={form.mode === "update" ? (scope.row ?? scope.record) : undefined}
           source={props.source ?? null}
           idPrefix={`${reasonId}-`}
-          onClose={() => {
-            setFormOpen(false);
-            setOnce(null);
-          }}
+          onClose={dismiss}
           onDone={async (output, sent) => {
             const member = control.result?.member;
             const value = member === undefined ? null : memberAt(output, member);
             if (control.result !== null && value !== null) {
-              setOnce({ value: str(value), output, input: { ...sent } });
+              const shown = { value: str(value), output, input: { ...sent } };
+              onceRef.current = shown;
+              setOnce(shown);
               return;
             }
             setFormOpen(false);
@@ -522,12 +536,7 @@ export function ControlHost(props: ControlHostProps) {
                 result={control.result}
                 value={once.value}
                 scope={textScope}
-                onDone={() => {
-                  const { output, input: sent } = once;
-                  setOnce(null);
-                  setFormOpen(false);
-                  void after(control.success, output, sent);
-                }}
+                onDone={dismiss}
               />
             )
           }

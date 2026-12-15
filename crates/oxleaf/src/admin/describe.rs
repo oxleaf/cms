@@ -208,6 +208,16 @@ impl Descriptions {
                     .map_err(|problem| format!("leaf slot {handle}: {problem}"))?;
             }
         }
+        // A filter's query value takes the type of its read's input, in the loader and in the
+        // browser's own reads of a leaf slot or a related table (admin-resources.md 5.3, 11.3).
+        for described in &mut items {
+            for table in described.resource.tables_mut() {
+                let input = known.read(table.read).map(|read| read.input);
+                for filter in &mut table.filters {
+                    filter.value = super::resource_loader::value_type(input, filter.input_key());
+                }
+            }
+        }
         let facts: BTreeMap<String, ActionFacts> = actions
             .iter()
             .map(|entry| {

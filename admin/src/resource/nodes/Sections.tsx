@@ -3,20 +3,23 @@
 
 import { useId, useState } from "react";
 import { useAdminRouter } from "../../app/adminRouter";
-import { useData } from "../../data/context";
 import { useSchema } from "../../data/schema";
 import { Table, Td, Th } from "../../ui/Table";
 import { useToasts } from "../../ui/Toast";
 import { useDescription } from "../context";
 import { showActionError } from "../errors";
-import { memberAt, resolveInput, type RefScope } from "../refs";
+import { memberAt, type RefScope } from "../refs";
+import { tableInput, useTableRows } from "../rows";
 import { labelText, textOf } from "../texts";
 import type { ResourceJson, Rows, SectionJson, TableJson } from "../types";
 import { CellValue, UnsupportedNode } from "./Cell";
 import { ResourceForm } from "./ResourceForm";
 import { ResourceTable } from "./ResourceTable";
 
-/** A related table: its rows from the screen's data, its search, sort and page in its own state. */
+/**
+ * A related table: its rows from the screen's data until its search, sort, page or a filter changes
+ * or a row went; then read with the index's read input of its own query (rows.ts).
+ */
 function RelatedTable({
   name,
   table,
@@ -30,33 +33,32 @@ function RelatedTable({
   scope: RefScope;
   heading: () => HTMLElement | null;
 }) {
-  const data = useData();
-  const [query, setQuery] = useState<Record<string, string>>({});
-  const [rows, setRows] = useState<Rows | null>(null);
+  // `null` until the table reads its rows itself.
+  const [query, setQuery] = useState<Record<string, string> | null>(null);
   const loaded = memberAt(scope.data, `related.${name}`) as Rows | null;
+  const read = useTableRows(
+    table.read,
+    query === null ? null : tableInput(table, resource, scope, query),
+  );
+  const reload = () => {
+    setQuery((current) => current ?? {});
+    read.reload();
+  };
   return (
     <ResourceTable
       table={table}
       resource={resource}
-      rows={rows ?? loaded}
+      rows={query === null ? loaded : (read.rows ?? loaded)}
       scope={scope}
-      query={query}
+      query={query ?? {}}
       options={null}
       heading={heading}
       idBase={`related-${name}`}
-      onQuery={(next) => {
-        setQuery(next);
-        const input: Record<string, unknown> = { ...resolveInput(table.input, scope) };
-        for (const [key, value] of Object.entries(next)) {
-          input[key] = key === "page" ? Number(value) : value;
-        }
-        void data.readByName(table.read, input).then(
-          (output) => {
-            setRows(output as Rows);
-          },
-          () => undefined,
-        );
-      }}
+      onQuery={setQuery}
+      reload={reload}
+      failure={
+        query === null || read.failure === null ? null : { error: read.failure, retry: reload }
+      }
     />
   );
 }

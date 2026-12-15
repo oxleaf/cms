@@ -1,6 +1,7 @@
 // A resource form: its fields through `<Field>` and the field registry, its widgets' editors, the
-// client validation of the field types, the server's problems below their fields (the others in a
-// summary), no double submit, and the conflict dialog of an update form with a version.
+// client validation of the field types, the server's problems below their fields or at their
+// widgets (the others in a summary), no double submit, and the conflict dialog of an update form
+// with a version.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode, type SubmitEvent } from "react";
 import { useAdminRouter } from "../../app/adminRouter";
@@ -60,6 +61,11 @@ export interface ResourceFormProps {
   guardTitle?: string;
 }
 
+/** The input a problem's path starts with: `assignments` of `assignments.0.panels`. */
+function inputOfPath(path: string): string {
+  return path.split(/[.[]/)[0] ?? "";
+}
+
 /** A resource form. */
 export function ResourceForm(props: ResourceFormProps) {
   const { form: description, resource, scope, idPrefix } = props;
@@ -103,6 +109,13 @@ export function ResourceForm(props: ResourceFormProps) {
   const busyRef = useRef(false);
   const [conflict, setConflict] = useState<{ actor: string; time: string } | null>(null);
   const [summary, setSummary] = useState<string[]>([]);
+  /**
+   * The server's problems on a widget's input (`assignments`, `assignments.0.panels`): the message,
+   * shown at the widget while its value is still the one that was refused.
+   */
+  const [widgetRefusals, setWidgetRefusals] = useState<
+    readonly { input: string; value: unknown; text: string }[]
+  >([]);
   const cancelRef = useRef<HTMLButtonElement>(null);
   /** The record "Reload" read after a conflict, until the next save. */
   const reloaded = useRef<unknown>(null);
@@ -122,14 +135,34 @@ export function ResourceForm(props: ResourceFormProps) {
     return null;
   };
 
-  const focusFirstProblem = () => {
-    const first = form.problems[0];
-    if (first !== undefined) {
-      document.getElementById(controlId(first.path, idPrefix))?.focus();
-      return;
+  /** The client's problem of a widget, else the server's while its value is unchanged. */
+  const widgetError = (input: string): string | null =>
+    widgetProblem(input) ??
+    widgetRefusals.find(
+      (refusal) =>
+        refusal.input === input && JSON.stringify(refusal.value) === JSON.stringify(values[input]),
+    )?.text ??
+    null;
+
+  const widgetInputs = new Set(
+    fields.filter((field) => field.type === "widget").map((field) => field.input),
+  );
+
+  /** The first field with a problem, else the first widget with one (`refused`: the server's). */
+  const focusFirstProblem = (refused: ReadonlySet<string> = new Set()) => {
+    for (const problem of form.problems) {
+      const head = problem.path[0];
+      if (head !== undefined && "field" in head && widgetInputs.has(head.field)) continue;
+      const control = document.getElementById(controlId(problem.path, idPrefix));
+      if (control !== null) {
+        control.focus();
+        return;
+      }
     }
     const widget = fields.find(
-      (field) => field.type === "widget" && widgetProblem(field.input) !== null,
+      (field) =>
+        field.type === "widget" &&
+        (widgetProblem(field.input) !== null || refused.has(field.input)),
     );
     if (widget !== undefined) {
       document
@@ -148,7 +181,9 @@ export function ResourceForm(props: ResourceFormProps) {
       (field) => field.type !== "widget" || widgetProblem(field.input) === null,
     );
     if (!fieldsOk || !widgetsOk) {
-      requestAnimationFrame(focusFirstProblem);
+      requestAnimationFrame(() => {
+        focusFirstProblem();
+      });
       return;
     }
     const sent: Record<string, unknown> = {
@@ -161,6 +196,7 @@ export function ResourceForm(props: ResourceFormProps) {
     busyRef.current = true;
     setBusy(true);
     setSummary([]);
+    setWidgetRefusals([]);
     try {
       const output = await data.dispatchByName(description.action, sent);
       form.loadDocument({ slug: "", fields: form.values.fields }, 0);
@@ -174,11 +210,25 @@ export function ResourceForm(props: ResourceFormProps) {
       if (failure.kind === "validation_failed") {
         form.refuse(failure);
         const inputs = new Set(fields.map((field) => field.input));
+        const problems = fieldProblems(failure);
         setSummary(
-          fieldProblems(failure)
-            .filter((problem) => !inputs.has(problem.path.split(/[.[]/)[0] ?? ""))
+          problems
+            .filter((problem) => !inputs.has(inputOfPath(problem.path)))
             .map((problem) => tMessage(problem.key, problem.args)),
         );
+        // A widget shows the server's problems on its input (or below it) itself.
+        const refusals = problems
+          .filter((problem) => widgetInputs.has(inputOfPath(problem.path)))
+          .map((problem) => ({
+            input: inputOfPath(problem.path),
+            value: form.values.fields[inputOfPath(problem.path)],
+            text: tMessage(problem.key, problem.args),
+          }));
+        setWidgetRefusals(refusals);
+        const refused = new Set(refusals.map((refusal) => refusal.input));
+        requestAnimationFrame(() => {
+          focusFirstProblem(refused);
+        });
       } else if (failure.kind === "stale_version" && description.version !== null) {
         const info = staleInfo(failure);
         setConflict({
@@ -202,7 +252,8 @@ export function ResourceForm(props: ResourceFormProps) {
       const record = await data.readByName(source.read, { [source.keyInput]: source.id });
       reloaded.current = record;
       form.loadDocument({ slug: "", fields: initialValues(fields, record) }, 0);
-      void router.reload();
+      // The rows behind the form: a leaf slot's own, else the screen's.
+      void (scope.slot?.reload?.() ?? router.reload());
     } catch (error) {
       props.onError(
         error instanceof AdminError ? error : new AdminError("internal", 0, String(error)),
@@ -248,7 +299,7 @@ export function ResourceForm(props: ResourceFormProps) {
             );
           }
           const label = textOf(field.label, textScope);
-          const problem = submitted ? widgetProblem(field.input) : null;
+          const problem = submitted ? widgetError(field.input) : null;
           const setValue = (value: unknown) => {
             form.setValue(`fields.${field.input}`, value);
           };

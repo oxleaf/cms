@@ -3,6 +3,8 @@
 // index; a navigation with `replace` changes it.
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { readFailure } from "../../app/actions";
+import { ReadFailureAlert } from "../../app/ReadFailureAlert";
 import { useData } from "../../data/context";
 import { useSchema } from "../../data/schema";
 import { useSession } from "../../data/session";
@@ -219,6 +221,19 @@ function FilterControl({
   }
 }
 
+/** The `index`th control of the body row with this record key. */
+function rowControl(
+  body: HTMLTableSectionElement | null,
+  key: string | null,
+  index: number,
+): HTMLElement | null {
+  if (body === null || key === null) return null;
+  const row = Array.from(body.querySelectorAll<HTMLTableRowElement>("tr")).find(
+    (candidate) => candidate.dataset["key"] === key,
+  );
+  return row?.querySelectorAll<HTMLElement>("[data-row-control], [id^='rowmenu-']")[index] ?? null;
+}
+
 export interface ResourceTableProps {
   table: TableJson;
   resource: ResourceJson;
@@ -236,6 +251,10 @@ export interface ResourceTableProps {
   idBase: string;
   /** False when the screen shows the header controls itself, in its action bar. */
   headerControls?: boolean;
+  /** Reads the rows again with the same query; the screen's reload by default. */
+  reload?: () => void;
+  /** The error of a read of the rows the table owner made itself, with its retry. */
+  failure?: { error: unknown; retry: () => void } | null;
 }
 
 /** A table of a description. */
@@ -306,19 +325,39 @@ export function ResourceTable(props: ResourceTableProps) {
     return str(member);
   };
 
-  /** After a row went: focus the same control in the next row, else the previous, else the heading. */
+  const total = props.rows?.total;
+  const page = props.rows?.page ?? 1;
+  const perPage = props.rows?.per_page ?? 0;
+  const pages = total === undefined || perPage === 0 ? 1 : Math.max(1, Math.ceil(total / perPage));
+  const goto = (next: number) => {
+    change({ ...query, page: String(next) });
+  };
+
+  /**
+   * After a row went: focus the same control in the next row, else the previous, else the heading;
+   * then read the rows again with the same query, so the range, the total and the empty state
+   * follow. A page whose last row went shows the page before it.
+   */
   const removeRow = (key: string, index: number, controlIndex: number) => {
-    const body = bodyRef.current;
-    const rowsNow =
-      body === null ? [] : Array.from(body.querySelectorAll<HTMLTableRowElement>("tr"));
-    const pick = (row: HTMLTableRowElement | undefined) =>
-      row?.querySelectorAll<HTMLElement>("[data-row-control], [id^='rowmenu-']")[controlIndex] ??
-      null;
-    const target = pick(rowsNow[index + 1]) ?? pick(rowsNow[index - 1]);
+    const neighbours = [rows[index + 1], rows[index - 1]].map((row) =>
+      row === undefined ? null : str(memberAt(row, resource.record_key)),
+    );
     setGone({ source: rowsKey, keys: new Set([...removed, key]) });
     requestAnimationFrame(() => {
-      (target ?? props.heading())?.focus();
+      // By key: the rows may have been read again meanwhile.
+      const [next = null, previous = null] = neighbours;
+      (
+        rowControl(bodyRef.current, next, controlIndex) ??
+        rowControl(bodyRef.current, previous, controlIndex) ??
+        props.heading()
+      )?.focus();
     });
+    if (rows.length === 1 && page > 1) {
+      goto(page - 1);
+    } else if (props.reload !== undefined) {
+      props.reload();
+    }
+    // On a screen of its own the table needs no read: the screen reloads after every action.
   };
 
   const sortState = (key: string): "ascending" | "descending" | undefined => {
@@ -329,7 +368,11 @@ export function ResourceTable(props: ResourceTableProps) {
   };
 
   let content: ReactNode;
-  if (rows.length === 0 && !isFiltered) {
+  if (props.failure !== undefined && props.failure !== null) {
+    content = (
+      <ReadFailureAlert failure={readFailure(props.failure.error)} onRetry={props.failure.retry} />
+    );
+  } else if (rows.length === 0 && !isFiltered) {
     content = table.empty === null ? null : <p>{textOf(table.empty, textScope)}</p>;
   } else if (rows.length === 0) {
     content = (
@@ -429,14 +472,6 @@ export function ResourceTable(props: ResourceTableProps) {
     );
   }
 
-  const total = props.rows?.total;
-  const page = props.rows?.page ?? 1;
-  const perPage = props.rows?.per_page ?? 0;
-  const pages = total === undefined || perPage === 0 ? 1 : Math.max(1, Math.ceil(total / perPage));
-  const goto = (next: number) => {
-    change({ ...query, page: String(next) });
-  };
-
   return (
     <div className="flex flex-col gap-4">
       {table.intro === null ? null : <p>{textOf(table.intro, textScope)}</p>}
@@ -494,7 +529,9 @@ export function ResourceTable(props: ResourceTableProps) {
         </div>
       )}
       {content}
-      {total === undefined || pages <= 1 ? null : (
+      {(props.failure !== undefined && props.failure !== null) ||
+      total === undefined ||
+      pages <= 1 ? null : (
         <Pagination
           label={t("list.pagination")}
           previousLabel={t("list.previousPage")}
