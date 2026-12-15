@@ -67,7 +67,7 @@ pub use self::renderer::{
 };
 pub use self::richtext::{RICH_TEXT_MAX_DEPTH, RenderOptions, RichText};
 pub use self::seo::{SeoInput, derive_seo};
-pub(crate) use self::sitemap::register as register_sitemap;
+pub(crate) use self::sitemap::{numbered_sitemap, register as register_sitemap};
 pub use self::url::{UrlPolicy, sanitize_url};
 
 /// A boxed future that can move between threads: what the methods of [`Renderer`] and

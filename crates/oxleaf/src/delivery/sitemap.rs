@@ -1,14 +1,8 @@
 //! The sitemap of every site: `GET {prefix}/sitemap.xml` and its numbered pages.
 //!
-//! The routes are system routes outside every middleware group, so they set no session or cookie,
-//! with a public `Cache-Control` of five minutes. They are registered whether or not the app has a
-//! renderer, once inside the route domain of every distinct site host and once at the root, as the
-//! site handler is. The handler finds the site from the request's host and prefix and computes the
-//! answer from storage on every request; the query string plays no part in it.
-//!
-//! The router refuses text after a parameter inside a segment, so a page is registered as
-//! `{prefix}/sitemap-{page}`, and the handler accepts only a `page` of the form `{n}.xml` with a
-//! number `n` from 1 without a leading zero.
+//! The index is an exact route. The router cannot constrain a parameter to a positive integer
+//! followed by ".xml". On a rendered site, recognize numbered pages before routing so legacy
+//! names can still reach site redirects. Without a site fallback a system route serves the pages.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -16,7 +10,7 @@ use std::sync::Arc;
 
 use laravel::container::Registrar;
 use laravel::http::middleware::CacheHeaders;
-use laravel::http::{Method, Request, Response, header};
+use laravel::http::{Method, Next, Request, Response, header, middleware};
 use laravel::routing::Router;
 use laravel::time::{Timestamp, ToSpan as _};
 use serde_json::Value;
@@ -220,17 +214,30 @@ fn whole_seconds(at: Timestamp) -> String {
     format!("{second:.0}")
 }
 
-/// The handler of the sitemap routes.
+/// Publicly cacheable XML must bypass the app's web middleware, including Inertia and cookies.
+#[middleware]
+pub(crate) async fn numbered_sitemap(request: Request, next: Next) -> laravel::Result<Response> {
+    if matches!(*request.method(), Method::GET | Method::HEAD)
+        && request.path().contains(PAGE_PREFIX)
+        && let Some(context) = crate::site::current()
+        && let Some(page @ Asked::Page(_)) = asked(&context.path)
+    {
+        let xml = response(&request, &context.site, page).await?;
+        return Ok(xml.with_header(header::CACHE_CONTROL, "public, max-age=300"));
+    }
+    Ok(next.run(request).await)
+}
+
 async fn sitemap(request: Request) -> laravel::Result<Response> {
-    let Some(context) = crate::site::current() else {
-        return Err(laravel::abort(404));
-    };
-    let Some(asked) = asked(&context.path) else {
-        return Err(laravel::abort(404));
-    };
+    let context = crate::site::current().ok_or_else(|| laravel::abort(404))?;
+    let asked = asked(&context.path).ok_or_else(|| laravel::abort(404))?;
+    response(&request, &context.site, asked).await
+}
+
+async fn response(request: &Request, site: &Site, asked: Asked) -> laravel::Result<Response> {
     let sitemaps = laravel::resolve::<Sitemaps>().await?;
     let document = sitemaps
-        .document(&context.site, asked)
+        .document(site, asked)
         .await
         .map_err(|error| error.concealed().into_http())?;
     let Some(document) = document else {
@@ -244,11 +251,8 @@ async fn sitemap(request: Request) -> laravel::Result<Response> {
     Ok(Response::new(body).with_header(header::CONTENT_TYPE, CONTENT_TYPE))
 }
 
-/// Registers the sitemap routes from the `register` phase: `{prefix}/sitemap.xml` and
-/// `{prefix}/sitemap-{page}` for the prefixes of the sites of every distinct site host inside its
-/// route domain, and for the prefixes of every site at the root, without a middleware group and
-/// with a public `Cache-Control` of five minutes.
-pub(crate) fn register(app: &mut Registrar, sites: &SiteRegistry) {
+/// Register the exact route for every prefix, with or without a renderer.
+pub(crate) fn register(app: &mut Registrar, sites: &SiteRegistry, has_renderer: bool) {
     let mut domains: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut prefixes: Vec<String> = Vec::new();
     for site in sites.sites() {
@@ -273,19 +277,19 @@ pub(crate) fn register(app: &mut Registrar, sites: &SiteRegistry) {
         }
         for prefix in &prefixes {
             routes(router, prefix);
+            if !has_renderer {
+                router
+                    .get(&format!("{prefix}{PAGE_PREFIX}{{page}}"), sitemap)
+                    .middleware(CacheHeaders::new().public().max_age(5.minutes()));
+            }
         }
     });
 }
 
-/// The two routes of one prefix.
 fn routes(router: &mut Router, prefix: &str) {
-    let cache = CacheHeaders::new().public().max_age(5.minutes());
     router
         .get(&format!("{prefix}{SITEMAP}"), sitemap)
-        .middleware(cache.clone());
-    router
-        .get(&format!("{prefix}{PAGE_PREFIX}{{page}}"), sitemap)
-        .middleware(cache);
+        .middleware(CacheHeaders::new().public().max_age(5.minutes()));
 }
 
 #[cfg(test)]

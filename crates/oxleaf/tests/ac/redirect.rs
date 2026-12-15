@@ -1593,3 +1593,21 @@ async fn ac_redirect_26_a_purge_removes_the_redirects_to_the_leaf() {
         "{list:#}"
     );
 }
+
+#[laravel::test]
+async fn legacy_sitemap_names_reach_site_redirects_and_application_routes() {
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .route("GET", "/sitemap-current.xml", 200, "Custom sitemap")
+        .build()
+        .await;
+    for path in ["/sitemap-index.xml", "/sitemap-0.xml"] {
+        create_url(&app, "demo-en", path, "/sitemap.xml").await;
+        let response = get(&app, "demo-en", &format!("{path}?a=1")).await;
+        assert_redirect(&response, 301, "/sitemap.xml?a=1");
+        assert_eq!(response.header("cache-control"), Some("private, no-cache"));
+        assert_eq!(response.header("set-cookie"), None);
+    }
+    let custom = get(&app, "demo-en", "/sitemap-current.xml").await;
+    assert_eq!(custom.text(), "Custom sitemap");
+}

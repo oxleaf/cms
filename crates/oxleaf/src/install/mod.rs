@@ -390,7 +390,11 @@ impl ServiceProvider for OxleafServiceProvider {
         // Every site's sitemap, with or without a renderer: system routes outside every middleware
         // group, per site host and at the root.
         if let Ok(registry) = sites {
-            crate::delivery::register_sitemap(app, registry);
+            crate::delivery::register_sitemap(
+                app,
+                registry,
+                registration.delivery.renderer().is_some(),
+            );
         }
 
         // The admin's request guard, a container service that
@@ -413,6 +417,11 @@ impl ServiceProvider for OxleafServiceProvider {
         // the app serves reads the state after every schedule whose time has come
         // (editorial-access.md 6.6).
         middleware.append(crate::editorial::CatchUpSchedules);
+
+        // The site context must be available before a numbered sitemap can answer.
+        if registration.delivery.renderer().is_some() {
+            middleware.append(crate::delivery::numbered_sitemap);
+        }
 
         // Exactly one `Arc<dyn Clock>`, registered as a finished instance so that
         // `oxleaf::clock::now()` can read it without waiting for a factory. Test mode replaces

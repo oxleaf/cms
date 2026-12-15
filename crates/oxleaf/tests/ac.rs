@@ -44,6 +44,8 @@ mod ause;
 mod bench;
 #[path = "ac/bin.rs"]
 mod bin;
+#[path = "ac/cache.rs"]
+mod cache;
 #[path = "ac/cli.rs"]
 mod cli;
 #[path = "ac/conc.rs"]

@@ -365,12 +365,6 @@ async fn ac_host_22_system_routes_sit_in_the_admin_hosts_route_domain() {
             .host(host)
             .send()
     };
-    let sets_xsrf = |response: &TestResponse| {
-        response
-            .headers
-            .iter()
-            .any(|(name, value)| name == "set-cookie" && value.starts_with("XSRF-TOKEN="))
-    };
     let sets_cookie = |response: &TestResponse| {
         response
             .headers
@@ -386,7 +380,7 @@ async fn ac_host_22_system_routes_sit_in_the_admin_hosts_route_domain() {
     assert_eq!(post.status, 404, "{}", post.text());
     assert_eq!(get.status, 404, "{}", get.text());
     assert!(!sets_cookie(&post), "{:?}", post.headers);
-    assert!(sets_xsrf(&get), "{:?}", get.headers);
+    assert!(!sets_cookie(&get), "{:?}", get.headers);
 
     // Another origin of the admin's host name: `AdminOrigin` answers, outside every group.
     let post = mcp("beta.test:8443").await;
@@ -401,7 +395,7 @@ async fn ac_host_22_system_routes_sit_in_the_admin_hosts_route_domain() {
         .send()
         .await;
     assert_eq!(page.status, 404, "{}", page.text());
-    assert!(sets_xsrf(&page), "{:?}", page.headers);
+    assert!(!sets_cookie(&page), "{:?}", page.headers);
 
     // The admin origin.
     let post = mcp("beta.test").await;

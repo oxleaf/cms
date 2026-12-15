@@ -18,6 +18,17 @@
 //! site handler runs in the `web` group, where that middleware is. The head tags of a page reach
 //! the root view's `{{ inertia_head }}` and the page object's `head` prop through the framework's
 //! head layer.
+//!
+//! # Sessions on site pages
+//!
+//! Oxleaf's public GET and HEAD fallbacks, including 404s, skip the session and CSRF middleware.
+//! Other web middleware still runs. In `HandleInertiaRequests::share`, requiring a session with
+//! `request.session()?` turns a site visit into a 500. Read shared values conditionally, for example
+//! `request.session().ok().and_then(|session| session.get::<String>("status"))`.
+//!
+//! A site page cannot recover a signed-in user, flash messages or validation errors from a session.
+//! Use explicit `web` routes for pages that need them, including the redirect target of a form.
+//! Those routes keep the application's session and CSRF protection.
 
 #![allow(
     clippy::result_large_err,
@@ -59,6 +70,34 @@ impl InertiaRenderer {
     }
 }
 
+/// Laravel applies the app's error head only when a response passes through its error handler.
+/// Keep Oxleaf's component and layout props while letting Laravel render the 404.
+#[derive(Debug)]
+struct MissingPage {
+    component: String,
+    props: NotFoundProps,
+}
+
+impl std::fmt::Display for MissingPage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Page not found")
+    }
+}
+
+impl std::error::Error for MissingPage {}
+
+pub(super) fn register(app: &mut laravel::container::Registrar) {
+    app.errors().render(|error: &MissingPage, request, status| {
+        let props = Props::new().with(PROP_KEY, &error.props);
+        Some(
+            request
+                .inertia()?
+                .render(&error.component, props)
+                .with_status(status),
+        )
+    });
+}
+
 impl Renderer for InertiaRenderer {
     fn name(&self) -> &'static str {
         NAME
@@ -90,7 +129,13 @@ impl Renderer for InertiaRenderer {
         page: &'a str,
         props: &'a NotFoundProps,
     ) -> BoxFuture<'a, Result<Response, Error>> {
-        Box::pin(async move { Ok(Self::page(page, props).with_status(404).into_response()) })
+        Box::pin(async move {
+            let missing = MissingPage {
+                component: page.to_owned(),
+                props: props.clone(),
+            };
+            Ok(laravel::Error::new(404, missing).into_response())
+        })
     }
 }
 
