@@ -14,8 +14,8 @@ import {
 import { childPath } from "../paths";
 import type { RefStore } from "../refs";
 import type { FieldPath, LeafFormValues, Problem, Tier } from "../types";
+import { LINK_TYPES, linkTargetProblem, parseLink } from "./link";
 import {
-  linkTargetProblem,
   richTextIsEmpty,
   richTextReferences,
   richTextViolation,
@@ -37,7 +37,6 @@ import {
 const MAX_NESTING = 8;
 const MAX_DOCUMENT_BYTES = 1_048_576;
 const MAX_LINK_TEXT_CHARS = 200;
-const LINK_TYPES = ["page", "url", "email", "phone"] as const;
 
 type Args = Problem["args"];
 type Json = Record<string, unknown>;
@@ -335,30 +334,17 @@ class Walk {
     }
     if (!linkTypes.includes(parsed.type)) this.report(path, "validation.linkType");
     if (parsed.target === null) return null;
-    // A link field of a resource form may let its URL input take a path (`url_accepts_path`).
-    const pathUrl =
-      options["url_accepts_path"] === true &&
-      parsed.type === "url" &&
-      /^\/(?![/\\])\S*$/.test(parsed.target);
-    const key = pathUrl
-      ? null
-      : linkTargetProblem({ type: parsed.type, [parsed.type]: parsed.target }, this.schemes);
-    if (key !== null) {
-      this.report(
-        path,
-        options["url_accepts_path"] === true && key === "validation.url"
-          ? "redirect.targetInvalid"
-          : key,
-      );
-    }
+    const key = linkTargetProblem(parsed, this.schemes, options["url_accepts_path"] === true);
+    if (key !== null) this.report(path, key);
     if (parsed.text !== null && codePoints(parsed.text) > MAX_LINK_TEXT_CHARS) {
       this.report(path, "validation.maxLength", "save", { max: MAX_LINK_TEXT_CHARS });
     }
-    const carried = [parsed.type === "page" ? null : parsed.target, parsed.text];
+    const carried = [parsed.suffix, parsed.target, parsed.text];
     if (carried.some((entry) => entry !== null && hasControlCharacter(entry))) {
       this.report(path, "validation.controlCharacter");
     }
     if (parsed.type === "page") this.missing("leaf", [parsed.target], path);
+    if (parsed.type === "asset") this.missing("asset", [parsed.target], path);
     return input;
   }
 
@@ -503,38 +489,6 @@ function isEmpty(type: string, value: unknown): boolean {
   if (type === "rich-text") return richTextIsEmpty(value);
   if (Array.isArray(value)) return value.length === 0;
   return value === null || value === undefined;
-}
-
-/** A link object read as input: its type, its trimmed target (`null` when incomplete) and text. */
-function parseLink(
-  object: Json,
-): { type: (typeof LINK_TYPES)[number]; target: string | null; text: string | null } | "malformed" {
-  const type = object["type"];
-  if (typeof type !== "string" || !(LINK_TYPES as readonly string[]).includes(type))
-    return "malformed";
-  const linkType = type as (typeof LINK_TYPES)[number];
-  const rawText = object["text"];
-  let text: string | null = null;
-  if (typeof rawText === "string") text = rawText === "" ? null : rawText;
-  else if (rawText !== null && rawText !== undefined) return "malformed";
-  if (
-    linkType === "url" &&
-    object["new_tab"] !== undefined &&
-    typeof object["new_tab"] !== "boolean"
-  ) {
-    return "malformed";
-  }
-  const member = linkType === "page" ? "leaf" : linkType;
-  const raw = object[member];
-  if (raw === undefined || raw === null || raw === "")
-    return { type: linkType, target: null, text };
-  if (linkType === "page") {
-    const leaf = identifier(raw);
-    return leaf === null ? "malformed" : { type: linkType, target: leaf, text };
-  }
-  if (typeof raw !== "string") return "malformed";
-  const trimmed = trimBlank(raw);
-  return { type: linkType, target: trimmed === "" ? null : trimmed, text };
 }
 
 /** Whether the compact JSON form of the document is longer than the limit in UTF-8 bytes. */

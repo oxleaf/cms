@@ -22,7 +22,7 @@ use crate::id::{AssetId, LeafId};
 use crate::schema::description::{AssetKind, LinkType};
 use crate::schema::messages::{
     ASSET_TYPE, BLOCKS_MAX, CONTROL_CHARACTER, DUPLICATE, EMAIL, LINK_TYPE, MAX_CHOICES,
-    MAX_LENGTH, PHONE, TARGET_TYPE, TYPE, URL,
+    MAX_LENGTH, PHONE, TARGET_TYPE, TYPE, URL, URL_SUFFIX,
 };
 use crate::schema::path::FieldPath;
 use crate::schema::problem::{Problem, Tier};
@@ -155,11 +155,11 @@ impl Check<'_> {
     }
 
     /// Link: `null`, or a link object stored in its canonical form: only the members of its type,
-    /// `text` and for `url` `new_tab` always present, `""` as `null`, targets trimmed, and a link
+    /// `text` always present, `""` as `null`, targets trimmed, and a link
     /// without a target stored as `null`. Rules, in this order, all at the field's path:
     /// not a link object (`validation.type`, and nothing else), a type outside `link_types`
     /// (`validation.linkType`), then for a complete link its target rule (`validation.url`,
-    /// `validation.email` or `validation.phone`), a `text` longer than 200 characters
+    /// `validation.urlSuffix`, `validation.email` or `validation.phone`), a `text` longer than 200 characters
     /// (`validation.maxLength` `{ max: 200 }`), a `page` link to a leaf that `refs` knows as
     /// non-routable (`validation.targetType`), and the string rule.
     pub(crate) fn link(
@@ -237,9 +237,7 @@ struct Keys {
 /// A link object read as input.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum LinkInput {
-    /// Not a link object: `type` is missing or not one of `page`, `url`, `email`, `phone`, or a
-    /// member of that type has the wrong JSON type (`leaf` not a UUID string, `url`, `email`,
-    /// `phone` or `text` not a string or `null`, `new_tab` not a boolean).
+    /// A missing or unknown type, malformed identifier or member of the wrong JSON type.
     Malformed,
     /// A link of this type whose target member is missing, `null` or `""` after trimming: it is
     /// stored as `null`.
@@ -252,8 +250,8 @@ pub(crate) enum LinkInput {
 /// Reads a link object: only the members of its type are looked at, every other member is dropped.
 /// `with_text` says whether `text` is one of its members: a link field has it, a rich text link
 /// mark does not, and there `text` is dropped like any other member. `text` `""` becomes `null`;
-/// `new_tab` missing means `false`; `leaf` follows the input rule of a relation (any letter case,
-/// stored in lowercase); `url`, `email` and `phone` lose their leading and trailing tabs, line
+/// `new_tab` missing means `false`; `leaf` and `asset` follow the input rule of a reference (any letter case,
+/// stored in lowercase); `suffix`, `url`, `email` and `phone` lose their leading and trailing tabs, line
 /// breaks and spaces.
 pub(crate) fn parse_link(object: &Map<String, Value>, with_text: bool) -> LinkInput {
     let Some(link_type) = object
@@ -271,19 +269,33 @@ pub(crate) fn parse_link(object: &Map<String, Value>, with_text: bool) -> LinkIn
     };
 
     let new_tab = match (link_type, object.get("new_tab")) {
-        (LinkType::Url, Some(Value::Bool(new_tab))) => *new_tab,
-        (LinkType::Url, Some(_)) => return LinkInput::Malformed,
+        (LinkType::Page | LinkType::Asset | LinkType::Url, Some(Value::Bool(new_tab))) => *new_tab,
+        (LinkType::Page | LinkType::Asset | LinkType::Url, Some(_)) => return LinkInput::Malformed,
         _ => false,
     };
 
     let link = match link_type {
-        LinkType::Page => match object.get("leaf") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(leaf)) if leaf.is_empty() => None,
-            Some(leaf) => match read::identifier(leaf).and_then(|id| LeafId::from_uuid(id).ok()) {
-                Some(id) => Some(Link::Page { leaf: id, text }),
+        LinkType::Page => {
+            let Some(suffix) = target(object, "suffix") else {
+                return LinkInput::Malformed;
+            };
+            match reference(object.get("leaf"), |id| LeafId::from_uuid(id).ok()) {
+                Some(leaf) => leaf.map(|leaf| Link::Page {
+                    leaf,
+                    suffix,
+                    new_tab,
+                    text,
+                }),
                 None => return LinkInput::Malformed,
-            },
+            }
+        }
+        LinkType::Asset => match reference(object.get("asset"), |id| AssetId::from_uuid(id).ok()) {
+            Some(asset) => asset.map(|asset| Link::Asset {
+                asset,
+                new_tab,
+                text,
+            }),
+            None => return LinkInput::Malformed,
         },
         LinkType::Url => match target(object, "url") {
             Some(url) => url.map(|url| Link::Url { url, new_tab, text }),
@@ -301,7 +313,16 @@ pub(crate) fn parse_link(object: &Map<String, Value>, with_text: bool) -> LinkIn
     link.map_or(LinkInput::Incomplete(link_type), LinkInput::Complete)
 }
 
-/// The `url`, `email` or `phone` member of a link object: `Some(Some(target))` for a string,
+/// Missing, null and empty references are incomplete. A malformed identifier fails the input.
+fn reference<T>(value: Option<&Value>, parse: impl FnOnce(Uuid) -> Option<T>) -> Option<Option<T>> {
+    match value {
+        None | Some(Value::Null) => Some(None),
+        Some(Value::String(id)) if id.is_empty() => Some(None),
+        Some(value) => read::identifier(value).and_then(parse).map(Some),
+    }
+}
+
+/// A string member of a link object: `Some(Some(target))` for a string,
 /// without its leading and trailing tabs, line breaks and spaces; `Some(None)` when it is
 /// missing, `null` or `""` after trimming; `None` for any other JSON type.
 fn target(object: &Map<String, Value>, member: &str) -> Option<Option<String>> {
@@ -319,37 +340,50 @@ fn target(object: &Map<String, Value>, member: &str) -> Option<Option<String>> {
 pub(crate) fn type_of(link: &Link) -> LinkType {
     match link {
         Link::Page { .. } => LinkType::Page,
+        Link::Asset { .. } => LinkType::Asset,
         Link::Url { .. } => LinkType::Url,
         Link::Email { .. } => LinkType::Email,
         Link::Phone { .. } => LinkType::Phone,
     }
 }
 
-/// The strings a link carries besides its type: its `url`, `email` or `phone` (none for a
-/// `page` link, whose leaf is an identifier) and its `text`.
+/// The link's target or suffix and its text, excluding identifiers.
 fn strings(link: &Link) -> [Option<&str>; 2] {
     match link {
-        Link::Page { text, .. } => [None, text.as_deref()],
+        Link::Page { suffix, text, .. } => [suffix.as_deref(), text.as_deref()],
+        Link::Asset { text, .. } => [None, text.as_deref()],
         Link::Url { url, text, .. } => [Some(url), text.as_deref()],
         Link::Email { email, text } => [Some(email), text.as_deref()],
         Link::Phone { phone, text } => [Some(phone), text.as_deref()],
     }
 }
 
-/// The key of the target rule that the link's target breaks, if any: `validation.url` for a `url`
-/// that is not a valid URL, `validation.email` for an `email` that fails the email rule,
-/// `validation.phone` for a `phone` that is not a valid phone number. A `page` link's target is
-/// checked against `refs` (`Check::non_routable`).
+/// Checks a page suffix or the target of a URL, email or phone link. A page's leaf is
+/// checked separately against `refs` (`Check::non_routable`).
 pub(crate) fn target_problem(link: &Link) -> Option<&'static str> {
     match link {
-        Link::Page { .. } => None,
+        Link::Page { suffix, .. } => suffix
+            .as_deref()
+            .is_some_and(|text| !valid_suffix(text))
+            .then_some(URL_SUFFIX),
+        Link::Asset { .. } => None,
         Link::Url { url, .. } => (!valid_url(url)).then_some(URL),
         Link::Email { email, .. } => Email::try_from(email.as_str()).is_err().then_some(EMAIL),
         Link::Phone { phone, .. } => (!valid_phone(phone)).then_some(PHONE),
     }
 }
 
-/// The URL rule, on a URL that has already lost its leading and trailing blanks: at most 2,048
+/// A page suffix can only add a non-empty fragment or query. The route stays with the leaf.
+pub(crate) fn valid_suffix(text: &str) -> bool {
+    text.starts_with(['#', '?']) && text.len() > 1 && valid_url_chars(text)
+}
+
+fn valid_url_chars(text: &str) -> bool {
+    text.chars().count() <= MAX_URL_CHARS
+        && !text.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+/// A same-page fragment, or a URL that has already lost its leading and trailing blanks: at most 2,048
 /// characters, no whitespace or control character, `http://` or `https://` at the start (ASCII
 /// letters in any case), and the WHATWG URL parser gives a URL with a non-empty host. The URL is
 /// stored as entered, never as the parser serializes it.
@@ -357,13 +391,15 @@ pub(crate) fn target_problem(link: &Link) -> Option<&'static str> {
 /// The schemes are those of the catalogue's `url_schemes`, so the description tells the admin
 /// exactly the list the server checks, for link fields and link marks alike.
 pub(crate) fn valid_url(text: &str) -> bool {
+    if text.starts_with('#') {
+        return valid_suffix(text);
+    }
     let starts_with = |scheme: &str| {
         text.get(..scheme.len())
             .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
             && text.get(scheme.len()..scheme.len() + 3) == Some("://")
     };
-    text.chars().count() <= MAX_URL_CHARS
-        && !text.chars().any(|c| c.is_whitespace() || c.is_control())
+    valid_url_chars(text)
         && URL_SCHEMES.iter().any(|scheme| starts_with(scheme))
         && Url::parse(text).is_ok_and(|url| url.host_str().is_some_and(|host| !host.is_empty()))
 }
@@ -393,8 +429,9 @@ mod tests {
     }
 
     #[test]
-    fn a_valid_url_is_http_or_https_with_a_host_and_nothing_else() {
+    fn a_url_is_a_fragment_or_http_or_https_with_a_host() {
         for valid in [
+            "#intro",
             "https://example.com",
             "http://example.com/a?b=c#d",
             "HTTPS://Example.COM/Path",
@@ -408,6 +445,10 @@ mod tests {
             assert!(valid_url(valid), "{valid}");
         }
         for invalid in [
+            "#",
+            "#bad anchor",
+            "?query",
+            "/rss.xml",
             "ftp://example.com",
             "javascript:alert(1)",
             "example.com",
@@ -473,12 +514,14 @@ mod tests {
         );
         assert_eq!(
             parsed(
-                json!({ "type": "page", "leaf": "9B2C7C1E-5A0D-4A53-8F0E-2F3F1C6F7A10", "text": "", "new_tab": "x" })
+                json!({ "type": "page", "leaf": "9B2C7C1E-5A0D-4A53-8F0E-2F3F1C6F7A10", "text": "", "new_tab": true, "suffix": " ?view=all#intro " })
             ),
             LinkInput::Complete(Link::Page {
                 leaf: "9b2c7c1e-5a0d-4a53-8f0e-2f3f1c6f7a10"
                     .parse()
                     .expect("a UUID"),
+                new_tab: true,
+                suffix: Some("?view=all#intro".to_owned()),
                 text: None
             })
         );
@@ -497,6 +540,7 @@ mod tests {
             (json!({ "type": "page" }), LinkType::Page),
             (json!({ "type": "page", "leaf": null }), LinkType::Page),
             (json!({ "type": "page", "leaf": "" }), LinkType::Page),
+            (json!({ "type": "asset", "asset": null }), LinkType::Asset),
             (json!({ "type": "url", "url": " \t\n" }), LinkType::Url),
             (json!({ "type": "email", "email": null }), LinkType::Email),
             (json!({ "type": "phone", "phone": "" }), LinkType::Phone),
@@ -522,6 +566,10 @@ mod tests {
             json!({ "type": "url", "url": "https://a.example", "text": 5 }),
             json!({ "type": "page", "leaf": "person-1" }),
             json!({ "type": "page", "leaf": 7 }),
+            json!({ "type": "page", "new_tab": "x" }),
+            json!({ "type": "page", "suffix": 7 }),
+            json!({ "type": "asset", "new_tab": null }),
+            json!({ "type": "asset", "asset": "file.pdf" }),
             json!({ "type": "email", "email": ["hi@example.com"] }),
             // The wrong type of a member counts even when the target is missing.
             json!({ "type": "phone", "text": false }),
@@ -577,6 +625,8 @@ mod tests {
         assert_eq!(
             target_problem(&Link::Page {
                 leaf: LeafId::from_uuid(Uuid::from_u128(1)).expect("not nil"),
+                new_tab: false,
+                suffix: None,
                 text: None
             }),
             None

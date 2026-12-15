@@ -230,7 +230,7 @@ async fn ac_rtext_01_the_description_carries_each_profile_and_the_catalogue() {
     // Compared as text, so the order of the members is checked too.
     assert_eq!(
         serde_json::to_string(&options(&value, "basic")).expect("JSON"),
-        r#"{"nodes":["heading","bulletList","orderedList","listItem","blockquote","hardBreak"],"marks":["link","bold","italic"],"heading_levels":[2,3],"link_types":["page","url","email","phone"]}"#
+        r#"{"nodes":["heading","bulletList","orderedList","listItem","blockquote","hardBreak"],"marks":["link","bold","italic"],"heading_levels":[2,3],"link_types":["page","url","email","phone","asset"]}"#
     );
     let full = options(&value, "full");
     assert_eq!(
@@ -1770,6 +1770,115 @@ async fn ac_rtext_27_a_javascript_link_is_refused_by_the_dispatcher() {
     let after = hello_draft(&app).await;
     assert_eq!(after["fields"]["body"], before["fields"]["body"]);
     assert_eq!(after["version"], before["version"]);
+}
+
+#[laravel::test]
+async fn asset_links_in_a_field_and_a_mark_resolve_and_block_deletion() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let pdf = app.id("asset.priceList").to_string();
+    let article = app.id("leaf.helloOxleaf").to_string();
+    let ada = app.as_user("ada");
+    let version = hello_draft(&app).await["version"].clone();
+    let target = json!({ "type": "asset", "asset": pdf, "new_tab": true });
+    ada.dispatch_json(
+        "leaf_update",
+        json!({
+            "leaf": article, "site": "demo-en", "base_version": version,
+            "fields": { "body": linked(target.clone()), "cta": target },
+        }),
+    )
+    .await
+    .expect("save an article with two file links");
+
+    let usages = ada
+        .read_json("asset_usages", json!({ "asset": pdf }))
+        .await
+        .expect("file usages");
+    assert_eq!(usages["total"], 1, "{usages:#}");
+    assert_eq!(usages["items"][0]["field_paths"], json!(["body", "cta"]));
+    let error = crate::bin::asset_delete(&ada, &pdf)
+        .await
+        .expect_err("the draft uses the PDF");
+    assert_eq!(error.kind, oxleaf::ErrorKind::InUse);
+
+    crate::publish::publish_now(&app, "ada", "leaf.helloOxleaf", "demo-en")
+        .await
+        .expect("publish");
+    let props = crate::render::props(&app, "leaf.helloOxleaf", "demo-en").await;
+    let cta = &props["fields"]["cta"];
+    assert_eq!(cta["type"], "asset", "{cta:#}");
+    assert_eq!(cta["asset"]["id"], pdf);
+    assert_eq!(cta["asset"]["filename"], "price-list.pdf");
+    assert_eq!(cta["asset"]["media_type"], "application/pdf");
+    assert_eq!(cta["new_tab"], true);
+    assert!(
+        cta["href"]
+            .as_str()
+            .is_some_and(|url| url.contains("price-list.pdf")),
+        "{cta:#}"
+    );
+    let mark = &props["fields"]["body"]["content"][0]["content"][0]["marks"][0]["attrs"];
+    assert_eq!(mark["asset"], cta["asset"]);
+    assert_eq!(mark["href"], cta["href"]);
+    assert_eq!(mark["new_tab"], true);
+}
+
+#[laravel::test]
+async fn a_page_mark_keeps_its_suffix_when_the_target_moves() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let leaf = app.id("leaf.team");
+    let target = json!({
+        "type": "page", "leaf": leaf, "suffix": "?view=list#people", "new_tab": true
+    });
+    save_body(&app, linked(target))
+        .await
+        .expect("save the link");
+    crate::publish::publish_now(&app, "ada", "leaf.helloOxleaf", "demo-en")
+        .await
+        .expect("publish the article");
+    let mark = async || {
+        let props = crate::render::props(&app, "leaf.helloOxleaf", "demo-en").await;
+        props["fields"]["body"]["content"][0]["content"][0]["marks"][0]["attrs"].clone()
+    };
+    assert_eq!(mark().await["href"], "/about/team?view=list#people");
+    app.as_user("paula")
+        .dispatch_json(
+            "leaf_move",
+            json!({ "leaf": leaf, "parent": app.id("leaf.home") }),
+        )
+        .await
+        .expect("move Team to the root");
+    assert_eq!(
+        mark().await,
+        json!({ "href": "/team?view=list#people", "leaf": leaf, "new_tab": true })
+    );
+}
+
+#[laravel::test]
+async fn link_marks_validate_suffixes_and_apply_the_same_profile_to_assets() {
+    let description = describe(rich::configure).await;
+    for (field, attrs, problem) in [
+        (
+            "basic",
+            json!({ "type": "page", "leaf": L_RICH, "suffix": "/rss.xml" }),
+            "validation.urlSuffix",
+        ),
+        (
+            "basic",
+            json!({ "type": "url", "url": "/rss.xml" }),
+            "validation.url",
+        ),
+        (
+            "mail_only",
+            json!({ "type": "asset", "asset": A_DOC }),
+            "validation.linkType",
+        ),
+    ] {
+        assert_eq!(
+            refused(apply(&description, input(field, linked(attrs)))),
+            [save(field, problem)]
+        );
+    }
 }
 
 #[laravel::test]

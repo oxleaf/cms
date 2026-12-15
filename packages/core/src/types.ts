@@ -157,6 +157,9 @@ export interface TransformRef {
   sources: { type: string; srcset: string }[];
 }
 
+/** File information for a download link to the original asset. */
+export type LinkedAsset = Pick<AssetRef, "id" | "filename" | "media_type" | "size" | "title">;
+
 /** The value of a link field. */
 export type LinkValue =
   | {
@@ -166,6 +169,7 @@ export type LinkValue =
       new_tab: boolean;
       leaf: { id: string; content_type: string; title: string };
     }
+  | { type: "asset"; href: string; text: string | null; new_tab: boolean; asset: LinkedAsset }
   | { type: "url"; href: string; text: string | null; new_tab: boolean }
   | { type: "email"; href: string; text: string | null; new_tab: false; email: string }
   | { type: "phone"; href: string; text: string | null; new_tab: false; phone: string };
@@ -221,7 +225,10 @@ export interface RichTextImage {
 
 export type RichTextMark =
   | { type: "bold" | "italic" | "underline" | "strike" | "code" }
-  | { type: "link"; attrs: { href: string; leaf: string | null; new_tab: boolean } };
+  | {
+      type: "link";
+      attrs: { href: string; leaf: string | null; new_tab: boolean; asset?: LinkedAsset };
+    };
 
 export type RichTextNodeType =
   | "paragraph"

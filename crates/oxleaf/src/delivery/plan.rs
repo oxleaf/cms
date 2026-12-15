@@ -12,6 +12,7 @@ use super::props::{
 use super::richtext;
 use super::url::{UrlPolicy, sanitize_url};
 use crate::id::{AssetId, LeafId};
+use crate::schema::document::references::valid_suffix;
 use crate::schema::{ContentTypeDef, FieldDef, FieldKind, FieldType, SchemaDescription};
 
 /// The part of the schema description the mapping of fields to props values needs, for one
@@ -327,7 +328,7 @@ impl Mapper<'_> {
             "page" => {
                 let target = self.leaf(object.get("leaf")?)?;
                 Some(LinkValue::Page {
-                    href: target.href.clone()?,
+                    href: page_href(target, object.get("suffix"))?,
                     text,
                     new_tab,
                     leaf: LinkedLeaf {
@@ -337,11 +338,28 @@ impl Mapper<'_> {
                     },
                 })
             }
-            "url" => Some(LinkValue::Url {
-                href: sanitize_url(object.get("url")?.as_str()?, UrlPolicy::Web)?,
-                text,
-                new_tab,
-            }),
+            "asset" => {
+                let target = self.asset(object.get("asset")?)?;
+                Some(LinkValue::Asset {
+                    href: sanitize_url(&target.url, UrlPolicy::Link)?,
+                    text,
+                    new_tab,
+                    asset: target.into(),
+                })
+            }
+            "url" => {
+                let url = object.get("url")?.as_str()?;
+                let href = if url.starts_with('#') && valid_suffix(url) {
+                    url.to_owned()
+                } else {
+                    sanitize_url(url, UrlPolicy::Web)?
+                };
+                Some(LinkValue::Url {
+                    href,
+                    text,
+                    new_tab,
+                })
+            }
             "email" => {
                 let email = non_empty(object.get("email"))?;
                 Some(LinkValue::Email {
@@ -363,6 +381,19 @@ impl Mapper<'_> {
             _ => None,
         }
     }
+}
+
+/// Attach the suffix to the resolved path, including during an unsaved preview.
+pub(super) fn page_href(target: &LeafRef, suffix: Option<&Value>) -> Option<String> {
+    let mut href = target.href.clone()?;
+    if let Some(value) = suffix.filter(|value| !value.is_null()) {
+        let suffix = value.as_str()?;
+        if !suffix.is_empty() && !valid_suffix(suffix) {
+            return None;
+        }
+        href.push_str(suffix);
+    }
+    Some(href)
 }
 
 fn non_empty(value: Option<&Value>) -> Option<&str> {

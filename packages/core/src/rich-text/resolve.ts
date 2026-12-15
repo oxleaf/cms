@@ -1,6 +1,6 @@
 import { idKey, isObject, own, string, type JsonObject } from "../json.js";
-import type { PreviewRefs, RichTextDoc } from "../types.js";
-import { sanitizeUrl, telHref } from "../url.js";
+import type { LinkedAsset, PreviewRefs, RichTextDoc } from "../types.js";
+import { pageHref, sanitizeUrl, telHref } from "../url.js";
 import { normalizeDoc } from "./normalize.js";
 
 /** A leaf's resolved form in `refs`, looked up by its identifier. */
@@ -17,6 +17,35 @@ export function refAsset(refs: PreviewRefs, id: unknown): JsonObject | undefined
   return isObject(asset) ? asset : undefined;
 }
 
+/** Only the fields of the download label cross into a link or its rendered mark. */
+export function linkedAsset(value: unknown): LinkedAsset | undefined {
+  const id = string(own(value, "id"));
+  const filename = string(own(value, "filename"));
+  const mediaType = string(own(value, "media_type"));
+  const size = own(value, "size");
+  const title = string(own(value, "title"));
+  if (
+    id === undefined ||
+    filename === undefined ||
+    mediaType === undefined ||
+    typeof size !== "number" ||
+    title === undefined
+  )
+    return undefined;
+  return { id, filename, media_type: mediaType, size, title };
+}
+
+export function assetLink(
+  refs: PreviewRefs,
+  id: unknown,
+): { href: string; asset: LinkedAsset } | undefined {
+  const target = refAsset(refs, id);
+  const url = string(own(target, "url"));
+  const href = url === undefined ? null : sanitizeUrl(url, "link");
+  const asset = linkedAsset(target);
+  return href === null || asset === undefined ? undefined : { href, asset };
+}
+
 function link(refs: PreviewRefs, attrs: unknown): JsonObject | undefined {
   if (!isObject(attrs)) return undefined;
   const text = (key: string) => string(own(attrs, key));
@@ -26,9 +55,16 @@ function link(refs: PreviewRefs, attrs: unknown): JsonObject | undefined {
   switch (text("type")) {
     case "page": {
       const target = refLeaf(refs, text("leaf"));
-      href = string(own(target, "href"));
+      href = pageHref(string(own(target, "href")), own(attrs, "suffix"));
       leaf = own(target, "id");
+      newTab = own(attrs, "new_tab") === true;
       break;
+    }
+    case "asset": {
+      const target = assetLink(refs, text("asset"));
+      return target === undefined
+        ? undefined
+        : { ...target, leaf: null, new_tab: own(attrs, "new_tab") === true };
     }
     case "url": {
       const url = text("url");
@@ -55,7 +91,7 @@ function link(refs: PreviewRefs, attrs: unknown): JsonObject | undefined {
 
 /**
  * Resolves a stored rich text value with the given references, as the server does: known nodes,
- * marks and attributes only, links of type `page` and images looked up in `refs`. A link that does
+ * marks and attributes only, page and asset links and images looked up in `refs`. A link that does
  * not resolve loses its mark and keeps its text; an image that does not resolve to an image asset
  * is dropped. A value that is not a document gives null. It never throws.
  */

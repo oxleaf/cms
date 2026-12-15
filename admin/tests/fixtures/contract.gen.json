@@ -5326,7 +5326,8 @@
       "page",
       "url",
       "email",
-      "phone"
+      "phone",
+      "asset"
     ],
     "panel_kind": [
       "list",
@@ -5465,7 +5466,8 @@
     "validation.type",
     "validation.uid",
     "validation.unknownField",
-    "validation.url"
+    "validation.url",
+    "validation.urlSuffix"
   ],
   "reads": {
     "asset_get": {

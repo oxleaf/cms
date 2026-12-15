@@ -39,6 +39,21 @@ export function sanitizeUrl(url: string, policy: UrlPolicy): string | null {
   return allowed ? cleaned : null;
 }
 
+/** A query or fragment cannot replace a page's path, even in an unsaved preview. */
+export function validSuffix(value: string): boolean {
+  return (
+    /^[?#]/.test(value) &&
+    value.length > 1 &&
+    !/[\p{White_Space}\p{Cc}]/u.test(value) &&
+    [...value].length <= 2048
+  );
+}
+
+export function pageHref(href: string | undefined, suffix: unknown): string | undefined {
+  if (href === undefined || suffix === undefined || suffix === null || suffix === "") return href;
+  return typeof suffix === "string" && validSuffix(suffix) ? href + suffix : undefined;
+}
+
 /** `tel:` and the digits of a phone number, with a leading `+` kept. */
 export function telHref(phone: string): string {
   const plus = phone.trimStart().startsWith("+") ? "+" : "";

@@ -2034,5 +2034,168 @@
     },
     "image_transform": null,
     "html": ""
+  },
+  {
+    "name": "asset-page-anchor-marks",
+    "stored": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Price list",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "type": "asset",
+                    "asset": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                    "new_tab": true
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "Details",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "type": "page",
+                    "leaf": "44444444-4444-4444-8444-444444444444",
+                    "suffix": "#prices",
+                    "new_tab": true
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "Top",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "type": "url",
+                    "url": "#top"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "Missing",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "type": "asset",
+                    "asset": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {
+        "44444444-4444-4444-8444-444444444444": {
+          "id": "44444444-4444-4444-8444-444444444444",
+          "content_type": "page",
+          "title": "Contact",
+          "href": "/nl/contact",
+          "fields": {
+            "title": "Contact"
+          }
+        }
+      },
+      "assets": {
+        "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb": {
+          "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "filename": "prices.pdf",
+          "media_type": "application/pdf",
+          "size": 1024,
+          "title": "Price list",
+          "kind": "document",
+          "url": "/files/prices.pdf",
+          "width": null,
+          "height": null,
+          "alt": "",
+          "credit": "",
+          "focal_point": null,
+          "transforms": {}
+        }
+      }
+    },
+    "resolved": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "Price list",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "href": "/files/prices.pdf",
+                    "leaf": null,
+                    "new_tab": true,
+                    "asset": {
+                      "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                      "filename": "prices.pdf",
+                      "media_type": "application/pdf",
+                      "size": 1024,
+                      "title": "Price list"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "Details",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "href": "/nl/contact#prices",
+                    "leaf": "44444444-4444-4444-8444-444444444444",
+                    "new_tab": true
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "Top",
+              "marks": [
+                {
+                  "type": "link",
+                  "attrs": {
+                    "href": "#top",
+                    "leaf": null,
+                    "new_tab": false
+                  }
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "text": "Missing"
+            }
+          ]
+        }
+      ]
+    },
+    "image_transform": null,
+    "html": "<p><a href=\"/files/prices.pdf\" target=\"_blank\" rel=\"noopener noreferrer\">Price list</a><a href=\"/nl/contact#prices\" target=\"_blank\" rel=\"noopener noreferrer\">Details</a><a href=\"#top\">Top</a>Missing</p>"
   }
 ]

@@ -15,7 +15,7 @@ use uuid::Uuid;
 use super::plan::PropsPlan;
 use super::renderer::PreviewMode;
 use super::richtext::RichText;
-use crate::id::LeafId;
+use crate::id::{AssetId, LeafId};
 
 /// An asset as leaf props carry it: the JSON form of `oxleaf::asset::ResolvedAsset`.
 pub type AssetRef = crate::asset::ResolvedAsset;
@@ -140,7 +140,7 @@ pub struct LeafRef {
 pub enum LinkValue {
     /// A link to a routable leaf that resolves on the site.
     Page {
-        /// The link to the leaf as the current page carries it.
+        /// The resolved leaf URL including any query or fragment from the link.
         href: String,
         /// The link text; `None` when empty.
         text: Option<String>,
@@ -149,7 +149,18 @@ pub enum LinkValue {
         /// The leaf the link points at.
         leaf: LinkedLeaf,
     },
-    /// A link to a web URL; `href` is the stored URL after sanitizing.
+    /// A link to the original file of an asset.
+    Asset {
+        /// The public URL of the file.
+        href: String,
+        /// The link text; `None` when empty.
+        text: Option<String>,
+        /// Whether the link opens in a new tab.
+        new_tab: bool,
+        /// File information for a download label.
+        asset: LinkedAsset,
+    },
+    /// A link to a web URL or a fragment of the current page.
     Url {
         /// The sanitized URL.
         href: String,
@@ -191,6 +202,33 @@ pub struct LinkedLeaf {
     pub content_type: String,
     /// The title of the leaf on the site; `""` when empty.
     pub title: String,
+}
+
+/// File information for a link to the original asset, without image transforms.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LinkedAsset {
+    /// The identifier of the asset.
+    pub id: AssetId,
+    /// The normalized filename including its extension.
+    pub filename: String,
+    /// The media type of the original file.
+    pub media_type: String,
+    /// Bytes in the original file.
+    pub size: u64,
+    /// The asset's title on the current site.
+    pub title: String,
+}
+
+impl From<&AssetRef> for LinkedAsset {
+    fn from(asset: &AssetRef) -> Self {
+        Self {
+            id: asset.id,
+            filename: asset.filename.clone(),
+            media_type: asset.media_type.clone(),
+            size: asset.size,
+            title: asset.title.clone(),
+        }
+    }
 }
 
 /// Field values in schema declaration order.

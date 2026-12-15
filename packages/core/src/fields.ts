@@ -1,6 +1,6 @@
 import { deriveSeo } from "./head.js";
 import { define, isObject, own, string, uidText, type JsonObject } from "./json.js";
-import { refAsset, refLeaf, resolveRichText } from "./rich-text/resolve.js";
+import { assetLink, refAsset, refLeaf, resolveRichText } from "./rich-text/resolve.js";
 import type {
   FieldPlan,
   LeafData,
@@ -9,7 +9,7 @@ import type {
   PreviewRefs,
   PropsPlan,
 } from "./types.js";
-import { sanitizeUrl, telHref } from "./url.js";
+import { pageHref, sanitizeUrl, telHref, validSuffix } from "./url.js";
 
 function elements(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
@@ -96,7 +96,7 @@ class Mapper {
     switch (own(value, "type")) {
       case "page": {
         const target = refLeaf(this.refs, own(value, "leaf"));
-        const href = string(own(target, "href"));
+        const href = pageHref(string(own(target, "href")), own(value, "suffix"));
         if (target === undefined || href === undefined) return undefined;
         const leaf = {
           id: target["id"],
@@ -105,9 +105,16 @@ class Mapper {
         };
         return { type: "page", href, text, new_tab: newTab, leaf };
       }
+      case "asset": {
+        const target = assetLink(this.refs, own(value, "asset"));
+        return target === undefined
+          ? undefined
+          : { type: "asset", ...target, text, new_tab: newTab };
+      }
       case "url": {
         const url = string(own(value, "url"));
-        const href = url === undefined ? null : sanitizeUrl(url, "web");
+        if (url === undefined) return undefined;
+        const href = url.startsWith("#") && validSuffix(url) ? url : sanitizeUrl(url, "web");
         return href === null ? undefined : { type: "url", href, text, new_tab: newTab };
       }
       case "email": {

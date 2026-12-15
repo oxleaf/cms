@@ -61,7 +61,7 @@ pub struct RichTextProfile {
 impl RichTextProfile {
     /// The profile from a field's attributes: the default profile with the features of `allow`
     /// added and those of `deny` removed, the heading levels of `headings` (default 2 and 3), and
-    /// the link types of `link_types` (default all four). Unknown feature names are ignored here;
+    /// the link types of `link_types` (default all). Unknown feature names are ignored here;
     /// the derive rejects them at compile time.
     #[must_use]
     pub fn from_features(
@@ -276,7 +276,7 @@ mod tests {
     fn the_default_profile_is_the_toolbar() {
         assert_eq!(
             value(&RichTextProfile::default()),
-            r#"{"nodes":["heading","bulletList","orderedList","listItem","blockquote","hardBreak"],"marks":["link","bold","italic"],"heading_levels":[2,3],"link_types":["page","url","email","phone"]}"#
+            r#"{"nodes":["heading","bulletList","orderedList","listItem","blockquote","hardBreak"],"marks":["link","bold","italic"],"heading_levels":[2,3],"link_types":["page","url","email","phone","asset"]}"#
         );
     }
 

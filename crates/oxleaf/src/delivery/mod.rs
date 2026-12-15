@@ -57,8 +57,8 @@ pub use self::preview::{
 };
 pub use self::props::{
     Alternate, AssetRef, BlockProps, ItemProps, LeafData, LeafMeta, LeafProps, LeafRef, LinkValue,
-    LinkedLeaf, NotFoundProps, OgImage, PreviewInfo, PropMap, PropValue, SeoProps, SiteProps,
-    TransformRef,
+    LinkedAsset, LinkedLeaf, NotFoundProps, OgImage, PreviewInfo, PropMap, PropValue, SeoProps,
+    SiteProps, TransformRef,
 };
 pub use self::reads::{PreviewLink, PreviewLinkTarget, PreviewUrl, RefsResolve};
 pub(crate) use self::renderer::boot_check;

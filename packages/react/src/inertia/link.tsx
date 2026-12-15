@@ -17,19 +17,25 @@ export interface OxleafLinkProps extends Omit<
 interface Target {
   href: string | null;
   newTab: boolean;
+  asset?: boolean;
 }
 
 function target(props: Pick<OxleafLinkProps, "href" | "newTab" | "link" | "mark">): Target {
   if (props.href !== undefined) return { href: props.href, newTab: props.newTab === true };
   if (props.link !== undefined) {
     const href = props.link?.href;
-    return { href: typeof href === "string" ? href : null, newTab: props.link?.new_tab === true };
+    return {
+      href: typeof href === "string" ? href : null,
+      newTab: props.link?.new_tab === true,
+      asset: props.link?.type === "asset",
+    };
   }
   if (props.mark !== undefined && props.mark.kind === "mark") {
     const href = props.mark.attrs["href"];
     return {
       href: typeof href === "string" ? href : null,
       newTab: props.mark.attrs["new_tab"] === true,
+      asset: props.mark.attrs["asset"] !== undefined,
     };
   }
   return { href: null, newTab: false };
@@ -42,7 +48,7 @@ function isPath(href: string): boolean {
 
 /**
  * A link to `href` (with `newTab`), else to a link field's value (`link`), else to a rich text
- * link mark (`mark`). A path that does not open a new tab becomes an Inertia visit; any other
+ * link mark (`mark`). A page path that does not open a new tab becomes an Inertia visit; any other
  * target is a plain anchor, with `target="_blank"` and `rel="noopener noreferrer"` for a new tab.
  * Without a target it renders its children only.
  */
@@ -58,7 +64,7 @@ export function OxleafLink({
   // Inertia's link takes the same attributes and passes them on to its anchor.
   const attributes = rest as Record<string, unknown>;
   if (resolved.href === null || resolved.href === "") return <>{children}</>;
-  if (isPath(resolved.href) && !resolved.newTab) {
+  if (isPath(resolved.href) && !resolved.newTab && !resolved.asset) {
     return (
       <Link {...attributes} href={resolved.href}>
         {children}

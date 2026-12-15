@@ -75,18 +75,23 @@ export function validEmail(text: string): boolean {
 
 const MAX_URL_CHARS = 2048;
 
+function validUrlChars(text: string): boolean {
+  return codePoints(text) <= MAX_URL_CHARS && !/[\p{White_Space}\p{Cc}]/u.test(text);
+}
+
+/** A non-empty query or fragment appended to a resolved page path. */
+export function validSuffix(text: string): boolean {
+  return /^[?#]/.test(text) && text.length > 1 && validUrlChars(text);
+}
+
 /**
- * The URL rule, on a trimmed URL: at most 2,048 characters, no whitespace or control character,
+ * A same-page fragment, or a trimmed URL: at most 2,048 characters, no whitespace or control character,
  * one of `schemes` followed by `://` at the start (ASCII letters in any case), and the WHATWG URL
  * parser gives a URL with a non-empty host.
  */
 export function validUrl(text: string, schemes: readonly string[]): boolean {
-  if (codePoints(text) > MAX_URL_CHARS) return false;
-  for (let index = 0; index < text.length; index += 1) {
-    const code = text.charCodeAt(index);
-    if (code <= 0x20 || (code >= 0x7f && code <= 0x9f)) return false;
-  }
-  if (/\s/u.test(text)) return false;
+  if (text.startsWith("#")) return validSuffix(text);
+  if (!validUrlChars(text)) return false;
   const lower = text.toLowerCase();
   if (!schemes.some((scheme) => lower.startsWith(`${scheme.toLowerCase()}://`))) return false;
   try {

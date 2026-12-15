@@ -2,8 +2,7 @@ import { useMemo } from "react";
 import { useControlProps, useFieldValue, useRenderProbe } from "../Field";
 import { LinkEditor } from "../references/LinkEditor";
 import type { FieldProps } from "../registry";
-
-const ALL_TYPES: readonly string[] = ["page", "url", "email", "phone"];
+import { LINK_TYPES } from "../validation/link";
 
 /**
  * Link: a radio group "Link type" with the input of each allowed type ("Choose page" opens the
@@ -21,7 +20,7 @@ export function LinkField(props: FieldProps) {
     () =>
       Array.isArray(option)
         ? (option as unknown[]).filter((type): type is string => typeof type === "string")
-        : ALL_TYPES,
+        : LINK_TYPES,
     [option],
   );
   return (
@@ -31,6 +30,7 @@ export function LinkField(props: FieldProps) {
       value={value}
       onChange={setValue}
       withText={props.field.options["with_text"] !== false}
+      targetOnly={props.field.options["with_text"] === false}
       disabled={control.disabled}
       onBlur={() => {
         control.onBlur();

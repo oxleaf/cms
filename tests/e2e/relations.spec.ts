@@ -230,7 +230,7 @@ test("AC-LINK-01 a page link shows its type and the linked page", async ({ page 
   await expect(link.getByText("/contact")).toBeVisible();
 });
 
-test("AC-LINK-02 a URL link accepts only http and https", async ({ page }) => {
+test("AC-LINK-02 a URL link accepts http, https and same-page anchors", async ({ page }) => {
   await loginAs(page, "ada");
   await openEditor(page, ABOUT, "About us");
   const link = page
@@ -239,11 +239,18 @@ test("AC-LINK-02 a URL link accepts only http and https", async ({ page }) => {
 
   await link.getByRole("radio", { name: "URL" }).click();
   const url = link.getByRole("textbox", { name: "URL" });
+  const problem = link.getByText(
+    "Enter a full URL starting with http:// or https://, or an anchor such as #intro.",
+  );
   await url.fill("ftp://example.com");
   await url.press("Tab");
-  await expect(link.getByText("Enter a full URL starting with http:// or https://")).toBeVisible();
+  await expect(problem).toBeVisible();
+  await url.fill("/rss.xml");
+  await expect(problem).toBeVisible();
+  await url.fill("#intro");
+  await expect(problem).toHaveCount(0);
   await url.fill("https://example.com");
-  await expect(link.getByText("Enter a full URL starting with http:// or https://")).toHaveCount(0);
+  await expect(problem).toHaveCount(0);
 });
 
 test("AC-LINK-03 a phone link accepts digits, spaces and + - ( )", async ({ page }) => {

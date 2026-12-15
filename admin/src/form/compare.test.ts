@@ -12,6 +12,21 @@ beforeAll(() => {
   setMessages("en", english);
 });
 
+test("the compare view shows a link's file, page suffix and new tab setting", () => {
+  const from = { cta: { type: "page", leaf: id("leaf.about"), suffix: "#prices" } };
+  const to = { cta: { type: "asset", asset: id("asset.priceList"), new_tab: true } };
+  const refs = createRefStore({
+    leaves: { [id("leaf.about")]: { title: "About us" } },
+    assets: { [id("asset.priceList")]: { filename: "prices.pdf" } },
+  });
+  const entries = compareDocuments(from, to, uxSchema, "article", refs, "en");
+  expect(entries.find((entry) => entry.field === "cta")?.diff).toMatchObject({
+    kind: "value",
+    from: "About us#prices",
+    to: "prices.pdf · Open in a new tab",
+  });
+});
+
 test("AC-AFORM-33 the compare view aligns blocks by _uid and marks moves by the longest kept order", () => {
   const from = uxDocument("leaf.about@demo-en").fields;
   const to = structuredClone(from);
