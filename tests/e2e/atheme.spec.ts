@@ -67,6 +67,12 @@ test(
       .getByRole("radio", { name: "Dark" })
       .check();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    // The page shows the theme at once; leaving before the save lands would lose it.
+    await expect(
+      page
+        .getByRole("region", { name: "Notifications" })
+        .getByText("Preferences saved", { exact: true }),
+    ).toBeVisible();
 
     const screens = [
       ["/admin/account", "Account settings"],
