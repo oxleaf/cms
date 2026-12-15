@@ -13,12 +13,13 @@ pub mod inertia;
 #[cfg(feature = "minijinja")]
 pub mod minijinja;
 
-/// What the adapters add to the app in the provider's `register`: the template helpers of the
-/// app's views.
+/// The adapters' error renderer and template helpers.
 pub(crate) fn register(app: &mut laravel::container::Registrar) {
+    #[cfg(feature = "inertia")]
+    inertia::register(app);
     #[cfg(feature = "minijinja")]
     minijinja::register_helpers(app.views());
-    #[cfg(not(feature = "minijinja"))]
+    #[cfg(not(any(feature = "minijinja", feature = "inertia")))]
     let _ = app;
 }
 

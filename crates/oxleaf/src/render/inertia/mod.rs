@@ -59,6 +59,34 @@ impl InertiaRenderer {
     }
 }
 
+/// Laravel applies the app's error head only when a response passes through its error handler.
+/// Keep Oxleaf's component and layout props while letting Laravel render the 404.
+#[derive(Debug)]
+struct MissingPage {
+    component: String,
+    props: NotFoundProps,
+}
+
+impl std::fmt::Display for MissingPage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Page not found")
+    }
+}
+
+impl std::error::Error for MissingPage {}
+
+pub(super) fn register(app: &mut laravel::container::Registrar) {
+    app.errors().render(|error: &MissingPage, request, status| {
+        let props = Props::new().with(PROP_KEY, &error.props);
+        Some(
+            request
+                .inertia()?
+                .render(&error.component, props)
+                .with_status(status),
+        )
+    });
+}
+
 impl Renderer for InertiaRenderer {
     fn name(&self) -> &'static str {
         NAME
@@ -90,7 +118,13 @@ impl Renderer for InertiaRenderer {
         page: &'a str,
         props: &'a NotFoundProps,
     ) -> BoxFuture<'a, Result<Response, Error>> {
-        Box::pin(async move { Ok(Self::page(page, props).with_status(404).into_response()) })
+        Box::pin(async move {
+            let missing = MissingPage {
+                component: page.to_owned(),
+                props: props.clone(),
+            };
+            Ok(laravel::Error::new(404, missing).into_response())
+        })
     }
 }
 

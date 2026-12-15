@@ -3,7 +3,7 @@
 //!
 //! The provider registers the route only when the app registered a renderer: as the framework's
 //! fallback route of the `web` group, once inside the route domain of every distinct site host and
-//! once at the root, so it runs with the app's session and CSRF middleware, and an app's own root
+//! once at the root. Only these fallbacks skip the session and CSRF middleware. An app's own root
 //! fallback replaces only the root one. The framework hands a fallback only GET and HEAD; it
 //! answers every other method on a path no route serves with its own 404 before any middleware. A host that a route domain cannot hold (a bracketed IPv6
 //! literal) is served by the root fallback alone. [`SiteHandler::resolve`] is public and needs no
@@ -13,8 +13,10 @@ use std::sync::Arc;
 
 use laravel::axum::body::Body;
 use laravel::container::Registrar;
-use laravel::http::{Method, Request, Response, header};
+use laravel::http::middleware::PreventRequestForgery;
+use laravel::http::{Method, Next, Request, Response, header, middleware};
 use laravel::routing::Router;
+use laravel::session::StartSession;
 
 use super::builder::{PageBuild, PropsBuilder};
 use super::preview::PreviewTokens;
@@ -297,7 +299,7 @@ impl SiteHandler {
     }
 
     /// The HTTP answer to a request of the fallback route.
-    async fn serve(&self, request: &Request) -> laravel::Result<Response> {
+    async fn serve(&self, request: &Request, token: Option<&str>) -> laravel::Result<Response> {
         let method = request.method().clone();
         if method != Method::GET && method != Method::HEAD {
             // The framework hands a fallback only GET and HEAD; another method never gets here.
@@ -309,15 +311,19 @@ impl SiteHandler {
         let Some(renderer) = self.delivery.renderer() else {
             return Err(laravel::abort(404));
         };
-        let query = request.uri().query();
-        let token = query.and_then(preview_token);
         let site_request = SiteRequest {
             site: &context,
             path: &context.path,
-            query,
-            preview_token: token.as_deref(),
+            query: request.uri().query(),
+            preview_token: token,
         };
-        let resolution = self.resolve(site_request).await.map_err(internal)?;
+        let resolution = self.resolve(site_request).await.map_err(|error| {
+            if error.kind == ErrorKind::Unavailable {
+                error.into_http()
+            } else {
+                internal(error)
+            }
+        })?;
         let cx = RenderContext {
             request,
             site: &context,
@@ -334,16 +340,8 @@ impl SiteHandler {
             Resolution::Redirect { location, status } => Response::new("")
                 .with_status(status.code())
                 .with_header(header::LOCATION, location),
-            Resolution::NotFound if token.is_some() => {
-                match self.not_found(renderer.as_ref(), &cx).await {
-                    Ok(response) => response.with_header(header::CACHE_CONTROL, "no-store"),
-                    Err(error) => return Err(error.with_header(header::CACHE_CONTROL, "no-store")),
-                }
-            }
             Resolution::NotFound => self.not_found(renderer.as_ref(), &cx).await?,
-            Resolution::Forbidden => {
-                return Err(laravel::abort(403).with_header(header::CACHE_CONTROL, "no-store"));
-            }
+            Resolution::Forbidden => return Err(laravel::abort(403)),
         };
         Ok(if method == Method::HEAD {
             without_body(response)
@@ -408,8 +406,8 @@ fn handshake_fault() -> bool {
 }
 
 /// The headers of a preview page, set after the renderer returned: a CSP whose one
-/// `frame-ancestors` directive allows the site itself and the admin origin, `Cache-Control:
-/// private, no-store`, `X-Robots-Tag: noindex` and `Referrer-Policy: no-referrer`.
+/// `frame-ancestors` directive allows the site itself and the admin origin,
+/// `X-Robots-Tag: noindex` and `Referrer-Policy: no-referrer`.
 /// `X-Frame-Options` is left to the framework, which adds `SAMEORIGIN` to every response that has
 /// none; browsers follow `frame-ancestors` over it.
 fn preview_headers(response: &mut Response, admin_origin: &str) {
@@ -428,12 +426,10 @@ fn preview_headers(response: &mut Response, admin_origin: &str) {
             headers.append(header::CONTENT_SECURITY_POLICY, value);
         }
     }
-    for (name, value) in [
-        (header::CACHE_CONTROL, "private, no-store"),
-        (header::REFERRER_POLICY, "no-referrer"),
-    ] {
-        headers.insert(name, header::HeaderValue::from_static(value));
-    }
+    headers.insert(
+        header::REFERRER_POLICY,
+        header::HeaderValue::from_static("no-referrer"),
+    );
     headers.insert(
         header::HeaderName::from_static("x-robots-tag"),
         header::HeaderValue::from_static("noindex"),
@@ -479,14 +475,61 @@ fn with_frame_ancestors(policies: &[String], directive: &str) -> Vec<String> {
 
 /// The handler of the fallback route.
 async fn site_fallback(request: Request) -> laravel::Result<Response> {
-    let handler = laravel::resolve::<SiteHandler>().await?;
-    handler.serve(&request).await
+    if let Some(page) = super::sitemap::numbered(&request).await {
+        return page;
+    }
+    let token = request.uri().query().and_then(preview_token);
+    let result = async {
+        let handler = laravel::resolve::<SiteHandler>().await?;
+        handler.serve(&request, token.as_deref()).await
+    }
+    .await;
+    match result {
+        Ok(response) => {
+            let policy = cache_control(response.status().as_u16(), token.is_some());
+            Ok(response.with_header(header::CACHE_CONTROL, policy))
+        }
+        Err(error) => {
+            let policy = cache_control(error.status().as_u16(), token.is_some());
+            Err(error.with_header(header::CACHE_CONTROL, policy))
+        }
+    }
 }
 
-/// Registers the site handler as the fallback route of the `web` group: inside the route domain of
-/// every distinct site host, and at the root. The web group's session and CSRF middleware run for
-/// GET and HEAD, the only methods the framework hands a fallback. The `register` phase calls it
-/// only when a renderer is registered.
+/// A web middleware can replace a redirect with a new response, or answer a stale
+/// client before the handler runs. Supply the missing policy on the way out. The
+/// framework exposes a fallback's handler name but does not match it with route_is.
+#[middleware]
+async fn ensure_page_cache(request: Request, next: Next) -> Response {
+    if !request
+        .current_route()
+        .is_some_and(|route| route.handler() == std::any::type_name_of_val(&site_fallback))
+    {
+        return next.run(request).await;
+    }
+    let uri = request.uri().clone();
+    let response = next.run(request).await;
+    if response.headers().contains_key(header::CACHE_CONTROL) {
+        return response;
+    }
+    let preview = uri.query().and_then(preview_token).is_some();
+    let policy = cache_control(response.status().as_u16(), preview);
+    response.with_header(header::CACHE_CONTROL, policy)
+}
+
+/// One URL can serve HTML and a JSON page object. Neither belongs in a shared cache.
+fn cache_control(status: u16, preview: bool) -> &'static str {
+    match status {
+        403 => "no-store",
+        404 if preview => "no-store",
+        500.. => "private, no-store",
+        _ if preview => "private, no-store",
+        _ => "private, no-cache",
+    }
+}
+
+/// Keep the app's other web middleware on the site fallbacks, without starting
+/// a session or issuing a CSRF cookie on a public GET or HEAD.
 pub(crate) fn register(app: &mut Registrar, sites: &SiteRegistry) {
     let mut domains: Vec<String> = sites
         .sites()
@@ -494,13 +537,21 @@ pub(crate) fn register(app: &mut Registrar, sites: &SiteRegistry) {
         .collect();
     domains.sort();
     domains.dedup();
+    app.middleware().web(|web| {
+        web.prepend(ensure_page_cache);
+    });
     app.routing().web(move |router: &mut Router| {
-        for domain in &domains {
-            router.domain(domain).group(|router| {
+        router
+            .without_middleware::<StartSession>()
+            .without_middleware::<PreventRequestForgery>()
+            .group(|router| {
+                for domain in &domains {
+                    router.domain(domain).group(|router| {
+                        router.fallback(site_fallback);
+                    });
+                }
                 router.fallback(site_fallback);
             });
-        }
-        router.fallback(site_fallback);
     });
 }
 
