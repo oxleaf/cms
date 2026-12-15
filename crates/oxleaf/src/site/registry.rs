@@ -56,6 +56,7 @@ pub(crate) struct SiteInner {
     pub(crate) handle: String,
     pub(crate) name: String,
     pub(crate) locale: String,
+    pub(crate) strings: Option<super::strings::SiteStrings>,
     pub(crate) site_group: String,
     pub(crate) origin: String,
     pub(crate) host_key: String,
@@ -86,6 +87,12 @@ impl Site {
     #[must_use]
     pub fn locale(&self) -> &str {
         &self.inner.locale
+    }
+
+    /// The resolved interface messages, if the app registered a source catalogue.
+    #[must_use]
+    pub fn strings(&self) -> Option<&super::strings::SiteStrings> {
+        self.inner.strings.as_ref()
     }
 
     /// The handle of the site's group.
@@ -278,6 +285,7 @@ mod tests {
             handle: "alpha-nl".to_owned(),
             name: "Alpha NL".to_owned(),
             locale: "nl".to_owned(),
+            strings: None,
             site_group: "alpha".to_owned(),
             origin: "https://alpha.test".to_owned(),
             host_key: "alpha.test".to_owned(),

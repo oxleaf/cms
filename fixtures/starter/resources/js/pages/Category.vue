@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import type { LeafRef } from "@oxleaf/core";
-import { useLeaf } from "@oxleaf/vue";
+import { useLeaf, useStrings } from "@oxleaf/vue";
 import { computed } from "vue";
 
 import ArticleCard from "../components/ArticleCard.vue";
 import SiteLayout from "../components/SiteLayout.vue";
-import { t } from "../strings";
 
+const t = useStrings();
 const category = useLeaf<"category">();
 const articles = computed(() => (category.value.data["articles"] ?? []) as LeafRef<"article">[]);
 </script>
@@ -20,6 +20,6 @@ const articles = computed(() => (category.value.data["articles"] ?? []) as LeafR
         <ArticleCard :article="article" />
       </li>
     </ul>
-    <p v-else>{{ t(category.site.locale, "category.empty") }}</p>
+    <p v-else>{{ t("category.empty") }}</p>
   </SiteLayout>
 </template>

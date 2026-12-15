@@ -241,6 +241,9 @@ async fn the_app_has_one_command_per_entry_with_cli_and_the_commands_of_this_sli
             "oxleaf:schema:diff",
             "oxleaf:schema:snapshot",
             "oxleaf:storage:stats",
+            "oxleaf:strings:check",
+            "oxleaf:strings:extract",
+            "oxleaf:strings:missing",
             "oxleaf:token:create",
             "oxleaf:token:list",
             "oxleaf:token:revoke",
@@ -1890,7 +1893,7 @@ async fn ac_cli_31_the_catalogue_prints_the_registries_without_an_actor_or_a_wri
 #[laravel::test]
 async fn ac_cli_32_the_catalogue_lists_every_oxleaf_command_sorted_with_its_entry() {
     // The commands of the CLI's command table that are not generated from an entry.
-    const FIXED: [&str; 18] = [
+    const FIXED: &[&str] = &[
         "oxleaf:install",
         "oxleaf:user",
         "oxleaf:types",
@@ -1899,6 +1902,8 @@ async fn ac_cli_32_the_catalogue_lists_every_oxleaf_command_sorted_with_its_entr
         "oxleaf:content:migrate",
         "oxleaf:index:rebuild",
         "oxleaf:storage:stats",
+        "oxleaf:strings:check",
+        "oxleaf:strings:extract",
         "oxleaf:assets:transforms",
         "oxleaf:deploy",
         "oxleaf:fixture:load",

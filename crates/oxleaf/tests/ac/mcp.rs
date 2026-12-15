@@ -402,6 +402,7 @@ async fn ac_mcp_03_the_agent_token_lists_its_tools_sorted_with_leaf_translate_an
         "leaf_update",
         "revision_restore",
         "schema_describe",
+        "strings_missing",
         "tree_list",
     ] {
         assert!(
@@ -439,7 +440,13 @@ async fn ac_mcp_04_a_token_with_view_only_lists_the_reads_of_leaves_and_no_leaf_
 
     assert_eq!(response.http_status, Some(200), "{:#}", response.message);
     let listed = names(&response);
-    for read in ["leaf_get", "leaf_search", "schema_describe", "tree_list"] {
+    for read in [
+        "leaf_get",
+        "leaf_search",
+        "schema_describe",
+        "strings_missing",
+        "tree_list",
+    ] {
         assert!(listed.contains(&read.to_owned()), "{read}: {listed:?}");
     }
     let actions: Vec<Value> = tools(&response)
@@ -1119,6 +1126,7 @@ async fn a_modern_tools_list_through_the_app_answers_json_with_the_tools_sorted(
             "note_touch",
             "revision_restore",
             "schema_describe",
+            "strings_missing",
             "tree_list"
         ]
     );

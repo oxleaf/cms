@@ -46,6 +46,7 @@ pub(crate) fn actions() -> Vec<Result<ActionEntry, String>> {
 pub(crate) fn reads() -> Vec<Result<ReadEntry, String>> {
     vec![
         ReadEntry::of::<super::SchemaDescribe>(),
+        ReadEntry::of::<crate::site::strings::StringsMissing>(),
         ReadEntry::of::<crate::editorial::LeafGet>(),
         ReadEntry::of::<crate::editorial::LeafSearch>(),
         ReadEntry::of::<crate::editorial::TreeList>(),

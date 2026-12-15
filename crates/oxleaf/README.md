@@ -16,6 +16,63 @@ Sites render through Inertia (cargo feature `inertia`) or minijinja views (cargo
 `minijinja`). The admin is embedded in the crate. Every write goes through one action layer that
 the admin, the `oxleaf:` commands and the built-in MCP server share.
 
+## Site interface text
+
+Keep interface labels in JSON alongside the site code. Define each key in the source
+file, here `resources/strings/en.json`. Use dot-separated names in lower snake case and
+describe where the visitor sees the text.
+
+```json
+{
+  "cart.items": {
+    "text": "{name}, you have {n, plural, =0 {no items} one {# item} other {# items}}.",
+    "description": "Basket summary next to the checkout button."
+  }
+}
+```
+
+Translate the same keys in `resources/strings/nl.json`.
+
+```json
+{
+  "cart.items": "{name}, je hebt {n, plural, =0 {geen artikelen} one {# artikel} other {# artikelen}}."
+}
+```
+
+Register the source file once in `src/oxleaf.rs`. Chain `.locale` for each translation.
+The compiler embeds the files in the application.
+
+```rust
+ox.strings("en", include_str!("../resources/strings/en.json"))
+    .locale("nl", include_str!("../resources/strings/nl.json"));
+```
+
+In Vue or React, import `useStrings` from `@oxleaf/vue` or `@oxleaf/react`. Call
+`const t = useStrings()` during setup or render and use `t("cart.items", { name, n })`.
+In MiniJinja use `{{ oxleaf_t("cart.items", name=name, n=n) }}`. Both render ordinary
+text. Messages support named arguments, `select` and cardinal `plural`. Include `other` in
+every choice and all plural categories for the message's locale. Exact counts like `=0`
+take precedence. Use `#` for the count. Invalid messages and mismatched arguments stop
+the app at boot.
+
+Run `cargo run -- oxleaf:strings:check`. Resolve every missing translation and unknown
+key until the command exits with 0. Either problem gives exit code 10. Review unused
+keys by hand. `oxleaf:strings:extract` lists literal calls in Vue, TSX and template
+files under `resources/`, so dynamic keys can appear unused.
+
+### Site overrides and fallbacks
+
+Add a site-specific file with `.site("shop-nl", include_str!("../resources/strings/shop-nl.json"))`.
+Each key uses the first available value from the site override, exact locale, base language,
+the group's first site locale and the source. Call `.fallbacks("shop-nl", ["de", "fr"])` to
+replace the two middle fallback steps. An empty string falls through. Use `{"empty": true}`
+to display nothing deliberately. An optional `editable` flag on the source entry is metadata
+only. Production never writes these files.
+
+To see the strings missing for one site, use
+`cargo run -- oxleaf:strings:missing --site shop-nl --as editor@example.org` or the read-only MCP
+tool `strings_missing`. Both return translator context and fallback details in pages of 50.
+
 ## Crawler rules
 
 Oxleaf serves `/robots.txt` at the root of each site host. In production the file lists

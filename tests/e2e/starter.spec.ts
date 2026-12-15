@@ -1,6 +1,5 @@
 // The starter kit with its own demo content (the project `starter-seed`).
 
-import { strings } from "../../fixtures/starter/resources/js/strings.ts";
 import { expect, FIXTURE_PASSWORD, test } from "./fixture.ts";
 
 /** The ten paths of the demo content on each site, with the leaf's title there. */
@@ -104,7 +103,8 @@ test("AC-STARTER-17 the language switch and the not-found page", async ({ page }
   const response = await page.goto("/nl/nope");
 
   expect(response?.status()).toBe(404);
-  await expect(page.locator("h1")).toHaveText(strings.nl["notFound.title"]);
+  await expect(page.locator("h1")).toHaveText("Pagina niet gevonden");
+  await expect(page.getByRole("main").getByRole("link")).toHaveText("Terug naar de startpagina");
   await expect(page.locator('nav[aria-label="Main menu"]')).toHaveCount(1);
 });
 

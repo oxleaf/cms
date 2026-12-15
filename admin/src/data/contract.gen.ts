@@ -6297,6 +6297,83 @@ export namespace ReadSessionGetOutput {
   }
 }
 
+export namespace ReadStringsMissingInput {
+  /**
+   * Lists missing site strings with source text, translator context and fallback locale, 50 per page. Choose a site from schema_describe. Translations are reviewed changes to the site's JSON files.
+   */
+  export interface Root {
+  /**
+   * The page number, starting at 1.
+   */
+  page?: number
+  /**
+   * A site visible to this principal, as returned by `schema_describe`.
+   */
+  site: string
+  }
+}
+
+export namespace ReadStringsMissingOutput {
+  /**
+   * A site's missing translations, in key order.
+   */
+  export interface Root {
+  /**
+   * The rows of this page, in the order of the read.
+   */
+  items: MissingString[]
+  /**
+   * The target language tag.
+   */
+  locale: string
+  /**
+   * The number of this page, from 1.
+   */
+  page: number
+  /**
+   * The most rows a page holds.
+   */
+  per_page: number
+  /**
+   * The requested site.
+   */
+  site: string
+  /**
+   * Every matching row, on every page.
+   */
+  total: number
+  }
+  /**
+   * One key whose text comes from a fallback instead of the site's own locale or overlay.
+   */
+  export interface MissingString {
+  /**
+   * Context for the translator.
+   */
+  description: string
+  /**
+   * The source's editable flag. All files remain read-only.
+   */
+  editable: boolean
+  /**
+   * Which step supplied the message: `language`, `group`, `configured` or `source`.
+   */
+  fallback: string
+  /**
+   * The locale of the message that was used.
+   */
+  fallback_locale: string
+  /**
+   * The namespaced source key.
+   */
+  key: string
+  /**
+   * The original message, including its ICU arguments.
+   */
+  source: string
+  }
+}
+
 export namespace ReadTokenListInput {
   /**
    * Lists the agent tokens of a user, newest first, with their scopes, expiry and last use, never their secrets. Without user it lists the reading user's own tokens; another user's tokens need the capability tokens.manage_all. A user actor only.
@@ -7036,6 +7113,7 @@ export interface Contract {
     "role_list": { input: ReadRoleListInput.Root; output: ReadRoleListOutput.Root };
     "schema_describe": { input: ReadSchemaDescribeInput.Root; output: ReadSchemaDescribeOutput.Root };
     "session_get": { input: ReadSessionGetInput.Root; output: ReadSessionGetOutput.Root };
+    "strings_missing": { input: ReadStringsMissingInput.Root; output: ReadStringsMissingOutput.Root };
     "token_list": { input: ReadTokenListInput.Root; output: ReadTokenListOutput.Root };
     "trash_list": { input: ReadTrashListInput.Root; output: ReadTrashListOutput.Root };
     "tree_list": { input: ReadTreeListInput.Root; output: ReadTreeListOutput.Root };

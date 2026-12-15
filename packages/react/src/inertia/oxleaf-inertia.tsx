@@ -1,4 +1,9 @@
-import { createPreviewBridge, type LeafProps, type NotFoundProps } from "@oxleaf/core";
+import {
+  createPreviewBridge,
+  type LeafProps,
+  type NotFoundProps,
+  type SiteStrings,
+} from "@oxleaf/core";
 import { router, usePage } from "@inertiajs/react";
 import { useEffect, useMemo, useState, type ComponentType, type JSX, type ReactNode } from "react";
 import { OxleafScope, type BlockComponentProps, type RichTextComponents } from "../provider.js";
@@ -37,6 +42,14 @@ function usePageOxleaf(): Props | null {
   }
 }
 
+function usePageStrings(): SiteStrings | undefined {
+  try {
+    return usePage().props?.["oxleafStrings"] as SiteStrings | undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Connects the Oxleaf components to an Inertia app: `useLeaf()` and the other hooks read the page
  * prop `oxleaf`, rich text links become `OxleafLink`s unless `marks.link` is given, `<html lang>`
@@ -50,7 +63,7 @@ export function OxleafInertia({
   marks,
   children,
 }: OxleafInertiaProps): JSX.Element {
-  const [current, setCurrent] = useState<Props | null>(() => oxleafOf(initialPage));
+  const [current, setCurrent] = useState(initialPage);
   const linked = useMemo(() => ({ ...marks, link: marks?.link ?? OxleafLink }), [marks]);
 
   useEffect(() => {
@@ -74,7 +87,7 @@ export function OxleafInertia({
 
     const follow = (page: PageLike) => {
       const props = oxleafOf(page);
-      setCurrent(props);
+      setCurrent(page);
       if ((props !== null && merged.has(props)) || props === server) return;
       server = props;
       bridge.sync();
@@ -97,7 +110,9 @@ export function OxleafInertia({
 
   return (
     <OxleafScope
-      value={current as Props}
+      value={oxleafOf(current) as Props}
+      strings={current.props?.["oxleafStrings"] as SiteStrings | undefined}
+      usePageStrings={usePageStrings}
       usePageValue={usePageOxleaf}
       blocks={blocks}
       nodes={nodes}

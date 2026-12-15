@@ -910,6 +910,7 @@ async fn the_reads_of_the_slice_are_in_the_registry_with_their_meta() {
             ("role_list", true, true, false),
             ("schema_describe", false, true, true),
             ("session_get", true, false, false),
+            ("strings_missing", false, true, true),
             ("token_list", true, true, false),
             ("trash_list", false, true, false),
             ("tree_list", false, true, true),
@@ -1300,6 +1301,7 @@ async fn the_outputs_of_the_reads_fit_their_output_schemas() {
             "leaf_delete_check",
             json!({ "leaf": fixture_id("leaf.contact").to_string() }),
         ),
+        ("strings_missing", json!({ "site": "demo-en" })),
         ("trash_list", json!({})),
     ] {
         let output = app
@@ -6080,7 +6082,7 @@ async fn ac_action_42_an_administrator_empties_the_trash() {
 }
 
 #[laravel::test]
-async fn ac_action_44_the_read_registry_holds_exactly_the_29_reads() {
+async fn ac_action_44_the_read_registry_holds_exactly_the_declared_reads() {
     let app = TestApp::fixture(Fixture::Ux).await;
     let reads = app.resolve::<ReadRegistry>();
 
@@ -6120,6 +6122,7 @@ async fn ac_action_44_the_read_registry_holds_exactly_the_29_reads() {
             "role_list",
             "schema_describe",
             "session_get",
+            "strings_missing",
             "token_list",
             "trash_list",
             "tree_list",
@@ -6138,6 +6141,7 @@ async fn ac_action_44_the_read_registry_holds_exactly_the_29_reads() {
             "leaf_search",
             "redirect_list",
             "schema_describe",
+            "strings_missing",
             "tree_list",
         ]
     );

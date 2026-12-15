@@ -30,6 +30,7 @@ mod references;
 mod registry;
 mod robots;
 pub mod shared;
+pub mod strings;
 pub mod translate;
 pub mod tree;
 mod validate;

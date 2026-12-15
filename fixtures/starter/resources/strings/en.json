@@ -1,0 +1,22 @@
+{
+  "article.published": {
+    "text": "Published",
+    "description": "Label before the publication date on an article."
+  },
+  "category.empty": {
+    "text": "There are no articles in this category yet.",
+    "description": "Shown below a category without published articles."
+  },
+  "language.switch": {
+    "text": "Language",
+    "description": "Screen reader label for the links to the other languages of this page."
+  },
+  "not_found.home": {
+    "text": "Back to the home page",
+    "description": "Link on a missing page that takes the visitor to this site's home page."
+  },
+  "not_found.title": {
+    "text": "Page not found",
+    "description": "Heading on the 404 page."
+  }
+}

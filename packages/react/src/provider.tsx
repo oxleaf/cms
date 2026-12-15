@@ -1,3 +1,4 @@
+import { translate, type SiteStrings, type Translate } from "@oxleaf/core";
 import type {
   BlockAttrs,
   BlockHandle,
@@ -43,6 +44,8 @@ export interface RichTextComponents {
 export interface OxleafProviderProps extends RichTextComponents {
   /** The current page's props. */
   value: Props;
+  /** Resolved interface strings for the current site. */
+  strings?: SiteStrings;
   /** Block type handle to component. */
   blocks?: Record<string, ComponentType<BlockComponentProps<any>>>;
   children?: ReactNode;
@@ -51,6 +54,8 @@ export interface OxleafProviderProps extends RichTextComponents {
 /** What the provider gives the Oxleaf components and hooks below it. */
 export interface OxleafContextValue {
   value: Props;
+  strings?: SiteStrings;
+  usePageStrings?: () => SiteStrings | undefined;
   /**
    * A hook that returns the props of the page being rendered, when an entry knows them better
    * than `value` does (the Inertia entry reads its page); null otherwise.
@@ -73,23 +78,30 @@ export function useOxleafContext(): OxleafContextValue | null {
 /** A provider with a page source of its own: what `OxleafProvider` and the Inertia entry render. */
 export function OxleafScope({
   value,
+  strings,
+  usePageStrings,
   usePageValue = null,
   blocks,
   nodes,
   marks,
   children,
-}: OxleafProviderProps & { usePageValue?: (() => Props | null) | null }): JSX.Element {
+}: OxleafProviderProps & {
+  usePageValue?: (() => Props | null) | null;
+  usePageStrings?: () => SiteStrings | undefined;
+}): JSX.Element {
   const [warned] = useState(() => new Set<string>());
   const context = useMemo<OxleafContextValue>(
     () => ({
       value,
+      strings,
+      usePageStrings,
       usePageValue,
       blocks: blocks ?? {},
       nodes: nodes ?? {},
       marks: marks ?? {},
       warned,
     }),
-    [value, usePageValue, blocks, nodes, marks, warned],
+    [value, strings, usePageStrings, usePageValue, blocks, nodes, marks, warned],
   );
   return <OxleafContext value={context}>{children}</OxleafContext>;
 }
@@ -111,6 +123,14 @@ function useProps(): Props {
 
 function hasLeaf(props: Props): props is LeafProps {
   return typeof props === "object" && props !== null && "leaf" in props;
+}
+
+/** Get `t(key, args)` for the site of the current render, including SSR and not-found pages. */
+export function useStrings(): Translate {
+  const context = useContext(OxleafContext);
+  if (context === null) throw new Error("@oxleaf/react: render inside <OxleafProvider> first");
+  const strings = context.usePageStrings?.() ?? context.strings;
+  return (key, args) => translate(strings, key, args);
 }
 
 /** The props of the current page; it throws on a page without a leaf, such as the not-found page. */

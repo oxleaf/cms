@@ -10,6 +10,7 @@ use crate::delivery::{RenderOptions, RichText};
 /// Adds the helpers to the environment. Their names start with `oxleaf_`, so they do not take the
 /// place of an app's own helper.
 pub(super) fn register(environment: &mut Environment<'static>) {
+    environment.add_function("oxleaf_t", translate);
     environment.add_function("oxleaf_blocks", blocks);
     environment.add_function("oxleaf_block_attrs", |block: Value| {
         Value::from_safe_string(block_attrs(&json(&block)))
@@ -20,6 +21,26 @@ pub(super) fn register(environment: &mut Environment<'static>) {
     environment.add_function("oxleaf_link_attrs", |link: Value| {
         Value::from_safe_string(link_attrs(&json(&link)))
     });
+}
+
+/// Return an ordinary string so the template engine escapes every argument and the text.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "minijinja passes keyword arguments by value"
+)]
+fn translate(key: &str, kwargs: Kwargs) -> Result<String, Error> {
+    let site = crate::site::current();
+    let strings = site
+        .as_ref()
+        .and_then(|cx| cx.site.strings())
+        .ok_or_else(|| Error::new(ErrorKind::InvalidOperation, "oxleaf_t: no site catalogue"))?;
+    let mut args = serde_json::Map::new();
+    for name in kwargs.args() {
+        args.insert(name.to_owned(), json(&kwargs.get::<Value>(name)?));
+    }
+    strings
+        .translate(key, &args)
+        .map_err(|message| Error::new(ErrorKind::InvalidOperation, format!("oxleaf_t: {message}")))
 }
 
 /// `oxleaf_blocks(value)`: each block of a blocks field value, in order, through the view

@@ -37,6 +37,7 @@ mod output;
 mod schema;
 mod stdin;
 mod storage;
+mod strings;
 mod types;
 mod user;
 
@@ -119,6 +120,8 @@ pub(crate) fn register(
     commands.add::<assets::AssetsTransforms>();
     commands.add::<storage::IndexRebuild>();
     commands.add::<storage::StorageStats>();
+    commands.add::<strings::StringsCheck>();
+    commands.add::<strings::StringsExtract>();
     commands.add::<content::ContentMigrate>();
     commands.add::<deploy::Deploy>();
     commands.add::<schema::SchemaDiffCommand>();

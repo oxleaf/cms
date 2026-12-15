@@ -1,4 +1,9 @@
-import { createPreviewBridge, type LeafProps, type NotFoundProps } from "@oxleaf/core";
+import {
+  createPreviewBridge,
+  type LeafProps,
+  type NotFoundProps,
+  type SiteStrings,
+} from "@oxleaf/core";
 import { router, usePage } from "@inertiajs/vue3";
 import { nextTick, toRaw, watch, type Component, type Plugin } from "vue";
 import { createOxleaf, type RichTextComponents } from "../plugin.js";
@@ -24,6 +29,7 @@ export function oxleafInertia(
       app.use(
         createOxleaf({
           props: () => usePage().props?.["oxleaf"] as Props,
+          strings: () => usePage().props?.["oxleafStrings"] as SiteStrings | undefined,
           blocks: options.blocks ?? {},
           nodes: options.nodes ?? {},
           marks: { ...options.marks, link: options.marks?.link ?? OxleafLink },
