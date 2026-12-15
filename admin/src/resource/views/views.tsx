@@ -3,11 +3,14 @@ import { ActionBar } from "../../app/ActionBar";
 // the detail of one record. Each gets the screen's props `{ resource, data }` and finds the
 // description by its handle.
 
+import { useState } from "react";
 import { useAdminRouter } from "../../app/adminRouter";
 import { ScreenHeading } from "../../app/ScreenHeading";
+import { EMPTY_DESCRIPTION } from "../../data/resources";
 import { useSchema } from "../../data/schema";
 import { useSession } from "../../data/session";
-import { t } from "../../i18n";
+import { currentLanguage, setLanguage, t } from "../../i18n";
+import { Button } from "../../ui/Button";
 import { Tabs } from "../../ui/Tabs";
 import { useToasts } from "../../ui/Toast";
 import { ToneBadge } from "../../ui/ToneBadge";
@@ -26,6 +29,37 @@ const HEADING_ID = "resource-heading";
 
 function heading(): HTMLElement | null {
   return document.getElementById(HEADING_ID);
+}
+
+/**
+ * The load error of a resource screen whose descriptions were never read (`resource_describe`
+ * failed at boot, so `main.tsx` kept `EMPTY_DESCRIPTION`). "Try again" applies the active language
+ * again: its hook in `App` reads `resource_describe` again and reloads the resource screen
+ * (admin-architecture.md 9.5). While that read fails, the load error stays.
+ */
+function DescriptionLoadError() {
+  const [busy, setBusy] = useState(false);
+  return (
+    <div role="alert" className="flex max-w-xl flex-col items-start gap-3">
+      <p className="text-base text-text">{t("error.load")}</p>
+      <Button
+        busy={busy}
+        onClick={() => {
+          setBusy(true);
+          void setLanguage(currentLanguage()).finally(() => {
+            setBusy(false);
+          });
+        }}
+      >
+        {t("common.tryAgain")}
+      </Button>
+    </div>
+  );
+}
+
+/** What the description lacks: unsupported, or the load error when it was never read. */
+function Undescribed() {
+  return useDescription() === EMPTY_DESCRIPTION ? <DescriptionLoadError /> : <UnsupportedNode />;
 }
 
 /** The description and the scope of the current screen. */
@@ -56,7 +90,7 @@ export function IndexView({ props }: { props: Record<string, unknown> }) {
   const router = useAdminRouter();
   const schema = useSchema();
   const { resource, scope, query } = useScreenResource(props);
-  if (resource === null) return <UnsupportedNode />;
+  if (resource === null) return <Undescribed />;
   const textScope = { ...scope, resource, schema };
   return (
     <section className="flex flex-col gap-4">
@@ -101,7 +135,7 @@ export function FormView({ props }: { props: Record<string, unknown> }) {
   const toasts = useToasts();
   const { resource, scope } = useScreenResource(props);
   const form = resource?.create ?? null;
-  if (resource === null || form === null) return <UnsupportedNode />;
+  if (resource === null || form === null) return <Undescribed />;
   const textScope = { ...scope, resource, schema };
   const title =
     form.title === null
@@ -144,7 +178,7 @@ export function DetailView({ props }: { props: Record<string, unknown> }) {
   const schema = useSchema();
   const { resource, scope: base, query } = useScreenResource(props);
   const detail = resource?.detail ?? null;
-  if (resource === null || detail === null) return <UnsupportedNode />;
+  if (resource === null || detail === null) return <Undescribed />;
   const record = memberAt(base.data, "record");
   const scope: RefScope = { ...base, record };
   const textScope = { ...scope, resource, schema };

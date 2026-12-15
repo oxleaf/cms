@@ -1,7 +1,8 @@
 // The signed-in chrome: the sidebar (with the user menu at its bottom), and the header with the
 // breadcrumbs and the search button. The header also owns the global shortcuts: Mod+K opens the
 // command palette and "?" the shortcuts dialog. Both open in chunks of their own, loaded on first
-// use; the user menu opens the shortcuts dialog through `overlayBridge`.
+// use with the one-reload rule of `views.ts`; the user menu opens the shortcuts dialog through
+// `overlayBridge`.
 
 import { Search } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentType } from "react";
@@ -10,10 +11,12 @@ import { t, useLanguage } from "../i18n";
 import { isEditable, isShortcut, keyShortcuts, modalOpen, shortcutText } from "../lib/shortcuts";
 import { Breadcrumbs } from "../ui/Breadcrumbs";
 import { Icon } from "../ui/Icon";
+import { useToasts } from "../ui/Toast";
 import { useAdminRouter } from "./adminRouter";
 import { crumbsFor } from "./crumbs";
 import { useCurrentSite } from "./currentSite";
 import { provideShortcuts } from "./overlayBridge";
+import { DOCUMENT_PAGE, loadChunk } from "./chunks";
 
 export { Sidebar } from "./Sidebar";
 
@@ -30,8 +33,10 @@ export interface OverlayProps {
 
 type OverlayKind = "palette" | "shortcuts";
 
-const IMPORTERS: Readonly<
-  Record<OverlayKind, () => Promise<{ default: ComponentType<OverlayProps> }>>
+/** How the palette and the shortcuts dialog are imported; tests replace them. */
+export const OVERLAY_IMPORTERS: Record<
+  OverlayKind,
+  () => Promise<{ default: ComponentType<OverlayProps> }>
 > = {
   palette: () => import("../palette/Palette"),
   shortcuts: () => import("./ShortcutsDialog"),
@@ -54,13 +59,17 @@ function focused(): HTMLElement | null {
   return active instanceof HTMLElement && active !== document.body ? active : null;
 }
 
-/** The palette and the shortcuts dialog: which one is open, and the window's shortcuts for them. */
+/**
+ * The palette and the shortcuts dialog: which one is open, and the window's shortcuts for them. A
+ * chunk that does not load shows the error toast of `error.crash` (the page may reload first).
+ */
 function useOverlays() {
   const [state, setState] = useState<OverlayState | null>(null);
   const seq = useRef(0);
+  const toasts = useToasts();
 
   const open = (kind: OverlayKind, opener: HTMLElement | null) => {
-    IMPORTERS[kind]().then(
+    loadChunk(OVERLAY_IMPORTERS[kind], DOCUMENT_PAGE).then(
       (module) => {
         seq.current += 1;
         setState({
@@ -74,6 +83,7 @@ function useOverlays() {
       },
       (error: unknown) => {
         console.error(error);
+        toasts.error(t("error.crash"));
       },
     );
   };
