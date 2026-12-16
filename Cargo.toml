@@ -143,6 +143,11 @@ opt-level = 3
 [profile.dev.package.fast_image_resize]
 opt-level = 3
 
+# The test console runs scheduled tasks in process. The unoptimized scheduler and a scheduled
+# publish on Postgres together exceed the default test thread stack on macOS.
+[profile.test.package.laravel-rust-schedule]
+opt-level = 1
+
 [profile.release]
 debug = false
 strip = "symbols"
