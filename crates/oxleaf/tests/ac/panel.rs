@@ -455,11 +455,11 @@ async fn ac_panel_19_the_pages_tree_resolves_its_root_and_its_excluded_branches(
         [
             ExcludedBranch {
                 leaf: ux.leaf("leaf.news"),
-                list_panel: Some("news".to_owned()),
+                children_panel: Some("news".to_owned()),
             },
             ExcludedBranch {
                 leaf: ux.leaf("leaf.categories"),
-                list_panel: Some("categories".to_owned()),
+                children_panel: Some("categories".to_owned()),
             },
         ]
     );
@@ -1244,7 +1244,7 @@ async fn panels_resolve_their_paths_and_include_leaves() {
         resolved.excluded,
         [ExcludedBranch {
             leaf: archive,
-            list_panel: Some("archive".to_owned()),
+            children_panel: Some("archive".to_owned()),
         }]
     );
     let single = description
@@ -1318,4 +1318,33 @@ async fn panels_resolve_their_paths_and_include_leaves() {
     );
     // A panel the group does not have includes nothing.
     assert!(!description.panel_includes("main", "nope", &resolved, &home_place));
+}
+
+#[laravel::test]
+async fn an_excluded_branch_names_the_tree_panel_that_starts_there() {
+    let description = describe(kitchen_with(vec![
+        Panel::tree("Pages").from("/").exclude(["/docs", "/drafts"]),
+        Panel::tree("Documentation").from("/docs"),
+    ]))
+    .await;
+    let (home, docs, drafts) = (leaf(1), leaf(2), leaf(3));
+    let paths = Paths(vec![("/", home), ("/docs", docs), ("/drafts", drafts)]);
+
+    let pages = description
+        .resolve_panel("main", "pages", &paths)
+        .expect("the panel exists");
+
+    assert_eq!(
+        pages.excluded,
+        [
+            ExcludedBranch {
+                leaf: docs,
+                children_panel: Some("documentation".to_owned()),
+            },
+            ExcludedBranch {
+                leaf: drafts,
+                children_panel: None,
+            },
+        ]
+    );
 }

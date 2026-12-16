@@ -8287,7 +8287,7 @@
             "description": "One row of a list panel: the leaf as a list row, and the values of the panel's columns.",
             "properties": {
               "children_panel": {
-                "description": "With `panel` only: the list panel the row's children belong to.",
+                "description": "With `panel` only: the other panel the row's children belong to, when the row is an\nexcluded branch.",
                 "type": [
                   "string",
                   "null"
@@ -8552,7 +8552,7 @@
             "description": "A leaf on a site as a list row: what `tree_list` returns.",
             "properties": {
               "children_panel": {
-                "description": "With `panel` only: the list panel the row's children belong to.",
+                "description": "With `panel` only: the other panel the row's children belong to, when the row is an\nexcluded branch.",
                 "type": [
                   "string",
                   "null"
@@ -11751,7 +11751,7 @@
             "description": "A leaf on a site as a list row: what `tree_list` returns.",
             "properties": {
               "children_panel": {
-                "description": "With `panel` only: the list panel the row's children belong to.",
+                "description": "With `panel` only: the other panel the row's children belong to, when the row is an\nexcluded branch.",
                 "type": [
                   "string",
                   "null"

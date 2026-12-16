@@ -493,13 +493,14 @@ pub enum PanelRoot {
 }
 
 /// An excluded leaf of a tree panel: the admin shows its row without an expand control, and with
-/// "Open in {panel}" when a list panel lists its children.
+/// "Open in {panel}" when another panel lists its children.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ExcludedBranch {
     /// The excluded leaf.
     pub leaf: LeafId,
-    /// The handle of the first list panel of the group whose `from` resolves to the same leaf.
-    pub list_panel: Option<String>,
+    /// The handle of the first other list or tree panel of the group, in declaration order,
+    /// whose `from` resolves to the same leaf.
+    pub children_panel: Option<String>,
 }
 
 /// A panel's paths resolved to leaves when the panel is read.
@@ -588,11 +589,12 @@ impl SchemaDescription {
                 .filter_map(|path| paths.leaf_at(site_group, path))
                 .map(|leaf| ExcludedBranch {
                     leaf,
-                    list_panel: self
+                    children_panel: self
                         .panels(site_group)
                         .iter()
                         .find(|other| {
-                            other.kind == PanelKind::List
+                            matches!(other.kind, PanelKind::List | PanelKind::Tree)
+                                && other.handle != def.handle
                                 && other.from.as_deref() != Some(DATA_ROOT)
                                 && leaf_at(other.from.as_deref()) == Some(leaf)
                         })

@@ -4710,7 +4710,8 @@ export namespace ReadLeafListOutput {
    */
   export interface LeafListRow {
   /**
-   * With `panel` only: the list panel the row's children belong to.
+   * With `panel` only: the other panel the row's children belong to, when the row is an
+   * excluded branch.
    */
   children_panel?: (string | null)
   /**
@@ -4859,7 +4860,8 @@ export namespace ReadLeafSearchOutput {
    */
   export interface LeafSummary {
   /**
-   * With `panel` only: the list panel the row's children belong to.
+   * With `panel` only: the other panel the row's children belong to, when the row is an
+   * excluded branch.
    */
   children_panel?: (string | null)
   /**
@@ -6685,7 +6687,8 @@ export namespace ReadTreeListOutput {
    */
   export interface LeafSummary {
   /**
-   * With `panel` only: the list panel the row's children belong to.
+   * With `panel` only: the other panel the row's children belong to, when the row is an
+   * excluded branch.
    */
   children_panel?: (string | null)
   /**

@@ -152,7 +152,8 @@ pub struct LeafSummary {
     pub unpublish_at: Option<Timestamp>,
     /// The leaf has a child the reader may view.
     pub has_children: bool,
-    /// With `panel` only: the list panel the row's children belong to.
+    /// With `panel` only: the other panel the row's children belong to, when the row is an
+    /// excluded branch.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub children_panel: Option<String>,
     /// With `q` only: `true` for a match, `false` for an ancestor listed to show the way.
@@ -901,12 +902,12 @@ impl TreePanel {
         self.excluded.iter().any(|branch| branch.leaf == leaf)
     }
 
-    /// The list panel the children of `leaf` belong to, when `leaf` is an excluded branch.
+    /// The panel the children of `leaf` belong to, when `leaf` is an excluded branch.
     fn children_panel(&self, leaf: LeafId) -> Option<String> {
         self.excluded
             .iter()
             .find(|branch| branch.leaf == leaf)
-            .and_then(|branch| branch.list_panel.clone())
+            .and_then(|branch| branch.children_panel.clone())
     }
 
     /// Whether the panel includes the children of a leaf whose chain, from the top of the tree
@@ -1141,6 +1142,13 @@ impl Listing<'_> {
             .map(|(stored, has_children)| {
                 let mut row = row(self.cx, self.site, stored, has_children);
                 row.children_panel = self.panel.and_then(|panel| panel.children_panel(stored.id));
+                // An excluded branch has no children in this panel: without another panel that
+                // lists them, its row has nothing to expand.
+                if row.children_panel.is_none()
+                    && self.panel.is_some_and(|panel| panel.is_excluded(stored.id))
+                {
+                    row.has_children = false;
+                }
                 row.matched = matched(stored.id);
                 row
             })
