@@ -2700,6 +2700,7 @@
       "expected": [
         {
           "args": {
+            "allowed": "paragraph, heading, bulletList, orderedList, listItem, blockquote, hardBreak, text",
             "at": "/content/0",
             "reason": "unknown_node"
           },
@@ -2990,6 +2991,7 @@
         },
         {
           "args": {
+            "allowed": "link, bold, italic",
             "at": "/content/0/content/0",
             "reason": "unknown_mark"
           },

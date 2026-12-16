@@ -79,6 +79,26 @@ fn structure(path: &str, reason: &str, at: &str) -> Value {
     })
 }
 
+/// The node types the field `basic` (the default profile) allows, as `unknown_node` names them.
+const BASIC_NODES: &str =
+    "paragraph, heading, bulletList, orderedList, listItem, blockquote, hardBreak, text";
+
+/// The node types the field `full` allows, as `unknown_node` names them.
+const FULL_NODES: &str = "paragraph, heading, bulletList, orderedList, listItem, blockquote, codeBlock, horizontalRule, image, hardBreak, text";
+
+/// The marks the field `basic` allows, as `unknown_mark` names them.
+const BASIC_MARKS: &str = "link, bold, italic";
+
+/// The problem of an unknown node or mark at `at` of the field `path`, naming what it allows.
+fn unknown_type(path: &str, reason: &str, at: &str, allowed: &str) -> Value {
+    json!({
+        "path": path,
+        "key": "validation.richText",
+        "args": { "reason": reason, "at": at, "allowed": allowed },
+        "tier": "save"
+    })
+}
+
 /// A `doc` with these children.
 fn rich(children: Vec<Value>) -> Value {
     json!({ "type": "doc", "content": children })
@@ -355,7 +375,12 @@ async fn ac_rtext_06_a_site_defined_node_or_a_table_is_an_unknown_node() {
 
         assert_eq!(
             problems,
-            [structure("full", "unknown_node", "/content/0")],
+            [unknown_type(
+                "full",
+                "unknown_node",
+                "/content/0",
+                FULL_NODES
+            )],
             "{node}"
         );
     }
@@ -427,7 +452,12 @@ async fn ac_rtext_09_a_mark_the_profile_does_not_allow_or_does_not_know_is_refus
     );
     assert_eq!(
         unknown,
-        [structure("basic", "unknown_mark", "/content/0/content/0")]
+        [unknown_type(
+            "basic",
+            "unknown_mark",
+            "/content/0/content/0",
+            BASIC_MARKS
+        )]
     );
 }
 
@@ -875,7 +905,7 @@ async fn a_rich_text_value_gets_one_problem_and_the_other_fields_are_still_check
         problems,
         [
             save("title", "validation.type"),
-            structure("basic", "unknown_node", "/content/0"),
+            unknown_type("basic", "unknown_node", "/content/0", BASIC_NODES),
             save("full", "validation.url"),
             save("mail_only", "validation.type"),
         ]
@@ -912,7 +942,12 @@ async fn the_walk_reports_the_first_problem_in_the_order_of_plan_d7() {
             p(vec![marked("a", json!([ { "type": "highlight" } ]))]),
             t("x"),
         ])),
-        Some(structure("basic", "unknown_mark", "/content/0/content/0"))
+        Some(unknown_type(
+            "basic",
+            "unknown_mark",
+            "/content/0/content/0",
+            BASIC_MARKS
+        ))
     );
     // The parent's content expression when its children are fine.
     assert_eq!(
@@ -967,7 +1002,12 @@ async fn the_walk_reports_the_first_problem_in_the_order_of_plan_d7() {
     }
     assert_eq!(
         basic(deep),
-        Some(structure("basic", "unknown_mark", &first_child_at(33)))
+        Some(unknown_type(
+            "basic",
+            "unknown_mark",
+            &first_child_at(33),
+            BASIC_MARKS
+        ))
     );
 }
 
@@ -1137,7 +1177,12 @@ async fn content_and_marks_are_arrays_and_text_is_a_string() {
     // A mark that is not an object, or has no known type, is an unknown mark.
     assert_eq!(
         basic(rich(vec![p(vec![marked("a", json!(["bold"]))])])),
-        Some(structure("basic", "unknown_mark", "/content/0/content/0"))
+        Some(unknown_type(
+            "basic",
+            "unknown_mark",
+            "/content/0/content/0",
+            BASIC_MARKS
+        ))
     );
     // An element of `content` that is not an object, or a node without a known type.
     assert_eq!(
@@ -1146,11 +1191,21 @@ async fn content_and_marks_are_arrays_and_text_is_a_string() {
     );
     assert_eq!(
         basic(rich(vec![json!({ "content": [] })])),
-        Some(structure("basic", "unknown_node", "/content/0"))
+        Some(unknown_type(
+            "basic",
+            "unknown_node",
+            "/content/0",
+            BASIC_NODES
+        ))
     );
     assert_eq!(
         basic(rich(vec![json!({ "type": "Paragraph" })])),
-        Some(structure("basic", "unknown_node", "/content/0"))
+        Some(unknown_type(
+            "basic",
+            "unknown_node",
+            "/content/0",
+            BASIC_NODES
+        ))
     );
     // Marks on a node that is not text are dropped without being checked.
     assert_eq!(
@@ -1918,5 +1973,37 @@ async fn ac_rtext_28_a_page_link_in_a_saved_body_is_a_reference() {
                 && reference.target == target
                 && reference.via == RefVia::RichTextLink),
         "{references:#?}"
+    );
+}
+
+#[laravel::test]
+async fn ac_rtext_29_an_unknown_node_or_mark_names_the_types_the_field_allows() {
+    let description = describe(rich::configure).await;
+    let basic = |value: Value| refused(apply(&description, input("basic", value)));
+
+    // The names of the field rules (`bullet_list`) are not the stored names (`bulletList`).
+    assert_eq!(
+        basic(rich(vec![json!({
+            "type": "bullet_list",
+            "content": [ { "type": "list_item", "content": [p(vec![t("a")])] } ]
+        })])),
+        [unknown_type(
+            "basic",
+            "unknown_node",
+            "/content/0",
+            BASIC_NODES
+        )]
+    );
+    assert_eq!(
+        basic(rich(vec![p(vec![marked(
+            "a",
+            json!([ { "type": "highlight" } ])
+        )])])),
+        [unknown_type(
+            "basic",
+            "unknown_mark",
+            "/content/0/content/0",
+            BASIC_MARKS
+        )]
     );
 }

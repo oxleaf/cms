@@ -200,6 +200,17 @@ impl Node {
         matches!(self, Node::Doc | Node::Paragraph | Node::Text)
             || profile.nodes.iter().any(|node| node == self.name())
     }
+
+    /// The node types a child of a field with `profile` may have, as stored, in table order and
+    /// comma-separated: the `allowed` argument of `unknown_node`.
+    fn allowed_names(profile: &RichTextProfile) -> String {
+        Node::ALL
+            .into_iter()
+            .filter(|node| *node != Node::Doc && node.allowed(profile))
+            .map(Node::name)
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
 }
 
 /// A mark type.
@@ -243,6 +254,17 @@ impl Mark {
     /// Whether the profile lists the mark.
     pub(crate) fn allowed(self, profile: &RichTextProfile) -> bool {
         profile.marks.iter().any(|mark| mark == self.name())
+    }
+
+    /// The marks of a field with `profile`, in mark order and comma-separated: the `allowed`
+    /// argument of `unknown_mark`.
+    fn allowed_names(profile: &RichTextProfile) -> String {
+        Mark::ALL
+            .into_iter()
+            .filter(|mark| mark.allowed(profile))
+            .map(Mark::name)
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 }
 
@@ -297,12 +319,18 @@ impl Check<'_> {
         .err();
         match violation {
             None => Some(canonical(input, mark_order)),
-            Some(Violation::Structure { reason, at }) => {
-                self.report(
-                    Problem::new(path.clone(), RICH_TEXT, Tier::Save)
-                        .with("reason", reason)
-                        .with("at", at),
-                );
+            Some(Violation::Structure {
+                reason,
+                at,
+                allowed,
+            }) => {
+                let mut problem = Problem::new(path.clone(), RICH_TEXT, Tier::Save)
+                    .with("reason", reason)
+                    .with("at", at);
+                if let Some(allowed) = allowed {
+                    problem = problem.with("allowed", allowed);
+                }
+                self.report(problem);
                 None
             }
             Some(Violation::Rule(key)) => {
@@ -317,8 +345,13 @@ impl Check<'_> {
 /// The first problem of a rich text value.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Violation {
-    /// `validation.richText` with its reason and the JSON Pointer of the node.
-    Structure { reason: &'static str, at: String },
+    /// `validation.richText` with its reason and the JSON Pointer of the node; for an unknown node
+    /// or mark also the types the field allows, so the caller sees the names it should use.
+    Structure {
+        reason: &'static str,
+        at: String,
+        allowed: Option<String>,
+    },
     /// Another key, without arguments: `validation.controlCharacter`, `validation.linkType`,
     /// `validation.url`, `validation.urlSuffix`, `validation.email`, `validation.phone`,
     /// `validation.targetType`, `validation.assetType`.
@@ -329,6 +362,16 @@ fn structure(reason: &'static str, at: &str) -> Violation {
     Violation::Structure {
         reason,
         at: at.to_owned(),
+        allowed: None,
+    }
+}
+
+/// `unknown_node` or `unknown_mark` at `at`, with the names the field allows.
+fn unknown(reason: &'static str, at: &str, allowed: String) -> Violation {
+    Violation::Structure {
+        reason,
+        at: at.to_owned(),
+        allowed: Some(allowed),
     }
 }
 
@@ -362,7 +405,11 @@ impl Walk<'_, '_> {
             return Err(structure(reason::INVALID_CONTENT, at));
         };
         let Some(node) = Node::of(value) else {
-            return Err(structure(reason::UNKNOWN_NODE, at));
+            return Err(unknown(
+                reason::UNKNOWN_NODE,
+                at,
+                Node::allowed_names(self.profile),
+            ));
         };
         if !node.allowed(self.profile) {
             return Err(structure(reason::NODE_NOT_ALLOWED, at));
@@ -462,7 +509,11 @@ impl Walk<'_, '_> {
         let mut types: Vec<Mark> = Vec::new();
         for mark in marks {
             let Some(kind) = Mark::of(mark) else {
-                return Err(structure(reason::UNKNOWN_MARK, at));
+                return Err(unknown(
+                    reason::UNKNOWN_MARK,
+                    at,
+                    Mark::allowed_names(self.profile),
+                ));
             };
             if !kind.allowed(self.profile) {
                 return Err(structure(reason::MARK_NOT_ALLOWED, at));
