@@ -10,9 +10,14 @@ use super::StorageError;
 use super::exec::{Exec, database_error};
 
 /// The oldest supported major version, as `server_version_num` counts it.
-const MIN_VERSION_NUM: i64 = 140_000;
+const MIN_VERSION_NUM: i64 = 160_000;
 
-/// Refuses a Postgres older than 14.
+/// True when `server_version_num` names a supported major version.
+fn supported(version_num: &str) -> bool {
+    version_num.parse::<i64>().unwrap_or(0) >= MIN_VERSION_NUM
+}
+
+/// Refuses a Postgres older than 16.
 pub(crate) async fn check_version(exec: &mut Exec<'_>) -> Result<(), StorageError> {
     let (num, version) = exec
         .fetch_optional::<(String, String)>(
@@ -23,7 +28,7 @@ pub(crate) async fn check_version(exec: &mut Exec<'_>) -> Result<(), StorageErro
         .ok_or_else(|| StorageError::Database {
             message: "Postgres returned no version".to_owned(),
         })?;
-    if num.parse::<i64>().unwrap_or(0) < MIN_VERSION_NUM {
+    if !supported(&num) {
         return Err(StorageError::UnsupportedDatabase {
             driver: format!("PostgreSQL {version}"),
         });
@@ -51,4 +56,23 @@ pub(crate) async fn begin_apart(
         .await
         .map_err(database_error)?;
     Ok(transaction)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::supported;
+
+    #[test]
+    fn postgres_16_and_newer_are_supported() {
+        assert!(supported("160000"));
+        assert!(supported("160016"));
+        assert!(supported("190001"));
+    }
+
+    #[test]
+    fn postgres_15_and_older_are_refused() {
+        assert!(!supported("150020"));
+        assert!(!supported("140025"));
+        assert!(!supported(""));
+    }
 }

@@ -1314,7 +1314,7 @@ async fn a_transaction_begins_commits_and_rolls_back_without_counting() {
     let app = lab_app().await;
     let storage = app.storage();
 
-    // The first `begin` also checks the database's version (Postgres 14, SQLite 3.35 with FTS5).
+    // The first `begin` also checks the database's version (Postgres 16, SQLite 3.35 with FTS5).
     let tx = storage.begin().await.expect("a transaction");
     tx.commit().await.expect("committed");
     let tx = storage.begin().await.expect("a transaction");

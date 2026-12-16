@@ -83,7 +83,7 @@ OXLEAF_TEST_DB=sqlite DB_CONNECTION=sqlite \
   --features oxleaf/testing,oxleaf/inertia,oxleaf/minijinja -E 'not test(ac_fixt_18_)'
 ```
 
-To run them on PostgreSQL 14 or newer as well, set `OXLEAF_TEST_DB=postgres` and
+To run them on PostgreSQL 16 or newer as well, set `OXLEAF_TEST_DB=postgres` and
 `OXLEAF_TEST_PG_URL` to a server where the user may create databases, for example
 `postgres://oxleaf@127.0.0.1:5432/postgres`.
 

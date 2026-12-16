@@ -13,7 +13,7 @@ Your own web routes still use sessions and CSRF protection. For forms that post 
 ## What the host must provide
 
 1. A way to run the app binary with environment variables, reachable on its port: a systemd service, listening on `127.0.0.1:8000` by default (`SERVER_HOST`, `SERVER_PORT`).
-2. Postgres 14 or newer, or SQLite on a persistent disk with `DATABASE_URL=sqlite://<path>?mode=rwc&synchronous=full`. SQLite runs in WAL mode with `synchronous` `NORMAL`, under which a power loss can roll back the last commits; the `-wal` and `-shm` files next to the database belong to it and to its backup.
+2. Postgres 16 or newer, or SQLite on a persistent disk with `DATABASE_URL=sqlite://<path>?mode=rwc&synchronous=full`. SQLite runs in WAL mode with `synchronous` `NORMAL`, under which a power loss can roll back the last commits; the `-wal` and `-shm` files next to the database belong to it and to its backup.
 3. A public storage disk named `oxleaf-assets`: a directory outside the release directory that survives deploys, named in `OXLEAF_ASSETS_LOCAL_ROOT`, or an S3-compatible bucket (below). Several servers need the bucket, or a directory they all share.
 4. The deploy commands, run once per deploy from one instance: the deploy script below.
 5. The scheduler: `starter schedule:work` as a service, or the cron line `* * * * * cd /srv/site/current && ./starter schedule:run`. Oxleaf's tasks are due at minutes 0 to 2 of every hour; scheduled content goes live on the first request after its time without waiting for them (see Scheduled changes on the minute).
