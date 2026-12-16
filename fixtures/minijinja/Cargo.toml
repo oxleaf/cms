@@ -29,11 +29,11 @@ testing = ["oxleaf/testing"]
 
 [dependencies]
 laravel-rust = { workspace = true }
-oxleaf = { version = "=0.1.0-alpha.4", path = "../../crates/oxleaf", features = ["minijinja"] }
+oxleaf = { version = "=0.1.0-alpha.5", path = "../../crates/oxleaf", features = ["minijinja"] }
 # The fixture extension `Shop`, which the app registers with its provider.
-fixture-extension = { version = "=0.1.0-alpha.4", path = "../extension" }
+fixture-extension = { version = "=0.1.0-alpha.5", path = "../extension" }
 
 [dev-dependencies]
 # The tests run the app's binary against kit apps.
-oxleaf = { version = "=0.1.0-alpha.4", path = "../../crates/oxleaf", features = ["minijinja", "testing"] }
+oxleaf = { version = "=0.1.0-alpha.5", path = "../../crates/oxleaf", features = ["minijinja", "testing"] }
 serde_json = { workspace = true }

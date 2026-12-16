@@ -21,12 +21,12 @@ bench = false
 # and reads.
 laravel-rust = { workspace = true, features = ["database"] }
 # Oxleaf with only its database features: the public API without the test kit is enough.
-oxleaf = { version = "=0.1.0-alpha.4", path = "../../crates/oxleaf", default-features = false, features = ["postgres", "sqlite"] }
+oxleaf = { version = "=0.1.0-alpha.5", path = "../../crates/oxleaf", default-features = false, features = ["postgres", "sqlite"] }
 schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
 # The tests build kit apps over the UX fixture with `Shop` and talk to `/mcp`.
-oxleaf = { version = "=0.1.0-alpha.4", path = "../../crates/oxleaf", default-features = false, features = ["postgres", "sqlite", "mcp", "testing"] }
+oxleaf = { version = "=0.1.0-alpha.5", path = "../../crates/oxleaf", default-features = false, features = ["postgres", "sqlite", "mcp", "testing"] }
 serde_json = { workspace = true }
