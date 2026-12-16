@@ -53,7 +53,7 @@ mod on_demand;
 mod plan;
 mod read;
 mod resolve;
-mod rows;
+pub(crate) mod rows;
 mod store;
 mod svg;
 mod sweep;

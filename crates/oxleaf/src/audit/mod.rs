@@ -265,6 +265,43 @@ pub struct ActorRef {
     pub namespace: Option<String>,
 }
 
+/// The actor reference of stored actor columns, as a `stale_version` error or a record names the
+/// last writer of a row: `kind` `user` with the user's identifier, `token` with the token's (its
+/// name, its owner and the owner's name), `extension` (without a namespace: the caller sets its
+/// own), anything else the system actor. The names are the ones the users and tokens tables hold
+/// now, read through `tx`, so a change in the same transaction is seen; a token that is gone keeps
+/// only its identifier. Core stores its own writers' columns the same way.
+///
+/// # Errors
+///
+/// The storage errors of the reads.
+pub async fn actor_ref(
+    tx: &mut crate::storage::Tx,
+    kind: &str,
+    id: Option<uuid::Uuid>,
+) -> Result<ActorRef, Error> {
+    if kind == "extension" {
+        return Ok(ActorRef {
+            kind: ActorKind::Extension,
+            user: None,
+            name: None,
+            token: None,
+            token_name: None,
+            namespace: None,
+        });
+    }
+    tx.scope(async |tx| {
+        crate::asset::rows::actor_ref(
+            &mut tx.framework(),
+            kind,
+            id,
+            &mut std::collections::HashMap::new(),
+        )
+        .await
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
