@@ -99,7 +99,7 @@ impl RequestGuard for AdminSessions {
     /// when the lookup itself fails, as the framework's contract for request guards has it. On the
     /// admin's own routes the front middleware has resolved the session already and hands it over
     /// in the request, so it is not resolved twice.
-    async fn user(&self, request: &Request) -> laravel::Result<Option<CurrentUser>> {
+    async fn user(&self, request: &mut Request) -> laravel::Result<Option<CurrentUser>> {
         if let Some(current) = AdminSessions::resolved(request) {
             return Ok(Some(current));
         }
@@ -157,6 +157,8 @@ impl fmt::Debug for SessionStarted {
 /// same `Unauthenticated` error; an unknown email costs a password hash too. The password is
 /// verified on the blocking pool with no transaction open. A success clears the throttle, stores
 /// a session and sets the user's `last_sign_in_at`, in one transaction.
+///
+/// On SQLite, call this outside a transaction. The attempt needs its own committed write.
 ///
 /// # Errors
 ///

@@ -186,8 +186,6 @@ async fn restore_sqlite_attached(kit: &Connection, snapshot: &Path) -> Result<()
         .await?;
     let copied = async {
         let copy = sqlite_copy(kit).await?;
-        // The framework begins with a plain `BEGIN`, which takes the database's write lock only
-        // at the first write; every statement of this transaction writes, the first included.
         let mut transaction = kit.begin().await?;
         match copy_sqlite_tables(&mut transaction, &copy).await {
             Ok(()) => transaction.commit().await,

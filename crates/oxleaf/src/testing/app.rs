@@ -219,14 +219,13 @@ impl AssetDirectory {
 }
 
 /// Where an app's disk `oxleaf-assets` comes from.
-#[derive(Clone)]
 enum AssetDisk {
     /// The provider's default local disk, at the app's asset directory.
     Default,
     /// None: the app's own configuration removes the disk after the provider's `config`.
     Without,
     /// The app's own disk, set after the provider's `config`.
-    Own(laravel::config::filesystems::DiskConfig),
+    Own(Box<laravel::config::filesystems::DiskConfig>),
 }
 
 impl Drop for AssetDirectory {
@@ -1064,7 +1063,7 @@ impl TestAppBuilder {
     /// The app's own disk `oxleaf-assets`, set by the app's own configuration after the provider's
     /// `config` ran, in place of the provider's default local disk.
     pub fn asset_disk(mut self, disk: impl Into<laravel::config::filesystems::DiskConfig>) -> Self {
-        self.asset_disk = AssetDisk::Own(disk.into());
+        self.asset_disk = AssetDisk::Own(Box::new(disk.into()));
         self
     }
 
@@ -1129,7 +1128,7 @@ impl TestAppBuilder {
 
     /// Removes the framework's global `SecurityHeaders` middleware, as an app does whose proxy sets
     /// the security headers or that moves the middleware into the `web` and `api` groups
-    /// (`laravel-rust-0.3.0/docs/middleware.md`, "Security headers").
+    /// (`laravel-rust-0.4.0/docs/middleware.md`, "Security headers").
     pub fn without_security_headers(mut self) -> Self {
         self.without_security_headers = true;
         self
@@ -1679,7 +1678,7 @@ fn create(
                 add(providers);
             }
         })
-        .with_config(move |config, _| match &asset_disk {
+        .with_config(move |config, _| match asset_disk {
             AssetDisk::Default => {}
             AssetDisk::Without => {
                 config
@@ -1690,7 +1689,7 @@ fn create(
             AssetDisk::Own(disk) => {
                 config
                     .filesystems
-                    .add_disk(crate::asset::AssetStore::DISK, disk.clone());
+                    .add_disk(crate::asset::AssetStore::DISK, *disk);
             }
         })
         .with_middleware(move |middleware, _| {

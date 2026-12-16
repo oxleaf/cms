@@ -28,7 +28,7 @@ license = "MIT"
 repository = "https://github.com/oxleaf/cms"
 
 [workspace.dependencies]
-laravel-rust = { version = "0.3.0", default-features = false }
+laravel-rust = { version = "0.4.0", default-features = false }
 inertia-laravel-rust = "0.1.2"
 # JSON: documents, the schema description and its canonical form, and the values in the test kit's
 # signatures. The framework switches `preserve_order` on for every build; naming it here states that
@@ -142,6 +142,11 @@ opt-level = 3
 
 [profile.dev.package.fast_image_resize]
 opt-level = 3
+
+# The test console runs scheduled tasks in process. The unoptimized scheduler and a scheduled
+# publish on Postgres together exceed the default test thread stack on macOS.
+[profile.test.package.laravel-rust-schedule]
+opt-level = 1
 
 [profile.release]
 debug = false
