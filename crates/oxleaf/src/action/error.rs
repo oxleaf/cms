@@ -243,7 +243,8 @@ impl Error {
     }
 
     /// An `invalid_input` error with one issue.
-    pub(crate) fn invalid_input(pointer: &str, code: &str, message: impl Into<String>) -> Error {
+    #[must_use]
+    pub fn invalid_input(pointer: &str, code: &str, message: impl Into<String>) -> Error {
         let message = message.into();
         Error::new(
             ErrorKind::InvalidInput,
@@ -259,7 +260,8 @@ impl Error {
     }
 
     /// A `not_found` error for a resource with its identifier.
-    pub(crate) fn not_found(resource: &str, id: impl Into<String>) -> Error {
+    #[must_use]
+    pub fn not_found(resource: &str, id: impl Into<String>) -> Error {
         let id = id.into();
         Error::new(
             ErrorKind::NotFound,
@@ -273,7 +275,8 @@ impl Error {
 
     /// A `validation_failed` error with its problems, never empty: "1 problem blocks saving.",
     /// "2 problems block saving.".
-    pub(crate) fn validation_failed(problems: Vec<Problem>) -> Error {
+    #[must_use]
+    pub fn validation_failed(problems: Vec<Problem>) -> Error {
         let message = match problems.len() {
             1 => "1 problem blocks saving.".to_owned(),
             n => format!("{n} problems block saving."),
@@ -286,11 +289,8 @@ impl Error {
     }
 
     /// A `not_allowed_here` error with its reason and details.
-    pub(crate) fn not_allowed_here(
-        reason: &str,
-        details: Value,
-        message: impl Into<String>,
-    ) -> Error {
+    #[must_use]
+    pub fn not_allowed_here(reason: &str, details: Value, message: impl Into<String>) -> Error {
         Error::new(
             ErrorKind::NotAllowedHere,
             message,
@@ -302,7 +302,8 @@ impl Error {
     }
 
     /// A `conflict` error with its reason and details.
-    pub(crate) fn conflict(reason: &str, details: Value, message: impl Into<String>) -> Error {
+    #[must_use]
+    pub fn conflict(reason: &str, details: Value, message: impl Into<String>) -> Error {
         Error::new(
             ErrorKind::Conflict,
             message,
@@ -310,6 +311,37 @@ impl Error {
                 reason: reason.to_owned(),
                 details,
             },
+        )
+    }
+
+    /// A `stale_version` error: the target is at `current_version`, last changed by `actor` at
+    /// `at`, so the caller reads it again and retries on that version.
+    #[must_use]
+    pub fn stale_version(
+        current_version: Version,
+        actor: ActorRef,
+        at: Timestamp,
+        message: impl Into<String>,
+    ) -> Error {
+        Error::new(
+            ErrorKind::StaleVersion,
+            message,
+            ErrorData::StaleVersion {
+                current_version,
+                actor,
+                at,
+            },
+        )
+    }
+
+    /// An `in_use` error: `usages` hold the target (one JSON object each, possibly a first page
+    /// only) out of `total` in all.
+    #[must_use]
+    pub fn in_use(usages: Vec<Value>, total: u32, message: impl Into<String>) -> Error {
+        Error::new(
+            ErrorKind::InUse,
+            message,
+            ErrorData::InUse { usages, total },
         )
     }
 
