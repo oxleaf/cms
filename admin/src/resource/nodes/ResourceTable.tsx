@@ -2,7 +2,7 @@
 // filtered-empty states, the header controls and the row controls. Query state is the URL's on an
 // index; a navigation with `replace` changes it.
 
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { readFailure } from "../../app/actions";
 import { ReadFailureAlert } from "../../app/ReadFailureAlert";
 import { useData } from "../../data/context";
@@ -17,6 +17,7 @@ import { RadioGroup } from "../../ui/RadioGroup";
 import { SearchInput } from "../../ui/SearchInput";
 import { Select } from "../../ui/Select";
 import { Table, Td, Th } from "../../ui/Table";
+import { VisuallyHidden } from "../../ui/VisuallyHidden";
 import { useDescription, useTimeZone } from "../context";
 import { optionItems } from "../fields";
 import { memberAt, resolveInput, str, type RefScope } from "../refs";
@@ -26,19 +27,6 @@ import { CellValue, UnsupportedNode, fillTemplate } from "./Cell";
 import { adminPath, ControlHost, RowControls } from "./Controls";
 
 const FILTER_KINDS = new Set(["select", "radio", "combobox", "date_from", "date_to"]);
-
-/** A header cell for assistive technology only: one pixel, clipped, still in the table's tree. */
-const HIDDEN_CELL: CSSProperties = {
-  position: "absolute",
-  width: "1px",
-  height: "1px",
-  padding: 0,
-  margin: "-1px",
-  overflow: "hidden",
-  clipPath: "inset(50%)",
-  whiteSpace: "nowrap",
-  border: 0,
-};
 
 /** The offset of a time zone from UTC at an instant, in minutes. */
 function offsetMinutes(zone: string, at: number): number {
@@ -411,9 +399,11 @@ export function ResourceTable(props: ResourceTableProps) {
               );
             })}
             {hasRowControls ? (
-              <th scope="col" style={HIDDEN_CELL}>
-                {t("table.actions")}
-              </th>
+              // A cell of the table's layout, so it keeps its header semantics; only its text is
+              // hidden, and it adds no padding to the column.
+              <Th className="px-0!">
+                <VisuallyHidden>{t("table.actions")}</VisuallyHidden>
+              </Th>
             ) : null}
           </tr>
         </thead>
