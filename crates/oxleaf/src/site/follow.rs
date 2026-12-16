@@ -12,7 +12,7 @@
 //!   for the sites that follow the written site, the merge, as one write per site. A follower that
 //!   cannot take the merged document (a maximum its own items already fill) is skipped and
 //!   reported; it still gets the shared values.
-//! - [`lock`] serializes the draft writes of one leaf in a group with a follower.
+//! - `lock_on` serializes the draft writes of one leaf in a group with a follower.
 //! - [`follow_state`] and [`compare`] say on read which values of a follower differ from the
 //!   followed site's and which texts are still the followed site's text.
 
@@ -312,33 +312,10 @@ async fn sync_revision(
     Ok(joins.then_some(meta))
 }
 
-/// Takes the row locks of every localization of `leaf` (`Tx::lock_drafts`) when a site of the
-/// leaf's group follows another site, so that the draft writes of one leaf in such a group run one
-/// after the other; does nothing otherwise. An action calls it before it reads or checks the
-/// working draft. Without a follower anywhere in the app it runs no statement.
-///
-/// # Errors
-///
-/// `NotFound` for an unknown leaf (in an app with a follower); the storage errors of the lock.
-pub async fn lock(tx: &mut Tx, leaf: LeafId) -> Result<(), Error> {
-    let registry = Arc::clone(&tx.shared().sites);
-    if !registry.sites().any(|site| site.follows().is_some()) {
-        return Ok(());
-    }
-    let group = tx
-        .localizations(leaf)
-        .await?
-        .first()
-        .map(|row| row.site_group.clone());
-    match group {
-        Some(group) if !registry.group_has_follower(&group) => Ok(()),
-        Some(_) => lock_leaf(tx, leaf).await,
-        None => Err(Error::not_found("leaf", leaf.to_string())),
-    }
-}
-
-/// [`lock`] for a write on `site`, whose group the registry knows: no statement in a group without
-/// a follower, else `Tx::lock_drafts`. A site the registry does not know takes no lock.
+/// Takes the row locks of every localization of `leaf` (`Tx::lock_drafts`) for a write on `site`
+/// when the site's group has a follower, so that the draft writes of one leaf in such a group run
+/// one after the other; no statement otherwise. An action calls it before it reads or checks the
+/// working draft. A site the registry does not know takes no lock.
 ///
 /// # Errors
 ///

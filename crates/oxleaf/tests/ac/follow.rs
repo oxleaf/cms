@@ -1373,6 +1373,17 @@ async fn ac_follow_35_differs_lists_what_is_no_translation() {
     let shop = doc(&app, base.base, "shop-en").await;
     assert_eq!(shop["follows"]["differs"], json!(["intro", level]));
     assert_eq!(shop["follows"]["untranslated"], json!([]));
+    // The public function answers in a transaction what `leaf_get` shows.
+    let storage = app.storage();
+    let mut tx = storage.begin().await.expect("a transaction");
+    let state = oxleaf::site::follow::follow_state(&mut tx, base.base, "hq-nl")
+        .await
+        .expect("the follow state")
+        .expect("hq-nl follows a site");
+    assert_eq!(
+        serde_json::to_value(&state).expect("its JSON form"),
+        nl["follows"]
+    );
 }
 
 #[laravel::test]
