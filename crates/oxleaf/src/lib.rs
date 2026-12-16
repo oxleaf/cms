@@ -55,7 +55,7 @@ pub mod site;
 pub mod storage;
 #[cfg(feature = "testing")]
 pub mod testing;
-mod time;
+pub mod time;
 pub mod typegen;
 
 #[doc(hidden)]

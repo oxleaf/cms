@@ -304,6 +304,9 @@ event! {
         site_group: String,
         /// The other leaves that went to the trash with it.
         child_count: u32,
+        /// Those leaves: every descendant of the leaf that went with it.
+        #[serde(default)]
+        descendants: Vec<LeafId>,
     }
 }
 
@@ -316,6 +319,9 @@ event! {
         site_group: String,
         /// The other leaves that came back with it.
         child_count: u32,
+        /// Those leaves: every descendant of the leaf that came back with it.
+        #[serde(default)]
+        descendants: Vec<LeafId>,
     }
 }
 
@@ -326,6 +332,9 @@ event! {
         leaf: LeafId,
         /// The handle of its site group.
         site_group: String,
+        /// Every descendant of the leaf that was purged with it.
+        #[serde(default)]
+        descendants: Vec<LeafId>,
     }
 }
 
@@ -336,6 +345,9 @@ event! {
         count: u32,
         /// The purged trash items.
         items: Vec<crate::editorial::trash::PurgedItem>,
+        /// Every leaf purged below a leaf of `items`, which `items` does not name.
+        #[serde(default)]
+        descendants: Vec<LeafId>,
     }
 }
 

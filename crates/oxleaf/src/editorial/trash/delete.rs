@@ -136,6 +136,11 @@ impl Action for DeleteLeaf {
             leaf,
             site_group: site_group.clone(),
             child_count,
+            descendants: entered
+                .iter()
+                .copied()
+                .filter(|entry| *entry != leaf)
+                .collect(),
         };
         let audit = AuditDraft {
             target: Some(AuditTargetDraft {

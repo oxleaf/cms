@@ -1778,3 +1778,30 @@ async fn ac_audlog_18_five_actions_write_five_entries_newest_first() {
         ]
     );
 }
+
+#[laravel::test]
+async fn actor_ref_names_a_stored_user_token_and_extension() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let storage = app.storage();
+    let mut tx = storage.begin().await.expect("a transaction");
+    let ada = app.id("user.ada");
+    let token = app.id("token.contentAgent");
+
+    let user = oxleaf::audit::actor_ref(&mut tx, "user", Some(ada))
+        .await
+        .expect("the user's names");
+    let agent = oxleaf::audit::actor_ref(&mut tx, "token", Some(token))
+        .await
+        .expect("the token's names");
+    let extension = oxleaf::audit::actor_ref(&mut tx, "extension", None)
+        .await
+        .expect("an extension");
+
+    assert_eq!(user.kind, ActorKind::User);
+    assert_eq!(user.name.as_deref(), Some("Ada Admin"));
+    assert_eq!(agent.kind, ActorKind::Token);
+    assert_eq!(agent.token_name.as_deref(), Some("Content agent"));
+    assert!(agent.user.is_some() && agent.name.is_some(), "{agent:?}");
+    assert_eq!(extension.kind, ActorKind::Extension);
+    assert_eq!(extension.namespace, None);
+}

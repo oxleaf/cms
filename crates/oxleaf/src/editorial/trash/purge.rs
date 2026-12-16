@@ -135,6 +135,11 @@ impl Action for EmptyTrash {
             meta: EventMeta::new(Self::META.name, cx.principal(), cx.now()),
             count,
             items: purged.clone(),
+            descendants: leaves
+                .iter()
+                .copied()
+                .filter(|leaf| !gone.contains(&leaf.as_uuid()))
+                .collect(),
         };
         let audit = AuditDraft {
             target: None,
@@ -270,6 +275,12 @@ impl Action for PurgeTrashItem {
                     leaf: LeafId::from_uuid(item.id)
                         .map_err(|_| internal("a nil trash item id"))?,
                     site_group: item.site_group.clone().unwrap_or_default(),
+                    descendants: purged
+                        .leaves
+                        .iter()
+                        .copied()
+                        .filter(|leaf| leaf.as_uuid() != item.id)
+                        .collect(),
                 }),
             ),
             TrashKind::Asset => (

@@ -1,6 +1,6 @@
 //! The JSON form of a time: an RFC 3339 string in UTC with the `Z` suffix, without a fraction for a
 //! whole second and with exactly three fraction digits otherwise. Any RFC 3339 offset reads, as
-//! UTC.
+//! UTC. An extension writes and reads times in this form with these helpers, as core does.
 
 use std::borrow::Cow;
 
@@ -9,7 +9,7 @@ use laravel::time::Timestamp;
 /// The JSON form of a time: `2026-12-01T12:00:00Z`, `2026-12-01T12:00:00.120Z`.
 ///
 /// Jiff's own form drops trailing fraction zeros (`.12Z`), so the precision is set here.
-pub(crate) fn wire(at: Timestamp) -> String {
+pub fn wire(at: Timestamp) -> String {
     if at.subsec_nanosecond() == 0 {
         format!("{at:.0}")
     } else {
@@ -18,10 +18,7 @@ pub(crate) fn wire(at: Timestamp) -> String {
 }
 
 /// `#[serde(serialize_with = "crate::time::serialize")]`: a time in its JSON form.
-pub(crate) fn serialize<S: serde::Serializer>(
-    at: &Timestamp,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
+pub fn serialize<S: serde::Serializer>(at: &Timestamp, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.serialize_str(&wire(*at))
 }
 
@@ -31,7 +28,7 @@ pub(crate) fn serialize<S: serde::Serializer>(
     clippy::ref_option,
     reason = "the signature serde's `serialize_with` attribute calls"
 )]
-pub(crate) fn serialize_option<S: serde::Serializer>(
+pub fn serialize_option<S: serde::Serializer>(
     at: &Option<Timestamp>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
@@ -47,7 +44,7 @@ pub(crate) fn serialize_option<S: serde::Serializer>(
 /// # Errors
 ///
 /// A value that is neither `null` nor such a time.
-pub(crate) fn deserialize_option<'de, D: serde::Deserializer<'de>>(
+pub fn deserialize_option<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Timestamp>, D::Error> {
     use serde::Deserialize as _;
@@ -62,7 +59,7 @@ pub(crate) fn deserialize_option<'de, D: serde::Deserializer<'de>>(
 /// # Errors
 ///
 /// Returns the message of a value that is not such a time.
-pub(crate) fn parse(text: &str) -> Result<Timestamp, String> {
+pub fn parse(text: &str) -> Result<Timestamp, String> {
     // Jiff's parser reads ISO 8601 and RFC 9557 as well (no seconds, an hour-only offset, a
     // space, a bracketed time zone, the basic format), so the shape is checked first.
     if !is_rfc_3339(text) {
@@ -121,7 +118,7 @@ fn is_rfc_3339(text: &str) -> bool {
 
 /// The JSON Schema of a time, `{"type": "string", "format": "date-time"}`, for
 /// `#[schemars(with = "crate::time::WireTime")]`: schemars 1.2.3 has no schema for jiff 1.x.
-pub(crate) struct WireTime;
+pub struct WireTime;
 
 impl schemars::JsonSchema for WireTime {
     fn inline_schema() -> bool {

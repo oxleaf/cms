@@ -23,7 +23,7 @@ use laravel::foundation::ServiceProvider;
 use laravel::time::Timestamp;
 use oxleaf::action::{
     Action, ActionCx, ActionMeta, AuditDraft, AuditTargetDraft, ContentEvent, ErrorData, EventMeta,
-    InputIssue, Outcome, Permission, Read, ReadCx, ReadMeta,
+    Outcome, Permission, Read, ReadCx, ReadMeta,
 };
 use oxleaf::admin::resource::{
     Column, Confirm, Control, Detail, FieldLimits, Filter, Form, FormField, LeafSlot, Options, Ref,
@@ -342,36 +342,15 @@ fn storage_error(error: oxleaf::storage::StorageError) -> Error {
     )
 }
 
-fn not_found(resource: &str, id: &str) -> Error {
-    Error::new(
-        ErrorKind::NotFound,
-        format!("No {resource} {id}."),
-        ErrorData::NotFound {
-            resource: resource.to_owned(),
-            id: Some(id.to_owned()),
-        },
-    )
-}
-
-/// An `invalid_input` error for one member of the input.
-fn invalid(member: &str, message: &str) -> Error {
-    Error::new(
-        ErrorKind::InvalidInput,
-        message.to_owned(),
-        ErrorData::InvalidInput {
-            issues: vec![InputIssue {
-                pointer: format!("/{member}"),
-                code: "format".to_owned(),
-                message: message.to_owned(),
-            }],
-        },
-    )
-}
-
 /// The identifier of a variant, or `invalid_input` on `member`.
 fn variant_id(text: &str, member: &str) -> Result<laravel::str::Uuid, Error> {
-    text.parse::<laravel::str::Uuid>()
-        .map_err(|_| invalid(member, "The variant is not a UUID."))
+    text.parse::<laravel::str::Uuid>().map_err(|_| {
+        Error::invalid_input(
+            &format!("/{member}"),
+            "format",
+            "The variant is not a UUID.",
+        )
+    })
 }
 
 /// The row of a variant, or `not_found`.
@@ -381,7 +360,7 @@ async fn find(id: laravel::str::Uuid, text: &str) -> Result<VariantRow, Error> {
         .first()
         .await
         .map_err(query_error)?
-        .ok_or_else(|| not_found("variant", text))
+        .ok_or_else(|| Error::not_found("variant", text))
 }
 
 /// `stale_version` for a save based on another version than the one `row` holds, naming who
@@ -393,14 +372,11 @@ async fn stale(id: laravel::str::Uuid, row: &VariantRow) -> Error {
         .unwrap_or(Version::FIRST);
     let actor = last_actor(id, row.updated_at).await;
     let at = row.updated_at.unwrap_or_else(oxleaf::clock::now);
-    Error::new(
-        ErrorKind::StaleVersion,
+    Error::stale_version(
+        current,
+        actor,
+        at,
         format!("The variant is at version {current}."),
-        ErrorData::StaleVersion {
-            current_version: current,
-            actor,
-            at,
-        },
     )
 }
 
@@ -409,7 +385,7 @@ async fn stale(id: laravel::str::Uuid, row: &VariantRow) -> Error {
 /// answer for a leaf the principal may not edit is the one for a missing leaf.
 async fn editable_leaf(cx: &mut ActionCx<'_>, leaf: LeafId) -> Result<(), Error> {
     let localizations = cx.tx().localizations(leaf).await.map_err(storage_error)?;
-    let missing = || not_found("leaf", &leaf.to_string());
+    let missing = || Error::not_found("leaf", leaf.to_string());
     if localizations.is_empty()
         || localizations
             .iter()
@@ -428,19 +404,6 @@ async fn editable_leaf(cx: &mut ActionCx<'_>, leaf: LeafId) -> Result<(), Error>
         }
     }
     Err(missing())
-}
-
-/// The problems of the values of a create or an update, as `validation_failed`.
-fn validation_failed(problems: Vec<Problem>) -> Error {
-    let message = match problems.len() {
-        1 => "1 problem blocks saving.".to_owned(),
-        n => format!("{n} problems block saving."),
-    };
-    Error::new(
-        ErrorKind::ValidationFailed,
-        message,
-        ErrorData::ValidationFailed { problems },
-    )
 }
 
 fn problem(member: &str, key: &str) -> Problem {
@@ -640,7 +603,7 @@ impl Action for CreateVariant {
         if problems.is_empty() {
             Ok(())
         } else {
-            Err(validation_failed(problems))
+            Err(Error::validation_failed(problems))
         }
     }
 
@@ -663,7 +626,7 @@ impl Action for CreateVariant {
             .map_err(|error| {
                 // A second create with the same SKU that passed `validate` at the same time.
                 if laravel::db::is_unique_violation(&error) {
-                    validation_failed(vec![problem("sku", SKU_TAKEN)])
+                    Error::validation_failed(vec![problem("sku", SKU_TAKEN)])
                 } else {
                     query_error(error)
                 }
@@ -733,7 +696,7 @@ impl Action for UpdateVariant {
         if problems.is_empty() {
             Ok(())
         } else {
-            Err(validation_failed(problems))
+            Err(Error::validation_failed(problems))
         }
     }
 
