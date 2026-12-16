@@ -2518,3 +2518,45 @@ async fn ac_ltree_53_a_restored_leaf_under_a_disabled_parent_is_disabled_through
     assert_eq!(between["disabled_via"], id("leaf.about"), "{between:#}");
     assert_eq!(after["state"], "enabled", "{after:#}");
 }
+
+#[laravel::test]
+async fn ac_ltree_56_a_parent_search_leaves_out_parents_a_move_can_never_take() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let search = async |move_of: &str, q: &str| {
+        tree_list(
+            &app,
+            "ada",
+            json!({ "site": "demo-en", "panel": "pages", "q": q, "move_of": id(move_of) }),
+        )
+        .await
+        .expect("ada may search the panel")["total"]
+            .clone()
+    };
+
+    // About has documents on demo-en and demo-nl; Team is its child; Long page is on demo-en only.
+    let descendant = search("leaf.about", "team").await;
+    let one_site_only = search("leaf.about", "long").await;
+    let without = tree_list(
+        &app,
+        "ada",
+        json!({ "site": "demo-en", "panel": "pages", "q": "long" }),
+    )
+    .await
+    .expect("ada may search the panel")["total"]
+        .clone();
+    // Team is on demo-en only, where About has a document too.
+    let fits = search("leaf.team", "about").await;
+    let refused = tree_list(
+        &app,
+        "ada",
+        json!({ "site": "demo-en", "panel": "pages", "move_of": id("leaf.about") }),
+    )
+    .await
+    .expect_err("move_of without q");
+
+    assert_eq!(descendant, 0);
+    assert_eq!(one_site_only, 0);
+    assert_eq!(without, 1);
+    assert_eq!(fits, 1);
+    assert_eq!(refused.kind, ErrorKind::InvalidInput, "{refused}");
+}
