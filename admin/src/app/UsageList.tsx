@@ -9,11 +9,13 @@ import { Link } from "../ui/Link";
 /** How many places a "Used in" list links to; the rest is counted (owner decision 2026-12-11). */
 export const USAGE_LIST_LIMIT = 20;
 
-/** One place in a "Used in" list: its link and its text. */
+/** One link of a "Used in" list: its target, its text, and the place (leaf on a site) it is in. */
 export interface UsageEntry {
   key: string;
   to: string;
   label: string;
+  /** The place the link is in when a place has a link per field; the key when it is left out. */
+  place?: string;
 }
 
 /**
@@ -31,15 +33,21 @@ export function usageLabel(
 }
 
 /**
- * The list itself: the first 20 entries as links, then "and {count} more" when the list holds more.
- * The entries are the places the user may view; a count of every usage stands above the list.
+ * The list itself: the first 20 entries as links, then "and {count} more" for the places they leave
+ * out. The entries are those the user may view. `total`, when given, counts every place, also
+ * those the server left out of `entries` and those the user may not view: then {count} is `total`
+ * minus the places the links cover. Without it, {count} is the entries beyond the first 20.
  */
-export function UsageList({ entries }: { entries: readonly UsageEntry[] }) {
-  const more = entries.length - USAGE_LIST_LIMIT;
+export function UsageList({ entries, total }: { entries: readonly UsageEntry[]; total?: number }) {
+  const shown = entries.slice(0, USAGE_LIST_LIMIT);
+  const more =
+    total === undefined
+      ? entries.length - USAGE_LIST_LIMIT
+      : total - new Set(shown.map((entry) => entry.place ?? entry.key)).size;
   return (
     <>
       <ul className="flex flex-col gap-1">
-        {entries.slice(0, USAGE_LIST_LIMIT).map((entry) => (
+        {shown.map((entry) => (
           <li key={entry.key}>
             <Link to={entry.to}>{entry.label}</Link>
           </li>

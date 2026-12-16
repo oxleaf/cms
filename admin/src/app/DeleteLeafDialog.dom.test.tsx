@@ -220,7 +220,30 @@ test("AC-ADATA-56 the blocked leaf delete links to the first 20 places the user 
       (_, n) => `Page ${String(n + 1)} · English · Blocks › Call to action › Link`,
     ),
   );
-  expect(within(dialog).getByText("and 1 more")).toBeTruthy();
+  // 23 places, of which the links cover 20.
+  expect(within(dialog).getByText("and 3 more")).toBeTruthy();
+});
+
+test("AC-ADATA-56 the leaf delete counts the places beyond the rows the server sends", async () => {
+  // 120 usages; the server sends the first 50 the user may view.
+  const blocking = Array.from({ length: 50 }, (_, n) =>
+    usage(
+      `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+      "demo-en",
+      `Page ${String(n + 1)}`,
+      "page",
+      `blocks.0c9e8f7a-1b2c-4d3e-8f4a-${String(n).padStart(12, "0")}.link`,
+      "blocks.cta.link",
+    ),
+  );
+  renderDialog({
+    leaf_delete_check: () => Promise.resolve({ child_count: 0, blocking, total: 120 }),
+  });
+
+  const dialog = await screen.findByRole("alertdialog", { name: "About us can't be deleted" });
+
+  expect(within(dialog).getAllByRole("link")).toHaveLength(20);
+  expect(within(dialog).getByText("and 100 more")).toBeTruthy();
 });
 
 test("a delete check refused because the leaf is in the trash shows the refusal without Try again", async () => {
