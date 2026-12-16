@@ -6,7 +6,6 @@ import { AdminError } from "../data/errors";
 import { useSession } from "../data/session";
 import { t } from "../i18n";
 import { Icon } from "../ui/Icon";
-import { VisualText } from "../ui/VisualText";
 import { Menu } from "../ui/Menu";
 import { useToasts } from "../ui/Toast";
 import { useAdminRouter } from "./adminRouter";
@@ -88,16 +87,16 @@ export function UserMenu({
       )}
       trigger={
         <>
+          {/* The initials stand for the name that the button's name "User menu, {name}" holds. */}
           <span
             aria-hidden="true"
             className="inline-flex size-7 shrink-0 items-center justify-center rounded-full border border-accent bg-accent-subtle text-xs font-medium text-accent"
           >
-            {/* Painted, not text: the button's name is "User menu, {name}" (WCAG 2.5.3). */}
-            <VisualText text={initials(name)} />
+            {initials(name)}
           </span>
           <span className={clsx("flex min-w-0 flex-1 flex-col", collapsed && "sr-only")}>
             <span className="truncate text-base font-medium text-text">{name}</span>
-            <VisualText className="truncate text-xs text-muted" text={session.user.email} />
+            <span className="truncate text-xs text-muted">{session.user.email}</span>
           </span>
           {collapsed ? null : (
             <span className="text-muted">

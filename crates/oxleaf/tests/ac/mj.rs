@@ -419,3 +419,33 @@ async fn ac_mj_15_the_markup_helpers_stay_safe_for_data_that_never_passed_resolv
         )
     );
 }
+
+#[laravel::test]
+async fn ac_mj_16_a_template_error_reaches_the_framework_with_its_file_and_line() {
+    // `{{ leaf.title }` does not close its expression: a syntax error on line 2.
+    const BROKEN: &str = "<h1>\n{{ leaf.title }</h1>";
+    for debug in ["true", "false"] {
+        let reports = crate::action::Reports::default();
+        let app = mini(Some(BROKEN))
+            .env("APP_DEBUG", debug)
+            .errors(reports.record())
+            .build()
+            .await;
+        delivery_mini::content(&app).await;
+        reports.take();
+
+        let response = get(&app, "mini-en", "/hello").await;
+
+        assert_eq!(response.status, 500, "{}", response.text());
+        let reported = reports.take();
+        assert_eq!(reported.len(), 1, "{reported:?}");
+        assert!(reported[0].contains("page.html:2"), "{reported:?}");
+        assert!(!reported[0].contains("Internal error."), "{reported:?}");
+        assert_eq!(
+            response.text().contains("page.html"),
+            debug == "true",
+            "debug {debug}: {}",
+            response.text()
+        );
+    }
+}

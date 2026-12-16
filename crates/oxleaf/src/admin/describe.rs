@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use super::navigation::Navigation;
 use super::resource::LeafSlot;
 use super::resource::{
-    ActionFacts, Control, ControlKind, Cx, FieldKind, Form, Options, Resource, Section, Table,
-    permission_wire,
+    ActionFacts, Control, ControlKind, Cx, FieldKind, Form, FormField, Options, Ref, Resource,
+    Section, Table, permission_wire,
 };
 use crate::action::{ActionEntry, Error, ExtensionInfo, Extensions, Principal, ReadEntry, Runtime};
 use crate::audit::TargetKind;
@@ -657,7 +657,7 @@ fn check(described: &Described, known: &Known<'_>) -> Result<(), String> {
     }
     let item = item_properties(root);
     member_in(resource.record_key, &item, index.read)?;
-    table(index, &item, read.input, namespace, known, resource)?;
+    table(index, &item, read.input, namespace, known, resource, false)?;
     if let Some(form) = &resource.create {
         form_ok(form, namespace, known)?;
     }
@@ -666,6 +666,12 @@ fn check(described: &Described, known: &Known<'_>) -> Result<(), String> {
             return Err("missing title".to_owned());
         };
         let facts = read_of(detail.read, namespace, known)?;
+        if !properties(facts.input, facts.input).contains(detail.key_input) {
+            return Err(format!(
+                "{} is not an input of {}",
+                detail.key_input, detail.read
+            ));
+        }
         let record = properties(facts.output, facts.output);
         member_in(title, &record, detail.read)?;
         let mut tabs: Vec<&str> = Vec::new();
@@ -676,7 +682,7 @@ fn check(described: &Described, known: &Known<'_>) -> Result<(), String> {
             tabs.push(handle);
         }
         for control in &detail.header_controls {
-            control_ok(control, namespace, known, resource)?;
+            control_ok(control, namespace, known, resource, Place::DETAIL_HEADER)?;
         }
         for (member, _) in &detail.badges {
             member_in(member, &record, detail.read)?;
@@ -694,7 +700,15 @@ fn check(described: &Described, known: &Known<'_>) -> Result<(), String> {
                 Section::Related { table: related, .. } => {
                     let facts = read_of(related.read, namespace, known)?;
                     let item = item_properties(facts.output);
-                    table(related, &item, facts.input, namespace, known, resource)?;
+                    table(
+                        related,
+                        &item,
+                        facts.input,
+                        namespace,
+                        known,
+                        resource,
+                        true,
+                    )?;
                 }
                 Section::Form(form) => form_ok(form, namespace, known)?,
             }
@@ -703,7 +717,24 @@ fn check(described: &Described, known: &Known<'_>) -> Result<(), String> {
     Ok(())
 }
 
-/// The checks of a table over the read whose items have `item` and whose input is `input`.
+/// Which references a control can resolve where it is placed: a row control has the row, a control
+/// on a detail screen (its header, a related table) has the record.
+#[derive(Clone, Copy)]
+struct Place {
+    row: bool,
+    record: bool,
+}
+
+impl Place {
+    const DETAIL_HEADER: Place = Place {
+        row: false,
+        record: true,
+    };
+}
+
+/// The checks of a table over the read whose items have `item` and whose input is `input`;
+/// `on_detail` for a related table on a detail screen.
+#[allow(clippy::too_many_arguments)]
 fn table(
     table: &Table,
     item: &BTreeSet<String>,
@@ -711,6 +742,7 @@ fn table(
     namespace: Option<&'static str>,
     known: &Known<'_>,
     resource: &Resource,
+    on_detail: bool,
 ) -> Result<(), String> {
     let inputs = properties(input, input);
     let input_ok = |key: &str| -> Result<(), String> {
@@ -731,17 +763,60 @@ fn table(
     }
     for filter in &table.filters {
         input_ok(filter.input_key())?;
-        if let Some(Options::Read { name, .. }) = &filter.options {
-            read_of(name, namespace, known)?;
+        if let Some(options) = &filter.options {
+            options_ok(options, namespace, known)?;
         }
     }
     for column in &table.columns {
         column_ok(column, item, table.read)?;
     }
-    for control in table.row_controls.iter().chain(&table.header_controls) {
-        control_ok(control, namespace, known, resource)?;
+    let row = Place {
+        row: true,
+        record: on_detail,
+    };
+    let header = Place {
+        row: false,
+        record: on_detail,
+    };
+    for control in &table.row_controls {
+        control_ok(control, namespace, known, resource, row)?;
+    }
+    for control in &table.header_controls {
+        control_ok(control, namespace, known, resource, header)?;
     }
     Ok(())
+}
+
+/// The checks of the options of a filter or a select field: an enumeration family the
+/// descriptions know, a read whose items have the `value` and `label` members and whose input
+/// takes the fixed members.
+fn options_ok(
+    options: &Options,
+    namespace: Option<&'static str>,
+    known: &Known<'_>,
+) -> Result<(), String> {
+    match options {
+        Options::Enum(family) if enum_values(family).is_empty() => {
+            Err(format!("unknown enum family {family}"))
+        }
+        Options::Read {
+            name,
+            input,
+            value,
+            label,
+        } => {
+            let read = read_of(name, namespace, known)?;
+            let items = item_properties(read.output);
+            member_in(value, &items, name)?;
+            member_in(label, &items, name)?;
+            let inputs = properties(read.input, read.input);
+            match input.iter().find(|(key, _)| !inputs.contains(*key)) {
+                Some((key, _)) => Err(format!("{key} is not an input of {name}")),
+                None => Ok(()),
+            }
+        }
+        _ => Ok(()),
+    }
 }
 
 fn column_ok(
@@ -755,16 +830,24 @@ fn column_ok(
     Ok(())
 }
 
+/// The checks of a control placed at `place`: its actions, its `needs` (for `create`, against the
+/// create form's action), the input keys it sends (against every action it may dispatch), the row
+/// and record references it can resolve there, and its form.
 fn control_ok(
     control: &Control,
     namespace: Option<&'static str>,
     known: &Known<'_>,
     resource: &Resource,
+    place: Place,
 ) -> Result<(), String> {
-    if matches!(control.kind, ControlKind::Create) && resource.create.is_none() {
-        return Err("missing create form".to_owned());
+    let mut actions = control.actions();
+    if matches!(control.kind, ControlKind::Create) {
+        let Some(form) = &resource.create else {
+            return Err("missing create form".to_owned());
+        };
+        actions.push(form.action);
     }
-    for action in control.actions() {
+    for action in actions {
         let entry = action_of(action, namespace, known)?;
         if let Some(needs) = &control.needs {
             for need in needs {
@@ -776,6 +859,42 @@ fn control_ok(
                 }
             }
         }
+        // The create form's own fields are checked with the form; `create` sends no input.
+        if matches!(control.kind, ControlKind::Create) {
+            continue;
+        }
+        // A `by` control leaves out the members named like the values of its other actions, as
+        // the admin does.
+        let others: Vec<&str> = control
+            .by
+            .iter()
+            .flat_map(|(_, by)| by.iter())
+            .filter(|(_, other)| *other != action)
+            .map(|(value, _)| *value)
+            .collect();
+        let inputs = properties(&entry.input_schema, &entry.input_schema);
+        if let Some((key, _)) = control
+            .input
+            .iter()
+            .find(|(key, _)| !others.contains(key) && !inputs.contains(*key))
+        {
+            return Err(format!("{key} is not an input of {action}"));
+        }
+    }
+    for (_, value) in &control.input {
+        match value {
+            Ref::Row(member) if !place.row => {
+                return Err(format!(
+                    "row member {member} is read by a control without a row"
+                ));
+            }
+            Ref::Record(member) if !place.record => {
+                return Err(format!(
+                    "record member {member} is read by a control outside a detail"
+                ));
+            }
+            _ => {}
+        }
     }
     if let Some(form) = &control.form {
         form_ok(form, namespace, known)?;
@@ -785,19 +904,37 @@ fn control_ok(
 
 fn form_ok(form: &Form, namespace: Option<&'static str>, known: &Known<'_>) -> Result<(), String> {
     let entry = action_of(form.action, namespace, known)?;
-    let inputs = properties(&entry.input_schema, &entry.input_schema);
-    let input_ok = |key: &str| -> Result<(), String> {
-        let first = key.split('.').next().unwrap_or(key);
-        if inputs.contains(first) {
-            Ok(())
-        } else {
-            Err(format!("{key} is not an input of {}", form.action))
-        }
-    };
-    if form.version.is_some() {
-        input_ok("base_version")?;
+    let root = &entry.input_schema;
+    if form.version.is_some() && !properties(root, root).contains("base_version") {
+        return Err(format!("base_version is not an input of {}", form.action));
     }
-    for field in &form.fields {
+    fields_ok(
+        &form.fields,
+        root,
+        &[root],
+        "",
+        form.action,
+        namespace,
+        known,
+    )
+}
+
+/// The checks of form fields whose input keys are members of the objects `schemas` describe (the
+/// action's input, a struct or the items of a list), with `prefix` naming the enclosing fields.
+fn fields_ok(
+    fields: &[FormField],
+    root: &Value,
+    schemas: &[&Value],
+    prefix: &str,
+    action: &str,
+    namespace: Option<&'static str>,
+    known: &Known<'_>,
+) -> Result<(), String> {
+    let inputs: BTreeSet<String> = schemas
+        .iter()
+        .flat_map(|schema| properties(root, schema))
+        .collect();
+    for field in fields {
         if let FieldKind::Type(field_type @ (FieldType::RichText | FieldType::Blocks)) = field.kind
         {
             return Err(format!(
@@ -805,9 +942,32 @@ fn form_ok(form: &Form, namespace: Option<&'static str>, known: &Known<'_>) -> R
                 field_type.wire()
             ));
         }
-        input_ok(field.input)?;
-        if let Some(Options::Read { name, .. }) = &field.options {
-            read_of(name, namespace, known)?;
+        let first = field.input.split('.').next().unwrap_or(field.input);
+        if !inputs.contains(first) {
+            return Err(format!(
+                "{prefix}{} is not an input of {action}",
+                field.input
+            ));
+        }
+        if let Some(options) = &field.options {
+            options_ok(options, namespace, known)?;
+        }
+        if !field.items.is_empty() {
+            let is_struct = matches!(field.kind, FieldKind::Type(FieldType::Struct));
+            let items: Vec<&Value> = schemas
+                .iter()
+                .flat_map(|schema| nested_schemas(root, schema, first, is_struct))
+                .collect();
+            let prefix = format!("{prefix}{first}.");
+            fields_ok(
+                &field.items,
+                root,
+                &items,
+                &prefix,
+                action,
+                namespace,
+                known,
+            )?;
         }
     }
     Ok(())
@@ -978,6 +1138,51 @@ fn properties(root: &Value, schema: &Value) -> BTreeSet<String> {
             for variant in variants {
                 out.extend(properties(root, variant));
             }
+        }
+    }
+    out
+}
+
+/// The object schemas for a struct or the rows of a list, through references and combinators.
+fn nested_schemas<'a>(
+    root: &'a Value,
+    schema: &'a Value,
+    key: &str,
+    is_struct: bool,
+) -> Vec<&'a Value> {
+    fn items_of<'a>(root: &'a Value, schema: &'a Value, out: &mut Vec<&'a Value>) {
+        let schema = resolve(root, schema);
+        if let Some(item) = schema.get("items") {
+            out.push(item);
+        }
+        for combinator in ["anyOf", "oneOf", "allOf"] {
+            for variant in schema
+                .get(combinator)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                items_of(root, variant, out);
+            }
+        }
+    }
+    let schema = resolve(root, schema);
+    let mut out = Vec::new();
+    if let Some(property) = schema.get("properties").and_then(|props| props.get(key)) {
+        if is_struct {
+            out.push(property);
+        } else {
+            items_of(root, property, &mut out);
+        }
+    }
+    for combinator in ["anyOf", "oneOf", "allOf"] {
+        for variant in schema
+            .get(combinator)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            out.extend(nested_schemas(root, variant, key, is_struct));
         }
     }
     out

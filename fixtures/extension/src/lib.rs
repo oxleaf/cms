@@ -142,9 +142,9 @@ fn both(english: &str, dutch: &str) -> Label {
 /// The resource `shop.variants`.
 fn variants(label: Text) -> Resource {
     let view = [Permission::Capability(Capability::Extension(VIEW))];
-    let delete = || {
+    let delete = |variant: Ref| {
         Control::dispatch("shop_variant_delete", ("Delete", "Verwijderen"))
-            .input("variant", Ref::Row("id"))
+            .input("variant", variant)
             .confirm(
                 Confirm::new(("Delete {sku}?", "{sku} verwijderen?"))
                     .confirm_label(("Delete", "Verwijderen"))
@@ -184,7 +184,7 @@ fn variants(label: Text) -> Resource {
                 .sort(["sku", "price"], "sku")
                 .header_control(Control::create().label(("Add variant", "Variant toevoegen")))
                 .row_control(edit(Ref::Row("id")))
-                .row_control(delete().success(Success::new().then(Then::RemoveRow)))
+                .row_control(delete(Ref::Row("id")).success(Success::new().then(Then::RemoveRow)))
                 .empty(("No variants yet.", "Nog geen varianten."))
                 .filtered_empty((
                     "No variants match these filters.",
@@ -223,7 +223,9 @@ fn variants(label: Text) -> Resource {
         .detail(
             Detail::read("shop_variant_get", "variant")
                 .header_control(edit(Ref::Record("id")))
-                .header_control(delete().success(Success::new().then(Then::ToIndex)))
+                .header_control(
+                    delete(Ref::Record("id")).success(Success::new().then(Then::ToIndex)),
+                )
                 .section(Section::Fields {
                     heading: None,
                     columns: vec![
@@ -380,6 +382,52 @@ async fn find(id: laravel::str::Uuid, text: &str) -> Result<VariantRow, Error> {
         .await
         .map_err(query_error)?
         .ok_or_else(|| not_found("variant", text))
+}
+
+/// `stale_version` for a save based on another version than the one `row` holds, naming who
+/// saved it last.
+async fn stale(id: laravel::str::Uuid, row: &VariantRow) -> Error {
+    let current = u64::try_from(row.version)
+        .ok()
+        .and_then(Version::new)
+        .unwrap_or(Version::FIRST);
+    let actor = last_actor(id, row.updated_at).await;
+    let at = row.updated_at.unwrap_or_else(oxleaf::clock::now);
+    Error::new(
+        ErrorKind::StaleVersion,
+        format!("The variant is at version {current}."),
+        ErrorData::StaleVersion {
+            current_version: current,
+            actor,
+            at,
+        },
+    )
+}
+
+/// `not_found` unless the leaf exists, is not in the trash, and the principal may edit it on a
+/// site of its group. `localizations` answers for every leaf without a permission check, so the
+/// answer for a leaf the principal may not edit is the one for a missing leaf.
+async fn editable_leaf(cx: &mut ActionCx<'_>, leaf: LeafId) -> Result<(), Error> {
+    let localizations = cx.tx().localizations(leaf).await.map_err(storage_error)?;
+    let missing = || not_found("leaf", &leaf.to_string());
+    if localizations.is_empty()
+        || localizations
+            .iter()
+            .any(|summary| summary.trashed_in.is_some())
+    {
+        return Err(missing());
+    }
+    for summary in &localizations {
+        if cx
+            .access()
+            .leaf(cx.principal(), LeafAction::Edit, leaf, &summary.site)
+            .await
+            .is_ok()
+        {
+            return Ok(());
+        }
+    }
+    Err(missing())
 }
 
 /// The problems of the values of a create or an update, as `validation_failed`.
@@ -566,21 +614,15 @@ impl Action for CreateVariant {
         destructive: false,
     };
 
+    /// The capability, and a leaf the principal may edit that is not in the trash.
     async fn authorize(&self, cx: &mut ActionCx<'_>) -> Result<(), Error> {
         cx.access()
             .capability(cx.principal(), MANAGE.into(), None)
-            .await
+            .await?;
+        editable_leaf(cx, self.leaf).await
     }
 
-    async fn validate(&self, cx: &mut ActionCx<'_>) -> Result<(), Error> {
-        let localizations = cx
-            .tx()
-            .localizations(self.leaf)
-            .await
-            .map_err(storage_error)?;
-        if localizations.is_empty() {
-            return Err(not_found("leaf", &self.leaf.to_string()));
-        }
+    async fn validate(&self, _cx: &mut ActionCx<'_>) -> Result<(), Error> {
         let mut problems = Vec::new();
         if !sku_form(&self.sku) {
             problems.push(problem("sku", SKU_INVALID));
@@ -618,7 +660,14 @@ impl Action for CreateVariant {
                 updated_at: now,
             })
             .await
-            .map_err(query_error)?;
+            .map_err(|error| {
+                // A second create with the same SKU that passed `validate` at the same time.
+                if laravel::db::is_unique_violation(&error) {
+                    validation_failed(vec![problem("sku", SKU_TAKEN)])
+                } else {
+                    query_error(error)
+                }
+            })?;
         let variant = Variant::from(find(id, &id.to_string()).await?);
         let event = VariantCreated {
             meta: EventMeta::new(Self::META.name, cx.principal(), now),
@@ -678,21 +727,7 @@ impl Action for UpdateVariant {
         let id = variant_id(&self.variant, "variant")?;
         let row = find(id, &self.variant).await?;
         if u64::try_from(row.version).ok() != Some(self.base_version) {
-            let current = u64::try_from(row.version)
-                .ok()
-                .and_then(Version::new)
-                .unwrap_or(Version::FIRST);
-            let actor = last_actor(id, row.updated_at).await;
-            let at = row.updated_at.unwrap_or_else(oxleaf::clock::now);
-            return Err(Error::new(
-                ErrorKind::StaleVersion,
-                format!("The variant is at version {current}."),
-                ErrorData::StaleVersion {
-                    current_version: current,
-                    actor,
-                    at,
-                },
-            ));
+            return Err(stale(id, &row).await);
         }
         let problems = value_problems(self.label.as_deref(), self.price);
         if problems.is_empty() {
@@ -702,9 +737,15 @@ impl Action for UpdateVariant {
         }
     }
 
+    /// Writes only when the row is still at the base version: a save that passed `validate` at
+    /// the same time as another one answers `stale_version` instead of overwriting it.
     async fn execute(self, cx: &mut ActionCx<'_>) -> Result<Outcome<Variant>, Error> {
         let id = variant_id(&self.variant, "variant")?;
         let row = find(id, &self.variant).await?;
+        let base = i64::try_from(self.base_version).unwrap_or(i64::MAX);
+        if row.version != base {
+            return Err(stale(id, &row).await);
+        }
         let mut changed: Vec<&str> = Vec::new();
         let label = self.label.unwrap_or_else(|| row.label.clone());
         if label != row.label {
@@ -722,17 +763,22 @@ impl Action for UpdateVariant {
             return Ok(Outcome::unchanged(Variant::from(row)));
         }
         let now = cx.now();
-        laravel::db::table(TABLE)
+        let written = laravel::db::table(TABLE)
             .filter(col("id").eq(id))
+            .filter(col("version").eq(base))
             .update(laravel::db::values! {
                 label: label.as_str(),
                 price: price,
                 active: active,
-                version: row.version + 1,
+                version: base + 1,
                 updated_at: now,
             })
             .await
             .map_err(query_error)?;
+        if written == 0 {
+            let current = find(id, &self.variant).await?;
+            return Err(stale(id, &current).await);
+        }
         let variant = Variant::from(find(id, &self.variant).await?);
         let event = VariantUpdated {
             meta: EventMeta::new(Self::META.name, cx.principal(), now),
@@ -918,7 +964,8 @@ pub struct VariantDetail {
     /// The variant.
     #[serde(flatten)]
     pub variant: Variant,
-    /// The leaf's title on the first site of its group.
+    /// The leaf's title on the first site of its group; empty when the principal may not view the
+    /// leaf there.
     pub leaf_title: String,
 }
 
@@ -967,12 +1014,21 @@ impl Read for VariantGet {
                     .and_then(|group| group.sites().first())
                     .map(|site| site.handle().to_owned())
             });
-            leaf_title = localizations
+            let summary = localizations
                 .iter()
                 .find(|summary| Some(&summary.site) == first_site.as_ref())
-                .or_else(|| localizations.first())
-                .map(|summary| summary.title.clone())
-                .unwrap_or_default();
+                .or_else(|| localizations.first());
+            // `storage()` answers for every leaf; the title shows only where the principal may
+            // view the leaf.
+            if let Some(summary) = summary
+                && cx
+                    .access()
+                    .leaf(cx.principal(), LeafAction::View, leaf, &summary.site)
+                    .await
+                    .is_ok()
+            {
+                leaf_title = summary.title.clone();
+            }
         }
         Ok(VariantDetail {
             variant,

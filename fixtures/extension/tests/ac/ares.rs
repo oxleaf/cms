@@ -76,6 +76,32 @@ async fn ac_ares_02_row_controls_carry_the_needs_of_their_actions() {
 }
 
 #[laravel::test]
+async fn the_detail_delete_sends_the_record_and_the_row_delete_the_row() {
+    let app = shop().await;
+
+    let described = describe(&app, "ada").await;
+    let variants = resource(&described, "shop.variants");
+    let delete = |controls: &Value| {
+        controls
+            .as_array()
+            .expect("controls")
+            .iter()
+            .find(|control| control["action"] == "shop_variant_delete")
+            .expect("a delete control")["input"]
+            .clone()
+    };
+
+    assert_eq!(
+        delete(&variants["detail"]["header_controls"]),
+        json!({ "variant": { "record": "id" } })
+    );
+    assert_eq!(
+        delete(&variants["index"]["row_controls"]),
+        json!({ "variant": { "row": "id" } })
+    );
+}
+
+#[laravel::test]
 async fn ac_ares_08_descriptions_are_no_read_no_command_and_no_tool() {
     oxleaf::testing::skip_unless_db!(Db::Sqlite);
     let app = shop().await;

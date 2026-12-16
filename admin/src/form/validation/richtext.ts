@@ -12,9 +12,13 @@ export interface RichTextProfile {
   link_types: readonly string[];
 }
 
-/** A structural problem (`validation.richText` with its reason and pointer) or a rule's key. */
+/**
+ * A structural problem (`validation.richText` with its reason and pointer; for an unknown node or
+ * mark also the types the field allows) or a rule's key.
+ */
 export type RichTextViolation =
-  { kind: "structure"; reason: string; at: string } | { kind: "rule"; key: string };
+  | { kind: "structure"; reason: string; at: string; allowed?: string }
+  | { kind: "rule"; key: string };
 
 type Group = "block" | "inline" | "none";
 type Content =
@@ -56,6 +60,11 @@ function typeOf(value: unknown): string | null {
 
 function structure(reason: string, at: string): RichTextViolation {
   return { kind: "structure", reason, at };
+}
+
+/** `unknown_node` or `unknown_mark` at `at`, with the comma-separated names the field allows. */
+function unknown(reason: string, at: string, allowed: readonly string[]): RichTextViolation {
+  return { kind: "structure", reason, at, allowed: allowed.join(", ") };
 }
 
 /** `content` or `marks`: missing is empty; anything but an array is `null`. */
@@ -127,7 +136,11 @@ export function richTextViolation(
     for (const mark of marks) {
       const type = isObject(mark) ? mark["type"] : undefined;
       if (typeof type !== "string" || !(MARKS as readonly string[]).includes(type)) {
-        return structure("unknown_mark", at);
+        return unknown(
+          "unknown_mark",
+          at,
+          MARKS.filter((name) => profile.marks.includes(name)),
+        );
       }
       if (!profile.marks.includes(type)) return structure("mark_not_allowed", at);
       if (type === "link") {
@@ -205,7 +218,13 @@ export function richTextViolation(
   ): RichTextViolation | null => {
     if (!isObject(raw)) return structure("invalid_content", at);
     const type = typeOf(raw);
-    if (type === null) return structure("unknown_node", at);
+    if (type === null) {
+      return unknown(
+        "unknown_node",
+        at,
+        Object.keys(NODES).filter((name) => name !== "doc" && allowedNode(name, profile)),
+      );
+    }
     if (!allowedNode(type, profile)) return structure("node_not_allowed", at);
     const children = array(raw, "content");
     if (children === null) return structure("invalid_content", at);

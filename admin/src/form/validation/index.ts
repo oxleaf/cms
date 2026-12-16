@@ -365,6 +365,7 @@ class Walk {
       this.report(path, "validation.richText", "save", {
         reason: violation.reason,
         at: violation.at,
+        ...(violation.allowed === undefined ? {} : { allowed: violation.allowed }),
       });
       return undefined;
     }

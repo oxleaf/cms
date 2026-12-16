@@ -4,8 +4,8 @@
 //! - [`Broken`] (`BrokenWith<BROKEN>`): namespace `broken`, label "Broken"; the capability
 //!   `broken.items.view` (install-wide); the reads `broken_item_list` (paged; items `{ id, name }`;
 //!   inputs `q`, `page`, `leaf`) and `broken_item_get` (input `item`), which return fixed rows; the
-//!   action `CreateItem` (`broken_item_create`; input `name`), which validates and returns without
-//!   writing; the resource `broken.items` over `broken_item_list` with the column `name`; in the
+//!   action `CreateItem` (`broken_item_create`; inputs `name`, `tag` and `tags`),
+//!   which validates and returns without writing; the resource `broken.items` over `broken_item_list` with the column `name`; in the
 //!   slot variants, a leaf slot `items` that one boot check refuses.
 //! - [`Zeta`]: namespace `zeta`, the capability `zeta.notes.view`, the read `zeta_note_list`
 //!   (paged) and the resource `zeta.notes`.
@@ -62,6 +62,26 @@ pub const SLOT_UNKNOWN_TYPE: u8 = 13;
 pub const SLOT_UNKNOWN_RESOURCE: u8 = 14;
 /// A leaf slot `items` whose leaf input is `parent`, which `broken_item_list` does not take.
 pub const SLOT_UNKNOWN_INPUT: u8 = 15;
+/// A create form with a list field `tags` whose item field is of type `rich-text`.
+pub const NESTED_RICH_TEXT: u8 = 16;
+/// A create form with a list field `tags` whose item field has the input `colour`.
+pub const NESTED_BAD_INPUT: u8 = 17;
+/// A detail over `broken_item_get` whose key input is `id`.
+pub const BAD_KEY_INPUT: u8 = 18;
+/// A row control that sends `colour` to `broken_item_create`.
+pub const BAD_CONTROL_INPUT: u8 = 19;
+/// A filter over `broken_item_list` whose options take their label from the member `title`.
+pub const BAD_OPTIONS_MEMBER: u8 = 20;
+/// A filter whose options are the enumeration family `colour`.
+pub const UNKNOWN_ENUM: u8 = 21;
+/// A create control that narrows to self-service, which `broken_item_create` does not need.
+pub const CREATE_NEEDS: u8 = 22;
+/// A detail header control that reads the row member `name`.
+pub const ROW_IN_DETAIL: u8 = 23;
+/// An index row control that reads the record member `name`.
+pub const RECORD_IN_INDEX: u8 = 24;
+/// A create form with a struct field `tag` whose member is `label`.
+pub const VALID_STRUCT: u8 = 25;
 
 /// `Broken` and its variants: each `V` is another Rust type.
 pub struct BrokenWith<const V: u8>;
@@ -96,7 +116,80 @@ impl<const V: u8> Extension for BrokenWith<V> {
             both("Name").into()
         };
         let base = items("items", header);
+        let create = || Form::create("broken_item_create").dialog(both("Add item"));
+        let leaf_filter = |options: Options| {
+            Resource::new("items", both("Items"))
+                .needs([Permission::Capability(ITEMS_VIEW.into())])
+                .index(
+                    Table::read("broken_item_list")
+                        .column(Column::text("name", both("Name")))
+                        .filter(Filter::combobox("leaf", both("Leaf"), options)),
+                )
+        };
+        let copy =
+            |name: Ref| Control::dispatch("broken_item_create", both("Copy")).input("name", name);
         let resource = match V {
+            VALID_STRUCT => base.create(create().field(
+                FormField::of(FieldType::Struct, "tag", both("Tag")).items([FormField::of(
+                    FieldType::Text,
+                    "label",
+                    both("Label"),
+                )]),
+            )),
+            NESTED_RICH_TEXT => base.create(create().field(
+                FormField::of(FieldType::List, "tags", both("Tags")).items([FormField::of(
+                    FieldType::RichText,
+                    "label",
+                    both("Label"),
+                )]),
+            )),
+            NESTED_BAD_INPUT => base.create(create().field(
+                FormField::of(FieldType::List, "tags", both("Tags")).items([FormField::of(
+                    FieldType::Text,
+                    "colour",
+                    both("Colour"),
+                )]),
+            )),
+            BAD_KEY_INPUT => base
+                .detail(Detail::read("broken_item_get", "id"))
+                .title("name"),
+            BAD_CONTROL_INPUT => Resource::new("items", both("Items"))
+                .needs([Permission::Capability(ITEMS_VIEW.into())])
+                .index(
+                    Table::read("broken_item_list")
+                        .column(Column::text("name", both("Name")))
+                        .row_control(
+                            Control::dispatch("broken_item_create", both("Copy"))
+                                .input("colour", Ref::Row("name")),
+                        ),
+                ),
+            BAD_OPTIONS_MEMBER => leaf_filter(Options::Read {
+                name: "broken_item_list",
+                input: Vec::new(),
+                value: "id",
+                label: "title",
+            }),
+            UNKNOWN_ENUM => leaf_filter(Options::Enum("colour")),
+            CREATE_NEEDS => Resource::new("items", both("Items"))
+                .needs([Permission::Capability(ITEMS_VIEW.into())])
+                .index(
+                    Table::read("broken_item_list")
+                        .column(Column::text("name", both("Name")))
+                        .header_control(Control::create().needs([Permission::SelfService])),
+                )
+                .create(create()),
+            ROW_IN_DETAIL => base
+                .detail(
+                    Detail::read("broken_item_get", "item").header_control(copy(Ref::Row("name"))),
+                )
+                .title("name"),
+            RECORD_IN_INDEX => Resource::new("items", both("Items"))
+                .needs([Permission::Capability(ITEMS_VIEW.into())])
+                .index(
+                    Table::read("broken_item_list")
+                        .column(Column::text("name", both("Name")))
+                        .row_control(copy(Ref::Record("name"))),
+                ),
             UNKNOWN_READ => Resource::new("items", both("Items"))
                 .needs([Permission::Capability(ITEMS_VIEW.into())])
                 .index(Table::read("broken_nope_list").column(Column::text("name", both("Name")))),
@@ -256,6 +349,16 @@ impl Read for ItemGet {
 #[serde(deny_unknown_fields)]
 pub struct CreateItem {
     pub name: String,
+    pub tag: Option<Tag>,
+    /// Tags with a label each, for the list field of the form variants.
+    pub tags: Option<Vec<Tag>>,
+}
+
+/// One tag of [`CreateItem`].
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Tag {
+    pub label: String,
 }
 
 impl Action for CreateItem {

@@ -79,7 +79,7 @@ impl Handle {
         })
     }
 
-    /// Refuses a Postgres older than 14 and a SQLite older than 3.35 or without FTS5. The check
+    /// Refuses a Postgres older than 16 and a SQLite older than 3.35 or without FTS5. The check
     /// is storage's bookkeeping, not counted.
     async fn ready(&self) -> Result<(), StorageError> {
         self.supported

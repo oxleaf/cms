@@ -42,7 +42,7 @@ Assets live on the named volume mounted at `/app/storage/app/oxleaf-assets` in e
 ## What the host must provide
 
 1. A way to run the app binary with environment variables, reachable on its port: the containers, which listen on `0.0.0.0:8000` (`SERVER_HOST`, `SERVER_PORT`).
-2. Postgres 14 or newer (the `postgres` service), or SQLite on a persistent volume with `DATABASE_URL=sqlite://<path>?mode=rwc&synchronous=full`. SQLite runs in WAL mode with `synchronous` `NORMAL`, under which a power loss can roll back the last commits; the `-wal` and `-shm` files next to the database belong to it and to its backup.
+2. Postgres 16 or newer (the `postgres` service), or SQLite on a persistent volume with `DATABASE_URL=sqlite://<path>?mode=rwc&synchronous=full`. SQLite runs in WAL mode with `synchronous` `NORMAL`, under which a power loss can roll back the last commits; the `-wal` and `-shm` files next to the database belong to it and to its backup.
 3. A public storage disk named `oxleaf-assets`: the volume, which the containers of one Docker host share, or an S3-compatible bucket (below). A deploy across several hosts needs the bucket.
 4. The deploy commands, run once per deploy from one instance: the `deploy` service.
 5. The scheduler: the `scheduler` service (`schedule:work`). Oxleaf's tasks are due at minutes 0 to 2 of every hour; scheduled content goes live on the first request after its time without waiting for them (see Scheduled changes on the minute).

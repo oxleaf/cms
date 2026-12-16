@@ -97,7 +97,7 @@ pub use crate::search::AssetSearchDoc;
 /// Storage>`.
 ///
 /// It opens no connection: the database's version is checked on first use, and a Postgres older
-/// than 14 or a SQLite older than 3.35 (or without FTS5) then answers
+/// than 16 or a SQLite older than 3.35 (or without FTS5) then answers
 /// `StorageError::UnsupportedDatabase`.
 ///
 /// # Errors

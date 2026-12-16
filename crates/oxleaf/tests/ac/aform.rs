@@ -401,7 +401,11 @@ async fn ac_aform_14_the_validation_vectors_hold_the_problems_of_the_validator()
                     &path_of(&["blocks", "uid.aboutText", "body"]),
                     "validation.richText",
                     "save",
-                    json!({ "at": "/content/0", "reason": "unknown_node" }),
+                    json!({
+                        "at": "/content/0",
+                        "reason": "unknown_node",
+                        "allowed": "paragraph, heading, bulletList, orderedList, listItem, blockquote, hardBreak, text"
+                    }),
                 ),
                 problem(
                     &path_of(&[
@@ -493,7 +497,11 @@ async fn ac_aform_14_the_validation_vectors_hold_the_problems_of_the_validator()
                     ]),
                     "validation.richText",
                     "save",
-                    json!({ "at": "/content/0/content/0", "reason": "unknown_mark" }),
+                    json!({
+                        "at": "/content/0/content/0",
+                        "reason": "unknown_mark",
+                        "allowed": "link, bold, italic"
+                    }),
                 ),
                 problem(
                     &path_of(&[

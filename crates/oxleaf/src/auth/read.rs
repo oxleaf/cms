@@ -691,7 +691,8 @@ pub(crate) async fn admin_language_of(
 
 /// The actors an audit log filters by: every user by name (`kind` `user`, `label` the name), then
 /// each user's agent tokens in that order (`kind` `token`, `label` "{token} ({owner})"), newest
-/// first per user. Needs the capability `audit.view`.
+/// first per user. Needs the capability `audit.view`. Two queries, whatever the number of users:
+/// the users, then every token.
 ///
 /// # Errors
 ///
@@ -711,8 +712,12 @@ pub(crate) async fn audit_actors(
         .iter()
         .map(|user| serde_json::json!({ "value": user.id, "label": user.name, "kind": "user" }))
         .collect();
+    let mut tokens: std::collections::HashMap<_, Vec<_>> = std::collections::HashMap::new();
+    for token in super::token::list_all_in(&mut exec).await? {
+        tokens.entry(token.owner).or_default().push(token);
+    }
     for user in &users {
-        for token in super::token::list_by_owner_in(&mut exec, user.id).await? {
+        for token in tokens.remove(&user.id).unwrap_or_default() {
             items.push(serde_json::json!({
                 "value": token.id,
                 "label": format!("{} ({})", token.name, user.name),

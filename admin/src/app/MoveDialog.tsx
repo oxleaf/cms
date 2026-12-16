@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useData } from "../data/context";
-import { slugClashes } from "../data/errors";
+import { moveRefusal, slugClashes } from "../data/errors";
 import { contentTypeOf, useSchema, siteOf } from "../data/schema";
 import { useSessionStore } from "../data/session";
 import { t } from "../i18n";
@@ -161,8 +161,10 @@ export function MoveDialog({
   const previewKey = parentId === null ? null : `${parentId}|${positionKey}`;
   const current = preview !== null && preview.key === previewKey ? preview : null;
   const changes = current !== null && "changes" in current ? current.changes : null;
-  // The error `MoveLeaf` would fail with: a `slug_taken` refusal has a UX text and its paths.
+  // The error `MoveLeaf` would fail with: a `slug_taken` refusal has a UX text and its paths, and
+  // the refusals of `moveRefusal` say why and what to do (UX 5.4).
   const clashes = current !== null && "failure" in current ? slugClashes(current.failure) : null;
+  const refused = current !== null && "failure" in current ? moveRefusal(current.failure) : null;
   // Any other failure: a refusal shows its text, a transient failure offers "Try again" (11.1).
   const refusal = current !== null && "failure" in current ? readFailure(current.failure) : null;
   const readPreview = useCallback(
@@ -235,8 +237,38 @@ export function MoveDialog({
     parent === null
       ? null
       : { value: parent.leaf, label: parent.title === "" ? t("common.untitled") : parent.title };
+  const parentTitle =
+    parent === null ? "" : parent.title === "" ? t("common.untitled") : parent.title;
+  const explained =
+    refused === null ? null : (
+      <div role="alert" className="flex flex-col gap-1">
+        <p className="text-sm text-danger">
+          {refused.reason === "parent_not_enabled"
+            ? t("move.parentNotEnabled", {
+                parent: parentTitle,
+                sites: refused.sites.map(siteName).join(", "),
+              })
+            : refused.reason === "parent_trashed"
+              ? t("move.parentTrashed", { parent: refused.label ?? parentTitle })
+              : refused.reason === "path_reserved"
+                ? t("move.pathReserved")
+                : t("move.pathTooLong")}
+        </p>
+        {"paths" in refused ? (
+          <ul className="flex flex-col gap-1 text-sm text-text">
+            {refused.paths.map((entry) => (
+              <li key={`${entry.site}-${entry.path}`}>
+                {siteName(entry.site)}: {entry.path}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
+    );
   const failure =
-    refusal === null ? null : clashes === null ? (
+    refusal === null ? null : explained !== null ? (
+      explained
+    ) : clashes === null ? (
       <ReadFailureAlert failure={refusal} onRetry={retry} />
     ) : (
       <div role="alert" className="flex flex-col gap-1">

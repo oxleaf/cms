@@ -153,7 +153,9 @@ impl ActionCx<'_> {
         &self.runtime.access
     }
 
-    /// The action's one transaction (`oxleaf::storage::Tx`).
+    /// The action's one transaction (`oxleaf::storage::Tx`). Its reads answer for every leaf and
+    /// site, without a permission check: an action checks a leaf it names with
+    /// [`access`](Self::access).
     pub fn tx(&mut self) -> &mut Tx {
         self.tx
     }

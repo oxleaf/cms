@@ -151,14 +151,17 @@ export function DeleteLeafDialog({
             }}
           />
         ) : blocked ? (
-          // The rows the user may view; `total` above also counts the others.
+          // The rows the user may view, at most 50; `total` counts every place, so the list's
+          // "and {count} more" counts the places it leaves out from it.
           check.blocking.length === 0 ? undefined : (
             <div className="flex flex-col gap-2">
               <p className="text-base font-medium text-text">{t("leaf.usedIn")}</p>
               <UsageList
+                total={check.total}
                 entries={check.blocking.flatMap((row) =>
                   row.paths.map((path) => ({
                     key: `${row.leaf}-${row.site}-${path.field_path}`,
+                    place: `${row.leaf}-${row.site}`,
                     to: `/admin/sites/${row.site}/leaves/${row.leaf}`,
                     label: `${row.title === "" ? t("common.untitled") : row.title} · ${siteName(row.site)} · ${usageLabel(schema, row.content_type, path.schema_path, language)}`,
                   })),

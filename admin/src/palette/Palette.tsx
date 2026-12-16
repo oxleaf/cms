@@ -289,9 +289,11 @@ function PaletteBody({
   if (schema !== null && place !== null && site !== null && session !== null) {
     const list = actions;
     const seen = new Set<string>();
-    const add = (id: string, label: string, run: () => void) => {
-      if (seen.has(label)) return;
-      seen.add(label);
+    // One action per `key`: by default its label, so "Add {type}" of two panels with one type is
+    // offered once.
+    const add = (id: string, label: string, run: () => void, key = label) => {
+      if (seen.has(key)) return;
+      seen.add(key);
       list.push({ kind: "action", id: `action:${id}`, label, run });
     };
     const viewable = new Set(viewablePanels(session, site));
@@ -337,14 +339,34 @@ function PaletteBody({
     add("shortcuts", t("nav.shortcuts"), () => {
       onShortcuts();
     });
+    // "Switch to {site}" per accessible site, one per site; a site name that more than one
+    // accessible site has is named with its group, as "{group} – {site}".
+    const accessible = new Set(session.access.sites.map((entry) => entry.site));
+    const named = new Map<string, number>();
     for (const group of schema.site_groups) {
       for (const candidate of group.sites) {
-        if (candidate.handle === site) continue;
-        if (!session.access.sites.some((entry) => entry.site === candidate.handle)) continue;
-        add(`switch-${candidate.handle}`, t("search.switchTo", { site: candidate.name }), () => {
-          const navigating = switchSite(candidate.handle);
-          onClose(navigating);
-        });
+        if (accessible.has(candidate.handle)) {
+          named.set(candidate.name, (named.get(candidate.name) ?? 0) + 1);
+        }
+      }
+    }
+    for (const group of schema.site_groups) {
+      for (const candidate of group.sites) {
+        if (candidate.handle === site || !accessible.has(candidate.handle)) continue;
+        const name =
+          (named.get(candidate.name) ?? 0) > 1
+            ? t("widget.scopes.site", { group: group.name, site: candidate.name })
+            : candidate.name;
+        const id = `switch-${candidate.handle}`;
+        add(
+          id,
+          t("search.switchTo", { site: name }),
+          () => {
+            const navigating = switchSite(candidate.handle);
+            onClose(navigating);
+          },
+          id,
+        );
       }
     }
     add("sign-out", t("nav.signOut"), () => {

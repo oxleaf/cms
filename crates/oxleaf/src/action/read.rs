@@ -105,7 +105,9 @@ impl ReadCx<'_> {
         &self.runtime.access
     }
 
-    /// Committed content, read through the storage contract.
+    /// Committed content, read through the storage contract. It answers for every leaf and site,
+    /// without a permission check: a read that returns what it finds here checks the principal
+    /// with [`access`](Self::access) first.
     #[must_use]
     pub fn storage(&self) -> &dyn StorageRead {
         &*self.runtime.storage
