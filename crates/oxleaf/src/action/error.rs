@@ -2,6 +2,7 @@
 //! its JSON form, and the HTTP status and the CLI exit code of each kind.
 
 use std::fmt;
+use std::sync::Arc;
 
 use laravel::time::Timestamp;
 use serde_json::{Map, Value, json};
@@ -19,6 +20,19 @@ pub struct Error {
     pub message: String,
     /// The payload of the kind; [`ErrorData::None`] when the kind carries none.
     pub data: ErrorData,
+    /// The framework's error an `internal` error was made from with [`Error::framework`].
+    framework: Option<FrameworkError>,
+}
+
+/// The framework's error an [`Error`] keeps for the framework's error handler. Two are equal when
+/// they are the same error, so an [`Error`] equals its clone.
+#[derive(Clone, Debug)]
+struct FrameworkError(Arc<laravel::Error>);
+
+impl PartialEq for FrameworkError {
+    fn eq(&self, other: &FrameworkError) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 /// The error kinds.
@@ -209,6 +223,22 @@ impl Error {
             kind,
             message: message.into(),
             data,
+            framework: None,
+        }
+    }
+
+    /// An `internal` error that keeps a failure of the framework, such as the located
+    /// `TemplateError` of a view, whose message becomes the cause. [`into_http`](Self::into_http)
+    /// hands that error back to the framework unchanged, so it is reported once and a request in
+    /// debug mode gets the framework's debug page (for a view, its source around the line); in
+    /// production the answer is the framework's plain 500.
+    #[must_use]
+    pub fn framework(error: laravel::Error) -> Error {
+        Error {
+            kind: ErrorKind::Internal,
+            message: format!("{error:#}"),
+            data: ErrorData::None,
+            framework: Some(FrameworkError(Arc::new(error))),
         }
     }
 
@@ -314,8 +344,17 @@ impl Error {
     /// registers answers a request that expects JSON with [`to_json`](Self::to_json).
     ///
     /// An `internal` error that still holds its cause writes the cause to the framework's log here
-    /// and goes on as `Internal error.`; the framework does not report Oxleaf errors itself.
-    pub fn into_http(self) -> laravel::Error {
+    /// and goes on as `Internal error.`; the framework does not report Oxleaf errors itself. An
+    /// error made with [`framework`](Self::framework) is the framework's error again, which the
+    /// framework reports and renders itself.
+    pub fn into_http(mut self) -> laravel::Error {
+        if let Some(FrameworkError(error)) = self.framework.take() {
+            // A clone that still holds the error leaves it shared: then the cause is logged as
+            // Oxleaf's own, below.
+            if let Ok(error) = Arc::try_unwrap(error) {
+                return error;
+            }
+        }
         let error = self.concealed();
         let retry_after = match error.data {
             ErrorData::RateLimited {

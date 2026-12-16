@@ -68,18 +68,13 @@ pub struct MinijinjaRenderer {
 }
 
 impl MinijinjaRenderer {
-    /// The view `page` rendered with the members of `props` as its variables.
+    /// The view `page` rendered with the members of `props` as its variables. A failure keeps the
+    /// framework's error, which names the view file and line, for its debug page.
     fn render_view(page: &str, props: &impl Serialize) -> Result<Response, Error> {
         laravel::view::view(page, props)
             .render()
             .map(laravel::view::Html::into_response)
-            .map_err(|error| {
-                Error::new(
-                    ErrorKind::Internal,
-                    format!("the view `{page}` did not render: {error:#}"),
-                    ErrorData::None,
-                )
-            })
+            .map_err(Error::framework)
     }
 }
 
