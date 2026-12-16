@@ -1530,3 +1530,46 @@ pub(crate) fn hidden(token: &str, live: &str) -> String {
         live.strip_prefix("assets/").expect("a live key")
     )
 }
+
+#[laravel::test]
+async fn the_trash_events_name_the_descendants_that_moved_with_a_leaf() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let created = app
+        .as_user("ada")
+        .dispatch_json(
+            "leaf_create",
+            json!({
+                "site": "demo-en",
+                "content_type": "page",
+                "parent": id("leaf.services"),
+                "fields": { "title": "Below services" }
+            }),
+        )
+        .await
+        .expect("ada creates a child of the services");
+    let child = created["leaf"].clone();
+
+    delete_as(&app, "ada", "leaf.services")
+        .await
+        .expect("ada deletes the services");
+    restore_as(&app, "ada", "leaf.services")
+        .await
+        .expect("ada restores them");
+    delete_as(&app, "ada", "leaf.services")
+        .await
+        .expect("ada deletes them again");
+    app.as_user("ada")
+        .dispatch_json("trash_empty", json!({}))
+        .await
+        .expect("ada empties the trash");
+
+    let trashed = events_named(&app, "LeafTrashed");
+    let restored = events_named(&app, "LeafRestored");
+    let emptied = events_named(&app, "TrashEmptied");
+    assert_eq!(trashed.len(), 2, "{trashed:#?}");
+    for event in &trashed {
+        assert_eq!(event["descendants"], json!([child]), "{event:#}");
+    }
+    assert_eq!(restored[0]["descendants"], json!([child]));
+    assert_eq!(emptied[0]["descendants"], json!([child]));
+}

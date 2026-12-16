@@ -127,6 +127,11 @@ impl Action for RestoreLeaf {
             leaf,
             site_group: site_group.clone(),
             child_count,
+            descendants: restored
+                .iter()
+                .copied()
+                .filter(|entry| *entry != leaf)
+                .collect(),
         };
         let audit = AuditDraft {
             target: Some(AuditTargetDraft {
