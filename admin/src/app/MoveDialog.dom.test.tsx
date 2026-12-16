@@ -174,8 +174,7 @@ test("a move the preview refuses as parent_trashed shows the refusal without Try
   const dialog = await screen.findByRole("dialog", { name: "Move Team" });
 
   const alert = await within(dialog).findByRole("alert");
-  expect(alert.textContent).toContain("This can't be done right now.");
-  expect(alert.textContent).not.toContain("Something went wrong");
+  expect(alert.textContent).toBe("Home is in the trash. Choose another parent.");
   expect(within(alert).queryByRole("button", { name: "Try again" })).toBeNull();
   expect(within(dialog).getByRole("button", { name: "Move" })).toHaveProperty("disabled", true);
   expect(previews(data)).toBe(1);
@@ -205,4 +204,55 @@ test("a move preview refused for permission says so without Try again and reads 
     expect(session.get()).toBe(AFTER);
   });
   expect(moves(data)).toBe(0);
+});
+
+/** The alert of the dialog when `move_preview` refuses with a conflict of `reason`. */
+async function refusedWith(reason: string, details: Record<string, unknown>): Promise<HTMLElement> {
+  renderDialog({
+    move_preview: () =>
+      Promise.reject(new AdminError("conflict", 409, "Refused.", { reason, details })),
+  });
+  const dialog = await screen.findByRole("dialog", { name: "Move Team" });
+  const alert = await within(dialog).findByRole("alert");
+  expect(within(alert).queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(within(dialog).getByRole("button", { name: "Move" })).toHaveProperty("disabled", true);
+  return alert;
+}
+
+test("a parent missing on a site of the group says where and what to do", async () => {
+  const alert = await refusedWith("parent_not_enabled", { sites: ["demo-nl"] });
+
+  expect(alert.textContent).toBe(
+    "Home isn't on Nederlands. Enable it there first, or choose another parent.",
+  );
+});
+
+test("a reserved URL names the path per site", async () => {
+  const alert = await refusedWith("path_reserved", {
+    paths: [{ leaf: TEAM.leaf, site: "demo-en", path: "/admin" }],
+  });
+
+  expect(alert.querySelector("p")?.textContent).toBe(
+    "This URL is reserved. Choose another parent or another slug.",
+  );
+  expect(within(alert).getByRole("listitem").textContent).toBe("English: /admin");
+});
+
+test("a URL that is too long names the path per site", async () => {
+  const long = `/${"a".repeat(1030)}`;
+  const alert = await refusedWith("path_too_long", {
+    paths: [
+      { leaf: TEAM.leaf, site: "demo-en", path: long },
+      { leaf: TEAM.leaf, site: "demo-nl", path: long },
+    ],
+  });
+
+  expect(alert.querySelector("p")?.textContent).toBe(
+    "This URL is too long. Choose another parent or a shorter slug.",
+  );
+  expect(
+    within(alert)
+      .getAllByRole("listitem")
+      .map((item) => item.textContent),
+  ).toEqual([`English: ${long}`, `Nederlands: ${long}`]);
 });

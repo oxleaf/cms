@@ -183,6 +183,47 @@ export function slugClashes(error: unknown): SlugClash[] | null {
   );
 }
 
+/** A move refused for a reason the move dialog explains (UX 5.4): what it names. */
+export type MoveRefusal =
+  | { reason: "parent_not_enabled"; sites: string[] }
+  | { reason: "parent_trashed"; label: string | null }
+  | { reason: "path_reserved" | "path_too_long"; paths: SlugClash[] };
+
+/**
+ * The refusal of `move_preview` or `leaf_move` that the move dialog explains (multisite.md 4.3,
+ * checks 2, 9, 11 and 12); `null` for any other error.
+ */
+export function moveRefusal(error: unknown): MoveRefusal | null {
+  if (!(error instanceof AdminError) || error.kind !== "conflict") return null;
+  const reason = conflictReason(error);
+  const details = isRecord(error.payload["details"]) ? error.payload["details"] : {};
+  switch (reason) {
+    case "parent_not_enabled": {
+      const sites = Array.isArray(details["sites"]) ? details["sites"] : [];
+      return {
+        reason,
+        sites: sites.filter((site: unknown): site is string => typeof site === "string"),
+      };
+    }
+    case "parent_trashed":
+      return { reason, label: typeof details["label"] === "string" ? details["label"] : null };
+    case "path_reserved":
+    case "path_too_long": {
+      const list = Array.isArray(details["paths"]) ? details["paths"] : [];
+      return {
+        reason,
+        paths: list.flatMap((entry: unknown) =>
+          isRecord(entry) && typeof entry["site"] === "string" && typeof entry["path"] === "string"
+            ? [{ site: entry["site"], path: entry["path"] }]
+            : [],
+        ),
+      };
+    }
+    default:
+      return null;
+  }
+}
+
 /** What a failed screen load shows. */
 export type ScreenErrorView = "sign_in" | "denied" | "not_found" | "not_allowed" | "load";
 
