@@ -1,11 +1,15 @@
 //! The extension in the admin's data: its sidebar group, the site's override, its labels and its
 //! MCP tools.
 
+use fixture_extension::{CreateVariant, UpdateVariant};
+use oxleaf::action::{ErrorData, Principal};
 use oxleaf::auth::CreateToken;
+use oxleaf::id::{LeafId, UserId};
+use oxleaf::{Error, ErrorKind};
 use serde_json::{Value, json};
 
 use crate::support::zeta::Zeta;
-use crate::support::{ada_in_dutch, describe, get, resource, shop, shop_with};
+use crate::support::{ada_in_dutch, create_variant, describe, get, resource, shop, shop_with};
 
 /// The namespaces of `data.nav`, in order.
 fn nav_namespaces(described: &Value) -> Vec<String> {
@@ -282,4 +286,146 @@ async fn ac_aext_15_tokens_list_the_shop_tools_their_scopes_carry() {
         })
         .count();
     assert_eq!(listed_actions, 2, "create and update: {bot_names:?}");
+}
+
+/// `UpdateVariant` of a variant on `base_version` with a new label.
+fn relabel(variant: &str, base_version: u64, label: &str) -> UpdateVariant {
+    UpdateVariant {
+        variant: variant.to_owned(),
+        base_version,
+        label: Some(label.to_owned()),
+        price: None,
+        active: None,
+    }
+}
+
+/// `CreateVariant` of a SKU on a leaf of the seed.
+fn new_variant(app: &oxleaf::testing::TestApp, leaf: &str, sku: &str) -> CreateVariant {
+    CreateVariant {
+        leaf: LeafId::from_uuid(app.id(leaf)).expect("never nil"),
+        sku: sku.to_owned(),
+        label: String::new(),
+        price: 100,
+        active: true,
+    }
+}
+
+/// The keys of the problems of a `validation_failed` error.
+fn problem_keys(error: &Error) -> Vec<String> {
+    match &error.data {
+        ErrorData::ValidationFailed { problems } => {
+            problems.iter().map(|problem| problem.key.clone()).collect()
+        }
+        other => panic!("not validation_failed: {error:?} {other:?}"),
+    }
+}
+
+#[laravel::test]
+async fn ac_aext_21_of_two_saves_on_one_version_one_is_stale() {
+    let app = shop().await;
+    let variant = create_variant(&app, "leaf.helloOxleaf", "HO-RED", 1999, true).await;
+    // Two requests of one user: only an administrator holds the shop's capabilities here.
+    let ada = app.as_user("ada");
+    let again = app.as_user("ada");
+
+    let (first, second) = laravel::task::join!(
+        ada.dispatch(relabel(&variant.id, 1, "By Ada")),
+        again.dispatch(relabel(&variant.id, 1, "Again"))
+    );
+
+    let (saved, refused): (Vec<_>, Vec<_>) = [first, second].into_iter().partition(Result::is_ok);
+    assert_eq!(saved.len(), 1, "{saved:?} {refused:?}");
+    let error = refused
+        .into_iter()
+        .next()
+        .and_then(Result::err)
+        .expect("one save is refused");
+    assert_eq!(error.kind, ErrorKind::StaleVersion, "{error:?}");
+    let saved = saved
+        .into_iter()
+        .next()
+        .and_then(Result::ok)
+        .expect("one save");
+    assert_eq!(saved.version, 2);
+}
+
+#[laravel::test]
+async fn ac_aext_22_of_two_creates_with_one_sku_one_is_refused_as_taken() {
+    let app = shop().await;
+    // Two requests of one user: only an administrator holds the shop's capabilities here.
+    let ada = app.as_user("ada");
+    let again = app.as_user("ada");
+
+    let (first, second) = laravel::task::join!(
+        ada.dispatch(new_variant(&app, "leaf.helloOxleaf", "HO-TWIN")),
+        again.dispatch(new_variant(&app, "leaf.helloOxleaf", "HO-TWIN"))
+    );
+
+    let (made, refused): (Vec<_>, Vec<_>) = [first, second].into_iter().partition(Result::is_ok);
+    assert_eq!(made.len(), 1, "{made:?} {refused:?}");
+    let error = refused
+        .into_iter()
+        .next()
+        .and_then(Result::err)
+        .expect("one create is refused");
+    assert_eq!(error.kind, ErrorKind::ValidationFailed, "{error:?}");
+    assert_eq!(problem_keys(&error), ["shop.sku.taken"]);
+}
+
+#[laravel::test]
+async fn ac_aext_23_a_scoped_token_reads_and_writes_only_leaves_of_its_sites() {
+    let app = shop().await;
+    let variant = create_variant(&app, "leaf.helloOxleaf", "HO-RED", 1999, true).await;
+    let created = app
+        .as_user("ada")
+        .dispatch(CreateToken {
+            name: "Brand B bot".to_owned(),
+            expires_in_days: None,
+            scopes: serde_json::from_value(json!({ "brand-b-en": ["view", "edit"] }))
+                .expect("scopes"),
+        })
+        .await
+        .expect("ada creates a token");
+    let ada = UserId::from_uuid(app.id("user.ada")).expect("never nil");
+    let bot = app.as_principal(Principal::mcp(created.token, ada));
+
+    let as_bot = bot
+        .read_json("shop_variant_get", json!({ "variant": variant.id }))
+        .await
+        .expect("the bot reads the variant");
+    let as_ada = app
+        .as_user("ada")
+        .read_json("shop_variant_get", json!({ "variant": variant.id }))
+        .await
+        .expect("ada reads the variant");
+    let elsewhere = bot
+        .dispatch(new_variant(&app, "leaf.helloOxleaf", "HO-BOT"))
+        .await;
+    let own = bot
+        .dispatch(new_variant(&app, "leaf.bAbout", "BB-BOT"))
+        .await;
+
+    assert_eq!(as_bot["leaf_title"], "");
+    assert_eq!(as_ada["leaf_title"], "Hello Oxleaf");
+    let error = elsewhere.expect_err("a leaf of another site group");
+    assert_eq!(error.kind, ErrorKind::NotFound, "{error:?}");
+    assert!(own.is_ok(), "{own:?}");
+}
+
+#[laravel::test]
+async fn ac_aext_24_a_variant_is_never_added_to_a_leaf_in_the_trash() {
+    let app = shop().await;
+    let news = app.id("leaf.bNews").to_string();
+    app.as_user("ada")
+        .dispatch_json("leaf_delete", json!({ "leaf": news }))
+        .await
+        .expect("ada moves the leaf to the trash");
+
+    let trashed = app
+        .as_user("ada")
+        .dispatch(new_variant(&app, "leaf.bNews", "BB-NEWS"))
+        .await;
+
+    let error = trashed.expect_err("a leaf in the trash");
+    assert_eq!(error.kind, ErrorKind::NotFound, "{error:?}");
 }
