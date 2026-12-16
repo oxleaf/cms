@@ -6,9 +6,8 @@
 //! copies the template `empty_<key>`, an app built from `Fixture::Ux` the template `ux_<key>`, one
 //! built from `Fixture::Bench10k` the template `bench_10k_<key>`.
 //!
-//! A seed's template also has the seed's asset disk content, the directory
-//! `target/harness/templates/<seed>_<key>.assets/`, which a test's asset directory starts as a copy
-//! of. The template `empty_<key>` has none: its apps start with an empty asset directory.
+//! Each test copies its seed's assets from `target/harness/templates/<seed>_<key>.assets/<db>/`.
+//! Apps without a seed start with an empty asset directory.
 //!
 //! | | Template | One test's database | A benchmark's database |
 //! |---|---|---|---|
@@ -76,8 +75,7 @@ pub(crate) struct TestDb {
     db: Db,
     id: String,
     place: Place,
-    /// The asset disk content of the seed's template: `<seed>_<key>.assets/`; `None` without a
-    /// seed.
+    /// The asset directory of this database's template, or `None` without a seed.
     assets: Option<PathBuf>,
 }
 
@@ -99,7 +97,7 @@ impl TestDb {
     pub(crate) async fn create(db: Db, seed: Option<Fixture>, purpose: Purpose) -> Self {
         let key = paths::template_key();
         let name = seed.map_or(EMPTY_SEED, Fixture::template_name);
-        let assets = seed.map(|_| assets_template(name, key));
+        let assets = seed.map(|_| assets_template(db, name, key));
         match db {
             Db::Sqlite => {
                 report_version(db, sqlite_version).await;
@@ -382,7 +380,6 @@ fn remove_stale_files(templates: &Path, seed: &str, own: &str) {
         remove_sqlite_files(&templates.join(format!("{stem}.sqlite")));
         remove_sqlite_files(&templates.join(format!("{stem}.sqlite.build")));
         let _ = std::fs::remove_dir_all(templates.join(format!("{stem}.assets")));
-        let _ = std::fs::remove_dir_all(templates.join(format!("{stem}.assets.build")));
         // Last: without its lock file, what is left of this key anywhere counts as stale.
         let _ = std::fs::remove_file(lock_path(templates, seed, &other));
     }
@@ -419,19 +416,20 @@ async fn remove_stale_databases(connection: &Connection, templates: &Path, seed:
     }
 }
 
-/// The asset disk content of a seed's template: `target/harness/templates/<seed>_<key>.assets/`.
-fn assets_template(seed: &str, key: &str) -> PathBuf {
-    paths::harness_subdirectory("templates").join(format!("{seed}_{key}.assets"))
+/// A parity test can build the SQLite template while another test copies the Postgres assets.
+fn assets_template(db: Db, seed: &str, key: &str) -> PathBuf {
+    paths::harness_subdirectory("templates")
+        .join(format!("{seed}_{key}.assets"))
+        .join(db.name())
 }
 
-/// Fills a new template database: every migration, then the seed's content, whose asset disk
-/// content goes to `<seed>_<key>.assets/`. The asset directory is built under another name and
-/// renamed before the database is, so a template database that exists always has its assets.
+/// Runs the migrations and loads the seed. Publish the assets before the database so a test
+/// that finds the completed database can copy its assets immediately.
 async fn build_template(db: Db, url: &str, seed: Option<Fixture>, name: &str, key: &str) {
     super::app::migrate(db, url).await;
     if let Some(seed) = seed {
-        let assets = assets_template(name, key);
-        let building = assets.with_extension("assets.build");
+        let assets = assets_template(db, name, key);
+        let building = assets.with_extension("build");
         let _ = std::fs::remove_dir_all(&building);
         let _ = std::fs::remove_dir_all(&assets);
         std::fs::create_dir_all(&building)
@@ -1078,6 +1076,21 @@ mod tests {
             .iter()
             .map(|row| row.try_get::<String>("name").expect("a name"))
             .collect()
+    }
+
+    #[laravel::test]
+    async fn the_two_databases_keep_separate_assets_for_the_same_seed() {
+        crate::testing::skip_unless_db!(Db::Postgres);
+        let postgres = TestDb::create(Db::Postgres, Some(Fixture::Ux), Purpose::Test).await;
+        let sqlite = TestDb::create(Db::Sqlite, Some(Fixture::Ux), Purpose::Test).await;
+
+        let postgres = postgres.assets_template().expect("the Postgres assets");
+        let sqlite = sqlite.assets_template().expect("the SQLite assets");
+        assert_ne!(postgres, sqlite);
+        let hero = crate::testing::fixture_id("asset.heroMountains");
+        let original = format!("assets/{hero}/hero-mountains.jpg");
+        assert!(postgres.join(&original).is_file());
+        assert!(sqlite.join(&original).is_file());
     }
 
     #[laravel::test]
