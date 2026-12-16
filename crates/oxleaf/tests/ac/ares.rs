@@ -117,6 +117,13 @@ async fn ac_ares_06_names_rich_text_and_texts_without_dutch_stop_the_boot() {
 }
 
 #[laravel::test]
+async fn a_resource_with_a_valid_struct_field_boots() {
+    boot_with::<BrokenWith<{ broken::VALID_STRUCT }>>()
+        .await
+        .unwrap_or_else(|failure| panic!("{}", failure.message));
+}
+
+#[laravel::test]
 async fn ac_ares_25_nested_fields_key_inputs_control_inputs_options_and_references_are_checked() {
     let nested_rich_text = boot_failure::<BrokenWith<{ broken::NESTED_RICH_TEXT }>>().await;
     let nested_input = boot_failure::<BrokenWith<{ broken::NESTED_BAD_INPUT }>>().await;

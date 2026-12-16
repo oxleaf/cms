@@ -4,7 +4,7 @@
 //! - [`Broken`] (`BrokenWith<BROKEN>`): namespace `broken`, label "Broken"; the capability
 //!   `broken.items.view` (install-wide); the reads `broken_item_list` (paged; items `{ id, name }`;
 //!   inputs `q`, `page`, `leaf`) and `broken_item_get` (input `item`), which return fixed rows; the
-//!   action `CreateItem` (`broken_item_create`; inputs `name` and `tags`, a list of `{ label }`),
+//!   action `CreateItem` (`broken_item_create`; inputs `name`, `tag` and `tags`),
 //!   which validates and returns without writing; the resource `broken.items` over `broken_item_list` with the column `name`; in the
 //!   slot variants, a leaf slot `items` that one boot check refuses.
 //! - [`Zeta`]: namespace `zeta`, the capability `zeta.notes.view`, the read `zeta_note_list`
@@ -80,6 +80,8 @@ pub const CREATE_NEEDS: u8 = 22;
 pub const ROW_IN_DETAIL: u8 = 23;
 /// An index row control that reads the record member `name`.
 pub const RECORD_IN_INDEX: u8 = 24;
+/// A create form with a struct field `tag` whose member is `label`.
+pub const VALID_STRUCT: u8 = 25;
 
 /// `Broken` and its variants: each `V` is another Rust type.
 pub struct BrokenWith<const V: u8>;
@@ -127,6 +129,13 @@ impl<const V: u8> Extension for BrokenWith<V> {
         let copy =
             |name: Ref| Control::dispatch("broken_item_create", both("Copy")).input("name", name);
         let resource = match V {
+            VALID_STRUCT => base.create(create().field(
+                FormField::of(FieldType::Struct, "tag", both("Tag")).items([FormField::of(
+                    FieldType::Text,
+                    "label",
+                    both("Label"),
+                )]),
+            )),
             NESTED_RICH_TEXT => base.create(create().field(
                 FormField::of(FieldType::List, "tags", both("Tags")).items([FormField::of(
                     FieldType::RichText,
@@ -340,6 +349,7 @@ impl Read for ItemGet {
 #[serde(deny_unknown_fields)]
 pub struct CreateItem {
     pub name: String,
+    pub tag: Option<Tag>,
     /// Tags with a label each, for the list field of the form variants.
     pub tags: Option<Vec<Tag>>,
 }

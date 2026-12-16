@@ -920,8 +920,7 @@ fn form_ok(form: &Form, namespace: Option<&'static str>, known: &Known<'_>) -> R
 }
 
 /// The checks of form fields whose input keys are members of the objects `schemas` describe (the
-/// action's input, or the items of a list field), `prefix` naming the list field: no rich text or
-/// blocks, a known input key, valid options, and the same for the item fields of a list.
+/// action's input, a struct or the items of a list), with `prefix` naming the enclosing fields.
 fn fields_ok(
     fields: &[FormField],
     root: &Value,
@@ -954,9 +953,10 @@ fn fields_ok(
             options_ok(options, namespace, known)?;
         }
         if !field.items.is_empty() {
+            let is_struct = matches!(field.kind, FieldKind::Type(FieldType::Struct));
             let items: Vec<&Value> = schemas
                 .iter()
-                .flat_map(|schema| array_items(root, schema, first))
+                .flat_map(|schema| nested_schemas(root, schema, first, is_struct))
                 .collect();
             let prefix = format!("{prefix}{first}.");
             fields_ok(
@@ -1143,9 +1143,13 @@ fn properties(root: &Value, schema: &Value) -> BTreeSet<String> {
     out
 }
 
-/// The item schemas of the array property `key` of the object `schema`, through `$ref`s and the
-/// combinators (an optional list is `anyOf` an array and `null`).
-fn array_items<'a>(root: &'a Value, schema: &'a Value, key: &str) -> Vec<&'a Value> {
+/// The object schemas for a struct or the rows of a list, through references and combinators.
+fn nested_schemas<'a>(
+    root: &'a Value,
+    schema: &'a Value,
+    key: &str,
+    is_struct: bool,
+) -> Vec<&'a Value> {
     fn items_of<'a>(root: &'a Value, schema: &'a Value, out: &mut Vec<&'a Value>) {
         let schema = resolve(root, schema);
         if let Some(item) = schema.get("items") {
@@ -1165,7 +1169,11 @@ fn array_items<'a>(root: &'a Value, schema: &'a Value, key: &str) -> Vec<&'a Val
     let schema = resolve(root, schema);
     let mut out = Vec::new();
     if let Some(property) = schema.get("properties").and_then(|props| props.get(key)) {
-        items_of(root, property, &mut out);
+        if is_struct {
+            out.push(property);
+        } else {
+            items_of(root, property, &mut out);
+        }
     }
     for combinator in ["anyOf", "oneOf", "allOf"] {
         for variant in schema
@@ -1174,7 +1182,7 @@ fn array_items<'a>(root: &'a Value, schema: &'a Value, key: &str) -> Vec<&'a Val
             .into_iter()
             .flatten()
         {
-            out.extend(array_items(root, variant, key));
+            out.extend(nested_schemas(root, variant, key, is_struct));
         }
     }
     out
