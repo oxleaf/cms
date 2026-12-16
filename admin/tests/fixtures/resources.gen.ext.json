@@ -2898,7 +2898,7 @@
             "form": null,
             "input": {
               "variant": {
-                "row": "id"
+                "record": "id"
               }
             },
             "kind": "dispatch",

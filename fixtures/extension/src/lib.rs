@@ -142,9 +142,9 @@ fn both(english: &str, dutch: &str) -> Label {
 /// The resource `shop.variants`.
 fn variants(label: Text) -> Resource {
     let view = [Permission::Capability(Capability::Extension(VIEW))];
-    let delete = || {
+    let delete = |variant: Ref| {
         Control::dispatch("shop_variant_delete", ("Delete", "Verwijderen"))
-            .input("variant", Ref::Row("id"))
+            .input("variant", variant)
             .confirm(
                 Confirm::new(("Delete {sku}?", "{sku} verwijderen?"))
                     .confirm_label(("Delete", "Verwijderen"))
@@ -184,7 +184,7 @@ fn variants(label: Text) -> Resource {
                 .sort(["sku", "price"], "sku")
                 .header_control(Control::create().label(("Add variant", "Variant toevoegen")))
                 .row_control(edit(Ref::Row("id")))
-                .row_control(delete().success(Success::new().then(Then::RemoveRow)))
+                .row_control(delete(Ref::Row("id")).success(Success::new().then(Then::RemoveRow)))
                 .empty(("No variants yet.", "Nog geen varianten."))
                 .filtered_empty((
                     "No variants match these filters.",
@@ -223,7 +223,9 @@ fn variants(label: Text) -> Resource {
         .detail(
             Detail::read("shop_variant_get", "variant")
                 .header_control(edit(Ref::Record("id")))
-                .header_control(delete().success(Success::new().then(Then::ToIndex)))
+                .header_control(
+                    delete(Ref::Record("id")).success(Success::new().then(Then::ToIndex)),
+                )
                 .section(Section::Fields {
                     heading: None,
                     columns: vec![

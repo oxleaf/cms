@@ -117,6 +117,44 @@ async fn ac_ares_06_names_rich_text_and_texts_without_dutch_stop_the_boot() {
 }
 
 #[laravel::test]
+async fn ac_ares_25_nested_fields_key_inputs_control_inputs_options_and_references_are_checked() {
+    let nested_rich_text = boot_failure::<BrokenWith<{ broken::NESTED_RICH_TEXT }>>().await;
+    let nested_input = boot_failure::<BrokenWith<{ broken::NESTED_BAD_INPUT }>>().await;
+    let key_input = boot_failure::<BrokenWith<{ broken::BAD_KEY_INPUT }>>().await;
+    let control_input = boot_failure::<BrokenWith<{ broken::BAD_CONTROL_INPUT }>>().await;
+    let options_member = boot_failure::<BrokenWith<{ broken::BAD_OPTIONS_MEMBER }>>().await;
+    let unknown_enum = boot_failure::<BrokenWith<{ broken::UNKNOWN_ENUM }>>().await;
+    let create_needs = boot_failure::<BrokenWith<{ broken::CREATE_NEEDS }>>().await;
+    let row_in_detail = boot_failure::<BrokenWith<{ broken::ROW_IN_DETAIL }>>().await;
+    let record_in_index = boot_failure::<BrokenWith<{ broken::RECORD_IN_INDEX }>>().await;
+
+    assert_contains(
+        &nested_rich_text,
+        "field type rich-text is not allowed in a resource form",
+    );
+    assert_contains(
+        &nested_input,
+        "tags.colour is not an input of broken_item_create",
+    );
+    assert_contains(&key_input, "id is not an input of broken_item_get");
+    assert_contains(
+        &control_input,
+        "colour is not an input of broken_item_create",
+    );
+    assert_contains(&options_member, "title is not a member of broken_item_list");
+    assert_contains(&unknown_enum, "unknown enum family colour");
+    assert_contains(&create_needs, "is not a need of broken_item_create");
+    assert_contains(
+        &row_in_detail,
+        "row member name is read by a control without a row",
+    );
+    assert_contains(
+        &record_in_index,
+        "record member name is read by a control outside a detail",
+    );
+}
+
+#[laravel::test]
 async fn ac_ares_07_an_extension_names_any_read_but_only_its_own_actions() {
     let filter = boot_with::<BrokenWith<{ broken::LEAF_FILTER }>>().await;
     let control = boot_failure::<BrokenWith<{ broken::LEAF_DELETE }>>().await;
