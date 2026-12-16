@@ -6,9 +6,8 @@
 //!
 //! `ChangePassword` has no CLI command and no MCP tool: a password must not travel through a
 //! process argument list or an agent. Every dispatch counts as an attempt on the acting user's
-//! sign-in throttle `sign_in:{email}` ([`count_change_attempt`]), which the dispatcher calls after
-//! the user-only check and before it opens the action's transaction: on SQLite that transaction
-//! holds the write lock, and the count must commit whatever the action answers. Over the limit the
+//! sign-in throttle `sign_in:{email}` ([`count_change_attempt`]) before the dispatcher opens the
+//! action's transaction. The count must commit whatever the action answers. Over the limit the
 //! dispatch is `RateLimited` and the current password is not checked; a right current password
 //! clears the throttle inside the action's transaction. Neither password ever appears in an output,
 //! an error, an audit entry, an event, the write log or a log line.
@@ -52,8 +51,9 @@ pub struct UpdateAccount {
     pub theme: Option<Theme>,
 }
 
-/// Replaces the acting user's password. The passwords' `Debug` forms are redacted; on the wire each
-/// is a string.
+/// Replaces the acting user's password. Each password is a string on the wire and redacted in
+/// `Debug` output. On SQLite, dispatch outside a transaction so the attempt can be counted
+/// independently.
 #[derive(Clone, PartialEq, Eq, Debug, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChangePassword {
@@ -213,10 +213,8 @@ impl Action for ChangePassword {
 /// Counts a `ChangePassword` dispatch as an attempt on the acting user's sign-in throttle. It reads
 /// the user and counts on the throttle's own connection, where the count commits at once. The
 /// dispatcher calls it before it authenticates the principal, with the dispatch's now, and returns
-/// its result after the user-only check; before any read of the dispatch, because on SQLite a count
-/// cannot commit beside a caller's transaction that has read or written. This is the one write
-/// outside an action's transaction. A principal that is not a user, or whose user is not found,
-/// counts nothing: the dispatch refuses it later.
+/// its result after the user-only check. This is the one write outside an action's transaction.
+/// A principal that is not a user, or whose user is not found, counts nothing.
 ///
 /// # Errors
 ///
@@ -230,16 +228,13 @@ pub(crate) async fn count_change_attempt(
     let Actor::User { user } = *principal.actor() else {
         return Ok(());
     };
-    // The user is read on the throttle's connection too, and a failed read refuses the attempt as a
-    // failed count does: in an app's SQLite `refresh_database` test that connection is the test's
-    // one pooled connection, which a caller's transaction holds.
-    let connection = throttle::connection(reader);
+    let connection = throttle::connection(reader)?;
     let user = store::find_user_in(
         &mut Exec::uncounted_connection(&connection, reader.shared()),
         user,
     )
     .await
-    .map_err(|error| throttle::not_counted(&error))?;
+    .map_err(|error| throttle::not_counted(&error.message))?;
     let Some(user) = user else {
         return Ok(());
     };

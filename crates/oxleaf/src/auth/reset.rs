@@ -30,6 +30,8 @@ const RESET_LIFETIME: SignedDuration = SignedDuration::from_mins(60);
 /// `deactivated` user, and a request over the limit get no mail and the same answer, so the
 /// result never tells whether an address has an account.
 ///
+/// On SQLite, call this outside a transaction. The request count needs its own committed write.
+///
 /// # Errors
 ///
 /// `Unavailable` when the request cannot be counted, or when the mail cannot be handed to the

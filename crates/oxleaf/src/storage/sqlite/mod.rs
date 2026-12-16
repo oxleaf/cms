@@ -1,15 +1,11 @@
 //! The SQLite implementation of the storage contract (cargo feature `sqlite`): what differs from
 //! Postgres. The statements both databases share live in the files beside this directory.
 //!
-//! SQLite has one writer. `Storage::begin` waits for a process-wide write lock of the database and
-//! starts the transaction as a write transaction at once; a second process (a CLI command beside
-//! the server) waits for the database lock up to the busy timeout of the framework's connections, 5
-//! seconds. A `Tx` of its own releases the lock once the database has committed, before any
-//! after-commit work runs. Inside a framework transaction of its task the `Tx` is a savepoint (rule
-//! 4): it takes the same lock and makes the same first write, so the enclosing transaction holds
-//! the database's write lock from then on until it ends, and the `Tx` holds the process-wide lock
-//! until it ends itself. Foreign keys are enforced on every connection of the framework, so storage
-//! sets nothing per connection.
+//! SQLite has one writer. `Storage::begin` waits for a process-wide write lock. Laravel starts
+//! writable SQLite transactions with `BEGIN IMMEDIATE`, so a second process waits for the database
+//! lock up to the connection's busy timeout of 5 seconds. Inside a framework transaction the
+//! `Tx` is a savepoint and the caller already holds the database lock. The framework enforces
+//! foreign keys on every connection.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex as StdMutex, PoisonError, Weak};
@@ -22,12 +18,6 @@ use super::exec::{Exec, database_error};
 
 /// The oldest supported version (RETURNING, partial indexes).
 const MIN_VERSION: (u32, u32) = (3, 35);
-
-/// The framework's managed transaction begins with a plain deferred `BEGIN` and cannot begin
-/// `IMMEDIATE`, and the other modules must be able to join it. A write as the first statement takes
-/// the database's write lock at once, which has the same effect. It changes no row. It stands in
-/// for `BEGIN IMMEDIATE` and is not counted.
-const TAKE_WRITE_LOCK: &str = "UPDATE oxleaf_trees SET tree_version = tree_version WHERE 0";
 
 /// The write lock of every SQLite database this process opened, by the connection's source.
 static WRITE_LOCKS: StdMutex<Option<HashMap<String, Weak<Mutex<()>>>>> = StdMutex::new(None);
@@ -74,20 +64,12 @@ pub(crate) async fn check_version(exec: &mut Exec<'_>) -> Result<(), StorageErro
     Ok(())
 }
 
-/// Takes the write lock, opens the framework transaction (a savepoint inside a transaction of the
-/// task) and makes it a write transaction. The no-op first write is part of `BEGIN`, so it bypasses
-/// `Exec` and is not counted. When it fails, `Busy` included, the transaction is dropped, which
-/// rolls it back: a `Tx` that did not take the lock never exists.
+/// A nested `Tx` holds the process-wide lock until its savepoint ends.
 ///
-/// A savepoint returns the lock for the `Tx` to hold until it ends. A transaction of its own
-/// returns none: the framework's commit returns only after the transaction's after-commit work has
-/// run (`laravel-rust-database-0.3.0/src/db/transaction.rs:276-314`), and that work may open a `Tx`
-/// (a listener that dispatches an action), which would wait for the lock for ever. The first write
-/// therefore runs in a savepoint whose one after-commit callback releases the lock: the framework
-/// runs the work of a transaction's savepoints before its own, in the order they began
-/// (`laravel-rust-core-0.3.0/src/db/callbacks.rs:279-301`), so the lock is released once the
-/// database has committed and before any other after-commit work. A rollback, or dropping the
-/// transaction, discards the callback, which releases the lock too.
+/// A root transaction must release the lock before a listener can dispatch another action.
+/// Laravel runs savepoint callbacks in order before the root's callbacks, so the first savepoint
+/// releases the lock as soon as the database commits. Rolling back or dropping the transaction
+/// drops the callback and its guard.
 pub(crate) async fn begin(
     connection: &Connection,
     lock: &Arc<Mutex<()>>,
@@ -95,11 +77,9 @@ pub(crate) async fn begin(
     let guard = Arc::clone(lock).lock_owned().await;
     let mut transaction = connection.begin().await.map_err(database_error)?;
     if transaction.level() > 1 {
-        take_write_lock(&mut transaction).await?;
         return Ok((transaction, Some(guard)));
     }
-    let mut first = transaction.begin().await.map_err(database_error)?;
-    take_write_lock(&mut first).await?;
+    let first = transaction.begin().await.map_err(database_error)?;
     first
         .after_commit(move || async move {
             drop(guard);
@@ -109,13 +89,4 @@ pub(crate) async fn begin(
         .map_err(database_error)?;
     first.commit().await.map_err(database_error)?;
     Ok((transaction, None))
-}
-
-async fn take_write_lock(transaction: &mut Transaction<'_>) -> Result<(), StorageError> {
-    transaction
-        .query(TAKE_WRITE_LOCK)
-        .statement()
-        .await
-        .map(drop)
-        .map_err(database_error)
 }

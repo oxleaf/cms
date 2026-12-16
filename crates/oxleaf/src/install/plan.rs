@@ -710,7 +710,7 @@ mod tests {
     fn the_oxleaf_dependency_and_its_features_are_read_from_the_manifest() {
         let [components, templates] = adapters::FEATURES;
         let inline = format!(
-            "[package]\nname = \"a\"\n\n[dependencies]\nlaravel-rust = \"=0.3.0\"\n\
+            "[package]\nname = \"a\"\n\n[dependencies]\nlaravel-rust = \"=0.4.0\"\n\
              oxleaf = {{ version = \"=0.1.0\", features = [\"{components}\"] }} # the CMS\n"
         );
         assert_eq!(

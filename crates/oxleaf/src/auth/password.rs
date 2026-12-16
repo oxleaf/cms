@@ -99,10 +99,10 @@ pub(crate) async fn verify_nobody(password: &Password) -> bool {
 /// directly.
 ///
 /// Neither pool caps CPU-heavy work below Tokio's default of 512 threads, and the framework
-/// leaves the bound to the caller (`laravel-rust-core-0.3.0/src/task.rs:221`). Unauthenticated sign-ins for distinct emails each
-/// cost a verification of 19 MiB, so without the bound they could take every core and gigabytes
-/// of memory. The permit moves into the closure: a caller that gives up does not free it while
-/// the work, which nothing can abort, still runs.
+/// leaves the bound to the caller (`laravel-rust-core-0.4.0/src/task.rs:221`). Sign-ins for distinct
+/// emails each cost a verification of 19 MiB, so without the bound they could take every core
+/// and gigabytes of memory. The permit moves into the closure: a caller that gives up does not
+/// free it while the work, which nothing can abort, still runs.
 async fn on_blocking_pool<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, Error> {

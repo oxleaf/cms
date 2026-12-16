@@ -23,7 +23,7 @@ use oxleaf::id::{LeafId, TokenId, UserId};
 use oxleaf::storage::Version;
 use oxleaf::testing::ux::{FIXTURE_AGENT_TOKEN, FIXTURE_IVY_INVITATION_TOKEN};
 use oxleaf::testing::{
-    CapturedMail, FIXTURE_PASSWORD, Fixture, TestApp, fixture_id, framework_execute,
+    CapturedMail, Db, FIXTURE_PASSWORD, Fixture, TestApp, fixture_id, framework_execute,
 };
 use serde_json::{Value, json};
 
@@ -4224,7 +4224,7 @@ async fn auth_prune_ends_sessions_that_are_no_longer_valid_and_drops_old_invitat
 }
 
 #[laravel::test]
-async fn ac_ident_58_a_callers_rollback_keeps_a_counted_change_password_attempt() {
+async fn ac_ident_58_a_callers_rollback_cannot_bypass_the_password_throttle() {
     let app = TestApp::fixture(Fixture::Ux).await;
     let eddie = app.as_user("eddie");
     let mut kinds = Vec::new();
@@ -4264,6 +4264,11 @@ async fn ac_ident_58_a_callers_rollback_keeps_a_counted_change_password_attempt(
         }
     }
 
+    if app.db() == Db::Sqlite {
+        assert_eq!(kinds, [ErrorKind::Unavailable; 6]);
+        assert_eq!(app.database().count("oxleaf_throttles").await, 0);
+        return;
+    }
     assert_eq!(
         kinds,
         [
@@ -4278,13 +4283,59 @@ async fn ac_ident_58_a_callers_rollback_keeps_a_counted_change_password_attempt(
     );
 }
 
-/// A success clears the sign-in key inside the caller's transaction, which then holds that key's
-/// row until it ends, while the next count for the key waits on its own connection. The wait ends
-/// after 5 seconds on both databases and the attempt is refused: the busy timeout on SQLite, the
-/// count's lock timeout on Postgres, where it would wait for ever.
+/// The caller already holds SQLite's only write lock, even before its first statement.
 #[laravel::test]
-async fn a_count_after_a_success_in_the_same_callers_transaction_is_unavailable_within_seconds() {
+async fn sqlite_refuses_uncountable_attempts_before_the_busy_timeout() {
     let app = TestApp::fixture(Fixture::Ux).await;
+    if app.db() != Db::Sqlite {
+        return;
+    }
+    let eddie = app.as_user("eddie");
+    let email = "eddie@oxleaf.test";
+    let started = std::time::Instant::now();
+    app.scope(async || {
+        laravel::db::transaction(async |_| {
+            let change = eddie
+                .dispatch(ChangePassword {
+                    current_password: FIXTURE_PASSWORD.into(),
+                    new_password: NEW_PASSWORD.into(),
+                })
+                .await
+                .expect_err("the current password cannot be checked");
+            let login = oxleaf::auth::sign_in(SignIn {
+                email: email.to_owned(),
+                password: FIXTURE_PASSWORD.into(),
+            })
+            .await
+            .expect_err("the sign-in cannot be counted");
+            let reset = oxleaf::auth::password_forgot(email)
+                .await
+                .expect_err("the reset request cannot be counted");
+            for error in [change, login, reset] {
+                assert_eq!(error.kind, ErrorKind::Unavailable, "{error}");
+            }
+            Ok(())
+        })
+        .await
+    })
+    .await
+    .expect("the caller commits");
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(app.mailbox().is_empty());
+    assert_eq!(app.database().count("oxleaf_sessions").await, 0);
+    sign_in(&app, email, FIXTURE_PASSWORD)
+        .await
+        .expect("the password is unchanged and the lock is free");
+}
+
+/// On Postgres a success clears the sign-in key inside the caller's transaction. The next
+/// count has to wait on that row from its own connection, up to the 5 second lock timeout.
+#[laravel::test]
+async fn postgres_bounds_the_wait_for_a_count_after_a_success_in_the_same_transaction() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    if app.db() != Db::Postgres {
+        return;
+    }
     let eddie = app.as_user("eddie");
     let started = std::time::Instant::now();
 

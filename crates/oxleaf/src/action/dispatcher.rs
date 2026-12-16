@@ -218,9 +218,8 @@ impl Dispatcher {
     }
 
     /// The dispatch's one reading of the clock and, for `ChangePassword`, its counted attempt. The
-    /// count runs first, on the throttle's own connection: on SQLite a write beside a caller's
-    /// transaction that has read or written cannot commit, and the dispatch's own reads join that
-    /// transaction.
+    /// count must commit independently of the action, before its transaction takes the SQLite
+    /// write lock.
     async fn prelude(&self, counts: bool, principal: &Principal) -> Prelude {
         let now = self.runtime.clock.now();
         let attempt = if counts {

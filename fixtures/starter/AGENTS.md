@@ -9,7 +9,7 @@ This is a full-stack Laravel for Rust application with Oxleaf and an Inertia + V
 - `src/http/middleware/` — Application middleware (including `HandleInertiaRequests`).
 - `src/models/` — Database models and factories.
 - `src/oxleaf.rs`, `src/content/`, `src/seed.rs` — The Oxleaf site: see [Oxleaf](#oxleaf).
-- `database/migrations/` — SQL migrations.
+- `database/migrations/` — Database migrations.
 - `resources/js/pages/` — Inertia Vue page components.
 - `tests/` — Feature and direct component tests (`#[laravel::test]`).
 

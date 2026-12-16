@@ -3605,14 +3605,11 @@ async fn busy_is_reported_when_another_connection_holds_the_sqlite_write_lock() 
         return;
     }
     let storage = app.storage();
-    // Another writer of the database that is not this process's storage (a CLI command beside the
-    // server): a connection of its own in a write transaction. The framework begins with a plain
-    // `BEGIN`, so the transaction takes the database's write lock with its first write.
+    // A CLI command beside the server takes SQLite's write lock at BEGIN IMMEDIATE, before
+    // its first statement and independently of storage's process-wide lock.
     let connection = app.database().connection().await;
-    let mut other = connection.begin().await.expect("a transaction");
-    other
-        .query("UPDATE oxleaf_trees SET tree_version = tree_version WHERE 0")
-        .statement()
+    let other = connection
+        .begin()
         .await
         .expect("the other writer holds the lock");
 

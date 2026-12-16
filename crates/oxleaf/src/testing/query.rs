@@ -164,7 +164,7 @@ pub(crate) fn utc_time(text: &str) -> Option<Timestamp> {
 
 /// SQLite text in the framework's timestamp form (`YYYY-MM-DDTHH:MM:SS`, the fraction in 3, 6 or
 /// 9 digits when it is not zero, then `+00:00`;
-/// `laravel-rust-database-0.3.0/src/db/temporal.rs:60-97`) in the fixed-width form
+/// `laravel-rust-database-0.4.0/src/db/temporal.rs:60-97`) in the fixed-width form
 /// `YYYY-MM-DDTHH:MM:SS.sssZ` that a Postgres `timestamptz` reads back as; other text as it is.
 fn sqlite_text(text: String) -> String {
     let Some(clock) = text.strip_suffix("+00:00") else {
@@ -225,9 +225,9 @@ fn sqlite_value(row: &Row, index: usize) -> laravel::Result<Value> {
 
 /// A Postgres value by its column type. A row exposes no column type, but the framework's typed
 /// decoders accept only their own types
-/// (`laravel-rust-database-0.3.0/src/db/driver/postgres.rs:889-1080`), so each read below is
+/// (`laravel-rust-database-0.4.0/src/db/driver/postgres.rs:903-1094`), so each read below is
 /// exact. Text and `json` decode as each other; the type name in the error of a read that fails
-/// tells them apart (`postgres.rs:1102-1107`).
+/// tells them apart (`postgres.rs:1116-1121`).
 fn postgres_value(row: &Row, index: usize, column: &str) -> laravel::Result<Value> {
     match row.try_get::<Option<bool>>(index) {
         Ok(None) => return Ok(Value::Null),
