@@ -12,7 +12,7 @@ use oxleaf::action::Source;
 use oxleaf::audit::{AuditList, AuditLog};
 use oxleaf::editorial::SchedulerRunner;
 use oxleaf::install::{ENVIRONMENT, EnvScope, OxleafConfig, unknown_variables};
-use oxleaf::testing::{Fixture, TestApp};
+use oxleaf::testing::{Db, Fixture, TestApp};
 use serde_json::{Value, json};
 
 use crate::publish::{at, get};
@@ -611,6 +611,8 @@ async fn ac_hosting_10_deploy_runs_the_three_steps_in_order_and_completes() {
 #[laravel::test]
 async fn ac_hosting_11_a_second_deploy_changes_no_storage_statistic() {
     let app = TestApp::fixture(Fixture::Ux).await;
+    // On Postgres `database_bytes` is the size of the database's files, which autovacuum may grow
+    // by a page between the two reads; every count and payload size must stay exactly the same.
     let stats = async || {
         let output = app
             .bin("starter")
@@ -618,7 +620,16 @@ async fn ac_hosting_11_a_second_deploy_changes_no_storage_statistic() {
             .run()
             .await;
         assert_eq!(output.exit_code, 0, "{output:?}");
-        serde_json::from_str::<Value>(output.stdout.trim_end()).expect("one JSON object")
+        let mut stats =
+            serde_json::from_str::<Value>(output.stdout.trim_end()).expect("one JSON object");
+        if app.db() == Db::Postgres {
+            stats
+                .as_object_mut()
+                .expect("an object")
+                .remove("database_bytes")
+                .expect("database_bytes");
+        }
+        stats
     };
 
     let before = stats().await;
