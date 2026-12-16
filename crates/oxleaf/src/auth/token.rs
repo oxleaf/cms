@@ -479,6 +479,22 @@ pub(crate) async fn list_by_owner_in(
     Ok(rows.into_iter().map(TokenRecord::from).collect())
 }
 
+/// Every token of every user in one query, newest first, as [`list_by_owner_in`] orders one
+/// owner's.
+///
+/// # Errors
+///
+/// The storage errors of the read.
+pub(crate) async fn list_all_in(exec: &mut Exec<'_>) -> Result<Vec<TokenRecord>, Error> {
+    let rows: Vec<models::Token> = tokens(exec)?
+        .order_by(models::Token::created_at.desc())
+        .order_by(models::Token::seq.desc())
+        .get()
+        .await
+        .map_err(query_error)?;
+    Ok(rows.into_iter().map(TokenRecord::from).collect())
+}
+
 /// Deletes a token; returns whether it existed.
 ///
 /// # Errors

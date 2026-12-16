@@ -367,6 +367,37 @@ async fn ac_ares_20_audit_actor_list_lists_users_by_name_then_their_tokens() {
 }
 
 #[laravel::test]
+async fn audit_actor_list_reads_every_token_in_one_statement() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let counted = Arc::new(AtomicUsize::new(0));
+    let counting = Arc::clone(&counted);
+    app.scope(async move || {
+        laravel::db::listen(move |query| {
+            if query.sql.contains("oxleaf_tokens") {
+                counting.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+    })
+    .await;
+
+    let before = counted.load(Ordering::SeqCst);
+    let response = post(
+        &app,
+        Some("ada"),
+        "/admin/api/reads/audit_actor_list",
+        json!({}),
+    )
+    .await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    // One statement for the tokens of all eight users, not one per user.
+    assert_eq!(counted.load(Ordering::SeqCst) - before, 1);
+}
+
+#[laravel::test]
 async fn ac_ares_21_the_tokens_trash_and_redirects_descriptions() {
     let app = TestApp::fixture(Fixture::Ux).await;
 
