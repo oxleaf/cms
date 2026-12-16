@@ -302,7 +302,7 @@ fn tokens() -> Resource {
                     FormField::widget(Widget::ScopeMatrix, "scopes", key("tokens.col.scopes"))
                         .required(),
                 )
-                .submit(key("assets.create")),
+                .submit(key("tokens.submit")),
         )
         .result(
             ShowOnce::new("secret", key("tokens.token"))
@@ -400,7 +400,7 @@ fn audit() -> Resource {
                     Column::label("site", LabelSource::Site, key("audit.col.site"))
                         .null_text(key("common.dash")),
                 )
-                .row_control(Control::panel(Widget::AuditEntry, key("leaf.details")))
+                .row_control(Control::panel(Widget::AuditEntry, key("audit.details")))
                 .empty(key("audit.empty"))
                 .filtered_empty(key("audit.filteredEmpty")),
         )
@@ -460,14 +460,14 @@ fn redirects() -> Resource {
                     LabelSource::Enum("redirect.origin"),
                     key("redirects.origin"),
                 ))
-                .column(Column::datetime("created_at", key("tokens.col.created")))
+                .column(Column::datetime("created_at", key("redirects.col.created")))
                 .header_control(
                     Control::create()
                         .label(key("redirects.new"))
                         .input("site", Ref::CurrentSite),
                 )
                 .row_control(
-                    Control::dispatch("redirect_update", key("leafAction.edit"))
+                    Control::dispatch("redirect_update", key("redirects.editAction"))
                         .input("redirect", Ref::Row("id"))
                         .visible_when(Cond::Eq(Ref::Row("origin"), json!("manual")))
                         .form(fields(
@@ -476,7 +476,7 @@ fn redirects() -> Resource {
                         .success(Success::toast(key("toast.saved"))),
                 )
                 .row_control(
-                    Control::dispatch("redirect_delete", key("leafAction.delete"))
+                    Control::dispatch("redirect_delete", key("redirects.deleteAction"))
                         .input("redirect", Ref::Row("id"))
                         .confirm(
                             Confirm::new(
@@ -524,7 +524,7 @@ fn trash() -> Resource {
                     Options::Fixed(vec![
                         ("", key("list.filterAllOptions")),
                         ("leaf", key("trash.kind.leaf")),
-                        ("asset", key("nav.assets")),
+                        ("asset", key("trash.kind.assets")),
                     ]),
                 ))
                 .filter(

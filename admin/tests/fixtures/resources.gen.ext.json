@@ -1304,7 +1304,7 @@
               "layout": "dialog",
               "mode": "create",
               "submit": {
-                "key": "assets.create"
+                "key": "tokens.submit"
               },
               "success": {
                 "then": "reload",
@@ -1745,7 +1745,7 @@
             "input": {},
             "kind": "panel",
             "label": {
-              "key": "leaf.details"
+              "key": "audit.details"
             },
             "needs": [],
             "result": null,
@@ -1958,7 +1958,7 @@
             "badges": [],
             "fallback": null,
             "header": {
-              "key": "tokens.col.created"
+              "key": "redirects.col.created"
             },
             "kind": "datetime",
             "link": null,
@@ -2150,7 +2150,7 @@
             },
             "kind": "dispatch",
             "label": {
-              "key": "leafAction.edit"
+              "key": "redirects.editAction"
             },
             "needs": [
               "capability:redirects.manage"
@@ -2179,7 +2179,7 @@
             "by": null,
             "confirm": {
               "confirm": {
-                "key": "leafAction.delete"
+                "key": "redirects.deleteAction"
               },
               "danger": true,
               "text": null,
@@ -2202,7 +2202,7 @@
             },
             "kind": "dispatch",
             "label": {
-              "key": "leafAction.delete"
+              "key": "redirects.deleteAction"
             },
             "needs": [
               "capability:redirects.manage"
@@ -2423,7 +2423,7 @@
                 [
                   "asset",
                   {
-                    "key": "nav.assets"
+                    "key": "trash.kind.assets"
                   }
                 ]
               ]
