@@ -25,7 +25,6 @@ import { UI_STATE_DEBOUNCE_MS } from "../lib/timing";
 import { BrandLogo, BrandMark } from "../ui/BrandLogo";
 import { IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
-import { VisualText } from "../ui/VisualText";
 import { RadioMenu } from "../ui/Menu";
 import { hasCapability, hasSiteCapability, mayOpenTrash, viewablePanels } from "./access";
 import type { TextJson } from "../resource/types";
@@ -155,11 +154,12 @@ function SiteSwitcher({ place, collapsed }: { place: SitePlace; collapsed: boole
       )}
       trigger={
         <>
+          {/* The initials stand for the group, which the button's name holds. */}
           <span
             aria-hidden="true"
             className="inline-flex size-7 shrink-0 items-center justify-center rounded-sm bg-text text-xs font-medium text-inverse"
           >
-            <VisualText text={initials(place.group.name)} />
+            {initials(place.group.name)}
           </span>
           <span className={clsx("flex min-w-0 flex-1 flex-col", collapsed && "sr-only")}>
             {/* The space keeps the visible text "{group} {site}" inside the accessible name. */}

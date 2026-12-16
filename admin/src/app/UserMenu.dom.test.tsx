@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { createDataStub } from "../../tests/stubs/data";
@@ -50,6 +50,14 @@ async function chooseSignOut() {
   );
   await userEvent.click(await screen.findByRole("menuitem", { name: t("nav.signOut") }));
 }
+
+test("the email is text on the page and the initials beside the name are hidden from assistive technology", () => {
+  mount(() => Promise.resolve({}));
+
+  const button = screen.getByRole("button", { name: t("nav.userMenu", { name: "Ada Admin" }) });
+  expect(within(button).getByText("ada@oxleaf.test").getAttribute("aria-hidden")).toBeNull();
+  expect(within(button).getByText("AA").getAttribute("aria-hidden")).toBe("true");
+});
 
 test("a failed sign-out shows error.actionFailed, stays and stores no flash; Try again signs out", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});

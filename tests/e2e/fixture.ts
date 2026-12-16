@@ -607,10 +607,12 @@ const NAME_MISMATCH = "label-content-name-mismatch";
  * description) is their accessible description. WCAG 2.5.3 holds, since the name is the visible
  * label, but axe's label-content-name-mismatch wants every visible word in the name, so that one
  * rule skips these elements; every other rule scans them. The selectors follow the ids of their
- * descriptions: when those change, the rule fails the scan instead of skipping more.
+ * descriptions: when those change, the rule fails the scan instead of skipping more. The sidebar's
+ * two menu buttons, the site switcher and the user menu, skip it too: axe counts their
+ * `aria-hidden` initials, and the user menu's email, as words of a label the name leaves out.
  */
 const NAMED_BY_FIRST_WORDS =
-  '[role="treeitem"][aria-describedby^="tree-type-"], [role="option"][aria-describedby$="-description"]';
+  '[role="treeitem"][aria-describedby^="tree-type-"], [role="option"][aria-describedby$="-description"], nav[aria-label] button[aria-haspopup="menu"]';
 
 /** The axe run every admin screen passes. */
 export async function expectNoSeriousA11yViolations(page: Page): Promise<void> {
