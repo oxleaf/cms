@@ -114,7 +114,7 @@ export function CellValue({
     case "days_until":
       content =
         typeof value === "string" && !blank
-          ? t("trash.purgeIn", { n: wholeDaysUntil(value, now()) })
+          ? t("resource.daysUntil", { n: wholeDaysUntil(value, now()) })
           : nullText;
       break;
     case "badge": {

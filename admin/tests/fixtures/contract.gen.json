@@ -11697,6 +11697,11 @@
         "additionalProperties": false,
         "description": "Lists one level of a site's tree in sibling order, 100 per page by default: the children of parent, or without parent the home leaf (root routable, the default) or the leaves under /_data (root data). With panel a tree panel's root and exclusions apply; with panel and q, the panel's leaves whose title matches q, with their ancestors.",
         "properties": {
+          "move_of": {
+            "description": "With `q`: leaves out the leaves a move of this leaf can never take as its parent: the leaf\nitself, its descendants, and leaves without a document on a site where it has one (the\nmove dialog's parent search; a search runs on one site, so the client cannot tell).",
+            "format": "uuid",
+            "type": "string"
+          },
           "page": {
             "description": "From 1; 1 when absent.",
             "minimum": 1,

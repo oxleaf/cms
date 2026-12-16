@@ -6618,6 +6618,12 @@ export namespace ReadTreeListInput {
    */
   export interface Root {
   /**
+   * With `q`: leaves out the leaves a move of this leaf can never take as its parent: the leaf
+   * itself, its descendants, and leaves without a document on a site where it has one (the
+   * move dialog's parent search; a search runs on one site, so the client cannot tell).
+   */
+  move_of?: string
+  /**
    * From 1; 1 when absent.
    */
   page?: number

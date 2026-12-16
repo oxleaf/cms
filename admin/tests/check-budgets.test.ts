@@ -18,6 +18,7 @@ const MEASURED = [
   "src/routes/panel.tree.tsx",
   "src/routes/panel.list.tsx",
   "src/richtext/RichTextEditor.tsx",
+  "src/app/Chrome.tsx",
 ];
 
 const dirs: string[] = [];

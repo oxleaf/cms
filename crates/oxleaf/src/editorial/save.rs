@@ -94,7 +94,7 @@ pub(super) async fn draft_of(
 }
 
 /// [`draft_of`] for an action that writes the working draft: in a site group with a follower it
-/// first takes the row locks of the leaf's localizations (`follow::lock`), so the draft it reads
+/// first takes the row locks of the leaf's localizations (`follow::lock_on`), so the draft it reads
 /// is the draft that gets written.
 ///
 /// # Errors

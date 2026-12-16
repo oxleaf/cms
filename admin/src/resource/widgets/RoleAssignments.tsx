@@ -361,7 +361,7 @@ export function RoleAssignmentsEditor({
                 onChange(rows.filter((_, at) => at !== index));
               }}
             >
-              {t("blocks.remove")}
+              {t("assignments.remove")}
             </Button>
           </div>
         );

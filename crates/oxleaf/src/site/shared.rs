@@ -7,8 +7,8 @@
 //!
 //! - [`changed_shared_paths`] says which shared values a write changes. With `translate` alone a
 //!   write may change none.
-//! - [`sync_shared`] writes the changed values into the working drafts of the other sites, in the
-//!   transaction of the write. Each written draft grows its version and gets a revision `updated`
+//! - `follow::sync_sites` writes the changed values into the working drafts of the other sites, in
+//!   the transaction of the write. Each written draft grows its version and gets a revision `updated`
 //!   with the detail `synced_from`, which a later save of the same autosave run updates in place
 //!   as it does on the site of the write.
 //!
@@ -20,21 +20,14 @@
     reason = "the operations return oxleaf::Error, whose fields are part of the public API"
 )]
 
-use serde_json::{Value, json};
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::action::{Error, Principal};
-use crate::editorial::RevisionEvent;
-use crate::editorial::revision::{self, Pointers, Record};
-use crate::id::{AssetId, LeafId, RevisionId};
-use crate::schema::{
-    ApplyError, AssetFacts, FieldPath, Fields, LeafFacts, RefLookup, SchemaDescription,
-};
+use crate::id::{AssetId, LeafId};
+use crate::schema::{AssetFacts, FieldPath, Fields, LeafFacts, RefLookup, SchemaDescription};
 use crate::site::tree::unknown_content_type;
-use crate::storage::{
-    Document, DraftWrite, LeafSummary, LocalizationState, Stamp, StampNames, StorageRead as _, Tx,
-    Variant,
-};
+use crate::storage::{LeafSummary, Stamp, StampNames, Tx};
 
 /// Who writes the working draft of the site whose values are synced, and as what.
 #[derive(Clone, Copy, Debug)]
@@ -67,135 +60,6 @@ pub fn changed_shared_paths(
         .filter(|key| schema.value_at(&before, &key.key) != schema.value_at(&after, &key.key))
         .map(|key| FieldPath::from(key.key))
         .collect()
-}
-
-/// Writes the shared values that a write to the working draft of `leaf` on `site` changed into
-/// the working draft of every other site of the group where the leaf has a localization, enabled
-/// or disabled. Called in the transaction of the write, after the write to `site`; `before` and
-/// `after` are that draft's `fields` before and after it.
-///
-/// 1. `C` is [`changed_shared_paths`] of `before` and `after`. When it is empty, nothing happens.
-/// 2. A site whose working draft already holds the value of `after` at every path of `C` is
-///    skipped. Every other one gets the values of `after` at the paths of `C`; the rest of its
-///    document stays as it is. The drafts are written in one step, in ascending site handle
-///    order, without a version check; each one's version grows by 1.
-/// 3. Each written site gets a revision `updated` with the detail `{ "synced_from": site }`, by
-///    the actor and source of `write` and with its autosave run. Each site decides by its own
-///    revisions whether a save of that run joins its revision of the run instead, by the rule of
-///    `editorial::record_revision`.
-/// 4. A site where the leaf is absent has no document and gets none.
-///
-/// Returns the handles of the written sites, in group order. The time of the writes is the time
-/// of the write to `site`.
-///
-/// # Errors
-///
-/// - `NotFound` for a leaf that has no localization on `site`.
-/// - `ValidationFailed` when a written document fails the save tier.
-/// - The storage errors of the reads and writes; when one fails, no other site is written.
-pub async fn sync_shared(
-    tx: &mut Tx,
-    leaf: LeafId,
-    site: &str,
-    before: &Fields,
-    after: &Fields,
-    write: &WriteContext<'_>,
-) -> Result<Vec<String>, Error> {
-    let schema = std::sync::Arc::clone(&tx.shared().schema);
-    let rows = tx.localizations(leaf).await?;
-    let Some(own) = rows.iter().find(|row| row.site == site) else {
-        return Err(Error::not_found("leaf", leaf.to_string()));
-    };
-    let content_type = own.content_type.clone();
-    let changed = changed_shared_paths(&schema, &content_type, before, after);
-    if changed.is_empty() {
-        return Ok(Vec::new());
-    }
-    let after = schema
-        .read(&content_type, after)
-        .map_err(|_| unknown_content_type(&content_type))?;
-
-    let mut documents = Vec::new();
-    for row in rows
-        .iter()
-        .filter(|row| row.site != site && row.state != LocalizationState::Absent)
-    {
-        let Some(stored) = tx.load(leaf, &row.site, Variant::Draft).await? else {
-            continue;
-        };
-        let theirs = schema
-            .read(&content_type, &stored.document.fields)
-            .map_err(|_| unknown_content_type(&content_type))?;
-        if changed.iter().all(|path| {
-            schema.value_at(&theirs, path.as_str()) == schema.value_at(&after, path.as_str())
-        }) {
-            continue;
-        }
-        let input = with_values(&schema, &theirs, &after, &changed);
-        let fields = match schema.apply(
-            &content_type,
-            Some(&stored.document.fields),
-            &input,
-            &NoTargets,
-        ) {
-            Ok(applied) => applied.document,
-            Err(ApplyError::Invalid(problems)) => return Err(Error::validation_failed(problems)),
-            Err(ApplyError::Schema(_)) => return Err(unknown_content_type(&content_type)),
-        };
-        documents.push((
-            row.site.clone(),
-            Document {
-                slug: stored.document.slug,
-                fields,
-            },
-        ));
-    }
-    if documents.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let stamp = stamp_of(tx, own, write).await?;
-    let mut writes: Vec<(String, DraftWrite)> = documents
-        .into_iter()
-        .map(|(handle, document)| {
-            (
-                handle,
-                DraftWrite {
-                    expected: None,
-                    document,
-                    stamp: stamp.clone(),
-                },
-            )
-        })
-        .collect();
-    writes.sort_by(|a, b| a.0.cmp(&b.0));
-    let written = tx.write_drafts(leaf, writes).await?;
-    for (handle, _) in &written {
-        let before = rows
-            .iter()
-            .find(|row| row.site == *handle)
-            .map(Pointers::of)
-            .unwrap_or_default();
-        revision::record(
-            tx,
-            leaf,
-            handle,
-            Record {
-                id: RevisionId::new(),
-                event: RevisionEvent::Updated,
-                detail: json!({ "synced_from": site }),
-                stamp: &stamp,
-                autosave_run: write.autosave_run,
-                before,
-            },
-        )
-        .await?;
-    }
-    Ok(rows
-        .iter()
-        .filter(|row| written.iter().any(|(handle, _)| *handle == row.site))
-        .map(|row| row.site.clone())
-        .collect())
 }
 
 /// `document` with the value of every shared field path of the content type taken from `from`, a

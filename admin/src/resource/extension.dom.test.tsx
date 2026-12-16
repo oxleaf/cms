@@ -136,7 +136,7 @@ function notifications(): string {
   return screen.getByRole("region", { name: "Notifications" }).textContent;
 }
 
-test("AC-AVIEW-01 the table's header cells and the visually hidden Actions cell", () => {
+test("AC-AVIEW-01 the table's header cells and the visually hidden Actions text", () => {
   const first = renderIndex(shop(), THREE);
   const headers = within(screen.getByRole("table")).getAllByRole("columnheader");
   expect(headers.map((cell) => cell.textContent)).toEqual([
@@ -149,7 +149,11 @@ test("AC-AVIEW-01 the table's header cells and the visually hidden Actions cell"
   ]);
   const actions = headers.at(-1);
   if (actions === undefined) throw new Error("no last header cell");
-  const box = actions.getBoundingClientRect();
+  // The cell stays a cell of the table's layout; only its text is hidden.
+  const style = getComputedStyle(actions);
+  expect(style.display).toBe("table-cell");
+  expect(style.position).toBe("static");
+  const box = within(actions).getByText("Actions").getBoundingClientRect();
   expect(box.width).toBeLessThanOrEqual(1);
   expect(box.height).toBeLessThanOrEqual(1);
   expect(screen.getByRole("columnheader", { name: "Actions" })).toBe(actions);

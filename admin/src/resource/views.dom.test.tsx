@@ -26,8 +26,10 @@ import {
   text,
 } from "../../tests/stubs/resource";
 import { createRouterStub } from "../../tests/stubs/router";
+import { initialValues, inputOf } from "./fields";
 import type { ResourceDescription, ResourceJson, TableJson } from "./types";
 import Detail from "../routes/resource.detail";
+import Form from "../routes/resource.form";
 import Index from "../routes/resource.index";
 
 beforeAll(() => {
@@ -668,7 +670,6 @@ async function indexedDbText(): Promise<string> {
 }
 
 test("AC-AVIEW-21 a show-once result is shown in the dialog and kept nowhere", async () => {
-  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
   const item = resource({
     handle: "tokens",
     namespace: null,
@@ -694,14 +695,19 @@ test("AC-AVIEW-21 a show-once result is shown in the dialog and kept nowhere", a
       ],
     }),
   });
-  const { data } = renderIndex(
-    item,
-    { items: [] },
-    {
-      answers: { token_create: () => Promise.resolve({ secret: "oxl_abc", token: "t1" }) },
-    },
-  );
+  // The app's router, so its query client (the admin's only one) holds the screens it loads.
+  const { data, requests, queryClient } = await renderWithAppRouter({
+    url: "/admin/account/tokens",
+    screen: "account.tokens",
+    params: {},
+    query: {},
+    description: description([item]),
+    props: () => ({ resource: item.handle, data: { rows: EMPTY } }),
+    answers: { token_create: () => Promise.resolve({ secret: "oxl_abc", token: "t1" }) },
+  });
   const user = userEvent.setup();
+  // After the setup, which puts its own clipboard on `navigator`.
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
   await user.click(screen.getByRole("button", { name: "Create token" }));
   const dialog = await screen.findByRole("dialog", { name: "Create token" });
   await user.type(within(dialog).getByRole("textbox", { name: /Name/ }), "Bot");
@@ -727,6 +733,21 @@ test("AC-AVIEW-21 a show-once result is shown in the dialog and kept nowhere", a
     }
   }
   expect(await indexedDbText()).not.toContain("oxl_abc");
+  const cached = JSON.stringify(
+    queryClient
+      .getQueryCache()
+      .getAll()
+      .map((query) => query.state.data),
+  );
+  // "Done" read the screen again into the cache, and nothing of the result went with it.
+  expect(requests).toHaveLength(1);
+  expect(cached).toContain("account.tokens");
+  expect(cached).not.toContain("oxl_abc");
+  const mutations = queryClient
+    .getMutationCache()
+    .getAll()
+    .map((mutation) => mutation.state);
+  expect(JSON.stringify(mutations)).not.toContain("oxl_abc");
   writeText.mockRestore();
 });
 
@@ -942,6 +963,251 @@ test("AC-AVIEW-27 the error map, then the admin's error toasts", async () => {
     }
     view.unmount();
   }
+});
+
+/** The core `redirects` description of the snapshot. */
+function redirectsResource(): ResourceJson {
+  const found = resourcesSnapshot.resources.find((entry) => entry.handle === "redirects");
+  if (found === undefined) throw new Error("resources.gen.json has no redirects");
+  return found as unknown as ResourceJson;
+}
+
+/** The leaf "About us", a redirect's target. */
+const ABOUT = "22222222-2222-4222-8222-222222222222";
+
+/** A redirect of `demo-en` as `redirect_list` lists it. */
+function redirectRow(
+  id: string,
+  from: string,
+  to: { leaf: string } | { url: string },
+  origin: "manual" | "automatic" = "manual",
+): Record<string, unknown> {
+  return {
+    id,
+    site: "demo-en",
+    from,
+    to,
+    type: 301,
+    origin,
+    leaf: "leaf" in to ? { id: to.leaf, title: "About us", path: "/about", in_trash: false } : null,
+    created_at: "2026-12-01T10:00:00Z",
+    updated_at: "2026-12-01T10:00:00Z",
+  };
+}
+
+/** The texts of the table's header cells. */
+function headerTexts(): string[] {
+  return within(screen.getByRole("table"))
+    .getAllByRole("columnheader")
+    .map((cell) => cell.textContent);
+}
+
+/** The texts of the options of the radio group `name`. */
+function radioTexts(name: string): (string | undefined)[] {
+  return within(screen.getByRole("radiogroup", { name }))
+    .getAllByRole("radio")
+    .map((radio) => radio.closest("label")?.textContent);
+}
+
+/** The view `resource.form` of a resource's create form. */
+function renderForm(item: ResourceJson, data: Record<string, unknown> = {}) {
+  const router = createRouterStub({ screen: "user.invite", view: "resource.form" });
+  return render(
+    <ResourceProviders router={router.router} description={description([item])}>
+      <main>
+        <Form props={{ resource: item.handle, data }} />
+      </main>
+    </ResourceProviders>,
+  );
+}
+
+test("AC-AVIEW-30 a column's secondary text from the catalogue shows while its condition holds", () => {
+  renderIndex(
+    trashDescription(),
+    page([
+      { ...trashRow("Services"), child_count: 2 },
+      { ...trashRow("About us"), child_count: 1 },
+      { ...trashRow("Hero"), child_count: 0 },
+    ]),
+    { data: { trash_total: 3 } },
+  );
+  const [services, about, hero] = bodyRows().map((row) => row.cells[0]);
+  expect(within(services as HTMLElement).getByText("and 2 child items")).toBeTruthy();
+  expect(within(about as HTMLElement).getByText("and 1 child item")).toBeTruthy();
+  expect(hero?.textContent).toBe("Hero");
+});
+
+test("AC-AVIEW-31 a form's own title heads its page, and its error map names a refusal", async () => {
+  const users = usersResource();
+  const invite = renderForm(users, { options: { roles: ROLES } });
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Invite user");
+  invite.unmount();
+  const untitled = resource({
+    create: form("kit_item_create", [field("text", "name", "Name")], {
+      layout: "page",
+      title: null,
+    }),
+  });
+  const add = renderForm(untitled);
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Add item");
+  add.unmount();
+
+  const ada = {
+    id: "u-ada",
+    name: "Ada Admin",
+    email: "ada@oxleaf.test",
+    status: "active",
+    admin_language: "en",
+    assignments: [
+      { id: "a1", role: "administrator", scope: { site_group: "demo" }, panels: "all" },
+    ],
+    version: 1,
+  };
+  renderDetail(users, ada, {
+    params: { userId: "u-ada" },
+    query: { tab: "roles" },
+    data: { options: { roles: ROLES } },
+    descriptionValue: description([users]),
+    answers: {
+      user_update: () =>
+        Promise.reject(
+          new AdminError("conflict", 409, "conflict", { reason: "last_administrator" }),
+        ),
+    },
+  });
+  const user = userEvent.setup();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Role" }), "editor");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("At least one administrator is required.")).toBeTruthy();
+});
+
+test("AC-AVIEW-32 the row controls' column needs a permission of one of its controls", () => {
+  const redirects = redirectsResource();
+  const rows = page([
+    redirectRow("r1", "/old-contact", { url: "/contact" }),
+    redirectRow("r2", "/old-team", { url: "/team" }, "automatic"),
+  ]);
+  const columns = ["From", "To", "Type", "Origin", "Created"];
+  // Eddie views the redirects of demo-en but may not manage them.
+  const eddie = renderIndex(redirects, rows, {
+    params: { site: "demo-en" },
+    session: sessionOf("eddie"),
+  });
+  expect(headerTexts()).toEqual(columns);
+  expect(bodyRows().map((row) => row.querySelectorAll("td").length)).toEqual([5, 5]);
+  expect(screen.queryAllByRole("button")).toHaveLength(0);
+  eddie.view.unmount();
+
+  renderIndex(redirects, rows, { params: { site: "demo-en" }, session: sessionOf("ada") });
+  expect(headerTexts()).toEqual([...columns, "Actions"]);
+  expect(screen.getByRole("button", { name: "Actions for /old-contact" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Delete /old-team" })).toBeTruthy();
+});
+
+test("AC-AVIEW-33 a select or radio filter without an all option gets one, named by its source", async () => {
+  const trash = renderIndex(trashDescription(), page([trashRow("Hero")]), {
+    data: { trash_total: 1 },
+  });
+  // Options that start with an all option keep it as it is.
+  expect(radioTexts("Show")).toEqual(["All", "Content", "Assets"]);
+  await userEvent.setup().click(screen.getByRole("combobox", { name: "Site group" }));
+  const listbox = await screen.findByRole("listbox");
+  expect(
+    within(listbox)
+      .getAllByRole("option")
+      .map((option) => option.textContent),
+  ).toEqual(["All site groups", "Oxleaf Demo", "Brand B"]);
+  trash.view.unmount();
+
+  const item = resource({
+    index: table("kit_item_list", {
+      columns: [column("text", "name", "Name")],
+      filters: [
+        {
+          kind: "radio",
+          key: "origin",
+          input: "origin",
+          type: "string",
+          label: text("Origin"),
+          options: { enum: "redirect.origin", values: ["automatic", "manual"] },
+        },
+      ],
+    }),
+  });
+  renderIndex(item, page([{ id: "a", name: "A" }]));
+  expect(radioTexts("Origin")).toEqual(["All", "Automatic", "Manual"]);
+});
+
+test("AC-AVIEW-34 a link field of a resource form holds the target alone", () => {
+  const to = field("link", "to", "To", { link_types: ["page", "url"], url_accepts_path: true });
+  const cases: [unknown, unknown][] = [
+    [{ leaf: ABOUT }, { type: "page", leaf: ABOUT }],
+    [{ url: "/contact" }, { type: "url", url: "/contact", new_tab: false }],
+    [null, null],
+  ];
+  for (const [stored, held] of cases) {
+    const values = initialValues([to], { to: stored });
+    expect(values).toEqual({ to: held });
+    expect(inputOf([to], values)).toEqual({ to: stored });
+  }
+});
+
+test("AC-AVIEW-35 Edit on a manual redirect starts from its target and sends the target alone", async () => {
+  const { data, router } = renderIndex(
+    redirectsResource(),
+    page([
+      redirectRow("r1", "/old-contact", { url: "/contact" }),
+      redirectRow("r2", "/old-about", { leaf: ABOUT }),
+    ]),
+    { params: { site: "demo-en" } },
+  );
+  const user = userEvent.setup();
+  const dispatched = () => data.calls.filter((call) => call.kind === "dispatch");
+  const edit = async (from: string) => {
+    await user.click(screen.getByRole("button", { name: `Actions for ${from}` }));
+    await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit redirect" });
+    // Only a target: no link text, no page anchor, no new tab.
+    for (const name of ["Link text", "Page anchor or query (optional)"]) {
+      expect(within(dialog).queryByRole("textbox", { name })).toBeNull();
+    }
+    expect(within(dialog).queryByRole("checkbox", { name: "Open in a new tab" })).toBeNull();
+    return dialog;
+  };
+  const save = async (dialog: HTMLElement, count: number) => {
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(dispatched()).toHaveLength(count);
+    expect(router.reloads).toHaveLength(count);
+  };
+
+  const contact = await edit("/old-contact");
+  expect(within(contact).getByRole("radio", { name: "URL" }).getAttribute("aria-checked")).toBe(
+    "true",
+  );
+  const url = within(contact).getByRole<HTMLInputElement>("textbox", { name: "URL" });
+  expect(url.value).toBe("/contact");
+  await user.clear(url);
+  await user.type(url, "/kontakt");
+  await save(contact, 1);
+  expect(dispatched()[0]).toMatchObject({
+    name: "redirect_update",
+    input: { redirect: "r1", from: "/old-contact", to: { url: "/kontakt" }, type: 301 },
+  });
+
+  const about = await edit("/old-about");
+  expect(within(about).getByRole("radio", { name: "Page" }).getAttribute("aria-checked")).toBe(
+    "true",
+  );
+  await save(about, 2);
+  expect(dispatched()[1]?.input).toEqual({
+    redirect: "r2",
+    from: "/old-about",
+    to: { leaf: ABOUT },
+    type: 301,
+  });
 });
 
 test("AC-AVIEW-28 unknown nodes render a text and make no request", () => {

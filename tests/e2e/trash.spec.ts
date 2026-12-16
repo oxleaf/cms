@@ -134,7 +134,8 @@ test("AC-TRASH-01 the trash lists the two seeded items newest first", async ({ p
   expect((await headers.allTextContents()).map((h) => h.trim())).toEqual([...HEADERS, "Actions"]);
   const last = headers.last();
   await expect(last).toHaveAccessibleName("Actions");
-  const box = await last.boundingBox();
+  // The header cell stays in the table's layout; only its text is visually hidden.
+  const box = await last.locator("span").first().boundingBox();
   expect(box === null || (box.width <= 1 && box.height <= 1)).toBe(true);
 
   await expect(bodyRows(page)).toHaveCount(2);

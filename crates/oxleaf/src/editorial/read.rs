@@ -93,6 +93,11 @@ pub struct TreeList {
     /// up to the panel's root. Needs `panel`, not together with `parent`.
     #[serde(default)]
     pub q: Option<String>,
+    /// With `q`: leaves out the leaves a move of this leaf can never take as its parent: the leaf
+    /// itself, its descendants, and leaves without a document on a site where it has one (the
+    /// move dialog's parent search; a search runs on one site, so the client cannot tell).
+    #[serde(default)]
+    pub move_of: Option<LeafId>,
     /// From 1; 1 when absent.
     #[serde(default)]
     #[schemars(range(min = 1))]
@@ -488,6 +493,13 @@ impl Read for TreeList {
                 ));
             }
         }
+        if self.move_of.is_some() && self.q.is_none() {
+            return Err(Error::invalid_input(
+                "/move_of",
+                "format",
+                "move_of narrows a search of the tree: give q as well.",
+            ));
+        }
         let site = site_of(cx, &self.site)?;
         let panel = match &self.panel {
             Some(handle) => Some(TreePanel::of(cx, site.site_group(), handle).await?),
@@ -519,12 +531,17 @@ impl Read for TreeList {
                 },
             ));
         }
+        let moved = match self.move_of {
+            Some(leaf) => Some(MovedLeaf::of(cx, leaf).await?),
+            None => None,
+        };
         let listing = Listing {
             cx,
             site,
             visible: &visible,
             panel: panel.as_ref(),
             paging,
+            moved: moved.as_ref(),
         };
         match (self.q.as_deref(), self.parent, &panel) {
             (Some(q), _, Some(panel)) => listing.search(panel, q).await,
@@ -1000,6 +1017,53 @@ struct Listing<'a> {
     visible: &'a Visible,
     panel: Option<&'a TreePanel>,
     paging: Paging,
+    /// The leaf a parent search is for (`move_of`).
+    moved: Option<&'a MovedLeaf>,
+}
+
+/// The leaf of a parent search (`move_of`): it, and the sites where it has a document, which a new
+/// parent must have a document on too.
+struct MovedLeaf {
+    leaf: LeafId,
+    sites: Vec<String>,
+}
+
+impl MovedLeaf {
+    /// The leaf with the sites of its documents; `not_found` for an unknown leaf or one in the
+    /// trash.
+    async fn of(cx: &ReadCx<'_>, leaf: LeafId) -> Result<MovedLeaf, Error> {
+        let rows = cx.storage().localizations(leaf).await?;
+        if rows.is_empty() || rows.iter().any(|row| row.trashed_in.is_some()) {
+            return Err(Error::not_found("leaf", leaf.to_string()));
+        }
+        Ok(MovedLeaf {
+            leaf,
+            sites: rows
+                .into_iter()
+                .filter(|row| row.state != crate::storage::LocalizationState::Absent)
+                .map(|row| row.site)
+                .collect(),
+        })
+    }
+
+    /// Whether a move of the leaf can take `candidate`, whose ancestors are `ancestors`, as its
+    /// parent: not the leaf or a descendant, and a document wherever the leaf has one.
+    async fn may_take(
+        &self,
+        storage: &dyn StorageRead,
+        candidate: LeafId,
+        ancestors: &[Stored],
+    ) -> Result<bool, Error> {
+        if candidate == self.leaf || ancestors.iter().any(|ancestor| ancestor.id == self.leaf) {
+            return Ok(false);
+        }
+        let rows = storage.localizations(candidate).await?;
+        Ok(self.sites.iter().all(|site| {
+            rows.iter().any(|row| {
+                &row.site == site && row.state != crate::storage::LocalizationState::Absent
+            })
+        }))
+    }
 }
 
 impl Listing<'_> {
@@ -1128,10 +1192,19 @@ impl Listing<'_> {
         // Each match with its chain: the ancestors from the panel's root down to its parent.
         let mut matches: Vec<(Stored, Vec<Stored>)> = Vec::new();
         for hit in hits {
+            let ancestors = if hit.id == root {
+                Vec::new()
+            } else {
+                storage.ancestors(hit.id, site).await?
+            };
+            if let Some(moved) = self.moved
+                && !moved.may_take(storage, hit.id, &ancestors).await?
+            {
+                continue;
+            }
             let chain = if hit.id == root {
                 Vec::new()
             } else {
-                let ancestors = storage.ancestors(hit.id, site).await?;
                 let Some(at) = ancestors.iter().position(|ancestor| ancestor.id == root) else {
                     continue;
                 };

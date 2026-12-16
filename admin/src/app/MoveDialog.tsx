@@ -48,7 +48,8 @@ type Preview = { key: string; changes: readonly UrlChange[] } | { key: string; f
 /**
  * The move dialog of a tree panel: choose the new parent and the position, see which URLs change,
  * then move. Invalid parents (the leaf, its descendants, parents whose type does not allow the
- * leaf's type) are never offered. Until `move_preview` answered with the changes, "Move" stays
+ * leaf's type) are never offered; the search also asks the server to leave out parents without a
+ * document on a site where the leaf has one (`move_of`), which one site's search cannot see. Until `move_preview` answered with the changes, "Move" stays
  * disabled: a refusal shows its reason, a transient failure the load error with "Try again".
  */
 export function MoveDialog({
@@ -141,7 +142,7 @@ export function MoveDialog({
       const seq = ++searchSeq.current;
       setSearching(true);
       data
-        .read("tree_list", { site, panel, q: query, per_page: 50 })
+        .read("tree_list", { site, panel, q: query, per_page: 50, move_of: leaf.leaf })
         .then((page) => {
           if (seq !== searchSeq.current) return;
           setFound(page.items.filter((row) => row.matched !== false));

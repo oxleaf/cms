@@ -3264,7 +3264,7 @@ async fn ac_ident_32_the_last_administrator_keeps_users_manage() {
 }
 
 #[laravel::test]
-async fn update_user_without_assignments_is_refused_after_the_version_and_administrator_checks() {
+async fn ac_ident_61_empty_assignments_are_refused_after_the_version_and_administrator_checks() {
     let app = TestApp::fixture(Fixture::Ux).await;
     let as_ada = app.as_user("ada");
     let (paula, ada) = (user_id(&app, "paula"), user_id(&app, "ada"));
