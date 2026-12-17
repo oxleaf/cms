@@ -1,5 +1,6 @@
 import { useSelector } from "@tanstack/react-form";
 import { AlertCircle } from "lucide-react";
+import type { ReactNode } from "react";
 import { t, tMessage } from "../i18n";
 import { Icon } from "../ui/Icon";
 import { argsOf, controlId } from "./Field";
@@ -8,12 +9,16 @@ import { isSlugPath } from "./paths";
 import { SLUG_PATH } from "./types";
 import { INPUT } from "./fields/styles";
 
-/** The slug of a routable leaf on this site, with its problems and the resulting path. */
+/**
+ * The slug of a routable leaf on this site, with its problems and the resulting path; `action`
+ * sits at the end of the path's row.
+ */
 export function SlugField({
   form,
   parentPath,
   disabled,
   idPrefix = "",
+  action,
 }: {
   form: LeafForm;
   /** Prefixes the input's id, when a second form shares the page. */
@@ -21,6 +26,7 @@ export function SlugField({
   /** The path of the parent on this site, for the resulting path; `null` hides it. */
   parentPath: string | null;
   disabled: boolean;
+  action?: ReactNode;
 }) {
   const id = controlId(SLUG_PATH, idPrefix);
   const slug = useSelector(form.api.store, (state) => state.values.slug);
@@ -33,7 +39,7 @@ export function SlugField({
   const errors = messages === "" ? [] : messages.split("\u0000");
   const path = parentPath === null ? null : `${parentPath === "/" ? "" : parentPath}/${slug}`;
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1.5">
       <label htmlFor={id} className="text-base font-medium text-text">
         {t("leaf.slug")}
       </label>
@@ -62,7 +68,12 @@ export function SlugField({
           ))}
         </div>
       )}
-      {path === null ? null : <p className="text-sm text-muted">{path}</p>}
+      {path === null && action === undefined ? null : (
+        <div className="mt-1.5 flex min-h-6 items-center gap-1.5">
+          {path === null ? null : <p className="min-w-0 text-sm break-all text-muted">{path}</p>}
+          {action === undefined ? null : <span className="ml-auto shrink-0">{action}</span>}
+        </div>
+      )}
     </div>
   );
 }

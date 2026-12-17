@@ -1003,10 +1003,10 @@ function headerTexts(): string[] {
 }
 
 /** The texts of the options of the radio group `name`. */
-function radioTexts(name: string): (string | undefined)[] {
+function radioTexts(name: string): string[] {
   return within(screen.getByRole("radiogroup", { name }))
     .getAllByRole("radio")
-    .map((radio) => radio.closest("label")?.textContent);
+    .map((radio) => radio.textContent);
 }
 
 /** The view `resource.form` of a resource's create form. */

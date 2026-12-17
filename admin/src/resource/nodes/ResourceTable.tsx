@@ -147,7 +147,13 @@ function FilterControl({
           : t("list.filterAllOptions");
       const withAll = items[0]?.value === "" ? items : [{ value: "", label: all }, ...items];
       return filter.kind === "radio" ? (
-        <RadioGroup label={label} value={value} options={withAll} onValueChange={onChange} />
+        <RadioGroup
+          variant="segmented"
+          label={label}
+          value={value}
+          options={withAll}
+          onValueChange={onChange}
+        />
       ) : (
         <Select label={label} value={value} options={withAll} onValueChange={onChange} />
       );

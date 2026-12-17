@@ -10,6 +10,21 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
+import {
+  ArrowRightLeft,
+  Bot,
+  ChevronRight,
+  FileText,
+  Image as ImageIcon,
+  Keyboard,
+  List,
+  LogOut,
+  Plus,
+  Search,
+  Settings,
+  Upload,
+  type LucideIcon,
+} from "lucide-react";
 import { addPlace, createUrl } from "../app/addPlace";
 import {
   hasCapability,
@@ -36,6 +51,7 @@ import { useSession } from "../data/session";
 import { pickLabel, t, type Language, useLanguage } from "../i18n";
 import { isShortcut } from "../lib/shortcuts";
 import { Dialog } from "../ui/Dialog";
+import { Icon } from "../ui/Icon";
 import { RadioGroup } from "../ui/RadioGroup";
 import { StatusBadge, type Status } from "../ui/StatusBadge";
 import {
@@ -116,7 +132,7 @@ export default function Palette({ open, onClose, finalFocus, onShortcuts }: Over
       titleHidden
       initialFocus={inputRef}
       finalFocus={finalFocus}
-      size="lg"
+      size="palette"
     >
       <PaletteBody inputRef={inputRef} onClose={onClose} onShortcuts={onShortcuts} />
     </Dialog>
@@ -510,48 +526,56 @@ function PaletteBody({
 
   const label = t("search.label");
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex max-h-[min(36rem,80vh)] flex-col">
       <label htmlFor={`${baseId}-input`} className="sr-only">
         {label}
       </label>
-      <input
-        ref={inputRef}
-        id={`${baseId}-input`}
-        type="text"
-        role="combobox"
-        aria-expanded="true"
-        aria-controls={`${baseId}-list`}
-        aria-autocomplete="list"
-        aria-activedescendant={current === undefined ? undefined : optionId(current)}
-        autoComplete="off"
-        spellCheck={false}
-        value={query}
-        placeholder={label}
-        onChange={(event) => {
-          onInput(event.target.value);
-        }}
-        onKeyDown={onKeyDown}
-        className="h-10 w-full rounded-md border border-border-strong bg-surface px-3 text-base text-text placeholder:text-muted"
-      />
-      <RadioGroup
-        label={t("search.scope")}
-        value={scope}
-        options={[
-          { value: "site", label: t("search.thisSite") },
-          { value: "all", label: t("search.allSites") },
-        ]}
-        onValueChange={(next) => {
-          setScope(next);
-          if (trimmed !== "") setRemote({ state: "loading" });
-          inputRef.current?.focus();
-        }}
-      />
+      <div className="flex h-12 shrink-0 items-center gap-3 border-b border-border-default px-4">
+        <span className="text-muted">
+          <Icon icon={Search} name="search" />
+        </span>
+        <input
+          ref={inputRef}
+          id={`${baseId}-input`}
+          type="text"
+          role="combobox"
+          aria-expanded="true"
+          aria-controls={`${baseId}-list`}
+          aria-autocomplete="list"
+          aria-activedescendant={current === undefined ? undefined : optionId(current)}
+          autoComplete="off"
+          spellCheck={false}
+          value={query}
+          placeholder={label}
+          onChange={(event) => {
+            onInput(event.target.value);
+          }}
+          onKeyDown={onKeyDown}
+          // The caret shows where focus is; the row draws no box (admin-visual.md 6).
+          data-focus="caret"
+          className="h-full min-w-0 flex-1 bg-transparent text-base text-text placeholder:text-muted"
+        />
+        <RadioGroup
+          variant="segmented"
+          label={t("search.scope")}
+          value={scope}
+          options={[
+            { value: "site", label: t("search.thisSite") },
+            { value: "all", label: t("search.allSites") },
+          ]}
+          onValueChange={(next) => {
+            setScope(next);
+            if (trimmed !== "") setRemote({ state: "loading" });
+            inputRef.current?.focus();
+          }}
+        />
+      </div>
       <div
         id={`${baseId}-list`}
         role="listbox"
         aria-label={label}
         aria-busy={busy ? true : undefined}
-        className="flex max-h-[60vh] min-h-24 flex-col gap-2 overflow-y-auto"
+        className="flex min-h-24 flex-col gap-2 overflow-y-auto p-2"
       >
         {groups.map((group) => {
           const headingId = `${baseId}-group-${group.key}`;
@@ -560,7 +584,7 @@ function PaletteBody({
               <div
                 id={headingId}
                 aria-hidden="true"
-                className="px-2 py-1 text-xs font-medium text-muted"
+                className="px-2 pt-1.5 pb-1 text-sm font-medium text-muted"
               >
                 {GROUP_LABELS[group.key]()}
               </div>
@@ -585,18 +609,37 @@ function PaletteBody({
         })}
       </div>
       {remote.state === "failed" ? (
-        <p role="alert" className="text-base text-danger">
+        <p role="alert" className="px-4 pb-3 text-base text-danger">
           {t("search.unavailable")}
         </p>
       ) : null}
       {nothing ? (
-        <p role="status" className="text-base text-muted">
+        <p role="status" className="px-4 pb-3 text-base text-muted">
           {t("search.noResults", { query: trimmed })}
         </p>
       ) : null}
     </div>
   );
 }
+
+/** The icon of an option: by its kind, and for an action by what it does. */
+function iconOf(option: PaletteOption): LucideIcon {
+  if (option.kind === "leaf") return FileText;
+  if (option.kind === "asset") return ImageIcon;
+  if (option.kind === "panel") return List;
+  const action = option.id.slice("action:".length);
+  if (action.startsWith("add-")) return Plus;
+  if (action.startsWith("switch-")) return ArrowRightLeft;
+  return ACTION_ICONS[action] ?? ChevronRight;
+}
+
+const ACTION_ICONS: Readonly<Record<string, LucideIcon>> = {
+  upload: Upload,
+  account: Settings,
+  tokens: Bot,
+  shortcuts: Keyboard,
+  "sign-out": LogOut,
+};
 
 /** One option of the listbox; the pointer makes it active, a click chooses it. */
 function Option({
@@ -617,15 +660,16 @@ function Option({
   onChoose: () => void;
 }) {
   let main: string;
+  let detail: string | null = null;
   let meta = null;
   switch (option.kind) {
     case "leaf": {
       const { hit } = option;
       main = hit.title === "" ? t("common.untitled") : hit.title;
+      const type = typeName(schema, hit.content_type, language);
+      detail = hit.path === null ? type : t("search.typePath", { type, path: hit.path });
       meta = (
         <>
-          <span>{typeName(schema, hit.content_type, language)}</span>
-          {hit.path === null ? null : <span>{hit.path}</span>}
           {STATUSES.includes(hit.status) ? <StatusBadge status={hit.status as Status} /> : null}
           <span>{siteName(schema, hit.site)}</span>
         </>
@@ -655,9 +699,16 @@ function Option({
         event.preventDefault();
       }}
       onClick={onChoose}
-      className="flex cursor-default items-center gap-3 rounded-md px-2 py-1.5 text-base text-text aria-selected:bg-accent-subtle"
+      // The active option has the nav style: `surface-sunken` with a 1.5 px rule on the left.
+      className="relative flex h-9 cursor-default items-center gap-3 rounded-sm px-2 text-base text-text aria-selected:bg-surface-sunken aria-selected:before:absolute aria-selected:before:inset-y-0 aria-selected:before:left-0 aria-selected:before:w-[1.5px] aria-selected:before:bg-text"
     >
-      <span className="min-w-0 flex-1 truncate">{main}</span>
+      <span className="text-muted">
+        <Icon icon={iconOf(option)} name={option.kind} />
+      </span>
+      <span className="flex min-w-0 flex-1 items-baseline gap-2">
+        <span className="shrink-0 truncate font-medium">{main}</span>
+        {detail === null ? null : <span className="truncate text-sm text-muted">{detail}</span>}
+      </span>
       {meta === null ? null : (
         <span className="flex shrink-0 items-center gap-3 text-sm text-muted">{meta}</span>
       )}

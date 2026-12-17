@@ -7,8 +7,9 @@ use laravel::config::mail::{Mail, MailerConfig};
 use serde_json::json;
 
 use super::resource::{
-    Column, Cond, Confirm, Control, Core, Detail, Filter, Form, FormField, LabelSource, LinkTarget,
-    Options, Ref, Resource, Section, ShowOnce, Success, Table, Text, Then, Tone, Widget,
+    Column, Cond, Confirm, Control, Core, Detail, Dot, Filter, Form, FormField, LabelSource,
+    LinkTarget, Options, Ref, Resource, Section, ShowOnce, Success, Table, Text, Then, Tone,
+    Widget,
 };
 use crate::action::Permission;
 use crate::auth::{Capability, LeafAction};
@@ -141,18 +142,29 @@ fn users(mail: &Mail) -> Resource {
         .index(
             Table::read("user_list")
                 .search(key("users.search"))
-                .column(Column::text("name", key("account.name")).link_to_detail())
+                .column(
+                    Column::text("name", key("account.name"))
+                        .link_to_detail()
+                        .avatar(),
+                )
                 .column(Column::text("email", key("account.email")))
                 .column(Column::widget(
                     Widget::RoleAssignments,
                     "assignments",
                     key("nav.roles"),
                 ))
-                .column(Column::label(
-                    "status",
-                    LabelSource::Enum("userStatus"),
-                    key("list.status"),
-                ))
+                .column(
+                    Column::label(
+                        "status",
+                        LabelSource::Enum("userStatus"),
+                        key("list.status"),
+                    )
+                    .dots(&[
+                        ("active", Dot::Positive),
+                        ("invited", Dot::Pending),
+                        ("deactivated", Dot::Neutral),
+                    ]),
+                )
                 .column(
                     Column::datetime("last_sign_in_at", key("users.col.lastSignIn"))
                         .null_text(never()),

@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useAdminRouter } from "../app/adminRouter";
 import { failureHandler } from "../app/failure";
 import { accessOf, holds, type LeafDoc } from "../app/leafDoc";
+import { revisionEvent } from "../app/revisionEvent";
 import { ScreenHeading } from "../app/ScreenHeading";
 import type { ViewProps } from "../app/views";
 import { useData } from "../data/context";
@@ -52,23 +53,9 @@ function numberOf(side: SideDoc | null, doc: LeafDoc): number | null {
   return doc.draft?.revision ?? null;
 }
 
-/**
- * "#{n} · {event}", with "Restored from #{m}", "Copied from {site}" and "Updated from {site}" (a save
- * on another site that reached this one: a shared field, or the site this site follows).
- */
+/** "#{n} · {event}" (`revisionEvent`). */
 function eventText(revision: Revision, schema: SchemaDescription): string {
-  const detail = revision.detail;
-  let event = tEnum("revision.event", revision.event);
-  if (revision.event === "restored" && typeof detail["from_revision"] === "number") {
-    event = t("revisions.restoredFrom", { m: detail["from_revision"] });
-  } else if (revision.event === "copied" && typeof detail["from_site"] === "string") {
-    const site = detail["from_site"];
-    event = t("revisions.copiedFrom", { site: siteOf(schema, site)?.site.name ?? site });
-  } else if (revision.event === "updated" && typeof detail["synced_from"] === "string") {
-    const site = detail["synced_from"];
-    event = t("revisions.event.updatedFrom", { site: siteOf(schema, site)?.site.name ?? site });
-  }
-  return t("revisions.item", { n: revision.number, event });
+  return t("revisions.item", { n: revision.number, event: revisionEvent(revision, schema) });
 }
 
 function Parts({ parts, keep }: { parts: readonly Part[]; keep: "del" | "ins" }) {

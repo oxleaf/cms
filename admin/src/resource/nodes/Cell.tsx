@@ -1,11 +1,13 @@
 // A column's value in a table cell or a `fields` section: the column kinds of the vocabulary, and
 // the unsupported node for a kind this bundle does not know.
 
+import { clsx } from "clsx";
 import { Bot } from "lucide-react";
 import type { ReactNode } from "react";
 import { useSchema } from "../../data/schema";
 import { t } from "../../i18n";
 import { formatDate, formatDateTime, formatNumber, wholeDaysUntil } from "../../i18n/format";
+import { Avatar } from "../../ui/Avatar";
 import { Icon } from "../../ui/Icon";
 import { Link } from "../../ui/Link";
 import { ToneBadge } from "../../ui/ToneBadge";
@@ -14,6 +16,13 @@ import { holds, memberAt, str, type RefScope } from "../refs";
 import { actorText, labelText, textOf } from "../texts";
 import type { ColumnJson, ResourceJson } from "../types";
 import { widgets } from "../widgets";
+
+/** The colour of a label's dot (`ColumnJson.dots`), in the status colours. */
+const DOTS: Readonly<Record<string, string>> = {
+  positive: "text-status-published",
+  pending: "text-status-scheduled",
+  neutral: "text-muted",
+};
 
 /** What the bundle shows for a node it does not know: a text, no request and no import. */
 export function UnsupportedNode() {
@@ -125,9 +134,20 @@ export function CellValue({
         );
       break;
     }
-    case "label":
-      content = blank ? nullText : labelText(column.source ?? "", value, description, schema);
+    case "label": {
+      const label = blank ? nullText : labelText(column.source ?? "", value, description, schema);
+      const dot = blank ? undefined : DOTS[column.dots[str(value)] ?? ""];
+      content =
+        dot === undefined ? (
+          label
+        ) : (
+          <span className={clsx("inline-flex items-center gap-1.5", dot)}>
+            <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current" />
+            {label}
+          </span>
+        );
       break;
+    }
     case "actor": {
       const actor = actorText(value, description);
       content = actor.agent ? (
@@ -168,6 +188,17 @@ export function CellValue({
   }
   if (column.link === "detail" && detailPath !== undefined && detailPath !== null) {
     content = <Link to={detailPath}>{content}</Link>;
+  }
+  if (column.avatar && typeof value === "string") {
+    content = (
+      <span className="inline-flex items-center gap-2.5 font-medium">
+        <Avatar
+          name={value}
+          current={typeof scope.user === "string" && memberAt(row, "id") === scope.user}
+        />
+        {content}
+      </span>
+    );
   }
   const secondary =
     column.secondary === null || !holds(column.secondary.when, { ...scope, row })

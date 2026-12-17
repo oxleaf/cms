@@ -158,7 +158,7 @@ test("a save on the edit screen reloads only the props the table of 4.8 names", 
   await app.data.dispatch("leaf_update", { leaf: "l1", site: "demo-en" } as never);
 
   expect(app.requests).toEqual([
-    { screen: "leaf.edit", only: ["leaf", "access", "revision_count"] },
+    { screen: "leaf.edit", only: ["leaf", "access", "revision_count", "recent_revisions"] },
   ]);
 });
 

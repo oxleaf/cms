@@ -673,6 +673,8 @@ pub struct Column {
     pub(crate) source: Option<LabelSource>,
     pub(crate) site_member: Option<&'static str>,
     pub(crate) widget: Option<Widget>,
+    pub(crate) avatar: bool,
+    pub(crate) dots: Vec<(&'static str, Dot)>,
 }
 
 impl Column {
@@ -691,6 +693,8 @@ impl Column {
             source: None,
             site_member: None,
             widget: None,
+            avatar: false,
+            dots: Vec::new(),
         }
     }
 
@@ -813,6 +817,21 @@ impl Column {
         self
     }
 
+    /// The value is a person's name: the cell shows the initials in a round avatar before it, in
+    /// the accent for the signed-in user (the row's `id`). For core descriptions.
+    #[must_use]
+    pub(crate) fn avatar(mut self) -> Column {
+        self.avatar = true;
+        self
+    }
+
+    /// A coloured dot before the label of these values. For core descriptions.
+    #[must_use]
+    pub(crate) fn dots(mut self, dots: &[(&'static str, Dot)]) -> Column {
+        self.dots.extend_from_slice(dots);
+        self
+    }
+
     /// The badge of a badge column for one value.
     #[must_use]
     pub fn tone(mut self, value: &'static str, tone: Tone, text: impl Into<Text>) -> Column {
@@ -878,6 +897,8 @@ impl Column {
             "source": self.source.as_ref().map(LabelSource::wire),
             "site_member": self.site_member,
             "widget": self.widget.map(Widget::wire),
+            "avatar": self.avatar,
+            "dots": self.dots.iter().map(|(value, dot)| ((*value).to_owned(), json!(dot.wire()))).collect::<Map<String, Value>>(),
         })
     }
 }
@@ -902,6 +923,27 @@ pub(crate) fn placeholders(template: &'static str) -> Vec<&'static str> {
         rest = &after[end + 1..];
     }
     out
+}
+
+/// The colour of a dot before a label: in the status colours of admin-ux.md 2.3.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Dot {
+    /// Green, as Published.
+    Positive,
+    /// Purple, as Scheduled: waiting for something.
+    Pending,
+    /// Grey.
+    Neutral,
+}
+
+impl Dot {
+    fn wire(self) -> &'static str {
+        match self {
+            Dot::Positive => "positive",
+            Dot::Pending => "pending",
+            Dot::Neutral => "neutral",
+        }
+    }
 }
 
 /// The tone of a badge.

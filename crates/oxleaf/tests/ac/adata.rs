@@ -619,6 +619,12 @@ async fn ac_adata_18_the_edit_screen_loads_everything_the_form_needs() {
     let props = &page["props"];
     assert_eq!(props["leaf"]["status"], "changed");
     assert_eq!(props["revision_count"], 3);
+    let recent: Vec<&Value> = props["recent_revisions"]
+        .as_array()
+        .map(|rows| rows.iter().map(|row| &row["number"]).collect())
+        .unwrap_or_default();
+    assert_eq!(recent, [&json!(3), &json!(2), &json!(1)], "{props:#}");
+    assert_eq!(props["recent_revisions"][2]["event"], "created");
     assert_eq!(props["breadcrumb"]["panel"], "news");
     assert_eq!(props["breadcrumb"]["ancestors"], json!([]));
     for site in ["demo-en", "demo-nl"] {

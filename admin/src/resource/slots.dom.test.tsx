@@ -154,7 +154,10 @@ test("AC-ASLOT-03 a tab slot follows the type's tabs and a card ends the Details
   const aside = screen.getByRole("complementary", { name: "Details" });
   const card = await within(aside).findByRole("region", { name: "Variants" });
   expect(aside.lastElementChild).toBe(card);
-  expect(card.previousElementSibling?.textContent).toMatch(/^History \(\d+\)$/);
+  // The section History ends the column before it.
+  expect(card.previousElementSibling?.lastElementChild?.getAttribute("data-section")).toBe(
+    "history",
+  );
   cleanup();
 
   const onCategory: ResourceDescription = {

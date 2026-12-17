@@ -14,6 +14,8 @@ export interface MenuItem {
   description?: string;
   /** The items of a submenu. */
   children?: readonly MenuItem[];
+  /** The item destroys or takes something away: its text is `danger` (admin-visual.md 5). */
+  danger?: boolean;
 }
 
 const TRIGGER =
@@ -32,7 +34,7 @@ function Items({ items }: { items: readonly MenuItem[] }) {
         disabled={item.disabled}
         onClick={item.onSelect}
         aria-describedby={item.description === undefined ? undefined : `${baseId}-${String(index)}`}
-        className={ITEM}
+        className={clsx(ITEM, item.danger === true && "text-danger data-disabled:text-muted")}
       >
         {item.description === undefined ? (
           item.label

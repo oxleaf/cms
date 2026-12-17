@@ -10,7 +10,7 @@ import {
   type ReactNode,
   type Ref as ReactRef,
 } from "react";
-import { MoreHorizontal } from "lucide-react";
+import { MoreHorizontal, Plus } from "lucide-react";
 import { useAdminRouter } from "../../app/adminRouter";
 import { useData } from "../../data/context";
 import { AdminError } from "../../data/errors";
@@ -448,6 +448,9 @@ export function ControlHost(props: ControlHostProps) {
       ? undefined
       : t("resource.control", { label, title: props.rowTitle });
   const danger = control.confirm?.danger === true;
+  // A control that creates a record: the create control, or a dispatch with a create form.
+  const creates =
+    control.kind === "create" || (control.kind === "dispatch" && control.form?.mode === "create");
   return (
     <>
       {props.mode === "button" ? (
@@ -455,13 +458,16 @@ export function ControlHost(props: ControlHostProps) {
           <Button
             ref={props.buttonRef}
             type="button"
-            variant="secondary"
+            // The create control of a screen's header is its primary action; a row's controls
+            // are ghost buttons (admin-visual.md 6).
+            variant={props.rowTitle !== undefined ? "ghost" : creates ? "primary" : "secondary"}
             data-row-control={props.rowTitle === undefined ? undefined : ""}
             aria-label={accessibleName}
             aria-disabled={state.reason === null ? undefined : "true"}
             aria-describedby={state.reason === null ? undefined : reasonId}
             onClick={activate}
           >
+            {creates && props.rowTitle === undefined ? <Icon icon={Plus} name="plus" /> : null}
             {label}
           </Button>
         ) : (
