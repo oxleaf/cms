@@ -1,5 +1,5 @@
 // A leaf slot on the edit screen of a leaf: an extension's resource filtered by the leaf, as a tab
-// or as a card of the aside. Its rows are read through the admin's read endpoint when it shows,
+// or as a section of the Details aside (a slot of kind `card`). Its rows are read through the admin's read endpoint when it shows,
 // with the index's read input; its search, sort and page live in its own state, a failed read
 // shows its error with "Try again", and its controls never touch the leaf's form.
 
@@ -87,9 +87,9 @@ export default function LeafSlot({
   return (
     <section
       aria-labelledby={headingId}
-      className="flex flex-col gap-3 rounded-lg border border-border-default bg-surface p-4"
+      className="flex flex-col gap-3 border-b border-border-default px-6 pt-5 pb-[22px]"
     >
-      <h2 id={headingId} tabIndex={-1} className="text-base font-medium">
+      <h2 id={headingId} tabIndex={-1} className="text-sm font-medium text-muted">
         {textOf(slot.label, textScope)}
       </h2>
       {body}

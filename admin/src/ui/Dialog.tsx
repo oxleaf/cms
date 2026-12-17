@@ -40,7 +40,8 @@ export function Dialog({
   /** The element that gets focus on close; `false` leaves focus where it is. */
   finalFocus?: () => HTMLElement | boolean | null;
   variant?: "center" | "sheet";
-  size?: "md" | "lg";
+  /** `palette`: the command palette's 640 px, its content running to the edges. */
+  size?: "md" | "lg" | "palette";
   /** The title names the dialog but is not shown. */
   titleHidden?: boolean;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
@@ -71,8 +72,9 @@ export function Dialog({
             variant === "sheet"
               ? "fixed top-0 right-0 h-full w-full max-w-xl border-l p-6"
               : clsx(
-                  "fixed top-[45%] left-1/2 max-h-[85vh] w-full -translate-x-1/2 -translate-y-1/2 rounded-xl border p-6",
-                  size === "lg" ? "max-w-2xl" : "max-w-md",
+                  "fixed top-[45%] left-1/2 max-h-[85vh] w-full -translate-x-1/2 -translate-y-1/2 rounded-xl border",
+                  size === "palette" ? "max-w-[640px] overflow-hidden" : "p-6",
+                  size === "lg" ? "max-w-2xl" : size === "md" ? "max-w-md" : null,
                 ),
           )}
         >

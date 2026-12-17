@@ -46,10 +46,10 @@ test.describe("at the minimum supported viewport", () => {
     expect(title).not.toBeNull();
     expect(aside).not.toBeNull();
     expect(aside?.y ?? 0).toBeGreaterThan((title?.y ?? 0) + (title?.height ?? 0));
-    // The aside's cards stand in two columns: Sites to the right of Status.
+    // The aside's sections stand in two columns: Sites to the right of Status.
     const details = page.getByRole("complementary", { name: "Details" });
-    const status = await details.locator('[data-card="status"]').boundingBox();
-    const sites = await details.locator('[data-card="sites"]').boundingBox();
+    const status = await details.locator('[data-section="status"]').boundingBox();
+    const sites = await details.locator('[data-section="sites"]').boundingBox();
     expect(sites?.x ?? 0).toBeGreaterThanOrEqual((status?.x ?? 0) + (status?.width ?? 0));
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
     await expect(page.getByRole("button", { name: "Save", exact: true })).toBeInViewport({

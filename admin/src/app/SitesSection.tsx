@@ -1,6 +1,8 @@
-// A leaf on the sites of its group: the Sites card of the Details aside, with a switch per site
+// A leaf on the sites of its group: the section "Sites" of the Details aside, with a switch per site
 // for publishers, and the dialogs that enable and disable the leaf on a site.
 
+import { clsx } from "clsx";
+import { Globe } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import type { AdminData } from "../data/client";
 import { siteOf, type SchemaDescription } from "../data/schema";
@@ -8,6 +10,7 @@ import { t } from "../i18n";
 import { AlertDialog } from "../ui/AlertDialog";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
+import { Icon } from "../ui/Icon";
 import { Link } from "../ui/Link";
 import { RadioGroup } from "../ui/RadioGroup";
 import { Select } from "../ui/Select";
@@ -15,6 +18,7 @@ import { StatusBadge } from "../ui/StatusBadge";
 import { SwitchControl } from "../ui/SwitchControl";
 import type { Toasts } from "../ui/Toast";
 import { followStateOf } from "../form/follow";
+import { DetailsSection } from "./DetailsSection";
 import { holds, type LeafAccess, type LeafDoc } from "./leafDoc";
 
 function siteName(schema: SchemaDescription, site: string): string {
@@ -233,7 +237,7 @@ function switchIdOf(site: string): string {
  * there, "Current" or a link to that version, and for publishers there a switch "Enabled on
  * {site}".
  */
-export function SitesCard({
+export function SitesSection({
   site,
   access,
   hasProblems,
@@ -257,11 +261,8 @@ export function SitesCard({
   const rows = doc.localizations.filter((entry) => access[entry.site] !== undefined);
   const untranslated = followStateOf(doc.follows)?.untranslated.length ?? 0;
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-border-default bg-surface p-4">
-      <h2 id="leaf-sites-heading" className="text-sm font-semibold text-text">
-        {t("sites.title")}
-      </h2>
-      <ul aria-labelledby="leaf-sites-heading" className="flex flex-col gap-3">
+    <DetailsSection title={t("sites.title")} headingId="leaf-sites-heading" data-section="sites">
+      <ul aria-labelledby="leaf-sites-heading" className="flex flex-col">
         {rows.map((entry) => {
           const place = siteOf(schema, entry.site);
           const name = place?.site.name ?? entry.site;
@@ -269,32 +270,44 @@ export function SitesCard({
           const enabled = entry.state === "enabled";
           const id = switchIdOf(entry.site);
           const followed = place?.site.follows ?? null;
+          const current = entry.site === site;
           return (
-            <li key={entry.site} className="flex flex-col gap-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-base text-text">
+            <li
+              key={entry.site}
+              className="flex flex-col gap-1 border-b border-border-default py-3 first:pt-0 last:border-b-0 last:pb-0"
+            >
+              <div className="flex items-center gap-2">
+                <span className="text-muted">
+                  <Icon icon={Globe} name="globe" />
+                </span>
+                <span className={clsx("text-base text-text", current && "font-medium")}>
                   {t("sites.siteLocale", { site: name, locale })}
                 </span>
-                <StatusBadge status={entry.state === "absent" ? "disabled" : entry.status} />
-                {entry.site === site && hasProblems ? (
+                {current && hasProblems ? (
                   <span className="text-xs text-danger">{t("field.hasProblems")}</span>
                 ) : null}
+                <span className="ml-auto">
+                  <StatusBadge status={entry.state === "absent" ? "disabled" : entry.status} />
+                </span>
               </div>
               {followed === null ? null : (
-                <span className="text-sm text-muted">
+                <span className="pl-6 text-sm text-muted">
                   {t("sites.follows", { site: siteName(schema, followed) })}
                 </span>
               )}
-              {entry.site === site && untranslated > 0 ? (
-                <span className="text-sm text-muted">
+              {current && untranslated > 0 ? (
+                <span className="pl-6 text-sm text-muted">
                   {t("sites.untranslated", { n: untranslated })}
                 </span>
               ) : null}
-              <div className="flex flex-wrap items-center gap-3">
-                {entry.site === site ? (
+              <div className="flex min-h-6 items-center justify-between gap-3 pl-6">
+                {current ? (
                   <span className="text-sm text-muted">{t("sites.current")}</span>
                 ) : (
-                  <Link to={`/admin/sites/${entry.site}/leaves/${doc.leaf}`} className="leading-6">
+                  <Link
+                    to={`/admin/sites/${entry.site}/leaves/${doc.leaf}`}
+                    className="text-sm leading-6 font-medium"
+                  >
                     {t("sites.openVersion", { site: name })}
                   </Link>
                 )}
@@ -337,6 +350,6 @@ export function SitesCard({
           }}
         />
       )}
-    </div>
+    </DetailsSection>
   );
 }

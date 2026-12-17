@@ -63,7 +63,10 @@ test(
       "aria-labelledby",
       (await card.getAttribute("aria-labelledby")) ?? "",
     );
-    await expect(card.locator("xpath=preceding-sibling::*[1]")).toHaveText(/^History \(\d+\)$/);
+    // Directly after the section "History (…)", which ends the column before the card.
+    await expect(
+      card.locator("xpath=preceding-sibling::*[1]").locator(":scope > *").last(),
+    ).toHaveAttribute("data-section", "history");
     const rows = card.getByRole("table").getByRole("rowgroup").nth(1).getByRole("row");
     await expect(rows).toHaveCount(2);
     await expect(rows.nth(0)).toContainText("AB-1");

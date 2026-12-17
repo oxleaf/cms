@@ -10,26 +10,29 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { ChevronDown } from "lucide-react";
+import { Ellipsis, Eye, Globe } from "lucide-react";
 import { hasCapability } from "../app/access";
 import { useAdminRouter } from "../app/adminRouter";
 import { useCurrentSite } from "../app/currentSite";
 import { CopyFromSiteDialog } from "../app/CopyFromSiteDialog";
 import { DeleteLeafDialog } from "../app/DeleteLeafDialog";
+import { DetailsSection } from "../app/DetailsSection";
 import { failureHandler } from "../app/failure";
+import { HistorySection } from "../app/HistorySection";
 import { accessOf, holds, type LeafDoc } from "../app/leafDoc";
 import {
   PublishControls,
   ScheduleDialog,
-  StatusCard,
+  StatusSection,
   UnpublishDialog,
   type ScheduleProblems,
   type ScheduleTimes,
 } from "../app/LeafWorkflow";
 import { MoveDialog, type TreeLeaf } from "../app/MoveDialog";
 import { panelUrl } from "../app/panelQuery";
+import type { RevisionRow } from "../app/revisionEvent";
 import { ScreenHeading } from "../app/ScreenHeading";
-import { EnableDialog, enableKept, SitesCard, sourceSites } from "../app/SitesCard";
+import { EnableDialog, enableKept, SitesSection, sourceSites } from "../app/SitesSection";
 import type { ViewProps } from "../app/views";
 import { useData } from "../data/context";
 import { DescriptionContext } from "../data/resources";
@@ -67,7 +70,7 @@ import { AlertDialog } from "../ui/AlertDialog";
 import { Banner } from "../ui/Banner";
 import { Button } from "../ui/Button";
 import { Icon } from "../ui/Icon";
-import { Link } from "../ui/Link";
+import { DocumentLink, Link } from "../ui/Link";
 import { Menu, type MenuItem } from "../ui/Menu";
 import { StatusBadge } from "../ui/StatusBadge";
 import { useToasts } from "../ui/Toast";
@@ -478,6 +481,9 @@ function Editor({
   const hasProblems = useFormState(form, (state) => state.problems.length > 0);
   const title = doc.title === "" ? t("common.untitled") : doc.title;
   const revisionCount = typeof props["revision_count"] === "number" ? props["revision_count"] : 0;
+  const recentRevisions = Array.isArray(props["recent_revisions"])
+    ? (props["recent_revisions"] as RevisionRow[])
+    : [];
   const routable = contentType?.routable ?? true;
   const parentPath =
     doc.path === null || doc.slug === null
@@ -663,11 +669,12 @@ function Editor({
       onSelect: () => {
         setDeleting(true);
       },
+      danger: true,
     });
   }
 
   return (
-    <section data-view="leaf.edit" data-loaded="yes" className="flex flex-col gap-4">
+    <section data-view="leaf.edit" data-loaded="yes" className="flex flex-col">
       <ActionBar sticky role="group" aria-labelledby={headingId}>
         {pane.open ? (
           <a
@@ -683,11 +690,16 @@ function Editor({
         ) : null}
         <ScreenHeading id={headingId} title={title} />
         <StatusBadge status={doc.status} />
-        <span className="text-base text-muted">{siteName}</span>
+        <span className="inline-flex items-center gap-1.5 text-base text-muted">
+          <Icon icon={Globe} name="globe" />
+          {siteName}
+        </span>
         <AlsoHere presence={presence} />
         <span className="flex-1" />
         <SaveStateText form={form} />
         <Button
+          variant="ghost"
+          className="aria-pressed:bg-surface-sunken"
           aria-pressed={availability === "ok" ? pane.open : undefined}
           aria-disabled={availability === "ok" ? undefined : true}
           aria-describedby={availability === "ok" ? undefined : previewReasonId}
@@ -695,6 +707,7 @@ function Editor({
             if (availability === "ok") setPreviewOpen(!pane.open);
           }}
         >
+          <Icon icon={Eye} name="eye" />
           {t("leaf.preview")}
         </Button>
         {availability === "ok" ? null : (
@@ -747,26 +760,30 @@ function Editor({
         ) : null}
         <Menu
           label={t("leaf.more")}
-          trigger={
-            <>
-              {t("leaf.more")}
-              <Icon icon={ChevronDown} name="chevron-down" />
-            </>
-          }
+          triggerClassName="inline-flex size-8 items-center justify-center rounded-md text-text hover:bg-surface-sunken data-popup-open:bg-surface-sunken"
+          trigger={<Icon icon={Ellipsis} name="ellipsis" />}
           items={moreItems}
         />
       </ActionBar>
-      {readOnly ? <Banner>{t("leaf.readOnly", { site: siteName })}</Banner> : null}
-      <BackupBanner form={form} />
-      <ConflictBanner conflict={conflict} />
+      <div className="mt-4 flex flex-col gap-4 empty:hidden">
+        {readOnly ? <Banner>{t("leaf.readOnly", { site: siteName })}</Banner> : null}
+        <BackupBanner form={form} />
+        <ConflictBanner conflict={conflict} />
+      </div>
       <div
         ref={splitRef}
-        className={clsx("flex", pane.open ? "items-start" : "flex-col gap-6 xl:flex-row")}
+        className={clsx(
+          "flex",
+          pane.open
+            ? "mt-4 items-start"
+            : // The aside runs from the action bar to the bottom of the screen, at the right edge.
+              "-mb-6 flex-col xl:-mr-6 xl:min-h-[calc(100vh-7.75rem)] xl:flex-row",
+        )}
       >
         <div
           className={clsx(
             "flex min-w-0 flex-1 flex-col",
-            pane.open ? "max-xl:hidden xl:pr-3" : "max-w-3xl",
+            pane.open ? "max-xl:hidden xl:pr-3" : "max-w-3xl pt-4 pb-6 xl:pr-6",
           )}
         >
           <LeafFormView
@@ -818,19 +835,20 @@ function Editor({
         <aside
           aria-label={t("leaf.details")}
           className={clsx(
-            // From 1024 to 1279 px the aside sits below the form with its cards in two columns:
-            // Status and URL on the left, Sites and History on the right (admin-ux.md 6.8).
+            "bg-surface",
+            // From 1024 to 1279 px the aside sits below the form in two columns: Status and URL
+            // on the left, Sites and History on the right (admin-ux.md 6.8).
+            // A slot's section spans both columns there.
             !pane.open &&
-              "grid w-full grid-cols-2 items-start gap-4 xl:flex xl:w-80 xl:flex-col max-xl:[&>[data-history]~*]:col-span-2",
-            pane.open && "flex flex-col gap-4",
+              "-mx-6 grid grid-cols-2 border-t border-border-default xl:mx-0 xl:ml-auto xl:flex xl:w-80 xl:shrink-0 xl:flex-col xl:border-t-0 xl:border-l max-xl:[&>section]:col-span-2",
             pane.open &&
               (detailsOpen
-                ? "fixed top-24 right-6 bottom-6 z-20 w-80 overflow-y-auto rounded-lg border border-border-default bg-bg p-4 shadow-lg"
+                ? "fixed top-24 right-6 bottom-6 z-20 flex w-80 flex-col overflow-y-auto rounded-lg border border-border-default shadow-modal"
                 : "hidden"),
           )}
         >
-          <div data-card="status" className="flex flex-col max-xl:col-start-1 max-xl:row-start-1">
-            <StatusCard
+          <div className="flex flex-col">
+            <StatusSection
               doc={doc}
               siteName={siteName}
               mayPublish={mayPublish}
@@ -845,38 +863,47 @@ function Editor({
                 void updateScheduled();
               }}
             />
+            {routable ? (
+              <DetailsSection title={t("details.url")} data-section="url">
+                <SlugField
+                  form={form}
+                  parentPath={parentPath}
+                  disabled={readOnly}
+                  action={
+                    doc.url !== null && (doc.status === "published" || doc.status === "changed") ? (
+                      <DocumentLink
+                        href={doc.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex min-h-6 items-center text-base font-medium"
+                      >
+                        {t("leaf.viewLive")}
+                      </DocumentLink>
+                    ) : undefined
+                  }
+                />
+              </DetailsSection>
+            ) : null}
           </div>
-          {routable ? (
-            <div className="flex flex-col gap-2 rounded-lg border border-border-default bg-surface p-5 max-xl:col-start-1 max-xl:row-start-2">
-              <SlugField form={form} parentPath={parentPath} disabled={readOnly} />
-              {doc.url !== null && (doc.status === "published" || doc.status === "changed") ? (
-                <a
-                  href={doc.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-base leading-6 text-accent underline"
-                >
-                  {t("leaf.viewLive")}
-                </a>
-              ) : null}
-            </div>
-          ) : null}
-          <div data-card="sites" className="flex flex-col max-xl:col-start-2 max-xl:row-start-1">
-            <SitesCard
+          <div
+            className={clsx(
+              "flex flex-col",
+              !pane.open && "max-xl:border-l max-xl:border-border-default",
+            )}
+          >
+            <SitesSection
               site={site}
               access={access}
               hasProblems={hasProblems}
               dirty={dirty}
               options={{ doc, title, data, toasts, schema, onError: onFailure }}
             />
+            <HistorySection
+              count={revisionCount}
+              revisions={recentRevisions}
+              href={`/admin/sites/${site}/leaves/${doc.leaf}/revisions`}
+            />
           </div>
-          <Link
-            to={`/admin/sites/${site}/leaves/${doc.leaf}/revisions`}
-            data-history=""
-            className="self-start leading-6 max-xl:col-start-2 max-xl:row-start-2"
-          >
-            {t("leaf.historyCount", { n: revisionCount })}
-          </Link>
           {slots.filter((slot) => slot.kind === "card").map(slotView)}
         </aside>
       </div>

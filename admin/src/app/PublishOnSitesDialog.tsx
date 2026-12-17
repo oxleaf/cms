@@ -204,7 +204,7 @@ export default function PublishOnSitesDialog({
       }
     }
     if (dispatched) await batch.end();
-    else await router.reload(["leaf", "access", "revision_count"]);
+    else await router.reload(["leaf", "access", "revision_count", "recent_revisions"]);
     setBusy(false);
     toasts.success(
       succeeded === k

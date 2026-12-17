@@ -362,6 +362,7 @@
                   },
                   "columns": [
                     {
+                      "avatar": false,
                       "badges": [
                         {
                           "text": {
@@ -378,6 +379,7 @@
                           }
                         }
                       ],
+                      "dots": {},
                       "fallback": null,
                       "header": {
                         "key": "account.name"
@@ -395,7 +397,9 @@
                       "widget": null
                     },
                     {
+                      "avatar": false,
                       "badges": [],
+                      "dots": {},
                       "fallback": null,
                       "header": {
                         "key": "tokens.col.scopes"
@@ -413,7 +417,9 @@
                       "widget": "scope_matrix"
                     },
                     {
+                      "avatar": false,
                       "badges": [],
+                      "dots": {},
                       "fallback": null,
                       "header": {
                         "key": "tokens.col.created"
@@ -431,7 +437,9 @@
                       "widget": null
                     },
                     {
+                      "avatar": false,
                       "badges": [],
+                      "dots": {},
                       "fallback": null,
                       "header": {
                         "key": "tokens.col.lastUsed"
@@ -451,6 +459,7 @@
                       "widget": null
                     },
                     {
+                      "avatar": false,
                       "badges": [
                         {
                           "text": {
@@ -486,6 +495,7 @@
                           }
                         }
                       ],
+                      "dots": {},
                       "fallback": null,
                       "header": {
                         "key": "tokens.expires"
@@ -579,7 +589,9 @@
         },
         "columns": [
           {
+            "avatar": true,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "account.name"
@@ -597,7 +609,9 @@
             "widget": null
           },
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "account.email"
@@ -615,7 +629,9 @@
             "widget": null
           },
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "nav.roles"
@@ -633,7 +649,13 @@
             "widget": "role_assignments"
           },
           {
+            "avatar": false,
             "badges": [],
+            "dots": {
+              "active": "positive",
+              "deactivated": "neutral",
+              "invited": "pending"
+            },
             "fallback": null,
             "header": {
               "key": "list.status"
@@ -651,7 +673,9 @@
             "widget": null
           },
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "users.col.lastSignIn"
@@ -830,7 +854,9 @@
           {
             "columns": [
               {
+                "avatar": false,
                 "badges": [],
+                "dots": {},
                 "fallback": null,
                 "header": {
                   "key": "account.name"
@@ -848,7 +874,9 @@
                 "widget": null
               },
               {
+                "avatar": false,
                 "badges": [],
+                "dots": {},
                 "fallback": "{scope.site_group}",
                 "header": {
                   "key": "roles.col.scope"
@@ -883,7 +911,9 @@
         },
         "columns": [
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "roles.singular"
@@ -901,7 +931,9 @@
             "widget": null
           },
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "roles.col.description"
@@ -919,7 +951,9 @@
             "widget": null
           },
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "nav.users"
@@ -987,6 +1021,7 @@
         },
         "columns": [
           {
+            "avatar": false,
             "badges": [
               {
                 "text": {
@@ -1003,6 +1038,7 @@
                 }
               }
             ],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "account.name"
@@ -1020,7 +1056,9 @@
             "widget": null
           },
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "tokens.col.scopes"
@@ -1038,7 +1076,9 @@
             "widget": "scope_matrix"
           },
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "tokens.col.created"
@@ -1056,7 +1096,9 @@
             "widget": null
           },
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "tokens.col.lastUsed"
@@ -1076,6 +1118,7 @@
             "widget": null
           },
           {
+            "avatar": false,
             "badges": [
               {
                 "text": {
@@ -1111,6 +1154,7 @@
                 }
               }
             ],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "tokens.expires"
@@ -1397,7 +1441,9 @@
         },
         "columns": [
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "audit.col.time"
@@ -1415,7 +1461,9 @@
             "widget": null
           },
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "audit.col.actor"
@@ -1433,7 +1481,9 @@
             "widget": null
           },
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "audit.col.source"
@@ -1451,7 +1501,9 @@
             "widget": null
           },
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "audit.col.action"
@@ -1469,7 +1521,9 @@
             "widget": null
           },
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "audit.col.item"
@@ -1505,7 +1559,9 @@
             "widget": null
           },
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "audit.col.site"
@@ -1826,7 +1882,9 @@
         },
         "columns": [
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "redirects.col.from"
@@ -1844,7 +1902,9 @@
             "widget": null
           },
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": "{to.url}",
             "header": {
               "key": "redirects.col.to"
@@ -1862,7 +1922,9 @@
             "widget": null
           },
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "redirects.col.type"
@@ -1880,7 +1942,9 @@
             "widget": null
           },
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "redirects.origin"
@@ -1898,7 +1962,9 @@
             "widget": null
           },
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "redirects.col.created"
@@ -2205,7 +2271,9 @@
         },
         "columns": [
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "trash.col.item"
@@ -2241,7 +2309,9 @@
             "widget": null
           },
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "trash.col.type"
@@ -2261,7 +2331,9 @@
             "widget": null
           },
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "trash.col.group"
@@ -2281,7 +2353,9 @@
             "widget": null
           },
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "trash.col.deletedBy"
@@ -2299,7 +2373,9 @@
             "widget": null
           },
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "trash.col.deletedAt"
@@ -2317,7 +2393,9 @@
             "widget": null
           },
           {
+            "avatar": false,
             "badges": [],
+            "dots": {},
             "fallback": null,
             "header": {
               "key": "trash.col.purgeIn"

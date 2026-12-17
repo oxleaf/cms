@@ -5,6 +5,7 @@ import { DataContext } from "../data/context";
 import { AdminError } from "../data/errors";
 import { useSession } from "../data/session";
 import { t } from "../i18n";
+import { Avatar } from "../ui/Avatar";
 import { Icon } from "../ui/Icon";
 import { Menu } from "../ui/Menu";
 import { useToasts } from "../ui/Toast";
@@ -41,21 +42,6 @@ export function useSignOut(location: SignOutTarget = window.location): () => Pro
   return signOut;
 }
 
-/** The initials of a name: the first letters of its first two words, or its first two letters. */
-export function initials(name: string): string {
-  const words = name
-    .trim()
-    .split(/\s+/u)
-    .filter((word) => word !== "");
-  const letters =
-    words.length >= 2
-      ? `${Array.from(words[0] ?? "")[0] ?? ""}${Array.from(words[1] ?? "")[0] ?? ""}`
-      : Array.from(words[0] ?? "")
-          .slice(0, 2)
-          .join("");
-  return letters.toLocaleUpperCase();
-}
-
 /**
  * The user menu at the bottom of the sidebar: account settings, the keyboard shortcuts and sign
  * out. Its button shows the user's initials, name and email; collapsed, the initials only.
@@ -88,12 +74,7 @@ export function UserMenu({
       trigger={
         <>
           {/* The initials stand for the name that the button's name "User menu, {name}" holds. */}
-          <span
-            aria-hidden="true"
-            className="inline-flex size-7 shrink-0 items-center justify-center rounded-full border border-accent bg-accent-subtle text-xs font-medium text-accent"
-          >
-            {initials(name)}
-          </span>
+          <Avatar name={name} current />
           <span className={clsx("flex min-w-0 flex-1 flex-col", collapsed && "sr-only")}>
             <span className="truncate text-base font-medium text-text">{name}</span>
             <span className="truncate text-xs text-muted">{session.user.email}</span>

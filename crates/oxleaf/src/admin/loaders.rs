@@ -548,25 +548,38 @@ async fn leaf_edit(cx: &LoadCx, request: &Request<'_>) -> Result<Loaded, Error> 
     if request.wants("refs") {
         props.insert("refs".into(), refs_of(cx, site, &doc).await?);
     }
-    if request.wants("revision_count") {
+    let wants_count = request.wants("revision_count");
+    let wants_recent = request.wants("recent_revisions");
+    if wants_count || wants_recent {
         let revisions = cx
             .read(
                 "revision_list",
                 json!({ "leaf": leaf.to_string(), "site": site }),
             )
             .await?;
-        props.insert("revision_count".into(), json!(count_items(&revisions)));
+        let items = items_of(&revisions);
+        if wants_count {
+            props.insert("revision_count".into(), json!(items.len()));
+        }
+        if wants_recent {
+            // The read lists the newest revision first.
+            let recent = &items[..items.len().min(RECENT_REVISIONS)];
+            props.insert("recent_revisions".into(), json!(recent));
+        }
     }
     Ok(view("leaf.edit", props))
 }
 
-/// The number of entries of a list read's output: its `items`, or the array itself.
-fn count_items(output: &Value) -> usize {
+/// How many of the newest revisions the Details aside of the edit screen shows.
+const RECENT_REVISIONS: usize = 3;
+
+/// The entries of a list read's output: its `items`, or the array itself.
+fn items_of(output: &Value) -> &[Value] {
     output
         .get("items")
         .and_then(Value::as_array)
         .or_else(|| output.as_array())
-        .map_or(0, Vec::len)
+        .map_or(&[], Vec::as_slice)
 }
 
 /// For every site of the leaf's group the user may view: the leaf actions the principal holds on
@@ -728,7 +741,7 @@ async fn leaf_revisions(cx: &LoadCx, request: &Request<'_>) -> Result<Loaded, Er
                 if published {
                     Some(Side::Live)
                 } else {
-                    let count = u64::try_from(count_items(&revisions)).unwrap_or(0);
+                    let count = u64::try_from(items_of(&revisions).len()).unwrap_or(0);
                     count.checked_sub(1).filter(|n| *n > 0).map(Side::Revision)
                 }
             }),

@@ -1,6 +1,6 @@
 import { clsx } from "clsx";
 import { ActionBar, ScreenToolbar } from "../app/ActionBar";
-import { ChevronDown, ChevronRight, Ellipsis, Plus } from "lucide-react";
+import { ChevronDown, ChevronRight, Ellipsis, FileText, House, Plus } from "lucide-react";
 import {
   useCallback,
   useContext,
@@ -33,6 +33,21 @@ import { StatusBadge, type Status } from "../ui/StatusBadge";
 import { useToasts } from "../ui/Toast";
 import { Tree, type TreeNode } from "../ui/Tree";
 import { Link } from "../ui/Link";
+
+/**
+ * The hairlines that join an item to its ancestors: one under the chevron of each ancestor level,
+ * across the full height of the row.
+ */
+function IndentGuides({ level }: { level: number }) {
+  return Array.from({ length: level - 1 }, (_, index) => (
+    <span
+      key={index}
+      aria-hidden="true"
+      className="absolute inset-y-0 w-px bg-border-default"
+      style={{ left: `${String(index * 20 + 22)}px` }}
+    />
+  ));
+}
 
 /** One row of `tree_list`. */
 interface TreeRow extends TreeLeaf {
@@ -658,9 +673,10 @@ export default function View({ props }: ViewProps) {
       const level = cache.get(node.id.slice(MORE.length));
       return (
         <div
-          className="flex h-10 items-center border-b border-border-default pr-2 hover:bg-surface-sunken"
+          className="relative flex h-10 items-center border-b border-border-default pr-2 hover:bg-surface-sunken"
           style={{ paddingLeft: `${String((node.level - 1) * 20 + 12 + 28)}px` }}
         >
+          <IndentGuides level={node.level} />
           <span
             id={`tree-title-${node.id}`}
             className="cursor-pointer text-accent"
@@ -684,12 +700,13 @@ export default function View({ props }: ViewProps) {
       childPanel === null ? "" : t("tree.openIn", { panel: pickLabel(childPanel.label, language) });
     return (
       <div
-        className="flex h-10 items-center gap-2 border-b border-border-default pr-3 hover:bg-surface-sunken"
+        className="relative flex h-10 items-center gap-2 border-b border-border-default pr-3 hover:bg-surface-sunken"
         style={{ paddingLeft: `${String((node.level - 1) * 20 + 12)}px` }}
         onPointerDown={(event) => {
           onRowPointerDown(row, event);
         }}
       >
+        <IndentGuides level={node.level} />
         <span
           aria-hidden="true"
           className="inline-flex size-5 items-center justify-center text-muted"
@@ -700,6 +717,12 @@ export default function View({ props }: ViewProps) {
           {node.expanded === undefined ? null : (
             <Icon icon={node.expanded ? ChevronDown : ChevronRight} name="chevron" />
           )}
+        </span>
+        <span aria-hidden="true" className="inline-flex text-text">
+          <Icon
+            icon={row.path === "/" ? House : FileText}
+            name={row.path === "/" ? "house" : "file-text"}
+          />
         </span>
         <span
           id={`tree-title-${row.leaf}`}
@@ -780,6 +803,16 @@ export default function View({ props }: ViewProps) {
           drag !== null && "select-none",
         )}
       >
+        {/* The column headers repeat what each item's description says, for the eye only. */}
+        <div
+          aria-hidden="true"
+          className="flex h-10 items-center gap-2 border-b border-border-default bg-bg pr-3 pl-3 text-sm font-medium text-muted"
+        >
+          <span className="flex-1">{t("tree.col.title")}</span>
+          <span className="w-36 shrink-0 pl-4">{t("tree.col.type")}</span>
+          <span className="w-44 shrink-0">{t("tree.col.status")}</span>
+          <span className="w-7 shrink-0" />
+        </div>
         <Tree
           label={panelName}
           nodes={nodes}

@@ -26,13 +26,14 @@ import { BrandLogo, BrandMark } from "../ui/BrandLogo";
 import { IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { RadioMenu } from "../ui/Menu";
+import { initials } from "../ui/Avatar";
 import { hasCapability, hasSiteCapability, mayOpenTrash, viewablePanels } from "./access";
 import type { TextJson } from "../resource/types";
 import { useAdminRouter, type ScreenState } from "./adminRouter";
 import { leafPanel } from "./crumbs";
 import { useCurrentSite } from "./currentSite";
 import { canOpenShortcuts, openShortcuts } from "./overlayBridge";
-import { initials, UserMenu } from "./UserMenu";
+import { UserMenu } from "./UserMenu";
 
 const PANEL_ICONS: Readonly<Record<PanelKind, LucideIcon>> = {
   tree: FolderTree,

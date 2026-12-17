@@ -1,8 +1,10 @@
 import { ActionBar } from "../app/ActionBar";
+import { Eye } from "lucide-react";
 import { useEffect, useState } from "react";
 import { siteAccess } from "../app/access";
 import { useAdminRouter } from "../app/adminRouter";
 import { useCurrentSite } from "../app/currentSite";
+import { DetailsSection } from "../app/DetailsSection";
 import { previousScreen } from "../app/history";
 import { panelUrl } from "../app/panelQuery";
 import { ScreenHeading } from "../app/ScreenHeading";
@@ -25,6 +27,7 @@ import { blankFields } from "../form/blank";
 import { pickLabel, t, useLanguage } from "../i18n";
 import { isShortcut, modalOpen } from "../lib/shortcuts";
 import { Button } from "../ui/Button";
+import { Icon } from "../ui/Icon";
 import { useToasts } from "../ui/Toast";
 
 interface ParentSummary {
@@ -123,18 +126,20 @@ function Creator({
   const heading = t("leaf.create.title", { type: typeLabel });
 
   return (
-    <section className="flex flex-col gap-4">
+    <section className="flex flex-col">
       <ActionBar sticky>
         <ScreenHeading title={heading} />
         <span className="flex-1" />
         <Button
+          variant="ghost"
           onClick={() => {
             void router.navigate(cancelTarget);
           }}
         >
           {t("common.cancel")}
         </Button>
-        <Button aria-disabled aria-describedby="create-preview-reason">
+        <Button variant="ghost" aria-disabled aria-describedby="create-preview-reason">
+          <Icon icon={Eye} name="eye" />
           {t("leaf.preview")}
         </Button>
         <span id="create-preview-reason" className="sr-only">
@@ -161,8 +166,8 @@ function Creator({
           </Button>
         ) : null}
       </ActionBar>
-      <div className="flex flex-col gap-6 xl:flex-row">
-        <div className="flex max-w-3xl min-w-0 flex-1 flex-col">
+      <div className="-mb-6 flex flex-col xl:-mr-6 xl:min-h-[calc(100vh-7.75rem)] xl:flex-row">
+        <div className="flex max-w-3xl min-w-0 flex-1 flex-col pt-4 pb-6 xl:pr-6">
           <LeafFormView
             form={form}
             title={title === "" ? t("common.untitled") : title}
@@ -172,14 +177,21 @@ function Creator({
             leaf={null}
           />
         </div>
-        <aside aria-label={t("leaf.details")} className="flex w-full flex-col gap-4 xl:w-80">
-          <div className="rounded-lg border border-border-default bg-surface p-4">
+        <aside
+          aria-label={t("leaf.details")}
+          className="-mx-6 grid grid-cols-2 border-t border-border-default bg-surface xl:mx-0 xl:ml-auto xl:flex xl:w-80 xl:shrink-0 xl:flex-col xl:border-t-0 xl:border-l"
+        >
+          <DetailsSection title={t("details.status")} data-section="status">
             <p className="text-base text-muted">{t("leaf.notSaved")}</p>
-          </div>
+          </DetailsSection>
           {type.routable ? (
-            <div className="flex flex-col gap-2 rounded-lg border border-border-default bg-surface p-4">
+            <DetailsSection
+              title={t("details.url")}
+              data-section="url"
+              className="max-xl:border-l max-xl:border-border-default"
+            >
               <SlugField form={form} parentPath={parent?.path ?? ""} disabled={false} />
-            </div>
+            </DetailsSection>
           ) : null}
         </aside>
       </div>

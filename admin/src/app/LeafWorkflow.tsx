@@ -13,6 +13,7 @@ import { Icon } from "../ui/Icon";
 import { Menu, type MenuItem } from "../ui/Menu";
 import { StatusBadge } from "../ui/StatusBadge";
 import { TextInput } from "../ui/TextInput";
+import { DetailsSection } from "./DetailsSection";
 import { PUBLISH_MENU_ID, type LeafDoc } from "./leafDoc";
 
 /** Focuses the menu button "More publish options", where its dialogs return focus. */
@@ -46,7 +47,8 @@ export function PublishControls({
   const items: MenuItem[] = [
     { label: dirty ? t("leaf.saveAndSchedule") : t("leaf.schedule"), onSelect: onSchedule },
   ];
-  if (doc.live !== null) items.push({ label: t("leaf.unpublish"), onSelect: onUnpublish });
+  if (doc.live !== null)
+    items.push({ label: t("leaf.unpublish"), onSelect: onUnpublish, danger: true });
   if (doc.schedule !== null)
     items.push({ label: t("leaf.cancelSchedule"), onSelect: onCancelSchedule });
   if (onPublishOnSites !== undefined)
@@ -247,11 +249,11 @@ export function ScheduleDialog({
 }
 
 /**
- * The status card of the Details aside: the status badge, when the leaf went live, will go live or
- * is unpublished, the scheduled unpublish, and the warning that the scheduled snapshot misses the
- * latest changes.
+ * The section "Status" of the Details aside: the status badge, when the leaf went live, will go live
+ * or is unpublished, since when a changed leaf has unpublished changes, the scheduled unpublish, and
+ * the warning that the scheduled snapshot misses the latest changes.
  */
-export function StatusCard({
+export function StatusSection({
   doc,
   siteName,
   mayPublish,
@@ -283,14 +285,21 @@ export function StatusCard({
     doc.schedule.publish_at !== null &&
     doc.schedule.snapshot_is_current === false;
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-border-default bg-surface p-4">
+    <DetailsSection title={t("details.status")} data-section="status">
       <StatusBadge status={doc.status} />
-      <p className="text-base text-text">{text}</p>
-      {unpublishAt === null ? null : (
-        <p className="text-sm text-muted">
-          {t("status.unpublishes", { date: formatDateTime(unpublishAt) })}
-        </p>
-      )}
+      <div className="flex flex-col gap-0.5">
+        <p className="text-base text-text">{text}</p>
+        {doc.status === "changed" && doc.draft !== null ? (
+          <p className="text-sm text-muted">
+            {t("leaf.changesSince", { date: formatDateTime(doc.draft.updated_at) })}
+          </p>
+        ) : null}
+        {unpublishAt === null ? null : (
+          <p className="text-sm text-muted">
+            {t("status.unpublishes", { date: formatDateTime(unpublishAt) })}
+          </p>
+        )}
+      </div>
       {doc.status === "scheduled" && mayPublish ? (
         <div className="flex flex-wrap gap-2">
           <Button onClick={onChangeSchedule}>{t("leaf.changeSchedule")}</Button>
@@ -308,6 +317,6 @@ export function StatusCard({
       {mayPublish || readOnly ? null : (
         <p className="text-sm text-muted">{t("leaf.noPublishRights")}</p>
       )}
-    </div>
+    </DetailsSection>
   );
 }

@@ -165,6 +165,8 @@ export function column(
     source: null,
     site_member: null,
     widget: null,
+    avatar: false,
+    dots: {},
     ...extra,
   };
 }

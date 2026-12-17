@@ -338,9 +338,10 @@ function FieldShell({ field, name, path }: FieldShellProps) {
       )}
     </>
   );
-  const after: ReactNode = (
+  const counter =
+    max === null ? null : <Counter form={form} name={name} max={max} id={`${id}-count`} />;
+  const problems: ReactNode = (
     <>
-      {max === null ? null : <Counter form={form} name={name} max={max} id={`${id}-count`} />}
       {errors.length === 0 ? null : (
         <div id={`${id}-error`} className="flex flex-col gap-0.5">
           {errors.map((message) => (
@@ -377,10 +378,11 @@ function FieldShell({ field, name, path }: FieldShellProps) {
           )}
           {texts}
           {control}
-          {after}
+          {counter}
+          {problems}
         </fieldset>
       ) : (
-        <div data-field={pathKey} className="flex min-w-0 flex-col gap-1">
+        <div data-field={pathKey} className="flex min-w-0 flex-col gap-1.5">
           <div className="flex items-center gap-2">
             <label id={`${id}-label`} htmlFor={id} className="text-base font-medium text-text">
               {label}
@@ -388,10 +390,12 @@ function FieldShell({ field, name, path }: FieldShellProps) {
             </label>
             {badge}
             {followMarker}
+            {/* The counter sits at the end of the label's row (admin-visual.md 5, Label). */}
+            {counter === null ? null : <span className="ml-auto shrink-0">{counter}</span>}
           </div>
           {texts}
           {control}
-          {after}
+          {problems}
         </div>
       )}
     </ControlContext.Provider>

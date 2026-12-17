@@ -184,6 +184,11 @@ body {
   outline-offset: 2px;
 }
 
+/* An input whose caret marks focus draws no ring: the command palette's search row. */
+[data-focus="caret"]:focus-visible {
+  outline: none;
+}
+
 /* Dense containers draw the ring inside. */
 [data-dense] :focus-visible,
 [data-dense]:focus-visible {

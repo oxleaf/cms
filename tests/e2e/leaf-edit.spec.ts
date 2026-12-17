@@ -257,6 +257,22 @@ test("AC-EDIT-16 More actions › Move… moves the leaf from its edit screen", 
   ).toBeVisible();
 });
 
+test("AC-EDIT-17 the Details aside lists the three newest revisions", async ({ page }) => {
+  await loginAs(page, "ada");
+  await openEditor(page, HELLO, "Hello Oxleaf");
+
+  const details = page.getByRole("complementary", { name: "Details" });
+  const items = details.getByRole("list", { name: "History (3)" }).getByRole("listitem");
+  await expect(items).toHaveCount(3);
+  await expect(items.nth(0)).toContainText(/^Updated/);
+  await expect(items.nth(1)).toContainText(/^Published/);
+  await expect(items.nth(2)).toContainText(/^Created/);
+  await expect(details.getByRole("link", { name: "View all" })).toHaveAttribute(
+    "href",
+    `${HELLO}/revisions`,
+  );
+});
+
 test("AC-EDIT-09 Delete moves an unreferenced page to the trash", async ({ page, request }) => {
   await loginAs(page, "paula");
   await openEditor(page, `/admin/sites/demo-en/leaves/${ids["leaf.spring"]}`, "Spring campaign");

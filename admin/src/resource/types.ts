@@ -54,6 +54,10 @@ export interface ColumnJson {
   source: string | null;
   site_member: string | null;
   widget: string | null;
+  /** The value is a person's name, shown after the initials in an avatar (a core column). */
+  avatar: boolean;
+  /** The colour of the dot before a value's label: `positive`, `pending`, `neutral` (core). */
+  dots: Readonly<Record<string, string>>;
 }
 
 /** Where the options of a filter or a select field come from. */

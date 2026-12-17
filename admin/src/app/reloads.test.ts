@@ -15,14 +15,15 @@ test("the reload after an action follows the table of 4.8 for the screen it was 
     "leaf_unschedule",
     "leaf_disable",
   ]) {
-    expect(edit(action)).toEqual(["leaf", "access", "revision_count"]);
+    expect(edit(action)).toEqual(["leaf", "access", "revision_count", "recent_revisions"]);
   }
   expect(edit("leaf_enable", { leaf: "l", site: "demo-nl" })).toEqual([
     "leaf",
     "access",
     "revision_count",
+    "recent_revisions",
   ]);
-  const copy = ["leaf", "refs", "access", "revision_count"];
+  const copy = ["leaf", "refs", "access", "revision_count", "recent_revisions"];
   expect(edit("leaf_enable", { leaf: "l", site: "demo-nl", start_from: "copy" })).toEqual(copy);
   expect(edit("leaf_translate")).toEqual(copy);
   expect(edit("revision_restore")).toEqual(copy);

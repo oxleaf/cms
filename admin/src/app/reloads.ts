@@ -7,9 +7,9 @@ import type { ScreenName } from "../data/client";
 /** Nothing, every prop of the screen, or these props. */
 export type Reload = "none" | "all" | readonly string[];
 
-const EDIT = ["leaf", "access", "revision_count"] as const;
+const EDIT = ["leaf", "access", "revision_count", "recent_revisions"] as const;
 /** After a copy into the draft the form is created again, with the references of the new draft. */
-const EDIT_COPY = ["leaf", "refs", "access", "revision_count"] as const;
+const EDIT_COPY = ["leaf", "refs", "access", "revision_count", "recent_revisions"] as const;
 
 const LEAF_EDIT: Readonly<Partial<Record<string, Reload>>> = {
   leaf_update: EDIT,
