@@ -18,6 +18,12 @@ the plan, not dates.
 - Built in: rich text, an asset library with image transforms, links to pages, anchors and assets,
   SEO fields with a sitemap and robots.txt per site, redirects and admin search.
 - Your site's own interface texts per language, for every renderer.
+- Records that belong to a page, such as the variants of a product: children of the page without a
+  URL of their own, which move and go to the trash with it.
+- Routes on a page: extra paths such as pagination or a quote form, and page logic that can
+  redirect or answer not found, with the same caching and preview as any page.
+- Video from YouTube and Vimeo, as a field and in rich text, with a player that contacts the
+  provider only after a click.
 - A CLI and an MCP server that use the same actions, validation, permissions and audit log as the
   admin. Developers can scaffold a content type or block locally with `oxleaf:make:content-type`
   and `oxleaf:make:block`.
@@ -45,6 +51,6 @@ screen for it.
 | ✅  | **Admin**                 | Sign-in, panels and navigation, the edit screen and field types, blocks and relations, publishing and revisions, the asset library, live preview, admin screens described in Rust (for extensions, and the users, tokens, audit log, redirects and trash screens), search and the command palette                                                                                                       |
 | ✅  | **Renderers and quality** | Inertia React, minijinja views, and the admin's accessibility, responsive layout and performance budgets                                                                                                                                                                                                                                                                                                |
 | ✅  | **Alpha**                 | `0.1.0-alpha` on crates.io and npm, the admin in its new design, and oxleaf.dev running on Oxleaf                                                                                                                                                                                                                                                                                                       |
-|     | **Beta**                  | ✅ Cookie-free public pages · ✅ scheduled publishing across processes · ✅ links, robots.txt and site texts · ✅ the local generators · the rest of the admin's new design · the React starter and `npm create oxleaf` · the first beta release                                                                                                                                                        |
+|     | **Beta**                  | ✅ Cookie-free public pages · ✅ scheduled publishing across processes · ✅ links, robots.txt and site texts · ✅ the local generators · the rest of the admin's new design · records that belong to a page · routes on a page · video embeds · the React starter and `npm create oxleaf` · the first beta release                                                                                      |
 
 Follow [oxleaf.dev](https://oxleaf.dev) for news.
