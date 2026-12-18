@@ -1,5 +1,9 @@
 # Keeps the pinned GitHub Actions up to date: one grouped pull request a week, for releases that
 # are at least a week old.
+#
+# Cargo and npm (which covers pnpm) get security updates only: a limit of 0 turns their version
+# updates off, and each group bundles the fixes for known advisories into one pull request per
+# ecosystem. Version bumps, such as a new laravel-rust release, are done by hand.
 
 version: 2
 updates:
@@ -14,4 +18,30 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: ci
+      include: scope
+
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      cargo-security:
+        applies-to: security-updates
+        patterns: ["*"]
+    commit-message:
+      prefix: fix
+      include: scope
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]
+    commit-message:
+      prefix: fix
       include: scope
