@@ -17,6 +17,7 @@ export type {
   Block,
   BlockOf,
   LeafRef,
+  FullLeafRef,
   RefFields,
   AssetRef,
   TransformRef,

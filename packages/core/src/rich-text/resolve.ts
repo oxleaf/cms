@@ -10,6 +10,16 @@ export function refLeaf(refs: PreviewRefs, id: unknown): JsonObject | undefined 
   return isObject(leaf) ? leaf : undefined;
 }
 
+/**
+ * The resolved form of a leaf that a `full` relation refers to: its full form in `refs.full`, or
+ * its first-level form when `refs` has no full one (a relation inside a referenced leaf).
+ */
+export function refFullLeaf(refs: PreviewRefs, id: unknown): JsonObject | undefined {
+  const key = idKey(id);
+  const leaf = key === undefined ? undefined : own(own(refs, "full"), key);
+  return isObject(leaf) ? leaf : refLeaf(refs, id);
+}
+
 /** An asset's resolved form in `refs`, looked up by its identifier. */
 export function refAsset(refs: PreviewRefs, id: unknown): JsonObject | undefined {
   const key = idKey(id);

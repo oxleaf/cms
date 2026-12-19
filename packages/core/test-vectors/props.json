@@ -481,6 +481,134 @@
     }
   },
   {
+    "name": "relation-full-takes-the-full-form",
+    "plan": {
+      "content_type": "page",
+      "title_field": "title",
+      "seo_field": null,
+      "root": [
+        {
+          "handle": "title",
+          "type": "text"
+        },
+        {
+          "handle": "faq",
+          "type": "relation",
+          "multiple": true,
+          "full": true
+        },
+        {
+          "handle": "related",
+          "type": "relation",
+          "multiple": true
+        }
+      ],
+      "blocks": {},
+      "structs": {}
+    },
+    "fields": {
+      "title": "Help",
+      "faq": ["33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444"],
+      "related": ["33333333-3333-4333-8333-333333333333"]
+    },
+    "refs": {
+      "leaves": {
+        "33333333-3333-4333-8333-333333333333": {
+          "id": "33333333-3333-4333-8333-333333333333",
+          "content_type": "question",
+          "title": "Returns",
+          "href": null,
+          "fields": {
+            "title": "Returns"
+          }
+        },
+        "44444444-4444-4444-8444-444444444444": {
+          "id": "44444444-4444-4444-8444-444444444444",
+          "content_type": "question",
+          "title": "Payment",
+          "href": null,
+          "fields": {
+            "title": "Payment"
+          }
+        }
+      },
+      "assets": {},
+      "full": {
+        "33333333-3333-4333-8333-333333333333": {
+          "id": "33333333-3333-4333-8333-333333333333",
+          "content_type": "question",
+          "title": "Returns",
+          "href": null,
+          "fields": {
+            "title": "Returns",
+            "answer": {
+              "type": "doc",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Within 30 days."
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "expected": {
+      "title": "Help",
+      "faq": [
+        {
+          "id": "33333333-3333-4333-8333-333333333333",
+          "content_type": "question",
+          "title": "Returns",
+          "href": null,
+          "fields": {
+            "title": "Returns",
+            "answer": {
+              "type": "doc",
+              "content": [
+                {
+                  "type": "paragraph",
+                  "content": [
+                    {
+                      "type": "text",
+                      "text": "Within 30 days."
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "44444444-4444-4444-8444-444444444444",
+          "content_type": "question",
+          "title": "Payment",
+          "href": null,
+          "fields": {
+            "title": "Payment"
+          }
+        }
+      ],
+      "related": [
+        {
+          "id": "33333333-3333-4333-8333-333333333333",
+          "content_type": "question",
+          "title": "Returns",
+          "href": null,
+          "fields": {
+            "title": "Returns"
+          }
+        }
+      ]
+    }
+  },
+  {
     "name": "asset-single-and-multiple",
     "plan": {
       "content_type": "thing",

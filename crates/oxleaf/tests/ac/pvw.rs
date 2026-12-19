@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::publish::{conflict_reason, get};
 use crate::render::{id, leaf_id};
 use crate::schemas::delivery_mini::{self, VariantExtension};
-use crate::schemas::owned;
+use crate::schemas::{faq, owned};
 
 /// The origin of `demo-en` and `demo-nl` in the kit, also the admin origin.
 const ORIGIN: &str = "http://localhost:8000";
@@ -849,4 +849,43 @@ async fn ac_pvw_43_the_preview_of_an_owned_child_is_its_owner_pages_working_draf
     assert_eq!(preview["mode"], "autosave-reload");
     assert_eq!(preview["plan"], Value::Null);
     assert_eq!(own_path.status, 403, "{}", own_path.text());
+}
+
+#[laravel::test]
+async fn ac_pvw_44_refs_resolve_gives_the_full_form_of_full() {
+    let app = faq::build().await;
+    let shipping = faq::id("faq.shipping").to_string();
+
+    let shallow = app
+        .as_user("root")
+        .read_json(
+            "refs_resolve",
+            json!({ "site": "help-en", "leaves": [shipping] }),
+        )
+        .await
+        .expect("root resolves the first-level form");
+    let full = app
+        .as_user("root")
+        .read_json(
+            "refs_resolve",
+            json!({ "site": "help-en", "full": [shipping] }),
+        )
+        .await
+        .expect("root resolves the full form");
+
+    assert!(shallow.get("full").is_none(), "{shallow:#}");
+    let fields = shallow["leaves"][&shipping]["fields"]
+        .as_object()
+        .expect("fields");
+    assert!(!fields.contains_key("answer"), "{fields:?}");
+    assert_eq!(full["leaves"], json!({}));
+    assert_eq!(
+        full["full"][&shipping]["fields"]["answer"]["content"][0]["content"][1]["marks"][0]["attrs"]
+            ["href"],
+        "/"
+    );
+    assert_eq!(
+        full["full"][&shipping]["fields"]["follow_up"]["fields"],
+        Value::Null
+    );
 }

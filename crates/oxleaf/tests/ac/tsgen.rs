@@ -490,3 +490,24 @@ async fn the_command_creates_the_directories_of_its_out_path() {
         generate_for_app(&app)
     );
 }
+
+#[laravel::test]
+async fn ac_tsgen_14_a_full_relation_is_typed_with_its_full_form() {
+    let file = generate_for(crate::schemas::faq::configure, &["help-en"], &[]).await;
+
+    assert_eq!(
+        members(&file, "export interface PageFields {"),
+        [
+            "  title: string;",
+            "  faq: Array<FullLeafRef<\"question\">>;",
+            "  related: Array<LeafRef<\"question\">>;",
+            "  blocks: Array<BlockOf<\"faq-list\">>;",
+        ]
+    );
+    assert!(
+        file.contains(
+            "import type { BlockOf, FullLeafRef, LeafRef, RichTextDoc } from \"@oxleaf/core\";"
+        ),
+        "{file}"
+    );
+}
