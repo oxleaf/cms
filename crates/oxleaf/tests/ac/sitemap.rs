@@ -11,7 +11,7 @@ use quick_xml::reader::NsReader;
 use serde_json::json;
 
 use crate::publish::{handle, leaf, publish_now, unpublish_now, update, version};
-use crate::schemas::delivery_mini;
+use crate::schemas::{delivery_mini, owned};
 
 /// The origin of `demo-en` and `demo-nl` in the kit.
 const ORIGIN: &str = "http://localhost:8000";
@@ -502,4 +502,13 @@ async fn the_sitemap_sets_no_cookie_and_an_unknown_page_name_is_not_found() {
     assert_eq!(root.header("set-cookie"), None);
     assert_eq!(other.status, 404);
     assert_eq!(suffix.status, 404);
+}
+
+#[laravel::test]
+async fn ac_sitemap_11_owned_child_leaves_are_left_out() {
+    let app = owned::build().await;
+
+    let sitemap = sitemap(&app, "shop-en").await;
+
+    assert_eq!(sitemap.paths(owned::ORIGIN), ["/", "/chair", "/table"]);
 }

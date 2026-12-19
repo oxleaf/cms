@@ -693,29 +693,24 @@ async fn ac_panel_11_paths_must_be_path_literals_and_excluded_paths_below_from()
 }
 
 #[laravel::test]
-async fn ac_panel_12_a_list_lists_its_routability_under_its_root() {
-    for (panel, handle) in [
-        (
-            Panel::list("People")
-                .from("/people")
-                .content_type::<Person>(),
-            "people",
-        ),
-        (
-            Panel::list("Dishes")
-                .from("/_data")
-                .content_type::<Kitchen>(),
-            "dishes",
-        ),
-    ] {
-        let errors = schema_errors(kitchen_with([panel.clone()])).await;
+async fn ac_panel_12_a_list_under_data_lists_non_routable_leaves_only() {
+    let dishes = Panel::list("Dishes")
+        .from("/_data")
+        .content_type::<Kitchen>();
+    assert_eq!(
+        schema_errors(kitchen_with([dishes])).await,
+        [panel_error("dishes", PanelError::RoutabilityMismatch)]
+    );
 
-        assert_eq!(
-            errors,
-            [panel_error(handle, PanelError::RoutabilityMismatch)],
-            "{panel:?}"
-        );
-    }
+    // Owned child leaves: a non-routable type may be listed under a page.
+    let people = Panel::list("People")
+        .from("/people")
+        .content_type::<Person>();
+    TestApp::builder()
+        .configure(kitchen_with([people]))
+        .try_build()
+        .await
+        .unwrap_or_else(|failure| panic!("{}", failure.message));
 }
 
 #[laravel::test]

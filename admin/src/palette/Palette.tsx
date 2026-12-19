@@ -41,6 +41,7 @@ import { useSignOut } from "../app/UserMenu";
 import { useData } from "../data/context";
 import { createSearchController } from "../data/search";
 import {
+  allowsChild,
   contentTypeOf,
   panelSections,
   siteOf,
@@ -283,9 +284,10 @@ function PaletteBody({
           ?.item;
         if (root === undefined) return null;
         const rootType = contentTypeOf(schema, root.content_type);
-        const first = rootType?.children.find(
-          (child) => contentTypeOf(schema, child)?.routable === rootType.routable,
-        );
+        const first =
+          rootType === null
+            ? undefined
+            : rootType.children.find((child) => allowsChild(schema, rootType, child));
         return first === undefined ? null : { panel: panel.handle, type: first, root: root.leaf };
       }),
     ).then((adds) => {

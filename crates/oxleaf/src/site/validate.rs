@@ -498,26 +498,24 @@ fn admin_origin(
     }
 }
 
-/// `tree.mixed_routability`: one error per content type and allowed child type of the other
-/// routability, in description order.
+/// `tree.mixed_routability`: one error per non-routable content type and routable child type it
+/// allows, in description order. A routable content type may allow non-routable children (owned
+/// child leaves), so every ancestor of a routable leaf is routable.
 fn mixed_routability(description: &SchemaDescription) -> Vec<SiteConfigError> {
-    let kind = |routable: bool| if routable { "routable" } else { "non-routable" };
     description
         .content_types()
         .iter()
+        .filter(|parent| !parent.routable)
         .flat_map(|parent| {
             parent.children.iter().filter_map(move |child| {
                 let child = description.content_type(child)?;
-                (child.routable != parent.routable).then(|| {
+                child.routable.then(|| {
                     SiteConfigError::general(
                         code::MIXED_ROUTABILITY,
                         format!(
-                            "the content type {:?} ({}) allows the child type {:?} ({}); \
-                             routable and non-routable types never mix",
-                            parent.handle,
-                            kind(parent.routable),
-                            child.handle,
-                            kind(child.routable)
+                            "the non-routable content type {:?} allows the routable child type \
+                             {:?}; a routable leaf never goes under a non-routable one",
+                            parent.handle, child.handle
                         ),
                     )
                 })

@@ -1,7 +1,7 @@
 //! PVW: live preview on the site side: the preview token, the draft rendering of a request with a
 //! token, its response headers, and the reads `preview_url` and `refs_resolve`.
 //!
-//! Unless a test names the schema `DeliveryMini`, it builds the UX fixture, whose kit renderer
+//! Unless a test names the schema `DeliveryMini` or `Owned`, it builds the UX fixture, whose kit renderer
 //! answers the leaf props as JSON in client-merge mode. Every test runs on both databases.
 
 use base64ct::{Base64UrlUnpadded, Encoding as _};
@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use crate::publish::{conflict_reason, get};
 use crate::render::{id, leaf_id};
 use crate::schemas::delivery_mini::{self, VariantExtension};
+use crate::schemas::owned;
 
 /// The origin of `demo-en` and `demo-nl` in the kit, also the admin origin.
 const ORIGIN: &str = "http://localhost:8000";
@@ -776,4 +777,76 @@ async fn ac_pvw_21_refs_resolve_leaves_out_drafts_and_the_trash() {
     let keys: Vec<&String> = assets.keys().collect();
     assert_eq!(keys, [&id("asset.teamAda")], "{resolved:#}");
     assert_eq!(assets[&id("asset.teamAda")]["alt"], "Portrait of Ada");
+}
+
+#[laravel::test]
+async fn ac_pvw_42_an_owned_child_leaf_previews_at_its_owner_page() {
+    let app = owned::build().await;
+
+    let mut links = Vec::new();
+    for name in ["owned.red", "owned.matte"] {
+        links.push(
+            preview_url(&app, "root", owned::id(name), "shop-en")
+                .await
+                .unwrap_or_else(|error| panic!("root previews {name}: {error}")),
+        );
+    }
+    let spare = preview_url(&app, "root", owned::id("owned.spare"), "shop-en")
+        .await
+        .expect_err("a variant under /_data has no preview target");
+
+    for link in &links {
+        let url = link["url"].as_str().expect("a url");
+        assert!(url.starts_with("http://shop.test/chair?token=v1."), "{url}");
+        assert_eq!(link["target"], "owner");
+        assert_eq!(link["mode"], "autosave-reload");
+    }
+    assert_eq!(conflict_reason(&spare), "no_preview_target");
+}
+
+#[laravel::test]
+async fn ac_pvw_43_the_preview_of_an_owned_child_is_its_owner_pages_working_draft() {
+    let app = owned::build().await;
+    let root = app.as_user("root");
+    let chair = owned::id("owned.chair").to_string();
+    let detail = root
+        .read_json("leaf_get", json!({ "leaf": chair, "site": "shop-en" }))
+        .await
+        .expect("root reads the chair");
+    root.dispatch_json(
+        "leaf_update",
+        json!({
+            "leaf": chair, "site": "shop-en", "base_version": detail["version"],
+            "fields": { "title": "Chair draft" },
+        }),
+    )
+    .await
+    .expect("root saves the chair");
+    let url = preview_url(&app, "root", owned::id("owned.red"), "shop-en")
+        .await
+        .expect("root previews red")["url"]
+        .as_str()
+        .expect("a url")
+        .to_owned();
+
+    let response = fetch(&app, &url).await;
+    let own_path = fetch(
+        &app,
+        &format!("http://shop.test/chair/red?token={}", token_of(&url)),
+    )
+    .await;
+
+    assert_eq!(response.status, 200, "{}", response.text());
+    let props = response.json();
+    assert_eq!(props["leaf"]["id"], json!(chair));
+    assert_eq!(props["leaf"]["title"], "Chair draft");
+    assert_eq!(props["seo"]["robots"], "noindex");
+    let preview = &props["preview"];
+    assert_eq!(
+        preview["leaf_id"],
+        json!(owned::id("owned.red").to_string())
+    );
+    assert_eq!(preview["mode"], "autosave-reload");
+    assert_eq!(preview["plan"], Value::Null);
+    assert_eq!(own_path.status, 403, "{}", own_path.text());
 }

@@ -21,7 +21,7 @@ import { ScreenHeading } from "../app/ScreenHeading";
 import { runAction } from "../app/actions";
 import type { ViewProps } from "../app/views";
 import { DataContext } from "../data/context";
-import { contentTypeOf, panelOf, useSchema } from "../data/schema";
+import { allowsChild, contentTypeOf, panelOf, useSchema } from "../data/schema";
 import { useSession, useSessionStore } from "../data/session";
 import { pickLabel, t, useLanguage } from "../i18n";
 import { PICKER_SEARCH_DEBOUNCE_MS } from "../lib/timing";
@@ -369,9 +369,7 @@ export default function View({ props }: ViewProps) {
     if (schema === null) return [];
     const type = contentTypeOf(schema, row.content_type);
     if (type === null) return [];
-    return type.children.filter(
-      (child) => contentTypeOf(schema, child)?.routable === type.routable,
-    );
+    return type.children.filter((child) => allowsChild(schema, type, child));
   };
   const createUrl = (type: string, parent: string) =>
     `/admin/sites/${site}/leaves/new?type=${type}&parent=${parent}`;

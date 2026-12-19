@@ -5251,7 +5251,7 @@ export namespace ReadPresencePollOutput {
 
 export namespace ReadPreviewUrlInput {
   /**
-   * Returns the URL that shows a leaf's working draft on one site for an hour: its own page, or for a leaf that has no page of its own the preview target of its content type. Also returns the renderer's preview mode, when the URL expires, and what it shows.
+   * Returns the URL that shows a leaf's working draft on one site for an hour: its own page; for an owned child leaf the page that owns it; for a leaf under /_data the preview target of its content type. Also returns the preview mode, when the URL expires, and what it shows.
    */
   export interface Root {
   /**
@@ -5282,7 +5282,7 @@ export namespace ReadPreviewUrlOutput {
   /**
    * What the URL shows.
    */
-  target: ("leaf" | "preview-target")
+  target: ("leaf" | "owner" | "preview-target")
   /**
    * The page's URL on the site with `?token=` and a fresh preview token.
    */

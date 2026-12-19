@@ -110,7 +110,8 @@ pub struct Placement {
 /// 1. `parent`, when given, is a leaf that exists (`NotFound`);
 /// 2. the parent is not in the trash (`Conflict`, reason `parent_trashed`, details `{ parent, label }`);
 /// 3. the parent belongs to the site group of `site` (`NotAllowedHere`, `other_site_group`);
-/// 4. the content type's routability fits the parent's (`NotAllowedHere`, `mixed_routability`);
+/// 4. a routable content type does not go under a non-routable parent (`NotAllowedHere`,
+///    `mixed_routability`); a non-routable one may go under either kind (an owned child leaf);
 /// 5. a parent leaf allows the content type as a child (`child_type_not_allowed`); without one, a
 ///    routable type needs a tree without a home leaf outside the trash (`home_exists`);
 /// 6. `position` names a valid sibling (`NotAllowedHere`, `not_a_sibling`);
@@ -147,15 +148,18 @@ pub async fn place_new(tx: &mut Tx, new: NewLeafPlace<'_>) -> Result<Placement, 
 
     match &parent {
         Some(row) => {
-            if let Some(parent_def) = shared.schema.content_type(&row.content_type)
-                && parent_def.routable != def.routable
+            if def.routable
+                && shared
+                    .schema
+                    .content_type(&row.content_type)
+                    .is_some_and(|parent_def| !parent_def.routable)
             {
                 return Err(Error::not_allowed_here(
                     "mixed_routability",
                     json!({}),
                     format!(
-                        "A {} leaf cannot go under a {} leaf: routable and non-routable leaves \
-                         never mix.",
+                        "A {} leaf cannot go under a {} leaf: a page never goes under a leaf \
+                         without a URL.",
                         def.handle, row.content_type
                     ),
                 ));

@@ -1,7 +1,7 @@
 //! REDIRECT: the redirects of a site: how a site answers them, the manual redirects through the
 //! actions, the CLI and MCP, and `redirect_list`.
 //!
-//! Every test builds the UX fixture, whose two redirects are `/about-us` to `leaf.about` (301,
+//! Unless a test names the schema `Owned`, it builds the UX fixture, whose two redirects are `/about-us` to `leaf.about` (301,
 //! automatic) and `/old-contact` to the URL `/contact` (301, manual) on `demo-en`. Its kit renderer
 //! answers the leaf props as JSON. The `cli` checks run the `starter` binary, which the gate
 //! `build` builds. Every test runs on both databases.
@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 use crate::cli::{newest_audit, one_json_line, starter};
 use crate::mcp::{call_tool, names, result, structured};
+use crate::schemas::owned;
 
 /// The identifier of a symbolic name of the UX seed, as a JSON string.
 fn uid(app: &TestApp, name: &str) -> Value {
@@ -1610,4 +1611,41 @@ async fn legacy_sitemap_names_reach_site_redirects_and_application_routes() {
     }
     let custom = get(&app, "demo-en", "/sitemap-current.xml").await;
     assert_eq!(custom.text(), "Custom sitemap");
+}
+
+#[laravel::test]
+async fn ac_redirect_39_an_owned_child_leaf_gets_no_redirect_for_a_new_slug() {
+    let app = owned::build().await;
+    let root = app.as_user("root");
+    let red = owned::id("owned.red").to_string();
+    let version = async || {
+        root.read_json("leaf_get", json!({ "leaf": red, "site": "shop-en" }))
+            .await
+            .expect("root reads red")["version"]
+            .clone()
+    };
+
+    let base = version().await;
+    root.dispatch_json(
+        "leaf_update",
+        json!({ "leaf": red, "site": "shop-en", "base_version": base, "slug": "crimson" }),
+    )
+    .await
+    .expect("root saves the slug");
+    let base = version().await;
+    let output = root
+        .dispatch_json(
+            "leaf_publish",
+            json!({ "leaf": red, "site": "shop-en", "base_version": base }),
+        )
+        .await
+        .expect("root publishes red");
+
+    assert_eq!(output["redirects_created"], 0, "{output:#}");
+    let listed = root
+        .read_json("redirect_list", json!({ "site": "shop-en" }))
+        .await
+        .expect("root lists the redirects");
+    assert_eq!(listed["items"], json!([]), "{listed:#}");
+    assert_eq!(get(&app, "shop-en", "/chair/red").await.status, 404);
 }

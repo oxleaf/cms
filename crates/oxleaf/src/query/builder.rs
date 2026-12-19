@@ -120,7 +120,8 @@ impl<T> LeafQuery<T> {
         self.in_tree(TreeSet::DescendantsOf(leaf))
     }
 
-    /// The leaves of a tree set, such as `TreeSet::SiteTree` for every leaf that can have a URL.
+    /// The leaves of a tree set, such as `TreeSet::SiteTree` for the pages and their owned child
+    /// leaves (a sitemap also checks that the content type is routable).
     #[must_use]
     pub fn in_tree(mut self, set: TreeSet) -> Self {
         self.spec.tree = Some(set);

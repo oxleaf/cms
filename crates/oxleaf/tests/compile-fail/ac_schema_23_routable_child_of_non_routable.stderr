@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: a non-routable content type cannot have a routable child: `Settings` is non-routable, so its child `Page` must be non-routable too
+  --> tests/compile-fail/ac_schema_23_routable_child_of_non_routable.rs:13:39
+   |
+13 | #[content_type(non_routable, children(Page))]
+   |                                       ^^^^ evaluation of `_` failed here
