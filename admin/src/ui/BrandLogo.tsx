@@ -1,9 +1,12 @@
-import markUrl from "@brand/favicon.svg";
+import headerDarkUrl from "@brand/oxleaf-header-dark.svg";
+import headerUrl from "@brand/oxleaf-header.svg";
 import logoDarkUrl from "@brand/oxleaf-logo-dark.svg";
 import logoUrl from "@brand/oxleaf-logo.svg";
+import markDarkUrl from "@brand/oxleaf-mark-small-inverse.svg";
+import markUrl from "@brand/oxleaf-mark-small.svg";
 
-/** The lockup's aspect ratio: 740 by 220. */
-const ASPECT = 740 / 220;
+/** Both optical sizes of the Flow B lockup share this view box. */
+const ASPECT = 700.6 / 158;
 
 /**
  * The horizontal lockup of the sign-in screens and the sidebar's brand row: one image per theme,
@@ -18,7 +21,7 @@ export function BrandLogo({ height = 40 }: { height?: number }) {
     <>
       <img
         data-brand="logo-light"
-        src={logoUrl}
+        src={height <= 24 ? headerUrl : logoUrl}
         alt=""
         height={height}
         width={width}
@@ -26,7 +29,7 @@ export function BrandLogo({ height = 40 }: { height?: number }) {
       />
       <img
         data-brand="logo-dark"
-        src={logoDarkUrl}
+        src={height <= 24 ? headerDarkUrl : logoDarkUrl}
         alt=""
         height={height}
         width={width}
@@ -36,10 +39,12 @@ export function BrandLogo({ height = 40 }: { height?: number }) {
   );
 }
 
-/**
- * The symbol of the collapsed sidebar: `favicon.svg`, the only symbol file in the Optical Small
- * geometry that small sizes need (brand.md 6). Its colours suit both themes.
- */
+/** Follow the admin theme even when it differs from the browser colour scheme. */
 export function BrandMark({ size = 20 }: { size?: number }) {
-  return <img data-brand="mark" src={markUrl} alt="" height={size} width={size} />;
+  return (
+    <>
+      <img data-brand="mark-light" src={markUrl} alt="" height={size} width={size} />
+      <img data-brand="mark-dark" src={markDarkUrl} alt="" height={size} width={size} />
+    </>
+  );
 }
