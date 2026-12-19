@@ -889,6 +889,7 @@ fn relation_kind<T: RelTarget>(multiple: bool, attrs: &FieldAttrs<'_>) -> FieldK
         multiple,
         min: count(attrs.min),
         max: count(attrs.max),
+        full: attrs.full,
     }
 }
 

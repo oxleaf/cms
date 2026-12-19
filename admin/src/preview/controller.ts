@@ -2,7 +2,13 @@
 // only the messages of that frame, and either streams the unsaved form to the page (client merge)
 // or leaves saving and reloading to the autosave runner (autosave and reload).
 
-import type { AssetRef, LeafRef, PreviewRefs, PreviewUpdateMessage } from "@oxleaf/core";
+import type {
+  AssetRef,
+  FullLeafRef,
+  LeafRef,
+  PreviewRefs,
+  PreviewUpdateMessage,
+} from "@oxleaf/core";
 import type { AdminData } from "../data/client";
 import type { LeafForm } from "../form/model";
 import type { Fields } from "../form/types";
@@ -137,8 +143,9 @@ export function createPreviewController(options: PreviewControllerOptions): Prev
 
   // The resolved references of this editing session; `null` for one that does not resolve.
   const leafRefs = new Map<string, LeafRef | null>();
+  const fullRefs = new Map<string, FullLeafRef | null>();
   const assetRefs = new Map<string, AssetRef | null>();
-  const queued = { leaves: new Set<string>(), assets: new Set<string>() };
+  const queued = { leaves: new Set<string>(), full: new Set<string>(), assets: new Set<string>() };
   let resolving = false;
   // A read failed: nothing more is asked until the next load.
   let refsHeld = false;
@@ -159,7 +166,13 @@ export function createPreviewController(options: PreviewControllerOptions): Prev
       const ref = assetRefs.get(id);
       if (ref !== undefined && ref !== null) assets[id] = ref;
     }
-    return { leaves, assets };
+    // The full forms that `full` relations need; the member is left out when there are none.
+    const full: Record<string, FullLeafRef> = {};
+    for (const id of found.full) {
+      const ref = fullRefs.get(id);
+      if (ref !== undefined && ref !== null) full[id] = ref;
+    }
+    return Object.keys(full).length === 0 ? { leaves, assets } : { leaves, assets, full };
   };
 
   const sendUpdate = () => {
@@ -183,17 +196,23 @@ export function createPreviewController(options: PreviewControllerOptions): Prev
   };
 
   const flushRefs = async (): Promise<void> => {
-    if (resolving || refsHeld || (queued.leaves.size === 0 && queued.assets.size === 0)) return;
+    const waiting = queued.leaves.size + queued.full.size + queued.assets.size;
+    if (resolving || refsHeld || waiting === 0) return;
     // One read at a time, of at most MAX_REFS identifiers; the rest waits for the next one.
     const leaves = [...queued.leaves].slice(0, MAX_REFS);
-    const assets = [...queued.assets].slice(0, MAX_REFS - leaves.length);
+    const full = [...queued.full].slice(0, MAX_REFS - leaves.length);
+    const assets = [...queued.assets].slice(0, MAX_REFS - leaves.length - full.length);
     for (const id of leaves) queued.leaves.delete(id);
+    for (const id of full) queued.full.delete(id);
     for (const id of assets) queued.assets.delete(id);
     resolving = true;
     let added = false;
     try {
-      const answer = (await data.read("refs_resolve", { site, leaves, assets })) as {
+      // `full` is sent only when a `full` relation needs it.
+      const input = full.length === 0 ? { site, leaves, assets } : { site, leaves, full, assets };
+      const answer = (await data.read("refs_resolve", input)) as {
         leaves?: Record<string, unknown>;
+        full?: Record<string, unknown>;
         assets?: Record<string, unknown>;
       };
       for (const id of leaves) {
@@ -201,6 +220,12 @@ export function createPreviewController(options: PreviewControllerOptions): Prev
         const ref = isRecord(value) ? (value as unknown as LeafRef) : null;
         if (ref !== null && (leafRefs.get(id) ?? null) === null) added = true;
         leafRefs.set(id, ref);
+      }
+      for (const id of full) {
+        const value = answer.full?.[id];
+        const ref = isRecord(value) ? (value as unknown as FullLeafRef) : null;
+        if (ref !== null && (fullRefs.get(id) ?? null) === null) added = true;
+        fullRefs.set(id, ref);
       }
       for (const id of assets) {
         const value = answer.assets?.[id];
@@ -213,6 +238,7 @@ export function createPreviewController(options: PreviewControllerOptions): Prev
       // again is not repeated on every change.
       refsHeld = true;
       queued.leaves.clear();
+      queued.full.clear();
       queued.assets.clear();
     } finally {
       resolving = false;
@@ -226,6 +252,7 @@ export function createPreviewController(options: PreviewControllerOptions): Prev
   const requestRefs = () => {
     const found = extractReferences(form.values.fields, form.schema, form.contentType);
     for (const id of found.leaves) if (!leafRefs.has(id)) queued.leaves.add(id);
+    for (const id of found.full) if (!fullRefs.has(id)) queued.full.add(id);
     for (const id of found.assets) if (!assetRefs.has(id)) queued.assets.add(id);
     void flushRefs();
   };

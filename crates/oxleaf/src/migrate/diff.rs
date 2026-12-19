@@ -428,14 +428,17 @@ fn kind_changes(old: &FieldKind, new: &FieldKind) -> KindChanges {
                 multiple: old_multiple,
                 min: old_min,
                 max: old_max,
+                full: old_full,
             },
             FieldKind::Relation {
                 to,
                 multiple,
                 min,
                 max,
+                full,
             },
         ) => {
+            found.meta = old_full != full;
             if old_multiple != multiple {
                 found.shape = true;
             }

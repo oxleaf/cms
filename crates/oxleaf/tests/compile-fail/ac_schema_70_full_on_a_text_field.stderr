@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: `full` is not allowed on this field type
+  --> tests/compile-fail/ac_schema_70_full_on_a_text_field.rs:10:13
+   |
+10 |     #[field(full)]
+   |             ^^^^ evaluation of `_` failed here

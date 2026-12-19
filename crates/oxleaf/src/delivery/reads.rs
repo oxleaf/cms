@@ -185,9 +185,12 @@ impl Read for PreviewUrl {
 pub struct RefsResolve {
     /// The handle of the site to resolve the references on.
     pub site: Handle,
-    /// The leaves to resolve; none when absent.
+    /// The leaves to resolve in the first-level form; none when absent.
     #[serde(default)]
     pub leaves: Vec<LeafId>,
+    /// The leaves to resolve in the full form, as a `full` relation shows them; none when absent.
+    #[serde(default)]
+    pub full: Vec<LeafId>,
     /// The assets to resolve; none when absent.
     #[serde(default)]
     pub assets: Vec<AssetId>,
@@ -202,8 +205,9 @@ impl Read for RefsResolve {
         title: "Resolve references for a preview",
         description: "Returns leaves and assets as references to them appear in the leaf props \
                       of a page on one site: a leaf with its title, link and first-level fields, \
-                      an asset with its URLs and its texts for the site. Identifiers that the \
-                      public site would not show are left out. At most 200 identifiers in all.",
+                      the leaves of `full` with all their fields, an asset with its URLs and its \
+                      texts for the site. Identifiers that the public site would not show are \
+                      left out. At most 200 identifiers in all.",
         needs: VIEW,
         user_only: false,
         cli: false,
@@ -211,16 +215,19 @@ impl Read for RefsResolve {
     };
 
     async fn run(self, cx: &ReadCx<'_>) -> Result<ResolvedRefs, Error> {
-        if self.leaves.len() + self.assets.len() > MAX_REFS {
+        if self.leaves.len() + self.full.len() + self.assets.len() > MAX_REFS {
             return Err(Error::invalid_input(
                 if self.leaves.len() > MAX_REFS {
                     "/leaves"
+                } else if self.leaves.len() + self.full.len() > MAX_REFS {
+                    "/full"
                 } else {
                     "/assets"
                 },
                 "range",
                 format!(
-                    "refs_resolve takes at most {MAX_REFS} identifiers in leaves and assets together."
+                    "refs_resolve takes at most {MAX_REFS} identifiers in leaves, full and assets \
+                     together."
                 ),
             ));
         }
@@ -244,12 +251,9 @@ impl Read for RefsResolve {
             ));
         }
         let builder = service::<PropsBuilder>().await?;
-        let leaves = builder.leaf_refs(site, &self.leaves).await?;
-        let assets = builder.asset_refs(site, &self.assets).await?;
-        Ok(ResolvedRefs {
-            leaves: leaves.into_iter().map(|leaf| (leaf.id, leaf)).collect(),
-            assets: assets.into_iter().map(|asset| (asset.id, asset)).collect(),
-        })
+        builder
+            .preview_refs(site, &self.leaves, &self.full, &self.assets)
+            .await
     }
 }
 

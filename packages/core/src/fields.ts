@@ -1,6 +1,6 @@
 import { deriveSeo } from "./head.js";
 import { define, isObject, own, string, uidText, type JsonObject } from "./json.js";
-import { assetLink, refAsset, refLeaf, resolveRichText } from "./rich-text/resolve.js";
+import { assetLink, refAsset, refFullLeaf, refLeaf, resolveRichText } from "./rich-text/resolve.js";
 import type {
   FieldPlan,
   LeafData,
@@ -45,11 +45,13 @@ class Mapper {
         return value ?? null;
       case "multi-select":
         return value ?? [];
-      case "relation":
+      case "relation": {
+        const leaf = field.full === true ? refFullLeaf : refLeaf;
         if (field.multiple === true) {
-          return elements(value).flatMap((id) => refLeaf(this.refs, id) ?? []);
+          return elements(value).flatMap((id) => leaf(this.refs, id) ?? []);
         }
-        return refLeaf(this.refs, value) ?? null;
+        return leaf(this.refs, value) ?? null;
+      }
       case "asset":
         if (field.multiple === true) {
           return elements(value).flatMap((id) => refAsset(this.refs, id) ?? []);

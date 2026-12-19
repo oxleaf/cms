@@ -108,6 +108,20 @@ export interface LeafRef<H extends ContentTypeHandle = ContentTypeHandle> {
   fields: RefFields<H> | null;
 }
 
+/**
+ * A leaf that a relation declared `full` refers to: all its own fields, the blocks and rich text
+ * ones included. Its own relations carry no fields.
+ */
+export interface FullLeafRef<H extends ContentTypeHandle = ContentTypeHandle> {
+  id: string;
+  content_type: H;
+  title: string;
+  /** Null for a non-routable leaf. */
+  href: string | null;
+  /** Null for a reference inside the fields of a referenced leaf. */
+  fields: ContentTypes[H] | null;
+}
+
 /** The fields of a referenced leaf: its own fields without the blocks and rich text ones. */
 export type RefFields<H extends ContentTypeHandle> = {
   [
@@ -306,6 +320,8 @@ export interface FieldPlan {
     | "list";
   /** A relation or asset field that holds several values. */
   multiple?: boolean;
+  /** A relation declared `full`: its targets take their full form from `refs.full`. */
+  full?: boolean;
   /** Struct and list: the struct handle. */
   of?: string;
   /** Blocks: the allowed block handles. */
@@ -335,4 +351,6 @@ export interface PreviewProps {
 export interface PreviewRefs {
   leaves: Record<string, LeafRef>;
   assets: Record<string, AssetRef>;
+  /** The full forms of the leaves that `full` relations refer to; absent when there are none. */
+  full?: Record<string, FullLeafRef>;
 }

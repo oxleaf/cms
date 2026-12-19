@@ -104,6 +104,7 @@ pub fn generate(input: &TypegenInput<'_>) -> String {
 struct Imports {
     asset_ref: bool,
     block_of: bool,
+    full_leaf_ref: bool,
     leaf_ref: bool,
     link_value: bool,
     rich_text_doc: bool,
@@ -115,6 +116,7 @@ impl Imports {
         let names: Vec<&str> = [
             (self.asset_ref, "AssetRef"),
             (self.block_of, "BlockOf"),
+            (self.full_leaf_ref, "FullLeafRef"),
             (self.leaf_ref, "LeafRef"),
             (self.link_value, "LinkValue"),
             (self.rich_text_doc, "RichTextDoc"),
@@ -182,9 +184,17 @@ fn field_type(kind: &FieldKind, imports: &mut Imports) -> String {
             "Array<{}>",
             union(options.iter().map(|option| option.value.as_str()))
         ),
-        FieldKind::Relation { to, multiple, .. } => {
-            imports.leaf_ref = true;
-            let leaf = format!("LeafRef<{}>", union(to.iter().map(String::as_str)));
+        FieldKind::Relation {
+            to, multiple, full, ..
+        } => {
+            let name = if *full {
+                imports.full_leaf_ref = true;
+                "FullLeafRef"
+            } else {
+                imports.leaf_ref = true;
+                "LeafRef"
+            };
+            let leaf = format!("{name}<{}>", union(to.iter().map(String::as_str)));
             if *multiple {
                 format!("Array<{leaf}>")
             } else {

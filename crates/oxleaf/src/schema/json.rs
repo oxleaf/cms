@@ -287,12 +287,22 @@ fn kind(field_type: FieldType, value: &Value, at: &str) -> Result<FieldKind> {
             }
         }
         FieldType::Relation => {
-            let mut object = Object::new(value, at, &["to", "multiple", "min", "max"])?;
+            let full = value.get("full").is_some();
+            let members: &[&str] = if full {
+                &["to", "multiple", "min", "max", "full"]
+            } else {
+                &["to", "multiple", "min", "max"]
+            };
+            let mut object = Object::new(value, at, members)?;
+            if full && !object.bool("full")? {
+                return Err(format!("{at}.full must be true when present"));
+            }
             FieldKind::Relation {
                 to: object.strings("to")?,
                 multiple: object.bool("multiple")?,
                 min: object.count("min")?,
                 max: object.count("max")?,
+                full,
             }
         }
         FieldType::Asset => {

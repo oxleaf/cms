@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 
 use crate::publish::{get_live, publish_now, unpublish_now};
 use crate::schemas::delivery_mini::{self, FirstExtension, SecondExtension, VariantExtension};
+use crate::schemas::faq;
 
 /// The origin of `demo-en` and `demo-nl` in the kit.
 const ORIGIN: &str = "http://localhost:8000";
@@ -599,6 +600,7 @@ fn ac_render_24_map_fields_gives_every_expected_value_of_the_shared_vectors() {
             "relation-single-missing",
             "relation-multiple-drops-missing",
             "relation-second-level-has-null-fields",
+            "relation-full-takes-the-full-form",
             "asset-single-and-multiple",
             "asset-missing",
             "link-page-resolved",
@@ -989,4 +991,101 @@ async fn ac_render_26_leaf_refs_leave_out_drafts_and_the_trash() {
         [leaf_id("leaf.winterSale"), leaf_id("leaf.catProduct")]
     );
     assert!(refs.iter().all(|leaf| leaf.fields.is_some()));
+}
+
+/// The live leaf props of `faq.home` on `help-en`, and the storage statements they took.
+async fn props_of_faq(app: &TestApp) -> (Value, u64) {
+    let builder = app.resolve::<PropsBuilder>();
+    let storage = app.storage();
+    let site = site(app, "help-en");
+    let leaf = faq::id("faq.home");
+    let before = storage.statements_executed();
+    let props = app
+        .scope(async move || builder.page(&site, leaf, Variant::Live).await)
+        .await
+        .expect("the props build")
+        .expect("the leaf has a live version");
+    let statements = storage.statements_executed() - before;
+    (
+        serde_json::to_value(&props).expect("props serialize"),
+        statements,
+    )
+}
+
+#[laravel::test]
+async fn ac_render_34_a_full_relation_resolves_its_targets_with_every_field() {
+    let app = faq::build().await;
+
+    let (props, _) = props_of_faq(&app).await;
+
+    let fields = &props["fields"];
+    let shipping = &fields["faq"][0];
+    assert_eq!(shipping["id"], json!(faq::id("faq.shipping")));
+    assert_eq!(shipping["href"], Value::Null);
+    assert_eq!(
+        shipping["fields"]["answer"],
+        faq::paragraph(json!([
+            { "type": "text", "text": "See " },
+            {
+                "type": "text", "text": "home",
+                "marks": [ { "type": "link", "attrs": {
+                    "href": "/", "new_tab": false, "leaf": faq::id("faq.home").to_string(),
+                } } ],
+            },
+        ])),
+        "{shipping:#}"
+    );
+    assert_eq!(shipping["fields"]["topic"]["title"], "Orders");
+    assert_eq!(shipping["fields"]["topic"]["fields"], Value::Null);
+    assert_eq!(
+        shipping["fields"]["follow_up"]["id"],
+        json!(faq::id("faq.returns"))
+    );
+    assert_eq!(shipping["fields"]["follow_up"]["fields"], Value::Null);
+    assert_eq!(fields["faq"][1]["title"], "Returns");
+    assert_eq!(
+        fields["blocks"][0]["items"][0]["fields"]["answer"],
+        faq::paragraph(json!([ { "type": "text", "text": "By card." } ]))
+    );
+    let related = fields["related"][0]["fields"]
+        .as_object()
+        .expect("related fields");
+    assert!(!related.contains_key("answer"), "{related:?}");
+    assert_eq!(related["topic"]["fields"], Value::Null);
+}
+
+#[laravel::test]
+async fn ac_render_35_a_full_relation_reads_no_more_for_more_targets() {
+    let app = faq::build().await;
+    let (_, two) = props_of_faq(&app).await;
+    let root = app.as_user("root");
+    let home = faq::id("faq.home").to_string();
+    let detail = root
+        .read_json("leaf_get", json!({ "leaf": home, "site": "help-en" }))
+        .await
+        .expect("root reads home");
+    root.dispatch_json(
+        "leaf_update",
+        json!({
+            "leaf": home, "site": "help-en", "base_version": detail["version"],
+            "fields": { "faq": [faq::id("faq.shipping").to_string()] },
+        }),
+    )
+    .await
+    .expect("root saves home");
+    let detail = root
+        .read_json("leaf_get", json!({ "leaf": home, "site": "help-en" }))
+        .await
+        .expect("root reads home");
+    root.dispatch_json(
+        "leaf_publish",
+        json!({ "leaf": home, "site": "help-en", "base_version": detail["version"] }),
+    )
+    .await
+    .expect("root publishes home");
+
+    let (props, one) = props_of_faq(&app).await;
+
+    assert_eq!(props["fields"]["faq"].as_array().map(Vec::len), Some(1));
+    assert_eq!(one, two);
 }

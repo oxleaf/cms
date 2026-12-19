@@ -334,6 +334,14 @@ pub(crate) fn type_rules(
         rules.push(option_rule("headings", "Headings", headings.key));
     }
 
+    if let Some(span) = attrs.full {
+        rules.push(rule(
+            quote!(!::oxleaf::__private::is_relation(field)),
+            span,
+            &message::not_allowed("full"),
+        ));
+    }
+
     match &attrs.to {
         Some(to) => {
             rules.push(rule(
