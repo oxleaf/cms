@@ -57,9 +57,9 @@ pub use self::preview::{
     PREVIEW_TOKEN_TTL_SECONDS, PreviewClaims, PreviewTokenError, PreviewTokens,
 };
 pub use self::props::{
-    Alternate, AssetRef, BlockProps, ItemProps, LeafData, LeafMeta, LeafProps, LeafRef, LinkValue,
-    LinkedAsset, LinkedLeaf, NotFoundProps, OgImage, PreviewInfo, PropMap, PropValue, SeoProps,
-    SiteProps, TransformRef,
+    Alternate, AssetRef, BlockProps, EmbedProps, ItemProps, LeafData, LeafMeta, LeafProps, LeafRef,
+    LinkValue, LinkedAsset, LinkedLeaf, NotFoundProps, OgImage, PreviewInfo, PropMap, PropValue,
+    SeoProps, SiteProps, TransformRef,
 };
 pub use self::reads::{PreviewLink, PreviewLinkTarget, PreviewUrl, RefsResolve};
 pub(crate) use self::renderer::boot_check;

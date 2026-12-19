@@ -807,6 +807,8 @@
   "validation.documentTooLarge": "This item is too large to save. Remove some content.",
   "validation.duplicate": "This item is already added.",
   "validation.email": "Enter a valid email address.",
+  "validation.embedProvider": "Use a YouTube or Vimeo link.",
+  "validation.embedTitle": "Give the video a title.",
   "validation.int": "Enter a whole number.",
   "validation.intMax": "Enter a whole number of {max} or less.",
   "validation.intMin": "Enter a whole number of {min} or more.",

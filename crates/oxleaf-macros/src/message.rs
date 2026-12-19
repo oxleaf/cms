@@ -31,8 +31,7 @@ pub(crate) const TABS_ON_CONTENT_TYPE_ONLY: &str = "`#[tabs]` is only allowed on
 
 pub(crate) const NOT_SHAREABLE: &str = "a field of this type cannot be `#[shared]`: only text, number, boolean, date-time, email, select, multi-select, relation, asset and link fields can";
 
-pub(crate) const NOT_INDEXABLE: &str =
-    "a field of this type cannot be `#[indexed]`: link, blocks, struct and list fields cannot";
+pub(crate) const NOT_INDEXABLE: &str = "a field of this type cannot be `#[indexed]`: link, embed, blocks, struct and list fields cannot";
 
 /// `option` is the option's name without its value.
 pub(crate) fn not_allowed(option: &str) -> String {

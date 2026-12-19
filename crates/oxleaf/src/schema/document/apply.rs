@@ -358,6 +358,7 @@ impl<'a> Check<'a> {
                 ..
             } => self.asset(accept, *multiple, *max, input, path),
             FieldKind::Link { link_types } => self.link(link_types, input, path),
+            FieldKind::Embed => self.embed(input, path),
             // A container reports the problems of its nested values itself, after its own.
             FieldKind::Struct { group } => return self.embedded(group, input, stored, path),
             FieldKind::Blocks {

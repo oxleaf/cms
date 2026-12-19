@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use crate::schemas::kitchen::{self, InnerBlock, KBlock, Kitchen, Mode, Person, Tag, TestLookup};
 use crate::schemas::kitchen::{A_DOC, A_IMAGE, A_IMAGE2, A_IMAGE3, A_IMAGE4};
 use crate::schemas::kitchen::{L_KITCHEN, L_PERSON, L_UNKNOWN, U1, U2, U3, U4, U5, U6};
-use crate::schemas::{describe, recursive, titled};
+use crate::schemas::{describe, media, recursive, titled};
 
 /// The JSON object of a test, as a document.
 fn doc(value: Value) -> Fields {
@@ -368,6 +368,8 @@ fn ac_ftype_19_message_keys_are_the_table_of_5_8_without_missing_item() {
         "validation.urlSuffix",
         "validation.phone",
         "validation.linkType",
+        "validation.embedProvider",
+        "validation.embedTitle",
         "validation.targetType",
         "validation.assetType",
         "validation.singleLine",
@@ -3536,4 +3538,150 @@ async fn ac_ftype_22_an_invalid_email_over_mcp_gets_the_problems_the_admin_gets(
     ]);
     assert_eq!(error["problems"], expected);
     assert_eq!(by_eddie.to_json()["error"]["problems"], expected);
+}
+
+/// `apply("episode", None, input, the test lookup)` in the schema `Media`.
+fn apply_episode(description: &SchemaDescription, input: Value) -> Result<Applied, ApplyError> {
+    description.apply("episode", None, &doc(input), &TestLookup)
+}
+
+#[laravel::test]
+async fn ac_ftype_67_an_embed_takes_its_video_from_the_url() {
+    let description = describe(media::configure).await;
+
+    let youtube = applied(apply_episode(
+        &description,
+        json!({ "video": {
+            "url": " https://youtu.be/dQw4w9WgXcQ?t=90 ", "title": " Launch ", "caption": "",
+            "poster": A_IMAGE, "provider": "vimeo", "html": "<iframe>",
+        } }),
+    ));
+    let vimeo = applied(apply_episode(
+        &description,
+        json!({ "video": {
+            "url": "https://vimeo.com/76979871/8272103f6e", "title": "Teaser", "start": 5,
+            "aspect_ratio": "4/3", "duration": 61, "status": "ok",
+            "fetched_at": "2026-12-19T10:00:00Z",
+            "poster": { "asset": A_IMAGE, "source": "provider" },
+        } }),
+    ));
+
+    assert_eq!(
+        youtube.document["video"],
+        json!({
+            "provider": "youtube", "id": "dQw4w9WgXcQ",
+            "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "start": 90, "hash": null,
+            "title": "Launch", "caption": null, "aspect_ratio": "16/9", "duration": null,
+            "poster": { "asset": A_IMAGE, "source": "custom" }, "status": "pending",
+            "fetched_at": null,
+        })
+    );
+    assert_eq!(
+        vimeo.document["video"],
+        json!({
+            "provider": "vimeo", "id": "76979871",
+            "url": "https://vimeo.com/76979871/8272103f6e", "start": 5, "hash": "8272103f6e",
+            "title": "Teaser", "caption": null, "aspect_ratio": "4/3", "duration": 61,
+            "poster": { "asset": A_IMAGE, "source": "provider" }, "status": "ok",
+            "fetched_at": "2026-12-19T10:00:00Z",
+        })
+    );
+    assert_eq!(
+        description
+            .references("episode", &vimeo.document)
+            .expect("references")
+            .iter()
+            .map(|reference| (reference.schema_path.as_str(), reference.via.wire()))
+            .collect::<Vec<_>>(),
+        [("video", "asset")]
+    );
+}
+
+#[laravel::test]
+async fn ac_ftype_68_an_embed_refuses_what_names_no_video() {
+    let description = describe(media::configure).await;
+    let long = "a".repeat(201);
+
+    let cases = [
+        (
+            json!({ "url": "https://example.com/video" }),
+            json!([save("video", "validation.embedProvider")]),
+        ),
+        (
+            json!("https://youtu.be/dQw4w9WgXcQ"),
+            json!([save("video", "validation.type")]),
+        ),
+        (
+            json!({ "url": 5 }),
+            json!([save("video", "validation.type")]),
+        ),
+        (
+            json!({ "url": "https://youtu.be/dQw4w9WgXcQ", "status": "done" }),
+            json!([save("video", "validation.type")]),
+        ),
+        (
+            json!({ "url": "https://youtu.be/dQw4w9WgXcQ", "title": long }),
+            json!([problem(
+                "video",
+                "validation.maxLength",
+                json!({ "max": 200 }),
+                "save"
+            )]),
+        ),
+        (
+            json!({ "url": "https://youtu.be/dQw4w9WgXcQ", "title": "Doc", "poster": A_DOC }),
+            json!([save("video", "validation.assetType")]),
+        ),
+    ];
+    for (video, expected) in cases {
+        let problems = refused(apply_episode(&description, json!({ "video": video })));
+        assert_eq!(Value::Array(problems), expected, "{video}");
+    }
+}
+
+#[laravel::test]
+async fn ac_ftype_69_an_embed_needs_a_title_to_publish_and_reads_leniently() {
+    let description = describe(media::configure).await;
+    let untitled = applied(apply_episode(
+        &description,
+        json!({ "video": { "url": "https://youtu.be/dQw4w9WgXcQ" } }),
+    ));
+
+    let problems = description
+        .problems("episode", &untitled.document, &TestLookup)
+        .expect("problems");
+    let empty = description
+        .problems("episode", &doc(json!({ "video": null })), &TestLookup)
+        .expect("problems");
+    let read = description.read(
+        "episode",
+        &doc(json!({
+            "video": { "provider": "dailymotion", "id": "x", "url": "https://x.test" },
+            "extra": { "provider": "youtube", "id": "dQw4w9WgXcQ", "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "aspect_ratio": "wide" },
+        })),
+    );
+
+    assert_eq!(
+        as_json(&problems),
+        [problem(
+            "video",
+            "validation.embedTitle",
+            json!({}),
+            "publish"
+        )]
+    );
+    assert_eq!(
+        as_json(&empty),
+        [problem(
+            "video",
+            "validation.required",
+            json!({}),
+            "publish"
+        )]
+    );
+    let read = read.expect("read");
+    assert_eq!(read["video"], Value::Null);
+    assert_eq!(read["extra"]["aspect_ratio"], "16/9");
+    assert_eq!(read["extra"]["status"], "pending");
+    assert_eq!(read["extra"]["title"], "");
 }

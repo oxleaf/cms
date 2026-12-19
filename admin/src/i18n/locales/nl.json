@@ -807,6 +807,8 @@
   "validation.documentTooLarge": "Dit item is te groot om op te slaan. Verwijder een deel van de inhoud.",
   "validation.duplicate": "Dit item is al toegevoegd.",
   "validation.email": "Voer een geldig e-mailadres in.",
+  "validation.embedProvider": "Gebruik een YouTube- of Vimeo-link.",
+  "validation.embedTitle": "Geef de video een titel.",
   "validation.int": "Voer een heel getal in.",
   "validation.intMax": "Voer een heel getal van {max} of lager in.",
   "validation.intMin": "Voer een heel getal van {min} of hoger in.",

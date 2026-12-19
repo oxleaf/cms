@@ -104,6 +104,7 @@ pub fn generate(input: &TypegenInput<'_>) -> String {
 struct Imports {
     asset_ref: bool,
     block_of: bool,
+    embed_value: bool,
     full_leaf_ref: bool,
     leaf_ref: bool,
     link_value: bool,
@@ -116,6 +117,7 @@ impl Imports {
         let names: Vec<&str> = [
             (self.asset_ref, "AssetRef"),
             (self.block_of, "BlockOf"),
+            (self.embed_value, "EmbedValue"),
             (self.full_leaf_ref, "FullLeafRef"),
             (self.leaf_ref, "LeafRef"),
             (self.link_value, "LinkValue"),
@@ -212,6 +214,10 @@ fn field_type(kind: &FieldKind, imports: &mut Imports) -> String {
         FieldKind::Link { .. } => {
             imports.link_value = true;
             "LinkValue | null".to_owned()
+        }
+        FieldKind::Embed => {
+            imports.embed_value = true;
+            "EmbedValue | null".to_owned()
         }
         FieldKind::Blocks { blocks, .. } => {
             if blocks.is_empty() {

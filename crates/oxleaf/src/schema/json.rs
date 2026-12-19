@@ -271,6 +271,10 @@ fn kind(field_type: FieldType, value: &Value, at: &str) -> Result<FieldKind> {
             Object::new(value, at, &[])?;
             FieldKind::Email
         }
+        FieldType::Embed => {
+            Object::new(value, at, &[])?;
+            FieldKind::Embed
+        }
         FieldType::Select => {
             let mut object = Object::new(value, at, &["options", "nullable"])?;
             FieldKind::Select {

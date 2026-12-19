@@ -24,6 +24,7 @@ pub mod hosts;
 pub mod kitchen;
 pub mod kitchen_shelf;
 pub mod lab;
+pub mod media;
 pub mod mig;
 pub mod mini_note;
 pub mod mini_note_ext;

@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use super::props::{
-    AssetRef, BlockProps, ItemProps, LeafRef, LinkValue, LinkedLeaf, PropMap, PropValue,
+    AssetRef, BlockProps, EmbedProps, ItemProps, LeafRef, LinkValue, LinkedLeaf, PropMap, PropValue,
 };
 use super::richtext;
 use super::url::{UrlPolicy, sanitize_url};
@@ -262,6 +262,9 @@ impl Mapper<'_> {
             ),
             FieldType::Asset => PropValue::Asset(value.and_then(|id| self.asset(id)).cloned()),
             FieldType::Link => PropValue::Link(value.and_then(|link| self.link(link))),
+            FieldType::Embed => {
+                PropValue::Embed(value.and_then(|embed| self.embed(embed)).map(Box::new))
+            }
             FieldType::RichText => {
                 PropValue::RichText(value.and_then(|doc| richtext::resolve(doc, self.refs)))
             }
@@ -301,6 +304,26 @@ impl Mapper<'_> {
     fn asset(&self, id: &Value) -> Option<&AssetRef> {
         let id: AssetId = id.as_str()?.parse().ok()?;
         self.refs.assets.get(&id)
+    }
+
+    /// An embed's props: its read form with the poster from `refs`; `None` when it does not read.
+    fn embed(&self, value: &Value) -> Option<EmbedProps> {
+        let embed = crate::schema::document::read::embed(value)??;
+        Some(EmbedProps {
+            poster: embed
+                .poster
+                .and_then(|poster| self.refs.assets.get(&poster.asset).cloned()),
+            status: embed.status.wire().to_owned(),
+            provider: embed.provider,
+            id: embed.id,
+            url: embed.url,
+            start: embed.start,
+            hash: embed.hash,
+            title: embed.title,
+            caption: embed.caption,
+            aspect_ratio: embed.aspect_ratio,
+            duration: embed.duration,
+        })
     }
 
     fn struct_plan(&self, field: &FieldPlan) -> &[FieldPlan] {

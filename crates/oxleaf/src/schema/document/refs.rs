@@ -170,6 +170,19 @@ impl SchemaDescription {
                         found.add(&path, &schema, target, RefVia::Link);
                     }
                 }
+                // An embed's poster is an asset usage like an asset field's.
+                FieldKind::Embed => {
+                    if let Some(Some(embed)) = read::embed(value)
+                        && let Some(poster) = embed.poster
+                    {
+                        found.add(
+                            &path,
+                            &schema,
+                            RefTarget::Asset(poster.asset),
+                            RefVia::Asset,
+                        );
+                    }
+                }
                 FieldKind::Struct { group } => {
                     if let Some(object) = value.as_object() {
                         self.references_in(self.group_fields(group), object, &path, &schema, found);

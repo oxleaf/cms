@@ -324,6 +324,8 @@ pub enum PropValue {
     Assets(Vec<AssetRef>),
     /// A link field; `None` when it is empty or does not resolve on the site.
     Link(Option<LinkValue>),
+    /// An embed field; `None` when it is empty. Boxed: it is far larger than the other values.
+    Embed(Option<Box<EmbedProps>>),
     /// A rich text field, resolved for the site; `None` when it holds no document.
     RichText(Option<RichText>),
     /// A blocks field: its blocks in order, without those of a block type it does not allow.
@@ -343,12 +345,41 @@ impl Serialize for PropValue {
             PropValue::Asset(asset) => asset.serialize(serializer),
             PropValue::Assets(assets) => assets.serialize(serializer),
             PropValue::Link(link) => link.serialize(serializer),
+            PropValue::Embed(embed) => embed.serialize(serializer),
             PropValue::RichText(doc) => doc.serialize(serializer),
             PropValue::Blocks(blocks) => blocks.serialize(serializer),
             PropValue::Struct(fields) => fields.serialize(serializer),
             PropValue::List(items) => items.serialize(serializer),
         }
     }
+}
+
+/// An embed as props carry it: the stored value with its poster resolved for the site, without
+/// the time its metadata was fetched and where its poster came from.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct EmbedProps {
+    /// The provider's handle: `youtube` or `vimeo`.
+    pub provider: String,
+    /// The video's identifier at the provider.
+    pub id: String,
+    /// The canonical URL of the video.
+    pub url: String,
+    /// The start time in seconds.
+    pub start: Option<u32>,
+    /// Vimeo's hash of an unlisted video.
+    pub hash: Option<String>,
+    /// The title: the player's accessible name.
+    pub title: String,
+    /// The caption; `None` for none.
+    pub caption: Option<String>,
+    /// The aspect ratio as `width/height`.
+    pub aspect_ratio: String,
+    /// The length in seconds, when known.
+    pub duration: Option<u32>,
+    /// The poster image; `None` without one or when it does not resolve.
+    pub poster: Option<AssetRef>,
+    /// `ok`, `pending` or `unavailable`.
+    pub status: String,
 }
 
 /// One block: JSON `{ "_uid", "_type", …fields }`.

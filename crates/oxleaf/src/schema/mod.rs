@@ -20,6 +20,7 @@
 mod builder;
 mod description;
 pub(crate) mod document;
+pub mod embed;
 mod error;
 pub(crate) mod field_value;
 mod json;
@@ -51,7 +52,8 @@ pub use self::path::FieldPath;
 pub use self::problem::{ArgValue, Problem, Tier};
 pub use self::rich_text::{RichTextCatalog, RichTextProfile, rich_text_plain};
 pub use self::values::{
-    AnyLeaf, Blocks, Email, InvalidEmail, Item, Link, List, Rel, RelTarget, RichText, Uid,
+    AnyLeaf, Blocks, Email, Embed, EmbedStatus, InvalidEmail, Item, Link, List, Poster,
+    PosterSource, Rel, RelTarget, RichText, Uid,
 };
 
 use std::sync::Arc;

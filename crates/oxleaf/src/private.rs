@@ -247,7 +247,11 @@ pub const fn allows(field: FieldInfo, option: FieldOption) -> bool {
 pub const fn shareable(field: FieldInfo) -> bool {
     !matches!(
         field.ty,
-        FieldType::RichText | FieldType::Blocks | FieldType::Struct | FieldType::List
+        FieldType::RichText
+            | FieldType::Embed
+            | FieldType::Blocks
+            | FieldType::Struct
+            | FieldType::List
     )
 }
 
@@ -256,7 +260,11 @@ pub const fn shareable(field: FieldInfo) -> bool {
 pub const fn indexable(field: FieldInfo) -> bool {
     !matches!(
         field.ty,
-        FieldType::Link | FieldType::Blocks | FieldType::Struct | FieldType::List
+        FieldType::Link
+            | FieldType::Embed
+            | FieldType::Blocks
+            | FieldType::Struct
+            | FieldType::List
     )
 }
 
