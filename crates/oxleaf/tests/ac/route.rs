@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::publish::{unpublish, version};
 use crate::render::id;
-use crate::schemas::delivery_mini;
+use crate::schemas::{delivery_mini, owned};
 
 /// `GET path` on a site.
 async fn get(app: &TestApp, site: &str, path: &str) -> TestResponse {
@@ -372,4 +372,17 @@ async fn ac_route_22_a_due_scheduled_change_takes_effect_before_the_lookup() {
     // ...and the publish of 2026-12-08 ran on the first request.
     assert_eq!(spring.status, 200, "{}", spring.text());
     assert_eq!(body(&spring)["leaf"]["id"], json!(id("leaf.spring")));
+}
+
+#[laravel::test]
+async fn ac_route_23_the_path_of_an_owned_child_leaf_answers_nothing() {
+    let app = owned::build().await;
+
+    let chair = get(&app, "shop-en", "/chair").await;
+    let red = get(&app, "shop-en", "/chair/red").await;
+    let matte = get(&app, "shop-en", "/chair/red/matte").await;
+
+    assert_eq!(chair.status, 200, "{}", chair.text());
+    assert_eq!(red.status, 404, "{}", red.text());
+    assert_eq!(matte.status, 404, "{}", matte.text());
 }

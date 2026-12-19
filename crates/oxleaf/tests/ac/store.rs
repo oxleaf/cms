@@ -352,7 +352,7 @@ fn expected(error: &StorageError) -> (ErrorKind, Option<&'static str>) {
         StorageError::PathTooLong { .. } => (ErrorKind::Conflict, Some("path_too_long")),
         StorageError::CycleMove { .. } => (ErrorKind::NotAllowedHere, Some("own_subtree")),
         StorageError::CrossGroup { .. } => (ErrorKind::NotAllowedHere, Some("other_site_group")),
-        StorageError::AreaMismatch { .. } => (ErrorKind::NotAllowedHere, Some("mixed_routability")),
+        StorageError::AreaMismatch { .. } => (ErrorKind::NotAllowedHere, Some("data_boundary")),
         StorageError::TooDeep { .. } => (ErrorKind::NotAllowedHere, Some("too_deep")),
         StorageError::InvalidSlug { .. }
         | StorageError::InvalidDocument { .. }

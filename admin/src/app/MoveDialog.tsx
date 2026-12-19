@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useData } from "../data/context";
 import { moveRefusal, slugClashes } from "../data/errors";
-import { contentTypeOf, useSchema, siteOf } from "../data/schema";
+import { allowsChild, contentTypeOf, useSchema, siteOf } from "../data/schema";
 import { useSessionStore } from "../data/session";
 import { t } from "../i18n";
 import { PICKER_SEARCH_DEBOUNCE_MS } from "../lib/timing";
@@ -34,6 +34,11 @@ interface UrlChange {
   leaf: string;
   from: string;
   to: string;
+}
+
+/** Whether a path is the `/_data` system node or below it. */
+function isUnderData(path: string): boolean {
+  return path === "/_data" || path.startsWith("/_data/");
 }
 
 /** What starts the dialog at the impact step: a drop onto a parent. */
@@ -118,10 +123,15 @@ export function MoveDialog({
   const mayParent = (row: TreeLeaf): boolean => {
     if (row.leaf === leaf.leaf || isDescendant(row)) return false;
     if (row.children_panel !== null && row.children_panel !== undefined) return false;
-    const type = schema === null ? null : contentTypeOf(schema, row.content_type);
-    const own = schema === null ? null : contentTypeOf(schema, leaf.content_type);
-    if (type === null || own === null || type.routable !== own.routable) return false;
-    return type.children.includes(leaf.content_type);
+    if (schema === null) return false;
+    const type = contentTypeOf(schema, row.content_type);
+    const own = contentTypeOf(schema, leaf.content_type);
+    if (type === null || own === null || !allowsChild(schema, type, leaf.content_type)) {
+      return false;
+    }
+    // A non-routable leaf stays on its side of the tree: under `/_data`, or in the page tree.
+    if (own.routable || leaf.path === null || row.path === null) return true;
+    return isUnderData(row.path) === isUnderData(leaf.path);
   };
 
   const source = found ?? candidates;

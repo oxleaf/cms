@@ -19,7 +19,7 @@ use laravel::routing::Router;
 use laravel::session::StartSession;
 
 use super::builder::{PageBuild, PropsBuilder};
-use super::preview::PreviewTokens;
+use super::preview::{PreviewTokens, owner_page};
 use super::props::{LeafProps, PreviewInfo};
 use super::redirects::{Lookup, lookup};
 use super::renderer::{Delivery, PreviewMode, RenderContext, Renderer};
@@ -199,10 +199,11 @@ impl SiteHandler {
     /// The answer to a request with a preview token, never from a live version on its own and never
     /// a redirect. A token that does not verify for the site is forbidden; a token leaf that is not
     /// in the tree or not enabled on the site is not found. A routable leaf previews its working
-    /// draft at its own path only. A non-routable leaf previews at its content type's preview
-    /// target only, as the live page that answers there, with every layout leaf that is the token
-    /// leaf built from its working draft. Preview props carry `seo.robots` "noindex" and the
-    /// `preview` member, and extensions see the draft variant.
+    /// draft at its own path only. An owned child leaf previews at its owner page's path only, as
+    /// that page's working draft, in autosave-reload. A leaf under `/_data` previews at its
+    /// content type's preview target only, as the live page that answers there, with every layout
+    /// leaf that is the token leaf built from its working draft. Preview props carry `seo.robots`
+    /// "noindex" and the `preview` member, and extensions see the draft variant.
     async fn preview(
         &self,
         context: &SiteContext,
@@ -220,6 +221,7 @@ impl SiteHandler {
         let Some(def) = self.schema.content_type(&content_type) else {
             return Ok(Resolution::NotFound);
         };
+        let mut mode = None;
         let mut props = if def.routable {
             if draft.summary.path.as_deref() != Some(path) {
                 return Ok(Resolution::Forbidden);
@@ -232,6 +234,24 @@ impl SiteHandler {
                 preview: true,
             };
             self.builder.build_loaded(site, draft, build).await?
+        } else if let Some(owner) =
+            owner_page(&*self.storage, &self.schema, claims.leaf, site.handle()).await?
+        {
+            if owner.path.as_deref() != Some(path) {
+                return Ok(Resolution::Forbidden);
+            }
+            let Some(page) = self.builder.load(site, owner.id, Variant::Draft).await? else {
+                return Ok(Resolution::NotFound);
+            };
+            let build = PageBuild {
+                leaf: owner.id,
+                variant: Variant::Draft,
+                extension_variant: Variant::Draft,
+                draft_layout_leaf: Some(claims.leaf),
+                preview: true,
+            };
+            mode = Some(PreviewMode::AutosaveReload);
+            self.builder.build_loaded(site, page, build).await?
         } else {
             match &def.preview {
                 PreviewTarget::Path(target) if target == path => {}
@@ -249,26 +269,28 @@ impl SiteHandler {
             };
             self.builder.build_loaded(site, answering, build).await?
         };
-        props.preview = Some(self.preview_info(claims.leaf, site, &content_type));
+        props.preview = Some(self.preview_info(claims.leaf, site, &content_type, mode));
         Ok(Resolution::Page(Box::new(props)))
     }
 
-    /// The `preview` member of a preview page: the token leaf, the site, the renderer's mode (an
-    /// app without a renderer previews in autosave-reload), the admin origin, the token leaf's plan
-    /// in client-merge, and whether the page must not announce that it is ready (a test-mode
-    /// fault).
+    /// The `preview` member of a preview page: the token leaf, the site, the mode (`mode` when
+    /// given, else the renderer's; an app without a renderer previews in autosave-reload), the
+    /// admin origin, the token leaf's plan in client-merge, and whether the page must not announce
+    /// that it is ready (a test-mode fault).
     fn preview_info(
         &self,
         leaf: crate::id::LeafId,
         site: &Site,
         content_type: &str,
+        mode: Option<PreviewMode>,
     ) -> PreviewInfo {
-        let mode = self
-            .delivery
-            .renderer()
-            .map_or(PreviewMode::AutosaveReload, |renderer| {
-                renderer.preview_mode()
-            });
+        let mode = mode.unwrap_or_else(|| {
+            self.delivery
+                .renderer()
+                .map_or(PreviewMode::AutosaveReload, |renderer| {
+                    renderer.preview_mode()
+                })
+        });
         let client_merge = mode == PreviewMode::ClientMerge;
         PreviewInfo {
             leaf_id: leaf,

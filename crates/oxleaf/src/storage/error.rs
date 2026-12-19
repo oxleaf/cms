@@ -344,7 +344,7 @@ impl From<StorageError> for Error {
                 message,
             ),
             StorageError::AreaMismatch { leaf } => not_allowed(
-                "mixed_routability",
+                "data_boundary",
                 json!({ "leaf": leaf.to_string() }),
                 message,
             ),

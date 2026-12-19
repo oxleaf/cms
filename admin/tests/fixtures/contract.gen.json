@@ -9253,7 +9253,7 @@
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "Returns the URL that shows a leaf's working draft on one site for an hour: its own page, or for a leaf that has no page of its own the preview target of its content type. Also returns the renderer's preview mode, when the URL expires, and what it shows.",
+        "description": "Returns the URL that shows a leaf's working draft on one site for an hour: its own page; for an owned child leaf the page that owns it; for a leaf under /_data the preview target of its content type. Also returns the preview mode, when the URL expires, and what it shows.",
         "properties": {
           "leaf": {
             "description": "The leaf to preview.",
@@ -9277,9 +9277,10 @@
       "output": {
         "$defs": {
           "PreviewLinkTarget": {
-            "description": "What a preview URL shows: the leaf's own page, or the preview target of its non-routable\ncontent type. Wire form: `leaf`, `preview-target`.",
+            "description": "What a preview URL shows: the leaf's own page, the page that owns an owned child leaf, or the\npreview target of its non-routable content type. Wire form: `leaf`, `owner`, `preview-target`.",
             "enum": [
               "leaf",
+              "owner",
               "preview-target"
             ],
             "type": "string"

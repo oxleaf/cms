@@ -18,3 +18,12 @@ test("AC-APREV-01 a page needs a saved leaf and a page of its own or a preview t
     previewAvailability(type("article"), false),
   ]).toEqual(["ok", "ok", "ok", "no-target", "unsaved"]);
 });
+
+test("AC-APREV-25 an owned child leaf previews its owner page, a leaf under /_data its target", () => {
+  expect([
+    previewAvailability(type("settings"), true, "/about/settings"),
+    previewAvailability(type("settings"), false, "/about/settings"),
+    previewAvailability(type("settings"), true, "/_data/settings"),
+    previewAvailability(type("menu"), true, "/_data/main-menu"),
+  ]).toEqual(["ok", "unsaved", "no-target", "ok"]);
+});

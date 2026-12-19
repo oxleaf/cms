@@ -406,7 +406,7 @@ function Editor({
 
   // The preview pane: open when the URL asks for it or the user left it open, if there is a page.
   const user = session?.user.id ?? "";
-  const availability = previewAvailability(contentType ?? { routable: true }, true);
+  const availability = previewAvailability(contentType ?? { routable: true }, true, doc.path);
   const previewReasonId = useId();
   const headingId = useId();
   const previewHref = (open: boolean, device: PreviewDevice) => {

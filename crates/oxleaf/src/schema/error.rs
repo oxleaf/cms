@@ -132,7 +132,7 @@ pub enum PanelError {
     ExcludeOutsideFrom(String),
     /// `content_type::<T>()` with an unregistered `T`.
     UnknownContentType(String),
-    /// A list under `/_data` for a routable type, or outside it for a non-routable one.
+    /// A list under `/_data` for a routable type.
     RoutabilityMismatch,
     /// A column that is not `title`, `status` or a top-level field of the list's content type.
     UnknownColumn(String),
@@ -162,10 +162,9 @@ impl fmt::Display for PanelError {
             PanelError::UnknownContentType(handle) => {
                 write!(f, "`{handle}` is not a registered content type")
             }
-            PanelError::RoutabilityMismatch => write!(
-                f,
-                "a list under `/_data` needs a non-routable type and a list elsewhere a routable one"
-            ),
+            PanelError::RoutabilityMismatch => {
+                write!(f, "a list under `/_data` needs a non-routable type")
+            }
             PanelError::UnknownColumn(column) => write!(f, "the column `{column}` is unknown"),
             PanelError::DuplicateColumn(column) => {
                 write!(f, "the column `{column}` appears twice")

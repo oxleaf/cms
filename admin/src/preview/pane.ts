@@ -23,14 +23,21 @@ export interface PaneState {
 }
 
 /**
- * The preview of a content type: a routable type previews its own page, a non-routable one the page
- * of its preview target, and one without a target has nothing to show.
+ * The preview of a leaf: a routable type previews its own page; a non-routable leaf in the page tree
+ * (an owned child leaf, `path` outside `/_data`) previews the page that owns it; a leaf under
+ * `/_data` previews the page of its type's preview target, and one without a target has nothing to
+ * show.
  */
 export function previewAvailability(
   contentType: Pick<ContentTypeDescription, "routable" | "preview">,
   leafExists: boolean,
+  path: string | null = null,
 ): PreviewAvailability {
-  const target = contentType.preview?.target ?? (contentType.routable ? "own" : "none");
+  const owned =
+    !contentType.routable && path !== null && path !== "/_data" && !path.startsWith("/_data/");
+  const target = owned
+    ? "owner"
+    : (contentType.preview?.target ?? (contentType.routable ? "own" : "none"));
   if (target === "none") return "no-target";
   return leafExists ? "ok" : "unsaved";
 }

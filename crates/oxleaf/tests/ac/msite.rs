@@ -733,8 +733,8 @@ async fn a_site_variable_the_test_sets_is_used_and_an_empty_one_is_unset() {
 
 #[laravel::test]
 async fn a_loaded_description_with_mixed_routability_stops_the_boot() {
-    // Rust types cannot mix routability; a loaded description can. `product` (routable) is changed
-    // to allow `brand` (non-routable).
+    // The derive refuses a routable child of a non-routable type; a loaded description can hold
+    // one. `brand` (non-routable) is changed to allow `product` (routable).
     let mut builder = TestApp::builder().configure(shape::configure);
     for (variable, origin) in shape::SITE_ORIGINS {
         builder = builder.env(variable, origin);
@@ -742,16 +742,16 @@ async fn a_loaded_description_with_mixed_routability_stops_the_boot() {
     let app = builder.build().await;
     let mut description: Value =
         serde_json::from_str(&app.resolve::<SchemaDescription>().to_json()).expect("JSON");
-    let product = description["content_types"]
+    let brand = description["content_types"]
         .as_array_mut()
         .expect("content types")
         .iter_mut()
-        .find(|content_type| content_type["handle"] == "product")
-        .expect("product");
-    product["children"]
+        .find(|content_type| content_type["handle"] == "brand")
+        .expect("brand");
+    brand["children"]
         .as_array_mut()
         .expect("children")
-        .push(Value::from("brand"));
+        .push(Value::from("product"));
     let json = serde_json::to_string_pretty(&description).expect("JSON") + "\n";
 
     let mut builder = TestApp::builder().configure(move |ox| {

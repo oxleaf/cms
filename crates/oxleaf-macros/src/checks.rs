@@ -393,20 +393,17 @@ pub(crate) fn type_rules(
     }
 }
 
-/// The constant that checks the routability of a child type. `Self` needs no check.
+/// The constant that checks that a non-routable content type names no routable child type, so
+/// every ancestor of a routable leaf is routable. A routable content type may name children of
+/// either kind, and `Self` needs no check.
 pub(crate) fn child_rule(parent: &Ident, child: &Path, parent_routable: bool) -> TokenStream {
-    if child.is_ident("Self") {
+    if parent_routable || child.is_ident("Self") {
         return TokenStream::new();
     }
     let (first, last) = outer_spans(&child.to_token_stream());
     let written = child.to_token_stream().to_string().replace(' ', "");
-    let text = message::parent_and_child(&parent.to_string(), &written, parent_routable);
-    let routable = quote!(<#child as ::oxleaf::schema::ContentType>::ROUTABLE);
-    let violated = if parent_routable {
-        quote!(!#routable)
-    } else {
-        routable
-    };
+    let text = message::routable_child(&parent.to_string(), &written);
+    let violated = quote!(<#child as ::oxleaf::schema::ContentType>::ROUTABLE);
     let rule = rule(violated, Spans(first, last), &text);
     quote! {
         const _: () = {

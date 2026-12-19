@@ -27,6 +27,7 @@ pub mod mig;
 pub mod mini_note;
 pub mod mini_note_ext;
 pub mod note_memo;
+pub mod owned;
 pub mod page_landing;
 pub mod recursive;
 pub mod rich;

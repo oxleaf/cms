@@ -243,6 +243,28 @@ fn new_mac(key: &[u8]) -> Hmac<Sha256> {
         .unwrap_or_else(|_| unreachable!("HMAC accepts every key length"))
 }
 
+/// The owner page of a leaf on a site: its nearest routable ancestor when the leaf itself is not
+/// routable. An owned child leaf (a non-routable leaf in the page tree) always has one, because
+/// every ancestor of a routable leaf is routable and the page tree starts at the home leaf; a leaf
+/// under `/_data` never has one. A child previews as its owner page (delivery.md 13.2 and 13.3).
+///
+/// # Errors
+///
+/// The storage errors of the read.
+pub(crate) async fn owner_page(
+    storage: &dyn crate::storage::StorageRead,
+    schema: &crate::schema::SchemaDescription,
+    leaf: LeafId,
+    site: &str,
+) -> Result<Option<crate::storage::LeafSummary>, crate::storage::StorageError> {
+    let ancestors = storage.ancestors(leaf, site).await?;
+    Ok(ancestors.into_iter().rev().find(|ancestor| {
+        schema
+            .content_type(&ancestor.content_type)
+            .is_some_and(|def| def.routable)
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

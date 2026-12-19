@@ -153,6 +153,21 @@ export function contentTypeOf(
   return schema.schema.content_types?.find((type) => type.handle === handle) ?? null;
 }
 
+/**
+ * Whether a leaf of `parent` may hold a leaf of the type `child`: the parent lists it, and a routable
+ * child never goes under a non-routable parent. A routable parent may hold non-routable children,
+ * its owned child leaves.
+ */
+export function allowsChild(
+  schema: SchemaDescription,
+  parent: ContentTypeDescription,
+  child: string,
+): boolean {
+  if (!parent.children.includes(child)) return false;
+  const type = contentTypeOf(schema, child);
+  return type !== null && (parent.routable || !type.routable);
+}
+
 /** A string option of a field (`group` of a struct or list); the empty string when absent. */
 export function stringOption(field: FieldDescription, name: string): string {
   const value = field.options[name];

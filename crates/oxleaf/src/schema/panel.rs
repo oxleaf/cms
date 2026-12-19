@@ -18,7 +18,8 @@ use super::label::Label;
 use crate::id::LeafId;
 use crate::site::{SiteGroupBuilder, is_type_handle};
 
-/// The path of the `/_data` system node, under which the non-routable leaves live.
+/// The path of the `/_data` system node, under which the non-routable leaves that no page owns
+/// live.
 const DATA_ROOT: &str = "/_data";
 
 /// The column and sort key that mean the leaf's title, whatever the handle of its title field.
@@ -253,7 +254,8 @@ impl Panel {
         };
 
         if let Some(from) = from.filter(|from| is_path_literal(from))
-            && is_under_data(from) == content_type.routable
+            && content_type.routable
+            && is_under_data(from)
         {
             push(PanelError::RoutabilityMismatch);
         }
@@ -384,7 +386,8 @@ pub(crate) fn is_path_literal(path: &str) -> bool {
             .any(|character| character.is_whitespace() || character == '?' || character == '#')
 }
 
-/// Whether a path is `/_data` or a path below it: where the non-routable leaves live.
+/// Whether a path is `/_data` or a path below it: where the non-routable leaves that no page owns
+/// live.
 fn is_under_data(path: &str) -> bool {
     path == DATA_ROOT
         || path

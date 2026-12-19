@@ -49,10 +49,11 @@ pub(crate) struct Planned {
     pub(crate) current_index: u32,
     /// Its index after the move, counted without the leaf.
     pub(crate) index: u32,
-    /// The changes of paths that are public before the move (the leaf is enabled there and has a
-    /// live version): sites in the group's order, then depth-first in sibling order.
+    /// The changes of paths that are public before the move (the leaf is routable, enabled there
+    /// and has a live version): sites in the group's order, then depth-first in sibling order.
     pub(crate) public: Vec<PathChange>,
-    /// The leaf's content type is routable, and so is every leaf of its subtree.
+    /// The leaf's content type is routable. Its subtree may hold owned child leaves, which are not;
+    /// a non-routable leaf has only non-routable descendants.
     pub(crate) routable: bool,
 }
 
@@ -86,8 +87,9 @@ pub(crate) struct Reordering {
 /// 3. the new parent belongs to the leaf's site group (`NotAllowedHere`, `other_site_group`);
 /// 4. the leaf is not the home leaf (`home_fixed`);
 /// 5. the new parent is neither the leaf nor one of its descendants (`own_subtree`);
-/// 6. routability fits, and a routable leaf never moves to the root (`mixed_routability`,
-///    `home_exists`);
+/// 6. a routable leaf never moves under a non-routable leaf (`mixed_routability`) or to the root
+///    (`home_exists`), and a non-routable leaf stays on its side of the tree: under `/_data`, or
+///    in the page tree as an owned child leaf (`data_boundary`);
 /// 7. the new parent's content type allows the leaf's (`child_type_not_allowed`);
 /// 8. `position` names a valid sibling under the new parent (`not_a_sibling`);
 /// 9. where the leaf has a localization the new parent has one too, and where the leaf is enabled
@@ -245,18 +247,22 @@ pub(crate) async fn plan(
                 "A routable leaf cannot move to the root: the tree has its home leaf there.",
             ));
         }
+        None if !place.under_data => return Err(data_boundary()),
         None => ParentRef::DataRoot,
         Some((target, target_place, _)) => {
-            if routable != self::routable(&shared.schema, target_place) {
+            if routable && !self::routable(&shared.schema, target_place) {
                 return Err(Error::not_allowed_here(
                     "mixed_routability",
                     json!({}),
                     format!(
-                        "A {} leaf cannot go under a {} leaf: routable and non-routable leaves \
-                         never mix.",
+                        "A {} leaf cannot go under a {} leaf: a page never goes under a leaf \
+                         without a URL.",
                         place.content_type, target_place.content_type
                     ),
                 ));
+            }
+            if place.under_data != target_place.under_data {
+                return Err(data_boundary());
             }
             ParentRef::Leaf(*target)
         }
@@ -397,7 +403,12 @@ pub(crate) async fn plan(
                 continue;
             };
             let new = format!("{new_top}{rest}");
-            if routable && blocked(&shared.sites, site, &site.url_path(&new)) {
+            // An owned child leaf in a routable subtree has a path but no URL.
+            let node_routable = shared
+                .schema
+                .content_type(&node.content_type)
+                .map_or(routable, |def| def.routable);
+            if node_routable && blocked(&shared.sites, site, &site.url_path(&new)) {
                 reserved.push(json!({ "leaf": node.id, "site": row.site, "path": new }));
             }
             if new.chars().count() > MAX_PATH_CHARS {
@@ -411,7 +422,7 @@ pub(crate) async fn plan(
                     new_path: new,
                     had_live: node.has_live,
                 };
-                if enabled(node) && node.has_live {
+                if node_routable && enabled(node) && node.has_live {
                     public.push((rank.get(&node.id).copied().unwrap_or(0), change.clone()));
                 }
                 site_changes.push(change);
@@ -585,6 +596,17 @@ pub(crate) fn depth_first(
         }
     }
     rank
+}
+
+/// The refusal of a move across the edge of `/_data`: a leaf keeps the part of the tree it was
+/// created in, because storage never changes a leaf's area.
+fn data_boundary() -> Error {
+    Error::not_allowed_here(
+        "data_boundary",
+        json!({}),
+        "A leaf under /_data stays under /_data, and a leaf in the page tree stays in the page \
+         tree.",
+    )
 }
 
 /// Whether a leaf's content type is routable; for a content type the schema no longer knows, the

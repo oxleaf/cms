@@ -10,7 +10,7 @@ use serde_json::json;
 
 use super::builder::PropsBuilder;
 use super::plan::ResolvedRefs;
-use super::preview::PreviewTokens;
+use super::preview::{PreviewTokens, owner_page};
 use super::renderer::{Delivery, PreviewMode};
 use crate::action::{Error, ErrorData, ErrorKind, Handle, Permission, Read, ReadCx, ReadMeta};
 use crate::auth::LeafAction;
@@ -51,13 +51,15 @@ pub struct PreviewLink {
     pub target: PreviewLinkTarget,
 }
 
-/// What a preview URL shows: the leaf's own page, or the preview target of its non-routable
-/// content type. Wire form: `leaf`, `preview-target`.
+/// What a preview URL shows: the leaf's own page, the page that owns an owned child leaf, or the
+/// preview target of its non-routable content type. Wire form: `leaf`, `owner`, `preview-target`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum PreviewLinkTarget {
     /// `leaf`: the leaf's own page.
     Leaf,
+    /// `owner`: the owner page of an owned child leaf, its nearest routable ancestor.
+    Owner,
     /// `preview-target`: the preview target of the leaf's non-routable content type.
     PreviewTarget,
 }
@@ -70,9 +72,9 @@ impl Read for PreviewUrl {
         struct_name: "PreviewUrl",
         title: "Get the preview URL of a leaf",
         description: "Returns the URL that shows a leaf's working draft on one site for an hour: \
-                      its own page, or for a leaf that has no page of its own the preview target \
-                      of its content type. Also returns the renderer's preview mode, when the URL \
-                      expires, and what it shows.",
+                      its own page; for an owned child leaf the page that owns it; for a leaf \
+                      under /_data the preview target of its content type. Also returns the \
+                      preview mode, when the URL expires, and what it shows.",
         needs: VIEW,
         user_only: false,
         cli: false,
@@ -121,11 +123,30 @@ impl Read for PreviewUrl {
                 ErrorData::None,
             )
         })?;
-        let (page, target) = if def.routable {
-            (site.url(path), PreviewLinkTarget::Leaf)
+        let (page, target, mode) = if def.routable {
+            (
+                site.url(path),
+                PreviewLinkTarget::Leaf,
+                renderer.preview_mode(),
+            )
+        } else if let Some(owner) =
+            owner_page(cx.storage(), cx.schema(), self.leaf, site.handle()).await?
+        {
+            // The owner page renders the child where its own code puts it, so the browser cannot
+            // merge the form into it: the admin saves and reloads.
+            let owner_path = owner.path.as_deref().unwrap_or("/");
+            (
+                site.url(owner_path),
+                PreviewLinkTarget::Owner,
+                PreviewMode::AutosaveReload,
+            )
         } else {
             match &def.preview {
-                PreviewTarget::Path(target) => (site.url(target), PreviewLinkTarget::PreviewTarget),
+                PreviewTarget::Path(target) => (
+                    site.url(target),
+                    PreviewLinkTarget::PreviewTarget,
+                    renderer.preview_mode(),
+                ),
                 PreviewTarget::Own | PreviewTarget::None => {
                     return Err(Error::conflict(
                         "no_preview_target",
@@ -150,7 +171,7 @@ impl Read for PreviewUrl {
         let (token, expires_at) = tokens.issue(self.leaf, site.handle());
         Ok(PreviewLink {
             url: format!("{page}?token={token}"),
-            mode: renderer.preview_mode(),
+            mode,
             expires_at,
             target,
         })

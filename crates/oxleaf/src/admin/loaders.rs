@@ -457,11 +457,14 @@ async fn leaf_create(cx: &LoadCx, request: &Request<'_>) -> Result<Loaded, Error
                 }
                 _ => return Err(not_here()),
             };
-            let mixed = cx
-                .runtime
-                .schema
-                .content_type(&place.content_type)
-                .is_some_and(|parent_def| parent_def.routable != def.routable);
+            // A page never goes under a leaf without a URL; an owned child leaf may go under a
+            // page.
+            let mixed = def.routable
+                && cx
+                    .runtime
+                    .schema
+                    .content_type(&place.content_type)
+                    .is_some_and(|parent_def| !parent_def.routable);
             if mixed
                 || !cx
                     .runtime

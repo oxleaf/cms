@@ -80,15 +80,11 @@ pub(crate) const PREVIEW_ON_NON_ROUTABLE_ONLY: &str =
 /// For `page` on a non-routable content type.
 pub(crate) const PAGE_ON_ROUTABLE_ONLY: &str = "`page` is only allowed on a routable content type";
 
-/// `parent` and `child` are the Rust paths as written.
-pub(crate) fn parent_and_child(parent: &str, child: &str, parent_routable: bool) -> String {
-    let (is, must) = if parent_routable {
-        ("routable", "routable")
-    } else {
-        ("non-routable", "non-routable")
-    };
+/// For a routable child of a non-routable content type. `parent` and `child` are the Rust paths
+/// as written.
+pub(crate) fn routable_child(parent: &str, child: &str) -> String {
     format!(
-        "routable and non-routable content types cannot be parent and child: `{parent}` is {is}, so its child `{child}` must be {must} too"
+        "a non-routable content type cannot have a routable child: `{parent}` is non-routable, so its child `{child}` must be non-routable too"
     )
 }
 

@@ -13,7 +13,7 @@ use oxleaf::testing::{Fixture, TestApp, fixture_id};
 use oxleaf::{Error, ErrorKind};
 use serde_json::{Value, json};
 
-use crate::schemas::tree;
+use crate::schemas::{owned, tree};
 
 /// The UUID string of a symbolic name of the UX fixture.
 fn id(name: &str) -> String {
@@ -197,26 +197,30 @@ async fn ac_ltree_05_the_two_roots_list_the_home_leaf_and_the_data_leaves() {
 }
 
 #[laravel::test]
-async fn ac_ltree_13_allowed_child_types_that_mix_routability_stop_the_boot() {
-    for (parent, child) in [("page", "item"), ("folder", "post")] {
-        let failure = tree::changed(parent, child)
-            .await
-            .try_build()
-            .await
-            .err()
-            .unwrap_or_else(|| panic!("{parent} with {child} boots"));
+async fn ac_ltree_13_a_routable_child_type_of_a_non_routable_type_stops_the_boot() {
+    let failure = tree::changed("folder", "post")
+        .await
+        .try_build()
+        .await
+        .err()
+        .unwrap_or_else(|| panic!("folder with post boots"));
+    let error = failure
+        .site_errors
+        .iter()
+        .find(|error| error.code == "tree.mixed_routability")
+        .unwrap_or_else(|| panic!("no tree.mixed_routability: {:#?}", failure.site_errors));
+    assert!(
+        error.message.contains("folder") && error.message.contains("post"),
+        "{}",
+        error.message
+    );
 
-        let error = failure
-            .site_errors
-            .iter()
-            .find(|error| error.code == "tree.mixed_routability")
-            .unwrap_or_else(|| panic!("no tree.mixed_routability: {:#?}", failure.site_errors));
-        assert!(
-            error.message.contains(parent) && error.message.contains(child),
-            "{}",
-            error.message
-        );
-    }
+    // A routable type may allow a non-routable child: an owned child leaf.
+    tree::changed("page", "item")
+        .await
+        .try_build()
+        .await
+        .unwrap_or_else(|failure| panic!("page with item does not boot: {}", failure.message));
 }
 
 /// The vectors of `slugify`: input and result.
@@ -811,7 +815,7 @@ async fn ac_ltree_09_a_second_home_leaf_is_not_allowed() {
 }
 
 #[laravel::test]
-async fn ac_ltree_10_routable_and_non_routable_leaves_never_mix() {
+async fn ac_ltree_10_a_page_never_goes_under_a_leaf_without_a_url() {
     let app = TestApp::fixture(Fixture::Ux).await;
     let news = children(&app, &id("leaf.news"), "demo-en").await["total"].clone();
     let settings = children(&app, &id("leaf.settings"), "demo-nl").await["total"].clone();
@@ -823,7 +827,7 @@ async fn ac_ltree_10_routable_and_non_routable_leaves_never_mix() {
         json!({ "site": "demo-en", "content_type": "settings", "parent": id("leaf.news") }),
     )
     .await
-    .expect_err("settings is not routable");
+    .expect_err("an article list allows no settings");
     let under_settings = create(
         &app,
         "ada",
@@ -832,12 +836,14 @@ async fn ac_ltree_10_routable_and_non_routable_leaves_never_mix() {
     .await
     .expect_err("settings is not routable");
 
-    for error in [&under_news, &under_settings] {
-        assert_eq!(
-            reason(error, ErrorKind::NotAllowedHere),
-            "mixed_routability"
-        );
-    }
+    assert_eq!(
+        reason(&under_news, ErrorKind::NotAllowedHere),
+        "child_type_not_allowed"
+    );
+    assert_eq!(
+        reason(&under_settings, ErrorKind::NotAllowedHere),
+        "mixed_routability"
+    );
     assert_eq!(
         children(&app, &id("leaf.news"), "demo-en").await["total"],
         news
@@ -1965,7 +1971,7 @@ async fn ac_ltree_39_a_parent_of_another_site_group_is_refused() {
 }
 
 #[laravel::test]
-async fn ac_ltree_40_a_move_keeps_to_the_allowed_child_types_and_the_routability() {
+async fn ac_ltree_40_a_move_keeps_to_the_allowed_child_types_and_its_side_of_the_tree() {
     let app = TestApp::fixture(Fixture::Ux).await;
 
     let under_article = move_leaf(
@@ -1985,7 +1991,7 @@ async fn ac_ltree_40_a_move_keeps_to_the_allowed_child_types_and_the_routability
         json!({}),
     )
     .await
-    .expect_err("settings is not routable");
+    .expect_err("settings stays under /_data");
 
     assert_eq!(
         reason(&under_article, ErrorKind::NotAllowedHere),
@@ -1993,7 +1999,7 @@ async fn ac_ltree_40_a_move_keeps_to_the_allowed_child_types_and_the_routability
     );
     assert_eq!(
         reason(&settings, ErrorKind::NotAllowedHere),
-        "mixed_routability"
+        "data_boundary"
     );
 }
 
@@ -2559,4 +2565,216 @@ async fn ac_ltree_56_a_parent_search_leaves_out_parents_a_move_can_never_take() 
     assert_eq!(without, 1);
     assert_eq!(fits, 1);
     assert_eq!(refused.kind, ErrorKind::InvalidInput, "{refused}");
+}
+
+/// `leaf_get` as `root` for a leaf of the schema `Owned` on `shop-en`.
+#[allow(
+    clippy::result_large_err,
+    reason = "it hands on the read's result, whose error is oxleaf::Error"
+)]
+async fn owned_get(app: &TestApp, name: &str) -> Result<Value, Error> {
+    app.as_user("root")
+        .read_json(
+            "leaf_get",
+            json!({ "leaf": owned::id(name).to_string(), "site": "shop-en" }),
+        )
+        .await
+}
+
+/// The path and the `shop-en` URL of a leaf of the schema `Owned`, as `root` reads them.
+async fn owned_place(app: &TestApp, name: &str) -> (Value, Value) {
+    let detail = owned_get(app, name)
+        .await
+        .unwrap_or_else(|error| panic!("root reads {name}: {error}"));
+    let url = detail["localizations"]
+        .as_array()
+        .expect("localizations")
+        .iter()
+        .find(|entry| entry["site"] == "shop-en")
+        .expect("a shop-en entry")["url"]
+        .clone();
+    (detail["path"].clone(), url)
+}
+
+/// `MoveLeaf` as `root` for a leaf of the schema `Owned`, to a parent of it or the root.
+#[allow(
+    clippy::result_large_err,
+    reason = "it hands on the action's result, whose error is oxleaf::Error"
+)]
+async fn owned_move(app: &TestApp, name: &str, parent: Option<&str>) -> Result<Value, Error> {
+    let parent = parent.map(|parent| owned::id(parent).to_string());
+    move_leaf(
+        app,
+        "root",
+        &owned::id(name).to_string(),
+        parent.as_deref(),
+        json!({}),
+    )
+    .await
+}
+
+#[laravel::test]
+async fn ac_ltree_57_an_owned_child_leaf_has_a_path_and_no_url() {
+    let app = owned::build().await;
+
+    assert_eq!(
+        owned_place(&app, "owned.chair").await,
+        (json!("/chair"), json!("http://shop.test/chair"))
+    );
+    assert_eq!(
+        owned_place(&app, "owned.red").await,
+        (json!("/chair/red"), Value::Null)
+    );
+    assert_eq!(
+        owned_place(&app, "owned.matte").await,
+        (json!("/chair/red/matte"), Value::Null)
+    );
+    let listed = tree_list(
+        &app,
+        "root",
+        json!({ "site": "shop-en", "parent": owned::id("owned.chair").to_string() }),
+    )
+    .await
+    .expect("root lists the chair's children");
+    let items = listed["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1, "{listed:#}");
+    assert_eq!(items[0]["path"], "/chair/red");
+    assert_eq!(items[0]["url"], Value::Null);
+    assert_eq!(items[0]["has_children"], true);
+
+    let blue = created(
+        &app,
+        "root",
+        json!({
+            "site": "shop-en", "content_type": "variant",
+            "parent": owned::id("owned.chair").to_string(), "fields": { "title": "Blue" },
+        }),
+    )
+    .await;
+    assert_eq!(blue["path"], "/chair/blue");
+    let page = create(
+        &app,
+        "root",
+        json!({
+            "site": "shop-en", "content_type": "page",
+            "parent": owned::id("owned.red").to_string(), "fields": { "title": "Care" },
+        }),
+    )
+    .await
+    .expect_err("a page never goes under a variant");
+    assert_eq!(
+        reason(&page, ErrorKind::NotAllowedHere),
+        "mixed_routability"
+    );
+}
+
+#[laravel::test]
+async fn ac_ltree_58_owned_children_and_pages_share_the_slugs_of_a_parent() {
+    let app = owned::build().await;
+
+    let error = create(
+        &app,
+        "root",
+        json!({
+            "site": "shop-en", "content_type": "page", "slug": "red",
+            "parent": owned::id("owned.chair").to_string(), "fields": { "title": "Red" },
+        }),
+    )
+    .await
+    .expect_err("the variant red takes the slug");
+
+    assert_eq!(slug_problem(&error).0, "validation.slug.taken");
+}
+
+#[laravel::test]
+async fn ac_ltree_59_an_owned_child_moves_between_pages_without_redirects() {
+    let app = owned::build().await;
+
+    let moved = owned_move(&app, "owned.red", Some("owned.table"))
+        .await
+        .expect("root moves red to the table");
+    let to_data = owned_move(&app, "owned.red", None)
+        .await
+        .expect_err("red stays in the page tree");
+    let from_data = owned_move(&app, "owned.spare", Some("owned.chair"))
+        .await
+        .expect_err("spare stays under /_data");
+
+    assert_eq!(moved["changes"], json!([]), "{moved:#}");
+    assert_eq!(moved["redirects_created"], 0, "{moved:#}");
+    assert_eq!(
+        owned_place(&app, "owned.matte").await,
+        (json!("/table/red/matte"), Value::Null)
+    );
+    for error in [&to_data, &from_data] {
+        assert_eq!(reason(error, ErrorKind::NotAllowedHere), "data_boundary");
+    }
+}
+
+#[laravel::test]
+async fn ac_ltree_60_a_page_takes_its_owned_children_along_and_only_its_url_changes() {
+    let app = owned::build().await;
+    let shop = created(
+        &app,
+        "root",
+        json!({
+            "site": "shop-en", "content_type": "page",
+            "parent": owned::id("owned.home").to_string(), "fields": { "title": "Shop" },
+        }),
+    )
+    .await;
+
+    let moved = move_leaf(
+        &app,
+        "root",
+        &owned::id("owned.chair").to_string(),
+        Some(leaf_of(&shop).as_str()),
+        json!({}),
+    )
+    .await
+    .expect("root moves the chair under the shop");
+
+    assert_eq!(
+        moved["changes"],
+        json!([{
+            "site": "shop-en", "leaf": owned::id("owned.chair").to_string(),
+            "from": "/chair", "to": "/shop/chair",
+        }]),
+        "{moved:#}"
+    );
+    assert_eq!(moved["redirects_created"], 1, "{moved:#}");
+    assert_eq!(
+        owned_place(&app, "owned.red").await,
+        (json!("/shop/chair/red"), Value::Null)
+    );
+}
+
+#[laravel::test]
+async fn ac_ltree_61_owned_children_go_to_the_trash_and_come_back_with_their_page() {
+    let app = owned::build().await;
+    let root = app.as_user("root");
+
+    root.dispatch_json(
+        "leaf_delete",
+        json!({ "leaf": owned::id("owned.chair").to_string() }),
+    )
+    .await
+    .expect("root deletes the chair");
+    for name in ["owned.red", "owned.matte"] {
+        let error = owned_get(&app, name)
+            .await
+            .expect_err("in the trash with the chair");
+        assert_eq!(error.kind, ErrorKind::NotFound, "{name}: {error}");
+    }
+    root.dispatch_json(
+        "leaf_restore",
+        json!({ "leaf": owned::id("owned.chair").to_string() }),
+    )
+    .await
+    .expect("root restores the chair");
+
+    assert_eq!(
+        owned_place(&app, "owned.matte").await,
+        (json!("/chair/red/matte"), Value::Null)
+    );
 }
