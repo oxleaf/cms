@@ -44,6 +44,9 @@ pub struct FieldPlan {
     /// A relation or asset field that holds several values.
     #[serde(default, skip_serializing_if = "is_false")]
     pub multiple: bool,
+    /// A relation field declared `full`: its targets take their full form, `ResolvedRefs::full`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub full: bool,
     /// The struct handle of a struct or list field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub of: Option<String>,
@@ -84,15 +87,21 @@ mod wire_type {
 }
 
 /// The resolved forms of a document's references on one site. Its JSON form is `PreviewRefs`:
-/// `{ "leaves": { <id>: LeafRef }, "assets": { <id>: AssetRef } }`.
+/// `{ "leaves": { <id>: LeafRef }, "assets": { <id>: AssetRef }, "full": { <id>: LeafRef } }`,
+/// where `full` is left out when it is empty.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ResolvedRefs {
-    /// The referenced leaves, by identifier.
+    /// The referenced leaves in the first-level form, by identifier: their fields without the
+    /// top-level blocks and rich text.
     #[serde(default)]
     pub leaves: HashMap<LeafId, LeafRef>,
     /// The referenced assets, by identifier.
     #[serde(default)]
     pub assets: HashMap<AssetId, AssetRef>,
+    /// The leaves that a `full` relation refers to, in the full form: all their top-level
+    /// fields, blocks and rich text included, whose own relations carry no fields.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub full: HashMap<LeafId, LeafRef>,
 }
 
 /// The output schema of `refs_resolve`: `PreviewRefs`, two objects from identifier to resolved
@@ -111,7 +120,8 @@ impl schemars::JsonSchema for ResolvedRefs {
             "type": "object",
             "properties": {
                 "leaves": { "type": "object", "additionalProperties": { "type": "object" } },
-                "assets": { "type": "object", "additionalProperties": { "type": "object" } }
+                "assets": { "type": "object", "additionalProperties": { "type": "object" } },
+                "full": { "type": "object", "additionalProperties": { "type": "object" } }
             },
             "required": ["leaves", "assets"]
         })
@@ -160,6 +170,7 @@ fn field_plans(fields: &[FieldDef]) -> Vec<FieldPlan> {
                 handle: field.handle.clone(),
                 field_type: field.kind.field_type(),
                 multiple,
+                full: matches!(field.kind, FieldKind::Relation { full: true, .. }),
                 of,
                 allow,
             }
@@ -238,10 +249,12 @@ impl Mapper<'_> {
             }
             FieldType::Relation if field.multiple => PropValue::Leaves(
                 elements(value)
-                    .filter_map(|id| self.leaf(id).cloned())
+                    .filter_map(|id| self.leaf(id, field.full).cloned())
                     .collect(),
             ),
-            FieldType::Relation => PropValue::Leaf(value.and_then(|id| self.leaf(id)).cloned()),
+            FieldType::Relation => {
+                PropValue::Leaf(value.and_then(|id| self.leaf(id, field.full)).cloned())
+            }
             FieldType::Asset if field.multiple => PropValue::Assets(
                 elements(value)
                     .filter_map(|id| self.asset(id).cloned())
@@ -276,9 +289,13 @@ impl Mapper<'_> {
         }
     }
 
-    fn leaf(&self, id: &Value) -> Option<&LeafRef> {
+    /// The resolved form of a referenced leaf: for a `full` relation its full form, and its
+    /// first-level form where `refs` has no full one (a relation inside a referenced leaf).
+    fn leaf(&self, id: &Value, full: bool) -> Option<&LeafRef> {
         let id: LeafId = id.as_str()?.parse().ok()?;
-        self.refs.leaves.get(&id)
+        full.then(|| self.refs.full.get(&id))
+            .flatten()
+            .or_else(|| self.refs.leaves.get(&id))
     }
 
     fn asset(&self, id: &Value) -> Option<&AssetRef> {
@@ -326,7 +343,7 @@ impl Mapper<'_> {
             .unwrap_or(false);
         match object.get("type")?.as_str()? {
             "page" => {
-                let target = self.leaf(object.get("leaf")?)?;
+                let target = self.leaf(object.get("leaf")?, false)?;
                 Some(LinkValue::Page {
                     href: page_href(target, object.get("suffix"))?,
                     text,

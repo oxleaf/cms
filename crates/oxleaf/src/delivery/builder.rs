@@ -20,7 +20,7 @@ use super::renderer::Delivery;
 use super::seo::{NO_INDEX, SeoInput, derive_seo};
 use crate::action::{Error, ErrorData, ErrorKind};
 use crate::id::{AssetId, LeafId};
-use crate::schema::{FieldType, Fields, RefTarget, SchemaDescription};
+use crate::schema::{FieldDef, FieldKind, FieldType, Fields, RefTarget, RefVia, SchemaDescription};
 use crate::site::{Site, SiteRegistry};
 use crate::storage::{LeafSummary, LocalizationState, Storage, StoredLeaf};
 
@@ -224,7 +224,7 @@ impl PropsBuilder {
     ///
     /// When storage fails.
     pub async fn leaf_refs(&self, site: &Site, ids: &[LeafId]) -> Result<Vec<LeafRef>, Error> {
-        let refs = self.resolve_ids(site, ids, &[]).await?;
+        let refs = self.resolve_ids(site, ids, &[], &[]).await?;
         Ok(ids
             .iter()
             .filter_map(|id| refs.leaves.get(id).cloned())
@@ -477,6 +477,7 @@ impl PropsBuilder {
         documents: &[(&str, &Fields)],
     ) -> Result<ResolvedRefs, Error> {
         let mut leaves = Vec::new();
+        let mut full = Vec::new();
         let mut assets = Vec::new();
         for (content_type, fields) in documents {
             collect(
@@ -486,17 +487,21 @@ impl PropsBuilder {
                 |_| true,
                 &mut leaves,
                 &mut assets,
+                Some(&mut full),
             );
         }
-        self.resolve_ids(site, &leaves, &assets).await
+        self.resolve_ids(site, &leaves, &full, &assets).await
     }
 
     /// The first-level references of leaves and assets: the leaves that resolve with their fields
-    /// (whose own relations carry no fields), every asset of the leaves and of `assets`.
+    /// (whose own relations carry no fields), every asset of the leaves and of `assets`. The leaves
+    /// of `full_ids`, a part of `leaf_ids`, also get their full form, with all their top-level
+    /// fields; the references inside those go into the same second batch.
     async fn resolve_ids(
         &self,
         site: &Site,
         leaf_ids: &[LeafId],
+        full_ids: &[LeafId],
         asset_ids: &[AssetId],
     ) -> Result<ResolvedRefs, Error> {
         let first = self.published(site, leaf_ids).await?;
@@ -504,13 +509,15 @@ impl PropsBuilder {
         let mut second_ids = Vec::new();
         let mut assets: Vec<AssetId> = asset_ids.to_vec();
         for leaf in first.values() {
+            let whole = full_ids.contains(&leaf.id);
             collect(
                 &self.schema,
                 &leaf.content_type,
                 &leaf.fields,
-                |handle| self.is_mapped_by_reference(&leaf.content_type, handle),
+                |handle| whole || self.is_mapped_by_reference(&leaf.content_type, handle),
                 &mut second_ids,
                 &mut assets,
+                None,
             );
         }
         second_ids.retain(|id| !first.contains_key(id));
@@ -524,6 +531,7 @@ impl PropsBuilder {
         let mut inner = ResolvedRefs {
             leaves: HashMap::new(),
             assets,
+            full: HashMap::new(),
         };
         for leaf in first.values().chain(second.values()) {
             inner
@@ -533,19 +541,57 @@ impl PropsBuilder {
         let mut refs = ResolvedRefs {
             leaves: HashMap::with_capacity(first.len()),
             assets: inner.assets.clone(),
+            full: HashMap::new(),
+        };
+        let mapped = |plans: &HashMap<String, PropsPlan>, leaf: &Published| match (
+            plans.get(&leaf.content_type),
+            self.schema.read(&leaf.content_type, &leaf.fields),
+        ) {
+            (Some(plan), Ok(read)) => map_fields(plan, &read, &inner),
+            _ => PropMap::default(),
         };
         for leaf in first.values() {
-            let fields = match (
-                self.ref_plans.get(&leaf.content_type),
-                self.schema.read(&leaf.content_type, &leaf.fields),
-            ) {
-                (Some(plan), Ok(read)) => map_fields(plan, &read, &inner),
-                _ => PropMap::default(),
-            };
+            let fields = mapped(&self.ref_plans, leaf);
             refs.leaves
                 .insert(leaf.id, self.reference(site, leaf, Some(fields)));
+            if full_ids.contains(&leaf.id) {
+                let fields = mapped(&self.plans, leaf);
+                refs.full
+                    .insert(leaf.id, self.reference(site, leaf, Some(fields)));
+            }
         }
         Ok(refs)
+    }
+
+    /// The resolved forms `refs_resolve` answers: the first-level form of `leaves`, the full form
+    /// of `full` and the assets of `assets`, each as the public site resolves them; identifiers
+    /// that do not resolve are left out.
+    pub(crate) async fn preview_refs(
+        &self,
+        site: &Site,
+        leaves: &[LeafId],
+        full: &[LeafId],
+        assets: &[AssetId],
+    ) -> Result<ResolvedRefs, Error> {
+        let mut ids = leaves.to_vec();
+        ids.extend_from_slice(full);
+        let refs = self.resolve_ids(site, &ids, full, &[]).await?;
+        let pick = |wanted: &[LeafId], from: &HashMap<LeafId, LeafRef>| {
+            wanted
+                .iter()
+                .filter_map(|id| from.get(id).map(|leaf| (*id, leaf.clone())))
+                .collect()
+        };
+        Ok(ResolvedRefs {
+            leaves: pick(leaves, &refs.leaves),
+            full: pick(full, &refs.full),
+            assets: self
+                .asset_refs(site, assets)
+                .await?
+                .into_iter()
+                .map(|asset| (asset.id, asset))
+                .collect(),
+        })
     }
 
     fn reference(&self, site: &Site, leaf: &Published, fields: Option<PropMap>) -> LeafRef {
@@ -710,6 +756,7 @@ fn is_referenced_field(field: &FieldPlan) -> bool {
 }
 
 /// Adds the leaf and asset references of a stored document whose top-level field passes `keep`.
+/// With `full`, the leaves of relation fields declared `full` are also added there.
 fn collect(
     schema: &SchemaDescription,
     content_type: &str,
@@ -717,10 +764,14 @@ fn collect(
     keep: impl Fn(&str) -> bool,
     leaves: &mut Vec<LeafId>,
     assets: &mut Vec<AssetId>,
+    mut full: Option<&mut Vec<LeafId>>,
 ) {
     let Ok(references) = schema.references(content_type, fields) else {
         return;
     };
+    let defs = schema
+        .content_type(content_type)
+        .map_or(&[][..], |def| def.fields.as_slice());
     let mut seen_assets: HashSet<AssetId> = assets.iter().copied().collect();
     for reference in references {
         let top = reference.schema_path.split('.').next().unwrap_or_default();
@@ -732,6 +783,15 @@ fn collect(
                 if !leaves.contains(&id) {
                     leaves.push(id);
                 }
+                if let Some(full) = full.as_deref_mut()
+                    && reference.via == RefVia::Relation
+                    && !full.contains(&id)
+                    && field_at(schema, defs, &reference.schema_path).is_some_and(|field| {
+                        matches!(field.kind, FieldKind::Relation { full: true, .. })
+                    })
+                {
+                    full.push(id);
+                }
             }
             RefTarget::Asset(id) => {
                 if seen_assets.insert(id) {
@@ -739,6 +799,28 @@ fn collect(
                 }
             }
         }
+    }
+}
+
+/// The field at a schema path (`faq`, `blocks.faq.answers`, `rows.link`) of a document whose
+/// top-level fields are `fields`; `None` for a path that leads nowhere.
+fn field_at<'a>(
+    schema: &'a SchemaDescription,
+    fields: &'a [FieldDef],
+    path: &str,
+) -> Option<&'a FieldDef> {
+    let mut fields = fields;
+    let mut segments = path.split('.');
+    loop {
+        let handle = segments.next()?;
+        let field = fields.iter().find(|field| field.handle == handle)?;
+        fields = match &field.kind {
+            FieldKind::Blocks { .. } => &schema.block(segments.next()?)?.fields,
+            FieldKind::Struct { group } | FieldKind::List { group, .. } => {
+                &schema.group(group)?.fields
+            }
+            _ => return segments.next().is_none().then_some(field),
+        };
     }
 }
 

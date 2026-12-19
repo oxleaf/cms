@@ -5540,7 +5540,7 @@ export namespace ReadRefSummariesOutput {
 
 export namespace ReadRefsResolveInput {
   /**
-   * Returns leaves and assets as references to them appear in the leaf props of a page on one site: a leaf with its title, link and first-level fields, an asset with its URLs and its texts for the site. Identifiers that the public site would not show are left out. At most 200 identifiers in all.
+   * Returns leaves and assets as references to them appear in the leaf props of a page on one site: a leaf with its title, link and first-level fields, the leaves of `full` with all their fields, an asset with its URLs and its texts for the site. Identifiers that the public site would not show are left out. At most 200 identifiers in all.
    */
   export interface Root {
   /**
@@ -5548,7 +5548,11 @@ export namespace ReadRefsResolveInput {
    */
   assets?: string[]
   /**
-   * The leaves to resolve; none when absent.
+   * The leaves to resolve in the full form, as a `full` relation shows them; none when absent.
+   */
+  full?: string[]
+  /**
+   * The leaves to resolve in the first-level form; none when absent.
    */
   leaves?: string[]
   /**
@@ -5561,6 +5565,11 @@ export namespace ReadRefsResolveInput {
 export namespace ReadRefsResolveOutput {
   export interface Root {
   assets: {
+  [k: string]: {
+
+  } | undefined
+  }
+  full?: {
   [k: string]: {
 
   } | undefined

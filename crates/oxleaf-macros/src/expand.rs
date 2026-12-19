@@ -307,6 +307,7 @@ fn field_def(field: &Field<'_>, tab: Option<&str>, follows: bool) -> syn::Result
 fn field_attrs(attrs: &FieldAttrs) -> syn::Result<TokenStream> {
     let multiline = attrs.multiline.is_some();
     let monospace = attrs.monospace.is_some();
+    let full = attrs.full.is_some();
     let min = optional_number(attrs.min.as_ref());
     let max = optional_number(attrs.max.as_ref());
     let to = attrs.to.iter().flat_map(|to| &to.value);
@@ -319,6 +320,7 @@ fn field_attrs(attrs: &FieldAttrs) -> syn::Result<TokenStream> {
         ::oxleaf::__private::FieldAttrs {
             multiline: #multiline,
             monospace: #monospace,
+            full: #full,
             min: #min,
             max: #max,
             to: &[#(<#to as ::oxleaf::schema::ContentType>::HANDLE),*],

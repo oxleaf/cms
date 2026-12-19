@@ -132,8 +132,8 @@ impl SchemaDescription {
     }
 
     /// The canonical JSON form: two-space indentation, `\n` line ends, one `\n` after the closing
-    /// brace. The optional monospace hint is omitted unless enabled. Building the description twice from the same code yields
-    /// the same bytes.
+    /// brace. The optional hints (`monospace` on text, `full` on a relation) are omitted unless
+    /// enabled. Building the description twice from the same code yields the same bytes.
     #[must_use]
     pub fn to_json(&self) -> String {
         let mut json =
@@ -539,6 +539,9 @@ pub enum FieldKind {
         min: Option<u32>,
         /// The most leaves the field may hold; `None` for no maximum.
         max: Option<u32>,
+        /// `#[field(full)]`: in props its targets resolve with all their top-level fields,
+        /// blocks and rich text included, instead of the first-level reference form.
+        full: bool,
     },
     /// One or more references to assets; field type `asset`.
     Asset {
@@ -651,12 +654,19 @@ impl FieldKind {
                 multiple,
                 min,
                 max,
-            } => object([
-                ("to", strings(to)),
-                ("multiple", Value::Bool(*multiple)),
-                ("min", count(*min)),
-                ("max", count(*max)),
-            ]),
+                full,
+            } => {
+                let mut options = object([
+                    ("to", strings(to)),
+                    ("multiple", Value::Bool(*multiple)),
+                    ("min", count(*min)),
+                    ("max", count(*max)),
+                ]);
+                if *full {
+                    options["full"] = Value::Bool(true);
+                }
+                options
+            }
             FieldKind::Asset {
                 accept,
                 multiple,

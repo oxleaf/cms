@@ -22,3 +22,18 @@ test("AC-APREV-09 the references of a document are found at any depth", () => {
     assets: new Set(),
   });
 });
+
+test("AC-APREV-26 the leaves of a full relation are listed as full as well", () => {
+  const schema = structuredClone(uxSchema);
+  const article = schema.schema.content_types?.find((type) => type.handle === "article");
+  const related = article?.fields.find((field) => field.handle === "related");
+  if (related === undefined) throw new Error("no article.related");
+  (related.options as Record<string, unknown>)["full"] = true;
+  const doc = uxDocument("leaf.helloOxleaf@demo-en");
+
+  const found = extractReferences(doc.fields, schema, doc.content_type);
+
+  expect(found.full).toEqual([id("leaf.winterSale")]);
+  expect(found.leaves).toContain(id("leaf.winterSale"));
+  expect(extractReferences(doc.fields, uxSchema, doc.content_type).full).toEqual([]);
+});

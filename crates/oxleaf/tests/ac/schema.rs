@@ -1408,3 +1408,37 @@ async fn monospace_is_an_opt_in_editor_hint_and_round_trips() {
         .is_err()
     );
 }
+
+/// The `options` of a field of a content type in the description's JSON form.
+fn options_of(json: &Value, content_type: &str, field: &str) -> Value {
+    json["content_types"]
+        .as_array()
+        .expect("content types")
+        .iter()
+        .find(|def| def["handle"] == content_type)
+        .and_then(|def| def["fields"].as_array())
+        .and_then(|fields| fields.iter().find(|def| def["handle"] == field))
+        .unwrap_or_else(|| panic!("no field {content_type}.{field}"))["options"]
+        .clone()
+}
+
+#[laravel::test]
+async fn ac_schema_69_a_full_relation_says_so_in_its_options() {
+    let description = describe(crate::schemas::faq::configure).await;
+    let json: Value = serde_json::from_str(&description.to_json()).expect("JSON");
+
+    assert_eq!(
+        options_of(&json, "page", "faq"),
+        json!({ "to": ["question"], "multiple": true, "min": null, "max": null, "full": true })
+    );
+    assert_eq!(
+        options_of(&json, "page", "related"),
+        json!({ "to": ["question"], "multiple": true, "min": null, "max": null })
+    );
+    let read = SchemaDescription::from_json(&description.to_json()).expect("it reads back");
+    assert_eq!(read.to_json(), description.to_json());
+    let refused = description
+        .to_json()
+        .replacen("\"full\": true", "\"full\": false", 1);
+    assert!(SchemaDescription::from_json(&refused).is_err());
+}

@@ -9785,7 +9785,7 @@
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
-        "description": "Returns leaves and assets as references to them appear in the leaf props of a page on one site: a leaf with its title, link and first-level fields, an asset with its URLs and its texts for the site. Identifiers that the public site would not show are left out. At most 200 identifiers in all.",
+        "description": "Returns leaves and assets as references to them appear in the leaf props of a page on one site: a leaf with its title, link and first-level fields, the leaves of `full` with all their fields, an asset with its URLs and its texts for the site. Identifiers that the public site would not show are left out. At most 200 identifiers in all.",
         "properties": {
           "assets": {
             "default": [],
@@ -9796,9 +9796,18 @@
             },
             "type": "array"
           },
+          "full": {
+            "default": [],
+            "description": "The leaves to resolve in the full form, as a `full` relation shows them; none when absent.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
           "leaves": {
             "default": [],
-            "description": "The leaves to resolve; none when absent.",
+            "description": "The leaves to resolve in the first-level form; none when absent.",
             "items": {
               "format": "uuid",
               "type": "string"
@@ -9822,6 +9831,12 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
           "assets": {
+            "additionalProperties": {
+              "type": "object"
+            },
+            "type": "object"
+          },
+          "full": {
             "additionalProperties": {
               "type": "object"
             },

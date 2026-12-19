@@ -12,10 +12,15 @@ import {
 import type { Fields } from "../form/types";
 import { richTextReferences } from "../form/validation/richtext";
 
-/** The leaf and asset identifiers a document names, each once, in document order. */
+/**
+ * The leaf and asset identifiers a document names, each once, in document order. `full` holds the
+ * leaves of relation fields declared `full`, which the preview needs in their full form; they are
+ * in `leaves` as well.
+ */
 export interface References {
   leaves: string[];
   assets: string[];
+  full: string[];
 }
 
 function add(list: string[], id: unknown): void {
@@ -37,6 +42,7 @@ export function extractReferences(
 ): References {
   const leaves: string[] = [];
   const assets: string[] = [];
+  const full: string[] = [];
 
   const visit = (descriptions: readonly FieldDescription[], object: unknown) => {
     if (typeof object !== "object" || object === null || Array.isArray(object)) return;
@@ -45,7 +51,10 @@ export function extractReferences(
       const value = record[field.handle];
       switch (field.type) {
         case "relation":
-          for (const id of ids(value)) add(leaves, id);
+          for (const id of ids(value)) {
+            add(leaves, id);
+            if (field.options["full"] === true) add(full, id);
+          }
           break;
         case "asset":
           for (const id of ids(value)) add(assets, id);
@@ -88,5 +97,5 @@ export function extractReferences(
     }
   };
   visit(contentTypeOf(schema, contentType)?.fields ?? [], fields);
-  return { leaves, assets };
+  return { leaves, assets, full };
 }
