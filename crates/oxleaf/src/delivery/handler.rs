@@ -23,6 +23,9 @@ use super::preview::{PreviewTokens, owner_page};
 use super::props::{LeafProps, PreviewInfo};
 use super::redirects::{Lookup, lookup};
 use super::renderer::{Delivery, PreviewMode, RenderContext, Renderer};
+use super::routes::{
+    Candidate, PageContext, PageOutcome, RouteDef, RouteProps, join_link, join_path,
+};
 use crate::action::{Error, ErrorData, ErrorKind};
 use crate::schema::{PreviewTarget, SchemaDescription};
 use crate::site::{Site, SiteContext, SiteRegistry};
@@ -139,8 +142,10 @@ impl SiteHandler {
     /// in the tree, its content type is routable, its localization on the site is enabled and has
     /// this path, and it has a live version there: its live props are the page, or, for a path with
     /// a trailing slash, a permanent redirect to the leaf's path with the request's query string.
-    /// Without such a leaf the site's redirects decide, else the path is not found. Matching is
-    /// exact and case-sensitive, and the query string plays no part in it.
+    /// Without such a leaf the site's redirects decide; without a redirect a route of the nearest
+    /// page whose path the request's path starts with may answer (2.9), else the path is not
+    /// found. A page and a route run their page handler. Matching is exact and case-sensitive,
+    /// and the query string plays no part in it.
     ///
     /// # Errors
     ///
@@ -160,7 +165,7 @@ impl SiteHandler {
             return Ok(Resolution::NotFound);
         }
         if let Some(token) = request.preview_token {
-            return self.preview(request.site, path, token).await;
+            return self.preview(request.site, path, token, request.query).await;
         }
         let site = &request.site.site;
         if let Some(stored) = self.answering(site, path).await? {
@@ -171,14 +176,151 @@ impl SiteHandler {
                 });
             }
             let props = self.builder.live_page(site, stored).await?;
-            return Ok(Resolution::Page(Box::new(props)));
+            return self
+                .answer(site, props, None, request.query, Variant::Live)
+                .await;
         }
-        Ok(match self.redirect(site, path).await? {
-            Lookup::Location(location, status) => Resolution::Redirect {
-                location: with_query(&location, request.query),
-                status,
-            },
-            Lookup::NotFound | Lookup::Nothing => Resolution::NotFound,
+        match self.redirect(site, path).await? {
+            Lookup::Location(location, status) => {
+                return Ok(Resolution::Redirect {
+                    location: with_query(&location, request.query),
+                    status,
+                });
+            }
+            Lookup::NotFound => return Ok(Resolution::NotFound),
+            Lookup::Nothing => {}
+        }
+        Ok(self
+            .route(site, path, request.query, slash)
+            .await?
+            .unwrap_or(Resolution::NotFound))
+    }
+
+    /// What a route answers for a path no leaf and no redirect answers (2.9). Its candidates
+    /// come from the patterns that match the end of the path; for each owner path, deepest
+    /// first, the leaf that answers it serves the most specific candidate of its content type.
+    /// An owner path that no leaf answers but a redirect to a path on this site does sends the
+    /// client there with the route's part of the path appended. `None` when nothing answers.
+    async fn route(
+        &self,
+        site: &Site,
+        path: &str,
+        query: Option<&str>,
+        slash: bool,
+    ) -> Result<Option<Resolution>, Error> {
+        let candidates = self.delivery.route_table().candidates(site, path);
+        let mut tried: Vec<&str> = Vec::new();
+        for candidate in &candidates {
+            let owner_path = candidate.owner_path.as_str();
+            if tried.contains(&owner_path) {
+                continue;
+            }
+            tried.push(owner_path);
+            if let Some(stored) = self.answering(site, owner_path).await? {
+                let Some(best) = candidates.iter().find(|other| {
+                    other.owner_path == owner_path
+                        && other.content_type == stored.summary.content_type
+                }) else {
+                    continue;
+                };
+                if slash {
+                    let route_path = join_path(owner_path, &best.suffix);
+                    return Ok(Some(Resolution::Redirect {
+                        location: with_query(&site.url_path(&route_path), query),
+                        status: RedirectStatus::Permanent,
+                    }));
+                }
+                let props = self.builder.live_page(site, stored).await?;
+                let props = self.with_route(site, props, best);
+                return self
+                    .answer(site, props, Some(best.route), query, Variant::Live)
+                    .await
+                    .map(Some);
+            }
+            if let Lookup::Location(location, status) = self.redirect(site, owner_path).await?
+                && location.starts_with('/')
+            {
+                return Ok(Some(Resolution::Redirect {
+                    location: with_query(&join_link(&location, &candidate.suffix), query),
+                    status,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The owner page's props as a route answers them: `route`, the canonical URL of the route,
+    /// and alternates only to the sites where the route has a pattern, each with the route's path
+    /// there.
+    fn with_route(
+        &self,
+        site: &Site,
+        mut props: LeafProps,
+        candidate: &Candidate<'_>,
+    ) -> LeafProps {
+        let path = join_path(&candidate.owner_path, &candidate.suffix);
+        props.alternates = std::mem::take(&mut props.alternates)
+            .into_iter()
+            .filter_map(|mut alternate| {
+                let other = self.sites.site(&alternate.site)?;
+                let suffix = candidate.route.pattern(other)?.format(&candidate.params)?;
+                alternate.url = join_link(&alternate.url, &suffix);
+                Some(alternate)
+            })
+            .collect();
+        props.seo.canonical = Some(site.url(&path));
+        props.route = Some(RouteProps {
+            name: candidate.route.name.clone(),
+            params: candidate.params.clone(),
+            href: site.url_path(&path),
+            url: site.url(&path),
+            path,
+        });
+        props
+    }
+
+    /// The answer of a page or a route: the props as they are, or what the page handler of the
+    /// route (`route`), or of the page's content type for its own URL, answers. A route renders
+    /// with its page unless the handler names another.
+    async fn answer(
+        &self,
+        site: &Site,
+        mut props: LeafProps,
+        route: Option<&RouteDef>,
+        query: Option<&str>,
+        variant: Variant,
+    ) -> Result<Resolution, Error> {
+        let table = self.delivery.route_table();
+        let handler = match route {
+            Some(route) => {
+                props.page.clone_from(&route.page);
+                route.handler.as_ref()
+            }
+            None => table
+                .of(&props.leaf.content_type)
+                .and_then(|routes| routes.handler.as_ref()),
+        };
+        let Some(handler) = handler else {
+            return Ok(Resolution::Page(Box::new(props)));
+        };
+        let route_props = props.route.clone();
+        let cx = PageContext {
+            site,
+            variant,
+            route: route_props.as_ref(),
+            query,
+            builder: &self.builder,
+            routes: table,
+        };
+        Ok(match handler.handle(&cx, props).await? {
+            PageOutcome::Render { mut props, page } => {
+                if page.is_some() {
+                    props.page = page;
+                }
+                Resolution::Page(props)
+            }
+            PageOutcome::Redirect { location, status } => Resolution::Redirect { location, status },
+            PageOutcome::NotFound => Resolution::NotFound,
         })
     }
 
@@ -209,6 +351,7 @@ impl SiteHandler {
         context: &SiteContext,
         path: &str,
         token: &str,
+        query: Option<&str>,
     ) -> Result<Resolution, Error> {
         let site = &context.site;
         let Ok(claims) = self.tokens.verify(token, site.handle()) else {
@@ -222,9 +365,20 @@ impl SiteHandler {
             return Ok(Resolution::NotFound);
         };
         let mut mode = None;
+        let table = self.delivery.route_table();
+        let candidates = table.candidates(site, path);
+        let mut route = None;
         let mut props = if def.routable {
-            if draft.summary.path.as_deref() != Some(path) {
-                return Ok(Resolution::Forbidden);
+            let own = draft.summary.path.as_deref();
+            if own != Some(path) {
+                // A route of the previewed page: its own path followed by a route's pattern.
+                route = candidates.iter().find(|candidate| {
+                    Some(candidate.owner_path.as_str()) == own
+                        && candidate.content_type == content_type
+                });
+                if route.is_none() {
+                    return Ok(Resolution::Forbidden);
+                }
             }
             let build = PageBuild {
                 leaf: claims.leaf,
@@ -233,7 +387,11 @@ impl SiteHandler {
                 draft_layout_leaf: Some(claims.leaf),
                 preview: true,
             };
-            self.builder.build_loaded(site, draft, build).await?
+            let props = self.builder.build_loaded(site, draft, build).await?;
+            match route {
+                Some(candidate) => self.with_route(site, props, candidate),
+                None => props,
+            }
         } else if let Some(owner) =
             owner_page(&*self.storage, &self.schema, claims.leaf, site.handle()).await?
         {
@@ -270,7 +428,14 @@ impl SiteHandler {
             self.builder.build_loaded(site, answering, build).await?
         };
         props.preview = Some(self.preview_info(claims.leaf, site, &content_type, mode));
-        Ok(Resolution::Page(Box::new(props)))
+        self.answer(
+            site,
+            props,
+            route.map(|candidate| candidate.route),
+            query,
+            Variant::Draft,
+        )
+        .await
     }
 
     /// The `preview` member of a preview page: the token leaf, the site, the mode (`mode` when
@@ -372,7 +537,8 @@ impl SiteHandler {
         })
     }
 
-    /// A page through the renderer, with the page of its content type.
+    /// A page through the renderer, with the page its route or page handler names, else the page
+    /// of its content type.
     async fn render(
         &self,
         renderer: &dyn Renderer,
@@ -387,7 +553,11 @@ impl SiteHandler {
                 ErrorData::None,
             )));
         };
-        let page = Delivery::page_of(renderer, def);
+        // A route's or a page handler's page, else the content type's.
+        let page = match &props.page {
+            Some(page) => renderer.page_name(content_type, Some(page)),
+            None => Delivery::page_of(renderer, def),
+        };
         renderer.render(cx, &page, props).await.map_err(internal)
     }
 

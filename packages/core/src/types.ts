@@ -35,6 +35,21 @@ export interface LeafMeta<H extends ContentTypeHandle = ContentTypeHandle> {
   url: string | null;
   /** When the live version was published; null without a live version. */
   published_at: string | null;
+  /** The links to the leaf's routes without captures, by route name; absent when there are none. */
+  routes?: Record<string, string>;
+}
+
+/** The route that answers a request: absent for a page's own URL. */
+export interface RouteProps {
+  name: string;
+  /** The captured parameters: numbers for `int` captures, strings for slugs. */
+  params: Record<string, string | number>;
+  /** The path within the site. */
+  path: string;
+  /** The link a page on the same origin carries. */
+  href: string;
+  /** The absolute URL. */
+  url: string;
 }
 
 /** One leaf's data without the page members: a layout leaf. */
@@ -89,6 +104,8 @@ export interface LeafProps<H extends ContentTypeHandle = ContentTypeHandle> exte
   layout: Record<string, LeafData | null>;
   data: Record<string, unknown>;
   preview: PreviewInfo | null;
+  /** The route that answers the request; absent for the page's own URL. */
+  route?: RouteProps;
 }
 
 /** The props of the not-found page. */

@@ -8,6 +8,7 @@ export type {
   TransformHandle,
   LeafProps,
   LeafMeta,
+  RouteProps,
   LeafData,
   NotFoundProps,
   SiteProps,

@@ -342,6 +342,8 @@ impl PropsBuilder {
             layout: self.layout(site, &layouts, &refs)?,
             data: Map::new(),
             preview: None,
+            route: None,
+            page: None,
         };
 
         let cx = PropsContext {
@@ -448,6 +450,13 @@ impl PropsBuilder {
     fn meta(&self, site: &Site, summary: &LeafSummary, title: String) -> LeafMeta {
         let routable = self.is_routable(&summary.content_type);
         let path = summary.path.clone().unwrap_or_default();
+        let routes = if routable {
+            self.delivery
+                .route_table()
+                .literal_routes(site, &summary.content_type, &path)
+        } else {
+            BTreeMap::new()
+        };
         LeafMeta {
             id: summary.id,
             content_type: summary.content_type.clone(),
@@ -461,6 +470,7 @@ impl PropsBuilder {
             } else {
                 None
             },
+            routes,
         }
     }
 

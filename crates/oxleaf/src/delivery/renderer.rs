@@ -9,9 +9,10 @@ use serde::Serialize;
 use super::BoxFuture;
 use super::builder::PropsExtension;
 use super::props::{LeafProps, NotFoundProps};
+use super::routes::{LeafRoutes, RouteTable};
 use crate::action::Error;
 use crate::schema::{ContentTypeDef, SchemaDescription};
-use crate::site::SiteContext;
+use crate::site::{Site, SiteContext, SiteRegistry};
 
 /// The largest number of entries one sitemap page holds, and the default page size.
 pub const SITEMAP_PAGE_SIZE: usize = 50_000;
@@ -100,6 +101,7 @@ pub struct Delivery {
     not_found_page: Option<String>,
     og_image_transform: Option<String>,
     sitemap_page_size: usize,
+    routes: RouteTable,
     errors: Vec<String>,
 }
 
@@ -112,6 +114,7 @@ impl Default for Delivery {
             not_found_page: None,
             og_image_transform: None,
             sitemap_page_size: SITEMAP_PAGE_SIZE,
+            routes: RouteTable::default(),
             errors: Vec::new(),
         }
     }
@@ -136,6 +139,24 @@ impl fmt::Debug for Delivery {
             .field("not_found_page", &self.not_found_page)
             .field("og_image_transform", &self.og_image_transform)
             .field("sitemap_page_size", &self.sitemap_page_size)
+            .field(
+                "routes",
+                &self
+                    .routes
+                    .types
+                    .iter()
+                    .map(|routes| {
+                        (
+                            &routes.content_type,
+                            routes
+                                .routes
+                                .iter()
+                                .map(|route| route.name.as_str())
+                                .collect::<Vec<_>>(),
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+            )
             .field("errors", &self.errors)
             .finish()
     }
@@ -171,6 +192,18 @@ impl Delivery {
     pub fn extend(&mut self, content_type: &str, extension: impl PropsExtension) -> &mut Self {
         self.extensions
             .push((content_type.to_owned(), Arc::new(extension)));
+        self
+    }
+
+    /// Registers the page handler and the routes of a routable content type (2.9): the handler
+    /// answers the page's own URL, a route the paths below it that its pattern matches. A second
+    /// call for the same content type adds to the first. Registration errors stop the boot.
+    pub fn routes(
+        &mut self,
+        content_type: &str,
+        define: impl FnOnce(&mut LeafRoutes),
+    ) -> &mut Self {
+        define(self.routes.entry(content_type));
         self
     }
 
@@ -230,6 +263,27 @@ impl Delivery {
             .map(|(_, extension)| extension)
     }
 
+    /// Every content type's page handler and routes.
+    pub(crate) fn route_table(&self) -> &RouteTable {
+        &self.routes
+    }
+
+    /// The link to a route of a leaf on a site: `href` is the leaf's own link as props carry it
+    /// (`leaf.href`, a reference's `href`). `None` when the content type has no such route on the
+    /// site, or a parameter is missing or does not fit its capture.
+    #[must_use]
+    pub fn route_href(
+        &self,
+        site: &Site,
+        content_type: &str,
+        href: &str,
+        name: &str,
+        params: &serde_json::Map<String, serde_json::Value>,
+    ) -> Option<String> {
+        self.routes
+            .route_href(site, content_type, href, name, params)
+    }
+
     /// The transform of the sharing image.
     pub(crate) fn og_transform(&self) -> Option<&str> {
         self.og_image_transform.as_deref()
@@ -258,8 +312,13 @@ impl Delivery {
 /// extensions name, and, when a renderer is registered, its own validation, called once with one
 /// binding per routable content type and the not-found page. No renderer is no error: the app
 /// then serves no site pages.
-pub(crate) fn boot_check(delivery: &Delivery, schema: &SchemaDescription) -> laravel::Result<()> {
+pub(crate) fn boot_check(
+    delivery: &Delivery,
+    schema: &SchemaDescription,
+    sites: Option<&SiteRegistry>,
+) -> laravel::Result<()> {
     let mut errors = delivery.errors.clone();
+    errors.extend(route_errors(&delivery.routes, schema, sites));
     for (content_type, _) in &delivery.extensions {
         let routable = schema
             .content_type(content_type)
@@ -279,7 +338,7 @@ pub(crate) fn boot_check(delivery: &Delivery, schema: &SchemaDescription) -> lar
     let Some(renderer) = delivery.renderer() else {
         return Ok(());
     };
-    let bindings: Vec<PageBinding> = schema
+    let mut bindings: Vec<PageBinding> = schema
         .content_types()
         .iter()
         .filter(|def| def.routable)
@@ -288,10 +347,90 @@ pub(crate) fn boot_check(delivery: &Delivery, schema: &SchemaDescription) -> lar
             page: Delivery::page_of(renderer.as_ref(), def),
         })
         .collect();
+    // The pages routes render with, so the renderer checks them too.
+    for routes in &delivery.routes.types {
+        for route in &routes.routes {
+            if let Some(page) = &route.page {
+                bindings.push(PageBinding {
+                    content_type: routes.content_type.clone(),
+                    page: renderer.page_name(&routes.content_type, Some(page)),
+                });
+            }
+        }
+    }
     let not_found = delivery.not_found_page_name(renderer.as_ref());
     renderer
         .validate(&bindings, not_found.as_deref())
         .map_err(|error| laravel::Error::msg(format!("oxleaf: {}", error.message)))
+}
+
+/// The registration errors of the routes: a content type that is not a registered routable one,
+/// a site that is not registered, the patterns of one route capturing different names or kinds,
+/// and two routes of one content type that match the same paths on a site.
+fn route_errors(
+    table: &RouteTable,
+    schema: &SchemaDescription,
+    sites: Option<&SiteRegistry>,
+) -> Vec<String> {
+    let mut errors = Vec::new();
+    for routes in &table.types {
+        errors.extend(routes.errors.iter().cloned());
+        let content_type = &routes.content_type;
+        if !schema
+            .content_type(content_type)
+            .is_some_and(|def| def.routable)
+        {
+            errors.push(format!(
+                "routes names `{content_type}`, which is not a registered routable content type"
+            ));
+        }
+        for route in &routes.routes {
+            let mut shapes = route.patterns().map(super::routes::Pattern::captures);
+            if let Some(first) = shapes.next()
+                && shapes.any(|other| other != first)
+            {
+                errors.push(format!(
+                    "the patterns of the route `{}` of `{content_type}` capture different \
+                     parameters",
+                    route.name
+                ));
+            }
+            if let Some(sites) = sites {
+                for (handle, _) in &route.sites {
+                    if sites.site(handle).is_none() {
+                        errors.push(format!(
+                            "the route `{}` of `{content_type}` names the site `{handle}`, which \
+                             is not registered",
+                            route.name
+                        ));
+                    }
+                }
+            }
+        }
+        let Some(sites) = sites else {
+            continue;
+        };
+        for site in sites.sites() {
+            let mut seen: Vec<(String, &str)> = Vec::new();
+            for route in &routes.routes {
+                let Some(pattern) = route.pattern(site) else {
+                    continue;
+                };
+                let shape = pattern.shape();
+                if let Some((_, other)) = seen.iter().find(|(known, _)| *known == shape) {
+                    errors.push(format!(
+                        "the routes `{other}` and `{}` of `{content_type}` match the same paths \
+                         on the site `{}`",
+                        route.name,
+                        site.handle()
+                    ));
+                } else {
+                    seen.push((shape, &route.name));
+                }
+            }
+        }
+    }
+    errors
 }
 
 /// The page name a content type declares in code: the description's `page` when it is not the
