@@ -10,6 +10,7 @@ use oxleaf::testing::{Fixture, HtmlPage, TestApp, TestAppBuilder, TestResponse};
 use serde_json::{Map, Value, json};
 
 use crate::schemas::delivery_mini::{self, FirstExtension, SecondExtension};
+use crate::schemas::routing;
 
 /// The mini templates: the view files of `DeliveryMini`, without a trailing line break.
 pub(crate) const MINI_TEMPLATES: [(&str, &str); 5] = [
@@ -448,4 +449,33 @@ async fn ac_mj_16_a_template_error_reaches_the_framework_with_its_file_and_line(
             response.text()
         );
     }
+}
+
+#[laravel::test]
+async fn ac_mj_17_views_link_to_routes_and_see_the_route() {
+    let app = routing::without_routes()
+        .renderer(minijinja::renderer())
+        .delivery(routing::register)
+        .views(&[
+            (
+                "product.html",
+                "{{ oxleaf_route(leaf, 'quote') }}|{{ oxleaf_route(leaf, 'gallery', number=2) }}|\
+                 {{ oxleaf_route(leaf, 'nothing') }}|{{ oxleaf_route(none, 'quote') }}",
+            ),
+            ("ProductQuote.html", "{{ route.name }} {{ route.href }}"),
+            ("page.html", ""),
+            ("listing.html", ""),
+        ])
+        .build()
+        .await;
+    routing::content(&app).await;
+
+    let english = get(&app, "shop-en", "/chair").await;
+    let dutch = get(&app, "shop-nl", "/stoel").await;
+    let quote = get(&app, "shop-nl", "/stoel/offerte").await;
+
+    assert_eq!(english.status, 200, "{}", english.text());
+    assert_eq!(english.text(), "/chair/quote|/chair/photos/2||");
+    assert_eq!(dutch.text(), "/nl/stoel/offerte|/nl/stoel/photos/2||");
+    assert_eq!(quote.text(), "quote /nl/stoel/offerte");
 }

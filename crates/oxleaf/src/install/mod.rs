@@ -702,7 +702,12 @@ impl ServiceProvider for OxleafServiceProvider {
 
         // Check 8: the renderer's registration and its own validation of the pages.
         if let Some(Ok(schema)) = self.schema.get() {
-            crate::delivery::boot_check(&self.registration().delivery, schema)?;
+            let sites = self.sites.get().and_then(|sites| sites.as_ref().ok());
+            crate::delivery::boot_check(
+                &self.registration().delivery,
+                schema,
+                sites.map(AsRef::as_ref),
+            )?;
         }
 
         // Check 9: the `/mcp` rate limit counts in the default cache store, so with the limit on

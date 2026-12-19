@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::publish::{unpublish, version};
 use crate::render::id;
-use crate::schemas::{delivery_mini, owned};
+use crate::schemas::{delivery_mini, owned, routing};
 
 /// `GET path` on a site.
 async fn get(app: &TestApp, site: &str, path: &str) -> TestResponse {
@@ -385,4 +385,279 @@ async fn ac_route_23_the_path_of_an_owned_child_leaf_answers_nothing() {
     assert_eq!(chair.status, 200, "{}", chair.text());
     assert_eq!(red.status, 404, "{}", red.text());
     assert_eq!(matte.status, 404, "{}", matte.text());
+}
+
+/// The JSON body of a page answer, after checking for a 200.
+fn page_of(response: &TestResponse) -> Value {
+    assert_eq!(response.status, 200, "{}", response.text());
+    response.json()
+}
+
+#[laravel::test]
+async fn ac_route_24_a_route_answers_below_its_page_on_every_site() {
+    let app = routing::build().await;
+
+    let quote = get(&app, "shop-en", "/chair/quote").await;
+    let offerte = get(&app, "shop-nl", "/stoel/offerte").await;
+    let wrong = get(&app, "shop-en", "/chair/offerte").await;
+
+    assert_eq!(quote.header(PAGE_HEADER), Some("ProductQuote"));
+    let props = page_of(&quote);
+    assert_eq!(props["leaf"]["id"], json!(routing::id("routing.chair")));
+    assert_eq!(
+        props["route"],
+        json!({
+            "name": "quote", "params": {}, "path": "/chair/quote", "href": "/chair/quote",
+            "url": "http://routes.test/chair/quote",
+        })
+    );
+    assert_eq!(props["seo"]["canonical"], "http://routes.test/chair/quote");
+    let alternates: Vec<&str> = props["alternates"]
+        .as_array()
+        .expect("alternates")
+        .iter()
+        .filter_map(|alternate| alternate["url"].as_str())
+        .collect();
+    assert_eq!(
+        alternates,
+        [
+            "http://routes.test/chair/quote",
+            "http://routes.test/nl/stoel/offerte"
+        ]
+    );
+    assert_eq!(page_of(&offerte)["route"]["href"], "/nl/stoel/offerte");
+    assert_eq!(wrong.status, 404);
+}
+
+#[laravel::test]
+async fn ac_route_25_captures_take_only_their_kind_of_value() {
+    let app = routing::build().await;
+
+    let second = get(&app, "shop-en", "/chair/photos/2").await;
+    let padded = get(&app, "shop-en", "/chair/photos/02").await;
+    let word = get(&app, "shop-en", "/chair/photos/two").await;
+    let head = app
+        .request("HEAD", "/chair/photos/2")
+        .site("shop-en")
+        .send()
+        .await;
+    let slash = get(&app, "shop-en", "/chair/quote/").await;
+
+    let props = page_of(&second);
+    assert_eq!(props["route"]["name"], "gallery");
+    assert_eq!(props["route"]["params"], json!({ "number": 2 }));
+    assert_eq!(second.header(PAGE_HEADER), Some("product"));
+    assert_eq!((padded.status, word.status), (404, 404));
+    assert_eq!(head.status, 200);
+    assert!(head.text().is_empty());
+    assert_eq!(slash.status, 301);
+    assert_eq!(slash.header("location"), Some("/chair/quote"));
+}
+
+#[laravel::test]
+async fn ac_route_26_a_leaf_and_a_redirect_at_the_full_path_come_before_a_route() {
+    let app = routing::build().await;
+    app.as_user("root")
+        .dispatch_json(
+            "redirect_create",
+            json!({ "site": "shop-en", "from": "/chair/photos/1", "to": { "url": "/chair" } }),
+        )
+        .await
+        .expect("root creates the redirect");
+
+    let child = get(&app, "shop-en", "/table/quote").await;
+    let redirected = get(&app, "shop-en", "/chair/photos/1").await;
+
+    let props = page_of(&child);
+    assert_eq!(
+        props["leaf"]["id"],
+        json!(routing::id("routing.tableQuote"))
+    );
+    assert!(props.get("route").is_none(), "{props:#}");
+    assert_eq!(redirected.status, 301);
+    assert_eq!(redirected.header("location"), Some("/chair"));
+}
+
+#[laravel::test]
+async fn ac_route_27_page_handlers_render_redirect_or_answer_not_found() {
+    let app = routing::build().await;
+
+    let chair = get(&app, "shop-en", "/chair").await;
+    let second = get(&app, "shop-en", "/news/p2").await;
+    let first = get(&app, "shop-en", "/news/p1?sort=new").await;
+    let fourth = get(&app, "shop-en", "/news/p4").await;
+
+    let props = page_of(&chair);
+    assert_eq!(props["data"]["handled"], true);
+    assert!(props.get("route").is_none(), "{props:#}");
+    assert_eq!(page_of(&second)["data"]["page"], 2);
+    assert_eq!(first.status, 302);
+    assert_eq!(first.header("location"), Some("/news"));
+    assert_eq!(fourth.status, 404);
+}
+
+#[laravel::test]
+async fn ac_route_28_links_to_routes_come_from_the_leaf_and_the_route_name() {
+    let app = routing::build().await;
+    let delivery = app.resolve::<oxleaf::delivery::Delivery>();
+    let english = crate::render::site(&app, "shop-en");
+    let dutch = crate::render::site(&app, "shop-nl");
+
+    let en = page_of(&get(&app, "shop-en", "/chair").await);
+    let nl = page_of(&get(&app, "shop-nl", "/stoel").await);
+
+    assert_eq!(en["leaf"]["routes"], json!({ "quote": "/chair/quote" }));
+    assert_eq!(
+        nl["leaf"]["routes"],
+        json!({ "quote": "/nl/stoel/offerte" })
+    );
+    let params = |value: Value| value.as_object().cloned().expect("an object");
+    assert_eq!(
+        delivery
+            .route_href(
+                &english,
+                "product",
+                "/chair",
+                "gallery",
+                &params(json!({ "number": 3 }))
+            )
+            .as_deref(),
+        Some("/chair/photos/3")
+    );
+    assert_eq!(
+        delivery
+            .route_href(&dutch, "product", "/nl/stoel", "quote", &params(json!({})))
+            .as_deref(),
+        Some("/nl/stoel/offerte")
+    );
+    assert_eq!(
+        delivery.route_href(
+            &english,
+            "product",
+            "/chair",
+            "gallery",
+            &params(json!({ "number": "x" }))
+        ),
+        None
+    );
+    assert_eq!(
+        delivery.route_href(&english, "listing", "/news", "quote", &params(json!({}))),
+        None
+    );
+    let news = page_of(&get(&app, "shop-en", "/news").await);
+    assert!(news["leaf"].get("routes").is_none(), "{news:#}");
+}
+
+#[laravel::test]
+async fn ac_route_29_after_a_move_the_old_route_path_redirects_with_its_route() {
+    let app = routing::build().await;
+    app.as_user("root")
+        .dispatch_json(
+            "leaf_move",
+            json!({
+                "leaf": routing::id("routing.chair").to_string(),
+                "parent": routing::id("routing.shop").to_string(),
+            }),
+        )
+        .await
+        .expect("root moves the chair into the shop");
+
+    let old = get(&app, "shop-en", "/chair/photos/2?zoom=1").await;
+    let new = get(&app, "shop-en", "/shop/chair/photos/2").await;
+
+    assert_eq!(old.status, 301);
+    assert_eq!(old.header("location"), Some("/shop/chair/photos/2?zoom=1"));
+    assert_eq!(page_of(&new)["route"]["href"], "/shop/chair/photos/2");
+}
+
+/// A registration of routes on the delivery.
+type Define = fn(&mut oxleaf::delivery::Delivery);
+
+/// Builds `Routing` with `define` as its only routes and returns the boot error.
+async fn boot_error(define: Define) -> String {
+    routing::without_routes()
+        .delivery(define)
+        .try_build()
+        .await
+        .err()
+        .expect("the app does not boot")
+        .message
+}
+
+#[laravel::test]
+async fn ac_route_30_routes_that_cannot_answer_stop_the_boot() {
+    let cases: [(Define, &str); 6] = [
+        (
+            |d| {
+                d.routes("nothing", |r| {
+                    let _ = r.route("x", "x");
+                });
+            },
+            "not a registered routable content type",
+        ),
+        (
+            |d| {
+                d.routes("product", |r| {
+                    let _ = r.route("x", "Quote");
+                });
+            },
+            "is not allowed in a route pattern",
+        ),
+        (
+            |d| {
+                d.routes("product", |r| {
+                    let _ = r.route("x", "x");
+                    let _ = r.route("x", "y");
+                });
+            },
+            "is registered twice",
+        ),
+        (
+            |d| {
+                d.routes("product", |r| {
+                    let _ = r.route("a", "{one}");
+                    let _ = r.route("b", "{two}");
+                });
+            },
+            "match the same paths",
+        ),
+        (
+            |d| {
+                d.routes("product", |r| {
+                    let _ = r.route("g", "photos/{n:int}").locale("nl", "fotos/{m:int}");
+                });
+            },
+            "capture different parameters",
+        ),
+        (
+            |d| {
+                d.routes("product", |r| {
+                    let _ = r.route("g", "x").site("nope", "y");
+                });
+            },
+            "which is not registered",
+        ),
+    ];
+    for (define, expected) in cases {
+        let message = boot_error(define).await;
+        assert!(message.contains(expected), "{expected}: {message}");
+    }
+}
+
+#[laravel::test]
+async fn ac_route_31_a_page_without_routes_reads_no_more_with_routes_registered() {
+    let mut counts = Vec::new();
+    for app in [
+        routing::builder().build().await,
+        routing::without_routes().build().await,
+    ] {
+        routing::content(&app).await;
+        let storage = app.storage();
+        let before = storage.statements_executed();
+        let page = get(&app, "shop-en", "/news").await;
+        assert_eq!(page.status, 200, "{}", page.text());
+        counts.push(storage.statements_executed() - before);
+    }
+
+    assert_eq!(counts[0], counts[1], "{counts:?}");
 }

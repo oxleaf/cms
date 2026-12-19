@@ -15,6 +15,7 @@ use uuid::Uuid;
 use super::plan::PropsPlan;
 use super::renderer::PreviewMode;
 use super::richtext::RichText;
+use super::routes::RouteProps;
 use crate::id::{AssetId, LeafId};
 
 /// An asset as leaf props carry it: the JSON form of `oxleaf::asset::ResolvedAsset`.
@@ -46,6 +47,14 @@ pub struct LeafProps {
     pub data: Map<String, Value>,
     /// `None` outside preview.
     pub preview: Option<PreviewInfo>,
+    /// The route that answers the request; left out of the JSON form for the page's own URL
+    /// (2.9).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route: Option<RouteProps>,
+    /// The page to render instead of the route's or the content type's; not part of the JSON
+    /// form.
+    #[serde(skip)]
+    pub page: Option<String>,
 }
 
 /// What a page knows about its own leaf.
@@ -68,6 +77,10 @@ pub struct LeafMeta {
     /// When the live version was published; `None` without a live version.
     #[serde(serialize_with = "crate::time::serialize_option")]
     pub published_at: Option<Timestamp>,
+    /// The links to the leaf's routes without captures on the site, by route name; left out of
+    /// the JSON form when there are none (2.9).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub routes: BTreeMap<String, String>,
 }
 
 /// One leaf's data without the page members: a layout leaf.

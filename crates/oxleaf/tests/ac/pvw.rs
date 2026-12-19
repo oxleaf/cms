@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::publish::{conflict_reason, get};
 use crate::render::{id, leaf_id};
 use crate::schemas::delivery_mini::{self, VariantExtension};
-use crate::schemas::{faq, owned};
+use crate::schemas::{faq, owned, routing};
 
 /// The origin of `demo-en` and `demo-nl` in the kit, also the admin origin.
 const ORIGIN: &str = "http://localhost:8000";
@@ -888,4 +888,40 @@ async fn ac_pvw_44_refs_resolve_gives_the_full_form_of_full() {
         full["full"][&shipping]["fields"]["follow_up"]["fields"],
         Value::Null
     );
+}
+
+#[laravel::test]
+async fn ac_pvw_45_a_preview_token_reaches_the_routes_of_its_page() {
+    let app = routing::build().await;
+    let chair = routing::id("routing.chair");
+    let url = preview_url(&app, "root", chair, "shop-en")
+        .await
+        .expect("root previews the chair")["url"]
+        .as_str()
+        .expect("a url")
+        .to_owned();
+    let token = token_of(&url);
+
+    let quote = fetch(
+        &app,
+        &format!("http://routes.test/chair/quote?token={token}"),
+    )
+    .await;
+    let other = fetch(
+        &app,
+        &format!("http://routes.test/chair/nothing?token={token}"),
+    )
+    .await;
+    let table = fetch(
+        &app,
+        &format!("http://routes.test/table/quote?token={token}"),
+    )
+    .await;
+
+    assert_eq!(quote.status, 200, "{}", quote.text());
+    let props = quote.json();
+    assert_eq!(props["route"]["name"], "quote");
+    assert_eq!(props["preview"]["leaf_id"], json!(chair.to_string()));
+    assert_eq!(props["seo"]["robots"], "noindex");
+    assert_eq!((other.status, table.status), (403, 403));
 }

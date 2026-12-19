@@ -32,6 +32,7 @@ pub mod owned;
 pub mod page_landing;
 pub mod recursive;
 pub mod rich;
+pub mod routing;
 pub mod shape;
 pub mod titled;
 pub mod tree;

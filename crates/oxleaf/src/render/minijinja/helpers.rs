@@ -21,6 +21,41 @@ pub(super) fn register(environment: &mut Environment<'static>) {
     environment.add_function("oxleaf_link_attrs", |link: Value| {
         Value::from_safe_string(link_attrs(&json(&link)))
     });
+    environment.add_function("oxleaf_route", route);
+}
+
+/// `oxleaf_route(leaf, "quote")`, `oxleaf_route(leaf, "page", number=2)`: the link to a route of
+/// a leaf on the current site, from the leaf's `content_type` and `href` (`leaf`, a reference) and
+/// the route's parameters; the empty string when the leaf's content type has no such route there
+/// or a parameter is missing or does not fit (delivery.md 2.9).
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "minijinja passes arguments by value"
+)]
+fn route(leaf: Value, name: &str, kwargs: Kwargs) -> Result<Value, Error> {
+    let mut params = serde_json::Map::new();
+    for argument in kwargs.args() {
+        params.insert(argument.to_owned(), json(&kwargs.get::<Value>(argument)?));
+    }
+    let leaf = json(&leaf);
+    let (Some(content_type), Some(href)) = (
+        leaf.get("content_type").and_then(Json::as_str),
+        leaf.get("href").and_then(Json::as_str),
+    ) else {
+        return Ok(Value::from(""));
+    };
+    let Some(context) = crate::site::current() else {
+        return Ok(Value::from(""));
+    };
+    let std::task::Poll::Ready(Ok(delivery)) =
+        crate::install::poll_once(laravel::resolve::<crate::delivery::Delivery>())
+    else {
+        return Ok(Value::from(""));
+    };
+    let link = delivery
+        .route_href(&context.site, content_type, href, name, &params)
+        .unwrap_or_default();
+    Ok(Value::from(link))
 }
 
 /// Return an ordinary string so the template engine escapes every argument and the text.

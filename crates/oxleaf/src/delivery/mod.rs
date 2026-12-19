@@ -41,6 +41,7 @@ mod reads;
 pub mod redirects;
 mod renderer;
 pub mod richtext;
+mod routes;
 mod seo;
 mod sitemap;
 mod url;
@@ -66,6 +67,9 @@ pub use self::renderer::{
     Delivery, PageBinding, PreviewMode, RenderContext, Renderer, SITEMAP_PAGE_SIZE,
 };
 pub use self::richtext::{RICH_TEXT_MAX_DEPTH, RenderOptions, RichText};
+pub use self::routes::{
+    LeafRoutes, PageContext, PageHandler, PageOutcome, RouteBuilder, RouteProps,
+};
 pub use self::seo::{SeoInput, derive_seo};
 pub(crate) use self::sitemap::{numbered_sitemap, register as register_sitemap};
 pub use self::url::{UrlPolicy, sanitize_url};
