@@ -676,9 +676,15 @@ async fn problems_of(
         .await?
         .with_assets(&cx.reader().exec(), &references)
         .await?;
-    Ok(schema
-        .problems(content_type, fields, &known)
-        .unwrap_or_default())
+    known
+        .problems(
+            &mut cx.reader().exec(),
+            site,
+            content_type,
+            fields,
+            &references,
+        )
+        .await
 }
 
 /// A stored summary as a list row.

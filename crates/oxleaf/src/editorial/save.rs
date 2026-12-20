@@ -258,14 +258,12 @@ pub(crate) async fn save_tier(
     let Some(group) = shared.sites.group_of(site) else {
         return Err(Error::not_found("site", site));
     };
-    let references = schema
-        .input_references(content_type, input)
-        .map_err(|_| unknown_content_type(content_type))?;
+    let (input, references) = schema.prepare_input(def, input);
     let known = KnownTargets::load(&*tx, site, &references).await?;
     let known = tx
         .scope(async |tx| known.with_assets(&tx.framework(), &references).await)
         .await?;
-    let applied = schema.apply(content_type, stored, input, &known);
+    let applied = schema.apply(content_type, stored, &input, &known);
     let other_group = crate::site::check_reference_groups(tx, group.handle(), &references).await?;
     match applied {
         Ok(applied) if other_group.is_empty() => Ok(Ok(applied)),
@@ -281,7 +279,7 @@ pub(crate) async fn save_tier(
 /// Problems by the place of their top-level field in the content type: a key that is no field
 /// first (as `apply` reports them), the document itself last. The sort is stable, so the problems
 /// of one field keep their order.
-fn in_document_order(def: &ContentTypeDef, mut problems: Vec<Problem>) -> Vec<Problem> {
+pub(super) fn in_document_order(def: &ContentTypeDef, mut problems: Vec<Problem>) -> Vec<Problem> {
     problems.sort_by_key(|problem| match problem.path.segments().next() {
         None => usize::MAX,
         Some(first) => def

@@ -48,6 +48,7 @@ pub use self::host::{
 pub(crate) use self::localization::derive as derive_localizations;
 pub use self::localization::{LocalizationInfo, LocalizationState, localizations};
 pub(crate) use self::origin::{PathRule, parse_origin, route_domain};
+pub(crate) use self::references::other_group_problems;
 pub use self::references::{LeafOnSite, check_reference_groups, resolve_leaf};
 pub use self::registry::{Site, SiteGroup, SiteRegistry};
 pub use self::robots::RobotsRules;

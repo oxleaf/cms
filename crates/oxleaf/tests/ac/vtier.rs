@@ -7,6 +7,7 @@ use oxleaf::action::Handle;
 use oxleaf::editorial::{CreateLeaf, LeafSaved, Status, UpdateLeaf};
 use oxleaf::id::LeafId;
 use oxleaf::storage::Version;
+use oxleaf::testing::seed::By;
 use oxleaf::testing::{Fixture, TestApp, fixture_id};
 use oxleaf::{Error, ErrorKind};
 use serde_json::{Value, json};
@@ -62,6 +63,208 @@ fn problems(error: &Error) -> Vec<Value> {
         .as_array()
         .expect("problems")
         .clone()
+}
+
+/// The UX fixture with a block that holds an image, page relations and a nested list.
+mod cards {
+    use oxleaf::prelude::*;
+    use oxleaf::testing::{Fixture, TestApp, ux};
+
+    #[derive(ContentType)]
+    #[content_type(non_routable)]
+    pub struct Board {
+        pub title: String,
+        pub blocks: Blocks<BoardBlock>,
+    }
+
+    #[derive(BlockSet)]
+    pub enum BoardBlock {
+        Card(Card),
+    }
+
+    #[derive(Block)]
+    pub struct Card {
+        #[field(accept(image))]
+        pub image: Option<AssetId>,
+        pub pages: Vec<Rel<ux::Page>>,
+        pub navigation: Navigation,
+    }
+
+    #[derive(FieldGroup)]
+    pub struct Navigation {
+        pub links: List<ux::MenuItem>,
+    }
+
+    pub async fn app() -> TestApp {
+        TestApp::builder()
+            .configure(|ox| {
+                ux::configure(ox);
+                ox.content_type::<Board>();
+            })
+            .seed(Fixture::Ux)
+            .build()
+            .await
+    }
+}
+
+#[laravel::test]
+async fn saving_a_new_block_checks_its_image_relation_and_nested_list() {
+    let app = cards::app().await;
+    let before = audit_count(&app).await;
+    let card = json!({
+        "_type": "card",
+        "image": fixture_id("asset.priceList").to_string(),
+        "pages": [leaf("leaf.helloOxleaf"), leaf("leaf.bHome")],
+        "navigation": { "links": [ {
+            "label": "Elsewhere", "link": { "type": "page", "leaf": leaf("leaf.bHome") }
+        } ] }
+    });
+    let error = app
+        .as_user("ada")
+        .dispatch_json(
+            "leaf_create",
+            json!({
+                "site": "demo-en", "content_type": "board",
+                "fields": { "title": "Board", "blocks": [card] }
+            }),
+        )
+        .await
+        .expect_err("a PDF, an article and references to another group block saving");
+
+    let found = problems(&error);
+    assert_eq!(found.len(), 4, "{found:#?}");
+    let uid = |problem: &Value, segment| {
+        let id = problem["path"]
+            .as_str()
+            .expect("path")
+            .split('.')
+            .nth(segment)
+            .expect("item");
+        let uid = uuid::Uuid::parse_str(id).expect("a generated identifier");
+        assert_eq!(uid.get_version_num(), 4);
+        uid
+    };
+    let block = uid(&found[0], 1);
+    let item = uid(&found[3], 4);
+    assert_ne!(block, item);
+    let problem =
+        |path: String, key: &str| json!({ "path": path, "key": key, "args": {}, "tier": "save" });
+    assert_eq!(
+        found,
+        [
+            problem(format!("blocks.{block}.image"), "validation.assetType"),
+            problem(format!("blocks.{block}.pages"), "validation.targetType"),
+            problem(
+                format!("blocks.{block}.pages"),
+                "validation.reference.otherGroup"
+            ),
+            problem(
+                format!("blocks.{block}.navigation.links.{item}.link"),
+                "validation.reference.otherGroup"
+            ),
+        ]
+    );
+    assert_eq!(audit_count(&app).await, before);
+}
+
+fn cross_group_menu() -> Value {
+    json!({ "items": [ {
+        "label": "Elsewhere", "link": { "type": "page", "leaf": leaf("leaf.bHome") }
+    } ] })
+}
+
+#[laravel::test]
+async fn saving_a_new_list_item_checks_its_site_group() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let before = crate::publish::get(&app, "leaf.mainMenu", "demo-en").await;
+    let error = save(&app, "ada", "leaf.mainMenu", "demo-en", cross_group_menu())
+        .await
+        .expect_err("the link leaves the group");
+
+    let found = problems(&error);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert_eq!(found[0]["key"], "validation.reference.otherGroup");
+    assert_eq!(found[0]["tier"], "save");
+    let after = crate::publish::get(&app, "leaf.mainMenu", "demo-en").await;
+    assert_eq!(after["version"], before["version"]);
+    assert_eq!(after["fields"], before["fields"]);
+}
+
+#[laravel::test]
+async fn a_stored_cross_group_reference_blocks_publishing_and_scheduling() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let name = "leaf.mainMenu";
+    let site = "demo-en";
+    let before = crate::publish::get_live(&app, name, site).await;
+    app.seed()
+        .save(name, site, cross_group_menu(), By::System)
+        .await;
+    save(&app, "ada", name, site, json!({ "title": "New title" }))
+        .await
+        .expect("a patch checks only the fields it names");
+    let draft = crate::publish::get(&app, name, site).await;
+    let uid = draft["fields"]["items"][0]["_uid"]
+        .as_str()
+        .expect("stored uid");
+    let expected = json!([{
+        "path": format!("items.{uid}.link"), "key": "validation.reference.otherGroup",
+        "tier": "save", "args": {}
+    }]);
+
+    let refused = publish_now_as_ada(&app, name)
+        .await
+        .expect_err("the draft crosses groups");
+    let refused_schedule =
+        crate::publish::schedule_now(&app, "ada", name, site, Some("2026-12-10T09:00:00Z"), None)
+            .await
+            .expect_err("the snapshot would cross groups");
+    assert_eq!(Value::Array(problems(&refused)), expected);
+    assert_eq!(Value::Array(problems(&refused_schedule)), expected);
+    assert_eq!(draft["problems"], expected);
+    assert_eq!(
+        crate::publish::get_live(&app, name, site).await["fields"],
+        before["fields"]
+    );
+}
+
+#[laravel::test]
+async fn a_scheduled_cross_group_reference_cancels_the_snapshot_even_after_a_correction() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let name = "leaf.mainMenu";
+    let site = "demo-en";
+    let before = crate::publish::get_live(&app, name, site).await;
+    let mut seed = app.seed();
+    seed.save(name, site, cross_group_menu(), By::System).await;
+    seed.schedule(
+        name,
+        site,
+        Some("2026-12-10T09:00:00Z"),
+        None,
+        By::User("user.ada"),
+        true,
+    )
+    .await;
+    save(&app, "ada", name, site, before["fields"].clone())
+        .await
+        .expect("the corrected menu may be saved");
+
+    let jobs = crate::sched::run_at(&app, "2026-12-10T09:00:01Z").await;
+
+    assert_eq!(
+        crate::sched::jobs_for(&jobs, name),
+        [(
+            "PublishScheduled".to_owned(),
+            oxleaf::editorial::JobOutcome::Cancelled
+        )]
+    );
+    assert_eq!(
+        crate::publish::get_live(&app, name, site).await["fields"],
+        before["fields"]
+    );
+    assert_eq!(
+        crate::publish::get(&app, name, site).await["schedule"],
+        Value::Null
+    );
 }
 
 /// The total of `audit_list` as `ada`: "the audit count".
@@ -439,6 +642,8 @@ async fn ac_vtier_10_a_trashed_asset_is_a_missing_item_that_blocks_publishing() 
         .expect_err("the banner is in the trash");
 
     let problems = crate::publish::problems(&error);
+    let draft = crate::publish::get(&app, "leaf.oldPromo", "demo-en").await;
+    assert_eq!(draft["problems"], json!(problems));
     assert_eq!(
         problems,
         [

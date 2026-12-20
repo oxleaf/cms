@@ -19,7 +19,7 @@ use crate::audit::{AuditTargetDraft, TargetKind};
 use crate::auth::LeafAction;
 use crate::delivery::redirects::{self, Recorded, RedirectChange};
 use crate::id::{LeafId, RevisionId};
-use crate::schema::{Fields, Problem, RefTarget};
+use crate::schema::{Fields, Problem};
 use crate::site::tree;
 use crate::site::tree::unknown_content_type;
 use crate::storage::{
@@ -433,61 +433,9 @@ pub(crate) async fn publish_problems(
     let known = tx
         .scope(async |tx| known.with_assets(&tx.framework(), &references).await)
         .await?;
-    let mut problems = schema
-        .problems(content_type, fields, &known)
-        .map_err(|_| unknown_content_type(content_type))?;
-    problems.extend(missing_items(tx, &references).await?);
-    Ok(problems)
-}
-
-/// The missing items of a document's references, in the order of the references: a target leaf
-/// that does not exist or is in the trash, or a target asset that does not exist or is in the
-/// trash, is a problem of the publish tier with the reference's field path and the key
-/// `validation.missingItem`. The lookups are batched.
-///
-/// # Errors
-///
-/// The storage errors of the reads.
-async fn missing_items(
-    tx: &mut Tx,
-    references: &[crate::schema::Reference],
-) -> Result<Vec<Problem>, Error> {
-    let mut leaves: Vec<LeafId> = Vec::new();
-    let mut assets: Vec<crate::id::AssetId> = Vec::new();
-    for reference in references {
-        match reference.target {
-            RefTarget::Leaf(leaf) if !leaves.contains(&leaf) => leaves.push(leaf),
-            RefTarget::Asset(asset) if !assets.contains(&asset) => assets.push(asset),
-            _ => {}
-        }
-    }
-    let in_tree: std::collections::HashSet<LeafId> =
-        crate::storage::tree_groups(&mut tx.exec(), &leaves)
-            .await?
-            .into_iter()
-            .map(|(leaf, _)| leaf)
-            .collect();
-    let in_library: std::collections::HashSet<crate::id::AssetId> = tx
-        .scope(async |tx| crate::asset::states_in(&tx.framework(), &assets).await)
-        .await?
-        .into_iter()
-        .filter(|(_, state)| !state.in_trash)
-        .map(|(asset, _)| asset)
-        .collect();
-    Ok(references
-        .iter()
-        .filter(|reference| match reference.target {
-            RefTarget::Leaf(leaf) => !in_tree.contains(&leaf),
-            RefTarget::Asset(asset) => !in_library.contains(&asset),
-        })
-        .map(|reference| {
-            Problem::new(
-                reference.field.clone(),
-                "validation.missingItem",
-                crate::schema::Tier::Publish,
-            )
-        })
-        .collect())
+    known
+        .problems(&mut tx.exec(), site, content_type, fields, &references)
+        .await
 }
 
 /// Records the automatic redirects of a publish of a leaf on its site: one change for the leaf,
