@@ -5310,6 +5310,7 @@
       "relation",
       "asset",
       "link",
+      "embed",
       "blocks",
       "struct",
       "list"
@@ -5436,6 +5437,8 @@
     "validation.documentTooLarge",
     "validation.duplicate",
     "validation.email",
+    "validation.embedProvider",
+    "validation.embedTitle",
     "validation.int",
     "validation.intMax",
     "validation.intMin",

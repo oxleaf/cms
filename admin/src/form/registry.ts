@@ -18,6 +18,7 @@ import { RichTextField } from "./fields/RichTextField";
 import { SelectField } from "./fields/SelectField";
 import { StructField } from "./fields/StructField";
 import { TextField } from "./fields/TextField";
+import { UnsupportedField } from "./fields/UnsupportedField";
 import type { FieldPath } from "./types";
 
 /** The field types of the schema description. */
@@ -52,6 +53,8 @@ export const fieldRegistry: Readonly<Record<FieldType, FieldComponent>> = Object
   relation: RelationField,
   asset: AssetField,
   link: LinkField,
+  // The embed editor comes with part 4 of the video embeds; until then the value stays untouched.
+  embed: UnsupportedField,
   blocks: BlocksField,
   struct: StructField,
   list: ListField,

@@ -33,7 +33,8 @@ function ids(value: unknown): unknown[] {
 
 /**
  * The references of `fields`, a document of `contentType`: relation and asset fields, links of
- * type `page` or `asset`, and links and images inside rich text, in blocks, structs and lists at any depth.
+ * type `page` or `asset`, embed posters, and links and images inside rich text, in blocks, structs
+ * and lists at any depth.
  */
 export function extractReferences(
   fields: Fields,
@@ -64,6 +65,12 @@ export function extractReferences(
             { type?: unknown; leaf?: unknown; asset?: unknown } | null | undefined;
           if (link?.type === "page") add(leaves, link.leaf);
           if (link?.type === "asset") add(assets, link.asset);
+          break;
+        }
+        case "embed": {
+          // The poster as stored, `{ asset, source }`: the shape the props mapper resolves.
+          const embed = value as { poster?: { asset?: unknown } | null } | null | undefined;
+          add(assets, embed?.poster?.asset);
           break;
         }
         case "rich-text": {

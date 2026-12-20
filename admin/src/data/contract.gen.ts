@@ -7257,6 +7257,7 @@ export const ENUMS = {
     "relation",
     "asset",
     "link",
+    "embed",
     "blocks",
     "struct",
     "list"

@@ -559,6 +559,9 @@ pub enum FieldKind {
         /// The link types the field allows.
         link_types: Vec<LinkType>,
     },
+    /// A video from a provider (YouTube, Vimeo) with its title, poster and metadata; field type
+    /// `embed`.
+    Embed,
     /// A list of blocks; field type `blocks`.
     Blocks {
         /// The handles of the allowed blocks, in variant order.
@@ -602,6 +605,7 @@ impl FieldKind {
             FieldKind::Relation { .. } => FieldType::Relation,
             FieldKind::Asset { .. } => FieldType::Asset,
             FieldKind::Link { .. } => FieldType::Link,
+            FieldKind::Embed => FieldType::Embed,
             FieldKind::Blocks { .. } => FieldType::Blocks,
             FieldKind::Struct { .. } => FieldType::Struct,
             FieldKind::List { .. } => FieldType::List,
@@ -636,7 +640,7 @@ impl FieldKind {
                 ("max", bound(*max, *integer)),
                 ("nullable", Value::Bool(*nullable)),
             ]),
-            FieldKind::Boolean | FieldKind::Email => Value::Object(Map::new()),
+            FieldKind::Boolean | FieldKind::Email | FieldKind::Embed => Value::Object(Map::new()),
             FieldKind::DateTime { precision } => {
                 object([("precision", Value::from(precision.wire()))])
             }
@@ -739,6 +743,8 @@ pub enum FieldType {
     Asset,
     /// A link field; wire form `link`.
     Link,
+    /// A video embed field; wire form `embed`.
+    Embed,
     /// A blocks field; wire form `blocks`.
     Blocks,
     /// An embedded field group; wire form `struct`.
@@ -749,7 +755,7 @@ pub enum FieldType {
 
 impl FieldType {
     /// Every field type, in canonical order.
-    pub const ALL: [FieldType; 14] = [
+    pub const ALL: [FieldType; 15] = [
         FieldType::Text,
         FieldType::RichText,
         FieldType::Number,
@@ -761,13 +767,14 @@ impl FieldType {
         FieldType::Relation,
         FieldType::Asset,
         FieldType::Link,
+        FieldType::Embed,
         FieldType::Blocks,
         FieldType::Struct,
         FieldType::List,
     ];
 
     /// The wire form: `text`, `rich-text`, `number`, `boolean`, `date-time`, `email`, `select`,
-    /// `multi-select`, `relation`, `asset`, `link`, `blocks`, `struct` or `list`.
+    /// `multi-select`, `relation`, `asset`, `link`, `embed`, `blocks`, `struct` or `list`.
     #[must_use]
     pub const fn wire(self) -> &'static str {
         match self {
@@ -782,6 +789,7 @@ impl FieldType {
             FieldType::Relation => "relation",
             FieldType::Asset => "asset",
             FieldType::Link => "link",
+            FieldType::Embed => "embed",
             FieldType::Blocks => "blocks",
             FieldType::Struct => "struct",
             FieldType::List => "list",

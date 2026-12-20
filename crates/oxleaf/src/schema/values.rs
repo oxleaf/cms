@@ -435,6 +435,126 @@ impl Link {
     }
 }
 
+/// The value of an embed field: a video at a provider (YouTube, Vimeo), with its title, poster
+/// and metadata. Its provider, identifier, hash, start and canonical URL come from the URL the
+/// editor gave; the title and caption are the editor's; the aspect ratio, duration and provider
+/// poster are filled when the metadata is fetched. Renderers build the player's URL from the
+/// provider and identifier; the value never holds provider HTML.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Embed {
+    /// The provider's handle: `youtube` or `vimeo`.
+    pub provider: String,
+    /// The video's identifier at the provider.
+    pub id: String,
+    /// The canonical URL of the video.
+    pub url: String,
+    /// The start time in seconds; `None` from the beginning.
+    pub start: Option<u32>,
+    /// Vimeo's hash of an unlisted video.
+    pub hash: Option<String>,
+    /// The title: the player's accessible name and its play button's label.
+    pub title: String,
+    /// A caption below the player; `None` for none.
+    pub caption: Option<String>,
+    /// The aspect ratio as `width/height`, `16/9` until the metadata says otherwise.
+    pub aspect_ratio: String,
+    /// The length in seconds, when the metadata gave it.
+    pub duration: Option<u32>,
+    /// The poster image in the asset library.
+    pub poster: Option<Poster>,
+    /// Whether the metadata is fetched.
+    pub status: EmbedStatus,
+    /// When the metadata was fetched.
+    pub fetched_at: Option<laravel::time::Timestamp>,
+}
+
+/// The poster of an embed: an image asset and where it came from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Poster {
+    /// The image in the asset library.
+    pub asset: AssetId,
+    /// Who chose it: the provider's thumbnail, or the editor.
+    pub source: PosterSource,
+}
+
+/// Where an embed's poster came from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PosterSource {
+    /// The provider's thumbnail, copied into the library; a refresh may replace it.
+    Provider,
+    /// The editor's own choice; a refresh never replaces it.
+    Custom,
+}
+
+impl PosterSource {
+    /// The wire form: `provider` or `custom`.
+    #[must_use]
+    pub const fn wire(self) -> &'static str {
+        match self {
+            PosterSource::Provider => "provider",
+            PosterSource::Custom => "custom",
+        }
+    }
+}
+
+/// Whether an embed's metadata is fetched.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EmbedStatus {
+    /// Fetched.
+    Ok,
+    /// Not fetched yet.
+    Pending,
+    /// The provider says the video does not exist or is private.
+    Unavailable,
+}
+
+impl EmbedStatus {
+    /// The wire form: `ok`, `pending` or `unavailable`.
+    #[must_use]
+    pub const fn wire(self) -> &'static str {
+        match self {
+            EmbedStatus::Ok => "ok",
+            EmbedStatus::Pending => "pending",
+            EmbedStatus::Unavailable => "unavailable",
+        }
+    }
+
+    /// The status of a wire form.
+    #[must_use]
+    pub fn from_wire(wire: &str) -> Option<EmbedStatus> {
+        [
+            EmbedStatus::Ok,
+            EmbedStatus::Pending,
+            EmbedStatus::Unavailable,
+        ]
+        .into_iter()
+        .find(|status| status.wire() == wire)
+    }
+}
+
+impl Embed {
+    /// The stored object: every member, in this order, `null` where a value is absent.
+    pub(crate) fn write(&self) -> Value {
+        serde_json::json!({
+            "provider": self.provider,
+            "id": self.id,
+            "url": self.url,
+            "start": self.start,
+            "hash": self.hash,
+            "title": self.title,
+            "caption": self.caption,
+            "aspect_ratio": self.aspect_ratio,
+            "duration": self.duration,
+            "poster": self.poster.map(|poster| serde_json::json!({
+                "asset": poster.asset.to_string(),
+                "source": poster.source.wire(),
+            })),
+            "status": self.status.wire(),
+            "fetched_at": self.fetched_at.map(crate::time::wire),
+        })
+    }
+}
+
 /// A field kind with its empty stored value.
 fn described(kind: FieldKind, empty: Value) -> FieldDescription {
     FieldDescription { kind, empty }
@@ -1069,6 +1189,34 @@ impl SealedFieldValue for Option<Link> {
 
     fn __write(&self) -> Value {
         self.as_ref().map_or(Value::Null, Link::write)
+    }
+}
+
+#[diagnostic::do_not_recommend]
+impl FieldValue for Option<Embed> {}
+#[diagnostic::do_not_recommend]
+impl SealedFieldValue for Option<Embed> {
+    const TYPE: FieldType = FieldType::Embed;
+    type DefaultArg = NoDefault;
+
+    fn __describe(_: &mut SchemaBuilder, _: &FieldAttrs<'_>) -> FieldDescription {
+        described(FieldKind::Embed, Value::Null)
+    }
+
+    fn __default(_: &NoDefault) -> Value {
+        Value::Null
+    }
+
+    fn __read(value: &Value) -> Option<Self> {
+        read::embed(value)
+    }
+
+    fn __zero() -> Self {
+        None
+    }
+
+    fn __write(&self) -> Value {
+        self.as_ref().map_or(Value::Null, Embed::write)
     }
 }
 

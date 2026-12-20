@@ -24,6 +24,7 @@ export type {
   TransformRef,
   LinkedAsset,
   LinkValue,
+  EmbedValue,
   RichTextDoc,
   RichTextBlock,
   RichTextListItem,

@@ -25,7 +25,7 @@ use crate::schema::description::{
     ContentTypeDef, FieldDef, FieldKind, MAX_SAFE_INTEGER, OptionDef, Precision,
 };
 use crate::schema::rich_text::RichTextProfile;
-use crate::schema::values::Link;
+use crate::schema::values::{Embed, EmbedStatus, Link, Poster, PosterSource};
 use crate::schema::{Fields, SchemaDescription, SchemaError};
 
 impl SchemaDescription {
@@ -165,6 +165,9 @@ impl SchemaDescription {
             }
             FieldKind::Link { .. } => {
                 link(value).map(|link| link.as_ref().map_or(Value::Null, Link::write))
+            }
+            FieldKind::Embed => {
+                embed(value).map(|embed| embed.as_ref().map_or(Value::Null, Embed::write))
             }
             FieldKind::Blocks { blocks, .. } => self.read_blocks(value, blocks),
             FieldKind::Struct { group } => value
@@ -396,6 +399,78 @@ pub(crate) fn link(value: &Value) -> Option<Option<Link>> {
         _ => return None,
     };
     Some(Some(link))
+}
+
+/// An embed's read form: a known provider, an identifier and a URL are needed; every other member
+/// reads as its default when it is missing or does not fit (content-model.md 6.14).
+pub(crate) fn embed(value: &Value) -> Option<Option<Embed>> {
+    if value.is_null() {
+        return Some(None);
+    }
+    let object = value.as_object()?;
+    let text = |member: &str| object.get(member).and_then(Value::as_str);
+    let count = |member: &str| {
+        object
+            .get(member)
+            .and_then(Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+    };
+    let provider =
+        text("provider").filter(|provider| crate::schema::embed::PROVIDERS.contains(provider))?;
+    let id = text("id").filter(|id| !id.is_empty())?;
+    let url = text("url").filter(|url| !url.is_empty())?;
+    let poster = object
+        .get("poster")
+        .and_then(Value::as_object)
+        .and_then(|poster| {
+            Some(Poster {
+                asset: AssetId::from_uuid(poster.get("asset").and_then(identifier)?).ok()?,
+                source: match poster.get("source").and_then(Value::as_str) {
+                    Some("provider") => PosterSource::Provider,
+                    _ => PosterSource::Custom,
+                },
+            })
+        });
+    Some(Some(Embed {
+        provider: provider.to_owned(),
+        id: id.to_owned(),
+        url: url.to_owned(),
+        start: count("start"),
+        hash: text("hash")
+            .filter(|hash| !hash.is_empty())
+            .map(str::to_owned),
+        title: text("title").unwrap_or_default().to_owned(),
+        caption: text("caption")
+            .filter(|caption| !caption.is_empty())
+            .map(str::to_owned),
+        aspect_ratio: text("aspect_ratio")
+            .filter(|ratio| aspect_ratio(ratio))
+            .unwrap_or(DEFAULT_ASPECT_RATIO)
+            .to_owned(),
+        duration: count("duration"),
+        poster,
+        status: text("status")
+            .and_then(EmbedStatus::from_wire)
+            .unwrap_or(EmbedStatus::Pending),
+        fetched_at: text("fetched_at").and_then(|at| crate::time::parse(at).ok()),
+    }))
+}
+
+/// The aspect ratio an embed has until its metadata gives one.
+pub(crate) const DEFAULT_ASPECT_RATIO: &str = "16/9";
+
+/// Whether a text is an aspect ratio: `width/height`, two whole numbers from 1 to 10,000 in ASCII
+/// digits without a sign or leading zeros, as `@oxleaf/core` reads it.
+pub(crate) fn aspect_ratio(text: &str) -> bool {
+    text.split_once('/').is_some_and(|(width, height)| {
+        [width, height].iter().all(|part| {
+            !part.starts_with('0')
+                && part.bytes().all(|byte| byte.is_ascii_digit())
+                && part
+                    .parse::<u32>()
+                    .is_ok_and(|value| (1..=10_000).contains(&value))
+        })
+    })
 }
 
 /// The text without leading and trailing U+0009, U+000A, U+000D and U+0020.

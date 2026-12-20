@@ -191,6 +191,27 @@ export interface TransformRef {
 /** File information for a download link to the original asset. */
 export type LinkedAsset = Pick<AssetRef, "id" | "filename" | "media_type" | "size" | "title">;
 
+/** The value of an embed field: a video at a provider, with its poster resolved for the site. */
+export interface EmbedValue {
+  provider: "youtube" | "vimeo";
+  id: string;
+  /** The canonical URL of the video. */
+  url: string;
+  /** The start time in seconds. */
+  start: number | null;
+  /** Vimeo's hash of an unlisted video. */
+  hash: string | null;
+  /** The player's accessible name and its play button's label. */
+  title: string;
+  caption: string | null;
+  /** `width/height`, such as `16/9`. */
+  aspect_ratio: string;
+  /** The length in seconds, when known. */
+  duration: number | null;
+  poster: AssetRef | null;
+  status: "ok" | "pending" | "unavailable";
+}
+
 /** The value of a link field. */
 export type LinkValue =
   | {
@@ -332,6 +353,7 @@ export interface FieldPlan {
     | "relation"
     | "asset"
     | "link"
+    | "embed"
     | "blocks"
     | "struct"
     | "list";

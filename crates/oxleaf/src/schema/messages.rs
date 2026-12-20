@@ -33,6 +33,8 @@ pub const MESSAGE_KEYS: &[&str] = &[
     URL_SUFFIX,
     PHONE,
     LINK_TYPE,
+    EMBED_PROVIDER,
+    EMBED_TITLE,
     TARGET_TYPE,
     ASSET_TYPE,
     SINGLE_LINE,
@@ -97,6 +99,10 @@ pub(crate) const URL_SUFFIX: &str = "validation.urlSuffix";
 pub(crate) const PHONE: &str = "validation.phone";
 /// A link type the field does not allow.
 pub(crate) const LINK_TYPE: &str = "validation.linkType";
+/// An embed URL that names no video of a known provider.
+pub(crate) const EMBED_PROVIDER: &str = "validation.embedProvider";
+/// An embed without a title (publish).
+pub(crate) const EMBED_TITLE: &str = "validation.embedTitle";
 /// A target whose content type the field does not allow.
 pub(crate) const TARGET_TYPE: &str = "validation.targetType";
 /// An asset whose kind the field does not accept.

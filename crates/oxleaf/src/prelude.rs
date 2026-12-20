@@ -21,8 +21,8 @@ pub use crate::auth::LeafAction::{Delete, Edit, Move, Publish, Translate, View};
 pub use crate::auth::{Capability, ExtensionCapability, LeafAction, Role};
 pub use crate::id::{AssetId, LeafId};
 pub use crate::schema::{
-    AnyLeaf, Block, BlockSet, Blocks, ContentType, Email, FieldGroup, Item, Label, Link, List,
-    Options, Rel, RichText, Uid,
+    AnyLeaf, Block, BlockSet, Blocks, ContentType, Email, Embed, FieldGroup, Item, Label, Link,
+    List, Options, Rel, RichText, Uid,
 };
 pub use crate::site::RobotsRules;
 pub use oxleaf_macros::{Block, BlockSet, ContentType, FieldGroup, Options};

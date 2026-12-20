@@ -21,13 +21,13 @@ use super::read;
 use crate::id::{AssetId, LeafId};
 use crate::schema::description::{AssetKind, LinkType};
 use crate::schema::messages::{
-    ASSET_TYPE, BLOCKS_MAX, CONTROL_CHARACTER, DUPLICATE, EMAIL, LINK_TYPE, MAX_CHOICES,
-    MAX_LENGTH, PHONE, TARGET_TYPE, TYPE, URL, URL_SUFFIX,
+    ASSET_TYPE, BLOCKS_MAX, CONTROL_CHARACTER, DUPLICATE, EMAIL, EMBED_PROVIDER, EMBED_TITLE,
+    LINK_TYPE, MAX_CHOICES, MAX_LENGTH, PHONE, TARGET_TYPE, TYPE, URL, URL_SUFFIX,
 };
 use crate::schema::path::FieldPath;
 use crate::schema::problem::{Problem, Tier};
 use crate::schema::rich_text::URL_SCHEMES;
-use crate::schema::values::{Email, Link};
+use crate::schema::values::{Email, Embed, EmbedStatus, Link, Poster, PosterSource};
 
 /// The most characters (code points) a valid URL has.
 pub(crate) const MAX_URL_CHARS: usize = 2_048;
@@ -214,6 +214,85 @@ impl Check<'_> {
         Some(link.write())
     }
 
+    /// Embed: `null`, or an object whose `url` names a video of a known provider. The provider,
+    /// identifier, hash, start and canonical URL come from the URL (a given `start` wins); `title`
+    /// and `caption` are trimmed, an empty caption is `null`; `poster` is an asset identifier (a
+    /// custom poster) or `{ asset, source }`; `aspect_ratio`, `duration`, `status` and `fetched_at`
+    /// are kept when they fit and default otherwise. Every other member is dropped. Rules, in this
+    /// order: the wrong JSON type (`validation.type`), a URL no provider knows
+    /// (`validation.embedProvider`), a title over 200 or a caption over 500 characters
+    /// (`validation.maxLength`), a poster asset `refs` knows that is no image
+    /// (`validation.assetType`), a control character (`validation.controlCharacter`), and at the
+    /// publish tier an empty title (`validation.embedTitle`).
+    pub(crate) fn embed(&mut self, input: &Value, path: &FieldPath) -> Option<Value> {
+        let object = match input {
+            Value::Null => return Some(Value::Null),
+            Value::Object(object) => object,
+            _ => {
+                self.invalid(path, TYPE);
+                return None;
+            }
+        };
+        let Some(input) = read_embed_input(object) else {
+            self.invalid(path, TYPE);
+            return None;
+        };
+        let Some(parsed) = crate::schema::embed::parse(&input.url) else {
+            self.invalid(path, EMBED_PROVIDER);
+            return None;
+        };
+        if input.title.chars().count() > MAX_EMBED_TITLE {
+            self.report(
+                Problem::new(path.clone(), MAX_LENGTH, Tier::Save).with("max", MAX_EMBED_TITLE),
+            );
+        }
+        if input
+            .caption
+            .as_ref()
+            .is_some_and(|caption| caption.chars().count() > MAX_EMBED_CAPTION)
+        {
+            self.report(
+                Problem::new(path.clone(), MAX_LENGTH, Tier::Save).with("max", MAX_EMBED_CAPTION),
+            );
+        }
+        if let Some(poster) = input.poster
+            && self
+                .refs
+                .asset(poster.asset)
+                .is_some_and(|facts| facts.kind != AssetKind::Image)
+        {
+            self.invalid(path, ASSET_TYPE);
+        }
+        if [Some(input.title.as_str()), input.caption.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(has_control_character)
+        {
+            self.invalid(path, CONTROL_CHARACTER);
+        }
+        if input.title.is_empty() {
+            self.report(Problem::new(path.clone(), EMBED_TITLE, Tier::Publish));
+        }
+        let url = parsed.url();
+        Some(
+            Embed {
+                provider: parsed.provider.to_owned(),
+                id: parsed.id,
+                url,
+                start: input.start.or(parsed.start),
+                hash: parsed.hash,
+                title: input.title,
+                caption: input.caption,
+                aspect_ratio: input.aspect_ratio,
+                duration: input.duration,
+                poster: input.poster,
+                status: input.status,
+                fetched_at: input.fetched_at,
+            }
+            .write(),
+        )
+    }
+
     /// Whether `refs` knows the leaf and the description knows its content type as non-routable: a
     /// `page` link may not point at it. A leaf of a content type the description does not know is
     /// not known as non-routable.
@@ -222,6 +301,101 @@ impl Check<'_> {
             .leaf(leaf)
             .and_then(|facts| self.description.content_type(&facts.content_type))
             .is_some_and(|def| !def.routable)
+    }
+}
+
+/// The most characters of an embed's title.
+const MAX_EMBED_TITLE: usize = 200;
+
+/// The most characters of an embed's caption.
+const MAX_EMBED_CAPTION: usize = 500;
+
+/// The members of an embed input, each read by its rule; `url` before parsing.
+struct EmbedInput {
+    url: String,
+    title: String,
+    caption: Option<String>,
+    start: Option<u32>,
+    aspect_ratio: String,
+    duration: Option<u32>,
+    poster: Option<Poster>,
+    status: EmbedStatus,
+    fetched_at: Option<laravel::time::Timestamp>,
+}
+
+/// Reads an embed input object; `None` when a member has the wrong JSON type or form.
+fn read_embed_input(object: &Map<String, Value>) -> Option<EmbedInput> {
+    let given = |member: &str| object.get(member).filter(|value| !value.is_null());
+    let text = |member: &str| -> Option<Option<String>> {
+        match given(member) {
+            None => Some(None),
+            Some(Value::String(text)) => Some(Some(read::trim_blank(text).to_owned())),
+            Some(_) => None,
+        }
+    };
+    let count = |member: &str, max: u32| -> Option<Option<u32>> {
+        match given(member) {
+            None => Some(None),
+            Some(value) => value
+                .as_u64()
+                .and_then(|value| u32::try_from(value).ok())
+                .filter(|value| *value <= max)
+                .map(Some),
+        }
+    };
+    let url = text("url")?
+        .filter(|url| !url.is_empty())
+        .unwrap_or_default();
+    let aspect_ratio = match text("aspect_ratio")? {
+        None => read::DEFAULT_ASPECT_RATIO.to_owned(),
+        Some(ratio) if read::aspect_ratio(&ratio) => ratio,
+        Some(_) => return None,
+    };
+    let poster = match given("poster") {
+        None => None,
+        Some(poster) => Some(poster_input(poster)?),
+    };
+    let status = match text("status")? {
+        None => EmbedStatus::Pending,
+        Some(status) => EmbedStatus::from_wire(&status)?,
+    };
+    let fetched_at = match text("fetched_at")? {
+        None => None,
+        Some(at) => Some(crate::time::parse(&at).ok()?),
+    };
+    Some(EmbedInput {
+        url,
+        title: text("title")?.unwrap_or_default(),
+        caption: text("caption")?.filter(|caption| !caption.is_empty()),
+        start: count("start", crate::schema::embed::MAX_START)?,
+        aspect_ratio,
+        duration: count("duration", u32::MAX)?,
+        poster,
+        status,
+        fetched_at,
+    })
+}
+
+/// The `poster` of an embed input that is not `null`: an asset identifier (the editor's own
+/// poster) or `{ asset, source }` with `source` `provider` or `custom` (default `custom`); `None`
+/// for any other form. The save tier's reference lookup reads it with this rule too
+/// (`SchemaDescription::input_references`), so the lookup and the check see the same poster.
+pub(crate) fn poster_input(value: &Value) -> Option<Poster> {
+    match value {
+        Value::String(id) => Some(Poster {
+            asset: AssetId::from_uuid(Uuid::parse_str(id).ok()?).ok()?,
+            source: PosterSource::Custom,
+        }),
+        Value::Object(poster) => Some(Poster {
+            asset: AssetId::from_uuid(Uuid::parse_str(poster.get("asset")?.as_str()?).ok()?)
+                .ok()?,
+            source: match poster.get("source").and_then(Value::as_str) {
+                None | Some("custom") => PosterSource::Custom,
+                Some("provider") => PosterSource::Provider,
+                Some(_) => return None,
+            },
+        }),
+        _ => None,
     }
 }
 

@@ -1092,6 +1092,198 @@
     }
   },
   {
+    "name": "embed-field",
+    "plan": {
+      "content_type": "page",
+      "title_field": "title",
+      "seo_field": null,
+      "root": [
+        {
+          "handle": "title",
+          "type": "text"
+        },
+        {
+          "handle": "video",
+          "type": "embed"
+        },
+        {
+          "handle": "clip",
+          "type": "embed"
+        },
+        {
+          "handle": "broken",
+          "type": "embed"
+        },
+        {
+          "handle": "signed",
+          "type": "embed"
+        }
+      ],
+      "blocks": {},
+      "structs": {}
+    },
+    "fields": {
+      "title": "Watch",
+      "video": {
+        "provider": "youtube",
+        "id": "dQw4w9WgXcQ",
+        "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "start": 30,
+        "hash": null,
+        "title": "Launch",
+        "caption": "",
+        "aspect_ratio": "4/3",
+        "duration": 212,
+        "poster": {
+          "asset": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "source": "provider"
+        },
+        "status": "ok",
+        "fetched_at": "2026-12-19T10:00:00Z"
+      },
+      "clip": {
+        "provider": "vimeo",
+        "id": "76979871",
+        "url": "https://vimeo.com/76979871/8272103f6e",
+        "hash": "8272103f6e",
+        "title": "Teaser",
+        "aspect_ratio": "wide",
+        "poster": {
+          "asset": "00000000-0000-4000-8000-0000000000ff",
+          "source": "custom"
+        },
+        "status": "later"
+      },
+      "broken": {
+        "provider": "dailymotion",
+        "id": "x",
+        "url": "https://example.com"
+      },
+      "signed": {
+        "provider": "youtube",
+        "id": "dQw4w9WgXcQ",
+        "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "title": "Signed",
+        "aspect_ratio": "+4/3"
+      }
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {
+        "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa": {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "kind": "image",
+          "filename": "hero.jpg",
+          "media_type": "image/jpeg",
+          "size": 421888,
+          "url": "https://cdn.example.com/assets/hero.jpg",
+          "width": 2400,
+          "height": 1600,
+          "alt": "Snowy mountains",
+          "title": "",
+          "credit": "",
+          "focal_point": {
+            "x": 50,
+            "y": 40
+          },
+          "transforms": {
+            "card": {
+              "src": "https://cdn.example.com/t/card-600.jpg",
+              "width": 600,
+              "height": 400,
+              "sources": [
+                {
+                  "type": "image/webp",
+                  "srcset": "https://cdn.example.com/t/card-600.webp 600w, https://cdn.example.com/t/card-1200.webp 1200w"
+                },
+                {
+                  "type": "image/jpeg",
+                  "srcset": "https://cdn.example.com/t/card-600.jpg 600w, https://cdn.example.com/t/card-1200.jpg 1200w"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "expected": {
+      "title": "Watch",
+      "video": {
+        "provider": "youtube",
+        "id": "dQw4w9WgXcQ",
+        "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "start": 30,
+        "hash": null,
+        "title": "Launch",
+        "caption": null,
+        "aspect_ratio": "4/3",
+        "duration": 212,
+        "poster": {
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "kind": "image",
+          "filename": "hero.jpg",
+          "media_type": "image/jpeg",
+          "size": 421888,
+          "url": "https://cdn.example.com/assets/hero.jpg",
+          "width": 2400,
+          "height": 1600,
+          "alt": "Snowy mountains",
+          "title": "",
+          "credit": "",
+          "focal_point": {
+            "x": 50,
+            "y": 40
+          },
+          "transforms": {
+            "card": {
+              "src": "https://cdn.example.com/t/card-600.jpg",
+              "width": 600,
+              "height": 400,
+              "sources": [
+                {
+                  "type": "image/webp",
+                  "srcset": "https://cdn.example.com/t/card-600.webp 600w, https://cdn.example.com/t/card-1200.webp 1200w"
+                },
+                {
+                  "type": "image/jpeg",
+                  "srcset": "https://cdn.example.com/t/card-600.jpg 600w, https://cdn.example.com/t/card-1200.jpg 1200w"
+                }
+              ]
+            }
+          }
+        },
+        "status": "ok"
+      },
+      "clip": {
+        "provider": "vimeo",
+        "id": "76979871",
+        "url": "https://vimeo.com/76979871/8272103f6e",
+        "start": null,
+        "hash": "8272103f6e",
+        "title": "Teaser",
+        "caption": null,
+        "aspect_ratio": "16/9",
+        "duration": null,
+        "poster": null,
+        "status": "pending"
+      },
+      "broken": null,
+      "signed": {
+        "provider": "youtube",
+        "id": "dQw4w9WgXcQ",
+        "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "start": null,
+        "hash": null,
+        "title": "Signed",
+        "caption": null,
+        "aspect_ratio": "16/9",
+        "duration": null,
+        "poster": null,
+        "status": "pending"
+      }
+    }
+  },
+  {
     "name": "rich-text-field",
     "plan": {
       "content_type": "thing",

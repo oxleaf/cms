@@ -608,6 +608,7 @@ fn ac_render_24_map_fields_gives_every_expected_value_of_the_shared_vectors() {
             "link-url-new-tab",
             "link-url-bad-scheme",
             "link-email-and-phone",
+            "embed-field",
             "asset-page-anchor-links",
             "rich-text-field",
             "blocks-nested-two-deep",

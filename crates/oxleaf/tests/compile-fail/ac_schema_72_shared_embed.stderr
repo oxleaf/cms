@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: a field of this type cannot be `#[shared]`: only text, number, boolean, date-time, email, select, multi-select, relation, asset and link fields can
+  --> tests/compile-fail/ac_schema_72_shared_embed.rs:10:7
+   |
+10 |     #[shared]
+   |       ^^^^^^ evaluation of `_` failed here

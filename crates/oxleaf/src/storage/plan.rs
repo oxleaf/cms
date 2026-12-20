@@ -104,7 +104,7 @@ impl IndexPlan {
 }
 
 /// The plan entry of an `#[indexed]` field; `None` for a field type that cannot be indexed (`link`,
-/// `blocks`, `struct`, `list`), which a description may mark anyway; the mark is ignored.
+/// `embed`, `blocks`, `struct`, `list`), which a description may mark anyway; the mark is ignored.
 fn indexed_field(key: String, field: &FieldDef) -> Option<IndexedField> {
     let (kind, multi, searchable) = match &field.kind {
         FieldKind::Text { .. } | FieldKind::Email => (Some(IndexKind::Text), false, true),
@@ -118,6 +118,7 @@ fn indexed_field(key: String, field: &FieldDef) -> Option<IndexedField> {
             (None, *multiple, false)
         }
         FieldKind::Link { .. }
+        | FieldKind::Embed
         | FieldKind::Blocks { .. }
         | FieldKind::Struct { .. }
         | FieldKind::List { .. } => return None,

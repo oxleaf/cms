@@ -547,19 +547,24 @@ async fn ac_schema_44_an_unregistered_relation_target_stops_the_boot() {
 }
 
 #[laravel::test]
-async fn ac_schema_48_the_json_has_the_fourteen_field_types_and_six_members() {
+async fn ac_schema_48_the_json_has_the_fifteen_field_types_and_six_members() {
     let description = describe(kitchen::configure).await;
     let value: Value = serde_json::from_str(&description.to_json()).expect("JSON");
 
+    // `Kitchen` holds every field type but `embed`, which `Media` holds.
+    let media = describe(crate::schemas::media::configure).await;
+    let media: Value = serde_json::from_str(&media.to_json()).expect("JSON");
     let mut types = BTreeSet::new();
-    for kind in ["content_types", "blocks", "groups"] {
-        for owner in value[kind].as_array().expect("an array") {
-            for field in owner["fields"].as_array().expect("an array") {
-                types.insert(field["type"].as_str().expect("a type").to_owned());
+    for json in [&value, &media] {
+        for kind in ["content_types", "blocks", "groups"] {
+            for owner in json[kind].as_array().expect("an array") {
+                for field in owner["fields"].as_array().expect("an array") {
+                    types.insert(field["type"].as_str().expect("a type").to_owned());
+                }
             }
         }
     }
-    let fourteen: BTreeSet<String> = [
+    let fifteen: BTreeSet<String> = [
         "text",
         "rich-text",
         "number",
@@ -571,6 +576,7 @@ async fn ac_schema_48_the_json_has_the_fourteen_field_types_and_six_members() {
         "relation",
         "asset",
         "link",
+        "embed",
         "blocks",
         "struct",
         "list",
@@ -578,13 +584,13 @@ async fn ac_schema_48_the_json_has_the_fourteen_field_types_and_six_members() {
     .into_iter()
     .map(str::to_owned)
     .collect();
-    assert_eq!(types, fourteen);
+    assert_eq!(types, fifteen);
     assert_eq!(
         FieldType::ALL
             .iter()
             .map(|field_type| field_type.wire().to_owned())
             .collect::<BTreeSet<_>>(),
-        fourteen
+        fifteen
     );
 
     let top = value.as_object().expect("an object");
@@ -1441,4 +1447,24 @@ async fn ac_schema_69_a_full_relation_says_so_in_its_options() {
         .to_json()
         .replacen("\"full\": true", "\"full\": false", 1);
     assert!(SchemaDescription::from_json(&refused).is_err());
+}
+
+#[laravel::test]
+async fn ac_schema_71_an_embed_field_is_described_with_empty_options() {
+    let description = describe(crate::schemas::media::configure).await;
+    let json: Value = serde_json::from_str(&description.to_json()).expect("JSON");
+
+    let fields = json["content_types"][0]["fields"]
+        .as_array()
+        .expect("fields");
+    let video = fields
+        .iter()
+        .find(|field| field["handle"] == "video")
+        .expect("video");
+    assert_eq!(video["type"], "embed");
+    assert_eq!(video["options"], json!({}));
+    assert_eq!(video["required"], true);
+    assert_eq!(video["default"], Value::Null);
+    let read = SchemaDescription::from_json(&description.to_json()).expect("it reads back");
+    assert_eq!(read.to_json(), description.to_json());
 }

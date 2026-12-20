@@ -259,7 +259,7 @@ pub(crate) async fn save_tier(
         return Err(Error::not_found("site", site));
     };
     let references = schema
-        .references(content_type, input)
+        .input_references(content_type, input)
         .map_err(|_| unknown_content_type(content_type))?;
     let known = KnownTargets::load(&*tx, site, &references).await?;
     let known = tx

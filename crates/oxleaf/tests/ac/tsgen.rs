@@ -511,3 +511,26 @@ async fn ac_tsgen_14_a_full_relation_is_typed_with_its_full_form() {
         "{file}"
     );
 }
+
+#[laravel::test]
+async fn ac_tsgen_15_an_embed_field_is_typed_as_an_embed_value() {
+    let file = generate_for(
+        crate::schemas::media::configure,
+        &["main-en", "main-nl"],
+        &[],
+    )
+    .await;
+
+    assert_eq!(
+        members(&file, "export interface EpisodeFields {"),
+        [
+            "  title: string;",
+            "  video: EmbedValue | null;",
+            "  extra: EmbedValue | null;"
+        ]
+    );
+    assert!(
+        file.contains("import type { EmbedValue } from \"@oxleaf/core\";"),
+        "{file}"
+    );
+}
