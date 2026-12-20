@@ -5,7 +5,10 @@ use std::collections::HashMap;
 use crate::action::Error;
 use crate::id::{AssetId, LeafId};
 use crate::query::{Load, QuerySpec, ReadScope};
-use crate::schema::{AssetFacts, AssetKind, LeafFacts, RefLookup, RefTarget, Reference};
+use crate::schema::{
+    AssetFacts, AssetKind, Fields, LeafFacts, Problem, RefLookup, RefTarget, Reference, Tier,
+};
+use crate::site::tree::unknown_content_type;
 use crate::storage::{Exec, StorageRead, Variant};
 
 /// The most leaves one lookup statement names.
@@ -18,6 +21,8 @@ const IDS_PER_STATEMENT: usize = 1_000;
 #[derive(Clone, Debug, Default)]
 pub(crate) struct KnownTargets {
     leaves: HashMap<LeafId, String>,
+    /// Leaves outside this group or missing from every tree.
+    unresolved: Vec<LeafId>,
     assets: HashMap<AssetId, AssetKind>,
 }
 
@@ -48,8 +53,10 @@ impl KnownTargets {
                 leaves.insert(summary.id, summary.content_type);
             }
         }
+        ids.retain(|id| !leaves.contains_key(id));
         Ok(KnownTargets {
             leaves,
+            unresolved: ids,
             assets: HashMap::new(),
         })
     }
@@ -80,6 +87,59 @@ impl KnownTargets {
             .map(|(id, state)| (id, state.kind))
             .collect();
         Ok(self)
+    }
+
+    /// What a publish would report, both when reading the draft and when publishing it.
+    /// Only leaves the site's lookup missed need a second lookup to tell another group from
+    /// a missing item. The asset lookup already excludes the trash.
+    pub(super) async fn problems(
+        &self,
+        exec: &mut Exec<'_>,
+        site: &str,
+        content_type: &str,
+        fields: &Fields,
+        references: &[Reference],
+    ) -> Result<Vec<Problem>, Error> {
+        let shared = exec.shared();
+        let schema = &shared.schema;
+        let mut problems = schema
+            .problems(content_type, fields, self)
+            .map_err(|_| unknown_content_type(content_type))?;
+
+        let groups: HashMap<_, _> = crate::storage::tree_groups(exec, &self.unresolved)
+            .await?
+            .into_iter()
+            .collect();
+        if !groups.is_empty() {
+            let group = shared
+                .sites
+                .group_of(site)
+                .ok_or_else(|| Error::not_found("site", site))?;
+            let def = schema
+                .known(content_type)
+                .map_err(|_| unknown_content_type(content_type))?;
+            problems.extend(crate::site::other_group_problems(
+                group.handle(),
+                references,
+                &groups,
+            ));
+            problems = super::save::in_document_order(def, problems);
+        }
+
+        for reference in references {
+            let missing = match reference.target {
+                RefTarget::Leaf(id) => !self.leaves.contains_key(&id) && !groups.contains_key(&id),
+                RefTarget::Asset(id) => !self.assets.contains_key(&id),
+            };
+            if missing {
+                problems.push(Problem::new(
+                    reference.field.clone(),
+                    "validation.missingItem",
+                    Tier::Publish,
+                ));
+            }
+        }
+        Ok(problems)
     }
 }
 

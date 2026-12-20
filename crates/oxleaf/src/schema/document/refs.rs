@@ -2,6 +2,7 @@
 //! they see exactly what `read` returns: blocks and items that the read form leaves out have no
 //! references and no schema path.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
@@ -9,7 +10,7 @@ use serde_json::{Map, Value};
 
 use super::{read, rich_text};
 use crate::id::{AssetId, LeafId};
-use crate::schema::description::{FieldDef, FieldKind};
+use crate::schema::description::{ContentTypeDef, FieldDef, FieldKind};
 use crate::schema::path::FieldPath;
 use crate::schema::values::Link;
 use crate::schema::{Fields, SchemaDescription, SchemaError};
@@ -95,46 +96,36 @@ impl SchemaDescription {
         content_type: &str,
         document: &Fields,
     ) -> Result<Vec<Reference>, SchemaError> {
-        self.collect(content_type, document, false)
-    }
-
-    /// The references of a write's input, for the reference lookup of its save tier: those of
-    /// [`references`](Self::references) on the input, except that an embed's poster is read from
-    /// the input itself, in either input shape (an asset identifier, or `{ asset, source }`), and
-    /// also when the input gives only the embed's URL and not the provider and identifier its read
-    /// form needs (content-model.md 6.14).
-    ///
-    /// # Errors
-    ///
-    /// [`SchemaError::UnknownContentType`] for a content type the description does not know.
-    pub(crate) fn input_references(
-        &self,
-        content_type: &str,
-        input: &Fields,
-    ) -> Result<Vec<Reference>, SchemaError> {
-        self.collect(content_type, input, true)
-    }
-
-    /// The references of `document` on its read form; with `input`, `document` is a write's input
-    /// and embed posters are read from it (`input_references`).
-    fn collect(
-        &self,
-        content_type: &str,
-        document: &Fields,
-        input: bool,
-    ) -> Result<Vec<Reference>, SchemaError> {
         let def = self.known(content_type)?;
-        let read = self.read_fields(&def.fields, document);
+        Ok(self.collect(&def.fields, document, false))
+    }
+
+    /// The input for [`apply`](Self::apply) and its references. New items need their identifiers
+    /// before the read form can see them. An embed's poster comes from the input itself, in either
+    /// shape (an asset identifier or `{ asset, source }`), even for a URL without a provider and id.
+    pub(crate) fn prepare_input<'i>(
+        &self,
+        def: &ContentTypeDef,
+        input: &'i Fields,
+    ) -> (Cow<'i, Fields>, Vec<Reference>) {
+        let input = self.input_with_uids(&def.fields, input, 0);
+        let references = self.collect(&def.fields, &input, true);
+        (input, references)
+    }
+
+    /// Collect from the read form, with access to the original values for input posters.
+    fn collect(&self, fields: &[FieldDef], document: &Fields, input: bool) -> Vec<Reference> {
+        let read = self.read_fields(fields, document);
         let mut found = Found::default();
         self.references_in(
-            &def.fields,
+            fields,
             &read,
             input.then_some(document),
             &FieldPath::root(),
             &FieldPath::root(),
             &mut found,
         );
-        Ok(found.references)
+        found.references
     }
 
     /// The schema path of a field path: the same path with every block `_uid` replaced by that

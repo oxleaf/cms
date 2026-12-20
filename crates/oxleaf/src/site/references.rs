@@ -101,12 +101,21 @@ pub async fn check_reference_groups(
         .await?
         .into_iter()
         .collect();
-    Ok(references
+    Ok(other_group_problems(site_group, references, &groups))
+}
+
+/// The same check when the caller has already looked up the groups to find missing leaves.
+pub(crate) fn other_group_problems(
+    site_group: &str,
+    references: &[Reference],
+    groups: &HashMap<LeafId, String>,
+) -> Vec<Problem> {
+    references
         .iter()
         .filter(|reference| match reference.target {
             RefTarget::Leaf(leaf) => groups.get(&leaf).is_some_and(|group| group != site_group),
             RefTarget::Asset(_) => false,
         })
         .map(|reference| Problem::new(reference.field.clone(), OTHER_GROUP, Tier::Save))
-        .collect())
+        .collect()
 }

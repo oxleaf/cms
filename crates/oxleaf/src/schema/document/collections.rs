@@ -17,6 +17,7 @@
 //! gets a random version-4 identifier. An item whose `_uid` is not valid has no path of its own, so
 //! nothing inside it is checked; the write is refused at the field.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use serde_json::{Map, Value};
@@ -24,13 +25,13 @@ use uuid::Uuid;
 
 use super::apply::Check;
 use super::read::{self, identifier_value};
-use crate::schema::SchemaDescription;
 use crate::schema::description::{FieldDef, FieldKind};
 use crate::schema::messages::{
     BLOCKS_MAX, BLOCKS_MIN, BLOCKS_NOT_ALLOWED, MIN_ITEMS, NESTING, REQUIRED, TYPE, UID,
 };
 use crate::schema::path::FieldPath;
 use crate::schema::problem::{Problem, Tier};
+use crate::schema::{Fields, SchemaDescription};
 
 /// The deepest level of blocks and list fields: a field's level is the number of blocks and list
 /// fields on the path from the document root to it, itself included.
@@ -275,6 +276,56 @@ pub(crate) struct KnownKeys<'d> {
 }
 
 impl SchemaDescription {
+    /// Give new items their paths before the save tier looks up references. Keep the original
+    /// input when every item already has an identifier, including one that validation will reject.
+    pub(super) fn input_with_uids<'i>(
+        &self,
+        fields: &[FieldDef],
+        input: &'i Fields,
+        depth: usize,
+    ) -> Cow<'i, Fields> {
+        let mut prepared = Cow::Borrowed(input);
+        for field in fields {
+            let Some(value) = input.get(&field.handle) else {
+                continue;
+            };
+            match (&field.kind, value) {
+                (FieldKind::Struct { group }, Value::Object(object)) => {
+                    if let Cow::Owned(object) =
+                        self.input_with_uids(self.group_fields(group), object, depth)
+                    {
+                        prepared
+                            .to_mut()
+                            .insert(field.handle.clone(), Value::Object(object));
+                    }
+                }
+                (FieldKind::Blocks { .. } | FieldKind::List { .. }, Value::Array(items))
+                    if depth < MAX_NESTING =>
+                {
+                    for (index, item) in items.iter().enumerate() {
+                        let Some(object) = item.as_object() else {
+                            continue;
+                        };
+                        let fields = match &field.kind {
+                            FieldKind::List { group, .. } => self.group_fields(group),
+                            _ => read::block_type(object).map_or(&[][..], |t| self.block_fields(t)),
+                        };
+                        let mut item = self.input_with_uids(fields, object, depth + 1);
+                        if !object.contains_key("_uid") {
+                            item.to_mut()
+                                .insert("_uid".to_owned(), identifier_value(&Uuid::new_v4()));
+                        }
+                        if let Cow::Owned(item) = item {
+                            prepared.to_mut()[&field.handle][index] = Value::Object(item);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        prepared
+    }
+
     /// Visits every block and list item with a valid `_uid` in a stored value of a field kind, at
     /// any depth of blocks, lists and embedded structs, in document order: its identifier, its
     /// path (below `path`, the field's path), the stored object and the keys it is known to have.
