@@ -353,20 +353,7 @@ fn read_embed_input(object: &Map<String, Value>) -> Option<EmbedInput> {
     };
     let poster = match given("poster") {
         None => None,
-        Some(Value::String(id)) => Some(Poster {
-            asset: AssetId::from_uuid(Uuid::parse_str(id).ok()?).ok()?,
-            source: PosterSource::Custom,
-        }),
-        Some(Value::Object(poster)) => Some(Poster {
-            asset: AssetId::from_uuid(Uuid::parse_str(poster.get("asset")?.as_str()?).ok()?)
-                .ok()?,
-            source: match poster.get("source").and_then(Value::as_str) {
-                None | Some("custom") => PosterSource::Custom,
-                Some("provider") => PosterSource::Provider,
-                Some(_) => return None,
-            },
-        }),
-        Some(_) => return None,
+        Some(poster) => Some(poster_input(poster)?),
     };
     let status = match text("status")? {
         None => EmbedStatus::Pending,
@@ -387,6 +374,29 @@ fn read_embed_input(object: &Map<String, Value>) -> Option<EmbedInput> {
         status,
         fetched_at,
     })
+}
+
+/// The `poster` of an embed input that is not `null`: an asset identifier (the editor's own
+/// poster) or `{ asset, source }` with `source` `provider` or `custom` (default `custom`); `None`
+/// for any other form. The save tier's reference lookup reads it with this rule too
+/// (`SchemaDescription::input_references`), so the lookup and the check see the same poster.
+pub(crate) fn poster_input(value: &Value) -> Option<Poster> {
+    match value {
+        Value::String(id) => Some(Poster {
+            asset: AssetId::from_uuid(Uuid::parse_str(id).ok()?).ok()?,
+            source: PosterSource::Custom,
+        }),
+        Value::Object(poster) => Some(Poster {
+            asset: AssetId::from_uuid(Uuid::parse_str(poster.get("asset")?.as_str()?).ok()?)
+                .ok()?,
+            source: match poster.get("source").and_then(Value::as_str) {
+                None | Some("custom") => PosterSource::Custom,
+                Some("provider") => PosterSource::Provider,
+                Some(_) => return None,
+            },
+        }),
+        _ => None,
+    }
 }
 
 /// The message keys that tell a relation from an asset field.

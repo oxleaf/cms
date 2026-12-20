@@ -82,10 +82,10 @@ impl Link {
 impl SchemaDescription {
     /// The references of a stored document, found on its read form, in document order: every
     /// leaf of a relation field, every asset of an asset field, a `page` or `asset` link field,
-    /// and in rich text the target of every such link mark and the asset of every `image`
-    /// node, at any depth of blocks, lists and embedded structs, one entry per distinct pair of
-    /// field path and target. Nothing is looked up: a reference to a target that no longer exists
-    /// is still returned.
+    /// the poster of an embed field, and in rich text the target of every such link mark and the
+    /// asset of every `image` node, at any depth of blocks, lists and embedded structs, one entry
+    /// per distinct pair of field path and target. Nothing is looked up: a reference to a target
+    /// that no longer exists is still returned.
     ///
     /// # Errors
     ///
@@ -95,12 +95,41 @@ impl SchemaDescription {
         content_type: &str,
         document: &Fields,
     ) -> Result<Vec<Reference>, SchemaError> {
+        self.collect(content_type, document, false)
+    }
+
+    /// The references of a write's input, for the reference lookup of its save tier: those of
+    /// [`references`](Self::references) on the input, except that an embed's poster is read from
+    /// the input itself, in either input shape (an asset identifier, or `{ asset, source }`), and
+    /// also when the input gives only the embed's URL and not the provider and identifier its read
+    /// form needs (content-model.md 6.14).
+    ///
+    /// # Errors
+    ///
+    /// [`SchemaError::UnknownContentType`] for a content type the description does not know.
+    pub(crate) fn input_references(
+        &self,
+        content_type: &str,
+        input: &Fields,
+    ) -> Result<Vec<Reference>, SchemaError> {
+        self.collect(content_type, input, true)
+    }
+
+    /// The references of `document` on its read form; with `input`, `document` is a write's input
+    /// and embed posters are read from it (`input_references`).
+    fn collect(
+        &self,
+        content_type: &str,
+        document: &Fields,
+        input: bool,
+    ) -> Result<Vec<Reference>, SchemaError> {
         let def = self.known(content_type)?;
         let read = self.read_fields(&def.fields, document);
         let mut found = Found::default();
         self.references_in(
             &def.fields,
             &read,
+            input.then_some(document),
             &FieldPath::root(),
             &FieldPath::root(),
             &mut found,
@@ -131,11 +160,13 @@ impl SchemaDescription {
     }
 
     /// The references of an object that holds `fields` (in its read form), at `path`, whose
-    /// schema path is `schema`.
+    /// schema path is `schema`. `input` is the same object as a write's input gave it, when the
+    /// references are those of an input.
     fn references_in(
         &self,
         fields: &[FieldDef],
         object: &Map<String, Value>,
+        input: Option<&Map<String, Value>>,
         path: &FieldPath,
         schema: &FieldPath,
         found: &mut Found,
@@ -144,6 +175,7 @@ impl SchemaDescription {
             let Some(value) = object.get(&field.handle) else {
                 continue;
             };
+            let given = input.and_then(|input| input.get(&field.handle));
             let path = path.child(&field.handle);
             let schema = schema.child(&field.handle);
             match &field.kind {
@@ -170,11 +202,18 @@ impl SchemaDescription {
                         found.add(&path, &schema, target, RefVia::Link);
                     }
                 }
-                // An embed's poster is an asset usage like an asset field's.
+                // An embed's poster is an asset usage like an asset field's. An input may give
+                // only the URL, which its read form does not take, and the poster as an asset
+                // identifier.
                 FieldKind::Embed => {
-                    if let Some(Some(embed)) = read::embed(value)
-                        && let Some(poster) = embed.poster
-                    {
+                    let poster = if input.is_some() {
+                        given
+                            .and_then(|embed| embed.get("poster"))
+                            .and_then(super::references::poster_input)
+                    } else {
+                        read::embed(value).flatten().and_then(|embed| embed.poster)
+                    };
+                    if let Some(poster) = poster {
                         found.add(
                             &path,
                             &schema,
@@ -185,7 +224,9 @@ impl SchemaDescription {
                 }
                 FieldKind::Struct { group } => {
                     if let Some(object) = value.as_object() {
-                        self.references_in(self.group_fields(group), object, &path, &schema, found);
+                        let fields = self.group_fields(group);
+                        let given = given.and_then(Value::as_object);
+                        self.references_in(fields, object, given, &path, &schema, found);
                     }
                 }
                 FieldKind::Blocks { .. } | FieldKind::List { .. } => {
@@ -193,8 +234,9 @@ impl SchemaDescription {
                         let Some(at) = self.item_of(&field.kind, item, &schema) else {
                             continue;
                         };
+                        let given = given.and_then(|items| given_item(items, at.uid));
                         let path = path.child(at.uid);
-                        self.references_in(at.fields, at.object, &path, &at.schema, found);
+                        self.references_in(at.fields, at.object, given, &path, &at.schema, found);
                     }
                 }
                 // Every page or asset link mark and every image node, at the rich text field's path.
@@ -306,6 +348,17 @@ impl Found {
             });
         }
     }
+}
+
+/// The block or list item of an input collection whose `_uid` is `uid` (a read form's); the input
+/// may spell it in either case.
+fn given_item<'i>(items: &'i Value, uid: &str) -> Option<&'i Map<String, Value>> {
+    let uid = crate::id::parse_uuid(uid)?;
+    items
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_object)
+        .find(|item| read::item_uid(item) == Some(uid))
 }
 
 /// The identifiers of a relation or asset value in its read form: a string, `null` or an array

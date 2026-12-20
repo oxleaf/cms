@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use crate::schemas::kitchen::{self, InnerBlock, KBlock, Kitchen, Mode, Person, Tag, TestLookup};
 use crate::schemas::kitchen::{A_DOC, A_IMAGE, A_IMAGE2, A_IMAGE3, A_IMAGE4};
 use crate::schemas::kitchen::{L_KITCHEN, L_PERSON, L_UNKNOWN, U1, U2, U3, U4, U5, U6};
-use crate::schemas::{describe, media, recursive, titled};
+use crate::schemas::{asset_lab, describe, media, recursive, titled};
 
 /// The JSON object of a test, as a document.
 fn doc(value: Value) -> Fields {
@@ -3684,4 +3684,76 @@ async fn ac_ftype_69_an_embed_needs_a_title_to_publish_and_reads_leniently() {
     assert_eq!(read["extra"]["aspect_ratio"], "16/9");
     assert_eq!(read["extra"]["status"], "pending");
     assert_eq!(read["extra"]["title"], "");
+}
+
+/// `AssetLab` with the content type `episode` of `Media`.
+fn lab_with_episodes(ox: &mut oxleaf::prelude::Oxleaf) {
+    asset_lab::configure(ox);
+    ox.content_type::<media::Episode>();
+}
+
+/// An `AssetLab` app with episodes in which `uma` uploaded `quad.png` and `report.docx`, and the
+/// identifiers of that image and that document.
+async fn episode_lab() -> (TestApp, String, String) {
+    let app = asset_lab::with(lab_with_episodes).build().await;
+    let uma = app.as_user("uma");
+    let mut ids = Vec::new();
+    for file in ["quad.png", "report.docx"] {
+        let uploaded = crate::assets_support::uploads(&app, &uma, file, "")
+            .await
+            .unwrap_or_else(|error| panic!("uma uploads {file}: {error}"));
+        ids.push(uploaded.id().to_owned());
+    }
+    let document = ids.pop().expect("report.docx");
+    let image = ids.pop().expect("quad.png");
+    (app, image, document)
+}
+
+/// `leaf_create` of an episode on `lab-en` by `uma` with this `video`: its output, or the JSON
+/// of its error.
+async fn create_episode(app: &TestApp, video: Value) -> Result<Value, Value> {
+    app.as_user("uma")
+        .dispatch_json(
+            "leaf_create",
+            json!({
+                "site": "lab-en", "content_type": "episode",
+                "fields": { "title": "Launch", "video": video },
+            }),
+        )
+        .await
+        .map_err(|error| error.to_json())
+}
+
+#[laravel::test]
+async fn saving_looks_up_the_poster_of_an_embed_input_that_gives_only_its_url() {
+    let (app, image, document) = episode_lab().await;
+    let url = "https://youtu.be/dQw4w9WgXcQ";
+
+    let by_identifier = create_episode(
+        &app,
+        json!({ "url": url, "title": "Launch", "poster": document }),
+    )
+    .await
+    .expect_err("a document as poster");
+    let by_object = create_episode(
+        &app,
+        json!({ "url": url, "title": "Launch", "poster": { "asset": document } }),
+    )
+    .await
+    .expect_err("a document as poster");
+    create_episode(
+        &app,
+        json!({ "url": url, "title": "Launch", "poster": image }),
+    )
+    .await
+    .expect("an image as poster");
+
+    for json in [by_identifier, by_object] {
+        assert_eq!(json["error"]["kind"], "validation_failed", "{json:#}");
+        assert_eq!(
+            json["error"]["problems"],
+            json!([save("video", "validation.assetType")]),
+            "{json:#}"
+        );
+    }
 }
