@@ -111,14 +111,14 @@ pub enum Filter {
     NotNull(String),
     /// The document refers to one of the leaves; `field` `None`: anywhere in the document.
     Rel {
-        /// The key of a relation, asset, link or rich text field; `None` for any field.
+        /// The key of a relation, asset, link, embed or rich text field; `None` for any field.
         field: Option<String>,
         /// The leaves of which the document must refer to at least one.
         targets: Vec<LeafId>,
     },
     /// The document refers to the asset; `field` `None`: anywhere in the document.
     Asset {
-        /// The key of a relation, asset, link or rich text field; `None` for any field.
+        /// The key of a relation, asset, link, embed or rich text field; `None` for any field.
         field: Option<String>,
         /// The asset the document must refer to.
         asset: AssetId,

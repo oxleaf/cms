@@ -532,8 +532,9 @@ fn typed_kind(shared: &Shared, types: &[String], key: &str) -> Result<IndexKind,
     Ok(kind)
 }
 
-/// A key of `where_rel` or `where_asset`: a relation, asset, link or rich text field in every
-/// content type of the query. Without content types no key names a field, as for a typed filter.
+/// A key of `where_rel` or `where_asset`: a relation, asset, link, embed or rich text field in
+/// every content type of the query. Without content types no key names a field, as for a typed
+/// filter.
 fn check_reference_key(shared: &Shared, types: &[String], key: &str) -> Result<(), QueryError> {
     if types.is_empty() {
         return Err(unknown_field(key, ""));
@@ -546,12 +547,13 @@ fn check_reference_key(shared: &Shared, types: &[String], key: &str) -> Result<(
                     FieldKind::Relation { .. }
                         | FieldKind::Asset { .. }
                         | FieldKind::Link { .. }
+                        | FieldKind::Embed
                         | FieldKind::RichText(_)
                 ) => {}
             Some(_) => {
                 return Err(QueryError::TypeMismatch {
                     field: key.to_owned(),
-                    expected: "a relation, asset, link or rich text field".to_owned(),
+                    expected: "a relation, asset, link, embed or rich text field".to_owned(),
                 });
             }
             None => return Err(unknown_field(key, content_type)),

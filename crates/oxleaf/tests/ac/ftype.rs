@@ -3757,3 +3757,36 @@ async fn saving_looks_up_the_poster_of_an_embed_input_that_gives_only_its_url() 
         );
     }
 }
+
+#[laravel::test]
+async fn an_embed_poster_is_found_by_its_field_and_anywhere() {
+    let (app, image, _) = episode_lab().await;
+    let created = create_episode(
+        &app,
+        json!({ "url": "https://youtu.be/dQw4w9WgXcQ", "title": "Launch", "poster": image }),
+    )
+    .await
+    .expect("an image as poster");
+    let asset = AssetId::from_str(&image).expect("an asset id");
+    let storage = app.storage();
+    let drafts = || {
+        oxleaf::Leaf::<media::Episode>::query()
+            .site("lab-en")
+            .working_draft()
+    };
+    let ids = |leaves: Vec<oxleaf::Leaf<media::Episode>>| -> Vec<String> {
+        leaves.iter().map(|leaf| leaf.id.to_string()).collect()
+    };
+
+    let anywhere = drafts().references_asset(asset).get(&storage).await;
+    let in_field = drafts().where_asset("video", asset).get(&storage).await;
+    let elsewhere = drafts().where_asset("extra", asset).get(&storage).await;
+
+    let leaf = created["leaf"].as_str().expect("the new leaf's id");
+    assert_eq!(ids(anywhere.expect("references_asset")), [leaf]);
+    assert_eq!(ids(in_field.expect("where_asset on the embed")), [leaf]);
+    assert_eq!(
+        ids(elsewhere.expect("where_asset on the other embed")),
+        Vec::<String>::new()
+    );
+}
