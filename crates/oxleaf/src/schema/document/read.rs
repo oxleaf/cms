@@ -459,11 +459,13 @@ pub(crate) fn embed(value: &Value) -> Option<Option<Embed>> {
 /// The aspect ratio an embed has until its metadata gives one.
 pub(crate) const DEFAULT_ASPECT_RATIO: &str = "16/9";
 
-/// Whether a text is an aspect ratio: `width/height`, two whole numbers from 1 to 10,000.
+/// Whether a text is an aspect ratio: `width/height`, two whole numbers from 1 to 10,000 in ASCII
+/// digits without a sign or leading zeros, as `@oxleaf/core` reads it.
 pub(crate) fn aspect_ratio(text: &str) -> bool {
     text.split_once('/').is_some_and(|(width, height)| {
         [width, height].iter().all(|part| {
             !part.starts_with('0')
+                && part.bytes().all(|byte| byte.is_ascii_digit())
                 && part
                     .parse::<u32>()
                     .is_ok_and(|value| (1..=10_000).contains(&value))

@@ -1113,6 +1113,10 @@
         {
           "handle": "broken",
           "type": "embed"
+        },
+        {
+          "handle": "signed",
+          "type": "embed"
         }
       ],
       "blocks": {},
@@ -1154,6 +1158,13 @@
         "provider": "dailymotion",
         "id": "x",
         "url": "https://example.com"
+      },
+      "signed": {
+        "provider": "youtube",
+        "id": "dQw4w9WgXcQ",
+        "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "title": "Signed",
+        "aspect_ratio": "+4/3"
       }
     },
     "refs": {
@@ -1256,7 +1267,20 @@
         "poster": null,
         "status": "pending"
       },
-      "broken": null
+      "broken": null,
+      "signed": {
+        "provider": "youtube",
+        "id": "dQw4w9WgXcQ",
+        "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "start": null,
+        "hash": null,
+        "title": "Signed",
+        "caption": null,
+        "aspect_ratio": "16/9",
+        "duration": null,
+        "poster": null,
+        "status": "pending"
+      }
     }
   },
   {
