@@ -122,10 +122,31 @@ pub(crate) fn limit_clause(backend: Backend, limit: Option<u32>, offset: u32) ->
     }
 }
 
-/// The condition that the leaf `l` is in a tree set, evaluated on parent and lineage, so it holds
-/// for placeholders too. A set that names an unknown leaf or a leaf in the trash selects nothing;
-/// the condition is then false or `NULL`, which both mean "not in the set".
-pub(crate) fn tree_condition(st: &mut Statement, set: &TreeSet) -> String {
+/// A parent set has the same limit as an id list, also inside a scope.
+pub(crate) fn check_tree_sets(
+    tree: Option<&TreeSet>,
+    scope: &ReadScope,
+) -> Result<(), StorageError> {
+    let scoped = scope
+        .rules()
+        .into_iter()
+        .flatten()
+        .flat_map(|rule| std::iter::once(&rule.include).chain(&rule.exclude));
+    if tree
+        .into_iter()
+        .chain(scoped)
+        .any(|tree| matches!(tree, TreeSet::ChildrenOfAny(ids) if ids.len() > MAX_IDS))
+    {
+        return Err(invalid(format!(
+            "children_of_any takes at most {MAX_IDS} identifiers"
+        )));
+    }
+    Ok(())
+}
+
+/// Membership of a leaf in a tree set, evaluated on parent and lineage so it holds for
+/// placeholders too. An unknown or trashed leaf contributes nothing to a named set.
+fn tree_condition(st: &mut Statement, set: &TreeSet, leaf: &str) -> String {
     // The lineage of a named leaf outside the trash (with a suffix), or NULL.
     fn lineage(st: &mut Statement, leaf: LeafId, suffix: &str) -> String {
         format!(
@@ -135,46 +156,55 @@ pub(crate) fn tree_condition(st: &mut Statement, set: &TreeSet) -> String {
     }
     match set {
         TreeSet::All => "1 = 1".to_owned(),
-        TreeSet::SiteTree => "l.area = 'site'".to_owned(),
-        TreeSet::DataTree => "l.area = 'data'".to_owned(),
-        TreeSet::Leaf(leaf) => format!("l.id = {}", st.bind(*leaf)),
+        TreeSet::SiteTree => format!("{leaf}.area = 'site'"),
+        TreeSet::DataTree => format!("{leaf}.area = 'data'"),
+        TreeSet::Leaf(id) => format!("{leaf}.id = {}", st.bind(*id)),
         TreeSet::ChildrenOf(ParentRef::SiteRoot) => {
-            "(l.parent_id IS NULL AND l.area = 'site')".to_owned()
+            format!("({leaf}.parent_id IS NULL AND {leaf}.area = 'site')")
         }
         TreeSet::ChildrenOf(ParentRef::DataRoot) => {
-            "(l.parent_id IS NULL AND l.area = 'data')".to_owned()
+            format!("({leaf}.parent_id IS NULL AND {leaf}.area = 'data')")
         }
         TreeSet::ChildrenOf(ParentRef::Leaf(parent)) => format!(
-            "l.parent_id = (SELECT t.id FROM oxleaf_leaves t WHERE t.id = {} \
+            "{leaf}.parent_id = (SELECT t.id FROM oxleaf_leaves t WHERE t.id = {} \
              AND t.trashed_in IS NULL)",
             st.bind(*parent)
         ),
-        TreeSet::DescendantsOf(leaf) => {
-            let low = lineage(st, *leaf, "");
-            let high = lineage(st, *leaf, " || '~'");
-            format!("(l.lineage > {low} AND l.lineage < {high})")
+        TreeSet::ChildrenOfAny(parents) => {
+            let Some(ids) = st.list(parents.iter().copied()) else {
+                return NOTHING.to_owned();
+            };
+            format!(
+                "{leaf}.parent_id IN (SELECT t.id FROM oxleaf_leaves t WHERE t.id {ids} AND t.trashed_in IS NULL)"
+            )
         }
-        TreeSet::SubtreeOf(leaf) => {
-            let low = lineage(st, *leaf, "");
-            let high = lineage(st, *leaf, " || '~'");
-            format!("(l.lineage >= {low} AND l.lineage < {high})")
+        TreeSet::DescendantsOf(id) => {
+            let low = lineage(st, *id, "");
+            let high = lineage(st, *id, " || '~'");
+            format!("({leaf}.lineage > {low} AND {leaf}.lineage < {high})")
+        }
+        TreeSet::SubtreeOf(id) => {
+            let low = lineage(st, *id, "");
+            let high = lineage(st, *id, " || '~'");
+            format!("({leaf}.lineage >= {low} AND {leaf}.lineage < {high})")
         }
     }
 }
 
-/// The condition of a read scope over the localization `c` and its leaf `l`, for reads on the
+/// The condition of a read scope over the localization `c` and its leaf `leaf`, for reads on the
 /// given sites; `None` for no restriction. A leaf on site `S` is in scope when a rule for `S` has
 /// it in `include`, in none of `exclude`, and of one of its content types when given.
 pub(crate) fn scope_condition(
     st: &mut Statement,
     scope: &ReadScope,
     sites: &[&str],
+    leaf: &str,
 ) -> Option<String> {
     let rules = scope.rules()?;
     let rules: Vec<String> = rules
         .iter()
         .filter(|rule| sites.contains(&rule.site.as_str()))
-        .map(|rule| rule_condition(st, rule))
+        .map(|rule| rule_condition(st, rule, leaf))
         .collect();
     if rules.is_empty() {
         return Some(NOTHING.to_owned());
@@ -182,16 +212,16 @@ pub(crate) fn scope_condition(
     Some(format!("({})", rules.join(" OR ")))
 }
 
-fn rule_condition(st: &mut Statement, rule: &ScopeRule) -> String {
+fn rule_condition(st: &mut Statement, rule: &ScopeRule, leaf: &str) -> String {
     let mut parts = vec![
         format!("c.site = {}", st.bind(rule.site.clone())),
-        tree_condition(st, &rule.include),
+        tree_condition(st, &rule.include, leaf),
     ];
     for set in &rule.exclude {
         // An excluded set that is NULL (an unknown leaf) excludes nothing.
         parts.push(format!(
             "NOT COALESCE({}, {NOTHING})",
-            tree_condition(st, set)
+            tree_condition(st, set, leaf)
         ));
     }
     if let Some(content_types) = &rule.content_types {
@@ -428,6 +458,10 @@ const fn value_fits(kind: IndexKind, value: &IndexValue) -> bool {
 /// A checked filter.
 #[derive(Clone, Debug)]
 enum Condition {
+    HasChildren {
+        content_type: String,
+        filters: Vec<Condition>,
+    },
     Typed {
         kind: IndexKind,
         field: String,
@@ -566,8 +600,27 @@ fn check_filter(
     shared: &Shared,
     types: &[String],
     filter: &Filter,
-) -> Result<Condition, QueryError> {
+) -> Result<Condition, StorageError> {
     let (key, op) = match filter {
+        Filter::HasChildren {
+            content_type,
+            filters,
+        } => {
+            if shared.schema.content_type(content_type).is_none() {
+                return Err(StorageError::UnknownContentType {
+                    content_type: content_type.clone(),
+                });
+            }
+            let types = std::slice::from_ref(content_type);
+            let filters = filters
+                .iter()
+                .map(|filter| check_filter(shared, types, filter))
+                .collect::<Result<_, _>>()?;
+            return Ok(Condition::HasChildren {
+                content_type: content_type.clone(),
+                filters,
+            });
+        }
         Filter::Eq(key, value) => (key, Op::Eq(value.clone())),
         Filter::In(key, values) => (key, Op::In(values.clone())),
         Filter::Gt(key, value) => (key, Op::Gt(value.clone())),
@@ -607,7 +660,8 @@ fn check_filter(
         return Err(QueryError::TypeMismatch {
             field: key.clone(),
             expected: kind_name(kind).to_owned(),
-        });
+        }
+        .into());
     }
     allows(kind, &op).map_err(|expected| QueryError::TypeMismatch {
         field: key.clone(),
@@ -767,8 +821,7 @@ fn check<'s>(
         .filters
         .iter()
         .map(|filter| check_filter(shared, types, filter))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(query)?;
+        .collect::<Result<Vec<_>, _>>()?;
     let order = match purpose {
         Purpose::Count => Vec::new(),
         Purpose::Find => spec
@@ -792,15 +845,15 @@ fn check<'s>(
     if spec.ids.as_ref().is_some_and(|ids| ids.len() > MAX_IDS) {
         return Err(invalid(format!("ids takes at most {MAX_IDS} identifiers")));
     }
-    if spec
-        .filters
+    check_tree_sets(spec.tree.as_ref(), &spec.scope)?;
+    let mut indexed_types = Vec::new();
+    if order
         .iter()
-        .any(|filter| matches!(filter, Filter::In(_, values) if values.len() > MAX_IN_VALUES))
+        .any(|(order, _)| matches!(order, Order::Typed { .. }))
     {
-        return Err(invalid(format!(
-            "where_in takes at most {MAX_IN_VALUES} values"
-        )));
+        indexed_types.extend_from_slice(types);
     }
+    check_conditions(&conditions, types, &mut indexed_types)?;
     if spec.variant == Variant::Live {
         let draft_only = [
             (spec.statuses.is_some(), "where_status"),
@@ -821,17 +874,6 @@ fn check<'s>(
         Some(q) => Some(Terms::parse(q)?).filter(|terms| !terms.tokens.is_empty()),
     };
 
-    let uses_index = conditions
-        .iter()
-        .any(|condition| matches!(condition, Condition::Typed { .. }))
-        || order
-            .iter()
-            .any(|(order, _)| matches!(order, Order::Typed { .. }));
-    let indexed_types = if uses_index {
-        types.to_vec()
-    } else {
-        Vec::new()
-    };
     Ok(Checked {
         site,
         conditions,
@@ -839,6 +881,42 @@ fn check<'s>(
         indexed_types,
         terms,
     })
+}
+
+/// Apply the same limits and freshness checks to field filters at every level.
+fn check_conditions(
+    conditions: &[Condition],
+    types: &[String],
+    indexed_types: &mut Vec<String>,
+) -> Result<(), StorageError> {
+    let mut indexed = false;
+    for condition in conditions {
+        match condition {
+            Condition::Typed { op, .. } => {
+                if matches!(op, Op::In(values) if values.len() > MAX_IN_VALUES) {
+                    return Err(invalid(format!(
+                        "where_in takes at most {MAX_IN_VALUES} values"
+                    )));
+                }
+                indexed = true;
+            }
+            Condition::HasChildren {
+                content_type,
+                filters,
+            } => {
+                check_conditions(filters, std::slice::from_ref(content_type), indexed_types)?;
+            }
+            Condition::Refs { .. } => {}
+        }
+    }
+    if indexed {
+        for content_type in types {
+            if !indexed_types.contains(content_type) {
+                indexed_types.push(content_type.clone());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `IndexStale` for a stale content type the read filters or orders on.
@@ -869,8 +947,37 @@ fn condition_sql(
     condition: &Condition,
     variant: &mut BindOnce,
     site: &str,
+    spec: &QuerySpec,
+    leaf: &str,
 ) -> String {
     match condition {
+        Condition::HasChildren {
+            content_type,
+            filters,
+        } => {
+            // Each subquery has its own localization c and a distinct alias from its parent.
+            // CROSS JOIN keeps SQLite on the sibling index before it looks up localizations.
+            let child = if leaf == "l" { "child" } else { "l" };
+            let mut parts = vec![
+                format!(
+                    "{child}.site_group = {leaf}.site_group AND {child}.area = {leaf}.area AND {child}.parent_id = {leaf}.id"
+                ),
+                format!("c.leaf_id = {child}.id"),
+                format!("c.site = {}", st.bind(site.to_owned())),
+                format!("c.content_type = {}", st.bind(content_type.clone())),
+                visible(spec.variant).to_owned(),
+            ];
+            if let Some(scope) = scope_condition(st, &spec.scope, &[site], child) {
+                parts.push(scope);
+            }
+            for filter in filters {
+                parts.push(condition_sql(st, filter, variant, site, spec, child));
+            }
+            format!(
+                "EXISTS (SELECT 1 FROM oxleaf_leaves {child} CROSS JOIN oxleaf_localizations c WHERE {})",
+                parts.join(" AND ")
+            )
+        }
         Condition::Typed { kind, field, op } => {
             // The test on the row's value; empty for null and not_null.
             let compare = |st: &mut Statement, operator: &str, value: &IndexValue| {
@@ -931,6 +1038,16 @@ fn condition_sql(
     }
 }
 
+/// A visible document on the localization under consideration, excluding placeholders.
+fn visible(variant: Variant) -> &'static str {
+    match variant {
+        Variant::Live => {
+            "NOT c.trashed AND c.state = 'enabled' AND c.reachable AND c.live_hash IS NOT NULL"
+        }
+        Variant::Draft => "NOT c.trashed AND c.state <> 'absent'",
+    }
+}
+
 /// The `WHERE` conditions of a query over the localization `c` and its leaf `l`.
 fn conditions(
     st: &mut Statement,
@@ -939,14 +1056,11 @@ fn conditions(
     variant: &mut BindOnce,
 ) -> Vec<String> {
     let mut all = vec![format!("c.site = {}", st.bind(checked.site.to_owned()))];
-    all.push("NOT c.trashed".to_owned());
-    match spec.variant {
-        Variant::Live => {
-            all.push("c.state = 'enabled' AND c.reachable AND c.live_hash IS NOT NULL".to_owned())
-        }
-        Variant::Draft if spec.include_absent && checked.conditions.is_empty() => {}
-        // A placeholder has no document: it matches no filter.
-        Variant::Draft => all.push("c.state <> 'absent'".to_owned()),
+    // A placeholder has no document: it matches no filter.
+    if spec.include_absent && checked.conditions.is_empty() {
+        all.push("NOT c.trashed".to_owned());
+    } else {
+        all.push(visible(spec.variant).to_owned());
     }
     if let Some(types) = &spec.content_types {
         all.push(in_list(st, "c.content_type", types.iter().cloned()));
@@ -955,9 +1069,9 @@ fn conditions(
         all.push(in_list(st, "c.leaf_id", ids.iter().copied()));
     }
     if let Some(tree) = &spec.tree {
-        all.push(tree_condition(st, tree));
+        all.push(tree_condition(st, tree, "l"));
     }
-    if let Some(scope) = scope_condition(st, &spec.scope, &[checked.site]) {
+    if let Some(scope) = scope_condition(st, &spec.scope, &[checked.site], "l") {
         all.push(scope);
     }
     if let Some(statuses) = &spec.statuses {
@@ -977,7 +1091,14 @@ fn conditions(
         ));
     }
     for condition in &checked.conditions {
-        all.push(condition_sql(st, condition, variant, checked.site));
+        all.push(condition_sql(
+            st,
+            condition,
+            variant,
+            checked.site,
+            spec,
+            "l",
+        ));
     }
     all
 }

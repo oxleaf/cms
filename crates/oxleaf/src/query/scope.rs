@@ -74,6 +74,8 @@ pub enum TreeSet {
     Leaf(LeafId),
     /// The direct children of a root or of a leaf.
     ChildrenOf(ParentRef),
+    /// The direct children of any of the named leaves, at most 1,000 parents.
+    ChildrenOfAny(Vec<LeafId>),
     /// Every leaf below the leaf, without the leaf itself.
     DescendantsOf(LeafId),
     /// The leaf and its descendants.

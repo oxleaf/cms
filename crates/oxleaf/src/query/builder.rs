@@ -5,6 +5,7 @@ use super::{
 };
 use crate::editorial::Status;
 use crate::id::{AssetId, LeafId};
+use crate::schema::ContentType;
 use crate::storage::{
     Fields, IndexValue, LeafSummary, PER_PAGE, ParentRef, StorageError, StorageRead, Variant,
 };
@@ -15,8 +16,8 @@ use crate::storage::{
 /// Start one with [`Leaf::query`] for a content type, or with [`leaves`](super::leaves) for any.
 /// Every read is per site, so [`site`](Self::site) is required. Filters add up with AND; the
 /// options that name a set (`ids`, `content_types`, `where_status`, `within`, `with_values`,
-/// `matching`) replace an earlier call; the last of `child_of`, `children_of`, `descendants_of` and
-/// `in_tree` wins.
+/// `matching`) replace an earlier call; the last of `child_of`, `children_of`, `children_of_any`, `descendants_of`
+/// and `in_tree` wins.
 pub struct LeafQuery<T> {
     spec: QuerySpec,
     convert: fn(Fields) -> T,
@@ -36,6 +37,129 @@ impl<T> std::fmt::Debug for LeafQuery<T> {
         f.debug_struct("LeafQuery")
             .field("spec", &self.spec)
             .finish_non_exhaustive()
+    }
+}
+
+// Child predicates share the field operators, without the parent query's selectors or terminals.
+macro_rules! field_filters {
+    () => {
+        /// The value of the index key equals `value`; on a multi-select any of its values.
+        #[must_use]
+        pub fn where_eq(self, key: impl Into<String>, value: impl Into<IndexValue>) -> Self {
+            self.filter(Filter::Eq(key.into(), value.into()))
+        }
+
+        /// The value of the index key is one of `values`.
+        #[must_use]
+        pub fn where_in<V: Into<IndexValue>>(
+            self,
+            key: impl Into<String>,
+            values: impl IntoIterator<Item = V>,
+        ) -> Self {
+            let values = values.into_iter().map(Into::into).collect();
+            self.filter(Filter::In(key.into(), values))
+        }
+
+        /// The value of the index key is greater than `value`.
+        #[must_use]
+        pub fn where_gt(self, key: impl Into<String>, value: impl Into<IndexValue>) -> Self {
+            self.filter(Filter::Gt(key.into(), value.into()))
+        }
+
+        /// The value of the index key is greater than or equal to `value`.
+        #[must_use]
+        pub fn where_gte(self, key: impl Into<String>, value: impl Into<IndexValue>) -> Self {
+            self.filter(Filter::Gte(key.into(), value.into()))
+        }
+
+        /// The value of the index key is less than `value`.
+        #[must_use]
+        pub fn where_lt(self, key: impl Into<String>, value: impl Into<IndexValue>) -> Self {
+            self.filter(Filter::Lt(key.into(), value.into()))
+        }
+
+        /// The value of the index key is less than or equal to `value`.
+        #[must_use]
+        pub fn where_lte(self, key: impl Into<String>, value: impl Into<IndexValue>) -> Self {
+            self.filter(Filter::Lte(key.into(), value.into()))
+        }
+
+        /// `low <= value AND value <= high` for the value of the index key.
+        #[must_use]
+        pub fn where_between(
+            self,
+            key: impl Into<String>,
+            low: impl Into<IndexValue>,
+            high: impl Into<IndexValue>,
+        ) -> Self {
+            self.filter(Filter::Between(key.into(), low.into(), high.into()))
+        }
+
+        /// The document has no value for the index key.
+        #[must_use]
+        pub fn where_null(self, key: impl Into<String>) -> Self {
+            self.filter(Filter::Null(key.into()))
+        }
+
+        /// The document has a value for the index key.
+        #[must_use]
+        pub fn where_not_null(self, key: impl Into<String>) -> Self {
+            self.filter(Filter::NotNull(key.into()))
+        }
+
+        /// The document refers to the leaf in the relation, link or rich text field with that key.
+        #[must_use]
+        pub fn where_rel(self, key: impl Into<String>, leaf: LeafId) -> Self {
+            self.filter(Filter::Rel {
+                field: Some(key.into()),
+                targets: vec![leaf],
+            })
+        }
+
+        /// The document refers to any of the leaves in the field with that key.
+        #[must_use]
+        pub fn where_rel_any(self, key: impl Into<String>, leaves: &[LeafId]) -> Self {
+            self.filter(Filter::Rel {
+                field: Some(key.into()),
+                targets: leaves.to_vec(),
+            })
+        }
+
+        /// The document refers to the asset in the field with that key.
+        #[must_use]
+        pub fn where_asset(self, key: impl Into<String>, asset: AssetId) -> Self {
+            self.filter(Filter::Asset {
+                field: Some(key.into()),
+                asset,
+            })
+        }
+
+        /// The document refers to the leaf anywhere, blocks and list items included.
+        #[must_use]
+        pub fn references_leaf(self, leaf: LeafId) -> Self {
+            self.filter(Filter::Rel {
+                field: None,
+                targets: vec![leaf],
+            })
+        }
+
+        /// The document refers to the asset anywhere, blocks and list items included.
+        #[must_use]
+        pub fn references_asset(self, asset: AssetId) -> Self {
+            self.filter(Filter::Asset { field: None, asset })
+        }
+    };
+}
+
+/// Field and reference predicates on a single child in [`LeafQuery::where_has_children`].
+pub struct ChildFilters(Vec<Filter>);
+
+impl ChildFilters {
+    field_filters!();
+
+    fn filter(mut self, filter: Filter) -> Self {
+        self.0.push(filter);
+        self
     }
 }
 
@@ -114,6 +238,13 @@ impl<T> LeafQuery<T> {
         self.child_of(ParentRef::Leaf(leaf))
     }
 
+    /// The direct children of any of these parents. Empty selects nothing. The 1,000-id
+    /// limit applies before deduplication. This does not replace [`within`](Self::within).
+    #[must_use]
+    pub fn children_of_any(self, parents: &[LeafId]) -> Self {
+        self.in_tree(TreeSet::ChildrenOfAny(parents.to_vec()))
+    }
+
     /// Every leaf below a leaf, at any depth, without the leaf itself.
     #[must_use]
     pub fn descendants_of(self, leaf: LeafId) -> Self {
@@ -135,110 +266,26 @@ impl<T> LeafQuery<T> {
         self
     }
 
-    /// The value of the index key equals `value`; on a multi-select any of its values.
-    #[must_use]
-    pub fn where_eq(self, key: impl Into<String>, value: impl Into<IndexValue>) -> Self {
-        self.filter(Filter::Eq(key.into(), value.into()))
-    }
+    field_filters!();
 
-    /// The value of the index key is one of `values`.
+    /// Only parents with a visible direct child of type `C` matching every predicate.
+    /// The child inherits this query's site, variant and read scope. An empty closure
+    /// (`|q| q`) tests for any such child. Separate calls may match different children.
+    ///
+    /// ```ignore
+    /// Leaf::<Product>::query().site("shop-en")
+    ///     .where_has_children::<Variant>(|q| q.where_eq("available", true).where_lt("price", 50.0))
+    ///     .paginate(&storage, 1, 12).await?;
+    /// ```
     #[must_use]
-    pub fn where_in<V: Into<IndexValue>>(
+    pub fn where_has_children<C: ContentType>(
         self,
-        key: impl Into<String>,
-        values: impl IntoIterator<Item = V>,
+        predicates: impl FnOnce(ChildFilters) -> ChildFilters,
     ) -> Self {
-        let values = values.into_iter().map(Into::into).collect();
-        self.filter(Filter::In(key.into(), values))
-    }
-
-    /// The value of the index key is greater than `value`.
-    #[must_use]
-    pub fn where_gt(self, key: impl Into<String>, value: impl Into<IndexValue>) -> Self {
-        self.filter(Filter::Gt(key.into(), value.into()))
-    }
-
-    /// The value of the index key is greater than or equal to `value`.
-    #[must_use]
-    pub fn where_gte(self, key: impl Into<String>, value: impl Into<IndexValue>) -> Self {
-        self.filter(Filter::Gte(key.into(), value.into()))
-    }
-
-    /// The value of the index key is less than `value`.
-    #[must_use]
-    pub fn where_lt(self, key: impl Into<String>, value: impl Into<IndexValue>) -> Self {
-        self.filter(Filter::Lt(key.into(), value.into()))
-    }
-
-    /// The value of the index key is less than or equal to `value`.
-    #[must_use]
-    pub fn where_lte(self, key: impl Into<String>, value: impl Into<IndexValue>) -> Self {
-        self.filter(Filter::Lte(key.into(), value.into()))
-    }
-
-    /// `low <= value AND value <= high` for the value of the index key.
-    #[must_use]
-    pub fn where_between(
-        self,
-        key: impl Into<String>,
-        low: impl Into<IndexValue>,
-        high: impl Into<IndexValue>,
-    ) -> Self {
-        self.filter(Filter::Between(key.into(), low.into(), high.into()))
-    }
-
-    /// The document has no value for the index key.
-    #[must_use]
-    pub fn where_null(self, key: impl Into<String>) -> Self {
-        self.filter(Filter::Null(key.into()))
-    }
-
-    /// The document has a value for the index key.
-    #[must_use]
-    pub fn where_not_null(self, key: impl Into<String>) -> Self {
-        self.filter(Filter::NotNull(key.into()))
-    }
-
-    /// The document refers to the leaf in the relation, link or rich text field with that key.
-    #[must_use]
-    pub fn where_rel(self, key: impl Into<String>, leaf: LeafId) -> Self {
-        self.filter(Filter::Rel {
-            field: Some(key.into()),
-            targets: vec![leaf],
+        self.filter(Filter::HasChildren {
+            content_type: C::HANDLE.to_owned(),
+            filters: predicates(ChildFilters(Vec::new())).0,
         })
-    }
-
-    /// The document refers to any of the leaves in the field with that key.
-    #[must_use]
-    pub fn where_rel_any(self, key: impl Into<String>, leaves: &[LeafId]) -> Self {
-        self.filter(Filter::Rel {
-            field: Some(key.into()),
-            targets: leaves.to_vec(),
-        })
-    }
-
-    /// The document refers to the asset in the field with that key.
-    #[must_use]
-    pub fn where_asset(self, key: impl Into<String>, asset: AssetId) -> Self {
-        self.filter(Filter::Asset {
-            field: Some(key.into()),
-            asset,
-        })
-    }
-
-    /// The document refers to the leaf anywhere, blocks and list items included.
-    #[must_use]
-    pub fn references_leaf(self, leaf: LeafId) -> Self {
-        self.filter(Filter::Rel {
-            field: None,
-            targets: vec![leaf],
-        })
-    }
-
-    /// The document refers to the asset anywhere, blocks and list items included.
-    #[must_use]
-    pub fn references_asset(self, asset: AssetId) -> Self {
-        self.filter(Filter::Asset { field: None, asset })
     }
 
     /// Working-draft reads only: the stored status is one of these.

@@ -91,6 +91,13 @@ pub enum Load {
 /// A filter of a query. Several filters are combined with AND.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Filter {
+    /// At least one direct child of this type satisfies every predicate.
+    HasChildren {
+        /// The child content type handle.
+        content_type: String,
+        /// Predicates on one child, evaluated on the parent query's site and variant.
+        filters: Vec<Filter>,
+    },
     /// The value of the index key equals the value; on a multi-select any of its values.
     Eq(String, IndexValue),
     /// The value of the index key is one of the values, at most 100.

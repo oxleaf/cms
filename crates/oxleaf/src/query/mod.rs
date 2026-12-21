@@ -35,7 +35,7 @@ mod scope;
 mod source;
 mod spec;
 
-pub use self::builder::LeafQuery;
+pub use self::builder::{ChildFilters, LeafQuery};
 pub use self::error::QueryError;
 pub use self::leaf::{Leaf, ancestors, by_path, leaves};
 pub use self::page::Page;
