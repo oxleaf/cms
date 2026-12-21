@@ -44,6 +44,12 @@ pub struct Change {
     /// For a breaking change: the lowest ID of the registered migrations that are newer than the
     /// snapshot and name the key in their `COVERS`.
     pub covered_by: Option<String>,
+    /// For a breaking change without `covered_by`: the lowest ID of the registered migrations that
+    /// the snapshot already lists and that name the key in their `COVERS`. Such a migration covers
+    /// nothing new, because the snapshot is the baseline, so the change stays without a migration
+    /// and this field only names the migration. Left out of the JSON when `None`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recorded_migration: Option<String>,
 }
 
 /// The changes between a snapshot and the running code, ascending by key.
@@ -70,7 +76,9 @@ impl SchemaDiff {
 /// Content types, blocks, field groups and their fields are compared by handle, so a rename shows
 /// as a removal plus an addition. A breaking change is covered by a registered migration that the
 /// snapshot does not list when one of its `COVERS` entries equals the change key, or ends in `*`
-/// and the key starts with the text before the `*`.
+/// and the key starts with the text before the `*`. A breaking change that nothing covers gets
+/// `recorded_migration` when a registered migration that the snapshot does list matches it the
+/// same way.
 #[must_use]
 pub fn diff(
     snapshot: &Snapshot,
@@ -92,25 +100,28 @@ pub fn diff(
 
     let mut changes = changes.0;
     changes.sort_by(|a, b| a.key.cmp(&b.key));
-    let newer: Vec<&MigrationInfo> = registered
+    let (recorded, newer): (Vec<&MigrationInfo>, Vec<&MigrationInfo>) = registered
         .iter()
-        .filter(|migration| !snapshot.migrations.contains(&migration.id))
-        .collect();
+        .partition(|migration| snapshot.migrations.contains(&migration.id));
     for change in &mut changes {
         if change.class == ChangeClass::Breaking {
-            change.covered_by = newer
-                .iter()
-                .filter(|migration| {
-                    migration
-                        .covers
-                        .iter()
-                        .any(|entry| covers(entry, &change.key))
-                })
-                .map(|migration| migration.id.clone())
-                .min();
+            change.covered_by = lowest_covering(&newer, &change.key);
+            if change.covered_by.is_none() {
+                change.recorded_migration = lowest_covering(&recorded, &change.key);
+            }
         }
     }
     SchemaDiff { changes }
+}
+
+/// The lowest ID of the migrations that name `key` in their `COVERS`.
+fn lowest_covering(migrations: &[&MigrationInfo], key: &str) -> Option<String> {
+    migrations
+        .iter()
+        .filter(|migration| migration.covers.iter().any(|entry| covers(entry, key)))
+        .map(|migration| &migration.id)
+        .min()
+        .cloned()
 }
 
 /// Whether a `COVERS` entry matches a change key.
@@ -131,6 +142,7 @@ impl Changes {
             class,
             reindex,
             covered_by: None,
+            recorded_migration: None,
         });
     }
 

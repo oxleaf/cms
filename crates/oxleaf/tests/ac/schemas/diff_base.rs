@@ -1,4 +1,5 @@
-//! The schema `DiffBase`, the content migration `C1` and the variants of the schema diff's checks.
+//! The schema `DiffBase`, the content migrations `C1` and `C2` and the variants of the schema diff's
+//! checks.
 //!
 //! `DiffBase` registers `Post` and `Person`, with the default site group `main` and the role
 //! `admin`. A variant is a module with a `configure` of its own: `DiffBase` with exactly the one
@@ -77,6 +78,16 @@ pub struct C1;
 impl ContentMigration for C1 {
     const ID: &'static str = "2026_02_01_000000_drop_summary";
     const COVERS: &'static [&'static str] = &["content-type.post.field.summary.removed"];
+    fn up(&self, _: &mut MigrationPlan) {}
+}
+
+/// A content migration that covers every change of the content type `post` and rewrites nothing.
+#[derive(Default)]
+pub struct C2;
+
+impl ContentMigration for C2 {
+    const ID: &'static str = "2026_02_02_000000_rework_posts";
+    const COVERS: &'static [&'static str] = &["content-type.post.*"];
     fn up(&self, _: &mut MigrationPlan) {}
 }
 

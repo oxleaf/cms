@@ -66,6 +66,9 @@ impl Command for SchemaDiffCommand {
         } else {
             console.line(diff_lines(&found));
         }
+        if let Some(hint) = baseline_hint(&self.path, &found) {
+            console.error(hint);
+        }
         Ok(if !found.uncovered().is_empty() {
             UNCOVERED
         } else if self.strict && !found.changes.is_empty() {
@@ -102,6 +105,9 @@ impl Command for SchemaSnapshotCommand {
                          the uncovered changes, or use --accept-breaking only if you have verified \
                          that no stored content needs a migration.", self.path
                     ));
+                    if let Some(hint) = baseline_hint(&self.path, &found) {
+                        console.error(hint);
+                    }
                     return Ok(UNCOVERED);
                 }
                 Some(found.changes.len())
@@ -203,7 +209,10 @@ fn diff_lines(found: &SchemaDiff) -> String {
         .map(|change| {
             let note = match (&change.class, &change.covered_by) {
                 (ChangeClass::Breaking, Some(id)) => format!(" (covered by {id})"),
-                (ChangeClass::Breaking, None) => " (no migration)".to_owned(),
+                (ChangeClass::Breaking, None) => match &change.recorded_migration {
+                    Some(id) => format!(" (no migration; {id} is already in the snapshot)"),
+                    None => " (no migration)".to_owned(),
+                },
                 (ChangeClass::Safe, _) if change.reindex => {
                     " (run oxleaf:index:rebuild)".to_owned()
                 }
@@ -220,6 +229,23 @@ fn diff_lines(found: &SchemaDiff) -> String {
         found.changes.len() - breaking
     ));
     lines.join("\n")
+}
+
+/// The snapshot records registrations. Only the database knows which IDs have already run.
+fn baseline_hint(path: &str, found: &SchemaDiff) -> Option<String> {
+    found
+        .changes
+        .iter()
+        .any(|change| change.recorded_migration.is_some())
+        .then(|| {
+            format!(
+                "Only migration IDs absent from the snapshot at {path} can cover new changes.\n\
+                 If the migration was released or applied to any database, add a new migration with \
+                 a new ID. Restoring a snapshot does not rerun an applied migration.\n\
+                 Otherwise, restore the original snapshot, extend the migration, then write a new \
+                 snapshot."
+            )
+        })
 }
 
 fn diff_json(path: &str, found: &SchemaDiff) -> Value {
@@ -250,6 +276,15 @@ mod tests {
             class,
             reindex,
             covered_by: covered_by.map(str::to_owned),
+            recorded_migration: None,
+        }
+    }
+
+    /// A breaking change without a migration whose key a migration the snapshot lists covers.
+    fn recorded(key: &str, id: &str) -> Change {
+        Change {
+            recorded_migration: Some(id.to_owned()),
+            ..change(key, ChangeClass::Breaking, false, None)
         }
     }
 
@@ -266,6 +301,7 @@ mod tests {
                 ),
                 change("c.added", ChangeClass::Safe, false, None),
                 change("d.indexed-added", ChangeClass::Safe, true, None),
+                recorded("e.removed", "2026_y"),
             ],
         };
 
@@ -275,9 +311,24 @@ mod tests {
              breaking  b.narrowed.option.video (covered by 2026_x)\n\
              safe      c.added\n\
              safe      d.indexed-added (run oxleaf:index:rebuild)\n\
-             Changes: 4 (breaking: 2, without a migration: 1, safe: 2)"
+             breaking  e.removed (no migration; 2026_y is already in the snapshot)\n\
+             Changes: 5 (breaking: 3, without a migration: 2, safe: 2)"
         );
         assert_eq!(diff_lines(&SchemaDiff::default()), "No changes.");
+    }
+
+    #[test]
+    fn the_baseline_hint_comes_only_with_a_recorded_migration() {
+        let plain = SchemaDiff {
+            changes: vec![change("a.removed", ChangeClass::Breaking, false, None)],
+        };
+        let found = SchemaDiff {
+            changes: vec![recorded("a.removed", "2026_y")],
+        };
+
+        assert_eq!(baseline_hint("s.json", &plain), None);
+        assert_eq!(baseline_hint("s.json", &SchemaDiff::default()), None);
+        assert!(baseline_hint("s.json", &found).is_some());
     }
 
     #[test]
@@ -290,6 +341,24 @@ mod tests {
             diff_json("s.json", &found).to_string(),
             "{\"path\":\"s.json\",\"changes\":[{\"key\":\"a.removed\",\"class\":\"breaking\",\
              \"reindex\":false,\"covered_by\":null}],\"breaking\":1,\"uncovered\":1}"
+        );
+    }
+
+    #[test]
+    fn the_json_names_a_recorded_migration_only_where_there_is_one() {
+        let found = SchemaDiff {
+            changes: vec![
+                change("a.removed", ChangeClass::Breaking, false, None),
+                recorded("b.removed", "2026_y"),
+            ],
+        };
+
+        assert_eq!(
+            diff_json("s.json", &found).to_string(),
+            "{\"path\":\"s.json\",\"changes\":[{\"key\":\"a.removed\",\"class\":\"breaking\",\
+             \"reindex\":false,\"covered_by\":null},{\"key\":\"b.removed\",\"class\":\"breaking\",\
+             \"reindex\":false,\"covered_by\":null,\"recorded_migration\":\"2026_y\"}],\
+             \"breaking\":2,\"uncovered\":2}"
         );
     }
 

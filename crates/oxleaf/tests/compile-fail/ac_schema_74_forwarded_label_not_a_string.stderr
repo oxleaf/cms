@@ -1,0 +1,5 @@
+error: labels take language = "text" pairs
+  --> tests/compile-fail/ac_schema_74_forwarded_label_not_a_string.rs:23:17
+   |
+23 | product_blocks!(42);
+   |                 ^^

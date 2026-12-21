@@ -541,6 +541,90 @@ fn ce_23_label_pairs() {
     }
 }
 
+/// A value inside `depth` invisible groups, the way a declarative macro hands a `$text:literal` or
+/// `$text:expr` fragment to a derive: one group per macro the value went through.
+fn forwarded(value: &proc_macro2::TokenStream, depth: usize) -> proc_macro2::TokenStream {
+    (0..depth).fold(value.clone(), |inner, _| {
+        proc_macro2::TokenTree::from(proc_macro2::Group::new(proc_macro2::Delimiter::None, inner))
+            .into()
+    })
+}
+
+/// The expansions of the five places that take `language = "text"` pairs (`#[label]`,
+/// `#[label_plural]`, `#[help]`, a tab and a picker group), each with `value` as the text of its
+/// one pair.
+fn every_pair_with(value: &proc_macro2::TokenStream) -> Vec<syn::Result<proc_macro2::TokenStream>> {
+    let label: DeriveInput = parse_quote!(
+        struct Page {
+            #[label(nl = #value)]
+            title: String,
+        }
+    );
+    let label_plural: DeriveInput = parse_quote!(
+        #[label_plural(nl = #value)]
+        struct Page {
+            title: String,
+        }
+    );
+    let help: DeriveInput = parse_quote!(
+        struct Page {
+            #[help(nl = #value)]
+            title: String,
+        }
+    );
+    let tab: DeriveInput = parse_quote!(
+        #[tabs(main(nl = #value))]
+        struct Page {
+            title: String,
+        }
+    );
+    let group: DeriveInput = parse_quote!(
+        #[picker(product(nl = #value))]
+        enum ProductBlock {
+            #[picker(product)]
+            Teaser(Teaser),
+        }
+    );
+    vec![
+        expand::content_type(&label),
+        expand::content_type(&label_plural),
+        expand::content_type(&help),
+        expand::content_type(&tab),
+        expand::block_set(&group),
+    ]
+}
+
+#[test]
+fn ce_23_a_forwarded_string_literal_is_the_text_at_any_depth() {
+    for depth in [0, 1, 2, 3] {
+        let value = forwarded(&quote::quote!("Titel"), depth);
+        for expansion in every_pair_with(&value) {
+            let tokens = expansion
+                .unwrap_or_else(|error| panic!("depth {depth}: {error}"))
+                .to_string();
+            assert!(tokens.contains("\"Titel\""), "depth {depth}: {tokens}");
+        }
+    }
+}
+
+#[test]
+fn ce_23_a_forwarded_value_that_is_not_a_string_literal_is_rejected() {
+    let message = r#"labels take language = "text" pairs"#;
+    for value in [
+        quote::quote!(1),
+        quote::quote!(TITLE),
+        quote::quote!(("Titel")),
+        quote::quote!(concat!("Ti", "tel")),
+        quote::quote!(-1),
+    ] {
+        for depth in [1, 2] {
+            for expansion in every_pair_with(&forwarded(&value, depth)) {
+                assert_eq!(error(expansion), message, "{value} at depth {depth}");
+            }
+        }
+    }
+}
+
 #[test]
 fn ce_26_keyed_fields_of_a_block() {
     assert_eq!(
