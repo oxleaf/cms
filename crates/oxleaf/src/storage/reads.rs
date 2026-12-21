@@ -40,6 +40,32 @@ pub(crate) async fn resolve_path(
     .await
 }
 
+pub(crate) async fn resolve_paths(
+    exec: &mut Exec<'_>,
+    site: &str,
+    paths: &[&str],
+    variant: Variant,
+) -> Result<Vec<StoredLeaf>, StorageError> {
+    let mut paths = paths.to_vec();
+    paths.sort_unstable();
+    paths.dedup();
+    let mut leaves = Vec::with_capacity(paths.len());
+    for batch in paths.chunks(super::limits::MAX_IDS) {
+        let mut st = super::find::Statement::new(exec.backend());
+        let site = st.bind(site.to_owned());
+        let paths = super::find::in_list(
+            &mut st,
+            "c.path",
+            batch.iter().map(|path| (*path).to_owned()),
+        );
+        let sql = stored_sql(&format!("c.site = {site} AND {paths}"), variant);
+        for row in exec.fetch_all::<StoredRow>(&sql, st.binds).await? {
+            leaves.push(row.into_leaf(variant)?);
+        }
+    }
+    Ok(leaves)
+}
+
 pub(crate) async fn load(
     exec: &mut Exec<'_>,
     leaf: LeafId,
@@ -64,6 +90,14 @@ async fn stored_leaf(
     binds: Vec<Value<'_>>,
     variant: Variant,
 ) -> Result<Option<StoredLeaf>, StorageError> {
+    let sql = stored_sql(condition, variant);
+    exec.fetch_optional::<StoredRow>(&sql, binds)
+        .await?
+        .map(|row| row.into_leaf(variant))
+        .transpose()
+}
+
+fn stored_sql(condition: &str, variant: Variant) -> String {
     let (copy, visible) = match variant {
         Variant::Draft => ("dd", "dd.leaf_id IS NOT NULL"),
         Variant::Live => (
@@ -71,21 +105,11 @@ async fn stored_leaf(
             "dl.leaf_id IS NOT NULL AND c.state = 'enabled' AND c.reachable",
         ),
     };
-    let sql = format!(
+    format!(
         "SELECT {SUMMARY_COLUMNS}, {copy}.body AS body, {copy}.hash AS doc_hash, \
          {copy}.written_at AS written_at {SUMMARY_FROM} \
          WHERE {condition} AND NOT c.trashed AND {visible}"
-    );
-    let Some(row) = exec.fetch_optional::<StoredRow>(&sql, binds).await? else {
-        return Ok(None);
-    };
-    Ok(Some(StoredLeaf {
-        summary: row.summary,
-        variant,
-        document: Document::from_value(row.body)?,
-        hash: row.hash,
-        written_at: row.written_at,
-    }))
+    )
 }
 
 /// A row of a summary with one stored copy.
@@ -94,6 +118,18 @@ struct StoredRow {
     body: serde_json::Value,
     hash: String,
     written_at: Timestamp,
+}
+
+impl StoredRow {
+    fn into_leaf(self, variant: Variant) -> Result<StoredLeaf, StorageError> {
+        Ok(StoredLeaf {
+            summary: self.summary,
+            variant,
+            document: Document::from_value(self.body)?,
+            hash: self.hash,
+            written_at: self.written_at,
+        })
+    }
 }
 
 impl FromRow for StoredRow {

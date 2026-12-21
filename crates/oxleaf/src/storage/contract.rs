@@ -43,6 +43,31 @@ pub trait StorageRead: Send + Sync {
         path: &str,
         variant: Variant,
     ) -> Result<Option<StoredLeaf>, StorageError>;
+    /// The distinct paths that resolve on one site, with the visibility rules of
+    /// [`resolve_path`](StorageRead::resolve_path). Results are in no particular order.
+    /// Both built-in backends read the paths in batches.
+    ///
+    /// # Errors
+    ///
+    /// As [`resolve_path`](StorageRead::resolve_path).
+    async fn resolve_paths(
+        &self,
+        site: &str,
+        paths: &[&str],
+        variant: Variant,
+    ) -> Result<Vec<StoredLeaf>, StorageError> {
+        let mut leaves = Vec::new();
+        for path in paths
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>()
+        {
+            if let Some(leaf) = self.resolve_path(site, path, variant).await? {
+                leaves.push(leaf);
+            }
+        }
+        Ok(leaves)
+    }
     /// One leaf on a site with the document of `variant`, or `None`, with the visibility rules of
     /// [`resolve_path`](StorageRead::resolve_path).
     ///

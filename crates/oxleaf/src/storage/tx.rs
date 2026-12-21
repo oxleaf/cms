@@ -617,6 +617,16 @@ impl StorageRead for Tx {
         reads::resolve_path(&mut exec, site, path, variant).await
     }
 
+    async fn resolve_paths(
+        &self,
+        site: &str,
+        paths: &[&str],
+        variant: Variant,
+    ) -> Result<Vec<StoredLeaf>, StorageError> {
+        let mut state = self.state.lock().await;
+        reads::resolve_paths(&mut state.exec(true), site, paths, variant).await
+    }
+
     async fn load(
         &self,
         leaf: LeafId,
