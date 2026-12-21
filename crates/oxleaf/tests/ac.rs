@@ -83,6 +83,8 @@ mod install;
 mod l10n;
 #[path = "ac/ltree.rs"]
 mod ltree;
+#[path = "ac/make.rs"]
+mod make;
 #[path = "ac/mcp.rs"]
 mod mcp;
 #[path = "ac/migr.rs"]

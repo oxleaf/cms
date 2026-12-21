@@ -1,4 +1,4 @@
-//! Developer commands for the source layouts produced by the starter and by oxleaf:install.
+//! Developer commands for starter, installed and custom layouts.
 //! The compiled app is the source of the schema. Rebuild it before generating either output.
 
 use std::fs;
@@ -12,12 +12,17 @@ use laravel::time::ToSpan as _;
 use serde_json::json;
 
 use super::{schema, types};
+use crate::delivery::Delivery;
+use crate::install::{Frontend, Renderer, frontend};
 use crate::schema::SchemaDescription;
 
 #[derive(clap::Args, Debug)]
 struct Options {
     /// A PascalCase Rust name. Omit it for a prompt in an interactive terminal.
     name: Option<String>,
+    /// Create only the declaration and template, then show how to register them.
+    #[arg(long)]
+    standalone: bool,
     /// List the affected files without writing or rebuilding.
     #[arg(long)]
     dry_run: bool,
@@ -88,17 +93,24 @@ async fn run(kind: Kind, mut options: Options, console: &mut Console) -> laravel
         generate(&config.app.base_path, kind, &options, &schema).await
     };
     match result {
-        Ok(files) => {
+        Ok(report) => {
             if options.json {
-                console.line(json!({"dry_run": options.dry_run, "files": files}).to_string());
+                let mut output = json!({"dry_run": options.dry_run, "files": report.files});
+                if !report.manual_steps.is_empty() {
+                    output["manual_steps"] = json!(report.manual_steps);
+                }
+                console.line(output.to_string());
             } else {
                 let action = if options.dry_run {
                     "Would write"
                 } else {
                     "Wrote"
                 };
-                for file in files {
+                for file in report.files {
                     console.line(format!("{action} {file}"));
+                }
+                for step in report.manual_steps {
+                    console.line(format!("- {step}"));
                 }
             }
             Ok(0)
@@ -120,12 +132,18 @@ async fn run(kind: Kind, mut options: Options, console: &mut Console) -> laravel
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct Report {
+    files: Vec<String>,
+    manual_steps: Vec<String>,
+}
+
 async fn generate(
     root: &Path,
     kind: Kind,
     options: &Options,
     schema: &SchemaDescription,
-) -> Result<Vec<String>, String> {
+) -> Result<Report, String> {
     let name = options
         .name
         .as_deref()
@@ -141,17 +159,30 @@ async fn generate(
         root,
         files: Vec::new(),
     };
-    plan.model(kind, name, &handle)?;
-    let needs_types = plan.renderer(kind, name, &handle)?;
+    plan.model(kind, name, &handle, options.standalone)?;
+    let target = if options.standalone {
+        Target::registered(root).await?
+    } else {
+        Target::standard(root)?
+    };
+    plan.renderer(kind, name, &handle, target, options.standalone)?;
     let sources = plan.files.len();
-    plan.output(schema::DEFAULT_PATH)?;
-    if needs_types {
-        plan.output(types::DEFAULT_OUT)?;
-    }
+    let manual_steps = if options.standalone {
+        registration_steps(kind, name, &handle, target)
+    } else {
+        plan.output(schema::DEFAULT_PATH)?;
+        if target != Target::Views {
+            plan.output(types::DEFAULT_OUT)?;
+        }
+        Vec::new()
+    };
     if !options.dry_run {
         plan.apply(sources).await?;
     }
-    Ok(plan.files.into_iter().map(|file| file.path).collect())
+    Ok(Report {
+        files: plan.files.into_iter().map(|file| file.path).collect(),
+        manual_steps,
+    })
 }
 
 fn handle(name: &str) -> Result<String, String> {
@@ -189,9 +220,91 @@ struct Change {
     after: String,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Vue,
+    React,
+    Views,
+}
+
+impl Target {
+    fn standard(root: &Path) -> Result<Self, String> {
+        let vue = root.join("resources/js/pages/Page.vue").is_file();
+        let react = root.join("resources/js/pages/Page.tsx").is_file();
+        let views = root.join("resources/views/page.html").is_file();
+        match (vue, react, views) {
+            (true, false, false) => Ok(Self::Vue),
+            (false, true, false) => Ok(Self::React),
+            (false, false, true) => Ok(Self::Views),
+            _ => Err("Expected one Page.vue, Page.tsx or page.html in the standard layout. Use --standalone for a custom layout.".into()),
+        }
+    }
+
+    async fn registered(root: &Path) -> Result<Self, String> {
+        let delivery = laravel::resolve::<Delivery>()
+            .await
+            .map_err(|error| error.to_string())?;
+        match delivery
+            .renderer()
+            .and_then(|renderer| Renderer::of(renderer.name()))
+        {
+            Some(Renderer::Templates) => Ok(Self::Views),
+            Some(Renderer::Components) => match frontend(read(root, "package.json")?.as_deref()) {
+                Frontend::Vue => Ok(Self::Vue),
+                Frontend::React => Ok(Self::React),
+                Frontend::Unknown => {
+                    Err("Expected exactly one of vue or react in package.json.".into())
+                }
+            },
+            None => Err("Standalone generation requires a built-in renderer.".into()),
+        }
+    }
+}
+
+fn registration_steps(kind: Kind, name: &str, handle: &str, target: Target) -> Vec<String> {
+    let module = name.snake();
+    let mut steps = vec![format!(
+        "In your content module, add `mod {module};` and `pub use {module}::{name};`."
+    )];
+    match kind {
+        Kind::ContentType => {
+            steps.push(format!(
+                "Register `ox.content_type::<{name}>();` in your site configuration."
+            ));
+            steps.push(format!(
+                "Allow {name} in the parent's children list or assign it to a panel."
+            ));
+            if target != Target::Views {
+                steps.push(format!("Make sure your page resolver loads {name}."));
+            }
+        }
+        Kind::Block => {
+            steps.push(format!(
+                "Add `{name}({name})` to each BlockSet that should offer it and choose a picker group if needed."
+            ));
+            if target != Target::Views {
+                steps.push(format!(
+                    "Map \"{handle}\" to {name} in the client and server block maps."
+                ));
+            }
+        }
+    }
+    steps.push("Run `cargo run -- oxleaf:schema:snapshot` after registration.".into());
+    if target != Target::Views {
+        steps.push("Run `cargo run -- oxleaf:types` to update the TypeScript declarations.".into());
+    }
+    steps
+}
+
 impl Plan<'_> {
-    fn model(&mut self, kind: Kind, name: &str, handle: &str) -> Result<(), String> {
-        let modular = self.root.join("src/content/mod.rs").is_file();
+    fn model(
+        &mut self,
+        kind: Kind,
+        name: &str,
+        handle: &str,
+        standalone: bool,
+    ) -> Result<(), String> {
+        let modular = standalone || self.root.join("src/content/mod.rs").is_file();
         let parent = if modular { "super::" } else { "" };
         let label = crate::schema::humanize(handle);
         let plural = label.plural();
@@ -201,6 +314,9 @@ impl Plan<'_> {
             format!("#[label_plural(en = \"{plural}\")]\n")
         };
         let declaration = match kind {
+            Kind::ContentType if standalone => format!(
+                "#[derive(ContentType)]\n{plural_label}pub struct {name} {{\n    #[field(required, max = 120)]\n    pub title: String,\n}}\n"
+            ),
             Kind::ContentType if modular => format!(
                 r#"#[derive(ContentType)]
 {plural_label}#[tabs(content(en = "Content", nl = "Inhoud"), seo(en = "SEO"))]
@@ -230,6 +346,9 @@ pub struct {name} {{
                 format!("src/content/{module}.rs"),
                 format!("use oxleaf::prelude::*;\n\n{declaration}"),
             )?;
+            if standalone {
+                return Ok(());
+            }
             let index = self.edit("src/content/mod.rs")?;
             module_item(index, "mod ", &module, ";")?;
             module_item(index, "pub use ", &module, &format!("::{name};"))?;
@@ -263,7 +382,7 @@ pub struct {name} {{
                 let offset = source[start..]
                     .split_once("\n}")
                     .and_then(|(body, _)| body.find(picker))
-                    .ok_or("Expected the content picker of PageBlock in src/content/blocks.rs. Wire this custom layout by hand.")?;
+                    .ok_or("Expected the content picker of PageBlock in src/content/blocks.rs. Use --standalone to register the files by hand.")?;
                 source.insert_str(
                     start + offset,
                     &format!("{picker}\n    {name}(super::{name}),"),
@@ -278,15 +397,18 @@ pub struct {name} {{
         Ok(())
     }
 
-    fn renderer(&mut self, kind: Kind, name: &str, handle: &str) -> Result<bool, String> {
-        let vue = self.root.join("resources/js/pages/Page.vue").is_file();
-        let react = self.root.join("resources/js/pages/Page.tsx").is_file();
-        let views = self.root.join("resources/views/page.html").is_file();
-        if [vue, react, views].into_iter().filter(|v| *v).count() != 1 {
-            return Err("Expected one Page.vue, Page.tsx or page.html in the standard layout. Wire a custom renderer by hand.".into());
-        }
-        if views {
+    fn renderer(
+        &mut self,
+        kind: Kind,
+        name: &str,
+        handle: &str,
+        target: Target,
+        standalone: bool,
+    ) -> Result<(), String> {
+        let vue = target == Target::Vue;
+        if target == Target::Views {
             let (folder, template) = match kind {
+                Kind::ContentType if standalone => ("", include_str!("make/standalone.html")),
                 Kind::ContentType => ("", include_str!("../install/scaffold/page.html")),
                 Kind::Block => ("blocks/", include_str!("../install/scaffold/text.html")),
             };
@@ -294,14 +416,21 @@ pub struct {name} {{
                 format!("resources/views/{folder}{handle}.html"),
                 template.into(),
             )?;
-            return Ok(false);
+            return Ok(());
         }
         let extension = if vue { "vue" } else { "tsx" };
-        let starter = self
-            .root
-            .join(format!("resources/js/components/SiteLayout.{extension}"))
-            .is_file();
+        let starter = !standalone
+            && self
+                .root
+                .join(format!("resources/js/components/SiteLayout.{extension}"))
+                .is_file();
         let (folder, template) = match (kind, vue) {
+            (Kind::ContentType, true) if standalone => {
+                ("pages", include_str!("make/Standalone.vue"))
+            }
+            (Kind::ContentType, false) if standalone => {
+                ("pages", include_str!("make/Standalone.tsx"))
+            }
             (Kind::ContentType, true) if starter => ("pages", include_str!("make/Page.vue")),
             (Kind::ContentType, false) if starter => ("pages", include_str!("make/Page.tsx")),
             (Kind::ContentType, true) => ("pages", include_str!("../install/scaffold/Page.vue")),
@@ -314,7 +443,7 @@ pub struct {name} {{
             .replace("function Text(", &format!("function {name}View("))
             .replace("<\"page\">", &format!("<\"{handle}\">"))
             .replace("<\"text\">", &format!("<\"{handle}\">"));
-        if kind == Kind::Block {
+        if kind == Kind::Block && !standalone {
             if starter {
                 let class = if vue { "class" } else { "className" };
                 component = component.replace(" />", &format!(" {class}=\"rich-text\" />"));
@@ -359,7 +488,7 @@ pub struct {name} {{
             format!("resources/js/{folder}/{name}.{extension}"),
             component,
         )?;
-        Ok(true)
+        Ok(())
     }
 
     fn create(&mut self, path: String, after: String) -> Result<(), String> {
@@ -378,8 +507,9 @@ pub struct {name} {{
         if let Some(index) = self.files.iter().position(|file| file.path == path) {
             return Ok(&mut self.files[index].after);
         }
-        let source = read(self.root, path)?
-            .ok_or_else(|| format!("Missing {path}. Wire this custom layout by hand."))?;
+        let source = read(self.root, path)?.ok_or_else(|| {
+            format!("Missing {path}. Use --standalone to register the files by hand.")
+        })?;
         self.files.push(Change {
             path: path.into(),
             before: Some(source.clone()),
@@ -448,7 +578,7 @@ fn insertion_point(source: &str, path: &str, marker: &str) -> Result<usize, Stri
     });
     let Some((at, _)) = matches.next().filter(|_| matches.next().is_none()) else {
         return Err(format!(
-            "Expected one '{marker}' in {path}. Wire this custom layout by hand."
+            "Expected one '{marker}' in {path}. Use --standalone to register the files by hand."
         ));
     };
     Ok(at + marker.len())
@@ -485,7 +615,7 @@ fn module_item(
     }
     let Some(end) = after.filter(|_| page) else {
         return Err(format!(
-            "Expected '{prefix}page' in src/content/mod.rs. Wire this custom layout by hand."
+            "Expected '{prefix}page' in src/content/mod.rs. Use --standalone to register the files by hand."
         ));
     };
     if let Some(at) = before {
@@ -634,6 +764,7 @@ mod tests {
         Options {
             name: Some(name.into()),
             dry_run,
+            standalone: false,
             json: true,
         }
     }
@@ -730,11 +861,12 @@ mod tests {
             let processes = process::fake()
                 .with("cargo *", generated)
                 .prevent_stray_processes();
-            let files = generate(root, Kind::ContentType, &options("NewsItem", true), &schema)
+            let report = generate(root, Kind::ContentType, &options("NewsItem", true), &schema)
                 .await
                 .expect("preview");
             assert!(
-                files
+                report
+                    .files
                     .iter()
                     .any(|path| path == "resources/js/pages/NewsItem.vue")
             );
@@ -748,7 +880,7 @@ mod tests {
             )
             .await
             .expect("apply");
-            assert_eq!(files, applied);
+            assert_eq!(report, applied);
             assert!(
                 read(root, "src/content/page.rs")
                     .unwrap()
@@ -845,10 +977,10 @@ mod tests {
                 );
                 put(root, &format!("resources/js/pages/Page.{extension}"), "");
                 put(root, &format!("resources/js/blocks/Text.{extension}"), "");
-                let files = generate(root, Kind::Block, &options("EventSummary", false), &schema)
+                let report = generate(root, Kind::Block, &options("EventSummary", false), &schema)
                     .await
                     .expect("block");
-                assert!(files.contains(&"resources/js/blocks.ts".into()));
+                assert!(report.files.contains(&"resources/js/blocks.ts".into()));
                 let map = read(root, "resources/js/blocks.ts").unwrap().unwrap();
                 for component in ["Text", "EventSummary"] {
                     assert!(
@@ -888,7 +1020,8 @@ mod tests {
                 root,
                 files: Vec::new(),
             };
-            plan.renderer(kind, name, &handle(name).unwrap()).unwrap();
+            plan.renderer(kind, name, &handle(name).unwrap(), Target::React, false)
+                .unwrap();
             let component = &plan.files.last().unwrap().after;
             assert!(
                 !component.contains(&format!("function {name}(")),
@@ -912,11 +1045,15 @@ mod tests {
             let processes = process::fake()
                 .with("cargo *", generated)
                 .prevent_stray_processes();
-            let files = generate(root, Kind::Block, &options("PromoCard", false), &schema)
+            let report = generate(root, Kind::Block, &options("PromoCard", false), &schema)
                 .await
                 .expect("block");
-            assert!(files.contains(&"resources/views/blocks/promo-card.html".into()));
-            assert!(!files.contains(&types::DEFAULT_OUT.into()));
+            assert!(
+                report
+                    .files
+                    .contains(&"resources/views/blocks/promo-card.html".into())
+            );
+            assert!(!report.files.contains(&types::DEFAULT_OUT.into()));
             let registration = read(root, "src/oxleaf.rs").unwrap().unwrap();
             assert!(registration.contains("PromoCard(PromoCard)"));
             assert!(registration.contains("pub struct PromoCard"));

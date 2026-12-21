@@ -30,7 +30,22 @@ Omit the name and `--json` to enter the name interactively. The type becomes a c
 The block joins PageBlock. After a bare Inertia install,
 pass the `blocks` export from `resources/js/blocks.ts` to `oxleafInertia({ blocks })` in Vue
 or `<OxleafInertia blocks={blocks} …>` in React in both client and SSR setup. The starters
-already do this. If the app has a custom layout, register the new model and renderer by hand.
+already do this.
+
+For a custom layout, pass `--standalone` to either command. These examples preview both
+file paths and the manual registration steps.
+
+```sh
+cargo run -- oxleaf:make:content-type NewsItem --standalone --dry-run --json
+cargo run -- oxleaf:make:block PromoCard --standalone --dry-run
+```
+
+Omit `--dry-run` to create a Rust module in `src/content/` and a matching template in
+`resources/views/` or component in `resources/js/`. The app's registered renderer determines
+which to use. For Inertia, list exactly one of `vue` and `react` in `package.json`.
+A standalone content type starts with a title. A block starts with a rich text body.
+The command refuses to overwrite either file. Follow the printed steps (`manual_steps` in JSON) to register the model,
+connect its renderer and regenerate the snapshot and any TypeScript declarations.
 
 ## Site interface text
 
