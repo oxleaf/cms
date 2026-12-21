@@ -467,6 +467,10 @@ impl PropsBuilder {
                 None
             },
             routes,
+            route_patterns: self
+                .delivery
+                .route_table()
+                .captured_routes(site, &summary.content_type),
         }
     }
 

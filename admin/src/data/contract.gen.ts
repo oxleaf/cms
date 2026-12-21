@@ -4399,6 +4399,10 @@ export namespace ReadLeafGetOutput {
    */
   publish_at: (string | null)
   /**
+   * The parent's literal route that this leaf takes precedence over at the draft slug.
+   */
+  route_clash?: (string | null)
+  /**
    * The pending schedule; `null` when nothing is scheduled.
    */
   schedule: (ScheduleInfo | null)

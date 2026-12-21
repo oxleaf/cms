@@ -99,6 +99,11 @@ impl ReadCx<'_> {
         &self.runtime.sites
     }
 
+    /// The route configuration registered at boot, also available outside a request.
+    pub(crate) fn delivery(&self) -> &crate::delivery::Delivery {
+        &self.runtime.delivery
+    }
+
     /// Permission evaluation.
     #[must_use]
     pub fn access(&self) -> &Access {

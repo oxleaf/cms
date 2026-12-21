@@ -185,6 +185,9 @@ pub struct LeafDetail {
     pub title_site: String,
     /// The working draft's slug; `null` without a document on this site.
     pub slug: Option<String>,
+    /// The parent's literal route that this leaf takes precedence over at the draft slug.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route_clash: Option<String>,
     /// The localization's current path; `null` without a document on this site.
     pub path: Option<String>,
     /// The absolute URL of a routable leaf that is enabled on the site, else `null`.
@@ -420,6 +423,16 @@ impl Read for LeafGet {
         let lifecycle = Lifecycle::of(&head, schedule.as_ref());
         let mut summary = row(cx, site, &head, has_children);
         with_schedule(&mut summary, schedule.as_ref());
+        let route_clash = match &draft {
+            Some(draft)
+                if schema
+                    .content_type(&head.content_type)
+                    .is_some_and(|def| def.routable) =>
+            {
+                crate::delivery::route_clash(cx, site, summary.parent, &draft.document.slug).await?
+            }
+            _ => None,
+        };
         Ok(LeafDetail {
             leaf: summary.leaf,
             site: summary.site,
@@ -429,6 +442,7 @@ impl Read for LeafGet {
             title: summary.title,
             title_site: summary.title_site,
             slug: draft.map(|draft| draft.document.slug),
+            route_clash,
             path: summary.path,
             url: summary.url,
             status: summary.status,

@@ -264,6 +264,46 @@ fn site_of<'a>(cx: &'a ReadCx<'_>, handle: &Handle) -> Result<&'a Site, Error> {
         .ok_or_else(|| Error::not_found("site", handle.as_str()))
 }
 
+/// A real child takes precedence over a literal route on its parent. Only look up the
+/// parent when some route on this site could actually match the proposed slug.
+pub(crate) async fn route_clash(
+    cx: &ReadCx<'_>,
+    site: &Site,
+    parent: Option<LeafId>,
+    slug: &str,
+) -> Result<Option<String>, Error> {
+    let Some(parent) = parent else {
+        return Ok(None);
+    };
+    let table = cx.delivery().route_table();
+    if !table
+        .types
+        .iter()
+        .flat_map(|routes| &routes.routes)
+        .any(|route| route.matches_slug(site, slug))
+    {
+        return Ok(None);
+    }
+    if !cx
+        .access()
+        .leaf_actions(cx.principal(), parent, site.handle())
+        .await?
+        .contains(&LeafAction::View)
+    {
+        return Ok(None);
+    }
+    let Some(owner) = cx.storage().head(parent, site.handle()).await? else {
+        return Ok(None);
+    };
+    let route = table.of(&owner.content_type).and_then(|routes| {
+        routes
+            .routes
+            .iter()
+            .find(|route| route.matches_slug(site, slug))
+    });
+    Ok(route.map(|route| route.name.clone()))
+}
+
 /// A service of the running app's container.
 async fn service<T: Send + Sync + 'static>() -> Result<Arc<T>, Error> {
     laravel::resolve::<T>()

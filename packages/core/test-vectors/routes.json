@@ -1,0 +1,175 @@
+[
+  {
+    "name": "mixed",
+    "href": "/nl/stoel",
+    "pattern": "kleur/{tone}/p{page:int}",
+    "params": {
+      "tone": "blue-2",
+      "page": 3
+    },
+    "expected": "/nl/stoel/kleur/blue-2/p3"
+  },
+  {
+    "name": "root",
+    "href": "/",
+    "pattern": "p{page:int}",
+    "params": {
+      "page": 0
+    },
+    "expected": "/p0"
+  },
+  {
+    "name": "prefix-root",
+    "href": "/nl/",
+    "pattern": "p{page:int}",
+    "params": {
+      "page": "17"
+    },
+    "expected": "/nl/p17"
+  },
+  {
+    "name": "explicit-slug",
+    "href": "/shop",
+    "pattern": "{slug:slug}.html",
+    "params": {
+      "slug": "red-chair"
+    },
+    "expected": "/shop/red-chair.html"
+  },
+  {
+    "name": "integer-slug",
+    "href": "/shop",
+    "pattern": "{slug}",
+    "params": {
+      "slug": 347
+    },
+    "expected": "/shop/347"
+  },
+  {
+    "name": "preserve-encoded-owner",
+    "href": "/a%20b",
+    "pattern": "p{page:int}",
+    "params": {
+      "page": 5,
+      "extra": 1
+    },
+    "expected": "/a%20b/p5"
+  },
+  {
+    "name": "large",
+    "href": "/shop",
+    "pattern": "{id:int}",
+    "params": {
+      "id": "999999999999999999"
+    },
+    "expected": "/shop/999999999999999999"
+  },
+  {
+    "name": "overlong",
+    "href": "/shop",
+    "pattern": "{id:int}",
+    "params": {
+      "id": "1000000000000000000"
+    },
+    "expected": null
+  },
+  {
+    "name": "padded",
+    "href": "/shop",
+    "pattern": "{id:int}",
+    "params": {
+      "id": "02"
+    },
+    "expected": null
+  },
+  {
+    "name": "zero-padded",
+    "href": "/shop",
+    "pattern": "{id:int}",
+    "params": {
+      "id": "00"
+    },
+    "expected": null
+  },
+  {
+    "name": "negative",
+    "href": "/shop",
+    "pattern": "{id:int}",
+    "params": {
+      "id": -1
+    },
+    "expected": null
+  },
+  {
+    "name": "fraction",
+    "href": "/shop",
+    "pattern": "{id:int}",
+    "params": {
+      "id": 1.5
+    },
+    "expected": null
+  },
+  {
+    "name": "missing",
+    "href": "/shop",
+    "pattern": "{slug}/p{page:int}",
+    "params": {
+      "slug": "a"
+    },
+    "expected": null
+  },
+  {
+    "name": "slash",
+    "href": "/shop",
+    "pattern": "{slug}",
+    "params": {
+      "slug": "foo/bar"
+    },
+    "expected": null
+  },
+  {
+    "name": "doubled-dash",
+    "href": "/shop",
+    "pattern": "{slug}",
+    "params": {
+      "slug": "foo--bar"
+    },
+    "expected": null
+  },
+  {
+    "name": "encoded",
+    "href": "/shop",
+    "pattern": "{slug}",
+    "params": {
+      "slug": "foo%2Fbar"
+    },
+    "expected": null
+  },
+  {
+    "name": "uppercase",
+    "href": "/shop",
+    "pattern": "{slug}",
+    "params": {
+      "slug": "Foo"
+    },
+    "expected": null
+  },
+  {
+    "name": "non-ascii",
+    "href": "/shop",
+    "pattern": "{slug}",
+    "params": {
+      "slug": "café"
+    },
+    "expected": null
+  },
+  {
+    "name": "empty",
+    "href": "/shop",
+    "pattern": "{slug}",
+    "params": {
+      "slug": ""
+    },
+    "expected": null
+  }
+]

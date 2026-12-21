@@ -601,3 +601,14 @@ test("AC-ADATA-54 when the page cannot be enabled there, nothing is published an
   expect(dispatched(data).map((call) => call.name)).toEqual(["leaf_enable"]);
   expect(stub.reloads).toHaveLength(1);
 });
+
+test("AC-AFORM-53 a child slug that shadows a parent route warns without blocking edits", async () => {
+  const doc = { ...uxDocument("leaf.about@demo-en"), route_clash: "quote" };
+  renderEditScreen(doc, { "demo-en": ALL });
+  const slug = screen.getByRole("textbox", { name: "Slug" });
+  expect(slug.getAttribute("aria-invalid")).toBeNull();
+  const warning = screen.getByText(/takes precedence over the parent’s “quote” route/);
+  expect(slug.getAttribute("aria-describedby")).toBe(warning.id);
+  await userEvent.type(slug, "-us");
+  expect(warning.isConnected).toBe(false);
+});

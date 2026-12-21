@@ -64,4 +64,5 @@ export { deriveSeo } from "./head.js";
 export { sanitizeUrl } from "./url.js";
 export { blockAttrs } from "./blocks.js";
 export { imageMarkup } from "./image.js";
+export { routeHref } from "./routes.js";
 export { translate } from "./strings.js";

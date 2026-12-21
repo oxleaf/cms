@@ -278,6 +278,7 @@ enum Part {
 /// A compiled route pattern.
 #[derive(Clone, Debug)]
 pub(crate) struct Pattern {
+    source: String,
     segments: Vec<Vec<Part>>,
 }
 
@@ -307,7 +308,10 @@ impl Pattern {
             }
             segments.push(parts);
         }
-        Ok(Pattern { segments })
+        Ok(Pattern {
+            source: text.to_owned(),
+            segments,
+        })
     }
 
     /// The number of path segments the pattern takes.
@@ -494,6 +498,8 @@ fn match_parts(parts: &[Part], text: &str, found: &mut Vec<(String, Value)>) -> 
 pub(crate) struct RouteDef {
     pub(crate) name: String,
     pub(crate) default: Option<Pattern>,
+    pub(crate) in_sitemap: bool,
+    pub(crate) sitemap_params: Vec<Map<String, Value>>,
     pub(crate) locales: Vec<(String, Pattern)>,
     pub(crate) sites: Vec<(String, Pattern)>,
     pub(crate) page: Option<String>,
@@ -521,6 +527,12 @@ impl RouteDef {
             })
             .map(|(_, pattern)| pattern)
             .or(self.default.as_ref())
+    }
+
+    /// A single literal segment can coincide with a real child's slug.
+    pub(crate) fn matches_slug(&self, site: &Site, slug: &str) -> bool {
+        self.pattern(site)
+            .is_some_and(|pattern| pattern.source == slug)
     }
 
     /// Every pattern of the route.
@@ -585,6 +597,8 @@ impl LeafRoutes {
         self.routes.push(RouteDef {
             name: name.to_owned(),
             default,
+            in_sitemap: true,
+            sitemap_params: Vec::new(),
             locales: Vec::new(),
             sites: Vec::new(),
             page: None,
@@ -645,6 +659,28 @@ impl RouteBuilder<'_> {
                 .sites
                 .push((site.to_owned(), pattern));
         }
+        self
+    }
+
+    /// List this combination of captures in the sitemap for every published owner.
+    /// Repeat for each combination, for example `.sitemap_params(json!({"page": 2}))`.
+    #[must_use]
+    pub fn sitemap_params(self, params: Value) -> Self {
+        let route = &mut self.routes.routes[self.index];
+        match params {
+            Value::Object(params) => route.sitemap_params.push(params),
+            _ => self.routes.errors.push(format!(
+                "sitemap parameters of route `{}` must be an object",
+                route.name
+            )),
+        }
+        self
+    }
+
+    /// Keep a route out of the sitemap without disabling its links or handler.
+    #[must_use]
+    pub fn exclude_from_sitemap(self) -> Self {
+        self.routes.routes[self.index].in_sitemap = false;
         self
     }
 
@@ -767,6 +803,22 @@ impl RouteTable {
             .route_named(name)?
             .pattern(site)?
             .format(params)
+    }
+
+    /// The selected patterns with captures, for generating links in the browser.
+    pub(crate) fn captured_routes(
+        &self,
+        site: &Site,
+        content_type: &str,
+    ) -> BTreeMap<String, String> {
+        self.of(content_type)
+            .into_iter()
+            .flat_map(|routes| &routes.routes)
+            .filter_map(|route| {
+                let pattern = route.pattern(site)?;
+                (!pattern.is_literal()).then(|| (route.name.clone(), pattern.source.clone()))
+            })
+            .collect()
     }
 
     /// The links to the routes without captures of a page at `owner_path`, by route name.

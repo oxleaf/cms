@@ -395,6 +395,18 @@ fn route_errors(
                     route.name
                 ));
             }
+            for params in &route.sitemap_params {
+                if !route.patterns().next().is_some_and(|pattern| {
+                    !pattern.is_literal()
+                        && pattern.captures().len() == params.len()
+                        && pattern.format(params).is_some()
+                }) {
+                    errors.push(format!(
+                        "sitemap parameters must match the captures of route `{}` of `{content_type}`",
+                        route.name
+                    ));
+                }
+            }
             if let Some(sites) = sites {
                 for (handle, _) in &route.sites {
                     if sites.site(handle).is_none() {
