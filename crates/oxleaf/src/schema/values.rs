@@ -440,7 +440,7 @@ impl Link {
 /// editor gave; the title and caption are the editor's; the aspect ratio, duration and provider
 /// poster are filled when the metadata is fetched. Renderers build the player's URL from the
 /// provider and identifier; the value never holds provider HTML.
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize, schemars::JsonSchema)]
 pub struct Embed {
     /// The provider's handle: `youtube` or `vimeo`.
     pub provider: String,
@@ -465,11 +465,13 @@ pub struct Embed {
     /// Whether the metadata is fetched.
     pub status: EmbedStatus,
     /// When the metadata was fetched.
+    #[serde(serialize_with = "crate::time::serialize_option")]
+    #[schemars(with = "Option<crate::time::WireTime>")]
     pub fetched_at: Option<laravel::time::Timestamp>,
 }
 
 /// The poster of an embed: an image asset and where it came from.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, schemars::JsonSchema)]
 pub struct Poster {
     /// The image in the asset library.
     pub asset: AssetId,
@@ -478,7 +480,8 @@ pub struct Poster {
 }
 
 /// Where an embed's poster came from.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
 pub enum PosterSource {
     /// The provider's thumbnail, copied into the library; a refresh may replace it.
     Provider,
@@ -498,7 +501,8 @@ impl PosterSource {
 }
 
 /// Whether an embed's metadata is fetched.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
 pub enum EmbedStatus {
     /// Fetched.
     Ok,

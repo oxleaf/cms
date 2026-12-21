@@ -892,6 +892,7 @@ async fn the_reads_of_the_slice_are_in_the_registry_with_their_meta() {
             ("asset_usages", false, true, false),
             ("audit_get", false, true, false),
             ("audit_list", false, true, false),
+            ("embed_resolve", false, true, true),
             ("extension_list", false, true, true),
             ("folder_list", false, true, false),
             ("leaf_delete_check", false, false, false),
@@ -1140,8 +1141,10 @@ async fn the_outputs_of_the_reads_fit_their_output_schemas() {
         .await
         .expect("eddie polls");
 
+    let _http = crate::embed::provider(&app).await;
     let mut checked = Vec::new();
     for (name, input) in [
+        ("embed_resolve", json!({ "url": crate::embed::YOUTUBE })),
         ("schema_describe", json!({})),
         ("user_list", json!({})),
         ("user_get", json!({ "user": ada })),
@@ -1304,9 +1307,8 @@ async fn the_outputs_of_the_reads_fit_their_output_schemas() {
         ("strings_missing", json!({ "site": "demo-en" })),
         ("trash_list", json!({})),
     ] {
-        let output = app
-            .with_session(&started)
-            .read_json(name, input)
+        let actor = app.with_session(&started);
+        let output = crate::embed::offline(actor.read_json(name, input))
             .await
             .unwrap_or_else(|error| panic!("{name}: {error}"));
         let entry = reads.get(name).expect("a read of the registry");
@@ -6104,6 +6106,7 @@ async fn ac_action_44_the_read_registry_holds_exactly_the_declared_reads() {
             "asset_usages",
             "audit_get",
             "audit_list",
+            "embed_resolve",
             "extension_list",
             "folder_list",
             "leaf_delete_check",
@@ -6136,6 +6139,7 @@ async fn ac_action_44_the_read_registry_holds_exactly_the_declared_reads() {
         [
             "asset_get",
             "asset_list",
+            "embed_resolve",
             "extension_list",
             "leaf_get",
             "leaf_search",

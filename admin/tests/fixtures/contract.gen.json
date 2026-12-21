@@ -7120,6 +7120,157 @@
         "type": "object"
       }
     },
+    "embed_resolve": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "description": "Fetches YouTube or Vimeo metadata before inserting a video. Use the original url and optional title and poster asset ID when writing the field. A save uses the latest resolution and never accepts provider HTML.",
+        "properties": {
+          "url": {
+            "description": "A YouTube or Vimeo video URL. Include the hash of an unlisted Vimeo video.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "EmbedResolve",
+        "type": "object"
+      },
+      "output": {
+        "$defs": {
+          "EmbedStatus": {
+            "description": "Whether an embed's metadata is fetched.",
+            "enum": [
+              "ok",
+              "pending",
+              "unavailable"
+            ],
+            "type": "string"
+          },
+          "Poster": {
+            "description": "The poster of an embed: an image asset and where it came from.",
+            "properties": {
+              "asset": {
+                "description": "The image in the asset library.",
+                "format": "uuid",
+                "type": "string"
+              },
+              "source": {
+                "$ref": "#/$defs/PosterSource",
+                "description": "Who chose it: the provider's thumbnail, or the editor."
+              }
+            },
+            "required": [
+              "asset",
+              "source"
+            ],
+            "type": "object"
+          },
+          "PosterSource": {
+            "description": "Where an embed's poster came from.",
+            "enum": [
+              "provider",
+              "custom"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "description": "The value of an embed field: a video at a provider (YouTube, Vimeo), with its title, poster\nand metadata. Its provider, identifier, hash, start and canonical URL come from the URL the\neditor gave; the title and caption are the editor's; the aspect ratio, duration and provider\nposter are filled when the metadata is fetched. Renderers build the player's URL from the\nprovider and identifier; the value never holds provider HTML.",
+        "properties": {
+          "aspect_ratio": {
+            "description": "The aspect ratio as `width/height`, `16/9` until the metadata says otherwise.",
+            "type": "string"
+          },
+          "caption": {
+            "description": "A caption below the player; `None` for none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration": {
+            "description": "The length in seconds, when the metadata gave it.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "fetched_at": {
+            "description": "When the metadata was fetched.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hash": {
+            "description": "Vimeo's hash of an unlisted video.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The video's identifier at the provider.",
+            "type": "string"
+          },
+          "poster": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Poster"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The poster image in the asset library."
+          },
+          "provider": {
+            "description": "The provider's handle: `youtube` or `vimeo`.",
+            "type": "string"
+          },
+          "start": {
+            "description": "The start time in seconds; `None` from the beginning.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/$defs/EmbedStatus",
+            "description": "Whether the metadata is fetched."
+          },
+          "title": {
+            "description": "The title: the player's accessible name and its play button's label.",
+            "type": "string"
+          },
+          "url": {
+            "description": "The canonical URL of the video.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "id",
+          "url",
+          "start",
+          "hash",
+          "title",
+          "caption",
+          "aspect_ratio",
+          "duration",
+          "poster",
+          "status",
+          "fetched_at"
+        ],
+        "title": "Embed",
+        "type": "object"
+      }
+    },
     "extension_list": {
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",

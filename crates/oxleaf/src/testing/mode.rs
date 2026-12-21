@@ -29,6 +29,7 @@ use crate::action::{CatchUnwind, Observer, WriteLog};
 use crate::asset::GenerateTransforms;
 use crate::auth::{SessionStarted, UserStatus};
 use crate::clock::{Clock, TestClock};
+use crate::embed::CopyEmbedPoster;
 use crate::install::TestModeConfig;
 use crate::storage::Storage;
 
@@ -77,7 +78,7 @@ impl TestMode {
 }
 
 /// The queue jobs an app the test kit built records instead of pushing them: the framework's queue
-/// fake for `GenerateTransforms`, installed once the app has booted, and how many of its recorded
+/// fake for image transforms and video posters, installed at boot, and how many of its recorded
 /// jobs the test has run. `TestApp::run_queue` runs the others; a test-mode reset forgets them.
 #[derive(Default)]
 pub(crate) struct QueuedJobs {
@@ -90,6 +91,12 @@ struct Recorded {
     fake: Option<laravel::queue::QueueFake>,
     /// The recorded jobs, oldest first, that ran or were forgotten.
     done: usize,
+    posters_done: usize,
+}
+
+pub(crate) enum RecordedJob {
+    Transform(GenerateTransforms),
+    Poster(CopyEmbedPoster),
 }
 
 impl QueuedJobs {
@@ -98,15 +105,22 @@ impl QueuedJobs {
         let mut state = self.lock();
         state.fake = Some(fake);
         state.done = 0;
+        state.posters_done = 0;
     }
 
-    /// The oldest recorded job that has not run yet, now counted as run.
-    pub(crate) fn next(&self) -> Option<GenerateTransforms> {
+    /// Drain image transforms before the next poster, which can enqueue further transforms.
+    pub(crate) fn next(&self) -> Option<RecordedJob> {
         let mut state = self.lock();
-        let recorded = state.fake.as_ref()?.pushed::<GenerateTransforms>();
-        let job = *recorded.get(state.done)?.job();
-        state.done += 1;
-        Some(job)
+        let fake = state.fake.as_ref()?;
+        if let Some(record) = fake.pushed::<GenerateTransforms>().get(state.done) {
+            let job = *record.job();
+            state.done += 1;
+            return Some(RecordedJob::Transform(job));
+        }
+        let posters = fake.pushed::<CopyEmbedPoster>();
+        let job = posters.get(state.posters_done)?.job().clone();
+        state.posters_done += 1;
+        Some(RecordedJob::Poster(job))
     }
 
     /// Forgets every job recorded so far: the queue holds none afterwards.
@@ -117,6 +131,10 @@ impl QueuedJobs {
             .as_ref()
             .map_or(0, |fake| fake.pushed::<GenerateTransforms>().len());
         state.done = recorded;
+        state.posters_done = state
+            .fake
+            .as_ref()
+            .map_or(0, |fake| fake.pushed::<CopyEmbedPoster>().len());
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Recorded> {

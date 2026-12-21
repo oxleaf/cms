@@ -70,6 +70,7 @@ pub(crate) fn reads() -> Vec<Result<ReadEntry, String>> {
         ReadEntry::of::<crate::asset::AssetUsages>(),
         ReadEntry::of::<crate::asset::FolderList>(),
         ReadEntry::of::<crate::asset::UploadUrl>(),
+        ReadEntry::of::<crate::embed::EmbedResolve>(),
         ReadEntry::of::<super::ExtensionList>(),
         ReadEntry::of::<crate::delivery::RefsResolve>(),
         ReadEntry::of::<crate::delivery::PreviewUrl>(),

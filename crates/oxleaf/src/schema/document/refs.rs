@@ -97,24 +97,24 @@ impl SchemaDescription {
         document: &Fields,
     ) -> Result<Vec<Reference>, SchemaError> {
         let def = self.known(content_type)?;
-        Ok(self.collect(&def.fields, document, false))
+        Ok(self.collect(&def.fields, document, false).references)
     }
 
-    /// The input for [`apply`](Self::apply) and its references. New items need their identifiers
+    /// The input for [`apply`](Self::apply), its references and the paths of its embeds. New items need their identifiers
     /// before the read form can see them. An embed's poster comes from the input itself, in either
     /// shape (an asset identifier or `{ asset, source }`), even for a URL without a provider and id.
     pub(crate) fn prepare_input<'i>(
         &self,
         def: &ContentTypeDef,
         input: &'i Fields,
-    ) -> (Cow<'i, Fields>, Vec<Reference>) {
+    ) -> (Cow<'i, Fields>, Vec<Reference>, Vec<FieldPath>) {
         let input = self.input_with_uids(&def.fields, input, 0);
-        let references = self.collect(&def.fields, &input, true);
-        (input, references)
+        let found = self.collect(&def.fields, &input, true);
+        (input, found.references, found.embeds)
     }
 
     /// Collect from the read form, with access to the original values for input posters.
-    fn collect(&self, fields: &[FieldDef], document: &Fields, input: bool) -> Vec<Reference> {
+    fn collect(&self, fields: &[FieldDef], document: &Fields, input: bool) -> Found {
         let read = self.read_fields(fields, document);
         let mut found = Found::default();
         self.references_in(
@@ -125,7 +125,7 @@ impl SchemaDescription {
             &FieldPath::root(),
             &mut found,
         );
-        found.references
+        found
     }
 
     /// The schema path of a field path: the same path with every block `_uid` replaced by that
@@ -197,6 +197,9 @@ impl SchemaDescription {
                 // only the URL, which its read form does not take, and the poster as an asset
                 // identifier.
                 FieldKind::Embed => {
+                    if given.is_some_and(Value::is_object) {
+                        found.embeds.push(path.clone());
+                    }
                     let poster = if input.is_some() {
                         given
                             .and_then(|embed| embed.get("poster"))
@@ -325,6 +328,8 @@ struct ItemAt<'d> {
 #[derive(Default)]
 struct Found {
     references: Vec<Reference>,
+    /// Input embeds, including the ones without a poster yet.
+    embeds: Vec<FieldPath>,
     seen: HashSet<(FieldPath, RefTarget)>,
 }
 

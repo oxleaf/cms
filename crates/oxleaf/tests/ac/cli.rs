@@ -218,6 +218,7 @@ async fn the_app_has_one_command_per_entry_with_cli_and_the_commands_of_this_sli
             "oxleaf:catalogue",
             "oxleaf:content:migrate",
             "oxleaf:deploy",
+            "oxleaf:embed:resolve",
             "oxleaf:extension:list",
             "oxleaf:fixture:ids",
             "oxleaf:fixture:load",
@@ -2054,7 +2055,7 @@ const ACTION_COMMANDS: [&str; 33] = [
     "oxleaf:token:revoke",
 ];
 
-const READ_COMMANDS: [&str; 24] = [
+const READ_COMMANDS: [&str; 26] = [
     "oxleaf:schema:describe",
     "oxleaf:leaf:get",
     "oxleaf:leaf:search",
@@ -2079,6 +2080,8 @@ const READ_COMMANDS: [&str; 24] = [
     "oxleaf:audit:list",
     "oxleaf:audit:get",
     "oxleaf:extension:list",
+    "oxleaf:strings:missing",
+    "oxleaf:embed:resolve",
 ];
 
 #[laravel::test]

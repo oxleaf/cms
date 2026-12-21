@@ -305,7 +305,7 @@ impl Check<'_> {
 }
 
 /// The most characters of an embed's title.
-const MAX_EMBED_TITLE: usize = 200;
+pub(crate) const MAX_EMBED_TITLE: usize = 200;
 
 /// The most characters of an embed's caption.
 const MAX_EMBED_CAPTION: usize = 500;

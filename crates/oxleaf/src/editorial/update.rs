@@ -107,6 +107,7 @@ impl Action for UpdateLeaf {
             summary,
             stored,
             applied,
+            posters,
             slug,
         } = match cx.carried::<Checked>() {
             Some(checked) => checked,
@@ -116,6 +117,7 @@ impl Action for UpdateLeaf {
             }
         };
         let leaf = self.leaf;
+        posters.dispatch_after_commit(cx, leaf, &self.site).await?;
         let site = self.site.into_string();
         let stamp = save::stamp(cx).await?;
         let fields = applied
@@ -251,6 +253,7 @@ struct Checked {
     stored: Document,
     /// The document with the named fields applied; `None` when the input names no fields.
     applied: Option<Applied>,
+    posters: crate::embed::Posters,
     /// The normalized slug; `None` when the input gives none.
     slug: Option<String>,
 }
@@ -298,6 +301,7 @@ impl UpdateLeaf {
             ));
         };
 
+        let mut posters = crate::embed::Posters::default();
         let content = match &self.fields {
             Some(input) => Some(
                 save::save_tier(
@@ -306,6 +310,7 @@ impl UpdateLeaf {
                     &self.site,
                     Some(&stored.fields),
                     input,
+                    Some(&mut posters),
                 )
                 .await?,
             ),
@@ -343,6 +348,7 @@ impl UpdateLeaf {
             summary,
             stored,
             applied,
+            posters,
             slug,
         })
     }

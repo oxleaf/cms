@@ -18,7 +18,7 @@ use super::events::CapturedEvent;
 use super::faults::FaultRegistry;
 use super::mail::{CapturedMail, Mailbox};
 use super::mcp::McpClient;
-use super::mode::QueuedJobs;
+use super::mode::{QueuedJobs, RecordedJob};
 use super::query::TestDatabase;
 use super::request::TestRequest;
 use super::seed::{Known, Names, SeedWriter, Target};
@@ -125,7 +125,7 @@ struct Inner {
     statement_listener: Once,
     /// The contract check, once its query listener is installed in the app.
     contract: Mutex<Option<Arc<super::contract::Contract>>>,
-    /// The jobs of `GenerateTransforms` the app's queue fake recorded: in test mode the
+    /// The image and poster jobs the app's queue fake recorded: in test mode the
     /// container's, which a reset forgets, else the app's own.
     jobs: Arc<QueuedJobs>,
     /// The stub SSR sidecar of `ssr_stub`.
@@ -532,9 +532,9 @@ impl TestApp {
         self.scope(async move || runner.run().await).await
     }
 
-    /// Runs the queued jobs the app recorded, oldest first, until none is left, also those the jobs
+    /// Runs the queued jobs the app recorded, transforms first, until none is left, also those the jobs
     /// dispatch themselves; returns how many ran. Every app the kit builds records
-    /// `GenerateTransforms` with the framework's queue fake instead of pushing it, and each
+    /// `GenerateTransforms` and `CopyEmbedPoster` with the framework's queue fake instead of pushing it, and each
     /// recorded job runs once, as one attempt of `app.job`. A job that fails is not tried again:
     /// its rows say how it ended.
     pub async fn run_queue(&self) -> usize {
@@ -545,7 +545,14 @@ impl TestApp {
             let Some(job) = self.scope(async move || next.next()).await else {
                 break;
             };
-            let _ = self.inner.app.job(job).await;
+            match job {
+                RecordedJob::Transform(job) => {
+                    let _ = self.inner.app.job(job).await;
+                }
+                RecordedJob::Poster(job) => {
+                    let _ = self.inner.app.job(job).await;
+                }
+            }
             ran += 1;
         }
         ran
@@ -1408,7 +1415,7 @@ impl TestAppBuilder {
                 Box::pin(install_fake_asset_disk(&app, &assets.0, test_mode));
             install.await;
         }
-        // Every app the kit builds records `GenerateTransforms` instead of pushing it; the fake is
+        // Every app the kit builds records image and poster jobs instead of pushing it; the fake is
         // active while the app lives.
         let jobs: Arc<QueuedJobs> = if test_mode {
             app.resolve::<QueuedJobs>().await.into()
@@ -1416,7 +1423,11 @@ impl TestAppBuilder {
             Arc::new(QueuedJobs::default())
         };
         let fake = app
-            .scope(async || laravel::queue::fake().only::<crate::asset::GenerateTransforms>())
+            .scope(async || {
+                laravel::queue::fake()
+                    .only::<crate::asset::GenerateTransforms>()
+                    .only::<crate::embed::CopyEmbedPoster>()
+            })
             .await;
         jobs.install(fake);
         let (clock, mailbox, faults) = if test_mode {
