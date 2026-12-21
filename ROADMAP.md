@@ -24,6 +24,9 @@ the plan, not dates.
   redirect or answer not found, with the same caching and preview as any page.
 - Video from YouTube and Vimeo, as a field and in rich text, with a player that contacts the
   provider only after a click.
+- Faster, batched reads for pages that show many records, with typed results for views.
+- A forms module, a money field without commerce, and new fields: tables, colours, countries,
+  prices, reverse relations and hotspots on an image.
 - A CLI and an MCP server that use the same actions, validation, permissions and audit log as the
   admin. Developers can scaffold a content type or block locally with `oxleaf:make:content-type`
   and `oxleaf:make:block`.
@@ -33,8 +36,7 @@ the plan, not dates.
 - A small site scales to zero on Laravel Cloud: it sleeps while nobody visits, and scheduled
   content still goes live on time. Public pages set no session cookie.
 
-**After the beta:** developer guides and a documentation site, forms with spam protection,
-approval workflows beyond draft and publish, a public headless read API, private assets, extension
+**After the beta:** developer guides and a documentation site, approval workflows beyond draft and publish, a public headless read API, private assets, extension
 field types, video transcoding and a global `oxleaf` binary.
 
 ## Build order
@@ -51,6 +53,6 @@ screen for it.
 | ✅  | **Admin**                 | Sign-in, panels and navigation, the edit screen and field types, blocks and relations, publishing and revisions, the asset library, live preview, admin screens described in Rust (for extensions, and the users, tokens, audit log, redirects and trash screens), search and the command palette                                                                                                       |
 | ✅  | **Renderers and quality** | Inertia React, minijinja views, and the admin's accessibility, responsive layout and performance budgets                                                                                                                                                                                                                                                                                                |
 | ✅  | **Alpha**                 | `0.1.0-alpha` on crates.io and npm, the admin in its new design, and oxleaf.dev running on Oxleaf                                                                                                                                                                                                                                                                                                       |
-|     | **Beta**                  | ✅ Cookie-free public pages · ✅ scheduled publishing across processes · ✅ links, robots.txt and site texts · ✅ the local generators · ✅ the rest of the admin's new design · ✅ records that belong to a page · ✅ routes on a page · video embeds · the React starter and `npm create oxleaf` · the first beta release                                                                             |
+|     | **Beta**                  | ✅ Cookie-free public pages · ✅ scheduled publishing across processes · ✅ links, robots.txt and site texts · ✅ the local generators · ✅ the rest of the admin's new design · ✅ records that belong to a page · ✅ routes on a page · video embeds · faster batched reads · forms, money and the new fields · the React starter and `npm create oxleaf` · the first beta release                    |
 
 Follow [oxleaf.dev](https://oxleaf.dev) for news.
