@@ -527,7 +527,10 @@ impl SiteHandler {
             Resolution::Redirect { location, status } => Response::new("")
                 .with_status(status.code())
                 .with_header(header::LOCATION, location),
-            Resolution::NotFound => self.not_found(renderer.as_ref(), &cx).await?,
+            Resolution::NotFound => {
+                self.not_found(renderer.as_ref(), &cx, token.is_some())
+                    .await?
+            }
             Resolution::Forbidden => return Err(laravel::abort(403)),
         };
         Ok(if method == Method::HEAD {
@@ -561,13 +564,32 @@ impl SiteHandler {
         renderer.render(cx, &page, props).await.map_err(internal)
     }
 
-    /// The registered not-found page with the site and its live layout leaves, else the
-    /// framework's own not-found answer; also the framework's when the renderer fails.
+    /// A published error leaf uses its normal renderer, without resolving another request
+    /// or invoking a page handler that could redirect or return NotFound again.
     async fn not_found(
         &self,
         renderer: &dyn Renderer,
         cx: &RenderContext<'_>,
+        preview: bool,
     ) -> laravel::Result<Response> {
+        let site = &cx.site.site;
+        if !preview
+            && let Some(path) = self.delivery.not_found_path(site)
+            && let Some(stored) = self.answering(site, path).await.map_err(internal)?
+        {
+            let mut props = self
+                .builder
+                .live_page(site, stored)
+                .await
+                .map_err(internal)?;
+            props.seo.robots = Some(super::seo::NO_INDEX.to_owned());
+            laravel::head::merge(props.seo.head(&props.alternates));
+            let response = self.render(renderer, cx, &props).await?;
+            return Ok(response
+                .with_status(404)
+                .with_header("x-robots-tag", "noindex"));
+        }
+
         let Some(page) = self.delivery.not_found_page_name(renderer) else {
             return Err(laravel::abort(404));
         };

@@ -925,3 +925,34 @@ async fn ac_pvw_45_a_preview_token_reaches_the_routes_of_its_page() {
     assert_eq!(props["seo"]["robots"], "noindex");
     assert_eq!((other.status, table.status), (403, 403));
 }
+
+#[laravel::test]
+async fn ac_pvw_46_an_editable_not_found_leaf_stays_out_of_preview_errors() {
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .delivery(|d| {
+            d.not_found_leaf("demo-nl", "/over-ons");
+        })
+        .build()
+        .await;
+    let url = url_of(&app, "leaf.services", "demo-nl").await;
+    app.as_user("paula")
+        .dispatch_json(
+            "leaf_disable",
+            json!({
+                "leaf": id("leaf.services"), "site": "demo-nl"
+            }),
+        )
+        .await
+        .unwrap();
+    let preview = fetch(&app, &url).await;
+    assert_eq!(preview.status, 404);
+    assert_eq!(preview.header("cache-control"), Some("no-store"));
+    assert!(preview.json().get("leaf").is_none());
+    let live = get_on(&app, "demo-nl", "/missing").await;
+    assert_eq!(live.status, 404);
+    assert_eq!(live.json()["leaf"]["id"], id("leaf.about"));
+    let invalid = get_on(&app, "demo-nl", "/missing?token=invalid").await;
+    assert_eq!(invalid.status, 403);
+    assert!(!invalid.text().contains(&id("leaf.about")));
+}

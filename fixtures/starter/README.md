@@ -53,6 +53,20 @@ snapshot and TypeScript declarations. Review the labels, fields and allowed pare
 committing the changed files. For later field edits, update the Rust model directly and check
 `oxleaf:schema:diff` for changes that need a content migration.
 
+## An editable 404 page
+
+Publish a page at `/404` on each site that needs one. In `src/oxleaf.rs`, add the site
+handles and their paths to the renderer configuration. Leave out the site's URL prefix.
+
+```rust
+.not_found_page("NotFound")
+.not_found_leaf("en", "/404")
+.not_found_leaf("nl", "/404")
+```
+
+A missing URL renders that site's published content with status 404 and `noindex`.
+When the leaf is missing or unpublished, the existing `NotFound` component takes over.
+
 ## Deploying
 
 - [Laravel Cloud](docs/deploy-laravel-cloud.md)

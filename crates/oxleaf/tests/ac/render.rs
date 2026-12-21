@@ -1296,3 +1296,120 @@ async fn ac_render_38_layout_paths_share_one_read_and_keep_their_keys() {
     assert!(counts[0] <= 7, "layout statements: {counts:?}");
     assert_eq!(counts[0], counts[1]);
 }
+
+#[laravel::test]
+async fn ac_render_39_an_editable_not_found_leaf_uses_the_sites_live_page_props() {
+    let app = delivery_mini::builder()
+        .env("APP_ENV", "production")
+        .delivery(|delivery| {
+            delivery
+                .not_found_leaf("mini-en", "/hello")
+                .not_found_leaf("mini-nl", "/");
+        })
+        .build()
+        .await;
+    delivery_mini::content(&app).await;
+    let missing = mini_get(&app, "/missing").await;
+    let live = mini_get(&app, "/hello").await;
+    assert_eq!(missing.status, 404, "{}", missing.text());
+    assert_eq!(missing.header(PAGE_HEADER), Some("page"));
+    assert_eq!(missing.header("x-robots-tag"), Some("noindex"));
+    assert_eq!(missing.header("cache-control"), Some("private, no-cache"));
+    assert_eq!(missing.header("set-cookie"), None);
+    assert_eq!(live.status, 200);
+    let mut expected = live.json();
+    assert_eq!(expected["seo"]["robots"], Value::Null);
+    expected["seo"]["robots"] = json!("noindex");
+    assert_eq!(missing.json(), expected);
+
+    let dutch = app.request("GET", "/missing").site("mini-nl").send().await;
+    assert_eq!(dutch.status, 404);
+    assert_eq!(dutch.json()["leaf"]["title"], "Thuis");
+    let head = app.request("HEAD", "/missing").site("mini-en").send().await;
+    assert_eq!(head.status, 404);
+    assert!(head.body.is_empty());
+    assert_eq!(head.header("x-robots-tag"), Some("noindex"));
+}
+
+#[laravel::test]
+async fn ac_render_40_an_unavailable_not_found_leaf_keeps_the_existing_fallback() {
+    let app = delivery_mini::builder()
+        .delivery(|delivery| {
+            delivery
+                .not_found_page("lost")
+                .not_found_leaf("mini-en", "/draft")
+                .not_found_leaf("mini-nl", "/missing");
+        })
+        .build()
+        .await;
+    delivery_mini::content(&app).await;
+    for site in ["mini-en", "mini-nl"] {
+        let response = app.request("GET", "/missing").site(site).send().await;
+        assert_eq!(response.status, 404);
+        assert_eq!(response.header(PAGE_HEADER), Some("lost"));
+        let live = props(&app, "mini.home", site).await;
+        assert_eq!(
+            response.json(),
+            json!({
+                "site": live["site"],
+                "layout": live["layout"],
+            })
+        );
+    }
+
+    let app = delivery_mini::builder()
+        .delivery(|delivery| {
+            delivery.not_found_leaf("mini-en", "/gone");
+        })
+        .build()
+        .await;
+    let response = mini_get(&app, "/missing").await;
+    assert_eq!(response.status, 404);
+    assert_eq!(response.header(PAGE_HEADER), None);
+}
+
+#[laravel::test]
+async fn ac_render_41_not_found_leaf_configuration_is_checked_at_boot() {
+    for (site, path, reason) in [
+        ("other", "/404", "unknown site"),
+        ("mini-en", "https://example.test/404", "page path"),
+        ("mini-en", "/_data/menu", "page path"),
+        ("mini-en", "/404?query", "page path"),
+        ("mini-en", "/second", "registered twice"),
+    ] {
+        let error = delivery_mini::builder()
+            .delivery(move |d| {
+                d.not_found_leaf("mini-en", "/404")
+                    .not_found_leaf(site, path);
+            })
+            .try_build()
+            .await
+            .err()
+            .expect("bad registration");
+        assert!(
+            error.message.contains("not_found_leaf") && error.message.contains(reason),
+            "{}",
+            error.message
+        );
+    }
+}
+
+#[laravel::test]
+async fn ac_render_42_a_handler_not_found_uses_the_error_leaf_without_dispatching_its_handler() {
+    use crate::schemas::routing;
+
+    let app = routing::builder()
+        .delivery(|delivery| {
+            delivery.not_found_leaf("shop-en", "/chair");
+        })
+        .build()
+        .await;
+    routing::content(&app).await;
+    let response = app.request("GET", "/news/p4").site("shop-en").send().await;
+    assert_eq!(response.status, 404);
+    let props = response.json();
+    assert_eq!(props["leaf"]["id"], json!(routing::id("routing.chair")));
+    assert!(props["data"].get("handled").is_none());
+    assert_eq!(props["preview"], Value::Null);
+    assert!(props.get("route").is_none());
+}

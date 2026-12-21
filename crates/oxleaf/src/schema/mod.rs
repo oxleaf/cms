@@ -46,7 +46,7 @@ pub use self::field_value::FieldValue;
 pub(crate) use self::json::from_value as description_from_value;
 pub use self::label::{Label, humanize};
 pub use self::messages::MESSAGE_KEYS;
-pub(crate) use self::panel::DeclaredSection;
+pub(crate) use self::panel::{DeclaredSection, is_path_literal};
 pub use self::panel::{ExcludedBranch, LeafPlace, Panel, PanelPaths, PanelRoot, ResolvedPanel};
 pub use self::path::FieldPath;
 pub use self::problem::{ArgValue, Problem, Tier};

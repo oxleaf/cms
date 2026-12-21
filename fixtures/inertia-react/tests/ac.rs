@@ -106,3 +106,27 @@ async fn ac_inertia_19_the_root_view_carries_the_head_tags() {
         .missing("alternate")
         .link("canonical", &format!("{ORIGIN}/news/hello-oxleaf"));
 }
+
+#[laravel::test]
+async fn ac_inertia_33_the_react_site_renders_its_local_error_leaf_or_the_static_component() {
+    let app = TestApp::builder()
+        .configure(fixture_inertia_react::oxleaf::configure)
+        .seed(Fixture::Ux)
+        .env("APP_ENV", "production")
+        .delivery(|delivery| {
+            delivery.not_found_leaf("demo-nl", "/over-ons");
+        })
+        .build()
+        .await;
+    let (status, page) = visit(&app, "demo-nl", "/missing").await;
+    assert_eq!(status, 404, "{page}");
+    assert_eq!(page["component"], "Page");
+    let props = &page["props"]["oxleaf"];
+    assert_eq!(props["leaf"]["title"], "Over ons");
+    assert_eq!(props["seo"]["robots"], "noindex");
+    assert!(props["layout"]["settings"].is_object());
+    let (status, en) = visit(&app, "demo-en", "/missing").await;
+    assert_eq!(status, 404);
+    assert_eq!(en["component"], "NotFound");
+    assert!(en["props"]["oxleaf"].get("leaf").is_none());
+}
