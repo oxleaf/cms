@@ -3990,6 +3990,91 @@ export namespace ReadAuditListOutput {
   }
 }
 
+export namespace ReadEmbedResolveInput {
+  /**
+   * Fetches YouTube or Vimeo metadata before inserting a video. Use the original url and optional title and poster asset ID when writing the field. A save uses the latest resolution and never accepts provider HTML.
+   */
+  export interface Root {
+  /**
+   * A YouTube or Vimeo video URL. Include the hash of an unlisted Vimeo video.
+   */
+  url: string
+  }
+}
+
+export namespace ReadEmbedResolveOutput {
+  /**
+   * The value of an embed field: a video at a provider (YouTube, Vimeo), with its title, poster
+   * and metadata. Its provider, identifier, hash, start and canonical URL come from the URL the
+   * editor gave; the title and caption are the editor's; the aspect ratio, duration and provider
+   * poster are filled when the metadata is fetched. Renderers build the player's URL from the
+   * provider and identifier; the value never holds provider HTML.
+   */
+  export interface Root {
+  /**
+   * The aspect ratio as `width/height`, `16/9` until the metadata says otherwise.
+   */
+  aspect_ratio: string
+  /**
+   * A caption below the player; `None` for none.
+   */
+  caption: (string | null)
+  /**
+   * The length in seconds, when the metadata gave it.
+   */
+  duration: (number | null)
+  /**
+   * When the metadata was fetched.
+   */
+  fetched_at: (string | null)
+  /**
+   * Vimeo's hash of an unlisted video.
+   */
+  hash: (string | null)
+  /**
+   * The video's identifier at the provider.
+   */
+  id: string
+  /**
+   * The poster image in the asset library.
+   */
+  poster: (Poster | null)
+  /**
+   * The provider's handle: `youtube` or `vimeo`.
+   */
+  provider: string
+  /**
+   * The start time in seconds; `None` from the beginning.
+   */
+  start: (number | null)
+  /**
+   * Whether the metadata is fetched.
+   */
+  status: ("ok" | "pending" | "unavailable")
+  /**
+   * The title: the player's accessible name and its play button's label.
+   */
+  title: string
+  /**
+   * The canonical URL of the video.
+   */
+  url: string
+  }
+  /**
+   * The poster of an embed: an image asset and where it came from.
+   */
+  export interface Poster {
+  /**
+   * The image in the asset library.
+   */
+  asset: string
+  /**
+   * Who chose it: the provider's thumbnail, or the editor.
+   */
+  source: ("provider" | "custom")
+  }
+}
+
 export namespace ReadExtensionListInput {
   /**
    * Lists every registered extension with what it registers: its actions and reads with the permissions they need, its capabilities with the token scope that carries each, its audit codes, target kinds, message keys, admin resources, leaf slots and tables. Listing an extension grants nothing.
@@ -7115,6 +7200,7 @@ export interface Contract {
     "audit_actor_list": { input: ReadAuditActorListInput.Root; output: ReadAuditActorListOutput.Root };
     "audit_get": { input: ReadAuditGetInput.Root; output: ReadAuditGetOutput.Root };
     "audit_list": { input: ReadAuditListInput.Root; output: ReadAuditListOutput.Root };
+    "embed_resolve": { input: ReadEmbedResolveInput.Root; output: ReadEmbedResolveOutput.Root };
     "extension_list": { input: ReadExtensionListInput.Root; output: ReadExtensionListOutput.Root };
     "folder_list": { input: ReadFolderListInput.Root; output: ReadFolderListOutput.Root };
     "leaf_delete_check": { input: ReadLeafDeleteCheckInput.Root; output: ReadLeafDeleteCheckOutput.Root };

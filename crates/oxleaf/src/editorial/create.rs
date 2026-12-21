@@ -98,11 +98,17 @@ impl Action for CreateLeaf {
     }
 
     async fn validate(&self, cx: &mut ActionCx<'_>) -> Result<(), Error> {
-        self.checked(cx).await.map(|_| ())
+        let checked = self.checked(cx).await?;
+        cx.carry(checked);
+        Ok(())
     }
 
     async fn execute(self, cx: &mut ActionCx<'_>) -> Result<Outcome<LeafSaved>, Error> {
-        let (applied, placement) = self.checked(cx).await?;
+        let (applied, placement, posters) =
+            match cx.carried::<(Applied, Placement, crate::embed::Posters)>() {
+                Some(checked) => checked,
+                None => self.checked(cx).await?,
+            };
         let shared = cx.tx().shared();
         let Some(site_group) = shared
             .sites
@@ -172,6 +178,7 @@ impl Action for CreateLeaf {
                 )
             })?;
 
+        posters.dispatch_after_commit(cx, leaf, &self.site).await?;
         let parent = self.parent;
         let site = self.site.into_string();
         let content_type = self.content_type.into_string();
@@ -211,13 +218,24 @@ impl CreateLeaf {
     /// The checks of `validate`, in order: the content type, the save tier of `fields` (applied to
     /// the content type's defaults), then the placement. A slug that fails is reported together
     /// with the problems of the content, after them.
-    async fn checked(&self, cx: &mut ActionCx<'_>) -> Result<(Applied, Placement), Error> {
+    async fn checked(
+        &self,
+        cx: &mut ActionCx<'_>,
+    ) -> Result<(Applied, Placement, crate::embed::Posters), Error> {
         let schema = std::sync::Arc::clone(&cx.tx().shared().schema);
         if schema.content_type(&self.content_type).is_none() {
             return Err(tree::unknown_content_type(&self.content_type));
         }
-        let content =
-            save::save_tier(cx.tx(), &self.content_type, &self.site, None, &self.fields).await?;
+        let mut posters = crate::embed::Posters::default();
+        let content = save::save_tier(
+            cx.tx(),
+            &self.content_type,
+            &self.site,
+            None,
+            &self.fields,
+            Some(&mut posters),
+        )
+        .await?;
         let title = match &content {
             Ok(applied) => schema.title_of(&self.content_type, &applied.document),
             Err(_) => schema.title_of(&self.content_type, &self.fields),
@@ -235,7 +253,7 @@ impl CreateLeaf {
         )
         .await;
         match (content, placed) {
-            (Ok(applied), Ok(placement)) => Ok((applied, placement)),
+            (Ok(applied), Ok(placement)) => Ok((applied, placement, posters)),
             (Ok(_), Err(error)) => Err(error),
             (
                 Err(mut problems),

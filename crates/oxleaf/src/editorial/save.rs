@@ -249,6 +249,7 @@ pub(crate) async fn save_tier(
     site: &str,
     stored: Option<&Fields>,
     input: &Fields,
+    posters: Option<&mut crate::embed::Posters>,
 ) -> Result<Result<Applied, Vec<Problem>>, Error> {
     let shared = tx.shared();
     let schema = &shared.schema;
@@ -258,7 +259,13 @@ pub(crate) async fn save_tier(
     let Some(group) = shared.sites.group_of(site) else {
         return Err(Error::not_found("site", site));
     };
-    let (input, references) = schema.prepare_input(def, input);
+    let (mut input, references, embeds) = schema.prepare_input(def, input);
+    // Restoring and translating take their metadata from a stored document.
+    if let Some(posters) = posters
+        && !embeds.is_empty()
+    {
+        posters.prepare(input.to_mut(), stored, &embeds).await?;
+    }
     let known = KnownTargets::load(&*tx, site, &references).await?;
     let known = tx
         .scope(async |tx| known.with_assets(&tx.framework(), &references).await)

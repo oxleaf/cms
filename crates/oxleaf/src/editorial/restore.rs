@@ -272,6 +272,7 @@ impl RestoreRevision {
             &self.site,
             Some(&fields),
             &input,
+            None,
         )
         .await?
         .map_err(Error::validation_failed)?;

@@ -54,6 +54,8 @@ mod conc;
 mod dbpar;
 #[path = "ac/draft.rs"]
 mod draft;
+#[path = "ac/embed.rs"]
+mod embed;
 #[path = "ac/fixt.rs"]
 mod fixt;
 #[path = "ac/follow.rs"]

@@ -40,6 +40,7 @@ pub mod cli;
 pub mod clock;
 pub mod delivery;
 pub mod editorial;
+pub mod embed;
 pub mod id;
 pub mod install;
 #[cfg(feature = "mcp")]

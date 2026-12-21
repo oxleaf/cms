@@ -104,6 +104,35 @@ To see the strings missing for one site, use
 `cargo run -- oxleaf:strings:missing --site shop-nl --as editor@example.org` or the read-only MCP
 tool `strings_missing`. Both return translator context and fallback details in pages of 50.
 
+## Resolve a video
+
+Declare a video field as `pub video: Option<Embed>`. Resolve the original YouTube or Vimeo
+URL before adding it. Use the full link for an unlisted Vimeo video.
+
+```sh
+cargo run -- oxleaf:embed:resolve --url 'https://youtu.be/dQw4w9WgXcQ?t=90' --as editor@example.org
+```
+
+The admin read and MCP tool `embed_resolve` take the same `url`. You need permission to edit
+or translate. The result includes a suggested title, aspect ratio, duration when available
+and fetch time. Save the original URL to retain the start offset. Override the title or
+supply an image asset ID in `poster` if needed.
+
+```json
+{
+  "video": { "url": "https://youtu.be/dQw4w9WgXcQ?t=90", "title": "Launch" }
+}
+```
+
+Resolution caches metadata for 24 hours. An unresolved video can be saved offline as
+`pending`. Saving and rendering never contact the provider. To refresh, resolve the URL
+again and save the field. A custom poster survives a refresh.
+
+For automatic posters, use a shared cache and run a queue worker. With `assets.upload`,
+saving a resolved video queues a copy of the thumbnail into the asset library. The worker
+updates the working draft and its version. Read the latest version before publishing.
+With `QUEUE_CONNECTION=sync`, use `cargo run -- queue:work database` for poster imports.
+
 ## Link to a leaf route
 
 Routes without captures appear in the sitemap of each site that serves them. For a route

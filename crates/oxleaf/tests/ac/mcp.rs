@@ -395,6 +395,7 @@ async fn ac_mcp_03_the_agent_token_lists_its_tools_sorted_with_leaf_translate_an
     for included in [
         "asset_get",
         "asset_list",
+        "embed_resolve",
         "leaf_create",
         "leaf_get",
         "leaf_search",
@@ -1117,6 +1118,7 @@ async fn a_modern_tools_list_through_the_app_answers_json_with_the_tools_sorted(
     assert_eq!(
         names(&lab_list),
         [
+            "embed_resolve",
             "extension_list",
             "leaf_create",
             "leaf_get",
