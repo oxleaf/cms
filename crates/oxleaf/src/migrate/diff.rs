@@ -119,8 +119,9 @@ fn lowest_covering(migrations: &[&MigrationInfo], key: &str) -> Option<String> {
     migrations
         .iter()
         .filter(|migration| migration.covers.iter().any(|entry| covers(entry, key)))
-        .map(|migration| migration.id.clone())
+        .map(|migration| &migration.id)
         .min()
+        .cloned()
 }
 
 /// Whether a `COVERS` entry matches a change key.
