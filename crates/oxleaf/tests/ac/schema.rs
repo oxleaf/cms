@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::schemas::describe;
 use crate::schemas::{bare, kitchen, kitchen_shelf, note_memo, page_landing, recursive, shape};
-use crate::schemas::{follow, titled, twin};
+use crate::schemas::{follow, forwarded, titled, twin};
 
 /// The boot failure of an app with the registration.
 async fn boot_failure(configure: fn(&mut Oxleaf)) -> BootFailure {
@@ -1467,4 +1467,37 @@ async fn ac_schema_71_an_embed_field_is_described_with_empty_options() {
     assert_eq!(video["default"], Value::Null);
     let read = SchemaDescription::from_json(&description.to_json()).expect("it reads back");
     assert_eq!(read.to_json(), description.to_json());
+}
+
+#[laravel::test]
+async fn ac_schema_73_labels_forwarded_by_declarative_macros_are_read_through() {
+    let description = describe(forwarded::configure).await;
+    let json = description.to_value();
+
+    let teaser = by_handle(&json["blocks"], "teaser");
+    assert_eq!(
+        teaser["label"],
+        json!({ "en": "Teaser", "nl": "Uitgelicht" })
+    );
+    assert_eq!(teaser["label_plural"]["en"], "Teaser blocks");
+    assert_eq!(
+        teaser["help"],
+        json!({ "en": "One product in the spotlight." })
+    );
+    assert_eq!(
+        block_field(&json, "teaser", "heading")["label"],
+        json!({ "en": "Heading", "nl": "Uitgelicht" })
+    );
+    assert_eq!(
+        by_handle(&json["content_types"], "card")["tabs"],
+        json!([{ "handle": "main", "label": { "en": "Main", "nl": "Inhoud" } }])
+    );
+    assert_eq!(
+        content_type_field(&json, "card", "blocks")["options"]["groups"],
+        json!([{
+            "handle": "product",
+            "label": { "en": "Product", "nl": "Productblokken" },
+            "blocks": ["teaser"],
+        }])
+    );
 }

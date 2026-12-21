@@ -19,6 +19,7 @@ pub mod deploy_lab;
 pub mod diff_base;
 pub mod faq;
 pub mod follow;
+pub mod forwarded;
 pub mod harness_mini;
 pub mod hosts;
 pub mod kitchen;

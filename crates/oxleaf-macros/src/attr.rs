@@ -65,13 +65,20 @@ fn nested_pairs(meta: &ParseNestedMeta<'_>) -> syn::Result<Pairs> {
 }
 
 /// One `language = "text"` pair.
+///
+/// A site's own `macro_rules!` that forwards a `$text:literal` or `$text:expr` fragment hands the
+/// value over inside an invisible group, one per macro it went through; the string literal inside
+/// any number of them is the text. Anything else, forwarded or not, is the same error.
 fn language_pair(pair: &ParseNestedMeta<'_>) -> syn::Result<(String, String)> {
     let language = key(pair);
     let is_language = language.len() == 2 && language.bytes().all(|byte| byte.is_ascii_lowercase());
     if !is_language || !pair.input.peek(Token![=]) {
         return Err(pair.error(message::LABEL_PAIRS));
     }
-    let value: Expr = pair.value()?.parse()?;
+    let mut value: Expr = pair.value()?.parse()?;
+    while let Expr::Group(group) = value {
+        value = *group.expr;
+    }
     match value {
         Expr::Lit(ExprLit {
             lit: Lit::Str(text),
