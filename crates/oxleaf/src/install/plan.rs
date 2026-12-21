@@ -212,7 +212,7 @@ impl Plan {
 
 /// The frontend of an app with the components adapter, from its `package.json`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Frontend {
+pub(crate) enum Frontend {
     Vue,
     React,
     /// Neither or both of `vue` and `react`.
@@ -548,7 +548,7 @@ fn frontend_step(root: &Path, name: &'static str, renderer: Renderer, frontend: 
 }
 
 /// The frontend a `package.json` names: `vue` or `react` among its dependencies.
-fn frontend(package: Option<&str>) -> Frontend {
+pub(crate) fn frontend(package: Option<&str>) -> Frontend {
     let package: Value = package
         .and_then(|text| serde_json::from_str(text).ok())
         .unwrap_or(Value::Null);

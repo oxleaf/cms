@@ -5,6 +5,8 @@ mod command;
 mod environment;
 mod plan;
 
+pub(crate) use plan::{Frontend, Renderer, frontend};
+
 use std::future::Future;
 use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll, Waker};
