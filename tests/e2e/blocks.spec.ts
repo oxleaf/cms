@@ -464,3 +464,70 @@ test("AC-BLOCK-21 Insert block above puts the new block before and focuses its f
   await expectOrder(page, [HERO, TEXT, COLUMNS, "Text: Text", QUOTE, CTA]);
   await expect(block(page, "Text: Text").getByRole("textbox", { name: "Body" })).toBeFocused();
 });
+
+// Give the otherwise unused Gallery a fieldless declaration for this editor session.
+// The shared UX fixture has a fixed picker and no fieldless block.
+async function addFieldlessGallery(page: Page): Promise<Locator> {
+  await loginAs(page, "ada");
+  await page.route("**/admin/api/reads/schema_describe", async (route) => {
+    const response = await route.fetch();
+    const json: { data: { schema: { blocks: { handle: string; fields: unknown[] }[] } } } =
+      await response.json();
+    const gallery = json.data.schema.blocks.find((type) => type.handle === "gallery");
+    if (!gallery) throw new Error("Missing Gallery in the UX schema");
+    gallery.fields = [];
+    await route.fulfill({ response, json });
+  });
+  await openEditor(page, ABOUT, "About us");
+  await blocksField(page).getByRole("button", { name: "Add block", exact: true }).first().click();
+  await page.getByRole("option", { name: "Gallery", exact: true }).click();
+  return block(page, "Gallery");
+}
+
+test("AC-BLOCK-22 a fieldless block is one row with a handle and actions", async ({ page }) => {
+  const gallery = await addFieldlessGallery(page);
+  await expect(gallery.getByRole("button", { name: "Reorder Gallery" })).toBeFocused();
+  await expect(gallery.getByText("Gallery", { exact: true })).toHaveCount(1);
+  await expect(gallery.getByRole("button")).toHaveCount(2);
+  await expect(gallery.locator(":scope > div")).toHaveCount(1);
+  await gallery.getByRole("button", { name: "Actions for Gallery" }).click();
+  await expect(page.getByRole("menuitem", { name: "Move up" })).toBeEnabled();
+});
+
+test("AC-BLOCK-23 Expand all leaves fieldless blocks compact", async ({ page }) => {
+  const gallery = await addFieldlessGallery(page);
+  const field = blocksField(page);
+  await field.getByRole("button", { name: "Collapse all" }).first().click();
+  await expect(block(page, HERO).getByRole("button", { name: "Expand Hero" })).toBeVisible();
+  await field.getByRole("button", { name: "Expand all" }).first().click();
+  await expect(block(page, HERO).getByRole("button", { name: "Collapse Hero" })).toBeVisible();
+  await expect(gallery.getByRole("button", { name: /^(Collapse|Expand) Gallery$/ })).toHaveCount(0);
+  await expect(gallery.locator(":scope > div")).toHaveCount(1);
+});
+
+test("AC-BLOCK-24 a fieldless block moves with the keyboard", async ({ page }) => {
+  const gallery = await addFieldlessGallery(page);
+  const handle = gallery.getByRole("button", { name: "Reorder Gallery" });
+  await handle.focus();
+  await page.keyboard.press("Space");
+  await expect(announced(page, "Gallery lifted. Position 6 of 6.")).not.toHaveCount(0);
+  await settled(page);
+  await page.keyboard.press("ArrowUp");
+  await expect(announced(page, "Gallery moved to position 5 of 6.")).not.toHaveCount(0);
+  await page.keyboard.press("Space");
+  await expectOrder(page, [QUOTE, "Gallery", CTA]);
+  await expect(handle).toBeFocused();
+});
+
+test("AC-BLOCK-25 a block with empty fields can still be collapsed and expanded", async ({
+  page,
+}) => {
+  await loginAs(page, "ada");
+  await openEditor(page, ABOUT, "About us");
+  await blocksField(page).getByRole("button", { name: "Add block", exact: true }).first().click();
+  await page.getByRole("option", { name: "Quote", exact: true }).click();
+  const added = block(page, "Quote: Quote");
+  await added.getByRole("button", { name: "Collapse Quote" }).click();
+  await added.getByRole("button", { name: "Expand Quote" }).click();
+  await expect(added.getByRole("textbox", { name: "Quote" })).toHaveValue("");
+});

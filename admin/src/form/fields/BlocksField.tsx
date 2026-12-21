@@ -127,10 +127,13 @@ export function BlocksField(props: FieldProps) {
     setCollapse(writeCollapse(key, uid, false));
   };
 
-  /** Focuses the first field of a new block once it is rendered. */
+  /** Focuses the first field, or the drag handle for a block without fields. */
   const focusFirstField = (block: StoredBlock) => {
     const first = blockOf(form.schema, block["_type"])?.fields[0];
-    if (first === undefined) return;
+    if (first === undefined) {
+      focusWhenPresent(`${domId(block["_uid"])}-handle`);
+      return;
+    }
     focusWhenPresent(
       controlId(
         childPath(childPath(props.path, { uid: block["_uid"] }), { field: first.handle }),
@@ -486,6 +489,7 @@ function BlockItem({
       {({ nodeRef, style, handle }) => (
         <ItemCard
           label={label}
+          compact={description?.fields.length === 0}
           summary={blockSummary(block, form.schema, form.refs)}
           path={path}
           collapsed={collapsed}
