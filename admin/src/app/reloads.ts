@@ -12,6 +12,7 @@ const EDIT = ["leaf", "access", "revision_count", "recent_revisions"] as const;
 const EDIT_COPY = ["leaf", "refs", "access", "revision_count", "recent_revisions"] as const;
 
 const LEAF_EDIT: Readonly<Partial<Record<string, Reload>>> = {
+  leaf_reorder: ["owned_children"],
   leaf_update: EDIT,
   leaf_publish: EDIT,
   leaf_unpublish: EDIT,

@@ -111,14 +111,15 @@ pub fn describe(
     crate::schema::build_description(registration)
 }
 
-/// What `OXLEAF_FIXTURE` names: the registration of a seed that lives in the crate, or `ux-follow`,
-/// the UX fixture's registration in which `demo-nl` follows `demo-en`, which serves the `ux` seed.
+/// A seed's own registration or a variant that serves the same UX seed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum FixtureRegistration {
     /// `ux` or `bench-10k`: the seed's own registration.
     Seed(Fixture),
     /// `ux-follow`: [`ux::configure_following`].
     UxFollow,
+    /// `ux-owned`: categories may own variants and specifications.
+    UxOwned,
 }
 
 impl FixtureRegistration {
@@ -126,6 +127,7 @@ impl FixtureRegistration {
     pub(crate) fn from_name(name: &str) -> Option<FixtureRegistration> {
         match name {
             "ux-follow" => Some(FixtureRegistration::UxFollow),
+            "ux-owned" => Some(FixtureRegistration::UxOwned),
             name => Fixture::from_name(name).map(FixtureRegistration::Seed),
         }
     }
@@ -134,7 +136,7 @@ impl FixtureRegistration {
     pub(crate) const fn seed(self) -> Fixture {
         match self {
             FixtureRegistration::Seed(fixture) => fixture,
-            FixtureRegistration::UxFollow => Fixture::Ux,
+            FixtureRegistration::UxFollow | FixtureRegistration::UxOwned => Fixture::Ux,
         }
     }
 
@@ -143,6 +145,7 @@ impl FixtureRegistration {
         match self {
             FixtureRegistration::Seed(fixture) => fixture.configure(ox),
             FixtureRegistration::UxFollow => ux::configure_following(ox),
+            FixtureRegistration::UxOwned => ux::configure_owned(ox),
         }
     }
 }

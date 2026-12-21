@@ -27,6 +27,7 @@ test("the reload after an action follows the table of 4.8 for the screen it was 
   expect(edit("leaf_enable", { leaf: "l", site: "demo-nl", start_from: "copy" })).toEqual(copy);
   expect(edit("leaf_translate")).toEqual(copy);
   expect(edit("revision_restore")).toEqual(copy);
+  expect(edit("leaf_reorder")).toEqual(["owned_children"]);
   expect(edit("leaf_delete")).toBe("none");
   expect(edit("asset_create")).toBe("all");
 
