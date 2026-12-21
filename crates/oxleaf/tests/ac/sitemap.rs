@@ -512,3 +512,166 @@ async fn ac_sitemap_11_owned_child_leaves_are_left_out() {
 
     assert_eq!(sitemap.paths(owned::ORIGIN), ["/", "/chair", "/table"]);
 }
+
+#[laravel::test]
+async fn ac_sitemap_12_routes_follow_their_live_owner_and_localized_alternates() {
+    use crate::schemas::routing;
+
+    let app = routing::build().await;
+    let en = get(&app, "shop-en", "/sitemap.xml").await;
+    let nl = get(&app, "shop-nl", "/sitemap.xml").await;
+    let paths = parse(&en.text());
+    assert_eq!(
+        paths.paths(routing::ORIGIN),
+        [
+            "/",
+            "/chair",
+            "/chair/quote",
+            "/news",
+            "/shop",
+            "/table",
+            "/table/quote"
+        ]
+    );
+    assert_eq!(paths.lastmod("/chair/quote"), paths.lastmod("/chair"));
+    assert_eq!(
+        parse(&nl.text()).paths(routing::ORIGIN),
+        [
+            "/nl/",
+            "/nl/nieuws",
+            "/nl/stoel",
+            "/nl/stoel/offerte",
+            "/nl/winkel"
+        ]
+    );
+    for response in [en, nl] {
+        let body = response.text();
+        assert!(body.contains(r#"xmlns:xhtml="http://www.w3.org/1999/xhtml""#));
+        for (locale, path) in [("en", "/chair/quote"), ("nl", "/nl/stoel/offerte")] {
+            let link = format!(
+                r#"<xhtml:link rel="alternate" hreflang="{locale}" href="{}{path}"/>"#,
+                routing::ORIGIN
+            );
+            assert_eq!(body.matches(&link).count(), 1, "{body}");
+        }
+        assert!(!body.contains("photos/"));
+    }
+}
+
+#[laravel::test]
+async fn ac_sitemap_13_only_configured_captures_are_listed_and_routes_can_opt_out() {
+    use crate::schemas::routing;
+
+    let app = routing::without_routes()
+        .delivery(|d| {
+            d.routes("listing", |r| {
+                let _ = r
+                    .route("page", "p{page:int}")
+                    .locale("nl", "pagina/{page:int}")
+                    .sitemap_params(json!({"page": 2}))
+                    .sitemap_params(json!({"page": 3}))
+                    .sitemap_params(json!({"page": 2}));
+                let _ = r.route("feed", "feed").exclude_from_sitemap();
+                let _ = r.route("print", "").site("shop-en", "print");
+            });
+        })
+        .build()
+        .await;
+    routing::content(&app).await;
+    let en = get(&app, "shop-en", "/sitemap.xml").await.text();
+    let nl = get(&app, "shop-nl", "/sitemap.xml").await.text();
+    let news: Vec<_> = parse(&en)
+        .paths(routing::ORIGIN)
+        .into_iter()
+        .filter(|path| path.starts_with("/news/"))
+        .collect();
+    assert_eq!(news, ["/news/p2", "/news/p3", "/news/print"]);
+    assert!(en.contains(r#"hreflang="nl" href="http://routes.test/nl/nieuws/pagina/2""#));
+    assert!(nl.contains(r#"hreflang="en" href="http://routes.test/news/p3""#));
+    assert!(!nl.contains("print"));
+    assert!(!nl.contains("feed"));
+    assert_eq!(get(&app, "shop-en", "/news/feed").await.status, 200);
+}
+
+#[laravel::test]
+async fn ac_sitemap_14_pagination_counts_each_winning_path_once_and_excludes_redirects() {
+    use crate::schemas::routing;
+
+    let app = routing::builder()
+        .delivery(|d| {
+            d.sitemap_page_size(3);
+            d.routes("product", |r| {
+                let _ = r.route("details", "details");
+            });
+        })
+        .build()
+        .await;
+    routing::content(&app).await;
+    app.as_user("root")
+        .dispatch_json(
+            "redirect_create",
+            json!({
+                "site": "shop-en", "from": "/chair/details", "to": { "url": "/chair" }
+            }),
+        )
+        .await
+        .unwrap();
+    let index = sitemap(&app, "shop-en").await;
+    assert_eq!(index.root, "sitemapindex");
+    assert_eq!(index.locs.len(), 3);
+    let mut paths = Vec::new();
+    for n in 1..=3 {
+        let page = get(&app, "shop-en", &format!("/sitemap-{n}.xml")).await;
+        let entries = parse(&page.text());
+        assert!(entries.locs.len() <= 3);
+        paths.extend(entries.paths(routing::ORIGIN));
+    }
+    assert_eq!(
+        paths,
+        [
+            "/",
+            "/chair",
+            "/chair/quote",
+            "/news",
+            "/shop",
+            "/table",
+            "/table/details",
+            "/table/quote"
+        ]
+    );
+    assert_eq!(get(&app, "shop-en", "/sitemap-4.xml").await.status, 404);
+}
+
+#[laravel::test]
+async fn ac_sitemap_15_no_index_also_hides_the_owners_routes_and_alternate() {
+    let app = TestApp::builder()
+        .fixture(Fixture::Ux)
+        .delivery(|d| {
+            d.routes("page", |routes| {
+                let _ = routes.route("details", "details");
+            });
+        })
+        .build()
+        .await;
+    let base = version(&app, "leaf.about", "demo-en").await;
+    app.as_user("ada")
+        .dispatch(update(
+            "leaf.about",
+            "demo-en",
+            base,
+            json!({
+                "seo": {"meta_title":"","meta_description":"","og_image":null,"no_index":true}
+            }),
+        ))
+        .await
+        .unwrap();
+    publish_now(&app, "ada", "leaf.about", "demo-en")
+        .await
+        .unwrap();
+    let en = get(&app, "demo-en", "/sitemap.xml").await.text();
+    let nl = get(&app, "demo-nl", "/sitemap.xml").await.text();
+    assert!(!en.contains("/about/details"));
+    assert!(!nl.contains("/about/details"));
+    assert!(nl.contains("/nl/over-ons/details"));
+    assert!(en.contains("/details</loc>"));
+}

@@ -354,6 +354,7 @@
   "leaf.saveAndSchedule": "Save and schedule…",
   "leaf.schedule": "Schedule…",
   "leaf.scheduleStale": "Your latest changes are not in the scheduled version.",
+  "leaf.routeClash": "This slug takes precedence over the parent’s “{route}” route. Choose another slug to keep that route available.",
   "leaf.sections": "Sections",
   "leaf.slug": "Slug",
   "leaf.state.failed": "Save failed",

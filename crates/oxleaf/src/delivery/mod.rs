@@ -61,6 +61,7 @@ pub use self::props::{
     LinkValue, LinkedAsset, LinkedLeaf, NotFoundProps, OgImage, PreviewInfo, PropMap, PropValue,
     SeoProps, SiteProps, TransformRef,
 };
+pub(crate) use self::reads::route_clash;
 pub use self::reads::{PreviewLink, PreviewLinkTarget, PreviewUrl, RefsResolve};
 pub(crate) use self::renderer::boot_check;
 pub use self::renderer::{

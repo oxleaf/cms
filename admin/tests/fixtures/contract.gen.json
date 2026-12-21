@@ -8109,6 +8109,13 @@
               "null"
             ]
           },
+          "route_clash": {
+            "description": "The parent's literal route that this leaf takes precedence over at the draft slug.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "schedule": {
             "anyOf": [
               {

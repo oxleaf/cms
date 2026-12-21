@@ -354,6 +354,7 @@
   "leaf.saveAndSchedule": "Opslaan en inplannen…",
   "leaf.schedule": "Inplannen…",
   "leaf.scheduleStale": "Je laatste wijzigingen staan niet in de geplande versie.",
+  "leaf.routeClash": "Deze slug gaat vóór de route ‘{route}’ van de bovenliggende pagina. Kies een andere slug om die route bereikbaar te houden.",
   "leaf.sections": "Onderdelen",
   "leaf.slug": "Slug",
   "leaf.state.failed": "Opslaan mislukt",

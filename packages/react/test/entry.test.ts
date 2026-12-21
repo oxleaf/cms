@@ -10,6 +10,7 @@ test("AC-REACT-14 the entry exports exactly the declared values", async () => {
       "useLayoutLeaf",
       "useSite",
       "useStrings",
+      "routeHref",
       "OxleafBlocks",
       "RichText",
       "OxleafImage",

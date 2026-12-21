@@ -868,6 +868,11 @@ function Editor({
                 <SlugField
                   form={form}
                   parentPath={parentPath}
+                  clash={
+                    doc.route_clash && doc.slug !== null
+                      ? { slug: doc.slug, route: doc.route_clash }
+                      : undefined
+                  }
                   disabled={readOnly}
                   action={
                     doc.url !== null && (doc.status === "published" || doc.status === "changed") ? (

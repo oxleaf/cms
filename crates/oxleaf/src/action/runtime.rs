@@ -9,6 +9,7 @@ use crate::audit::{ActorKind, ActorRef, AuditLog};
 use crate::auth::token::TokenRecord;
 use crate::auth::{Access, UserStatus};
 use crate::clock::Clock;
+use crate::delivery::Delivery;
 use crate::editorial::presence::PresenceStore;
 use crate::install::OxleafConfig;
 use crate::schema::SchemaDescription;
@@ -22,6 +23,7 @@ pub(crate) struct Runtime {
     pub(crate) audit: Arc<AuditLog>,
     pub(crate) schema: Arc<SchemaDescription>,
     pub(crate) sites: Arc<SiteRegistry>,
+    pub(crate) delivery: Arc<Delivery>,
     pub(crate) clock: Arc<dyn Clock>,
     /// Reads on the default connection without a `Tx`: the actor's status.
     pub(crate) reader: Reader,
@@ -53,6 +55,7 @@ async fn runtime(
     audit: Arc<AuditLog>,
     schema: Arc<SchemaDescription>,
     sites: Arc<SiteRegistry>,
+    delivery: Arc<Delivery>,
     clock: Arc<dyn Clock>,
     assets: Arc<AssetSettings>,
     extensions: Arc<super::Extensions>,
@@ -70,6 +73,7 @@ async fn runtime(
         audit,
         schema,
         sites,
+        delivery,
         clock,
         reader,
         presence,

@@ -81,6 +81,9 @@ pub struct LeafMeta {
     /// the JSON form when there are none (2.9).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub routes: BTreeMap<String, String>,
+    /// Site-specific route patterns with captures, keyed by route name.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub route_patterns: BTreeMap<String, String>,
 }
 
 /// One leaf's data without the page members: a layout leaf.

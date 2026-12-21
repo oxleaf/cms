@@ -8,6 +8,7 @@ export type {
   TransformHandle,
   LeafProps,
   LeafMeta,
+  RouteProps,
   LeafData,
   NotFoundProps,
   SiteProps,
@@ -56,6 +57,7 @@ export type {
 export type { OxleafOptions, RichTextComponents } from "./plugin.js";
 
 export { createOxleaf, useLeaf, useLayoutLeaf, useSite, useStrings } from "./plugin.js";
+export { routeHref } from "@oxleaf/core";
 export { OxleafBlocks } from "./blocks.js";
 export { RichText } from "./rich-text.js";
 export { OxleafImage } from "./image.js";

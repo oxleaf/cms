@@ -37,6 +37,8 @@ export interface LeafMeta<H extends ContentTypeHandle = ContentTypeHandle> {
   published_at: string | null;
   /** The links to the leaf's routes without captures, by route name; absent when there are none. */
   routes?: Record<string, string>;
+  /** Site-specific route patterns with captures, keyed by route name. */
+  route_patterns?: Record<string, string>;
 }
 
 /** The route that answers a request: absent for a page's own URL. */

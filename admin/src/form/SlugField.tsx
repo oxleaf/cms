@@ -19,6 +19,7 @@ export function SlugField({
   disabled,
   idPrefix = "",
   action,
+  clash,
 }: {
   form: LeafForm;
   /** Prefixes the input's id, when a second form shares the page. */
@@ -27,6 +28,7 @@ export function SlugField({
   parentPath: string | null;
   disabled: boolean;
   action?: ReactNode;
+  clash?: { slug: string; route: string } | undefined;
 }) {
   const id = controlId(SLUG_PATH, idPrefix);
   const slug = useSelector(form.api.store, (state) => state.values.slug);
@@ -37,6 +39,10 @@ export function SlugField({
       .join("\u0000"),
   );
   const errors = messages === "" ? [] : messages.split("\u0000");
+  const warning = clash?.slug === slug ? clash.route : null;
+  const describedBy = [errors.length > 0 && `${id}-error`, warning && `${id}-route`]
+    .filter(Boolean)
+    .join(" ");
   const path = parentPath === null ? null : `${parentPath === "/" ? "" : parentPath}/${slug}`;
   return (
     <div className="flex flex-col gap-1.5">
@@ -49,7 +55,7 @@ export function SlugField({
         value={slug}
         disabled={disabled}
         aria-invalid={errors.length > 0 ? true : undefined}
-        aria-describedby={errors.length > 0 ? `${id}-error` : undefined}
+        aria-describedby={describedBy || undefined}
         onChange={(event) => {
           form.setSlug(event.target.value);
         }}
@@ -67,6 +73,11 @@ export function SlugField({
             </p>
           ))}
         </div>
+      )}
+      {warning === null ? null : (
+        <p id={`${id}-route`} role="status" className="text-sm text-warning">
+          {t("leaf.routeClash", { route: warning })}
+        </p>
       )}
       {path === null && action === undefined ? null : (
         <div className="mt-1.5 flex min-h-6 items-center gap-1.5">

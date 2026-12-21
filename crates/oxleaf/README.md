@@ -104,6 +104,30 @@ To see the strings missing for one site, use
 `cargo run -- oxleaf:strings:missing --site shop-nl --as editor@example.org` or the read-only MCP
 tool `strings_missing`. Both return translator context and fallback details in pages of 50.
 
+## Link to a leaf route
+
+Routes without captures appear in the sitemap of each site that serves them. For a route
+with captures, list only the concrete combinations that should be indexed. The sitemap
+does not run page handlers. Use `exclude_from_sitemap()` to keep a route out.
+
+```rust
+ox.renderer(renderer).routes("listing", |routes| {
+    let _ = routes.route("page", "p{page:int}")
+        .locale("nl", "pagina/{page:int}")
+        .sitemap_params(serde_json::json!({ "page": 2 }));
+    let _ = routes.route("print", "print").exclude_from_sitemap();
+});
+```
+
+Import `routeHref` from `@oxleaf/core`, `@oxleaf/vue` or `@oxleaf/react`.
+For a listing at `/nl/nieuws`, `routeHref(leaf, "page", { page: 2 })` returns
+`/nl/nieuws/pagina/2`. An unknown route or invalid parameter returns `null`.
+Pass integer values above `Number.MAX_SAFE_INTEGER` as decimal strings.
+
+A child page takes precedence over a route at the same path. The child's URL section
+warns editors and `leaf_get` names the route in `route_clash` when the saved slug
+matches a literal route on a parent the reader can view.
+
 ## Crawler rules
 
 Oxleaf serves `/robots.txt` at the root of each site host. In production the file lists

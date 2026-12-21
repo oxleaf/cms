@@ -43,6 +43,7 @@ test("AC-CORE-09 the entry exports exactly the declared values", async () => {
       "imageMarkup",
       "isPreviewMessage",
       "createPreviewBridge",
+      "routeHref",
       "translate",
     ].sort(),
   );

@@ -661,3 +661,114 @@ async fn ac_route_31_a_page_without_routes_reads_no_more_with_routes_registered(
 
     assert_eq!(counts[0], counts[1], "{counts:?}");
 }
+
+#[laravel::test]
+async fn ac_route_32_a_child_warns_about_the_literal_route_it_shadows() {
+    let app = routing::build().await;
+    let root = app.as_user("root");
+    let reads = app.resolve::<oxleaf::action::ReadRegistry>();
+    let child = reads
+        .run_json(
+            root.principal(),
+            "leaf_get",
+            json!({
+                "site": "shop-en", "leaf": routing::id("routing.tableQuote")
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(child["route_clash"], "quote");
+    assert_eq!(child["problems"], json!([]));
+    let parent = root
+        .read_json(
+            "leaf_get",
+            json!({
+                "site": "shop-en", "leaf": routing::id("routing.table")
+            }),
+        )
+        .await
+        .unwrap();
+    assert!(parent.get("route_clash").is_none());
+    let response = get(&app, "shop-en", "/table/quote").await;
+    assert_eq!(page_of(&response)["leaf"]["id"], child["leaf"]);
+}
+
+#[laravel::test]
+async fn ac_route_33_links_to_captured_routes_match_the_shared_vectors() {
+    let app = routing::builder()
+        .delivery(|d| {
+            d.routes("product", |r| {
+                let _ = r
+                    .route("colour", "colour/{tone}")
+                    .locale("nl", "kleur/{tone:slug}");
+            });
+        })
+        .build()
+        .await;
+    routing::content(&app).await;
+    let props = page_of(&get(&app, "shop-nl", "/stoel").await);
+    assert_eq!(
+        props["leaf"]["route_patterns"],
+        json!({
+            "gallery": "photos/{number:int}", "colour": "kleur/{tone:slug}"
+        })
+    );
+    assert_eq!(
+        props["leaf"]["routes"],
+        json!({"quote":"/nl/stoel/offerte"})
+    );
+    let site = crate::render::site(&app, "shop-nl");
+    let cases = crate::render::read_vectors("routes.json");
+    assert!(!cases.is_empty());
+    for case in cases {
+        let mut delivery = oxleaf::delivery::Delivery::default();
+        delivery.routes("product", |r| {
+            let _ = r.route("detail", case["pattern"].as_str().unwrap());
+        });
+        let href = delivery.route_href(
+            &site,
+            "product",
+            case["href"].as_str().unwrap(),
+            "detail",
+            case["params"].as_object().unwrap(),
+        );
+        assert_eq!(json!(href), case["expected"], "{case}");
+    }
+}
+
+#[laravel::test]
+async fn ac_route_34_invalid_sitemap_parameters_stop_the_boot() {
+    let cases: [Define; 4] = [
+        |d| {
+            d.routes("product", |r| {
+                let _ = r
+                    .route("photos", "p{n:int}")
+                    .sitemap_params(json!({"n": "03"}));
+            });
+        },
+        |d| {
+            d.routes("product", |r| {
+                let _ = r
+                    .route("photos", "p{n:int}")
+                    .sitemap_params(json!({"wrong": 2}));
+            });
+        },
+        |d| {
+            d.routes("product", |r| {
+                let _ = r.route("photos", "p{n:int}").sitemap_params(json!([2]));
+            });
+        },
+        |d| {
+            d.routes("product", |r| {
+                let _ = r.route("photos", "photos").sitemap_params(json!({"n": 2}));
+            });
+        },
+    ];
+    for define in cases {
+        let message = boot_error(define).await;
+        assert!(
+            message.contains("sitemap parameters") && message.contains("photos"),
+            "{message}"
+        );
+    }
+}
