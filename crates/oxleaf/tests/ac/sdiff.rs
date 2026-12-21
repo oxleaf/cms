@@ -15,15 +15,15 @@ use std::sync::Arc;
 use ChangeClass::{Breaking, Safe};
 use oxleaf::Oxleaf;
 use oxleaf::migrate::{
-    Change, ChangeClass, ContentMigration, MigrationInfo, MigrationPlan, Migrations, SchemaDiff,
-    SiteGroupInfo, Snapshot, diff,
+    Change, ChangeClass, ContentMigration, MigrationInfo, Migrations, SchemaDiff, SiteGroupInfo,
+    Snapshot, diff,
 };
 use oxleaf::schema::SchemaDescription;
 use oxleaf::site::SiteRegistry;
 use oxleaf::testing::{Fixture, TestApp};
 use serde_json::{Value, json};
 
-use crate::schemas::diff_base::{self, C1};
+use crate::schemas::diff_base::{self, C1, C2};
 
 /// The key prefix of the fields of `post`.
 const P: &str = "content-type.post.field.";
@@ -89,26 +89,64 @@ fn change(key: &str, class: ChangeClass, reindex: bool, covered_by: Option<&str>
         class,
         reindex,
         covered_by: covered_by.map(str::to_owned),
+        recorded_migration: None,
     }
 }
 
-/// A registered migration that covers every change of the content type `post`.
-#[derive(Default)]
-struct ReworkPosts;
+/// A breaking change without a migration whose key a migration the snapshot lists covers.
+fn recorded(key: &str, id: &str) -> Change {
+    Change {
+        recorded_migration: Some(id.to_owned()),
+        ..change(key, Breaking, false, None)
+    }
+}
 
-impl ContentMigration for ReworkPosts {
-    const ID: &'static str = "2026_02_02_000000_rework_posts";
-    const COVERS: &'static [&'static str] = &["content-type.post.*"];
-    fn up(&self, _: &mut MigrationPlan) {}
+/// `snapshot` with exactly the migrations `ids` recorded in it.
+fn recording(snapshot: &Snapshot, ids: &[&str]) -> Snapshot {
+    Snapshot {
+        migrations: ids.iter().map(|id| (*id).to_owned()).collect(),
+        ..snapshot.clone()
+    }
 }
 
 /// `f` of the command checks: a file below the app's own directory holding the JSON of the
 /// snapshot of `DiffBase`.
 async fn snapshot_file(app: &TestApp) -> String {
-    let file = app.asset_root().join("snapshot").join("f.json");
+    write_snapshot(app, "f.json", &base().await)
+}
+
+/// `f2` of the recorded-migration checks: a file beside `f` holding the JSON of the snapshot of
+/// `DiffBase` with `C1`'s ID as its only migration.
+async fn recording_file(app: &TestApp) -> String {
+    write_snapshot(app, "f2.json", &recording(&base().await, &[C1::ID]))
+}
+
+fn write_snapshot(app: &TestApp, name: &str, snapshot: &Snapshot) -> String {
+    let file = app.asset_root().join("snapshot").join(name);
     std::fs::create_dir_all(file.parent().expect("a directory")).expect("created");
-    std::fs::write(&file, base().await.to_json()).expect("written");
+    std::fs::write(&file, snapshot.to_json()).expect("written");
     file.to_string_lossy().into_owned()
+}
+
+/// The baseline hint for the snapshot at `path`: three lines, each ending in a line break.
+fn baseline_hint(path: &str) -> String {
+    format!(
+        "A migration that the snapshot at {path} already lists covers no new change: only \
+         migrations newer than the snapshot count.\n\
+         If it has not been released, restore the snapshot from before it, keep extending it, and \
+         write the snapshot when the change is complete.\n\
+         If it has been released, add a new migration with a new ID: a released migration does not \
+         run again.\n"
+    )
+}
+
+/// An app of the variant "`summary` removed" with `C1` registered.
+async fn summary_removed_with_c1() -> Code {
+    code(|ox| {
+        diff_base::summary_removed::configure(ox);
+        ox.migration::<C1>();
+    })
+    .await
 }
 
 #[laravel::test]
@@ -358,12 +396,10 @@ async fn ac_sdiff_16_only_a_migration_newer_than_the_snapshot_covers_a_change() 
     assert!(newer.uncovered().is_empty());
     assert_eq!(
         older.changes,
-        [change(
-            &format!("{P}summary.removed"),
-            Breaking,
-            false,
-            None
-        )]
+        [Change {
+            recorded_migration: Some(C1::ID.to_owned()),
+            ..change(&format!("{P}summary.removed"), Breaking, false, None)
+        }]
     );
     assert_eq!(older.uncovered(), [&older.changes[0]]);
 }
@@ -373,7 +409,7 @@ async fn ac_sdiff_17_a_trailing_star_covers_breaking_changes_only() {
     let base = base().await;
     let variant = code(|ox| {
         diff_base::summary_renamed::configure(ox);
-        ox.migration::<ReworkPosts>();
+        ox.migration::<C2>();
     })
     .await;
 
@@ -392,7 +428,7 @@ async fn ac_sdiff_17_a_trailing_star_covers_breaking_changes_only() {
                 &format!("{P}summary.removed"),
                 Breaking,
                 false,
-                Some(ReworkPosts::ID)
+                Some(C2::ID)
             ),
         ]
     );
@@ -404,7 +440,7 @@ async fn the_lowest_matching_migration_id_covers_a_change() {
     let variant = code(diff_base::summary_removed::configure).await;
     let registered = [
         MigrationInfo {
-            id: ReworkPosts::ID.to_owned(),
+            id: C2::ID.to_owned(),
             covers: vec!["content-type.post.*".to_owned()],
         },
         MigrationInfo {
@@ -758,4 +794,183 @@ async fn ac_sdiff_27_a_field_that_stops_following_is_a_safe_change() {
             None
         )]
     );
+}
+
+#[laravel::test]
+async fn ac_sdiff_28_a_migration_the_snapshot_lists_is_named_but_covers_nothing() {
+    let base = base().await;
+    let variant = summary_removed_with_c1().await;
+    let removed = format!("{P}summary.removed");
+    assert!(base.migrations.is_empty());
+
+    let listed = diff(
+        &recording(&base, &[C1::ID]),
+        &variant.schema,
+        &variant.site_groups,
+        &variant.registered,
+    );
+    let newer = diff(
+        &base,
+        &variant.schema,
+        &variant.site_groups,
+        &variant.registered,
+    );
+    let unregistered = diff(
+        &recording(&base, &[C1::ID]),
+        &variant.schema,
+        &variant.site_groups,
+        &[],
+    );
+
+    assert_eq!(listed.changes, [recorded(&removed, C1::ID)]);
+    assert_eq!(listed.uncovered(), [&listed.changes[0]]);
+    assert_eq!(
+        newer.changes,
+        [change(&removed, Breaking, false, Some(C1::ID))]
+    );
+    assert_eq!(
+        unregistered.changes,
+        [change(&removed, Breaking, false, None)]
+    );
+}
+
+#[laravel::test]
+async fn ac_sdiff_29_a_listed_star_migration_names_only_the_breaking_change() {
+    let base = base().await;
+    let variant = code(|ox| {
+        diff_base::summary_renamed::configure(ox);
+        ox.migration::<C2>();
+    })
+    .await;
+
+    let found = diff(
+        &recording(&base, &[C2::ID]),
+        &variant.schema,
+        &variant.site_groups,
+        &variant.registered,
+    );
+
+    assert_eq!(
+        found.changes,
+        [
+            change(&format!("{P}intro.added"), Safe, false, None),
+            recorded(&format!("{P}summary.removed"), C2::ID),
+        ]
+    );
+}
+
+#[laravel::test]
+async fn ac_sdiff_30_the_lowest_listed_migration_is_named_and_a_newer_one_still_covers() {
+    let base = base().await;
+    let variant = code(|ox| {
+        diff_base::summary_removed::configure(ox);
+        ox.migration::<C1>();
+        ox.migration::<C2>();
+    })
+    .await;
+    let removed = format!("{P}summary.removed");
+
+    let both = diff(
+        &recording(&base, &[C1::ID, C2::ID]),
+        &variant.schema,
+        &variant.site_groups,
+        &variant.registered,
+    );
+    let only_c1 = diff(
+        &recording(&base, &[C1::ID]),
+        &variant.schema,
+        &variant.site_groups,
+        &variant.registered,
+    );
+
+    assert_eq!(both.changes, [recorded(&removed, C1::ID)]);
+    assert_eq!(
+        only_c1.changes,
+        [change(&removed, Breaking, false, Some(C2::ID))]
+    );
+    assert!(only_c1.uncovered().is_empty());
+}
+
+#[laravel::test]
+async fn ac_sdiff_31_the_diff_command_names_the_recorded_migration_and_hints_the_baseline() {
+    let variant = summary_removed_with_c1().await;
+    let f2 = recording_file(&variant.app).await;
+    let f = snapshot_file(&variant.app).await;
+
+    let listed = variant
+        .app
+        .command(&["oxleaf:schema:diff", "--path", &f2])
+        .await;
+    let newer = variant
+        .app
+        .command(&["oxleaf:schema:diff", "--path", &f])
+        .await;
+
+    assert_eq!(listed.exit_code, 10, "{listed:?}");
+    assert_eq!(
+        listed.stdout,
+        "breaking  content-type.post.field.summary.removed (no migration; \
+         2026_02_01_000000_drop_summary is already in the snapshot)\n\
+         Changes: 1 (breaking: 1, without a migration: 1, safe: 0)\n",
+        "{listed:?}"
+    );
+    assert_eq!(listed.stderr, baseline_hint(&f2), "{listed:?}");
+    assert_eq!(newer.exit_code, 0, "{newer:?}");
+    assert_eq!(newer.stderr, "", "{newer:?}");
+}
+
+#[laravel::test]
+async fn ac_sdiff_32_the_json_of_the_diff_command_names_the_recorded_migration() {
+    let variant = summary_removed_with_c1().await;
+    let f2 = recording_file(&variant.app).await;
+
+    let output = variant
+        .app
+        .command(&["oxleaf:schema:diff", "--path", &f2, "--json"])
+        .await;
+
+    assert_eq!(output.exit_code, 10, "{output:?}");
+    let printed: Value = serde_json::from_str(&output.stdout).expect("one JSON object");
+    assert_eq!(
+        printed,
+        json!({
+            "path": f2,
+            "changes": [{
+                "key": "content-type.post.field.summary.removed",
+                "class": "breaking",
+                "reindex": false,
+                "covered_by": null,
+                "recorded_migration": "2026_02_01_000000_drop_summary",
+            }],
+            "breaking": 1,
+            "uncovered": 1,
+        })
+    );
+    assert_eq!(output.stderr, baseline_hint(&f2), "{output:?}");
+}
+
+#[laravel::test]
+async fn ac_sdiff_33_the_snapshot_command_refuses_and_hints_the_baseline() {
+    let variant = summary_removed_with_c1().await;
+    let f2 = recording_file(&variant.app).await;
+    let before = std::fs::read(&f2).expect("read");
+
+    let refused = variant
+        .app
+        .command(&["oxleaf:schema:snapshot", "--path", &f2])
+        .await;
+
+    assert_eq!(refused.exit_code, 10, "{refused:?}");
+    assert!(
+        refused
+            .stdout
+            .contains("(no migration; 2026_02_01_000000_drop_summary is already in the snapshot)"),
+        "{refused:?}"
+    );
+    assert!(
+        refused.stderr.contains("No file was written"),
+        "{refused:?}"
+    );
+    assert!(refused.stderr.ends_with(&baseline_hint(&f2)), "{refused:?}");
+    assert_eq!(std::fs::read(&f2).expect("read"), before);
 }
