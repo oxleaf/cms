@@ -50,6 +50,7 @@ export function ItemCard({
   label,
   summary,
   path,
+  compact = false,
   collapsed,
   onToggle,
   actions,
@@ -65,6 +66,8 @@ export function ItemCard({
   label: string;
   summary: string;
   path: FieldPath;
+  /** A fieldless block has a label and actions only, even after Expand all. */
+  compact?: boolean;
   collapsed: boolean;
   onToggle: () => void;
   actions: readonly MenuItem[];
@@ -88,7 +91,7 @@ export function ItemCard({
       ref={nodeRef}
       style={style}
       role="group"
-      aria-label={t("field.item", { label, summary })}
+      aria-label={compact ? label : t("field.item", { label, summary })}
       className="relative flex flex-col rounded-md border border-border-default bg-surface"
     >
       {before}
@@ -106,25 +109,29 @@ export function ItemCard({
           </button>
         )}
         <span className="text-base font-medium text-text">{label}</span>
-        <span className="min-w-0 flex-1 truncate text-base text-muted">{summary}</span>
+        <span className="min-w-0 flex-1 truncate text-base text-muted">
+          {compact ? null : summary}
+        </span>
         {followText === null ? null : (
           <span className="inline-flex items-center rounded-sm bg-surface-sunken px-1.5 text-xs font-medium text-muted">
             {followText}
           </span>
         )}
         {hasProblems ? <span className="text-sm text-danger">{t("field.hasProblems")}</span> : null}
-        <button
-          type="button"
-          aria-expanded={!collapsed}
-          aria-label={collapsed ? t("field.expand", { label }) : t("field.collapse", { label })}
-          onClick={onToggle}
-          className="inline-flex size-7 items-center justify-center rounded-sm text-muted hover:bg-surface-sunken"
-        >
-          <Icon
-            icon={collapsed ? ChevronRight : ChevronDown}
-            name={collapsed ? "chevron-right" : "chevron-down"}
-          />
-        </button>
+        {compact ? null : (
+          <button
+            type="button"
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? t("field.expand", { label }) : t("field.collapse", { label })}
+            onClick={onToggle}
+            className="inline-flex size-7 items-center justify-center rounded-sm text-muted hover:bg-surface-sunken"
+          >
+            <Icon
+              icon={collapsed ? ChevronRight : ChevronDown}
+              name={collapsed ? "chevron-right" : "chevron-down"}
+            />
+          </button>
+        )}
         {actions.length === 0 ? null : (
           <Menu
             label={t("field.actionsFor", { label })}
@@ -137,7 +144,7 @@ export function ItemCard({
           />
         )}
       </div>
-      {collapsed ? null : (
+      {compact || collapsed ? null : (
         <div className="flex flex-col gap-4 border-t border-border-default p-3">{children}</div>
       )}
     </div>
