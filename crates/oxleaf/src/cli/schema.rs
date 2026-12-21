@@ -231,9 +231,7 @@ fn diff_lines(found: &SchemaDiff) -> String {
     lines.join("\n")
 }
 
-/// The baseline hint for the snapshot at `path`, when a change has a recorded migration: a
-/// migration that the snapshot already lists covers nothing new, so the developer either restores
-/// the snapshot from before it (not released) or adds a new migration (released).
+/// The snapshot records registrations. Only the database knows which IDs have already run.
 fn baseline_hint(path: &str, found: &SchemaDiff) -> Option<String> {
     found
         .changes
@@ -241,12 +239,11 @@ fn baseline_hint(path: &str, found: &SchemaDiff) -> Option<String> {
         .any(|change| change.recorded_migration.is_some())
         .then(|| {
             format!(
-                "A migration that the snapshot at {path} already lists covers no new change: \
-                 only migrations newer than the snapshot count.\n\
-                 If it has not been released, restore the snapshot from before it, keep extending \
-                 it, and write the snapshot when the change is complete.\n\
-                 If it has been released, add a new migration with a new ID: a released migration \
-                 does not run again."
+                "Only migration IDs absent from the snapshot at {path} can cover new changes.\n\
+                 If the migration was released or applied to any database, add a new migration with \
+                 a new ID. Restoring a snapshot does not rerun an applied migration.\n\
+                 Otherwise, restore the original snapshot, extend the migration, then write a new \
+                 snapshot."
             )
         })
 }
@@ -331,17 +328,7 @@ mod tests {
 
         assert_eq!(baseline_hint("s.json", &plain), None);
         assert_eq!(baseline_hint("s.json", &SchemaDiff::default()), None);
-        assert_eq!(
-            baseline_hint("s.json", &found).as_deref(),
-            Some(
-                "A migration that the snapshot at s.json already lists covers no new change: only \
-                 migrations newer than the snapshot count.\n\
-                 If it has not been released, restore the snapshot from before it, keep extending \
-                 it, and write the snapshot when the change is complete.\n\
-                 If it has been released, add a new migration with a new ID: a released migration \
-                 does not run again."
-            )
-        );
+        assert!(baseline_hint("s.json", &found).is_some());
     }
 
     #[test]

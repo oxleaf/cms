@@ -131,12 +131,10 @@ fn write_snapshot(app: &TestApp, name: &str, snapshot: &Snapshot) -> String {
 /// The baseline hint for the snapshot at `path`: three lines, each ending in a line break.
 fn baseline_hint(path: &str) -> String {
     format!(
-        "A migration that the snapshot at {path} already lists covers no new change: only \
-         migrations newer than the snapshot count.\n\
-         If it has not been released, restore the snapshot from before it, keep extending it, and \
-         write the snapshot when the change is complete.\n\
-         If it has been released, add a new migration with a new ID: a released migration does not \
-         run again.\n"
+        "Only migration IDs absent from the snapshot at {path} can cover new changes.\n\
+         If the migration was released or applied to any database, add a new migration with a new \
+         ID. Restoring a snapshot does not rerun an applied migration.\n\
+         Otherwise, restore the original snapshot, extend the migration, then write a new snapshot.\n"
     )
 }
 
@@ -917,6 +915,30 @@ async fn ac_sdiff_31_the_diff_command_names_the_recorded_migration_and_hints_the
     assert_eq!(listed.stderr, baseline_hint(&f2), "{listed:?}");
     assert_eq!(newer.exit_code, 0, "{newer:?}");
     assert_eq!(newer.stderr, "", "{newer:?}");
+}
+
+#[laravel::test]
+async fn restoring_the_snapshot_does_not_make_an_applied_migration_run_again() {
+    let variant = summary_removed_with_c1().await;
+    let path = recording_file(&variant.app).await;
+    let app = &variant.app;
+    let first = app.command(&["oxleaf:content:migrate"]).await;
+    assert_eq!(first.exit_code, 0, "{first:?}");
+    assert!(first.stdout.contains(C1::ID), "{first:?}");
+
+    let listed = app.command(&["oxleaf:schema:diff", "--path", &path]).await;
+    assert_eq!(listed.exit_code, 10, "{listed:?}");
+    assert!(
+        listed.stderr.contains("applied to any database"),
+        "{listed:?}"
+    );
+
+    std::fs::write(&path, base().await.to_json()).expect("restored");
+    let restored = app.command(&["oxleaf:schema:diff", "--path", &path]).await;
+    assert_eq!(restored.exit_code, 0, "{restored:?}");
+    let second = app.command(&["oxleaf:content:migrate"]).await;
+    assert_eq!(second.exit_code, 0, "{second:?}");
+    assert_eq!(second.stdout, "Nothing to migrate.\n");
 }
 
 #[laravel::test]
