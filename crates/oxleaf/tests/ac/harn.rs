@@ -2127,3 +2127,34 @@ async fn ac_harn_34_a_session_request_reaches_the_admin_transport() {
     assert_eq!(guest.status, 401, "{}", guest.text());
     assert_eq!(guest.json()["error"]["kind"], "unauthenticated");
 }
+
+#[laravel::test]
+async fn ac_harn_75_statement_counts_belong_to_the_measured_future_and_app() {
+    let app = harness_mini::builder().build().await;
+    let other = harness_mini::builder().build().await;
+    let read = async |app: &TestApp| {
+        oxleaf::query::leaves()
+            .site("lab-en")
+            .count(&app.storage())
+            .await
+            .unwrap()
+    };
+    read(&app).await;
+    let (_, count) = other.count_statements(read(&other)).await;
+    assert_eq!(count, 1);
+    let (one, two) = tokio::join!(
+        app.count_statements(async {
+            read(&other).await;
+            read(&app).await
+        }),
+        app.count_statements(async {
+            read(&app).await;
+            tokio::task::yield_now().await;
+            read(&app).await
+        }),
+    );
+    assert_eq!(one, (0, 1));
+    assert_eq!(two, (0, 2));
+    let nested = app.count_statements(app.count_statements(read(&app))).await;
+    assert_eq!(nested, ((0, 1), 0));
+}

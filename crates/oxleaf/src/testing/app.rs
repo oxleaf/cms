@@ -1,7 +1,8 @@
 //! Building an app in a test and the handle to it.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, Once, PoisonError, Weak};
 
 use laravel::Application;
 use laravel::container::Inject;
@@ -84,6 +85,10 @@ pub struct TestApp {
     inner: Arc<Inner>,
 }
 
+tokio::task_local! {
+    static STATEMENTS: (Weak<Inner>, Cell<u64>);
+}
+
 struct Inner {
     // Dropped in this order: the app with its connection pool first (the clock handle holds the
     // last clone of the app), then its database.
@@ -116,6 +121,8 @@ struct Inner {
     /// The environment the app was built with, in order (a later value wins): what a fixture
     /// app's binary gets to run against the same database and asset disk.
     environment: Vec<(String, String)>,
+    /// The framework keeps a listener for the lifetime of the app.
+    statement_listener: Once,
     /// The contract check, once its query listener is installed in the app.
     contract: Mutex<Option<Arc<super::contract::Contract>>>,
     /// The jobs of `GenerateTransforms` the app's queue fake recorded: in test mode the
@@ -756,6 +763,34 @@ impl TestApp {
     /// `oxleaf::auth`) works inside it.
     pub async fn scope<T>(&self, f: impl AsyncFnOnce() -> T) -> T {
         self.inner.app.scope(f).await
+    }
+
+    /// Runs `work` and returns its output and the number of successful SQL statements
+    /// reported by Laravel on this app's connections, including transaction control.
+    /// Only statements executed while polling this future count. Other tasks, nested
+    /// measurements and the test kit's separate database connection are outside the scope.
+    pub async fn count_statements<F: Future>(&self, work: F) -> (F::Output, u64) {
+        self.scope(async || {
+            self.inner.statement_listener.call_once(|| {
+                let owner = Arc::downgrade(&self.inner);
+                laravel::db::listen(move |_| {
+                    let _ = STATEMENTS.try_with(|(app, count)| {
+                        if owner.ptr_eq(app) {
+                            count.set(count.get() + 1);
+                        }
+                    });
+                });
+            });
+        })
+        .await;
+
+        let counter = (Arc::downgrade(&self.inner), Cell::new(0));
+        STATEMENTS
+            .scope(counter, async {
+                let output = work.await;
+                (output, STATEMENTS.with(|(_, count)| count.get()))
+            })
+            .await
     }
 
     /// The contract check of an extension's rule "state changes only through actions": runs `f`
@@ -1437,6 +1472,7 @@ impl TestAppBuilder {
                 seed,
                 registration_of: self.registration_of,
                 environment: built_with,
+                statement_listener: Once::new(),
                 contract: Mutex::new(None),
                 jobs,
                 ssr,

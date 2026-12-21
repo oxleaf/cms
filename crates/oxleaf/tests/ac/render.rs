@@ -1090,3 +1090,209 @@ async fn ac_render_35_a_full_relation_reads_no_more_for_more_targets() {
     assert_eq!(props["fields"]["faq"].as_array().map(Vec::len), Some(1));
     assert_eq!(one, two);
 }
+
+/// A catalogue reads its products and then all their variants in one batch.
+struct Catalogue;
+
+impl oxleaf::delivery::PropsExtension for Catalogue {
+    fn extend<'a>(
+        &'a self,
+        cx: &'a oxleaf::delivery::PropsContext<'a>,
+        page: &'a LeafProps,
+    ) -> oxleaf::delivery::BoxFuture<'a, Result<Map<String, Value>, oxleaf::Error>> {
+        use crate::schemas::owned::{Product, Variant};
+        use oxleaf::Leaf;
+
+        Box::pin(async move {
+            let storage = laravel::resolve::<dyn oxleaf::storage::Storage>()
+                .await
+                .unwrap();
+            let products = Leaf::<Product>::query()
+                .site(cx.site())
+                .children_of(page.leaf.id)
+                .where_has_children::<Variant>(|q| q)
+                .summaries(&*storage)
+                .await?;
+            let parents: Vec<_> = products.iter().map(|product| product.id).collect();
+            let variants = Leaf::<Variant>::query()
+                .site(cx.site())
+                .children_of_any(&parents)
+                .get(&*storage)
+                .await?;
+            let titles: Vec<_> = variants
+                .into_iter()
+                .map(|variant| variant.fields.title)
+                .collect();
+            Ok(Map::from_iter([("variants".into(), json!(titles))]))
+        })
+    }
+}
+
+#[laravel::test]
+async fn ac_render_36_a_catalogue_batches_owned_children_for_one_twelve_and_a_hundred_products() {
+    use crate::schemas::owned;
+    use oxleaf::testing::seed::By;
+
+    let app = owned::builder()
+        .configure(|ox| {
+            owned::configure(ox);
+            ox.renderer(PropsJsonRenderer::new())
+                .extend("page", Catalogue);
+        })
+        .build()
+        .await;
+    let mut seed = app.seed();
+    seed.leaf(
+        "catalogue",
+        "page",
+        None,
+        "shop-en",
+        "",
+        json!({ "title": "Catalogue" }),
+        By::System,
+    )
+    .await;
+    seed.publish("catalogue", "shop-en", By::System).await;
+    let mut counts = Vec::new();
+    for i in 1..=100 {
+        let product = format!("product-{i}");
+        let variant = format!("variant-{i}");
+        for (name, kind, parent) in [
+            (&product, "product", "catalogue"),
+            (&variant, "variant", &product),
+        ] {
+            seed.leaf(
+                name,
+                kind,
+                Some(parent),
+                "shop-en",
+                name,
+                json!({ "title": name }),
+                By::System,
+            )
+            .await;
+            seed.publish(name, "shop-en", By::System).await;
+        }
+        if matches!(i, 1 | 12 | 100) {
+            let (page, count) = app
+                .count_statements(props(&app, "catalogue", "shop-en"))
+                .await;
+            assert_eq!(page["ancestors"], json!([]));
+            assert_eq!(page["alternates"][0]["site"], "shop-en");
+            let titles = page["data"]["variants"].as_array().unwrap();
+            assert_eq!(titles.len(), i);
+            assert!(titles.contains(&json!(variant)));
+            counts.push(count);
+        }
+    }
+    assert!(counts[0] <= 4, "catalogue statements: {counts:?}");
+    assert_eq!(counts, [counts[0]; 3]);
+}
+
+#[laravel::test]
+async fn ac_render_37_one_and_twenty_full_answers_have_the_same_statement_budget() {
+    use oxleaf::testing::seed::By;
+
+    let app = faq::builder().build().await;
+    let mut seed = app.seed();
+    seed.leaf(
+        "topic",
+        "topic",
+        None,
+        "help-en",
+        "orders",
+        json!({ "title": "Orders" }),
+        By::System,
+    )
+    .await;
+    seed.publish("topic", "help-en", By::System).await;
+    seed.leaf(
+        "faq-root",
+        "page",
+        None,
+        "help-en",
+        "",
+        json!({ "title": "Help" }),
+        By::System,
+    )
+    .await;
+    seed.publish("faq-root", "help-en", By::System).await;
+    let mut questions = Vec::new();
+    let mut counts = Vec::new();
+    for i in 1..=20 {
+        let name = format!("question-{i}");
+        let answer = faq::paragraph(json!([{ "type": "text", "text": format!("Answer {i}") }]));
+        seed.leaf(
+            &name,
+            "question",
+            None,
+            "help-en",
+            &name,
+            json!({
+                "title": name, "answer": answer, "topic": "@id:topic"
+            }),
+            By::System,
+        )
+        .await;
+        seed.publish(&name, "help-en", By::System).await;
+        questions.push(format!("@id:{name}"));
+        if matches!(i, 1 | 20) {
+            let page = format!("faq-{i}");
+            seed.leaf(
+                &page,
+                "page",
+                Some("faq-root"),
+                "help-en",
+                &page,
+                json!({ "title": "FAQ", "faq": questions }),
+                By::System,
+            )
+            .await;
+            seed.publish(&page, "help-en", By::System).await;
+            let (page, count) = app.count_statements(props(&app, &page, "help-en")).await;
+            assert_eq!(page["ancestors"][0]["id"], id("faq-root"));
+            assert_eq!(page["alternates"][0]["current"], true);
+            let faq = page["fields"]["faq"].as_array().unwrap();
+            assert_eq!(faq.len(), i);
+            assert_eq!(faq[i - 1]["fields"]["answer"], answer);
+            assert_eq!(faq[i - 1]["fields"]["topic"]["title"], "Orders");
+            counts.push(count);
+        }
+    }
+    assert!(counts[0] <= 7, "FAQ statements: {counts:?}");
+    assert_eq!(counts, [counts[0]; 2]);
+}
+
+#[laravel::test]
+async fn ac_render_38_layout_paths_share_one_read_and_keep_their_keys() {
+    let mut counts = Vec::new();
+    for extra in [false, true] {
+        let app = delivery_mini::builder()
+            .delivery(move |delivery| {
+                if extra {
+                    delivery
+                        .layout_leaf("landing", "/landing")
+                        .layout_leaf("also_menu", "/_data/menu")
+                        .layout_leaf("draft", "/draft")
+                        .layout_leaf("missing", "/missing");
+                }
+            })
+            .build()
+            .await;
+        delivery_mini::content(&app).await;
+        let (page, count) = app
+            .count_statements(props(&app, "mini.hello", "mini-en"))
+            .await;
+        let layout = &page["layout"];
+        assert_eq!(layout["menu"]["leaf"]["id"], id("mini.menu"));
+        if extra {
+            assert_eq!(layout["landing"]["leaf"]["id"], id("mini.landing"));
+            assert_eq!(layout["also_menu"], layout["menu"]);
+            assert_eq!(layout.get("draft"), Some(&Value::Null));
+            assert_eq!(layout.get("missing"), Some(&Value::Null));
+        }
+        counts.push(count);
+    }
+    assert!(counts[0] <= 7, "layout statements: {counts:?}");
+    assert_eq!(counts[0], counts[1]);
+}

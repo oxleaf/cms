@@ -12,8 +12,8 @@ use laravel::db::{FromRow, Row};
 use super::StorageError;
 use super::exec::Exec;
 use super::find::{
-    Profile, Statement, Terms, in_list, invalid, limit_clause, match_condition, scope_condition,
-    search_join, tier_expression, tier_of,
+    Profile, Statement, Terms, check_tree_sets, in_list, invalid, limit_clause, match_condition,
+    scope_condition, search_join, tier_expression, tier_of,
 };
 use super::limits::PER_PAGE;
 use super::reader::Reader;
@@ -75,6 +75,7 @@ async fn search(
             });
         }
     }
+    check_tree_sets(None, &spec.scope)?;
     let empty = SearchPage {
         items: Vec::new(),
         total: 0,
@@ -184,7 +185,7 @@ fn leaf_conditions(
         ));
     }
     let sites: Vec<&str> = spec.sites.iter().map(String::as_str).collect();
-    if let Some(scope) = scope_condition(st, &spec.scope, &sites) {
+    if let Some(scope) = scope_condition(st, &spec.scope, &sites, "l") {
         all.push(scope);
     }
     all.join(" AND ")

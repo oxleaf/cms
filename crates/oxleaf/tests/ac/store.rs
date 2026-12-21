@@ -6160,3 +6160,49 @@ async fn ac_store_97_lock_drafts_holds_a_concurrent_draft_write_until_the_commit
         "{unknown:?}"
     );
 }
+
+#[laravel::test]
+async fn ac_store_98_path_batches_have_point_read_visibility_and_see_transaction_writes() {
+    let app = lab::base_app().await;
+    let storage = app.storage();
+    let paths = ["/box/alpha", "/box/charlie", "/box/alpha", "/missing"];
+    let before = storage.statements_executed();
+    assert!(
+        storage
+            .resolve_paths("lab-en", &[], Variant::Live)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(storage.statements_executed(), before);
+    let live = storage
+        .resolve_paths("lab-en", &paths, Variant::Live)
+        .await
+        .unwrap();
+    assert_eq!(storage.statements_executed() - before, 1);
+    assert_eq!(live.len(), 1);
+    assert_eq!(live[0].summary.id, id("lab.a"));
+    let drafts = storage
+        .resolve_paths("lab-en", &paths, Variant::Draft)
+        .await
+        .unwrap();
+    assert_eq!(drafts.len(), 2);
+    assert!(drafts.iter().all(|leaf| leaf.variant == Variant::Draft));
+    let mut tx = storage.begin().await.unwrap();
+    tx.publish(id("lab.c"), "lab-en", PublishFrom::Draft, lab::stamp())
+        .await
+        .unwrap();
+    let published = tx
+        .resolve_paths("lab-en", &paths, Variant::Live)
+        .await
+        .unwrap();
+    assert_eq!(published.len(), 2);
+    tx.trash(id("lab.a"), lab::stamp()).await.unwrap();
+    let remaining = tx
+        .resolve_paths("lab-en", &paths, Variant::Live)
+        .await
+        .unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].summary.id, id("lab.c"));
+    tx.rollback().await.unwrap();
+}

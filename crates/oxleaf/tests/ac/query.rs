@@ -1612,3 +1612,226 @@ async fn ac_query_02_a_trashed_leaf_is_counted_in_neither_variant() {
 
     assert_eq!((live, drafts), (24, 25));
 }
+
+#[laravel::test]
+async fn ac_query_39_children_of_any_is_one_tree_set_of_direct_children() {
+    let app = lab::base_app().await;
+    let storage = app.storage();
+    let root = id("lab.root");
+    let folder = id("lab.box");
+    let all = || query::leaves().site("lab-en").order_by("title");
+    assert_eq!(counted(all().children_of_any(&[]), &storage).await, 0);
+    assert_eq!(
+        got(all().children_of_any(&[root]), &storage).await,
+        ["lab.box"]
+    );
+    assert_eq!(
+        got(
+            all().children_of_any(&[folder, folder, LeafId::new()]),
+            &storage
+        )
+        .await,
+        got(all().children_of(folder), &storage).await
+    );
+    let both = [folder, root];
+    let before = storage.statements_executed();
+    let rows = summarized(all().children_of_any(&both), &storage).await;
+    assert_eq!(storage.statements_executed() - before, 1);
+    assert_eq!(summary_names(&rows), ["lab.a", "lab.box", "lab.b", "lab.d"]);
+    assert_eq!(
+        got(all().children_of_any(&both).children_of(root), &storage).await,
+        ["lab.box"]
+    );
+    assert_eq!(
+        counted(all().children_of(root).children_of_any(&both), &storage).await,
+        4
+    );
+    assert_eq!(
+        counted(
+            all().children_of_any(&both).in_tree(TreeSet::DataTree),
+            &storage
+        )
+        .await,
+        1
+    );
+    app.seed()
+        .trash_leaf("lab.box", oxleaf::testing::seed::By::System)
+        .await;
+    assert_eq!(
+        counted(all().working_draft().children_of_any(&both), &storage).await,
+        0
+    );
+}
+
+#[laravel::test]
+async fn ac_query_40_parent_sets_intersect_scopes_before_ordering_and_pagination() {
+    let app = lab::base_app().await;
+    let storage = app.storage();
+    let parents = [id("lab.root"), id("lab.box")];
+    let scope = one_rule(
+        "lab-en",
+        TreeSet::SubtreeOf(id("lab.box")),
+        vec![TreeSet::Leaf(id("lab.a"))],
+        None,
+    );
+    let base = lab_drafts().where_gte("rank", 2.0).order_by("-rank");
+    for q in [
+        base.clone().within(scope.clone()).children_of_any(&parents),
+        base.clone().children_of_any(&parents).within(scope.clone()),
+    ] {
+        assert_eq!(counted(q.clone(), &storage).await, 2);
+        let page = q.paginate(&storage, 2, 1).await.unwrap();
+        assert_eq!(page.total, 2);
+        assert_eq!(names(&page.items), ["lab.c"]);
+    }
+    assert_eq!(
+        counted(
+            lab_drafts()
+                .site("lab-nl")
+                .within(scope)
+                .children_of_any(&parents),
+            &storage
+        )
+        .await,
+        0
+    );
+}
+
+#[laravel::test]
+async fn ac_query_41_the_parent_limit_precedes_sql_and_counts_duplicate_ids() {
+    let app = lab::base_app().await;
+    let storage = app.storage();
+    let ids = vec![id("lab.box"); 1001];
+    assert_eq!(
+        counted(lab_published().children_of_any(&ids[..1000]), &storage).await,
+        3
+    );
+    let scope = one_rule("lab-en", TreeSet::ChildrenOfAny(ids.clone()), vec![], None);
+    assert!(invalid_query(
+        &refused_at_once(lab_drafts().within(scope), &storage).await
+    ));
+    let query = lab_drafts().children_of_any(&ids);
+    assert!(invalid_query(
+        &refused_at_once(query.clone(), &storage).await
+    ));
+    let before = storage.statements_executed();
+    assert!(invalid_query(&refused(query.count(&storage).await)));
+    assert_eq!(storage.statements_executed(), before);
+}
+
+#[laravel::test]
+async fn ac_query_42_all_predicates_apply_to_one_visible_child_on_the_same_site() {
+    let app = lab::base_app().await;
+    let storage = app.storage();
+    let folders = || Leaf::<Folder>::query().site("lab-en");
+    let ranked = || folders().where_has_children::<Item>(|q| q.where_gt("rank", 4.0));
+    assert_eq!(counted(ranked(), &storage).await, 0);
+    assert_eq!(got(ranked().working_draft(), &storage).await, ["lab.box"]);
+    let separate = folders()
+        .where_has_children::<Item>(|q| q.where_eq("code", "B-2"))
+        .where_has_children::<Item>(|q| q.where_eq("flag", true));
+    assert_eq!(counted(separate, &storage).await, 1);
+    let split =
+        folders().where_has_children::<Item>(|q| q.where_eq("code", "B-2").where_eq("flag", true));
+    assert_eq!(counted(split, &storage).await, 0);
+    let same = folders()
+        .where_has_children::<Item>(|q| q.where_eq("code", "A-1").where_rel("owner", id("lab.b")));
+    assert_eq!(got(same.clone(), &storage).await, ["lab.box"]);
+    assert_eq!(
+        counted(same.clone().site("lab-nl").working_draft(), &storage).await,
+        0
+    );
+    let hidden = one_rule(
+        "lab-en",
+        TreeSet::SiteTree,
+        vec![TreeSet::Leaf(id("lab.a"))],
+        None,
+    );
+    assert_eq!(counted(same.clone().within(hidden), &storage).await, 0);
+    app.seed()
+        .trash_leaf("lab.a", oxleaf::testing::seed::By::System)
+        .await;
+    assert_eq!(counted(same, &storage).await, 0);
+}
+
+#[laravel::test]
+async fn ac_query_43_child_existence_preserves_parent_order_and_totals() {
+    use crate::schemas::owned::{self, Product, Variant};
+    use oxleaf::testing::seed::By;
+
+    let app = owned::build().await;
+    let storage = app.storage();
+    let mut seed = app.seed();
+    for (name, parent) in [("green", "owned.chair"), ("blue", "owned.table")] {
+        seed.leaf(
+            name,
+            "variant",
+            Some(parent),
+            "shop-en",
+            name,
+            json!({ "title": name }),
+            By::System,
+        )
+        .await;
+        seed.publish(name, "shop-en", By::System).await;
+    }
+    // This would take the first slot if children were checked after pagination.
+    seed.leaf(
+        "empty",
+        "product",
+        Some("owned.home"),
+        "shop-en",
+        "empty",
+        json!({ "title": "Wardrobe" }),
+        By::System,
+    )
+    .await;
+    seed.publish("empty", "shop-en", By::System).await;
+    let variants = Leaf::<Variant>::query()
+        .site("shop-en")
+        .children_of_any(&[owned::id("owned.table"), owned::id("owned.chair")])
+        .order_by("title")
+        .paginate(&storage, 2, 1)
+        .await
+        .unwrap();
+    assert_eq!(variants.total, 3);
+    assert_eq!(variants.items[0].id, owned::id("green"));
+    let parents = Leaf::<Product>::query()
+        .site("shop-en")
+        .order_by("-title")
+        .where_has_children::<Variant>(|q| q);
+    assert_eq!(counted(parents.clone(), &storage).await, 2);
+    let page = parents
+        .clone()
+        .paginate_summaries(&storage, 2, 1)
+        .await
+        .unwrap();
+    assert_eq!(page.total, 2);
+    assert_eq!(page.items[0].id, owned::id("owned.chair"));
+    assert_eq!(
+        counted(parents.ids(&[owned::id("owned.table")]), &storage).await,
+        1
+    );
+}
+
+#[laravel::test]
+async fn ac_query_44_child_filters_are_checked_against_the_child_before_sql() {
+    let app = lab::base_app().await;
+    let storage = app.storage();
+    let folders = || Leaf::<Folder>::query().site("lab-en");
+    let bad = folders().where_has_children::<Item>(|q| q.where_eq("note", "hello"));
+    assert!(matches!(refused_at_once(bad, &storage).await,
+        StorageError::Query(QueryError::NotIndexed {content_type, field}) if content_type == "item" && field == "note"));
+    let bad = folders().where_has_children::<Item>(|q| q.where_eq("rank", true));
+    assert!(matches!(
+        refused_at_once(bad, &storage).await,
+        StorageError::Query(QueryError::TypeMismatch { .. })
+    ));
+    let too_many = folders().where_has_children::<Item>(|q| q.where_in("rank", [1.0; 101]));
+    assert!(invalid_query(&refused_at_once(too_many, &storage).await));
+    let bad = folders().where_has_children::<Article>(|q| q);
+    assert!(matches!(
+        refused_at_once(bad, &storage).await,
+        StorageError::UnknownContentType { .. }
+    ));
+}

@@ -2,7 +2,7 @@
 //! asset data, layout leaves, site, alternates, ancestors, the SEO members and the extensions.
 //!
 //! The number of storage reads for one page does not depend on the number of blocks or references
-//! in its document: one document read, one lookup per layout leaf, two batches of leaves, one batch
+//! in its document: one document read, one batch of layout leaves, two batches of leaves, one batch
 //! of assets, and one read each for the localizations and the ancestors.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -22,7 +22,7 @@ use crate::action::{Error, ErrorData, ErrorKind};
 use crate::id::{AssetId, LeafId};
 use crate::schema::{FieldDef, FieldKind, FieldType, Fields, RefTarget, RefVia, SchemaDescription};
 use crate::site::{Site, SiteRegistry};
-use crate::storage::{LeafSummary, LocalizationState, Storage, StoredLeaf};
+use crate::storage::{LeafSummary, LocalizationState, ParentRef, Storage, StoredLeaf};
 
 pub use crate::storage::Variant;
 
@@ -254,7 +254,6 @@ impl PropsBuilder {
         let layouts = self.layout_documents(site, None).await?;
         let documents: Vec<(&str, &Fields)> = layouts
             .iter()
-            .filter_map(|(_, stored)| stored.as_ref())
             .map(|stored| {
                 (
                     stored.summary.content_type.as_str(),
@@ -315,22 +314,17 @@ impl PropsBuilder {
         let layouts = self.layout_documents(site, build.draft_layout_leaf).await?;
         let mut documents: Vec<(&str, &Fields)> =
             vec![(content_type.as_str(), &stored.document.fields)];
-        documents.extend(
-            layouts
-                .iter()
-                .filter_map(|(_, stored)| stored.as_ref())
-                .map(|stored| {
-                    (
-                        stored.summary.content_type.as_str(),
-                        &stored.document.fields,
-                    )
-                }),
-        );
+        documents.extend(layouts.iter().map(|stored| {
+            (
+                stored.summary.content_type.as_str(),
+                &stored.document.fields,
+            )
+        }));
         let refs = self.resolve_documents(site, &documents).await?;
 
         let data = self.leaf_data_of(site, &stored, &refs)?;
         let alternates = self.alternates(site, &stored.summary).await?;
-        let ancestors = self.ancestors(site, build.leaf).await?;
+        let ancestors = self.ancestors(site, &stored.summary).await?;
         let seo = self.seo(site, &data, build.preview);
         let mut props = LeafProps {
             leaf: data.leaf,
@@ -376,49 +370,51 @@ impl PropsBuilder {
         }))
     }
 
-    /// Every registered layout leaf with its document, by key: the leaf at its path in the live
-    /// tree of the site, or `draft_leaf`'s working draft when that leaf has the path.
+    /// The live layout documents in one batch, with a matching draft substituted in preview.
+    /// The same path may be registered under several keys.
     async fn layout_documents(
         &self,
         site: &Site,
         draft_leaf: Option<LeafId>,
-    ) -> Result<Vec<(String, Option<StoredLeaf>)>, Error> {
-        let draft = match draft_leaf {
-            Some(leaf) if !self.delivery.layout_leaves().is_empty() => {
-                self.load(site, leaf, Variant::Draft).await?
-            }
-            _ => None,
-        };
-        let mut layouts = Vec::with_capacity(self.delivery.layout_leaves().len());
-        for (key, path) in self.delivery.layout_leaves() {
-            let in_draft = draft
-                .as_ref()
-                .filter(|stored| stored.summary.path.as_deref() == Some(path.as_str()));
-            let stored = match in_draft {
-                Some(stored) => Some(stored.clone()),
-                None => {
-                    self.storage
-                        .resolve_path(site.handle(), path, Variant::Live)
-                        .await?
-                }
-            };
-            layouts.push((key.clone(), stored));
+    ) -> Result<Vec<StoredLeaf>, Error> {
+        let layout = self.delivery.layout_leaves();
+        if layout.is_empty() {
+            return Ok(Vec::new());
         }
-        Ok(layouts)
+        let mut paths: Vec<_> = layout.iter().map(|(_, path)| path.as_str()).collect();
+        let mut leaves = Vec::new();
+        if let Some(leaf) = draft_leaf
+            && let Some(draft) = self.load(site, leaf, Variant::Draft).await?
+            && let Some(path) = draft.summary.path.as_deref()
+            && paths.contains(&path)
+        {
+            paths.retain(|other| *other != path);
+            leaves.push(draft);
+        }
+        leaves.extend(
+            self.storage
+                .resolve_paths(site.handle(), &paths, Variant::Live)
+                .await?,
+        );
+        Ok(leaves)
     }
 
     fn layout(
         &self,
         site: &Site,
-        layouts: &[(String, Option<StoredLeaf>)],
+        layouts: &[StoredLeaf],
         refs: &ResolvedRefs,
     ) -> Result<BTreeMap<String, Option<LeafData>>, Error> {
+        let by_path: HashMap<_, _> = layouts
+            .iter()
+            .filter_map(|leaf| Some((leaf.summary.path.as_deref()?, leaf)))
+            .collect();
         let mut layout = BTreeMap::new();
-        for (key, stored) in layouts {
-            let data = match stored {
-                Some(stored) => Some(self.leaf_data_of(site, stored, refs)?),
-                None => None,
-            };
+        for (key, path) in self.delivery.layout_leaves() {
+            let data = by_path
+                .get(path.as_str())
+                .map(|stored| self.leaf_data_of(site, stored, refs))
+                .transpose()?;
             layout.insert(key.clone(), data);
         }
         Ok(layout)
@@ -672,7 +668,13 @@ impl PropsBuilder {
         let Some(group) = self.sites.group(site.site_group()) else {
             return Ok(Vec::new());
         };
-        let localizations = self.storage.localizations(summary.id).await?;
+        let all;
+        let localizations = if group.sites().len() == 1 {
+            std::slice::from_ref(summary)
+        } else {
+            all = self.storage.localizations(summary.id).await?;
+            &all
+        };
         Ok(group
             .sites()
             .iter()
@@ -696,8 +698,11 @@ impl PropsBuilder {
     }
 
     /// The ancestors from the root down that resolve on the site, without fields.
-    async fn ancestors(&self, site: &Site, leaf: LeafId) -> Result<Vec<LeafRef>, Error> {
-        let ancestors = self.storage.ancestors(leaf, site.handle()).await?;
+    async fn ancestors(&self, site: &Site, summary: &LeafSummary) -> Result<Vec<LeafRef>, Error> {
+        if !matches!(summary.parent, ParentRef::Leaf(_)) {
+            return Ok(Vec::new());
+        }
+        let ancestors = self.storage.ancestors(summary.id, site.handle()).await?;
         Ok(ancestors
             .iter()
             .filter(|ancestor| answers(ancestor))
