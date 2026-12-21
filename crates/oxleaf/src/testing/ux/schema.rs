@@ -106,6 +106,38 @@ pub struct Category {
     pub description: String,
 }
 
+/// Category in the owned-children fixture, with the same fields as the seeded category.
+#[derive(ContentType)]
+#[content_type(
+    handle = "category",
+    page = "Category",
+    children(Variant, Page, Specification)
+)]
+#[label(en = "Category", nl = "Categorie")]
+#[label_plural(en = "Categories", nl = "Categorieën")]
+pub struct CategoryWithChildren {
+    #[field(required, max = 60)]
+    pub title: String,
+    #[field(multiline, max = 300)]
+    pub description: String,
+}
+
+#[derive(ContentType)]
+#[content_type(non_routable)]
+#[label(en = "Variant", nl = "Variant")]
+pub struct Variant {
+    #[field(required)]
+    pub title: String,
+}
+
+#[derive(ContentType)]
+#[content_type(non_routable)]
+#[label(en = "Specification", nl = "Specificatie")]
+pub struct Specification {
+    #[field(required)]
+    pub title: String,
+}
+
 /// A menu: non-routable, previewed on the home page. Has the implicit title field.
 #[derive(ContentType)]
 #[content_type(non_routable, preview = "/")]

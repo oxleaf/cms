@@ -99,16 +99,31 @@ pub(crate) async fn subtree(
     exec: &mut Exec<'_>,
     leaf: LeafId,
 ) -> Result<Vec<StoredPlace>, StorageError> {
-    let sql = format!(
-        "SELECT {PLACE_COLUMNS} FROM oxleaf_leaves r \
-         JOIN oxleaf_leaves l ON l.site_group = r.site_group \
-         AND l.lineage >= r.lineage AND l.lineage < (r.lineage || '~') \
-         AND (l.trashed_in = r.trashed_in OR (l.trashed_in IS NULL AND r.trashed_in IS NULL)) \
-         LEFT JOIN oxleaf_localizations c ON c.leaf_id = l.id \
-         WHERE r.id = $1 ORDER BY l.depth, l.seq"
-    );
-    let rows = exec.fetch_all(&sql, vec![leaf.into()]).await?;
-    collect(exec, rows)
+    sibling_subtrees(exec, &[leaf]).await
+}
+
+/// Disjoint subtrees of sibling leaves, grouped by root with each root first.
+/// The trash boundary is the same as for a single subtree.
+pub(crate) async fn sibling_subtrees(
+    exec: &mut Exec<'_>,
+    siblings: &[LeafId],
+) -> Result<Vec<StoredPlace>, StorageError> {
+    let mut places = Vec::new();
+    for batch in siblings.chunks(GROUPS_PER_STATEMENT) {
+        let mut st = super::find::Statement::new(exec.backend());
+        let roots = super::find::in_list(&mut st, "r.id", batch.iter().copied());
+        let sql = format!(
+            "SELECT {PLACE_COLUMNS} FROM oxleaf_leaves r \
+             JOIN oxleaf_leaves l ON l.site_group = r.site_group \
+             AND l.lineage >= r.lineage AND l.lineage < (r.lineage || '~') \
+             AND (l.trashed_in = r.trashed_in OR (l.trashed_in IS NULL AND r.trashed_in IS NULL)) \
+             LEFT JOIN oxleaf_localizations c ON c.leaf_id = l.id \
+             WHERE {roots} ORDER BY r.seq, l.depth, l.seq"
+        );
+        let rows = exec.fetch_all(&sql, st.binds).await?;
+        places.extend(collect(exec, rows)?);
+    }
+    Ok(places)
 }
 
 /// The trash marks of stored leaves, for the target states of the audit log: each of `leaves` that
@@ -130,7 +145,7 @@ pub(crate) async fn trash_marks(
     exec.fetch_all(&sql, binds).await
 }
 
-/// The most leaves one statement of [`tree_groups`] names.
+/// The most leaves one tree lookup names in a statement.
 const GROUPS_PER_STATEMENT: usize = 1_000;
 
 /// The site group of each of `leaves` that is in a tree: an unknown, purged or trashed leaf is

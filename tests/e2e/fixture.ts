@@ -153,7 +153,11 @@ interface StartedApp {
  * On Postgres the database is a copy of the template database, and the directory gets the asset
  * disk and its snapshot.
  */
-async function startWorkerApp(projectName: string, slot: number): Promise<StartedApp> {
+async function startWorkerApp(
+  projectName: string,
+  slot: number,
+  ownedChildren: boolean,
+): Promise<StartedApp> {
   const project = projectNamed(projectName);
   const template = projectDirectory(project, "template");
   const directory = projectDirectory(project, slot);
@@ -171,7 +175,9 @@ async function startWorkerApp(projectName: string, slot: number): Promise<Starte
     recursive: true,
     filter: (source) => !source.endsWith("-shm"),
   });
-  return serveApp(projectName, slot, appEnvironment(project, slot), directory);
+  const env = appEnvironment(project, slot);
+  if (ownedChildren) env["OXLEAF_FIXTURE"] = "ux-owned";
+  return serveApp(projectName, slot, env, directory);
 }
 
 /** Stops an app and removes its directory and, on Postgres, the database of its slot. */
@@ -265,16 +271,16 @@ async function startPlainApp(projectName: string, workerIndex: number): Promise<
  */
 export const test = base.extend<
   { resetApp: void; staticHtml: (html: string) => Promise<Page>; plainApp: WorkerApp },
-  { workerApp: WorkerApp }
+  { workerApp: WorkerApp; ownedChildren: boolean }
 >({
+  ownedChildren: [false, { option: true, scope: "worker" }],
   // One app process and database per worker: copies the project's template to
   // `target/harness/e2e/<project>/w<index>/`, starts the release binary in the app's directory and
   // waits for `GET /up`. At the worker's end the app is stopped and the directory removed.
   workerApp: [
-    // Playwright reads a fixture's dependencies from the destructuring pattern, so it stays `{}`.
-    async ({}, use, workerInfo) => {
+    async ({ ownedChildren }, use, workerInfo) => {
       const { name } = workerInfo.project;
-      const started = await startWorkerApp(name, workerInfo.parallelIndex);
+      const started = await startWorkerApp(name, workerInfo.parallelIndex, ownedChildren);
       try {
         await use({ baseURL: started.baseURL });
       } finally {

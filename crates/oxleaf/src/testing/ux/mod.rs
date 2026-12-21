@@ -72,6 +72,21 @@ pub fn configure_following(ox: &mut Oxleaf) {
     transforms(ox);
 }
 
+/// The same UX seed with a page and two kinds of owned records allowed under a category.
+pub(super) fn configure_owned(ox: &mut Oxleaf) {
+    ox.content_type::<Page>();
+    ox.content_type::<Article>();
+    ox.content_type::<schema::CategoryWithChildren>();
+    ox.content_type::<Menu>();
+    ox.content_type::<Settings>();
+    ox.content_type::<schema::Variant>();
+    ox.content_type::<schema::Specification>();
+    site_groups(ox);
+    roles(ox);
+    asset_settings(ox);
+    transforms(ox);
+}
+
 /// The image transforms of the UX fixture, each a crop: `card` 600 × 400, `square` 400 × 400 and
 /// `wide` 1200 × 500.
 pub fn transforms(ox: &mut Oxleaf) {

@@ -1672,3 +1672,156 @@ async fn reference_summaries_answer_a_repeated_identifier_every_time() {
         );
     }
 }
+
+/// Products in the full tree and a panel limited to the product itself.
+async fn owned_editor() -> TestApp {
+    use crate::schemas::owned::{Page, Product, Swatch, Variant};
+    use oxleaf::prelude::{Panel, Role};
+    use oxleaf::testing::{SeedUser, seed::By};
+
+    let app = TestApp::builder()
+        .configure(|ox| {
+            ox.content_type::<Page>();
+            ox.content_type::<Product>();
+            ox.content_type::<Variant>();
+            ox.content_type::<Swatch>();
+            ox.site_group("shop", |group| {
+                group.site("shop-en", |site| site.locale("en"));
+                group.site("shop-nl", |site| site.locale("nl").prefix("/nl"));
+                group.panels(
+                    "Shop",
+                    [
+                        Panel::tree("Pages").from("/"),
+                        Panel::single("Chair").leaf("/chair"),
+                    ],
+                );
+            });
+            for role in Role::defaults() {
+                ox.role(role);
+            }
+        })
+        .user(SeedUser {
+            name: "Local Manager",
+            email: "local@shop.test",
+            admin_language: "en",
+            assignments: vec![("publisher", "shop-en", Some(vec!["pages"]))],
+        })
+        .user(SeedUser {
+            name: "Limited Editor",
+            email: "limited@shop.test",
+            admin_language: "en",
+            assignments: vec![("editor", "shop", Some(vec!["chair"]))],
+        })
+        .build()
+        .await;
+    let mut seed = app.seed();
+    for (name, kind, parent, slug) in [
+        ("home", "page", None, ""),
+        ("chair", "product", Some("home"), "chair"),
+        ("red", "variant", Some("chair"), "red"),
+    ] {
+        seed.leaf(
+            name,
+            kind,
+            parent,
+            "shop-en",
+            slug,
+            json!({"title":name}),
+            By::System,
+        )
+        .await;
+        seed.localize(name, "shop-nl", slug, json!({"title":name}), By::System)
+            .await;
+    }
+    seed.leaf(
+        "sample",
+        "swatch",
+        Some("red"),
+        "shop-en",
+        "sample",
+        json!({"title":"Sample"}),
+        By::System,
+    )
+    .await;
+    seed.leaf(
+        "blue",
+        "variant",
+        Some("chair"),
+        "shop-en",
+        "blue",
+        json!({"title":"Blue"}),
+        By::System,
+    )
+    .await;
+    app
+}
+
+async fn owned_section(app: &TestApp, user: &str) -> Value {
+    let response = post(
+        app,
+        Some(user),
+        "/admin/api/screens/leaf.edit",
+        json!({
+            "params": {"site": "shop-en", "leafId":id(app,"chair")},
+            "query": {}, "only": ["owned_children"]
+        }),
+    )
+    .await;
+    assert_eq!(response.status, 200, "{}", response.text());
+    let mut props = response.json()["data"]["props"].clone();
+    assert_eq!(props.as_object().unwrap().len(), 1, "{props}");
+    props["owned_children"].take()
+}
+
+#[laravel::test]
+async fn ac_adata_57_owned_children_use_their_own_panel_and_subtree_permissions() {
+    let app = owned_editor().await;
+    let limited = owned_section(&app, "limited").await;
+    assert_eq!(limited, json!({"add":[], "items":[]}));
+    let local = owned_section(&app, "local").await;
+    assert_eq!(local["add"], json!(["variant"]));
+    let items = local["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    // Red also exists on shop-nl, where this publisher cannot move it.
+    assert_eq!(items[0]["leaf"], id(&app, "red"));
+    assert_eq!(items[0]["can_reorder"], false);
+    assert_eq!(items[1]["leaf"], id(&app, "blue"));
+    assert_eq!(items[1]["can_reorder"], true);
+    let refused = app
+        .as_user("local")
+        .dispatch_json(
+            "leaf_reorder",
+            json!({
+                "leaf":id(&app,"red"),"position":{"after":id(&app,"blue")}
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(refused.kind, oxleaf::ErrorKind::PermissionDenied);
+}
+
+#[laravel::test]
+async fn ac_adata_58_scoped_reorder_checks_are_batched_across_children() {
+    use oxleaf::testing::seed::By;
+    let app = owned_editor().await;
+    owned_section(&app, "local").await;
+    let (few, small) = app.count_statements(owned_section(&app, "local")).await;
+    let mut seed = app.seed();
+    for n in 0..20 {
+        let name = format!("variant-{n}");
+        seed.leaf(
+            &name,
+            "variant",
+            Some("chair"),
+            "shop-en",
+            &name,
+            json!({"title":name}),
+            By::System,
+        )
+        .await;
+    }
+    let (many, large) = app.count_statements(owned_section(&app, "local")).await;
+    assert_eq!(few["items"].as_array().unwrap().len(), 2);
+    assert_eq!(many["items"].as_array().unwrap().len(), 22);
+    assert_eq!(small, large);
+}

@@ -19,8 +19,8 @@
 //! is read at most once per dispatch: the dispatcher loads it when it authenticates the principal
 //! and runs the dispatch with it ([`with_loaded_token`]).
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::future::Future;
 
@@ -280,6 +280,54 @@ impl Access {
         let Some(root) = members.first() else {
             return Err(denied_subtree(action, None));
         };
+        let mut panels = Panels::new(self.shared(), &root.site_group);
+        self.check_move(&holder, root, &members, new_parent, &mut panels)
+            .await
+    }
+
+    /// The subset of these siblings the principal may reorder. Resolve the assignments,
+    /// subtrees and panel paths together when the rights differ by site or panel.
+    pub(crate) async fn reorderable_siblings(
+        &self,
+        principal: &Principal,
+        group: &str,
+        siblings: &[LeafId],
+    ) -> Result<HashSet<LeafId>, Error> {
+        let roots: HashSet<_> = siblings.iter().copied().collect();
+        let holder = self.holder(principal).await?;
+        match holder.group_reach(LeafAction::Move, group, &self.shared().sites) {
+            Reach::All => return Ok(roots),
+            Reach::Nothing => return Ok(HashSet::new()),
+            Reach::Some => {}
+        }
+        let mut panels = Panels::new(self.shared(), group);
+        let places = crate::storage::sibling_subtrees(&mut self.reader.exec(), siblings).await?;
+        let mut allowed = HashSet::new();
+        for members in places.chunk_by(|_, next| !roots.contains(&next.id)) {
+            let root = &members[0];
+            match self
+                .check_move(&holder, root, members, None, &mut panels)
+                .await
+            {
+                Ok(()) => {
+                    allowed.insert(root.id);
+                }
+                Err(error) if error.kind == ErrorKind::PermissionDenied => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(allowed)
+    }
+
+    async fn check_move(
+        &self,
+        holder: &Holder,
+        root: &StoredPlace,
+        members: &[StoredPlace],
+        new_parent: Option<Option<LeafId>>,
+        panels: &mut Panels<'_>,
+    ) -> Result<(), Error> {
+        let action = LeafAction::Move;
         let shared = self.shared();
         let group = root.site_group.clone();
         // The sites of the group on which the leaf or one of its descendants is enabled.
@@ -309,7 +357,7 @@ impl Access {
             Some(None) => Some(None),
             None => None,
         };
-        let grants = match &holder {
+        let grants = match holder {
             Holder::Everything => return Ok(()),
             Holder::Nothing => return Err(denied_subtree(action, None)),
             Holder::Grants(grants) => grants,
@@ -317,7 +365,6 @@ impl Access {
         if pairs.is_empty() {
             return Err(denied_subtree(action, None));
         }
-        let mut panels = Panels::new(shared, &group);
         for (member, site) in &pairs {
             let place = member.place();
             if !panels
@@ -773,23 +820,10 @@ impl Access {
         action: LeafAction,
         group: &str,
     ) -> Result<Reach, Error> {
-        let shared = self.shared();
-        let grants = match self.holder(p).await? {
-            Holder::Everything => return Ok(Reach::All),
-            Holder::Nothing => return Ok(Reach::Nothing),
-            Holder::Grants(grants) => grants,
-        };
-        let needs: Vec<Need<'_>> = group_sites(&shared.sites, group)
-            .iter()
-            .map(|site| need(&grants, action, site, &shared.sites))
-            .collect();
-        Ok(if needs.iter().all(|need| matches!(need, Need::No)) {
-            Reach::Nothing
-        } else if needs.iter().all(|need| matches!(need, Need::Yes)) {
-            Reach::All
-        } else {
-            Reach::Some
-        })
+        Ok(self
+            .holder(p)
+            .await?
+            .group_reach(action, group, &self.shared().sites))
     }
 
     /// Whether the principal may perform a leaf action on a stored leaf on at least one site of
@@ -991,6 +1025,26 @@ pub(super) enum Holder {
 }
 
 impl Holder {
+    /// Resolve group-wide grants once when checking a set of siblings.
+    fn group_reach(&self, action: LeafAction, group: &str, sites: &SiteRegistry) -> Reach {
+        let grants = match self {
+            Holder::Everything => return Reach::All,
+            Holder::Nothing => return Reach::Nothing,
+            Holder::Grants(grants) => grants,
+        };
+        let needs: Vec<Need<'_>> = group_sites(sites, group)
+            .iter()
+            .map(|site| need(grants, action, site, sites))
+            .collect();
+        if needs.iter().all(|need| matches!(need, Need::No)) {
+            Reach::Nothing
+        } else if needs.iter().all(|need| matches!(need, Need::Yes)) {
+            Reach::All
+        } else {
+            Reach::Some
+        }
+    }
+
     /// Whether the principal may access the site: an assignment covers it.
     pub(super) fn may_access(&self, site: &str, sites: &SiteRegistry) -> bool {
         match self {

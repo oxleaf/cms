@@ -551,6 +551,11 @@ async fn leaf_edit(cx: &LoadCx, request: &Request<'_>) -> Result<Loaded, Error> 
     if request.wants("refs") {
         props.insert("refs".into(), refs_of(cx, site, &doc).await?);
     }
+    if request.wants("owned_children")
+        && let Some(children) = owned_children(cx, leaf, site, &doc).await?
+    {
+        props.insert("owned_children".into(), children);
+    }
     let wants_count = request.wants("revision_count");
     let wants_recent = request.wants("recent_revisions");
     if wants_count || wants_recent {
@@ -571,6 +576,79 @@ async fn leaf_edit(cx: &LoadCx, request: &Request<'_>) -> Result<Loaded, Error> 
         }
     }
     Ok(view("leaf.edit", props))
+}
+
+/// The owner's direct records on this site, independent of the panel that opened it.
+/// A child can have different permissions from its parent, even for creation.
+async fn owned_children(
+    cx: &LoadCx,
+    parent: LeafId,
+    site: &str,
+    doc: &Value,
+) -> Result<Option<Value>, Error> {
+    let schema = &cx.runtime.schema;
+    let Some(owner) = doc["content_type"]
+        .as_str()
+        .and_then(|handle| schema.content_type(handle))
+        .filter(|owner| owner.routable)
+    else {
+        return Ok(None);
+    };
+    let types: Vec<_> = owner
+        .children
+        .iter()
+        .filter(|handle| {
+            schema
+                .content_type(handle)
+                .is_some_and(|child| !child.routable)
+        })
+        .map(String::as_str)
+        .collect();
+    if types.is_empty() {
+        return Ok(None);
+    }
+
+    let access = &cx.runtime.access;
+    let mut add = Vec::new();
+    for &handle in &types {
+        match access
+            .leaf_at(&cx.principal, LeafAction::Edit, Some(parent), handle, site)
+            .await
+        {
+            Ok(()) => add.push(handle),
+            Err(error) if error.kind == ErrorKind::PermissionDenied => {}
+            Err(error) => return Err(error),
+        }
+    }
+    let scope = access.committed_read_scope(&cx.principal, site).await?;
+    let children = crate::query::leaves()
+        .site(site)
+        .working_draft()
+        .children_of(parent)
+        .content_types(&types)
+        .within(scope)
+        .summaries(&cx.runtime.storage)
+        .await?;
+    let movable = match children.as_slice() {
+        [] | [_] => Default::default(),
+        [first, ..] => {
+            let ids: Vec<_> = children.iter().map(|child| child.id).collect();
+            access
+                .reorderable_siblings(&cx.principal, &first.site_group, &ids)
+                .await?
+        }
+    };
+    let mut items = Vec::with_capacity(children.len());
+    for child in children {
+        items.push(json!({
+            "leaf": child.id,
+            "content_type": child.content_type,
+            "title": child.title,
+            "status": child.status,
+            "can_reorder": movable.contains(&child.id),
+        }));
+    }
+    Ok(Some(json!({ "add": add, "items": items })))
 }
 
 /// How many of the newest revisions the Details aside of the edit screen shows.

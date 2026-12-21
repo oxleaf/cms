@@ -29,6 +29,7 @@ import {
   type ScheduleTimes,
 } from "../app/LeafWorkflow";
 import { MoveDialog, type TreeLeaf } from "../app/MoveDialog";
+import { OwnedChildren, type OwnedChildrenData } from "../app/OwnedChildren";
 import { panelUrl } from "../app/panelQuery";
 import type { RevisionRow } from "../app/revisionEvent";
 import { ScreenHeading } from "../app/ScreenHeading";
@@ -263,6 +264,7 @@ function Editor({
   const [scheduleFocus, setScheduleFocus] = useState<"menu" | "card">("menu");
   const breadcrumb = (props["breadcrumb"] ?? {}) as { panel?: string | null };
   const contentType = contentTypeOf(schema, doc.content_type);
+  const owned = props["owned_children"] as OwnedChildrenData | undefined;
   const [conflict] = useState(() =>
     createLeafConflict({
       data,
@@ -804,6 +806,9 @@ function Editor({
             leaf={doc.leaf}
             follow={follow}
           />
+          {owned === undefined ? null : (
+            <OwnedChildren records={owned} parent={doc.leaf} site={site} schema={schema} />
+          )}
         </div>
         {pane.open ? (
           <>
