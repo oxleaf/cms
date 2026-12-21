@@ -479,3 +479,27 @@ async fn ac_mj_17_views_link_to_routes_and_see_the_route() {
     assert_eq!(dutch.text(), "/nl/stoel/offerte|/nl/stoel/photos/2||");
     assert_eq!(quote.text(), "quote /nl/stoel/offerte");
 }
+
+#[laravel::test]
+async fn ac_mj_18_a_published_leaf_can_render_the_not_found_view() {
+    let app = mini(Some(
+        "{{ head() }}<h1>{{ fields.title }}</h1>{{ layout.menu.fields.items|length }}",
+    ))
+    .env("APP_ENV", "production")
+    .delivery(|delivery| {
+        delivery
+            .not_found_page("not-found")
+            .not_found_leaf("mini-en", "/hello");
+    })
+    .build()
+    .await;
+    delivery_mini::content(&app).await;
+    let response = get(&app, "mini-en", "/unknown").await;
+    assert_eq!(response.status, 404, "{}", response.text());
+    let body = response.text();
+    assert!(body.contains("<h1>Hello</h1>2"), "{body}");
+    assert!(body.contains("noindex") && body.contains("Hello"), "{body}");
+    let other = get(&app, "mini-nl", "/unknown").await;
+    assert_eq!(other.status, 404);
+    assert_eq!(other.text(), "404 mini-nl 2");
+}

@@ -1,5 +1,6 @@
 //! The renderer contract, the registration through `Oxleaf::renderer` and boot check 8.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -99,6 +100,7 @@ pub struct Delivery {
     layout_leaves: Vec<(String, String)>,
     extensions: Vec<(String, Arc<dyn PropsExtension>)>,
     not_found_page: Option<String>,
+    not_found_leaves: BTreeMap<String, String>,
     og_image_transform: Option<String>,
     sitemap_page_size: usize,
     routes: RouteTable,
@@ -112,6 +114,7 @@ impl Default for Delivery {
             layout_leaves: Vec::new(),
             extensions: Vec::new(),
             not_found_page: None,
+            not_found_leaves: BTreeMap::new(),
             og_image_transform: None,
             sitemap_page_size: SITEMAP_PAGE_SIZE,
             routes: RouteTable::default(),
@@ -137,6 +140,7 @@ impl fmt::Debug for Delivery {
                     .collect::<Vec<_>>(),
             )
             .field("not_found_page", &self.not_found_page)
+            .field("not_found_leaves", &self.not_found_leaves)
             .field("og_image_transform", &self.og_image_transform)
             .field("sitemap_page_size", &self.sitemap_page_size)
             .field(
@@ -207,11 +211,35 @@ impl Delivery {
         self
     }
 
-    /// Registers the not-found page: every not-found answer of the site handler renders it, with
-    /// status 404.
+    /// The fallback page for a 404 when no published not-found leaf is available.
     pub fn not_found_page(&mut self, page: &str) -> &mut Self {
         self.not_found_page = Some(page.to_owned());
         self
+    }
+
+    /// Render this site's published leaf for a 404, using its ordinary component or view.
+    /// The path is relative to the site, without its locale prefix. When the path does not
+    /// resolve, [`not_found_page`](Self::not_found_page) still applies.
+    pub fn not_found_leaf(&mut self, site: &str, path: &str) -> &mut Self {
+        if !crate::schema::is_path_literal(path) || path == "/_data" || path.starts_with("/_data/")
+        {
+            self.errors.push(format!(
+                "not_found_leaf needs a page path on `{site}`, got `{path}`"
+            ));
+        } else if self
+            .not_found_leaves
+            .insert(site.to_owned(), path.to_owned())
+            .is_some()
+        {
+            self.errors
+                .push(format!("not_found_leaf is registered twice for `{site}`"));
+        }
+        self
+    }
+
+    /// The path within the current site of its editable not-found page.
+    pub(crate) fn not_found_path(&self, site: &Site) -> Option<&str> {
+        self.not_found_leaves.get(site.handle()).map(String::as_str)
     }
 
     /// The transform the sharing image of a page uses, when the image has it.
@@ -318,6 +346,13 @@ pub(crate) fn boot_check(
     sites: Option<&SiteRegistry>,
 ) -> laravel::Result<()> {
     let mut errors = delivery.errors.clone();
+    if let Some(sites) = sites {
+        for handle in delivery.not_found_leaves.keys() {
+            if sites.site(handle).is_none() {
+                errors.push(format!("not_found_leaf names an unknown site `{handle}`"));
+            }
+        }
+    }
     errors.extend(route_errors(&delivery.routes, schema, sites));
     for (content_type, _) in &delivery.extensions {
         let routable = schema

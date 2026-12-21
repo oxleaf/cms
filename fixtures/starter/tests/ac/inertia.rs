@@ -193,3 +193,39 @@ async fn the_not_found_component_uses_the_sites_error_head() {
             .meta("description", "We could not find this page.");
     }
 }
+
+#[laravel::test]
+async fn ac_inertia_32_the_vue_starter_renders_the_live_error_leaf_and_its_head() {
+    let app = TestApp::builder()
+        .configure(app::oxleaf::configure)
+        .env("OXLEAF_FIXTURE", "ux")
+        .env("APP_ENV", "production")
+        .seed(oxleaf::testing::Fixture::Ux)
+        .delivery(|delivery| {
+            delivery.not_found_leaf("demo-en", "/news/hello-oxleaf");
+        })
+        .build()
+        .await;
+    let (status, page) = visit(&app, "demo-en", "/missing").await;
+    assert_eq!(status, 404, "{page}");
+    assert_eq!(page["component"], "Article");
+    let props = &page["props"]["oxleaf"];
+    assert_eq!(props["fields"]["summary"], "Our first article.");
+    assert_eq!(props["seo"]["robots"], "noindex");
+    assert!(props["layout"]["main_menu"].is_object());
+    assert!(props["preview"].is_null());
+    for inertia in [false, true] {
+        let request = app.app().get("/missing");
+        let response = if inertia {
+            request.header("X-Inertia", "true")
+        } else {
+            request
+        }
+        .await;
+        response.assert_status(404);
+        response
+            .assert_head()
+            .title("Hello Oxleaf")
+            .meta("robots", "noindex");
+    }
+}
