@@ -138,7 +138,11 @@ fn video(embed: &Json) -> Option<Parsed> {
     let member = |name: &str| embed.get(name).and_then(Json::as_str);
     let (provider, id, hash) = (member("provider")?, member("id")?, member("hash"));
     let mut video = parse(&canonical_url(provider, id, hash))?;
-    if video.provider != provider || video.id != id {
+    // Parsing drops what follows a `?` or `#`, so each member must come back whole.
+    let hash = hash
+        .filter(|hash| provider == "vimeo" && !hash.is_empty())
+        .map(str::to_ascii_lowercase);
+    if video.provider != provider || video.id != id || video.hash != hash {
         return None;
     }
     video.start = embed

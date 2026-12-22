@@ -239,5 +239,22 @@
       "status": "ok"
     },
     "player": null
+  },
+  {
+    "name": "vimeo-hash-with-a-query",
+    "embed": {
+      "provider": "vimeo",
+      "id": "76979871",
+      "url": "https://vimeo.com/76979871",
+      "start": null,
+      "hash": "abcdef?extra",
+      "title": "Teaser",
+      "caption": null,
+      "aspect_ratio": "16/9",
+      "duration": 212,
+      "poster": null,
+      "status": "ok"
+    },
+    "player": null
   }
 ]
