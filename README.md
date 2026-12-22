@@ -32,15 +32,24 @@ Oxleaf is a lightweight, agent-first CMS built on [Laravel Rust](https://crates.
 - **Your front end.** Pages render through Inertia (Vue first, then React) or minijinja views.
 - **One crate.** The admin is a React app embedded in the crate, so there is nothing extra to deploy.
 
+## Start a site
+
+```sh
+npm create oxleaf@latest my-site
+```
+
+You need [Rust](https://rustup.rs), Node.js 22.12 or newer, npm and tar. The installer asks for Vue
+or React, the database and the languages, and starts the site with its admin and MCP server.
+
 ## Status
 
-Oxleaf `0.1.0-alpha` is out: the crates `oxleaf` and `oxleaf-macros` on
+Oxleaf is in public beta: the crates `oxleaf` and `oxleaf-macros` are on
 [crates.io](https://crates.io/crates/oxleaf), and `@oxleaf/core`, `@oxleaf/vue` and `@oxleaf/react`
-on npm. [oxleaf.dev](https://oxleaf.dev) runs on it. The first beta is next: [ROADMAP.md](ROADMAP.md)
-lists what it contains, and [VISION.md](VISION.md) what Oxleaf is and will not become.
+on npm. [oxleaf.dev](https://oxleaf.dev) runs on Oxleaf. [ROADMAP.md](ROADMAP.md) lists what the beta
+contains and what comes after it, and [VISION.md](VISION.md) what Oxleaf is and will not become.
 
-Until the beta, alpha releases can change APIs and data formats without a migration path, so pin an
-exact version.
+A new beta can still change APIs, so pin an exact version. The
+[release notes](https://github.com/oxleaf/cms/releases) say how to upgrade.
 
 The `0.0.x` packages on crates.io and npm are name placeholders that only print links to the
 project.

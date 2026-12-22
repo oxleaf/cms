@@ -1,8 +1,8 @@
 # Roadmap
 
-Oxleaf `0.1.0-alpha` is out, and [oxleaf.dev](https://oxleaf.dev) runs on it. Next is the first
-beta. This page sums up what the beta contains and the order in which it is built. It describes
-the plan, not dates.
+The first public beta of Oxleaf, `0.1.0-beta.1`, is out, and [oxleaf.dev](https://oxleaf.dev) runs
+on Oxleaf. This page sums up what the beta contains, what comes after it and the order in which it
+was built. It describes the plan, not dates.
 
 ## The beta
 
@@ -54,6 +54,6 @@ screen for it.
 | ✅  | **Admin**                 | Sign-in, panels and navigation, the edit screen and field types, blocks and relations, publishing and revisions, the asset library, live preview, admin screens described in Rust (for extensions, and the users, tokens, audit log, redirects and trash screens), search and the command palette                                                                                                       |
 | ✅  | **Renderers and quality** | Inertia React, minijinja views, and the admin's accessibility, responsive layout and performance budgets                                                                                                                                                                                                                                                                                                |
 | ✅  | **Alpha**                 | `0.1.0-alpha` on crates.io and npm, the admin in its new design, and oxleaf.dev running on Oxleaf                                                                                                                                                                                                                                                                                                       |
-|     | **Beta**                  | ✅ Cookie-free public pages · ✅ scheduled publishing across processes · ✅ links, robots.txt and site texts · ✅ the local generators · ✅ the rest of the admin's new design · ✅ records that belong to a page · ✅ routes on a page · ✅ batched reads · ✅ video fields, posters and player · ✅ Laravel Rust 0.5 · the React starter and `npm create oxleaf` · the first beta release             |
+| ✅  | **Beta**                  | ✅ Cookie-free public pages · ✅ scheduled publishing across processes · ✅ links, robots.txt and site texts · ✅ the local generators · ✅ the rest of the admin's new design · ✅ records that belong to a page · ✅ routes on a page · ✅ batched reads · ✅ video fields, posters and player · ✅ Laravel Rust 0.5 · ✅ the React starter and `npm create oxleaf` · ✅ the first beta release       |
 
 Follow [oxleaf.dev](https://oxleaf.dev) for news.
