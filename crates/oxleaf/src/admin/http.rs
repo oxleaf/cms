@@ -16,7 +16,6 @@
 //! `SameSite=Lax` and host-only form.
 
 use std::collections::BTreeMap;
-use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -132,12 +131,12 @@ async fn state() -> Result<Arc<AdminState>, Error> {
         .map_err(|_| Error::internal())
 }
 
-/// Who sent a request: the session's user, if any, and the client's address. The front middleware
-/// puts it in every request of the routes it guards.
-#[derive(Clone, Copy, Debug)]
+/// Who sent a request: the session's user, if any, and the client's network (an IPv4 address or an
+/// IPv6 `/64`). The front middleware puts it in every request of the routes it guards.
+#[derive(Clone, Debug)]
 pub(crate) struct Caller {
     user: Option<CurrentUser>,
-    ip: IpAddr,
+    network: String,
 }
 
 /// The session's user, handed from the front middleware to `AdminSessions`, which takes it from
@@ -221,11 +220,11 @@ impl Middleware for Front {
                 &crate::auth::session::no_session().into(),
             ));
         }
-        let ip = request.ip();
+        let network = request.ip_network();
         if let Some(current) = user {
             request.extensions_mut().insert(ResolvedSession(current));
         }
-        request.extensions_mut().insert(Caller { user, ip });
+        request.extensions_mut().insert(Caller { user, network });
         Ok(next.run(request).await)
     }
 }
@@ -513,13 +512,14 @@ async fn screen(Extension(caller): Extension<Caller>, uri: Uri, body: Bytes) -> 
 }
 
 /// The key of the per-address limit on the two session operations that check a password.
-fn sign_in_bucket(ip: IpAddr) -> String {
-    format!("oxleaf:sign_in_ip:{ip}")
+fn sign_in_bucket(network: &str) -> String {
+    format!("oxleaf:sign_in_ip:{network}")
 }
 
-/// At most 30 password checks per minute and client address, over sign-in and reauth together.
-async fn address_limit(ip: IpAddr) -> Result<(), Error> {
-    match rate_limit::attempt(&sign_in_bucket(ip), Limit::per_minute(30)).await {
+/// At most 30 password checks per minute and client address, over sign-in and reauth together. The
+/// addresses of one IPv6 `/64` network count as one.
+async fn address_limit(network: &str) -> Result<(), Error> {
+    match rate_limit::attempt(&sign_in_bucket(network), Limit::per_minute(30)).await {
         Ok(Ok(_)) => Ok(()),
         Ok(Err(over)) => {
             let seconds = whole_seconds_up(*over.retry_after());
@@ -595,7 +595,7 @@ async fn session(Extension(caller): Extension<Caller>, uri: Uri, body: Bytes) ->
         let body = body_object(&body)?;
         match op.as_str() {
             "sign-in" | "reauth" => {
-                address_limit(caller.ip).await?;
+                address_limit(&caller.network).await?;
                 let input = SignIn {
                     email: member(&body, "email")?.to_owned(),
                     password: Password::from(member(&body, "password")?),
@@ -702,7 +702,7 @@ const COLOR_SCHEME_HINT: &str = "Sec-CH-Prefers-Color-Scheme";
 /// with it.
 async fn document(request: Request) -> Response {
     let prefs = Prefs::of(&request);
-    let caller = request.extension::<Caller>().copied();
+    let caller = request.extension::<Caller>().cloned();
     let response = match caller {
         Some(caller) => document_for(caller, request.uri(), prefs).await,
         None => crate::install::error_response(&Error::internal()),
