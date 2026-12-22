@@ -334,7 +334,7 @@ impl Decode for StoredJson {
 
 /// Commits the framework transaction, or releases its savepoint. After-commit work that fails does
 /// not undo a root commit: the framework then returns an `AfterCommitError` although the data is
-/// committed (`laravel-rust-database-0.4.0/src/db/transaction.rs:310-316`), so the error is
+/// committed (`laravel-rust-database-0.5.0/src/db/transaction.rs:310-316`), so the error is
 /// reported and the commit succeeds.
 pub(crate) async fn commit(transaction: Transaction<'static>) -> Result<(), StorageError> {
     match transaction.commit().await {
@@ -385,13 +385,13 @@ pub(crate) fn database_error(error: laravel::Error) -> StorageError {
 /// The Postgres SQLSTATE of a lock wait that `lock_timeout` ended. The framework classifies the
 /// deadlock (`40P01`), the serialization failure (`40001`) and SQLite's `SQLITE_BUSY` and
 /// `SQLITE_LOCKED` with every extended code, but this one as `Other`
-/// (`laravel-rust-database-0.4.0/src/db/driver/error.rs:261-302`).
+/// (`laravel-rust-database-0.5.0/src/db/driver/error.rs:261-302`).
 const LOCK_NOT_AVAILABLE: &str = "55P03";
 
 /// `sql` with every `$n` outside quoted text and comments written `?n`. The framework's SQLite
 /// driver binds the values by position, and SQLite numbers a `$n` parameter by its first appearance
 /// in the text, so `VALUES ($2, $1)` would take the first value for `$2`; a `?n` parameter keeps
-/// its own number (`laravel-rust-database-0.4.0/src/db/driver/sqlite.rs:553-560, 649-659`).
+/// its own number (`laravel-rust-database-0.5.0/src/db/driver/sqlite.rs:553-560, 649-659`).
 pub(crate) fn numbered_placeholders(sql: &str) -> Cow<'_, str> {
     if !sql.contains('$') {
         return Cow::Borrowed(sql);

@@ -28,7 +28,7 @@ license = "MIT"
 repository = "https://github.com/oxleaf/cms"
 
 [workspace.dependencies]
-laravel-rust = { version = "0.4.0", default-features = false }
+laravel-rust = { version = "0.5.0", default-features = false }
 inertia-laravel-rust = "0.1.2"
 # JSON: documents, the schema description and its canonical form, and the values in the test kit's
 # signatures. The framework switches `preserve_order` on for every build; naming it here states that
