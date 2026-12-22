@@ -1,5 +1,5 @@
 The skills in this directory are copied verbatim from the Laravel Rust app skeleton,
-https://github.com/laravel/rust (commit 7ea4889), under the following license.
+https://github.com/laravel/rust (commit 2b82562), under the following license.
 
 The MIT License (MIT)
 

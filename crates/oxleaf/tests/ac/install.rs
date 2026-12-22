@@ -891,8 +891,8 @@ async fn ac_install_11_two_renderer_features_need_the_renderer_option() {
     let app = TestApp::fixture(Fixture::Ux).await;
     let skeleton = Skeleton::vue();
     let manifest = skeleton.read("Cargo.toml").replace(
-        "oxleaf = { version = \"0.1.0-alpha.7\", features = [\"inertia\"] }",
-        "oxleaf = { version = \"0.1.0-alpha.7\", features = [\"inertia\", \"minijinja\"] }",
+        "oxleaf = { version = \"0.1.0-beta.1\", features = [\"inertia\"] }",
+        "oxleaf = { version = \"0.1.0-beta.1\", features = [\"inertia\", \"minijinja\"] }",
     );
     assert!(manifest.contains("\"minijinja\""), "{manifest}");
     skeleton.write("Cargo.toml", &manifest);

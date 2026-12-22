@@ -1170,7 +1170,7 @@ impl TestAppBuilder {
 
     /// Removes the framework's global `SecurityHeaders` middleware, as an app does whose proxy sets
     /// the security headers or that moves the middleware into the `web` and `api` groups
-    /// (`laravel-rust-0.4.0/docs/middleware.md`, "Security headers").
+    /// (`laravel-rust-0.5.0/docs/middleware.md`, "Security headers").
     pub fn without_security_headers(mut self) -> Self {
         self.without_security_headers = true;
         self

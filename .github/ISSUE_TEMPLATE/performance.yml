@@ -13,7 +13,7 @@ body:
     attributes:
       label: Oxleaf version
       description: The git tag or commit your site uses.
-      placeholder: v0.1.0-alpha.7
+      placeholder: v0.1.0-beta.1
     validations:
       required: true
   - type: dropdown

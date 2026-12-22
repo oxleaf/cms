@@ -25,13 +25,13 @@ Please do not share details before a fix is out.
 
 ## Supported versions
 
-Oxleaf is in alpha. Security fixes go to `main` and the next pre-release.
+Oxleaf is in beta. Security fixes go to `main` and the next pre-release.
 
-| Version                        | Supported |
-| ------------------------------ | --------- |
-| The latest `0.1.0-alpha.*` tag | Yes       |
-| Older tags                     | No        |
-| `0.0.x` on crates.io and npm   | No        |
+| Version                       | Supported |
+| ----------------------------- | --------- |
+| The latest `0.1.0-beta.*` tag | Yes       |
+| Older tags                    | No        |
+| `0.0.x` on crates.io and npm  | No        |
 
 The `0.0.x` packages only print their version and links to the project.
 

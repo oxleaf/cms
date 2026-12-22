@@ -1190,6 +1190,31 @@ async fn ac_adata_45_sign_in_and_reauth_share_one_limit_per_address() {
 }
 
 #[laravel::test]
+async fn ac_adata_60_the_sign_in_limit_counts_an_ipv6_network_as_one_address() {
+    let app = TestApp::fixture(Fixture::Ux).await;
+    let attempt = |ip: String, email: String| {
+        app.request("POST", "/admin/api/session/sign-in")
+            .client_ip(&ip)
+            .json(json!({ "email": email, "password": "wrong-password" }))
+            .send()
+    };
+
+    for n in 1..=30 {
+        let response = attempt(format!("2001:db8:0:1::{n:x}"), format!("v{n}@example.test")).await;
+        assert_eq!(response.status, 401, "#{n}: {}", response.text());
+    }
+    let same = attempt(
+        "2001:db8:0:1:ffff::1".to_owned(),
+        "v31@example.test".to_owned(),
+    )
+    .await;
+    assert_eq!(same.status, 429, "{}", same.text());
+    assert_eq!(kind(&same), "rate_limited");
+    let other = attempt("2001:db8:0:2::1".to_owned(), "v32@example.test".to_owned()).await;
+    assert_eq!(other.status, 401, "{}", other.text());
+}
+
+#[laravel::test]
 async fn ac_adata_46_no_framework_session_and_no_csrf_token() {
     let app = TestApp::fixture(Fixture::Ux).await;
 
