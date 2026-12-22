@@ -17,7 +17,7 @@ This is a full-stack Laravel for Rust application with Oxleaf and an Inertia + V
 
 - Run tests: `cargo test` (filter by name, e.g. `cargo test folder`)
 - Run app commands: `laravel <command>` (e.g. `laravel route:list`, `laravel list`, `laravel migrate`), or `cargo run -- <command>` if the `laravel` CLI is not installed
-- Lint Rust: `cargo clippy --all-targets`
+- Lint Rust: `cargo clippy --all-targets -- -D warnings`
 - Format Rust: `cargo fmt`
 - Typecheck frontend: `npm run typecheck`
 - Test frontend: `npm run test`
