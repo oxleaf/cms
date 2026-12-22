@@ -50,25 +50,34 @@ export const OxleafEmbed = defineComponent({
     const src = computed(() => markup.value?.iframe.src);
     const playing = ref(false);
     const frame = ref<HTMLIFrameElement | null>(null);
-    let asking = false;
+    // The open question for consent, if there is one.
+    let asking: symbol | undefined;
 
-    // Another video in the same place starts with its own poster.
-    watch(src, () => {
-      playing.value = false;
-    });
+    // Another video in the same place starts with its own poster and its own question.
+    watch(
+      src,
+      () => {
+        playing.value = false;
+        asking = undefined;
+      },
+      { flush: "sync" },
+    );
 
     async function play() {
-      if (asking) return;
+      if (asking !== undefined) return;
       const consent = props.consent ?? context?.embedConsent;
       if (consent !== undefined) {
-        const asked = src.value;
-        asking = true;
+        const question = Symbol();
+        asking = question;
+        let allowed = false;
         try {
-          if ((await consent(toRaw(props.embed) as EmbedValue)) !== true) return;
+          allowed = (await consent(toRaw(props.embed) as EmbedValue)) === true;
         } finally {
-          asking = false;
+          // An answer about a previous video leaves the open question alone.
+          if (asking === question) asking = undefined;
+          else allowed = false;
         }
-        if (src.value !== asked) return;
+        if (!allowed) return;
       }
       playing.value = true;
       // The button that had the focus is gone.

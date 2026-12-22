@@ -128,6 +128,26 @@ test("AC-VUE-18 an embed that changes in place plays the video the visitor agree
   expect(container.querySelector("iframe")?.src).toContain("https://player.vimeo.com/");
 });
 
+test("AC-VUE-18 an open question about one video does not block the next", async () => {
+  const answers: ((allowed: boolean) => void)[] = [];
+  const consent = () => new Promise<boolean>((resolve) => answers.push(resolve));
+  const { container, props } = mount({ embed: video, consent });
+  await play(container);
+  props.value = { embed: otherVideo, consent };
+  await nextTick();
+
+  await play(container);
+  expect(answers).toHaveLength(2);
+  // The old answer neither loads the new video nor ends the question about it.
+  answers[0]!(true);
+  await play(container);
+  expect(answers).toHaveLength(2);
+  expect(container.querySelector("iframe")).toBeNull();
+
+  answers[1]!(true);
+  await vi.waitFor(() => expect(container.querySelector("iframe")).not.toBeNull());
+});
+
 test("AC-VUE-19 the server renders the poster, and it hydrates without a mismatch", async () => {
   const app = () => createSSRApp({ render: () => h(OxleafEmbed, { embed: video }) });
   const html = await renderToString(app());
