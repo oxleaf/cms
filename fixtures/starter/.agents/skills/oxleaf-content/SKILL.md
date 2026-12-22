@@ -37,7 +37,7 @@ Choose the branch that owns the change. A new field is a schema change. Filling 
 | Blocks from a `#[derive(BlockSet)]` enum | `Blocks<PageBlock>` |
 | YouTube or Vimeo video, filled through the CLI or MCP | `Option<Embed>` |
 
-Options go in `#[field(...)]`: `required`, `min`, `max`, `multiline`, `default = Tone::Info`, and `full` on a relation whose page needs every field of its targets. The alternative text of an image belongs to the asset, per language, so it needs no field.
+`Timestamp` comes from `laravel::time` and `Date` from `laravel::time::civil`; the rest is in `oxleaf::prelude`. Options go in `#[field(...)]`: `required`, `min`, `max`, `multiline`, `default = Tone::Info`, and `full` on a relation whose page needs every field of its targets. The alternative text of an image belongs to the asset, per language, so it needs no field.
 
 ## Change content
 
