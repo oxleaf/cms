@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vitest";
-import { createApp, createSSRApp, h, nextTick, shallowRef, type App } from "vue";
+import { createApp, createSSRApp, h, nextTick, reactive, shallowRef, type App } from "vue";
 import { renderToString } from "vue/server-renderer";
 import { OxleafEmbed, createOxleaf, type EmbedConsent } from "@oxleaf/vue";
 import {
@@ -112,6 +112,20 @@ test("AC-VUE-18 another video in the same place starts with its poster", async (
   answer(true);
   await new Promise((resolve) => setTimeout(resolve));
   expect(container.querySelector("iframe")).toBeNull();
+});
+
+test("AC-VUE-18 an embed that changes in place plays the video the visitor agreed to", async () => {
+  const embed = reactive({ ...video });
+  const consent = vi.fn(() => true);
+  const { container } = mount({ embed, consent });
+
+  Object.assign(embed, otherVideo);
+  await nextTick();
+  expect(container.querySelector("button")?.textContent).toBe("Teaser");
+  await play(container);
+
+  expect(consent).toHaveBeenCalledExactlyOnceWith(otherVideo);
+  expect(container.querySelector("iframe")?.src).toContain("https://player.vimeo.com/");
 });
 
 test("AC-VUE-19 the server renders the poster, and it hydrates without a mismatch", async () => {

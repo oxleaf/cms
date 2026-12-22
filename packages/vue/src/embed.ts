@@ -44,7 +44,8 @@ export const OxleafEmbed = defineComponent({
       const options: ImageOptions = {};
       if (props.transform !== undefined) options.transform = props.transform;
       if (props.sizes !== undefined) options.sizes = props.sizes;
-      return embedMarkup(toRaw(props.embed), options);
+      // Not toRaw: a change inside a reactive embed must change the player with it.
+      return embedMarkup(props.embed, options);
     });
     const src = computed(() => markup.value?.iframe.src);
     const playing = ref(false);
