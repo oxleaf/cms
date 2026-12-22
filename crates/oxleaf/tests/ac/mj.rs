@@ -577,7 +577,7 @@ async fn ac_mj_19_the_embed_helper_agrees_with_the_shared_players() {
         let src = case["player"]["src"].as_str().expect("a src");
         let (document, loaded) = frame_document(player, src);
         assert_eq!(json!(loaded), case["player"]["html"], "{name}");
-        // The document is nothing but a link to the player, which the page itself never names.
+        // The document is nothing but a link to the player.
         assert_eq!(
             document.matches("https://").count(),
             1,

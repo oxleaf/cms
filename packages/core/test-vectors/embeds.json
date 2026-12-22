@@ -17,7 +17,7 @@
     "player": {
       "src": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1",
       "title": "Launch",
-      "html": "<div data-oxleaf-embed=\"youtube\" style=\"position:relative;aspect-ratio:16/9\"><iframe src=\"https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1\" title=\"Launch\" allow=\"autoplay; encrypted-media; fullscreen; picture-in-picture\" referrerpolicy=\"strict-origin-when-cross-origin\" style=\"position:absolute;inset:0;width:100%;height:100%;border:0\" allowfullscreen></iframe></div>"
+      "html": "<div data-oxleaf-embed=\"youtube\" style=\"position:relative;aspect-ratio:16/9\"><iframe src=\"https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1\" title=\"Launch\" allow=\"autoplay https://www.youtube-nocookie.com; encrypted-media https://www.youtube-nocookie.com; fullscreen https://www.youtube-nocookie.com; picture-in-picture https://www.youtube-nocookie.com\" referrerpolicy=\"strict-origin-when-cross-origin\" style=\"position:absolute;inset:0;width:100%;height:100%;border:0\" allowfullscreen></iframe></div>"
     }
   },
   {
@@ -38,7 +38,7 @@
     "player": {
       "src": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&start=90",
       "title": "Launch",
-      "html": "<div data-oxleaf-embed=\"youtube\" style=\"position:relative;aspect-ratio:16/9\"><iframe src=\"https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&amp;start=90\" title=\"Launch\" allow=\"autoplay; encrypted-media; fullscreen; picture-in-picture\" referrerpolicy=\"strict-origin-when-cross-origin\" style=\"position:absolute;inset:0;width:100%;height:100%;border:0\" allowfullscreen></iframe></div>"
+      "html": "<div data-oxleaf-embed=\"youtube\" style=\"position:relative;aspect-ratio:16/9\"><iframe src=\"https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&amp;start=90\" title=\"Launch\" allow=\"autoplay https://www.youtube-nocookie.com; encrypted-media https://www.youtube-nocookie.com; fullscreen https://www.youtube-nocookie.com; picture-in-picture https://www.youtube-nocookie.com\" referrerpolicy=\"strict-origin-when-cross-origin\" style=\"position:absolute;inset:0;width:100%;height:100%;border:0\" allowfullscreen></iframe></div>"
     }
   },
   {
@@ -59,7 +59,7 @@
     "player": {
       "src": "https://player.vimeo.com/video/76979871?autoplay=1&dnt=1",
       "title": "Teaser",
-      "html": "<div data-oxleaf-embed=\"vimeo\" style=\"position:relative;aspect-ratio:16/9\"><iframe src=\"https://player.vimeo.com/video/76979871?autoplay=1&amp;dnt=1\" title=\"Teaser\" allow=\"autoplay; encrypted-media; fullscreen; picture-in-picture\" referrerpolicy=\"strict-origin-when-cross-origin\" style=\"position:absolute;inset:0;width:100%;height:100%;border:0\" allowfullscreen></iframe></div>"
+      "html": "<div data-oxleaf-embed=\"vimeo\" style=\"position:relative;aspect-ratio:16/9\"><iframe src=\"https://player.vimeo.com/video/76979871?autoplay=1&amp;dnt=1\" title=\"Teaser\" allow=\"autoplay https://player.vimeo.com; encrypted-media https://player.vimeo.com; fullscreen https://player.vimeo.com; picture-in-picture https://player.vimeo.com\" referrerpolicy=\"strict-origin-when-cross-origin\" style=\"position:absolute;inset:0;width:100%;height:100%;border:0\" allowfullscreen></iframe></div>"
     }
   },
   {
@@ -80,7 +80,7 @@
     "player": {
       "src": "https://player.vimeo.com/video/76979871?h=8272103f6e&autoplay=1&dnt=1#t=45s",
       "title": "Teaser",
-      "html": "<div data-oxleaf-embed=\"vimeo\" style=\"position:relative;aspect-ratio:4/3\"><iframe src=\"https://player.vimeo.com/video/76979871?h=8272103f6e&amp;autoplay=1&amp;dnt=1#t=45s\" title=\"Teaser\" allow=\"autoplay; encrypted-media; fullscreen; picture-in-picture\" referrerpolicy=\"strict-origin-when-cross-origin\" style=\"position:absolute;inset:0;width:100%;height:100%;border:0\" allowfullscreen></iframe></div>"
+      "html": "<div data-oxleaf-embed=\"vimeo\" style=\"position:relative;aspect-ratio:4/3\"><iframe src=\"https://player.vimeo.com/video/76979871?h=8272103f6e&amp;autoplay=1&amp;dnt=1#t=45s\" title=\"Teaser\" allow=\"autoplay https://player.vimeo.com; encrypted-media https://player.vimeo.com; fullscreen https://player.vimeo.com; picture-in-picture https://player.vimeo.com\" referrerpolicy=\"strict-origin-when-cross-origin\" style=\"position:absolute;inset:0;width:100%;height:100%;border:0\" allowfullscreen></iframe></div>"
     }
   },
   {
@@ -101,7 +101,7 @@
     "player": {
       "src": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1",
       "title": "Tips & <b>\"tricks\"</b>",
-      "html": "<div data-oxleaf-embed=\"youtube\" style=\"position:relative;aspect-ratio:16/9\"><iframe src=\"https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1\" title=\"Tips &amp; &lt;b&gt;&quot;tricks&quot;&lt;/b&gt;\" allow=\"autoplay; encrypted-media; fullscreen; picture-in-picture\" referrerpolicy=\"strict-origin-when-cross-origin\" style=\"position:absolute;inset:0;width:100%;height:100%;border:0\" allowfullscreen></iframe></div>"
+      "html": "<div data-oxleaf-embed=\"youtube\" style=\"position:relative;aspect-ratio:16/9\"><iframe src=\"https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1\" title=\"Tips &amp; &lt;b&gt;&quot;tricks&quot;&lt;/b&gt;\" allow=\"autoplay https://www.youtube-nocookie.com; encrypted-media https://www.youtube-nocookie.com; fullscreen https://www.youtube-nocookie.com; picture-in-picture https://www.youtube-nocookie.com\" referrerpolicy=\"strict-origin-when-cross-origin\" style=\"position:absolute;inset:0;width:100%;height:100%;border:0\" allowfullscreen></iframe></div>"
     }
   },
   {
@@ -122,7 +122,7 @@
     "player": {
       "src": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1",
       "title": "YouTube",
-      "html": "<div data-oxleaf-embed=\"youtube\" style=\"position:relative;aspect-ratio:16/9\"><iframe src=\"https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1\" title=\"YouTube\" allow=\"autoplay; encrypted-media; fullscreen; picture-in-picture\" referrerpolicy=\"strict-origin-when-cross-origin\" style=\"position:absolute;inset:0;width:100%;height:100%;border:0\" allowfullscreen></iframe></div>"
+      "html": "<div data-oxleaf-embed=\"youtube\" style=\"position:relative;aspect-ratio:16/9\"><iframe src=\"https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1\" title=\"YouTube\" allow=\"autoplay https://www.youtube-nocookie.com; encrypted-media https://www.youtube-nocookie.com; fullscreen https://www.youtube-nocookie.com; picture-in-picture https://www.youtube-nocookie.com\" referrerpolicy=\"strict-origin-when-cross-origin\" style=\"position:absolute;inset:0;width:100%;height:100%;border:0\" allowfullscreen></iframe></div>"
     }
   },
   {
@@ -143,7 +143,7 @@
     "player": {
       "src": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1",
       "title": "Launch",
-      "html": "<div data-oxleaf-embed=\"youtube\" style=\"position:relative;aspect-ratio:16/9\"><iframe src=\"https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1\" title=\"Launch\" allow=\"autoplay; encrypted-media; fullscreen; picture-in-picture\" referrerpolicy=\"strict-origin-when-cross-origin\" style=\"position:absolute;inset:0;width:100%;height:100%;border:0\" allowfullscreen></iframe></div>"
+      "html": "<div data-oxleaf-embed=\"youtube\" style=\"position:relative;aspect-ratio:16/9\"><iframe src=\"https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1\" title=\"Launch\" allow=\"autoplay https://www.youtube-nocookie.com; encrypted-media https://www.youtube-nocookie.com; fullscreen https://www.youtube-nocookie.com; picture-in-picture https://www.youtube-nocookie.com\" referrerpolicy=\"strict-origin-when-cross-origin\" style=\"position:absolute;inset:0;width:100%;height:100%;border:0\" allowfullscreen></iframe></div>"
     }
   },
   {
@@ -164,7 +164,7 @@
     "player": {
       "src": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1",
       "title": "Launch",
-      "html": "<div data-oxleaf-embed=\"youtube\" style=\"position:relative;aspect-ratio:16/9\"><iframe src=\"https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1\" title=\"Launch\" allow=\"autoplay; encrypted-media; fullscreen; picture-in-picture\" referrerpolicy=\"strict-origin-when-cross-origin\" style=\"position:absolute;inset:0;width:100%;height:100%;border:0\" allowfullscreen></iframe></div>"
+      "html": "<div data-oxleaf-embed=\"youtube\" style=\"position:relative;aspect-ratio:16/9\"><iframe src=\"https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1\" title=\"Launch\" allow=\"autoplay https://www.youtube-nocookie.com; encrypted-media https://www.youtube-nocookie.com; fullscreen https://www.youtube-nocookie.com; picture-in-picture https://www.youtube-nocookie.com\" referrerpolicy=\"strict-origin-when-cross-origin\" style=\"position:absolute;inset:0;width:100%;height:100%;border:0\" allowfullscreen></iframe></div>"
     }
   },
   {

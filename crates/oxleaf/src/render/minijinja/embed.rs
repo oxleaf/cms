@@ -10,8 +10,13 @@ use super::helpers::{ImageOptions, escape, image_markup, push_attr};
 use crate::delivery::{UrlPolicy, sanitize_url};
 use crate::schema::embed::{MAX_START, PLAYER_ORIGINS, Parsed, canonical_url, parse};
 
-/// What the frame may do. `embedMarkup` of `@oxleaf/core` has the same value.
-const ALLOW: &str = "autoplay; encrypted-media; fullscreen; picture-in-picture";
+/// What the player may do. `embedMarkup` of `@oxleaf/core` has the same list.
+const ALLOW: [&str; 4] = [
+    "autoplay",
+    "encrypted-media",
+    "fullscreen",
+    "picture-in-picture",
+];
 
 /// YouTube's player refuses to play without a referrer, also on a page that sends none.
 const REFERRER_POLICY: &str = "strict-origin-when-cross-origin";
@@ -75,11 +80,28 @@ pub(super) fn embed_markup(embed: &Json, options: &EmbedOptions) -> String {
         &facade(embed, &player_url(&video), title, options),
     );
     push_attr(&mut html, "title", title);
-    push_attr(&mut html, "allow", ALLOW);
+    // With a consent URL the player never loads in this frame.
+    if options.consent_url.is_none() {
+        push_attr(&mut html, "allow", &allow(video.provider));
+    }
     push_attr(&mut html, "referrerpolicy", REFERRER_POLICY);
     push_attr(&mut html, "style", FRAME_STYLE);
     html.push_str(" allowfullscreen></iframe></div>");
     html
+}
+
+/// The frame's permissions, for the player's origin by name: without one they would go to the page
+/// itself, whose document (`srcdoc`) the frame starts with, and end when the player loads.
+fn allow(provider: &str) -> String {
+    let origin = player_origin(provider);
+    ALLOW
+        .map(|feature| format!("{feature} {origin}"))
+        .join("; ")
+}
+
+fn player_origin(provider: &str) -> &'static str {
+    let [youtube, vimeo] = PLAYER_ORIGINS;
+    if provider == "vimeo" { vimeo } else { youtube }
 }
 
 /// The document the frame starts with.
@@ -156,7 +178,7 @@ fn video(embed: &Json) -> Option<Parsed> {
 /// The URL of the provider's player, which starts by itself: the visitor has pressed play.
 /// `embedMarkup` of `@oxleaf/core` builds the same one.
 fn player_url(video: &Parsed) -> String {
-    let [youtube, vimeo] = PLAYER_ORIGINS;
+    let origin = player_origin(video.provider);
     let id = &video.id;
     if video.provider == "vimeo" {
         let hash = video
@@ -168,13 +190,13 @@ fn player_url(video: &Parsed) -> String {
             .start
             .map(|start| format!("#t={start}s"))
             .unwrap_or_default();
-        format!("{vimeo}/video/{id}?{hash}autoplay=1&dnt=1{start}")
+        format!("{origin}/video/{id}?{hash}autoplay=1&dnt=1{start}")
     } else {
         let start = video
             .start
             .map(|start| format!("&start={start}"))
             .unwrap_or_default();
-        format!("{youtube}/embed/{id}?autoplay=1{start}")
+        format!("{origin}/embed/{id}?autoplay=1{start}")
     }
 }
 

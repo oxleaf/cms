@@ -36,6 +36,11 @@ export interface EmbedMarkup {
 }
 
 const NAMES = { youtube: "YouTube", vimeo: "Vimeo" } as const;
+const ORIGINS = {
+  youtube: "https://www.youtube-nocookie.com",
+  vimeo: "https://player.vimeo.com",
+} as const;
+const FEATURES = ["autoplay", "encrypted-media", "fullscreen", "picture-in-picture"];
 const MAX_START = 86_400;
 
 const FILL = { position: "absolute", inset: "0", width: "100%", height: "100%" } as const;
@@ -76,14 +81,14 @@ function playerUrl(embed: Record<string, unknown>): string | undefined {
   if (embed["provider"] === "youtube") {
     if (!/^[\w-]{11}$/.test(id)) return undefined;
     const from = start === undefined ? "" : `&start=${start}`;
-    return `https://www.youtube-nocookie.com/embed/${id}?autoplay=1${from}`;
+    return `${ORIGINS.youtube}/embed/${id}?autoplay=1${from}`;
   }
   if (embed["provider"] === "vimeo") {
     const hash = string(embed["hash"]) ?? "";
     if (!/^[0-9]{1,12}$/.test(id) || !/^([0-9a-f]{6,32})?$/i.test(hash)) return undefined;
     const unlisted = hash === "" ? "" : `h=${hash.toLowerCase()}&`;
     const from = start === undefined ? "" : `#t=${start}s`;
-    return `https://player.vimeo.com/video/${id}?${unlisted}autoplay=1&dnt=1${from}`;
+    return `${ORIGINS.vimeo}/video/${id}?${unlisted}autoplay=1&dnt=1${from}`;
   }
   return undefined;
 }
@@ -113,7 +118,8 @@ export function embedMarkup(
     iframe: {
       src,
       title,
-      allow: "autoplay; encrypted-media; fullscreen; picture-in-picture",
+      // By name, because a frame that starts with a document of the page needs it (minijinja).
+      allow: FEATURES.map((feature) => `${feature} ${ORIGINS[provider]}`).join("; "),
       // YouTube's player refuses to play without a referrer, also on a page that sends none.
       referrerpolicy: "strict-origin-when-cross-origin",
     },
