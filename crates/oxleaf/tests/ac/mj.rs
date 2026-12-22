@@ -614,6 +614,10 @@ async fn ac_mj_20_the_embed_helper_shows_the_poster_and_the_title_in_its_frame()
         "{document}"
     );
     assert!(
+        document.contains("svg{position:absolute;inset:0;margin:auto}"),
+        "{document}"
+    );
+    assert!(
         document.ends_with("</svg><span>Launch &quot;day&quot;</span></a>"),
         "{document}"
     );

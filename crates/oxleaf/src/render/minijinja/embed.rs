@@ -29,11 +29,11 @@ const PLAY_ICON: &str = "<svg viewBox=\"0 0 68 48\" width=\"68\" height=\"48\" \
     <path d=\"M27 14v20l18-10z\" fill=\"#fff\"/></svg>";
 
 /// The page's style sheet does not reach into the frame, so its document brings its own.
-const STYLE: &str = "a{position:absolute;inset:0;display:grid;place-items:center;overflow:hidden;\
+const STYLE: &str = "a{position:absolute;inset:0;overflow:hidden;\
     background:#000;color:#fff;font:1rem/1.5 system-ui,sans-serif;text-decoration:none;\
     outline-offset:-4px}\
     img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}\
-    svg{position:relative}\
+    svg{position:absolute;inset:0;margin:auto}\
     span{position:absolute;inset:0 0 auto;padding:.5rem 1rem;background:rgba(0,0,0,.75)}";
 
 /// What `oxleaf_embed` was asked for.

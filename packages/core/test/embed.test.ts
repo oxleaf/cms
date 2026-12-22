@@ -15,6 +15,12 @@ test("AC-CORE-25 embedMarkup gives the player of every vector", () => {
   expect(embedMarkup("https://youtu.be/dQw4w9WgXcQ" as unknown as EmbedValue)).toBeNull();
 });
 
+test("the play icon is centered whatever element the poster is in", () => {
+  const styles = embedMarkup(embedCases[0]!.embed as EmbedValue)?.styles;
+
+  expect(styles?.icon).toEqual({ position: "absolute", inset: "0", margin: "auto" });
+});
+
 test("the poster is the image markup with an empty alt", () => {
   const embed = embedCases[0]!.embed as EmbedValue;
   const card = imageAsset.transforms["card"]!;

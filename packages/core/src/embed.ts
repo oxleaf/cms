@@ -47,8 +47,6 @@ const FILL = { position: "absolute", inset: "0", width: "100%", height: "100%" }
 const STYLES = {
   button: {
     ...FILL,
-    display: "grid",
-    placeItems: "center",
     padding: "0",
     border: "0",
     overflow: "hidden",
@@ -59,7 +57,8 @@ const STYLES = {
     outlineOffset: "-4px",
   },
   poster: { ...FILL, objectFit: "cover" },
-  icon: { position: "relative" },
+  // Centered on its own: the poster can stand in a `picture`, which takes part in the layout.
+  icon: { position: "absolute", inset: "0", margin: "auto" },
   label: {
     position: "absolute",
     inset: "0 0 auto",
