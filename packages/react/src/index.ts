@@ -26,6 +26,7 @@ export type {
   TransformRef,
   LinkedAsset,
   LinkValue,
+  EmbedValue,
   RichTextDoc,
   RichTextBlock,
   RichTextListItem,
@@ -52,6 +53,8 @@ export type {
   UrlPolicy,
   ImageMarkup,
   ImageOptions,
+  EmbedConsent,
+  EmbedMarkup,
   BlockAttrs,
 } from "@oxleaf/core";
 export type { OxleafProviderProps, RichTextComponents, BlockComponentProps } from "./provider.js";
@@ -61,3 +64,4 @@ export { routeHref } from "@oxleaf/core";
 export { OxleafBlocks } from "./blocks.js";
 export { RichText } from "./rich-text.js";
 export { OxleafImage } from "./image.js";
+export { OxleafEmbed } from "./embed.js";

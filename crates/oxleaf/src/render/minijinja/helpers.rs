@@ -5,6 +5,7 @@ use laravel::view::minijinja::value::{Kwargs, Rest};
 use laravel::view::minijinja::{Environment, Error, ErrorKind, State, Value};
 use serde_json::Value as Json;
 
+use super::embed::{EmbedOptions, embed_markup};
 use crate::delivery::{RenderOptions, RichText, UrlPolicy, sanitize_url};
 
 /// Adds the helpers to the environment. Their names start with `oxleaf_`, so they do not take the
@@ -18,6 +19,7 @@ pub(super) fn register(environment: &mut Environment<'static>) {
     environment.add_filter("oxleaf_richtext", richtext);
     environment.add_function("oxleaf_image", image);
     environment.add_function("oxleaf_image_url", image_url);
+    environment.add_function("oxleaf_embed", embed);
     environment.add_function("oxleaf_link_attrs", |link: Value| {
         Value::from_safe_string(link_attrs(&json(&link)))
     });
@@ -201,6 +203,27 @@ fn image_url(asset: Value, transform: Option<String>, kwargs: Kwargs) -> Result<
     Ok(Value::from(url))
 }
 
+/// `oxleaf_embed(embed, transform=none, sizes=none, class=none, consent_url=none)`; the options
+/// go by name.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "minijinja passes arguments by value"
+)]
+fn embed(embed: Value, kwargs: Kwargs) -> Result<Value, Error> {
+    let options = EmbedOptions {
+        transform: keyword(&kwargs, "transform", None)?,
+        sizes: keyword(&kwargs, "sizes", None)?,
+        class: keyword(&kwargs, "class", None)?,
+        consent_url: keyword(&kwargs, "consent_url", None)?,
+        nonce: laravel::view::csp_nonce(),
+    };
+    kwargs.assert_all_used()?;
+    Ok(Value::from_safe_string(embed_markup(
+        &json(&embed),
+        &options,
+    )))
+}
+
 /// The attributes of a link: `href`, and `target` and `rel` for a link that opens a new tab.
 /// Nothing for a link whose `href` [`sanitize_url`] refuses.
 fn link_attrs(link: &Json) -> String {
@@ -220,18 +243,18 @@ fn link_attrs(link: &Json) -> String {
 
 /// What `oxleaf_image` was asked for.
 #[derive(Debug, Default)]
-struct ImageOptions {
-    transform: Option<String>,
-    sizes: Option<String>,
-    class: Option<String>,
+pub(super) struct ImageOptions {
+    pub(super) transform: Option<String>,
+    pub(super) sizes: Option<String>,
+    pub(super) class: Option<String>,
     /// The `loading` attribute; `lazy` when not given.
-    loading: Option<String>,
+    pub(super) loading: Option<String>,
 }
 
 /// The image markup of an asset: an `img` with the transform when the asset has it, wrapped in a
 /// `picture` with one `source` per format but the last when the transform has several; else the
 /// original. Nothing for an asset that is not an image.
-fn image_markup(asset: &Json, options: &ImageOptions) -> String {
+pub(super) fn image_markup(asset: &Json, options: &ImageOptions) -> String {
     if asset.get("kind").and_then(Json::as_str) != Some("image") {
         return String::new();
     }
@@ -323,7 +346,7 @@ fn keyword(
 }
 
 /// ` name="value"`, the value escaped.
-fn push_attr(html: &mut String, name: &str, value: &str) {
+pub(super) fn push_attr(html: &mut String, name: &str, value: &str) {
     html.push(' ');
     html.push_str(name);
     html.push_str("=\"");
@@ -340,7 +363,7 @@ fn json(value: &Value) -> Json {
 }
 
 /// Escapes `&`, `<`, `>` and `"` for text and double-quoted attribute values.
-fn escape(text: &str) -> String {
+pub(super) fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

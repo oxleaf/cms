@@ -503,3 +503,145 @@ async fn ac_mj_18_a_published_leaf_can_render_the_not_found_view() {
     assert_eq!(other.status, 404);
     assert_eq!(other.text(), "404 mini-nl 2");
 }
+
+/// `data.players`: the embed values of the shared vectors; `data.poster`: one with a poster.
+struct EmbedExtension;
+
+impl PropsExtension for EmbedExtension {
+    fn extend<'a>(
+        &'a self,
+        _cx: &'a PropsContext<'a>,
+        _props: &'a LeafProps,
+    ) -> BoxFuture<'a, Result<Map<String, Value>, Error>> {
+        Box::pin(async move {
+            let embeds: Vec<Value> = crate::render::read_vectors("embeds.json")
+                .into_iter()
+                .map(|case| case["embed"].clone())
+                .collect();
+            let mut poster = embeds[0].clone();
+            poster["title"] = json!("Launch \"day\"");
+            poster["poster"] = json!({
+                "kind": "image", "url": "/o.jpg", "width": 1280, "height": 720, "alt": "A stage",
+                "transforms": { "card": { "src": "/c.jpg", "width": 600, "height": 338,
+                    "sources": [{ "type": "image/jpeg", "srcset": "/c.jpg 600w" }] } }
+            });
+            Ok(Map::from_iter([
+                ("players".to_owned(), Value::Array(embeds)),
+                ("poster".to_owned(), poster),
+            ]))
+        })
+    }
+}
+
+/// A request for `/hello` on `mini-en` with [`EmbedExtension`] and `page` as `page.html`.
+async fn embed_page(page: &str) -> String {
+    let app = mini(Some(page))
+        .delivery(|delivery| {
+            delivery.extend("page", EmbedExtension);
+        })
+        .build()
+        .await;
+    delivery_mini::content(&app).await;
+    let response = get(&app, "mini-en", "/hello").await;
+    assert_eq!(response.status, 200, "{}", response.text());
+    response.text().to_owned()
+}
+
+/// The `srcdoc` of the one frame in `html`, unescaped, and `html` with `src` in its place.
+fn frame_document(html: &str, src: &str) -> (String, String) {
+    let (before, rest) = html.split_once(" srcdoc=\"").expect("a srcdoc");
+    let (document, after) = rest.split_once('"').expect("a closed srcdoc");
+    let document = document
+        .replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    let src = src.replace('&', "&amp;");
+    (document, format!("{before} src=\"{src}\"{after}"))
+}
+
+#[laravel::test]
+async fn ac_mj_19_the_embed_helper_agrees_with_the_shared_players() {
+    let html =
+        embed_page("{% for embed in data.players %}{{ oxleaf_embed(embed) }}\n{% endfor %}").await;
+
+    let cases = crate::render::read_vectors("embeds.json");
+    let players: Vec<&str> = html.split('\n').collect();
+    assert_eq!(players.len(), cases.len() + 1, "{html}");
+    for (case, player) in cases.iter().zip(players) {
+        let name = &case["name"];
+        if case["player"].is_null() {
+            assert_eq!(player, "", "{name}");
+            continue;
+        }
+        let src = case["player"]["src"].as_str().expect("a src");
+        let (document, loaded) = frame_document(player, src);
+        assert_eq!(json!(loaded), case["player"]["html"], "{name}");
+        // The document is nothing but a link to the player.
+        assert_eq!(
+            document.matches("https://").count(),
+            1,
+            "{name}: {document}"
+        );
+        assert!(
+            document.contains(&format!(
+                "<a href=\"{}\" referrerpolicy=\"strict-origin-when-cross-origin\">",
+                src.replace('&', "&amp;")
+            )),
+            "{name}: {document}"
+        );
+        assert!(!document.contains("<script"), "{name}: {document}");
+    }
+}
+
+#[laravel::test]
+async fn ac_mj_20_the_embed_helper_shows_the_poster_and_the_title_in_its_frame() {
+    let html = embed_page(
+        "{{ oxleaf_embed(data.poster, transform=\"card\", sizes=\"50vw\", class=\"wide\") }}",
+    )
+    .await;
+
+    assert!(
+        html.starts_with("<div class=\"wide\" data-oxleaf-embed=\"youtube\""),
+        "{html}"
+    );
+    let (document, _) = frame_document(&html, "");
+    assert!(
+        document.contains(
+            "<img src=\"/c.jpg\" srcset=\"/c.jpg 600w\" sizes=\"50vw\" width=\"600\" \
+             height=\"338\" alt=\"\" loading=\"lazy\"><svg "
+        ),
+        "{document}"
+    );
+    assert!(
+        document.contains("svg{position:absolute;inset:0;margin:auto}"),
+        "{document}"
+    );
+    assert!(
+        document.ends_with("</svg><span>Launch &quot;day&quot;</span></a>"),
+        "{document}"
+    );
+}
+
+#[laravel::test]
+async fn ac_mj_21_a_consent_url_takes_the_place_of_the_player() {
+    let asked =
+        embed_page("{{ oxleaf_embed(data.poster, consent_url=\"/cookies?for=video\") }}").await;
+    let refused =
+        embed_page("{{ oxleaf_embed(data.poster, consent_url=\"javascript:alert(1)\") }}").await;
+    let given = embed_page("{{ oxleaf_embed(data.poster, consent_url=none) }}").await;
+
+    for html in [&asked, &refused] {
+        assert!(!html.contains("youtube-nocookie"), "{html}");
+        assert!(!html.contains("javascript"), "{html}");
+    }
+    let (document, _) = frame_document(&asked, "");
+    assert!(
+        document.contains("<a href=\"/cookies?for=video\" target=\"_top\">"),
+        "{document}"
+    );
+    assert!(
+        given.contains("https://www.youtube-nocookie.com/embed/"),
+        "{given}"
+    );
+}

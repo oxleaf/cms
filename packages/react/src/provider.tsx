@@ -1,4 +1,4 @@
-import { translate, type SiteStrings, type Translate } from "@oxleaf/core";
+import { translate, type EmbedConsent, type SiteStrings, type Translate } from "@oxleaf/core";
 import type {
   BlockAttrs,
   BlockHandle,
@@ -48,6 +48,8 @@ export interface OxleafProviderProps extends RichTextComponents {
   strings?: SiteStrings;
   /** Block type handle to component. */
   blocks?: Record<string, ComponentType<BlockComponentProps<any>>>;
+  /** Asked before `OxleafEmbed` loads a provider's player, unless it has a `consent` of its own. */
+  embedConsent?: EmbedConsent;
   children?: ReactNode;
 }
 
@@ -62,6 +64,7 @@ export interface OxleafContextValue {
    */
   usePageValue: (() => Props | null) | null;
   blocks: Record<string, ComponentType<BlockComponentProps<any>>>;
+  embedConsent?: EmbedConsent;
   nodes: NonNullable<RichTextComponents["nodes"]>;
   marks: NonNullable<RichTextComponents["marks"]>;
   /** The block types a missing component was reported for. */
@@ -82,6 +85,7 @@ export function OxleafScope({
   usePageStrings,
   usePageValue = null,
   blocks,
+  embedConsent,
   nodes,
   marks,
   children,
@@ -97,11 +101,12 @@ export function OxleafScope({
       usePageStrings,
       usePageValue,
       blocks: blocks ?? {},
+      embedConsent,
       nodes: nodes ?? {},
       marks: marks ?? {},
       warned,
     }),
-    [value, strings, usePageStrings, usePageValue, blocks, nodes, marks, warned],
+    [value, strings, usePageStrings, usePageValue, blocks, embedConsent, nodes, marks, warned],
   );
   return <OxleafContext value={context}>{children}</OxleafContext>;
 }

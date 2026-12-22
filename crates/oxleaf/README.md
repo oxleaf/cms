@@ -133,6 +133,50 @@ saving a resolved video queues a copy of the thumbnail into the asset library. T
 updates the working draft and its version. Read the latest version before publishing.
 With `QUEUE_CONNECTION=sync`, use `cargo run -- queue:work database` for poster imports.
 
+## Show a video
+
+The player shows the poster, the title and a play button. It contacts YouTube or Vimeo only
+after the visitor presses play. YouTube videos play from `youtube-nocookie.com`.
+
+```vue
+<OxleafEmbed :embed="leaf.fields.video" transform="card" sizes="100vw" />
+```
+
+```tsx
+<OxleafEmbed embed={leaf.fields.video} transform="card" sizes="100vw" />
+```
+
+```jinja
+{{ oxleaf_embed(fields.video, transform="card", sizes="100vw") }}
+```
+
+Import `OxleafEmbed` from `@oxleaf/vue` or `@oxleaf/react`. The player does not show the
+caption: place `video.caption` where your design needs it.
+
+To ask for consent first, pass `embedConsent` to `oxleafInertia`, `OxleafInertia`,
+`createOxleaf` or `OxleafProvider`, or `consent` to one player. The function gets the video
+and returns `true`, or a promise of it, to load the player.
+
+```ts
+oxleafInertia({ embedConsent: () => cookieBanner.ask("video") });
+```
+
+In a template, pass `consent_url` until the visitor agreed. Play then opens that page:
+
+```jinja
+{{ oxleaf_embed(fields.video, consent_url="/cookies") }}
+```
+
+### Content Security Policy
+
+Oxleaf sets no policy of its own for frames. When the site has a `Content-Security-Policy` that
+limits them, with `frame-src`, `child-src` or `default-src`, and a content type, block or field
+group has an `Embed` field, Oxleaf adds the two players to it on every page. This covers a
+policy set by the renderer or by a middleware you append to the `web` group.
+
+A policy that a global middleware sets is not changed. Add `https://www.youtube-nocookie.com`
+and `https://player.vimeo.com` to its `frame-src` yourself.
+
 ## Link to a leaf route
 
 Routes without captures appear in the sitemap of each site that serves them. For a route

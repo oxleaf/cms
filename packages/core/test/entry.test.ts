@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
-import { headCases, propsCases, richTextCases } from "./fixtures/vectors.ts";
+import type { EmbedValue } from "@oxleaf/core";
+import { embedCases, headCases, propsCases, richTextCases } from "./fixtures/vectors.ts";
 import { PAGE_ID, imageAsset, pageProps, withPreview } from "./fixtures/props.ts";
 
 test("AC-CORE-08 the entry and its functions run in Node without DOM globals", async () => {
@@ -21,6 +22,7 @@ test("AC-CORE-08 the entry and its functions run in Node without DOM globals", a
     );
     core.deriveSeo(head.input);
     core.imageMarkup(imageAsset, { transform: "card" });
+    core.embedMarkup(embedCases[0]!.embed as EmbedValue);
     core.createPreviewBridge({ getProps: () => base, apply }).start();
   }).not.toThrow();
   expect(apply).not.toHaveBeenCalled();
@@ -41,6 +43,7 @@ test("AC-CORE-09 the entry exports exactly the declared values", async () => {
       "sanitizeUrl",
       "blockAttrs",
       "imageMarkup",
+      "embedMarkup",
       "isPreviewMessage",
       "createPreviewBridge",
       "routeHref",

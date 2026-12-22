@@ -4,6 +4,7 @@ import props from "../../test-vectors/props.json";
 import richText from "../../test-vectors/rich-text.json";
 import urls from "../../test-vectors/urls.json";
 import head from "../../test-vectors/head.json";
+import embeds from "../../test-vectors/embeds.json";
 
 export interface PropsCase {
   name: string;
@@ -34,7 +35,16 @@ export interface HeadCase {
   seo: import("@oxleaf/core").SeoProps;
 }
 
+export interface EmbedCase {
+  name: string;
+  /** An embed value, also one that no save has checked. */
+  embed: unknown;
+  /** The provider's player, or null when the value names no video. */
+  player: { src: string; title: string; html: string } | null;
+}
+
 export const propsCases = props as unknown as PropsCase[];
 export const richTextCases = richText as unknown as RichTextCase[];
 export const urlCases = urls as unknown as UrlCase[];
 export const headCases = head as unknown as HeadCase[];
+export const embedCases = embeds as EmbedCase[];

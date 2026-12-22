@@ -19,6 +19,7 @@ use laravel::routing::Router;
 use laravel::session::StartSession;
 
 use super::builder::{PageBuild, PropsBuilder};
+use super::frames::{allow_players, can_embed};
 use super::preview::{PreviewTokens, owner_page};
 use super::props::{LeafProps, PreviewInfo};
 use super::redirects::{Lookup, lookup};
@@ -707,15 +708,19 @@ async fn site_fallback(request: Request) -> laravel::Result<Response> {
     }
 }
 
-/// A web middleware can replace a redirect with a new response, or answer a stale
-/// client before the handler runs. Supply the missing policy on the way out. The
-/// framework exposes a fallback's handler name but does not match it with route_is.
-#[middleware]
-async fn ensure_page_cache(request: Request, next: Next) -> Response {
-    if !request
+/// Whether a web request goes to the site handler's fallback route. The framework exposes a
+/// fallback's handler name but does not match it with route_is.
+pub(super) fn is_site_fallback(request: &Request) -> bool {
+    request
         .current_route()
         .is_some_and(|route| route.handler() == std::any::type_name_of_val(&site_fallback))
-    {
+}
+
+/// A web middleware can replace a redirect with a new response, or answer a stale
+/// client before the handler runs. Supply the missing policy on the way out.
+#[middleware]
+async fn ensure_page_cache(request: Request, next: Next) -> Response {
+    if !is_site_fallback(&request) {
         return next.run(request).await;
     }
     let uri = request.uri().clone();
@@ -740,8 +745,9 @@ fn cache_control(status: u16, preview: bool) -> &'static str {
 }
 
 /// Keep the app's other web middleware on the site fallbacks, without starting
-/// a session or issuing a CSRF cookie on a public GET or HEAD.
-pub(crate) fn register(app: &mut Registrar, sites: &SiteRegistry) {
+/// a session or issuing a CSRF cookie on a public GET or HEAD. With an embed field in the
+/// schema, a policy of the site also allows the providers' players.
+pub(crate) fn register(app: &mut Registrar, sites: &SiteRegistry, schema: &SchemaDescription) {
     let mut domains: Vec<String> = sites
         .sites()
         .filter_map(|site| crate::site::route_domain(site.origin()))
@@ -750,6 +756,9 @@ pub(crate) fn register(app: &mut Registrar, sites: &SiteRegistry) {
     domains.dedup();
     app.middleware().web(|web| {
         web.prepend(ensure_page_cache);
+        if can_embed(schema) {
+            web.prepend(allow_players);
+        }
     });
     app.routing().web(move |router: &mut Router| {
         router
