@@ -1,5 +1,5 @@
-//! The `frame-src` of the site's pages: which origins a page may frame, so the player of an embed
-//! field loads and an unknown frame does not.
+//! The players of an embed field in the site's Content Security Policy. A policy that limits which
+//! frames a page may load gets the players; Oxleaf never limits frames itself.
 
 use laravel::http::{HeaderMap, HeaderValue, Next, Request, Response, header, middleware};
 
@@ -25,9 +25,9 @@ pub(super) fn can_embed(schema: &SchemaDescription) -> bool {
         .any(|field| field.kind.field_type() == FieldType::Embed)
 }
 
-/// Lets every HTML answer of the site fallback frame the players of the embed providers. Every
-/// page gets it, not only one with a video: a client-side visit keeps the policy of the document
-/// it started from. It runs outside the app's own web middleware, so it adds to a policy set there.
+/// Adds the players of the embed providers to the policy of every HTML answer of the site
+/// fallback, not only of a page with a video: a client-side visit keeps the policy of the document
+/// it started from. It runs outside the app's own web middleware, so it sees a policy set there.
 #[middleware]
 pub(super) async fn allow_players(request: Request, next: Next) -> Response {
     let page = is_site_fallback(&request);
@@ -71,46 +71,35 @@ fn allow_frames(headers: &mut HeaderMap) {
 
 /// The policies with the players allowed. A browser enforces every policy, so each one that
 /// limits frames gets the origins: in its `frame-src`, or in a new one that starts from the
-/// directive it falls back to. When none limits frames, the first one gets a `frame-src` of the
-/// site itself and the players.
+/// directive it falls back to. A policy that does not limit frames stays as it is.
 fn with_players(policies: &[String]) -> Vec<String> {
-    let mut limited = false;
-    let mut out: Vec<String> = policies
-        .iter()
-        .map(|policy| {
-            let mut directives: Vec<String> = policy
-                .split(';')
-                .map(str::trim)
-                .filter(|directive| !directive.is_empty())
-                .map(str::to_owned)
-                .collect();
-            // A browser reads the first directive of a name and ignores the others.
-            let position = |name: &str| {
-                directives.iter().position(|directive| {
-                    directive
-                        .split_ascii_whitespace()
-                        .next()
-                        .is_some_and(|found| found.eq_ignore_ascii_case(name))
-                })
-            };
-            if let Some(index) = position(FRAME_SRC) {
-                limited = true;
-                directives[index] = frame_src(&directives[index]);
-            } else if let Some(index) = FALLBACKS.into_iter().find_map(position) {
-                limited = true;
-                directives.push(frame_src(&directives[index]));
-            }
-            directives.join("; ")
-        })
+    policies.iter().map(|policy| allow_in(policy)).collect()
+}
+
+fn allow_in(policy: &str) -> String {
+    let mut directives: Vec<String> = policy
+        .split(';')
+        .map(str::trim)
+        .filter(|directive| !directive.is_empty())
+        .map(str::to_owned)
         .collect();
-    if !limited {
-        let directive = frame_src("frame-src 'self'");
-        match out.first_mut() {
-            Some(first) => *first = format!("{first}; {directive}"),
-            None => out.push(directive),
-        }
+    // A browser reads the first directive of a name and ignores the others.
+    let position = |name: &str| {
+        directives.iter().position(|directive| {
+            directive
+                .split_ascii_whitespace()
+                .next()
+                .is_some_and(|found| found.eq_ignore_ascii_case(name))
+        })
+    };
+    if let Some(index) = position(FRAME_SRC) {
+        directives[index] = frame_src(&directives[index]);
+    } else if let Some(index) = FALLBACKS.into_iter().find_map(position) {
+        directives.push(frame_src(&directives[index]));
+    } else {
+        return policy.to_owned();
     }
-    out
+    directives.join("; ")
 }
 
 /// A `frame-src` with the sources of `directive`, without `'none'`, and the players' origins.
@@ -138,13 +127,13 @@ mod tests {
     const PLAYERS: &str = "https://www.youtube-nocookie.com https://player.vimeo.com";
 
     #[test]
-    fn every_policy_that_limits_frames_allows_the_players() {
+    fn only_a_policy_that_limits_frames_gets_the_players() {
         let cases: [(&[&str], &[&str]); 9] = [
-            (&[], &["frame-src 'self' {players}"]),
-            (&["img-src *"], &["img-src *; frame-src 'self' {players}"]),
+            (&[], &[]),
+            (&["img-src *"], &["img-src *"]),
             (
                 &["frame-ancestors 'self' https://admin.test"],
-                &["frame-ancestors 'self' https://admin.test; frame-src 'self' {players}"],
+                &["frame-ancestors 'self' https://admin.test"],
             ),
             (
                 &["default-src 'self'; Frame-Src https://maps.test"],

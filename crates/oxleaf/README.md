@@ -167,26 +167,12 @@ In a template, pass `consent_url` until the visitor agreed. Play then opens that
 {{ oxleaf_embed(fields.video, consent_url="/cookies") }}
 ```
 
-### Allow other frames
+### Content Security Policy
 
-When a content type, block or field group has an `Embed` field, every page gets a
-`Content-Security-Policy` with a `frame-src` for the site itself and the two players. The
-browser then blocks other frames, such as a map. To allow one, set your own policy in a
-middleware of the `web` group. Oxleaf adds the players to it:
-
-```rust
-app.middleware().web(|web| {
-    web.append(allow_maps);
-});
-
-#[middleware]
-async fn allow_maps(request: Request, next: Next) -> Response {
-    next.run(request).await.with_header(
-        header::CONTENT_SECURITY_POLICY,
-        "frame-src 'self' https://maps.example.com",
-    )
-}
-```
+Oxleaf sets no policy of its own for frames. When the site has a `Content-Security-Policy` that
+limits them, with `frame-src`, `child-src` or `default-src`, and a content type, block or field
+group has an `Embed` field, Oxleaf adds the two players to it on every page. This covers a
+policy set by the renderer or by a middleware you append to the `web` group.
 
 A policy that a global middleware sets is not changed. Add `https://www.youtube-nocookie.com`
 and `https://player.vimeo.com` to its `frame-src` yourself.

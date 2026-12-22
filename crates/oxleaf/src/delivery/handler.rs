@@ -746,7 +746,7 @@ fn cache_control(status: u16, preview: bool) -> &'static str {
 
 /// Keep the app's other web middleware on the site fallbacks, without starting
 /// a session or issuing a CSRF cookie on a public GET or HEAD. With an embed field in the
-/// schema, the pages may frame the providers' players.
+/// schema, a policy of the site also allows the providers' players.
 pub(crate) fn register(app: &mut Registrar, sites: &SiteRegistry, schema: &SchemaDescription) {
     let mut domains: Vec<String> = sites
         .sites()
