@@ -133,6 +133,64 @@ saving a resolved video queues a copy of the thumbnail into the asset library. T
 updates the working draft and its version. Read the latest version before publishing.
 With `QUEUE_CONNECTION=sync`, use `cargo run -- queue:work database` for poster imports.
 
+## Show a video
+
+The player shows the poster, the title and a play button. It contacts YouTube or Vimeo only
+after the visitor presses play. YouTube videos play from `youtube-nocookie.com`.
+
+```vue
+<OxleafEmbed :embed="leaf.fields.video" transform="card" sizes="100vw" />
+```
+
+```tsx
+<OxleafEmbed embed={leaf.fields.video} transform="card" sizes="100vw" />
+```
+
+```jinja
+{{ oxleaf_embed(fields.video, transform="card", sizes="100vw") }}
+```
+
+Import `OxleafEmbed` from `@oxleaf/vue` or `@oxleaf/react`. The player does not show the
+caption: place `video.caption` where your design needs it.
+
+To ask for consent first, pass `embedConsent` to `oxleafInertia`, `OxleafInertia`,
+`createOxleaf` or `OxleafProvider`, or `consent` to one player. The function gets the video
+and returns `true`, or a promise of it, to load the player.
+
+```ts
+oxleafInertia({ embedConsent: () => cookieBanner.ask("video") });
+```
+
+In a template, pass `consent_url` until the visitor agreed. Play then opens that page:
+
+```jinja
+{{ oxleaf_embed(fields.video, consent_url="/cookies") }}
+```
+
+### Allow other frames
+
+When a content type, block or field group has an `Embed` field, every page gets a
+`Content-Security-Policy` with a `frame-src` for the site itself and the two players. The
+browser then blocks other frames, such as a map. To allow one, set your own policy in a
+middleware of the `web` group. Oxleaf adds the players to it:
+
+```rust
+app.middleware().web(|web| {
+    web.append(allow_maps);
+});
+
+#[middleware]
+async fn allow_maps(request: Request, next: Next) -> Response {
+    next.run(request).await.with_header(
+        header::CONTENT_SECURITY_POLICY,
+        "frame-src 'self' https://maps.example.com",
+    )
+}
+```
+
+A policy that a global middleware sets is not changed. Add `https://www.youtube-nocookie.com`
+and `https://player.vimeo.com` to its `frame-src` yourself.
+
 ## Link to a leaf route
 
 Routes without captures appear in the sitemap of each site that serves them. For a route

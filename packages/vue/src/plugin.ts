@@ -1,4 +1,4 @@
-import { translate, type SiteStrings, type Translate } from "@oxleaf/core";
+import { translate, type EmbedConsent, type SiteStrings, type Translate } from "@oxleaf/core";
 import type {
   ContentTypeHandle,
   LeafData,
@@ -34,6 +34,8 @@ export interface OxleafOptions extends RichTextComponents {
   strings?: Ref<SiteStrings | undefined> | (() => SiteStrings | undefined);
   /** Block type handle to component. */
   blocks?: Record<string, Component>;
+  /** Asked before `OxleafEmbed` loads a provider's player, unless it has a `consent` of its own. */
+  embedConsent?: EmbedConsent;
 }
 
 /** What the plugin provides to the app's components. */
@@ -41,6 +43,7 @@ export interface OxleafContext {
   props: ComputedRef<LeafProps | NotFoundProps>;
   strings: ComputedRef<SiteStrings | undefined>;
   blocks: Record<string, Component>;
+  embedConsent: EmbedConsent | undefined;
   nodes: Partial<Record<RichTextNodeType, Component>>;
   marks: Partial<Record<RichTextMarkType, Component>>;
   /** The block types a missing component was reported for. */
@@ -57,6 +60,7 @@ export function createOxleaf(options: OxleafOptions): Plugin {
     props: computed(() => (isRef(source) ? source.value : source())),
     strings: computed(() => (isRef(strings) ? strings.value : strings?.())),
     blocks: options.blocks ?? {},
+    embedConsent: options.embedConsent,
     nodes: options.nodes ?? {},
     marks: options.marks ?? {},
     warned: new Set(),

@@ -388,8 +388,9 @@ impl ServiceProvider for OxleafServiceProvider {
         crate::render::register(app);
         if registration.delivery.renderer().is_some()
             && let Ok(registry) = sites
+            && let Ok(description) = schema
         {
-            crate::delivery::register_routes(app, registry);
+            crate::delivery::register_routes(app, registry, description);
         }
 
         // Every site's sitemap, with or without a renderer: system routes outside every middleware

@@ -1,5 +1,6 @@
 import {
   createPreviewBridge,
+  type EmbedConsent,
   type LeafProps,
   type NotFoundProps,
   type SiteStrings,
@@ -21,6 +22,8 @@ export type OxleafInertiaProps = {
   /** Inertia's page object, from the setup callback's props. */
   initialPage: PageLike;
   blocks?: Record<string, ComponentType<BlockComponentProps<any>>>;
+  /** Asked before `OxleafEmbed` loads a provider's player. */
+  embedConsent?: EmbedConsent;
   children: ReactNode;
 } & RichTextComponents;
 
@@ -59,6 +62,7 @@ function usePageStrings(): SiteStrings | undefined {
 export function OxleafInertia({
   initialPage,
   blocks,
+  embedConsent,
   nodes,
   marks,
   children,
@@ -115,6 +119,7 @@ export function OxleafInertia({
       usePageStrings={usePageStrings}
       usePageValue={usePageOxleaf}
       blocks={blocks}
+      embedConsent={embedConsent}
       nodes={nodes}
       marks={linked}
     >

@@ -33,6 +33,13 @@ impl Parsed {
 /// The handles of the providers, in registry order.
 pub const PROVIDERS: [&str; 2] = ["youtube", "vimeo"];
 
+/// The origins of the providers' players, in registry order. A page that shows an embed may frame
+/// these.
+pub(crate) const PLAYER_ORIGINS: [&str; 2] = [
+    "https://www.youtube-nocookie.com",
+    "https://player.vimeo.com",
+];
+
 /// The canonical URL of a provider's video; `None`-free because the provider is one of
 /// [`PROVIDERS`].
 pub(crate) fn canonical_url(provider: &str, id: &str, hash: Option<&str>) -> String {

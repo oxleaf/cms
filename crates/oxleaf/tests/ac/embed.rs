@@ -5,9 +5,11 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use laravel::http::client;
+use laravel::http::{Next, Request, Response, client, header, middleware};
 use oxleaf::testing::ux::FIXTURE_AGENT_TOKEN;
-use oxleaf::testing::{Fixture, TestApp, with_embed_dns};
+use oxleaf::testing::{
+    Fixture, PropsJsonRenderer, TestApp, TestAppBuilder, TestResponse, with_embed_dns,
+};
 use oxleaf::{Error, ErrorKind};
 use serde_json::{Value, json};
 
@@ -966,4 +968,149 @@ async fn a_refresh_during_the_queue_wait_does_not_strand_the_first_draft() {
     assert_eq!(fields["video"]["poster"], fields["extra"]["poster"]);
     assert_eq!(assets(&app).await["total"], 1);
     http.assert_sent_count(3);
+}
+
+const PLAYERS: &str = "https://www.youtube-nocookie.com https://player.vimeo.com";
+
+/// The asset lab with an episode type, whose renderer answers HTML.
+fn html_lab(csp: Option<&str>) -> TestAppBuilder {
+    let renderer = PropsJsonRenderer::new().head_page();
+    asset_lab::with(|ox| {
+        asset_lab::configure(ox);
+        ox.content_type::<media::Episode>();
+    })
+    .renderer(match csp {
+        Some(policy) => renderer.header("Content-Security-Policy", policy),
+        None => renderer,
+    })
+}
+
+fn policies(response: &TestResponse) -> Vec<&str> {
+    response
+        .headers
+        .iter()
+        .filter(|(name, _)| name == "content-security-policy")
+        .map(|(_, value)| value.as_str())
+        .collect()
+}
+
+async fn publish_doc(app: &TestApp) -> Value {
+    let created = app
+        .as_user("uma")
+        .dispatch_json(
+            "leaf_create",
+            json!({ "site": "lab-en", "content_type": "doc", "fields": { "title": "Doc" } }),
+        )
+        .await
+        .expect("a doc without a video");
+    app.as_user("uma")
+        .dispatch_json(
+            "leaf_publish",
+            json!({
+                "leaf": created["leaf"], "site": "lab-en", "base_version": created["version"]
+            }),
+        )
+        .await
+        .expect("publish");
+    created["leaf"].clone()
+}
+
+struct SitePolicy;
+
+impl laravel::foundation::ServiceProvider for SitePolicy {
+    fn register(&self, app: &mut laravel::container::Registrar) {
+        app.middleware().web(|web| {
+            web.append(site_policy);
+        });
+    }
+}
+
+#[middleware]
+async fn site_policy(request: Request, next: Next) -> Response {
+    next.run(request).await.with_header(
+        header::CONTENT_SECURITY_POLICY,
+        "default-src 'self'; frame-src https://maps.example",
+    )
+}
+
+#[laravel::test]
+async fn ac_route_35_pages_of_a_schema_with_an_embed_may_frame_the_players() {
+    let app = html_lab(None).build().await;
+    publish_doc(&app).await;
+
+    let page = app.request("GET", "/").send().await;
+    let missing = app.request("GET", "/missing").send().await;
+
+    assert_eq!(page.status, 200, "{}", page.text());
+    assert_eq!(policies(&page), [format!("frame-src 'self' {PLAYERS}")]);
+    assert_eq!(missing.status, 404);
+    assert_eq!(policies(&missing), [format!("frame-src 'self' {PLAYERS}")]);
+
+    // Without an embed field, and on an answer that is no page, nothing changes.
+    let plain = asset_lab::with(asset_lab::configure)
+        .renderer(PropsJsonRenderer::new().head_page())
+        .build()
+        .await;
+    publish_doc(&plain).await;
+    let without = plain.request("GET", "/").send().await;
+    assert_eq!(without.status, 200, "{}", without.text());
+    assert_eq!(policies(&without), Vec::<&str>::new());
+    let props = lab().await;
+    publish_doc(&props).await;
+    let json = props.request("GET", "/").send().await;
+    assert_eq!(json.status, 200, "{}", json.text());
+    assert_eq!(policies(&json), Vec::<&str>::new());
+}
+
+#[laravel::test]
+async fn ac_route_36_the_players_join_the_policy_of_the_site() {
+    let rendered = html_lab(Some("default-src 'self'; script-src 'self'"))
+        .build()
+        .await;
+    publish_doc(&rendered).await;
+    let middleware = html_lab(None).provider(SitePolicy).build().await;
+    publish_doc(&middleware).await;
+
+    let rendered = rendered.request("GET", "/").send().await;
+    let middleware = middleware.request("GET", "/").send().await;
+
+    assert_eq!(
+        policies(&rendered),
+        [format!(
+            "default-src 'self'; script-src 'self'; frame-src 'self' {PLAYERS}"
+        )]
+    );
+    assert_eq!(
+        policies(&middleware),
+        [format!(
+            "default-src 'self'; frame-src https://maps.example {PLAYERS}"
+        )]
+    );
+}
+
+#[laravel::test]
+async fn ac_pvw_47_a_preview_may_frame_the_players_and_be_framed_by_the_admin() {
+    let app = html_lab(None).build().await;
+    let leaf = publish_doc(&app).await;
+    let link = app
+        .as_user("uma")
+        .read_json("preview_url", json!({ "leaf": leaf, "site": "lab-en" }))
+        .await
+        .expect("uma may preview the doc");
+    let url = link["url"].as_str().expect("a url");
+    let target = &url[url.find("/?").or_else(|| url.find("/doc")).expect("a path")..];
+
+    let preview = app.request("GET", target).site("lab-en").send().await;
+
+    assert_eq!(preview.status, 200, "{}", preview.text());
+    let admin = app
+        .resolve::<oxleaf::site::SiteRegistry>()
+        .admin_origin()
+        .to_owned();
+    assert_eq!(
+        policies(&preview),
+        [format!(
+            "frame-ancestors 'self' {admin}; frame-src 'self' {PLAYERS}"
+        )]
+    );
 }

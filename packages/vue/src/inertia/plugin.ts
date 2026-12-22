@@ -1,5 +1,6 @@
 import {
   createPreviewBridge,
+  type EmbedConsent,
   type LeafProps,
   type NotFoundProps,
   type SiteStrings,
@@ -22,7 +23,11 @@ function pageProps(): Props {
  * bridge merges the unsaved form into the page's props.
  */
 export function oxleafInertia(
-  options: { blocks?: Record<string, Component> } & RichTextComponents = {},
+  options: {
+    blocks?: Record<string, Component>;
+    /** Asked before `OxleafEmbed` loads a provider's player. */
+    embedConsent?: EmbedConsent;
+  } & RichTextComponents = {},
 ): Plugin {
   return {
     install(app) {
@@ -31,6 +36,7 @@ export function oxleafInertia(
           props: () => usePage().props?.["oxleaf"] as Props,
           strings: () => usePage().props?.["oxleafStrings"] as SiteStrings | undefined,
           blocks: options.blocks ?? {},
+          ...(options.embedConsent === undefined ? {} : { embedConsent: options.embedConsent }),
           nodes: options.nodes ?? {},
           marks: { ...options.marks, link: options.marks?.link ?? OxleafLink },
         }),

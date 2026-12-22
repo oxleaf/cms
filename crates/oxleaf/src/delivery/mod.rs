@@ -33,6 +33,7 @@
 )]
 
 mod builder;
+mod frames;
 mod handler;
 mod plan;
 mod preview;

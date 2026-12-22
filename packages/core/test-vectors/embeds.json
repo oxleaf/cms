@@ -1,0 +1,243 @@
+[
+  {
+    "name": "youtube",
+    "embed": {
+      "provider": "youtube",
+      "id": "dQw4w9WgXcQ",
+      "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      "start": null,
+      "hash": null,
+      "title": "Launch",
+      "caption": null,
+      "aspect_ratio": "16/9",
+      "duration": 212,
+      "poster": null,
+      "status": "ok"
+    },
+    "player": {
+      "src": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1",
+      "title": "Launch",
+      "html": "<div data-oxleaf-embed=\"youtube\" style=\"position:relative;aspect-ratio:16/9\"><iframe src=\"https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1\" title=\"Launch\" allow=\"autoplay; encrypted-media; fullscreen; picture-in-picture\" referrerpolicy=\"strict-origin-when-cross-origin\" style=\"position:absolute;inset:0;width:100%;height:100%;border:0\" allowfullscreen></iframe></div>"
+    }
+  },
+  {
+    "name": "youtube-start",
+    "embed": {
+      "provider": "youtube",
+      "id": "dQw4w9WgXcQ",
+      "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      "start": 90,
+      "hash": null,
+      "title": "Launch",
+      "caption": null,
+      "aspect_ratio": "16/9",
+      "duration": 212,
+      "poster": null,
+      "status": "ok"
+    },
+    "player": {
+      "src": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&start=90",
+      "title": "Launch",
+      "html": "<div data-oxleaf-embed=\"youtube\" style=\"position:relative;aspect-ratio:16/9\"><iframe src=\"https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&amp;start=90\" title=\"Launch\" allow=\"autoplay; encrypted-media; fullscreen; picture-in-picture\" referrerpolicy=\"strict-origin-when-cross-origin\" style=\"position:absolute;inset:0;width:100%;height:100%;border:0\" allowfullscreen></iframe></div>"
+    }
+  },
+  {
+    "name": "vimeo",
+    "embed": {
+      "provider": "vimeo",
+      "id": "76979871",
+      "url": "https://vimeo.com/76979871",
+      "start": null,
+      "hash": null,
+      "title": "Teaser",
+      "caption": null,
+      "aspect_ratio": "16/9",
+      "duration": 212,
+      "poster": null,
+      "status": "ok"
+    },
+    "player": {
+      "src": "https://player.vimeo.com/video/76979871?autoplay=1&dnt=1",
+      "title": "Teaser",
+      "html": "<div data-oxleaf-embed=\"vimeo\" style=\"position:relative;aspect-ratio:16/9\"><iframe src=\"https://player.vimeo.com/video/76979871?autoplay=1&amp;dnt=1\" title=\"Teaser\" allow=\"autoplay; encrypted-media; fullscreen; picture-in-picture\" referrerpolicy=\"strict-origin-when-cross-origin\" style=\"position:absolute;inset:0;width:100%;height:100%;border:0\" allowfullscreen></iframe></div>"
+    }
+  },
+  {
+    "name": "vimeo-unlisted-start-ratio",
+    "embed": {
+      "provider": "vimeo",
+      "id": "76979871",
+      "url": "https://vimeo.com/76979871",
+      "start": 45,
+      "hash": "8272103F6E",
+      "title": "Teaser",
+      "caption": null,
+      "aspect_ratio": "4/3",
+      "duration": 212,
+      "poster": null,
+      "status": "ok"
+    },
+    "player": {
+      "src": "https://player.vimeo.com/video/76979871?h=8272103f6e&autoplay=1&dnt=1#t=45s",
+      "title": "Teaser",
+      "html": "<div data-oxleaf-embed=\"vimeo\" style=\"position:relative;aspect-ratio:4/3\"><iframe src=\"https://player.vimeo.com/video/76979871?h=8272103f6e&amp;autoplay=1&amp;dnt=1#t=45s\" title=\"Teaser\" allow=\"autoplay; encrypted-media; fullscreen; picture-in-picture\" referrerpolicy=\"strict-origin-when-cross-origin\" style=\"position:absolute;inset:0;width:100%;height:100%;border:0\" allowfullscreen></iframe></div>"
+    }
+  },
+  {
+    "name": "title-escaped",
+    "embed": {
+      "provider": "youtube",
+      "id": "dQw4w9WgXcQ",
+      "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      "start": null,
+      "hash": null,
+      "title": "Tips & <b>\"tricks\"</b>",
+      "caption": null,
+      "aspect_ratio": "16/9",
+      "duration": 212,
+      "poster": null,
+      "status": "ok"
+    },
+    "player": {
+      "src": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1",
+      "title": "Tips & <b>\"tricks\"</b>",
+      "html": "<div data-oxleaf-embed=\"youtube\" style=\"position:relative;aspect-ratio:16/9\"><iframe src=\"https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1\" title=\"Tips &amp; &lt;b&gt;&quot;tricks&quot;&lt;/b&gt;\" allow=\"autoplay; encrypted-media; fullscreen; picture-in-picture\" referrerpolicy=\"strict-origin-when-cross-origin\" style=\"position:absolute;inset:0;width:100%;height:100%;border:0\" allowfullscreen></iframe></div>"
+    }
+  },
+  {
+    "name": "title-missing-in-a-draft",
+    "embed": {
+      "provider": "youtube",
+      "id": "dQw4w9WgXcQ",
+      "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      "start": null,
+      "hash": null,
+      "title": " ",
+      "caption": null,
+      "aspect_ratio": "16/9",
+      "duration": 212,
+      "poster": null,
+      "status": "ok"
+    },
+    "player": {
+      "src": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1",
+      "title": "YouTube",
+      "html": "<div data-oxleaf-embed=\"youtube\" style=\"position:relative;aspect-ratio:16/9\"><iframe src=\"https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1\" title=\"YouTube\" allow=\"autoplay; encrypted-media; fullscreen; picture-in-picture\" referrerpolicy=\"strict-origin-when-cross-origin\" style=\"position:absolute;inset:0;width:100%;height:100%;border:0\" allowfullscreen></iframe></div>"
+    }
+  },
+  {
+    "name": "unknown-ratio-and-start",
+    "embed": {
+      "provider": "youtube",
+      "id": "dQw4w9WgXcQ",
+      "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      "start": -5,
+      "hash": null,
+      "title": "Launch",
+      "caption": null,
+      "aspect_ratio": "1;color:red",
+      "duration": 212,
+      "poster": null,
+      "status": "ok"
+    },
+    "player": {
+      "src": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1",
+      "title": "Launch",
+      "html": "<div data-oxleaf-embed=\"youtube\" style=\"position:relative;aspect-ratio:16/9\"><iframe src=\"https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1\" title=\"Launch\" allow=\"autoplay; encrypted-media; fullscreen; picture-in-picture\" referrerpolicy=\"strict-origin-when-cross-origin\" style=\"position:absolute;inset:0;width:100%;height:100%;border:0\" allowfullscreen></iframe></div>"
+    }
+  },
+  {
+    "name": "unavailable-still-plays",
+    "embed": {
+      "provider": "youtube",
+      "id": "dQw4w9WgXcQ",
+      "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      "start": null,
+      "hash": null,
+      "title": "Launch",
+      "caption": null,
+      "aspect_ratio": "16/9",
+      "duration": 212,
+      "poster": null,
+      "status": "unavailable"
+    },
+    "player": {
+      "src": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1",
+      "title": "Launch",
+      "html": "<div data-oxleaf-embed=\"youtube\" style=\"position:relative;aspect-ratio:16/9\"><iframe src=\"https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1\" title=\"Launch\" allow=\"autoplay; encrypted-media; fullscreen; picture-in-picture\" referrerpolicy=\"strict-origin-when-cross-origin\" style=\"position:absolute;inset:0;width:100%;height:100%;border:0\" allowfullscreen></iframe></div>"
+    }
+  },
+  {
+    "name": "null",
+    "embed": null,
+    "player": null
+  },
+  {
+    "name": "unknown-provider",
+    "embed": {
+      "provider": "example",
+      "id": "dQw4w9WgXcQ",
+      "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      "start": null,
+      "hash": null,
+      "title": "Launch",
+      "caption": null,
+      "aspect_ratio": "16/9",
+      "duration": 212,
+      "poster": null,
+      "status": "ok"
+    },
+    "player": null
+  },
+  {
+    "name": "id-with-a-path",
+    "embed": {
+      "provider": "youtube",
+      "id": "../../evil?",
+      "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      "start": null,
+      "hash": null,
+      "title": "Launch",
+      "caption": null,
+      "aspect_ratio": "16/9",
+      "duration": 212,
+      "poster": null,
+      "status": "ok"
+    },
+    "player": null
+  },
+  {
+    "name": "vimeo-id-with-a-query",
+    "embed": {
+      "provider": "vimeo",
+      "id": "76979871?x",
+      "url": "https://vimeo.com/76979871",
+      "start": null,
+      "hash": null,
+      "title": "Teaser",
+      "caption": null,
+      "aspect_ratio": "16/9",
+      "duration": 212,
+      "poster": null,
+      "status": "ok"
+    },
+    "player": null
+  },
+  {
+    "name": "vimeo-bad-hash",
+    "embed": {
+      "provider": "vimeo",
+      "id": "76979871",
+      "url": "https://vimeo.com/76979871",
+      "start": null,
+      "hash": "not-a-hash",
+      "title": "Teaser",
+      "caption": null,
+      "aspect_ratio": "16/9",
+      "duration": 212,
+      "poster": null,
+      "status": "ok"
+    },
+    "player": null
+  }
+]

@@ -27,6 +27,7 @@
 //! | `oxleaf_route(leaf, "name", param=value)` | the link to a route of a leaf on the current site; `""` when it has no such route |
 //! | `oxleaf_image(asset, transform=none, sizes=none, class=none, loading="lazy")` | an `img`, in a `picture` when the transform has several formats |
 //! | `oxleaf_image_url(asset, transform=none)` | the URL of the transform, or of the original |
+//! | `oxleaf_embed(embed, transform=none, sizes=none, class=none, consent_url=none)` | the player of an embed field: the poster, the title and a play button, and the provider's player in the same place once the visitor presses play. With `consent_url`, play leads there instead |
 //! | `oxleaf_link_attrs(link)` | `href="…"`, and `target` and `rel` for a link that opens a new tab; nothing for an `href` that `sanitize_url` refuses |
 //!
 //! The head of a page comes from the framework: a layout renders it with `{{ head() }}`. A page
@@ -42,6 +43,7 @@
     reason = "the renderer returns oxleaf::Error, as the trait says"
 )]
 
+mod embed;
 mod helpers;
 
 use laravel::http::{IntoResponse as _, Response};

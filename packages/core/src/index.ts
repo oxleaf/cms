@@ -52,6 +52,7 @@ export type {
 export type { PreviewBridge, PreviewBridgeOptions } from "./preview/bridge.js";
 export type { UrlPolicy } from "./url.js";
 export type { ImageMarkup, ImageOptions } from "./image.js";
+export type { EmbedConsent, EmbedMarkup } from "./embed.js";
 export type { BlockAttrs } from "./blocks.js";
 export type { SiteStrings, StringArguments, Translate } from "./strings.js";
 
@@ -64,5 +65,6 @@ export { deriveSeo } from "./head.js";
 export { sanitizeUrl } from "./url.js";
 export { blockAttrs } from "./blocks.js";
 export { imageMarkup } from "./image.js";
+export { embedMarkup } from "./embed.js";
 export { routeHref } from "./routes.js";
 export { translate } from "./strings.js";
