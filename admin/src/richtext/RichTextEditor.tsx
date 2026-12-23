@@ -456,13 +456,15 @@ export default function RichTextEditor(props: RichTextEditorProps) {
         schemes={schemes}
         onAnswer={answer}
       />
-      <EmbedDialog
-        id={`${props.id}-embed`}
-        open={embedDialog !== null}
-        current={embedDialog?.current ?? null}
-        onAnswer={answerEmbed}
-        finalFocus={() => editor.view.dom}
-      />
+      {controls.includes("embed") ? (
+        <EmbedDialog
+          id={`${props.id}-embed`}
+          open={embedDialog !== null}
+          current={embedDialog?.current ?? null}
+          onAnswer={answerEmbed}
+          finalFocus={() => editor.view.dom}
+        />
+      ) : null}
     </div>
   );
 }
