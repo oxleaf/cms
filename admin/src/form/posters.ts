@@ -34,6 +34,27 @@ export function awaitsPoster(type: DocumentType, values: LeafFormValues): boolea
   return embedsOf(type, values).some((embed) => embed.poster?.source !== "custom");
 }
 
+/** How long the server certainly still has the details of a video: an hour less than it keeps them. */
+const DETAILS_MS = 23 * 60 * 60 * 1000;
+
+/**
+ * The links of the videos that came from another document, as a paste brings them, and whose
+ * details the server no longer has. A save takes no details from a form, so it would lose them.
+ */
+export function forgottenVideos(
+  type: DocumentType,
+  base: LeafFormValues,
+  mine: LeafFormValues,
+  now: Date,
+): string[] {
+  const here = new Set(embedsOf(type, base).map((embed) => embed.url));
+  const forgotten = embedsOf(type, mine).filter(
+    ({ url, fetched_at: at }) =>
+      !here.has(url) && at !== null && now.getTime() - Date.parse(at) > DETAILS_MS,
+  );
+  return [...new Set(forgotten.map((embed) => embed.url))];
+}
+
 /** An embed without what the server alone decides. */
 function comparableEmbed(stored: unknown): unknown {
   const embed = embedOf(stored);

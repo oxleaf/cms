@@ -271,3 +271,21 @@ test("a renewed image that a poll took in beside a save lets the save run again"
   expect(form.getValue("fields.summary")).toBe("Still typing");
   expect(video(form)).toMatchObject({ poster: renewed });
 });
+
+test("a video pasted from another page asks for its details again when they are old", async () => {
+  const { form, data } = renderVideo(null, {
+    leaf_update: () => Promise.resolve({ version: 9 }),
+  });
+  const old = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+  form.setValue("fields.video", { ...FOUND, fetched_at: old });
+
+  expect(await form.saveNow()).toBe(true);
+  form.setValue("fields.summary", "Saved again");
+  expect(await form.saveNow()).toBe(true);
+
+  expect(data.calls.map((call) => call.name)).toEqual([
+    "embed_resolve",
+    "leaf_update",
+    "leaf_update",
+  ]);
+});

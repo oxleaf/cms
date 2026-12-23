@@ -13,7 +13,7 @@ import { BACKUP_INTERVAL_MS } from "../lib/timing";
 import type { BackupKey, BackupRecord, BackupStore } from "./backup";
 import { newUid } from "./blocks/ops";
 import { writtenFields } from "./known";
-import { awaitsPoster, withPosters } from "./posters";
+import { awaitsPoster, forgottenVideos, withPosters } from "./posters";
 import { formatFieldPath, isSlugPath, parseFieldPath, toFormName } from "./paths";
 import { addToRefStore, createRefStore, type RefSeed, type RefStore } from "./refs";
 import type { FieldPath, LeafFormValues, Problem, Tier } from "./types";
@@ -623,6 +623,13 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
   ): Promise<boolean> => {
     const data = options.data;
     if (data === null || data === undefined) return false;
+    const forgotten = forgottenVideos(options, base, api.state.values, now());
+    if (forgotten.length > 0) {
+      update({ save: { phase: "saving", automatic: run !== null } });
+      // Without an answer the video is saved as one whose details nobody asked for.
+      await Promise.allSettled(forgotten.map((url) => data.read("embed_resolve", { url })));
+      flushAll();
+    }
     const sent = api.state.values;
     const sentVersion = baseVersion;
     const input: Record<string, unknown> = toSaveInput();
