@@ -9,7 +9,8 @@
 //! 2. every read entry with `meta.mcp` (and without `meta.user_only`) whose `meta.needs` is empty
 //!    (`schema_describe`, `extension_list` and `strings_missing`) or holds a permission the principal has
 //!    somewhere: `view` for `leaf_get`, `leaf_search` and `tree_list`, `assets.view` for
-//!    `asset_list` and `asset_get`, and an extension's read by its own `meta.needs`, as an action.
+//!    `asset_list` and `asset_get`, `assets.upload` for `upload_url`, and an extension's read by its
+//!    own `meta.needs`, as an action.
 //!    Only the reads that are registered appear.
 //!
 //! What the principal holds is read once per computation, from `Access::summary`: the sites it
@@ -23,8 +24,9 @@ use rmcp::model::{JsonObject, MetaObject, Tool, ToolAnnotations};
 use serde_json::{Map, Value};
 
 use crate::action::{
-    ActionEntry, ActionRegistry, Actor, Permission, Principal, ReadEntry, ReadRegistry,
+    ActionEntry, ActionRegistry, Actor, Permission, Principal, Read, ReadEntry, ReadRegistry,
 };
+use crate::asset::UploadUrl;
 use crate::auth::{Access, AccessSummary};
 
 /// The `_meta` key of an action tool: the action's struct name.
@@ -66,7 +68,7 @@ impl ToolEntry<'_> {
                 entry.meta.title,
                 entry.meta.description,
                 &entry.input_schema,
-                ToolAnnotations::new().read_only(true),
+                read_annotations(entry.meta.name),
                 (META_READ, entry.meta.name),
             ),
         };
@@ -80,6 +82,19 @@ impl ToolEntry<'_> {
         .with_title(title)
         .with_annotations(annotations)
         .with_meta(meta_object)
+    }
+}
+
+/// The annotations of a read tool: read-only, except `upload_url`. That read reserves an upload and
+/// hands out a URL that stores a file, so a client must not run it unasked as a read-only tool.
+fn read_annotations(name: &str) -> ToolAnnotations {
+    if name == UploadUrl::META.name {
+        ToolAnnotations::new()
+            .read_only(false)
+            .destructive(false)
+            .open_world(false)
+    } else {
+        ToolAnnotations::new().read_only(true)
     }
 }
 

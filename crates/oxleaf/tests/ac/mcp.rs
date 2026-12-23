@@ -19,12 +19,13 @@ use oxleaf::testing::{
 };
 use serde_json::{Value, json};
 
+use crate::assets_support::{file, put};
 use crate::schemas::action_lab::{self, LAB_TOKEN, TouchNote};
 use crate::schemas::action_lab_ext;
 use crate::schemas::harness_mini;
 
 /// The server's instructions, verbatim.
-const INSTRUCTIONS: &str = "Oxleaf CMS. Call schema_describe first: it lists the sites you may work on, what you may do there, and every content type with its fields. Find content with leaf_search and tree_list, and read it with leaf_get. Find files with asset_list and read one with asset_get. Every write goes to a working draft; nothing is live until leaf_publish. A write that takes base_version needs the version from leaf_get or from the result of your previous write. On a stale_version error, read the leaf again and retry. Deleting moves an item to the trash; leaf_restore brings it back.";
+const INSTRUCTIONS: &str = "Oxleaf CMS. Call schema_describe first: it lists the sites you may work on, what you may do there, and every content type with its fields. Find content with leaf_search and tree_list, and read it with leaf_get. Find files with asset_list and read one with asset_get. To upload a file, call upload_url with its name and exact size in bytes, send its bytes with one HTTP PUT to the returned url with the header Content-Type set to the returned media_type, then call asset_create with the returned upload; asset_update sets the alt text of an image. Every write goes to a working draft; nothing is live until leaf_publish. A write that takes base_version needs the version from leaf_get or from the result of your previous write. On a stale_version error, read the leaf again and retry. Deleting moves an item to the trash; leaf_restore brings it back.";
 
 /// The two protocol revisions the server supports, sorted.
 const REVISIONS: [&str; 2] = ["2025-11-25", "2026-07-28"];
@@ -393,6 +394,7 @@ async fn ac_mcp_03_the_agent_token_lists_its_tools_sorted_with_leaf_translate_an
     sorted.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
     assert_eq!(listed, sorted, "sorted ascending in byte order");
     for included in [
+        "asset_create",
         "asset_get",
         "asset_list",
         "embed_resolve",
@@ -405,6 +407,7 @@ async fn ac_mcp_03_the_agent_token_lists_its_tools_sorted_with_leaf_translate_an
         "schema_describe",
         "strings_missing",
         "tree_list",
+        "upload_url",
     ] {
         assert!(
             listed.contains(&included.to_owned()),
@@ -418,7 +421,6 @@ async fn ac_mcp_03_the_agent_token_lists_its_tools_sorted_with_leaf_translate_an
         "leaf_delete",
         "leaf_restore",
         "trash_empty",
-        "asset_create",
         "user_invite",
         "token_create",
         "token_revoke",
@@ -2310,9 +2312,7 @@ async fn ac_mcp_48_the_token_lists_and_calls_the_two_asset_read_tools() {
             .expect("listed");
         assert_eq!(tool["annotations"]["readOnlyHint"], true, "{tool:#}");
     }
-    for absent in ["asset_usages", "upload_url"] {
-        assert!(!names.contains(&absent), "{absent}: {names:?}");
-    }
+    assert!(!names.contains(&"asset_usages"), "{names:?}");
     assert_eq!(result(&team)["isError"], false, "{:#}", team.message);
     let team = structured(&team);
     assert_eq!(team["total"], 1, "{team:#}");
@@ -2340,6 +2340,7 @@ async fn the_library_actions_are_tools_for_a_token_with_edit_scopes_only() {
 
     let agent_tools = tools(&agent);
     for name in [
+        "asset_create",
         "asset_move",
         "asset_update",
         "folder_create",
@@ -2357,11 +2358,169 @@ async fn the_library_actions_are_tools_for_a_token_with_edit_scopes_only() {
         );
         assert!(!names(&viewer).contains(&name.to_owned()), "{name}");
     }
-    for absent in ["asset_create", "asset_usages"] {
-        assert!(!names(&agent).contains(&absent.to_owned()), "{absent}");
-    }
+    assert!(!names(&agent).contains(&"asset_usages".to_owned()));
     assert_eq!(result(&created)["isError"], false, "{:#}", created.message);
     assert_eq!(structured(&created)["folder"]["path"], "press");
+}
+
+/// The `structuredContent` of a tool call with `secret` that must succeed.
+async fn tool_ok(app: &TestApp, secret: &str, name: &str, arguments: Value) -> Value {
+    let response = call_tool(app, secret, name, arguments).await;
+    assert_eq!(
+        result(&response)["isError"],
+        false,
+        "{name}: {:#}",
+        response.message
+    );
+    structured(&response)
+}
+
+/// `ada` creates a token with `view` and `edit` on `demo-en` and returns its secret.
+async fn adas_edit_token(app: &TestApp, name: &str) -> String {
+    app.as_user("ada")
+        .dispatch(CreateToken {
+            name: name.to_owned(),
+            expires_in_days: None,
+            scopes: serde_json::from_value(json!({ "demo-en": ["view", "edit"] })).expect("scopes"),
+        })
+        .await
+        .expect("ada creates a token")
+        .secret
+}
+
+/// The admin has a host of its own, which is neither `APP_URL` nor the host of a site: the upload
+/// URL is on the origin the agent reached `/mcp` on.
+#[laravel::test]
+async fn ac_mcp_54_an_agent_uploads_an_image_and_uses_it_over_mcp_alone() {
+    let app = ux_with(&[("OXLEAF_ADMIN_URL", "https://admin.oxleaf.test")]).await;
+    let bytes = file("quad.png");
+
+    let ticket = tool_ok(
+        &app,
+        FIXTURE_AGENT_TOKEN,
+        "upload_url",
+        json!({ "filename": "Share image.png", "size": bytes.len(), "folder": "images" }),
+    )
+    .await;
+    let sent = put(&app, &ticket, bytes.clone()).await;
+    let created = tool_ok(
+        &app,
+        FIXTURE_AGENT_TOKEN,
+        "asset_create",
+        json!({ "upload": ticket["upload"] }),
+    )
+    .await;
+    let uploaded = audit(&app).await.items.remove(0);
+    let asset = &created["asset"]["id"];
+    let updated = tool_ok(
+        &app,
+        FIXTURE_AGENT_TOKEN,
+        "asset_update",
+        json!({
+            "asset": asset,
+            "base_version": created["asset"]["version"],
+            "meta": { "demo-en": { "alt": "Four coloured squares" } },
+        }),
+    )
+    .await;
+    let version = agent_version(&app, FIXTURE_AGENT_TOKEN, "leaf.helloOxleaf", "demo-en").await;
+    tool_ok(
+        &app,
+        FIXTURE_AGENT_TOKEN,
+        "leaf_update",
+        json!({
+            "leaf": uid(&app, "leaf.helloOxleaf"),
+            "site": "demo-en",
+            "base_version": version,
+            "fields": { "hero_image": asset },
+        }),
+    )
+    .await;
+
+    let url = ticket["url"].as_str().expect("a URL");
+    assert!(
+        url.starts_with("https://admin.oxleaf.test/__oxleaf/assets/upload/"),
+        "{url}"
+    );
+    assert_eq!(ticket["method"], "PUT", "{ticket:#}");
+    assert_eq!(ticket["media_type"], "image/png", "{ticket:#}");
+    assert_eq!(sent.status, 204, "{}", sent.text());
+    assert_eq!(asset, &ticket["upload"], "{created:#}");
+    assert_eq!(created["asset"]["filename"], "share-image.png");
+    assert_eq!(created["asset"]["folder"], "images");
+    assert_eq!(created["asset"]["width"], 800);
+    assert_eq!(uploaded.code.as_str(), "asset_uploaded");
+    assert_eq!(uploaded.source, Source::Mcp);
+    assert_eq!(
+        updated["asset"]["meta"]["demo-en"]["alt"], "Four coloured squares",
+        "{updated:#}"
+    );
+    let leaf = tool_leaf_get(&app, FIXTURE_AGENT_TOKEN, "leaf.helloOxleaf", "demo-en").await;
+    assert_eq!(&leaf["fields"]["hero_image"], asset, "{leaf:#}");
+}
+
+#[laravel::test]
+async fn ac_mcp_55_the_upload_tools_need_assets_upload_and_are_not_read_only() {
+    let app = ux().await;
+    let reader = eddies_view_token(&app).await;
+
+    let agent = agent_tools_list(&app).await;
+    let viewer = app.mcp().token(&reader).call("tools/list", json!({})).await;
+    let asked = call_tool(
+        &app,
+        &reader,
+        "upload_url",
+        json!({ "filename": "quad.png", "size": 10 }),
+    )
+    .await;
+    let created = call_tool(
+        &app,
+        &reader,
+        "asset_create",
+        json!({ "upload": uuid::Uuid::from_u128(1) }),
+    )
+    .await;
+
+    for name in ["asset_create", "upload_url"] {
+        assert_eq!(
+            tool(&agent, name)["annotations"],
+            json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false }),
+            "{name}"
+        );
+        assert!(!names(&viewer).contains(&name.to_owned()), "{name}");
+    }
+    for (name, response) in [("upload_url", &asked), ("asset_create", &created)] {
+        let error = rpc_error(response);
+        assert_eq!(error["code"], -32602, "{error:#}");
+        assert_eq!(error["message"], format!("Unknown tool: {name}"));
+    }
+    assert_eq!(app.database().count("oxleaf_asset_uploads").await, 0);
+}
+
+/// Both tokens belong to `ada`: the upload is the token's, not its owner's.
+#[laravel::test]
+async fn ac_mcp_56_an_upload_that_another_token_asked_for_is_not_found() {
+    let app = ux().await;
+    let first = adas_edit_token(&app, "First").await;
+    let second = adas_edit_token(&app, "Second").await;
+    let bytes = file("quad.png");
+    let ticket = tool_ok(
+        &app,
+        &first,
+        "upload_url",
+        json!({ "filename": "quad.png", "size": bytes.len() }),
+    )
+    .await;
+    let sent = put(&app, &ticket, bytes).await;
+    assert_eq!(sent.status, 204, "{}", sent.text());
+    let upload = json!({ "upload": ticket["upload"] });
+
+    let refused = call_tool(&app, &second, "asset_create", upload.clone()).await;
+    let created = tool_ok(&app, &first, "asset_create", upload).await;
+
+    assert_eq!(result(&refused)["isError"], true, "{:#}", refused.message);
+    assert_eq!(structured(&refused)["error"]["kind"], "not_found");
+    assert_eq!(created["asset"]["id"], ticket["upload"], "{created:#}");
 }
 
 /// "Given `ActionLabExt`, and `lab-editor` dispatched `CreateToken` named "Reader" with the scopes

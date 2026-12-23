@@ -190,13 +190,16 @@ impl Read for UploadUrl {
         name: "upload_url",
         struct_name: "UploadUrl",
         title: "Ask for an upload URL",
-        description: "Checks a file's name, size and folder and answers with the signed URL to send \
-                      its bytes to with one PUT, valid for 60 minutes; dispatch asset_create with \
-                      the returned upload afterwards. Needs the capability assets.upload.",
+        description: "The first of three steps to upload a file. Checks a file's name, its exact \
+                      size in bytes and its folder, and answers with upload, url and media_type. \
+                      Second, send the file's raw bytes to url with one HTTP PUT within 60 \
+                      minutes, with the header Content-Type set to media_type; the URL is signed, \
+                      so the PUT needs no token, and it answers 204. Third, call asset_create \
+                      with upload. Needs the capability assets.upload.",
         needs: &[Permission::Capability(Capability::AssetsUpload)],
         user_only: false,
         cli: true,
-        mcp: false,
+        mcp: true,
     };
 
     async fn run(self, cx: &ReadCx<'_>) -> Result<UploadTicket, Error> {
