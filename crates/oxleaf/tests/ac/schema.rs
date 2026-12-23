@@ -1415,6 +1415,48 @@ async fn monospace_is_an_opt_in_editor_hint_and_round_trips() {
     );
 }
 
+#[laravel::test]
+async fn ac_schema_76_a_table_says_so_in_its_options() {
+    #[derive(oxleaf::FieldGroup)]
+    struct Spec {
+        #[field(required, max = 60)]
+        pub label: String,
+        pub amount: Option<f64>,
+        pub since: Option<laravel::time::civil::Date>,
+        pub contact: Option<oxleaf::schema::Email>,
+        pub visible: bool,
+    }
+    #[derive(oxleaf::ContentType)]
+    struct Product {
+        pub title: String,
+        #[field(table, max = 20)]
+        pub specs: oxleaf::schema::List<Spec>,
+        pub cards: oxleaf::schema::List<Spec>,
+    }
+
+    let schema = describe_with(|ox| {
+        ox.content_type::<Product>();
+        crate::schemas::main_group(ox);
+    })
+    .await;
+    let json: Value = serde_json::from_str(&schema.to_json()).expect("JSON");
+
+    assert_eq!(
+        options_of(&json, "product", "specs"),
+        json!({ "group": "spec", "min": null, "max": 20, "table": true })
+    );
+    assert_eq!(
+        options_of(&json, "product", "cards"),
+        json!({ "group": "spec", "min": null, "max": null })
+    );
+    let read = SchemaDescription::from_json(&schema.to_json()).expect("it reads back");
+    assert_eq!(read.to_json(), schema.to_json());
+    let refused = schema
+        .to_json()
+        .replacen("\"table\": true", "\"table\": false", 1);
+    assert!(SchemaDescription::from_json(&refused).is_err());
+}
+
 /// The `options` of a field of a content type in the description's JSON form.
 fn options_of(json: &Value, content_type: &str, field: &str) -> Value {
     json["content_types"]

@@ -308,6 +308,7 @@ fn field_attrs(attrs: &FieldAttrs) -> syn::Result<TokenStream> {
     let multiline = attrs.multiline.is_some();
     let monospace = attrs.monospace.is_some();
     let full = attrs.full.is_some();
+    let table = attrs.table.is_some();
     let min = optional_number(attrs.min.as_ref());
     let max = optional_number(attrs.max.as_ref());
     let to = attrs.to.iter().flat_map(|to| &to.value);
@@ -321,6 +322,7 @@ fn field_attrs(attrs: &FieldAttrs) -> syn::Result<TokenStream> {
             multiline: #multiline,
             monospace: #monospace,
             full: #full,
+            table: #table,
             min: #min,
             max: #max,
             to: &[#(<#to as ::oxleaf::schema::ContentType>::HANDLE),*],
@@ -691,6 +693,8 @@ pub(crate) fn field_group(input: &DeriveInput) -> syn::Result<TokenStream> {
     let own_keyed = fields
         .iter()
         .any(|field| field.attrs.shared.is_some() || field.attrs.indexed.is_some());
+    let single_line = fields.iter().all(|field| field.attrs.multiline.is_none());
+    let field_types = fields.iter().map(|field| field.field_type.sealed("TYPE"));
     let nested_keyed = fields.iter().map(|field| field.field_type.sealed("KEYED"));
 
     let defaults = default_functions(&fields);
@@ -733,6 +737,7 @@ pub(crate) fn field_group(input: &DeriveInput) -> syn::Result<TokenStream> {
             impl ::oxleaf::__private::SealedFieldValue for #name {
                 const TYPE: ::oxleaf::schema::FieldType = ::oxleaf::schema::FieldType::Struct;
                 const KEYED: bool = #own_keyed #(|| #nested_keyed)*;
+                const CELLS: bool = #single_line #(&& ::oxleaf::__private::fits_cell(#field_types))*;
                 type DefaultArg = ::oxleaf::__private::NoDefault;
 
                 fn __describe(

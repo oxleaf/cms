@@ -132,8 +132,8 @@ impl SchemaDescription {
     }
 
     /// The canonical JSON form: two-space indentation, `\n` line ends, one `\n` after the closing
-    /// brace. The optional hints (`monospace` on text, `full` on a relation) are omitted unless
-    /// enabled. Building the description twice from the same code yields the same bytes.
+    /// brace. The optional hints (`monospace` on text, `full` on a relation, `table` on a list)
+    /// are omitted unless enabled. Building the description twice from the same code yields the same bytes.
     #[must_use]
     pub fn to_json(&self) -> String {
         let mut json =
@@ -586,6 +586,8 @@ pub enum FieldKind {
         min: Option<u32>,
         /// The most items the field may hold; `None` for no maximum.
         max: Option<u32>,
+        /// `#[field(table)]`: the admin edits the items as the rows of a table.
+        table: bool,
     },
 }
 
@@ -709,11 +711,22 @@ impl FieldKind {
                 ("max", count(*max)),
             ]),
             FieldKind::Struct { group } => object([("group", Value::from(group.as_str()))]),
-            FieldKind::List { group, min, max } => object([
-                ("group", Value::from(group.as_str())),
-                ("min", count(*min)),
-                ("max", count(*max)),
-            ]),
+            FieldKind::List {
+                group,
+                min,
+                max,
+                table,
+            } => {
+                let mut options = object([
+                    ("group", Value::from(group.as_str())),
+                    ("min", count(*min)),
+                    ("max", count(*max)),
+                ]);
+                if *table {
+                    options["table"] = Value::Bool(true);
+                }
+                options
+            }
         }
     }
 }

@@ -18,7 +18,7 @@ use oxleaf::migrate::{
     Change, ChangeClass, ContentMigration, MigrationInfo, Migrations, SchemaDiff, SiteGroupInfo,
     Snapshot, diff,
 };
-use oxleaf::schema::SchemaDescription;
+use oxleaf::schema::{List, SchemaDescription};
 use oxleaf::site::SiteRegistry;
 use oxleaf::testing::{Fixture, TestApp};
 use serde_json::{Value, json};
@@ -995,4 +995,45 @@ async fn ac_sdiff_33_the_snapshot_command_refuses_and_hints_the_baseline() {
     );
     assert!(refused.stderr.ends_with(&baseline_hint(&f2)), "{refused:?}");
     assert_eq!(std::fs::read(&f2).expect("read"), before);
+}
+
+#[laravel::test]
+async fn ac_sdiff_34_turning_a_table_on_or_off_is_a_safe_meta_change() {
+    #[derive(oxleaf::FieldGroup)]
+    struct Spec {
+        pub label: String,
+    }
+    #[derive(oxleaf::ContentType)]
+    #[content_type(non_routable, handle = "product")]
+    #[label(en = "Product")]
+    struct Cards {
+        pub title: String,
+        pub specs: List<Spec>,
+    }
+    #[derive(oxleaf::ContentType)]
+    #[content_type(non_routable, handle = "product")]
+    #[label(en = "Product")]
+    struct Table {
+        pub title: String,
+        #[field(table)]
+        pub specs: List<Spec>,
+    }
+    let cards = code(|ox| {
+        ox.content_type::<Cards>();
+        crate::schemas::main_group(ox);
+    })
+    .await;
+    let table = code(|ox| {
+        ox.content_type::<Table>();
+        crate::schemas::main_group(ox);
+    })
+    .await;
+
+    for (old, new) in [(&cards, &table), (&table, &cards)] {
+        let found = diff(&old.snapshot(), &new.schema, &new.site_groups, &[]);
+        assert_eq!(
+            keys(&found),
+            [key("content-type.product.field.specs.meta-changed", Safe)]
+        );
+    }
 }

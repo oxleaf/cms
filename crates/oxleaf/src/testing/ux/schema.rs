@@ -232,6 +232,63 @@ pub struct Settings {
     pub social_links: List<SocialLink>,
 }
 
+/// The site settings with opening hours, which the admin edits as a table.
+#[derive(ContentType)]
+#[content_type(non_routable, handle = "settings")]
+#[label(en = "Settings", nl = "Instellingen")]
+pub struct SettingsWithHours {
+    /// The site's name: required, at most 80 characters.
+    #[field(required, max = 80)]
+    pub site_name: String,
+    /// The contact email address, shared by the sites of the group.
+    #[shared]
+    pub contact_email: Option<Email>,
+    /// The social links, at most 5.
+    #[field(max = 5)]
+    pub social_links: List<SocialLink>,
+    /// The opening hours, at most 7 rows.
+    #[field(table, max = 7)]
+    #[label(en = "Opening hours", nl = "Openingstijden")]
+    pub opening_hours: List<OpeningHours>,
+}
+
+/// The opening hours of one day.
+#[derive(FieldGroup)]
+pub struct OpeningHours {
+    /// The day: required, at most 20 characters.
+    #[field(required, max = 20)]
+    #[label(en = "Day", nl = "Dag")]
+    pub day: String,
+    /// When it opens and closes.
+    #[label(en = "Hours", nl = "Tijden")]
+    #[help(en = "For example 09:00–17:00", nl = "Bijvoorbeeld 09:00–17:00")]
+    pub hours: String,
+    /// How many people may come in, from 1 to 500.
+    #[field(min = 1, max = 500)]
+    #[label(en = "Places", nl = "Plaatsen")]
+    pub places: Option<i64>,
+    /// For whom it is open.
+    #[label(en = "Open to", nl = "Open voor")]
+    pub audience: Option<Audience>,
+    /// The day from which the row applies.
+    #[label(en = "From", nl = "Vanaf")]
+    pub from: Option<laravel::time::civil::Date>,
+    /// Whether it is closed.
+    #[label(en = "Closed", nl = "Gesloten")]
+    pub closed: bool,
+}
+
+/// For whom the site's organisation is open.
+#[derive(Options, Debug)]
+pub enum Audience {
+    /// `everyone`.
+    #[label(en = "Everyone", nl = "Iedereen")]
+    Everyone,
+    /// `members`.
+    #[label(en = "Members", nl = "Leden")]
+    Members,
+}
+
 /// One item of a menu.
 #[derive(FieldGroup)]
 pub struct MenuItem {

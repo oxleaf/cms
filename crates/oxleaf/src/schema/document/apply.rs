@@ -364,7 +364,9 @@ impl<'a> Check<'a> {
             FieldKind::Blocks {
                 blocks, min, max, ..
             } => return self.collection(field, Items::Blocks(blocks), *min, *max, input, path),
-            FieldKind::List { group, min, max } => {
+            FieldKind::List {
+                group, min, max, ..
+            } => {
                 return self.collection(field, Items::List(group), *min, *max, input, path);
             }
             FieldKind::RichText(profile) => self.rich_text(profile, input, path),

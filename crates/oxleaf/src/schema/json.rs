@@ -353,11 +353,21 @@ fn kind(field_type: FieldType, value: &Value, at: &str) -> Result<FieldKind> {
             }
         }
         FieldType::List => {
-            let mut object = Object::new(value, at, &["group", "min", "max"])?;
+            let table = value.get("table").is_some();
+            let members: &[&str] = if table {
+                &["group", "min", "max", "table"]
+            } else {
+                &["group", "min", "max"]
+            };
+            let mut object = Object::new(value, at, members)?;
+            if table && !object.bool("table")? {
+                return Err(format!("{at}.table must be true when present"));
+            }
             FieldKind::List {
                 group: object.string("group")?,
                 min: object.count("min")?,
                 max: object.count("max")?,
+                table,
             }
         }
     })

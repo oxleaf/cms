@@ -125,6 +125,8 @@ pub(crate) enum FixtureRegistration {
     UxOwned,
     /// `ux-video`: articles have a video, and videos in their text.
     UxVideo,
+    /// `ux-table`: the settings have opening hours, edited as a table.
+    UxTable,
 }
 
 impl FixtureRegistration {
@@ -134,6 +136,7 @@ impl FixtureRegistration {
             "ux-follow" => Some(FixtureRegistration::UxFollow),
             "ux-owned" => Some(FixtureRegistration::UxOwned),
             "ux-video" => Some(FixtureRegistration::UxVideo),
+            "ux-table" => Some(FixtureRegistration::UxTable),
             name => Fixture::from_name(name).map(FixtureRegistration::Seed),
         }
     }
@@ -144,7 +147,8 @@ impl FixtureRegistration {
             FixtureRegistration::Seed(fixture) => fixture,
             FixtureRegistration::UxFollow
             | FixtureRegistration::UxOwned
-            | FixtureRegistration::UxVideo => Fixture::Ux,
+            | FixtureRegistration::UxVideo
+            | FixtureRegistration::UxTable => Fixture::Ux,
         }
     }
 
@@ -155,6 +159,7 @@ impl FixtureRegistration {
             FixtureRegistration::UxFollow => ux::configure_following(ox),
             FixtureRegistration::UxOwned => ux::configure_owned(ox),
             FixtureRegistration::UxVideo => ux::configure_video(ox),
+            FixtureRegistration::UxTable => ux::configure_table(ox),
         }
     }
 }

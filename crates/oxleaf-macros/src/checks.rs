@@ -343,6 +343,15 @@ pub(crate) fn type_rules(
         ));
     }
 
+    if let Some(span) = attrs.table {
+        rules.push(rule(
+            quote!(!::oxleaf::__private::is_list(field)),
+            span,
+            &message::not_allowed("table"),
+        ));
+        rules.push(rule(quote!(!field.item_cells), span, message::TABLE_CELLS));
+    }
+
     match &attrs.to {
         Some(to) => {
             rules.push(rule(

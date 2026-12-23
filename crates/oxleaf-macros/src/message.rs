@@ -137,6 +137,9 @@ pub(crate) const WIDTH: &str = r#"`width` is "full" or "half""#;
 
 pub(crate) const MONOSPACE: &str = "`monospace` requires `multiline` on a text field";
 
+/// `table` on a list whose field group has a field that does not fit a cell.
+pub(crate) const TABLE_CELLS: &str = "`table` needs a field group with only single-line text, number, boolean, date, email and select fields";
+
 /// `headings(...)` without levels or with a level outside 1 to 6.
 pub(crate) const HEADING_LEVELS: &str = "`headings` takes heading levels from 1 to 6";
 
