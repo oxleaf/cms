@@ -1,8 +1,8 @@
 # Roadmap
 
-The first public beta of Oxleaf, `0.1.0-beta.1`, is out, and [oxleaf.dev](https://oxleaf.dev) runs
-on Oxleaf. This page sums up what the beta contains, what comes after it and the order in which it
-was built. It describes the plan, not dates.
+Oxleaf is in public beta, and [oxleaf.dev](https://oxleaf.dev) runs on it. The latest release is
+`0.1.0-beta.2`. This page sums up what the beta contains, what comes after it and the order in which
+it was built. It describes the plan, not dates.
 
 ## The beta
 
@@ -22,21 +22,20 @@ was built. It describes the plan, not dates.
   URL of their own, which move and go to the trash with it.
 - Routes on a page: extra paths such as pagination or a quote form, and page logic that can
   redirect or answer not found, with the same caching and preview as any page.
-- Video from YouTube and Vimeo as a field, with a player that contacts the provider only after a
-  click. In `0.1.0-beta.1` the field is filled through the CLI or MCP.
+- Video from YouTube and Vimeo as a field and in rich text, with an editor in the admin and a
+  player that contacts the provider only after a click.
 - Batched reads for pages that show many records, such as the variants of every product on an
   overview, with query counts that tests keep in check.
 - A CLI and an MCP server that use the same actions, validation, permissions and audit log as the
-  admin. Developers can scaffold a content type or block locally with `oxleaf:make:content-type`
-  and `oxleaf:make:block`.
+  admin. An agent can upload assets over MCP too. Developers can scaffold a content type or block
+  locally with `oxleaf:make:content-type` and `oxleaf:make:block`.
 - Extensions: Rust crates you add and compile in, which bring their own actions, permissions,
   audit entries and admin screens. Admin screens are described in Rust and drawn by the admin
   itself, so no extension code runs in the browser.
 - A small site scales to zero on Laravel Cloud: it sleeps while nobody visits, and scheduled
   content still goes live on time. Public pages set no session cookie.
 
-**Built since:** the video editor in the admin, video in rich text, and a table editor for
-repeatable rows.
+**Built since:** a table editor for repeatable rows.
 
 **After the beta:** fields for colours, countries and prices, developer guides and a documentation
 site, forms with spam protection, approval workflows beyond draft and publish, a public headless
