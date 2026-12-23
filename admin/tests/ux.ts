@@ -1,7 +1,7 @@
 // The generated fixtures of the UX seed, typed for the admin's tests: the schema snapshot, the ten
 // document snapshots, the vectors and the symbolic names of the seed with their UUIDs.
 
-import { contentTypeOf, type SchemaDescription } from "../src/data/schema";
+import { contentTypeOf, type FieldDescription, type SchemaDescription } from "../src/data/schema";
 import { blankFields } from "../src/form/blank";
 import { createLeafForm, type LeafForm, type LeafFormOptions } from "../src/form/model";
 import type { Fields, LeafFormValues } from "../src/form/types";
@@ -12,6 +12,28 @@ import vectorFile from "./fixtures/vectors.gen.json";
 
 /** The UX schema snapshot. */
 export const uxSchema = schemaSnapshot as unknown as SchemaDescription;
+
+/**
+ * The UX schema as the `ux-video` registration has it: an article has the embed field "Video", and
+ * its body allows videos.
+ */
+export const videoSchema: SchemaDescription = (() => {
+  const schema = structuredClone(uxSchema);
+  const fields = contentTypeOf(schema, "article")?.fields as FieldDescription[];
+  const at = fields.findIndex((field) => field.handle === "body");
+  const body = fields[at] as FieldDescription & { options: { nodes: string[] } };
+  body.options.nodes.push("embed");
+  const label = { en: "Video", nl: "Video" };
+  fields.splice(at, 0, {
+    ...body,
+    handle: "video",
+    label,
+    type: "embed",
+    default: null,
+    options: {},
+  });
+  return schema;
+})();
 
 /** The symbolic names of the seed with their UUIDs: `ids["leaf.about"]`. */
 export const ids: Readonly<Record<string, string>> = fixtureIds;

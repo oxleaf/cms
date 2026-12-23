@@ -9,6 +9,7 @@ import { BlocksField } from "./fields/BlocksField";
 import { BooleanField } from "./fields/BooleanField";
 import { DateTimeField } from "./fields/DateTimeField";
 import { EmailField } from "./fields/EmailField";
+import { EmbedField } from "./fields/EmbedField";
 import { LinkField } from "./fields/LinkField";
 import { ListField } from "./fields/ListField";
 import { MultiSelectField } from "./fields/MultiSelectField";
@@ -18,7 +19,6 @@ import { RichTextField } from "./fields/RichTextField";
 import { SelectField } from "./fields/SelectField";
 import { StructField } from "./fields/StructField";
 import { TextField } from "./fields/TextField";
-import { UnsupportedField } from "./fields/UnsupportedField";
 import type { FieldPath } from "./types";
 
 /** The field types of the schema description. */
@@ -53,8 +53,7 @@ export const fieldRegistry: Readonly<Record<FieldType, FieldComponent>> = Object
   relation: RelationField,
   asset: AssetField,
   link: LinkField,
-  // The embed editor comes with part 4 of the video embeds; until then the value stays untouched.
-  embed: UnsupportedField,
+  embed: EmbedField,
   blocks: BlocksField,
   struct: StructField,
   list: ListField,

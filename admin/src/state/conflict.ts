@@ -179,6 +179,10 @@ export interface ConflictForm<T extends Theirs> {
   overwrite(theirs: T): Promise<boolean>;
   /** "Discard mine": their document is loaded (and a local backup deleted). */
   discard(theirs: T): void;
+  /** Whether a newer version may be one that `absorb` takes in. */
+  mayAbsorb?(): boolean;
+  /** Takes in a version nobody has to decide about; `false` for any other, changing nothing. */
+  absorb?(theirs: T): boolean;
 }
 
 export interface ConflictOptions<T extends Theirs> {
@@ -207,6 +211,11 @@ export interface Conflict<T extends Theirs = Theirs> {
    * someone else's save when that is the write's own version.
    */
   ownWrite<R>(write: () => Promise<R>, versionOf: (result: R) => number | null): Promise<R>;
+  /**
+   * Takes in the newest version when nobody has to decide about it, without a word to the user;
+   * resolves whether it did.
+   */
+  absorb(): Promise<boolean>;
   /** A save or publish answered `stale_version`. */
   stale(error: AdminError): Promise<void>;
   /** A write answered `trashed`, or a poll reported the item in the trash. */
@@ -275,6 +284,7 @@ export function createConflict<T extends Theirs>(options: ConflictOptions<T>): F
         missed = true;
         return;
       }
+      if (!busy() && (await controller.absorb())) return;
       if (editing()) {
         if (state.dialog === null && state.banner?.at !== newer.at) update({ banner: newer });
         return;
@@ -321,6 +331,21 @@ export function createConflict<T extends Theirs>(options: ConflictOptions<T>): F
           void controller.newerVersion({ actor: null, at: null });
         }
       }
+    },
+    async absorb() {
+      const form = formOf();
+      if (form.mayAbsorb?.() !== true) return false;
+      let theirs: T;
+      try {
+        theirs = await options.read();
+      } catch {
+        // The flow that asked reads again and says what is wrong.
+        return false;
+      }
+      if (theirs.version === form.baseVersion || form.absorb?.(theirs) !== true) return false;
+      update({ banner: null });
+      options.onLoaded?.();
+      return true;
     },
     async stale(error) {
       const info = staleInfo(error);
@@ -445,6 +470,8 @@ function leafConflictForm(form: LeafForm): ConflictForm<LeafTheirs> {
     discard(theirs) {
       form.discardMine(theirs.values, theirs.version);
     },
+    mayAbsorb: () => form.awaitsPoster(),
+    absorb: (theirs) => form.takePosters(theirs.values, theirs.version),
   };
 }
 
@@ -475,8 +502,9 @@ export function createLeafConflict(options: LeafConflictOptions): LeafConflict {
  */
 export function conflictHandlers(
   conflict: LeafConflict,
-): Required<Pick<LeafFormOptions, "onStale" | "onStaleAutosave" | "onTrashed">> {
+): Required<Pick<LeafFormOptions, "absorbNewer" | "onStale" | "onStaleAutosave" | "onTrashed">> {
   return {
+    absorbNewer: () => conflict.absorb(),
     onStale: (error) => {
       void conflict.stale(error);
     },

@@ -123,6 +123,8 @@ pub(crate) enum FixtureRegistration {
     UxFollow,
     /// `ux-owned`: categories may own variants and specifications.
     UxOwned,
+    /// `ux-video`: articles have a video, and videos in their text.
+    UxVideo,
 }
 
 impl FixtureRegistration {
@@ -131,6 +133,7 @@ impl FixtureRegistration {
         match name {
             "ux-follow" => Some(FixtureRegistration::UxFollow),
             "ux-owned" => Some(FixtureRegistration::UxOwned),
+            "ux-video" => Some(FixtureRegistration::UxVideo),
             name => Fixture::from_name(name).map(FixtureRegistration::Seed),
         }
     }
@@ -139,7 +142,9 @@ impl FixtureRegistration {
     pub(crate) const fn seed(self) -> Fixture {
         match self {
             FixtureRegistration::Seed(fixture) => fixture,
-            FixtureRegistration::UxFollow | FixtureRegistration::UxOwned => Fixture::Ux,
+            FixtureRegistration::UxFollow
+            | FixtureRegistration::UxOwned
+            | FixtureRegistration::UxVideo => Fixture::Ux,
         }
     }
 
@@ -149,6 +154,7 @@ impl FixtureRegistration {
             FixtureRegistration::Seed(fixture) => fixture.configure(ox),
             FixtureRegistration::UxFollow => ux::configure_following(ox),
             FixtureRegistration::UxOwned => ux::configure_owned(ox),
+            FixtureRegistration::UxVideo => ux::configure_video(ox),
         }
     }
 }

@@ -14,8 +14,10 @@ import {
 import { childPath } from "../paths";
 import type { RefStore } from "../refs";
 import type { FieldPath, LeafFormValues, Problem, Tier } from "../types";
+import { checkEmbed } from "./embed";
 import { LINK_TYPES, linkTargetProblem, parseLink } from "./link";
 import {
+  richTextEmbeds,
   richTextIsEmpty,
   richTextReferences,
   richTextViolation,
@@ -152,6 +154,9 @@ class Walk {
         break;
       case "link":
         value = this.link(options, input, path);
+        break;
+      case "embed":
+        value = this.embed(input, path);
         break;
       case "rich-text":
         value = this.richText(options, input, path);
@@ -348,6 +353,20 @@ class Walk {
     return input;
   }
 
+  embed(input: unknown, path: FieldPath): unknown {
+    if (input === null) return null;
+    const checked = isObject(input) ? checkEmbed(input) : "malformed";
+    if (checked === "malformed" || checked === "provider") {
+      const key = checked === "provider" ? "validation.embedProvider" : "validation.type";
+      this.report(path, key);
+      return undefined;
+    }
+    for (const { key, args } of checked.problems) this.report(path, key, "save", args);
+    if (checked.untitled) this.report(path, "validation.embedTitle", "publish");
+    if (checked.poster !== null) this.missing("asset", [checked.poster], path);
+    return input;
+  }
+
   richText(options: Readonly<Record<string, unknown>>, input: unknown, path: FieldPath): unknown {
     if (input === null) return { type: "doc", content: [{ type: "paragraph" }] };
     if (!isObject(input)) {
@@ -369,7 +388,12 @@ class Walk {
       });
       return undefined;
     }
-    if (violation?.kind === "rule") this.report(path, violation.key);
+    if (violation?.kind === "rule") this.report(path, violation.key, "save", violation.args);
+    const untitled = richTextEmbeds(input).some((embed) => {
+      const checked = checkEmbed(embed);
+      return typeof checked === "object" && checked.untitled;
+    });
+    if (untitled) this.report(path, "validation.embedTitle", "publish");
     const references = richTextReferences(input);
     this.missing("leaf", references.leaves, path);
     this.missing("asset", references.assets, path);

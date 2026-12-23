@@ -78,7 +78,10 @@ function fieldsOf(
   return typeof type === "string" ? (blockOf(schema, type)?.fields ?? []) : [];
 }
 
-/** The first non-empty text or rich text value: own fields in order, then nested blocks. */
+/**
+ * The first non-empty text or rich text value or title of a video: own fields in order, then nested
+ * blocks.
+ */
 function firstText(
   fields: readonly FieldDescription[],
   object: Json,
@@ -90,6 +93,10 @@ function firstText(
     if (field.type === "rich-text") {
       const plain = richTextPlain(value);
       if (plain.trim() !== "") return plain;
+    }
+    if (field.type === "embed" && isObject(value)) {
+      const title = value["title"];
+      if (typeof title === "string" && title.trim() !== "") return title;
     }
     if (field.type === "struct" && isObject(value)) {
       const text = firstText(nested(field, schema), value, schema);
@@ -138,8 +145,8 @@ function firstAsset(
 }
 
 /**
- * The summary of a block: the first non-empty text or rich text value found depth-first (its own
- * fields in order, then nested blocks), else the first asset's filename, else the block's label;
+ * The summary of a block: the first non-empty text or rich text value or title of a video found
+ * depth-first (its own fields in order, then nested blocks), else the first asset's filename, else the block's label;
  * at most 60 characters.
  */
 export function blockSummary(

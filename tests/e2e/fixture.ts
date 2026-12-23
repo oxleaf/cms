@@ -141,6 +141,12 @@ function logTail(file: string): string {
   }
 }
 
+/**
+ * A registration that serves the UX seed with another content model: `ux-owned` lets categories own
+ * records, `ux-video` gives articles a video and videos in their text.
+ */
+export type FixtureVariant = "ux-owned" | "ux-video";
+
 /** A started app: its process, its `APP_URL` and the directory it was given. */
 interface StartedApp {
   app: ChildProcess;
@@ -156,7 +162,7 @@ interface StartedApp {
 async function startWorkerApp(
   projectName: string,
   slot: number,
-  ownedChildren: boolean,
+  variant: FixtureVariant | null,
 ): Promise<StartedApp> {
   const project = projectNamed(projectName);
   const template = projectDirectory(project, "template");
@@ -176,7 +182,7 @@ async function startWorkerApp(
     filter: (source) => !source.endsWith("-shm"),
   });
   const env = appEnvironment(project, slot);
-  if (ownedChildren) env["OXLEAF_FIXTURE"] = "ux-owned";
+  if (variant !== null) env["OXLEAF_FIXTURE"] = variant;
   return serveApp(projectName, slot, env, directory);
 }
 
@@ -271,16 +277,16 @@ async function startPlainApp(projectName: string, workerIndex: number): Promise<
  */
 export const test = base.extend<
   { resetApp: void; staticHtml: (html: string) => Promise<Page>; plainApp: WorkerApp },
-  { workerApp: WorkerApp; ownedChildren: boolean }
+  { workerApp: WorkerApp; variant: FixtureVariant | null }
 >({
-  ownedChildren: [false, { option: true, scope: "worker" }],
+  variant: [null, { option: true, scope: "worker" }],
   // One app process and database per worker: copies the project's template to
   // `target/harness/e2e/<project>/w<index>/`, starts the release binary in the app's directory and
   // waits for `GET /up`. At the worker's end the app is stopped and the directory removed.
   workerApp: [
-    async ({ ownedChildren }, use, workerInfo) => {
+    async ({ variant }, use, workerInfo) => {
       const { name } = workerInfo.project;
-      const started = await startWorkerApp(name, workerInfo.parallelIndex, ownedChildren);
+      const started = await startWorkerApp(name, workerInfo.parallelIndex, variant);
       try {
         await use({ baseURL: started.baseURL });
       } finally {

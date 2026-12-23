@@ -13,7 +13,7 @@ import { assetSummaryOf } from "../form/refs";
 import { extractReferences } from "../preview/refs";
 import { createDataStub } from "../../tests/stubs/data";
 import { FormProviders } from "../../tests/stubs/providers";
-import { id, uxDocument, uxSchema, vectors, type DocumentName } from "../../tests/ux";
+import { id, uxDocument, uxSchema, vectors, videoSchema, type DocumentName } from "../../tests/ux";
 import { buildExtensions } from "./extensions";
 import { LinkEditorContext, type LinkEditorOverride } from "./linkEditor";
 import { normalizeDoc } from "./normalize";
@@ -994,6 +994,76 @@ test("code language follows one selected block, updates the form and can be clea
       { type: "codeBlock", attrs: { language: "typescript" }, content: [{ text: "First" }] },
       { type: "codeBlock", attrs: { language: null }, content: [{ text: "Second" }] },
     ],
+  });
+  form.destroy();
+});
+
+test("AC-AFORM-54 Video inserts a video that the button edits again, and a cancelled dialog inserts nothing", async () => {
+  const url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+  const found = {
+    provider: "youtube",
+    id: "dQw4w9WgXcQ",
+    url,
+    start: null,
+    hash: null,
+    title: "Launch",
+    caption: null,
+    aspect_ratio: "16/9",
+    duration: 212,
+    poster: null,
+    status: "ok",
+    fetched_at: "2026-12-02T09:00:00Z",
+  };
+  const data = createDataStub({ embed_resolve: () => Promise.resolve(found) });
+  const schema = videoSchema;
+  const form = formOn("leaf.helloOxleaf@demo-en", { schema, data });
+  renderForm(form, { schema, data });
+  const area = await editable("Body");
+  await focusEnd(area);
+  const button = within(screen.getByRole("toolbar", { name: "Formatting for Body" })).getByRole(
+    "button",
+    { name: "Video" },
+  );
+  const open = async () => {
+    await userEvent.click(button);
+    return within(await screen.findByRole("dialog", { name: "Video" }));
+  };
+  const videos = () => {
+    const doc = form.getValue("fields.body") as { content: { type: string; attrs?: unknown }[] };
+    return doc.content.filter((node) => node.type === "embed").map((node) => node.attrs);
+  };
+
+  await userEvent.click((await open()).getByRole("button", { name: "Cancel" }));
+  await frame();
+  expect(form.dirty).toBe(false);
+
+  const inserting = await open();
+  await userEvent.click(inserting.getByRole("button", { name: t("embed.insert") }));
+  expect(inserting.getByText(t("validation.embedProvider"))).toBeTruthy();
+  await userEvent.click(inserting.getByRole("textbox", { name: "Video link" }));
+  await userEvent.paste(url);
+  await waitFor(() => {
+    expect(inserting.getByRole("textbox", { name: "Title" })).toHaveProperty("value", "Launch");
+  });
+  await userEvent.click(inserting.getByRole("button", { name: t("embed.insert") }));
+  await waitFor(() => {
+    expect(videos()).toEqual([found]);
+  });
+  const figure = area.querySelector("figure");
+  expect(figure?.textContent).toBe("LaunchYouTube");
+  expect(area.querySelector("iframe")).toBeNull();
+
+  const editor = editorOf(area);
+  editor.state.doc.descendants((node, pos) => {
+    if (node.type.name === "embed") editor.commands.setNodeSelection(pos);
+  });
+  await frame();
+  expect(button.getAttribute("aria-pressed")).toBe("true");
+  const editing = await open();
+  await userEvent.type(editing.getByRole("textbox", { name: "Caption (optional)" }), "On stage");
+  await userEvent.click(editing.getByRole("button", { name: "Apply" }));
+  await waitFor(() => {
+    expect(videos()).toEqual([{ ...found, caption: "On stage" }]);
   });
   form.destroy();
 });

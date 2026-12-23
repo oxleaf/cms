@@ -92,6 +92,74 @@ pub struct Article {
     pub seo: Seo,
 }
 
+/// Article in the video fixture: the seeded article with a video, and videos in its text.
+#[derive(ContentType)]
+#[content_type(handle = "article", page = "Article")]
+#[tabs(content(en = "Content", nl = "Inhoud"), seo(en = "SEO"))]
+#[label(en = "Article", nl = "Artikel")]
+#[label_plural(en = "Articles", nl = "Artikelen")]
+pub struct ArticleWithVideo {
+    /// The article title: required, at most 120 characters.
+    #[field(required, max = 120)]
+    #[label(en = "Title", nl = "Titel")]
+    pub title: String,
+    /// A short summary over several lines, at most 300 characters.
+    #[field(multiline, max = 300)]
+    #[label(en = "Summary", nl = "Samenvatting")]
+    pub summary: String,
+    /// The publication date: required, indexed and shared by the sites of the group.
+    #[field(required)]
+    #[indexed]
+    #[shared]
+    #[label(en = "Published at", nl = "Publicatiedatum")]
+    pub published_at: Option<Timestamp>,
+    /// The article's category: required, indexed and shared by the sites of the group.
+    #[field(required)]
+    #[indexed]
+    #[shared]
+    #[label(en = "Category", nl = "Categorie")]
+    pub category: Option<Rel<Category>>,
+    /// The article's format; standard by default.
+    #[field(required, default = Format::Standard)]
+    #[label(en = "Format", nl = "Vorm")]
+    pub format: Format,
+    /// The article's tags.
+    pub tags: Vec<Tag>,
+    /// Whether the article is featured; shared by the sites of the group.
+    #[shared]
+    #[label(en = "Featured", nl = "Uitgelicht")]
+    pub featured: bool,
+    /// The reading time in minutes, from 1 to 60.
+    #[field(min = 1, max = 60)]
+    #[label(en = "Reading time (minutes)", nl = "Leestijd (minuten)")]
+    pub reading_time: Option<i64>,
+    /// The author's email address.
+    #[label(en = "Author email", nl = "E-mail auteur")]
+    pub author_email: Option<Email>,
+    /// The hero image: an image asset, shared by the sites of the group.
+    #[field(accept(image))]
+    #[shared]
+    #[label(en = "Hero image", nl = "Hoofdafbeelding")]
+    pub hero_image: Option<AssetId>,
+    /// The article's video.
+    #[label(en = "Video", nl = "Video")]
+    pub video: Option<Embed>,
+    /// The article text, in which videos may stand.
+    #[field(allow(embed))]
+    #[label(en = "Body", nl = "Tekst")]
+    pub body: RichText,
+    /// The link of the call to action.
+    #[label(en = "Call to action link", nl = "Call-to-actionlink")]
+    pub cta: Option<Link>,
+    /// Related articles, at most 3.
+    #[field(max = 3)]
+    #[label(en = "Related articles", nl = "Gerelateerde artikelen")]
+    pub related: Vec<Rel<ArticleWithVideo>>,
+    /// The SEO fields, on the SEO tab.
+    #[field(tab = "seo")]
+    pub seo: Seo,
+}
+
 /// A news category: routable, listed by the Categories panel and the target of
 /// `article.category`.
 #[derive(ContentType)]
