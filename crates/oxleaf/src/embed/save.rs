@@ -10,6 +10,7 @@ use super::{CopyEmbedPoster, Snapshot, cache_key};
 use crate::action::{ActionCx, Error, Handle};
 use crate::auth::Capability;
 use crate::id::LeafId;
+use crate::schema::document::refs::EmbedField;
 use crate::schema::document::rich_text;
 use crate::schema::embed::{Parsed, parse};
 use crate::schema::{FieldPath, Fields, PosterSource};
@@ -22,16 +23,17 @@ const WRITABLE: [&str; 5] = ["url", "start", "title", "caption", "poster"];
 pub(crate) struct Posters(BTreeMap<(String, String), Vec<FieldPath>>);
 
 impl Posters {
+    /// `fields` are the fields with videos of `input`, `stored_fields` those of `stored`.
     pub(crate) async fn prepare(
         &mut self,
         input: &mut Fields,
+        fields: &[EmbedField],
         stored: Option<&Fields>,
-        paths: &[FieldPath],
+        stored_fields: &[EmbedField],
     ) -> Result<(), Error> {
-        let videos: BTreeSet<String> = paths
+        let videos: BTreeSet<String> = fields
             .iter()
-            .filter_map(|path| at(input, path))
-            .flat_map(embeds)
+            .flat_map(|field| embeds_at(input, field))
             .filter_map(video_of)
             .map(|video| cache_key(&video))
             .collect();
@@ -45,22 +47,42 @@ impl Posters {
             .zip(results)
             .filter_map(|(key, snapshot)| Some((key, snapshot?)))
             .collect();
-        for path in paths {
-            let before = stored
-                .and_then(|fields| at(fields, path))
-                .map(embeds)
+        let everywhere: Vec<&Value> = stored.map_or_else(Vec::new, |stored| {
+            stored_fields
+                .iter()
+                .flat_map(|field| embeds_at(stored, field))
+                .collect()
+        });
+        for field in fields {
+            let mut before = stored
+                .map(|stored| embeds_at(stored, field))
                 .unwrap_or_default();
-            for raw in at_mut(input, path).map(embeds_mut).unwrap_or_default() {
+            let Some(value) = at_mut(input, &field.path) else {
+                continue;
+            };
+            let given = if field.rich_text {
+                rich_text::embeds_mut(value)
+            } else {
+                vec![value]
+            };
+            // A repeated video stays the one it was, so that a new one cannot take its place.
+            let (repeated, given): (Vec<_>, Vec<_>) =
+                given.into_iter().partition(|raw| before.contains(&&**raw));
+            before.retain(|old| !repeated.iter().any(|raw| *old == &**raw));
+            for raw in given {
                 let Some(video) = video_of(raw) else {
                     continue;
                 };
+                let previous = same_video(raw, &video, &before).map(|index| before.remove(index));
+                let known = previous.or_else(|| {
+                    same_video(raw, &video, &everywhere).map(|index| everywhere[index])
+                });
                 let key = cache_key(&video);
-                let previous = previous_of(raw, &video, &before);
-                if let Some(fetched_at) = prepare_value(raw, &video, previous, snapshots.get(&key))?
-                {
+                let snapshot = snapshots.get(&key);
+                if let Some(fetched_at) = prepare_value(raw, &video, previous, known, snapshot)? {
                     let paths = self.0.entry((key, fetched_at)).or_default();
-                    if !paths.contains(path) {
-                        paths.push(path.clone());
+                    if !paths.contains(&field.path) {
+                        paths.push(field.path.clone());
                     }
                 }
             }
@@ -120,8 +142,17 @@ impl Posters {
     }
 }
 
-/// The embeds a field's value holds: the value of an embed field, or the attributes of the `embed`
-/// nodes of a rich text. An object with a `url` is an embed, whatever else it holds.
+/// The embeds a field of a document holds.
+fn embeds_at<'f>(fields: &'f Fields, field: &EmbedField) -> Vec<&'f Value> {
+    match at(fields, &field.path) {
+        Some(value) if field.rich_text => rich_text::embeds(value),
+        Some(value) => vec![value],
+        None => Vec::new(),
+    }
+}
+
+/// The embeds a stored field's value holds: the value of an embed field, or the attributes of the
+/// `embed` nodes of a rich text. Only for a stored value, whose form tells the two apart.
 pub(super) fn embeds(value: &Value) -> Vec<&Value> {
     if is_rich_text(value) {
         rich_text::embeds(value)
@@ -139,44 +170,47 @@ pub(super) fn embeds_mut(value: &mut Value) -> Vec<&mut Value> {
 }
 
 fn is_rich_text(value: &Value) -> bool {
-    value.get("url").is_none() && value.get("type").and_then(Value::as_str) == Some("doc")
+    value.get("type").and_then(Value::as_str) == Some("doc")
 }
 
 pub(super) fn video_of(embed: &Value) -> Option<Parsed> {
     embed.get("url").and_then(Value::as_str).and_then(parse)
 }
 
-/// The stored value of the same video. A rich text can hold a video twice: the one that the write
-/// repeats comes first, then the one with the same metadata.
-fn previous_of<'v>(raw: &Value, video: &Parsed, stored: &[&'v Value]) -> Option<&'v Value> {
+/// The place among `stored` of the same video: the one with the metadata that the write names, else
+/// the first.
+fn same_video(raw: &Value, video: &Parsed, stored: &[&Value]) -> Option<usize> {
     let url = video.url();
-    let same_video = || stored.iter().copied().filter(|old| old["url"] == url);
-    same_video()
-        .find(|old| *old == raw)
-        .or_else(|| same_video().find(|old| old["fetched_at"] == raw["fetched_at"]))
-        .or_else(|| same_video().next())
+    let find = |named: bool| {
+        stored
+            .iter()
+            .position(|old| old["url"] == url && (!named || old["fetched_at"] == raw["fetched_at"]))
+    };
+    find(true).or_else(|| find(false))
 }
 
 /// A repeated read form can carry unchanged server members. Only the [`WRITABLE`] ones can change.
 /// In particular, changing the URL cannot carry over an old video's data. `fetched_at` says which
 /// metadata the write is based on: the stored one stays when the write repeats it, and any other
 /// write takes the latest resolution.
+///
+/// `previous` is the stored video in this place, whose title, caption, start and poster stay when
+/// the write leaves them out. `known` is that one or else the same video elsewhere in the document:
+/// a video that moved or was copied keeps its metadata, also when its resolution has expired.
 fn prepare_value(
     raw: &mut Value,
     video: &Parsed,
     previous: Option<&Value>,
+    known: Option<&Value>,
     snapshot: Option<&Snapshot>,
 ) -> Result<Option<String>, Error> {
-    if previous == Some(raw) {
-        return Ok(None);
-    }
     let Some(object) = raw.as_object() else {
         return Ok(None);
     };
     for (name, value) in object {
         if !WRITABLE.contains(&name.as_str())
             && name != "fetched_at"
-            && previous.and_then(|old| old.get(name)) != Some(value)
+            && known.and_then(|old| old.get(name)) != Some(value)
         {
             return Err(Error::invalid_input(
                 "/fields",
@@ -185,15 +219,27 @@ fn prepare_value(
             ));
         }
     }
-    let repeats = previous
+    let old = previous.and_then(|old| crate::schema::document::read::embed(old).flatten());
+    // Giving up a custom poster asks for the provider's, which only a resolution has.
+    let drops_custom = object.get("poster").is_some_and(Value::is_null)
+        && old
+            .as_ref()
+            .and_then(|old| old.poster)
+            .is_some_and(|poster| poster.source == PosterSource::Custom);
+    let repeats = known
         .map(|old| &old["fetched_at"])
         .is_some_and(|at| !at.is_null() && object.get("fetched_at") == Some(at));
-    let snapshot = snapshot.filter(|_| !repeats);
-    let old = previous.and_then(|old| crate::schema::document::read::embed(old).flatten());
-    let mut value = snapshot
-        .map(|snapshot| snapshot.value(video).write())
-        .or_else(|| previous.cloned())
-        .unwrap_or_else(|| json!({}));
+    let snapshot = snapshot.filter(|_| !repeats || drops_custom);
+    let mut value = match (snapshot, known) {
+        (Some(snapshot), _) => snapshot.value(video).write(),
+        (None, Some(known)) => {
+            let mut value = known.clone();
+            value["title"] = json!("");
+            value["caption"] = Value::Null;
+            value
+        }
+        (None, None) => json!({}),
+    };
     value["url"] = object["url"].clone();
     if let Some(stored) = &old {
         value["caption"] = json!(stored.caption);

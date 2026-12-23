@@ -264,7 +264,15 @@ pub(crate) async fn save_tier(
     if let Some(posters) = posters
         && !embeds.is_empty()
     {
-        posters.prepare(input.to_mut(), stored, &embeds).await?;
+        let before = stored.map(|stored| schema.embed_fields(def, stored));
+        posters
+            .prepare(
+                input.to_mut(),
+                &embeds,
+                stored,
+                before.as_deref().unwrap_or_default(),
+            )
+            .await?;
     }
     let known = KnownTargets::load(&*tx, site, &references).await?;
     let known = tx

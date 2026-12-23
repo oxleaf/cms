@@ -109,10 +109,15 @@ impl SchemaDescription {
         &self,
         def: &ContentTypeDef,
         input: &'i Fields,
-    ) -> (Cow<'i, Fields>, Vec<Reference>, Vec<FieldPath>) {
+    ) -> (Cow<'i, Fields>, Vec<Reference>, Vec<EmbedField>) {
         let input = self.input_with_uids(&def.fields, input, 0);
         let found = self.collect(&def.fields, &input, true);
         (input, found.references, found.embeds)
+    }
+
+    /// The embed fields of a stored document that have a video, and its rich text fields with one.
+    pub(crate) fn embed_fields(&self, def: &ContentTypeDef, stored: &Fields) -> Vec<EmbedField> {
+        self.collect(&def.fields, stored, true).embeds
     }
 
     /// Collect from the read form, with access to the original values for input posters.
@@ -200,7 +205,10 @@ impl SchemaDescription {
                 // identifier.
                 FieldKind::Embed => {
                     if given.is_some_and(Value::is_object) {
-                        found.embeds.push(path.clone());
+                        found.embeds.push(EmbedField {
+                            path: path.clone(),
+                            rich_text: false,
+                        });
                     }
                     let poster = if input.is_some() {
                         given
@@ -243,7 +251,10 @@ impl SchemaDescription {
                     });
                     let embeds = given.map(rich_text::embeds).unwrap_or_default();
                     if !embeds.is_empty() {
-                        found.embeds.push(path.clone());
+                        found.embeds.push(EmbedField {
+                            path: path.clone(),
+                            rich_text: true,
+                        });
                     }
                     for poster in embeds
                         .into_iter()
@@ -343,12 +354,19 @@ struct ItemAt<'d> {
     object: &'d Map<String, Value>,
 }
 
+/// A field that holds videos. Its kind comes from the schema, never from the shape of a value.
+pub(crate) struct EmbedField {
+    pub(crate) path: FieldPath,
+    /// A rich text with `embed` nodes; otherwise an embed field.
+    pub(crate) rich_text: bool,
+}
+
 /// The references found so far, each distinct pair of field path and target once.
 #[derive(Default)]
 struct Found {
     references: Vec<Reference>,
     /// The fields with input embeds, including the ones without a poster yet.
-    embeds: Vec<FieldPath>,
+    embeds: Vec<EmbedField>,
     seen: HashSet<(FieldPath, RefTarget)>,
 }
 

@@ -1315,3 +1315,109 @@ async fn ac_pvw_47_a_preview_keeps_the_limit_on_frames_with_the_players() {
         );
     }
 }
+
+/// The attributes of the videos in the body of a story, in order.
+fn videos(fields: &Value) -> Vec<Value> {
+    fields["body"]["content"]
+        .as_array()
+        .expect("content")
+        .iter()
+        .filter(|node| node["type"] == "embed")
+        .map(|node| node["attrs"].clone())
+        .collect()
+}
+
+async fn create_story(app: &TestApp, body: Value) -> Result<Value, Box<Error>> {
+    app.as_user("uma")
+        .dispatch_json(
+            "leaf_create",
+            json!({
+                "site": "lab-en", "content_type": "story",
+                "fields": { "title": "Story", "body": body }
+            }),
+        )
+        .await
+        .map_err(Box::new)
+}
+
+#[laravel::test]
+async fn ac_embed_16_a_video_that_moves_keeps_its_metadata_after_its_resolution_expired() {
+    let app = lab().await;
+    let _http = provider(&app).await;
+    offline(resolve(&app, VIMEO)).await.expect("metadata");
+    let created = create(&app, json!({ "url": VIMEO })).await.expect("create");
+    let leaf = &created["leaf"];
+    app.scope(async || laravel::cache::flush().await)
+        .await
+        .expect("an empty cache");
+
+    let moved = json!({
+        "url": "https://vimeo.com/76979871/8272103f6e", "start": null, "title": "Moved",
+        "caption": null, "poster": null
+    });
+    let fields = update(&app, leaf, json!({ "video": null, "extra": moved })).await;
+
+    let video = &fields["extra"];
+    assert_eq!(video["aspect_ratio"], "4/3", "{video}");
+    assert_eq!(video["duration"], 61);
+    assert_eq!(video["status"], "ok");
+    assert_eq!(video["title"], "Moved");
+    assert_eq!(video["start"], json!(null));
+}
+
+#[laravel::test]
+async fn ac_embed_17_a_text_is_searched_for_videos_whatever_members_it_has() {
+    let app = story_lab().await;
+    let forged = embed_node(json!({ "url": VIMEO, "title": "Forged", "duration": 5 }));
+
+    for url in [json!(null), json!(VIMEO), json!("x")] {
+        let body = json!({ "type": "doc", "url": url, "content": [forged] });
+        let error = create_story(&app, body).await.expect_err("forged metadata");
+        assert_eq!(error.kind, ErrorKind::InvalidInput, "{url}");
+    }
+}
+
+#[laravel::test]
+async fn ac_embed_18_a_second_video_takes_nothing_the_editor_gave_the_first() {
+    let app = story_lab().await;
+    let first = embed_node(json!({
+        "url": YOUTUBE, "title": "Clip", "caption": "Only the clip"
+    }));
+    let created = create_story(&app, json!({ "type": "doc", "content": [first] }))
+        .await
+        .expect("create story");
+    let leaf = &created["leaf"];
+    let mut body = draft(&app, leaf).await["fields"]["body"].clone();
+    let kept = body["content"][0].clone();
+    let second = embed_node(json!({ "url": "https://youtu.be/dQw4w9WgXcQ", "title": "Full" }));
+    body["content"] = json!([second, kept]);
+
+    let found = videos(&update(&app, leaf, json!({ "body": body })).await);
+
+    assert_eq!(found[0]["title"], "Full");
+    assert_eq!(found[0]["start"], json!(null));
+    assert_eq!(found[0]["caption"], json!(null));
+    assert_eq!(found[1], kept["attrs"]);
+}
+
+#[laravel::test]
+async fn ac_embed_19_a_custom_poster_given_up_makes_room_whatever_metadata_the_write_repeats() {
+    let app = lab().await;
+    let _http = provider(&app).await;
+    let custom = uploads(&app, &app.as_user("uma"), "quad.png", "")
+        .await
+        .expect("custom image");
+    offline(resolve(&app, YOUTUBE)).await.expect("metadata");
+    let created = create(&app, json!({ "url": YOUTUBE, "poster": custom.id() }))
+        .await
+        .expect("create");
+    let leaf = &created["leaf"];
+    let mut video = draft(&app, leaf).await["fields"]["video"].clone();
+    video["poster"] = json!(null);
+
+    update(&app, leaf, json!({ "video": video })).await;
+    offline(app.run_queue()).await;
+
+    let video = draft(&app, leaf).await["fields"]["video"].clone();
+    assert_eq!(video["poster"]["source"], "provider", "{video}");
+}
