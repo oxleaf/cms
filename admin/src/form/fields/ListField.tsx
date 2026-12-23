@@ -15,10 +15,11 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { groupOf, type GroupDescription, stringOption } from "../../data/schema";
 import { pickLabel, t, useLanguage } from "../../i18n";
+import { focusWhenPresent } from "../../lib/focus";
 import { Button } from "../../ui/Button";
 import { cloneWithNewUids, insertAt, moveTo, newItem, removeByUid } from "../blocks/ops";
 import { ItemCard } from "../blocks/ItemCard";
-import { ItemTable, TableRow, withinRows } from "../blocks/ItemTable";
+import { ItemTable, scrollsInDrag, TableRow, withinRows } from "../blocks/ItemTable";
 import { SortableItem, useReorderAnnouncements } from "../blocks/sortable";
 import { takeExpand, useExpandOnReveal } from "../blocks/reveal";
 import { itemSummary } from "../blocks/summary";
@@ -130,6 +131,25 @@ export function ListField(props: FieldProps) {
     focusItem.current = item["_uid"];
   };
 
+  // Removing an item takes its menu button away, so focus goes to the next item's handle, else to
+  // "Add"; the closing menu then leaves it there.
+  const ownFocus = useRef(false);
+  const menuFinalFocus = () => {
+    const own = ownFocus.current;
+    ownFocus.current = false;
+    return !own;
+  };
+  const addId = `${props.id}-add`;
+  const handleIdOf = (uid: string) =>
+    `${controlId(childPath(props.path, { uid }), idPrefix ?? "")}-handle`;
+  const remove = (uid: string) => {
+    const { list, index } = removeByUid(current(), uid);
+    setValue(list);
+    const next = list[index] ?? list[index - 1];
+    ownFocus.current = true;
+    focusWhenPresent(next === undefined ? addId : handleIdOf(next["_uid"]));
+  };
+
   const maxId = `${props.id}-max`;
   const caption = pickLabel(props.field.label, language);
   const rows = items.map((item, index) => {
@@ -162,7 +182,7 @@ export function ListField(props: FieldProps) {
           {
             label: t("blocks.remove"),
             onSelect: () => {
-              setValue(removeByUid(current(), item["_uid"]).list);
+              remove(item["_uid"]);
             },
           },
         ]
@@ -181,6 +201,8 @@ export function ListField(props: FieldProps) {
               handle={handle}
               nodeRef={nodeRef}
               style={style}
+              handleId={handleIdOf(item["_uid"])}
+              menuFinalFocus={menuFinalFocus}
             />
           ) : (
             <ItemCard
@@ -195,6 +217,8 @@ export function ListField(props: FieldProps) {
               handle={handle}
               nodeRef={nodeRef}
               style={style}
+              handleId={handleIdOf(item["_uid"])}
+              menuFinalFocus={menuFinalFocus}
             >
               {(group?.fields ?? []).map((field) => (
                 <Field
@@ -222,7 +246,7 @@ export function ListField(props: FieldProps) {
         collisionDetection={closestCenter}
         onDragEnd={onDragEnd}
         accessibility={{ announcements }}
-        {...(table ? { modifiers: [withinRows] } : {})}
+        {...(table ? { modifiers: [withinRows], autoScroll: { canScroll: scrollsInDrag } } : {})}
       >
         <SortableContext
           items={items.map((item) => item["_uid"])}
@@ -240,6 +264,7 @@ export function ListField(props: FieldProps) {
       {editable && group !== null ? (
         <div className="flex flex-col items-start gap-1">
           <Button
+            id={addId}
             aria-disabled={atMax ? true : undefined}
             aria-describedby={atMax ? maxId : undefined}
             onClick={add}

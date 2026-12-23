@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, expect, test } from "vitest";
 import { setMessages } from "../../i18n";
@@ -152,6 +152,18 @@ test("rows are added, duplicated, moved and removed, up to the maximum", async (
   expect(hours(form).map((item) => item["day"])).toEqual(["Mon2", "Mon", ""]);
   await choose(3, "Remove");
   expect(hours(form).map((item) => item["day"])).toEqual(["Mon2", "Mon"]);
+  // The menu button went with its row: focus goes to a neighbour, and to "Add" after the last.
+  await waitFor(() => {
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Reorder row 2" }));
+  });
+  await choose(1, "Remove");
+  await waitFor(() => {
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Reorder row 1" }));
+  });
+  await choose(1, "Remove");
+  await waitFor(() => {
+    expect(document.activeElement).toBe(add);
+  });
   form.destroy();
 });
 
@@ -161,5 +173,9 @@ test("a reader gets the table without handles and actions", () => {
   expect(screen.getByRole("textbox", { name: "Day, row 1" })).toHaveProperty("disabled", true);
   expect(within(table()).queryByRole("button")).toBeNull();
   expect(screen.queryByRole("button", { name: "Add opening hours" })).toBeNull();
+  // Nothing in it takes focus, so the table itself does: the keyboard can then scroll it.
+  const region = screen.getByRole("region", { name: "Opening hours" });
+  expect(region.tabIndex).toBe(0);
+  expect(region.contains(table())).toBe(true);
   form.destroy();
 });

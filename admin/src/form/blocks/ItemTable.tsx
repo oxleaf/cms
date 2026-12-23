@@ -31,6 +31,11 @@ export const withinRows: Modifier = ({ transform, draggingNodeRect, containerNod
   return { ...transform, x: 0, y: Math.min(Math.max(transform.y, up), down) };
 };
 
+/** The page scrolls along with a drag, the table does not: sideways it would never stop. */
+export function scrollsInDrag(element: Element): boolean {
+  return !element.hasAttribute("data-item-table");
+}
+
 /** The help text of a column: the field's own, and the time zone of a date with a time. */
 function columnHelp(field: FieldDescription, language: Parameters<typeof pickLabel>[1]): string[] {
   const help = field.help === null ? [] : [pickLabel(field.help, language)];
@@ -60,8 +65,13 @@ export function ItemTable({
 }) {
   const language = useLanguage();
   return (
-    // The row numbers stay in view; a cell that takes focus scrolls clear of them.
-    <div className="scroll-pl-20 overflow-x-auto">
+    // The row numbers stay in view; a cell that takes focus scrolls clear of them. A reader's table
+    // has no control that takes focus, so there the box itself does, to scroll with the keyboard.
+    <div
+      data-item-table
+      className="scroll-pl-20 overflow-x-auto"
+      {...(editable ? {} : { tabIndex: 0, role: "region", "aria-label": caption })}
+    >
       <Table caption={caption}>
         <thead>
           <tr>
@@ -110,6 +120,8 @@ export function TableRow({
   handle,
   nodeRef,
   style,
+  handleId,
+  menuFinalFocus,
 }: {
   /** The DOM id of the list field. */
   id: string;
@@ -123,6 +135,10 @@ export function TableRow({
   handle: DragHandle | null;
   nodeRef: Ref<HTMLTableRowElement>;
   style: CSSProperties;
+  /** The DOM id of the drag handle. */
+  handleId: string;
+  /** Where focus goes when the actions menu closes; `true` for the actions button. */
+  menuFinalFocus: () => boolean;
 }) {
   const language = useLanguage();
   return (
@@ -135,6 +151,7 @@ export function TableRow({
           {handle === null ? null : (
             <button
               ref={handle.ref}
+              id={handleId}
               type="button"
               {...handle.props}
               aria-label={t("table.reorder", { n: row })}
@@ -165,6 +182,7 @@ export function TableRow({
             label={t("table.actionsFor", { n: row })}
             trigger={<Icon icon={MoreHorizontal} name="more-horizontal" />}
             items={actions}
+            finalFocus={menuFinalFocus}
           />
         </td>
       )}

@@ -109,5 +109,34 @@ test(
     ).toBe(true);
     await page.getByRole("switch", { name: "Closed, row 1" }).focus();
     await expect(page.getByRole("switch", { name: "Closed, row 1" })).toBeInViewport();
+
+    // A drag that stays at the right edge does not scroll the table sideways.
+    await page.getByRole("button", { name: "Add opening hours" }).click();
+    await scroller.evaluate((node) => {
+      node.scrollLeft = 0;
+    });
+    const handle = await page.getByRole("button", { name: "Reorder row 1" }).boundingBox();
+    const box = await scroller.boundingBox();
+    if (handle === null || box === null) throw new Error("no table");
+    await page.mouse.move(handle.x + 8, handle.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 4, handle.y + 60, { steps: 10 });
+    await page.waitForTimeout(500);
+    expect(await scroller.evaluate((node) => node.scrollLeft)).toBe(0);
+    await page.mouse.up();
+    await expect.poll(() => days(page)).toEqual(["", "Monday"]);
+    await page.getByRole("textbox", { name: "Day, row 1" }).fill("Sunday");
+    await save(page);
+
+    // A reader has no control in the table to focus: the table itself scrolls with the keyboard.
+    // The admin of `tess` is in Dutch.
+    await loginAs(page, "tess");
+    await page.reload();
+    await expect(page.getByRole("textbox", { name: "Dag, rij 1" })).toBeDisabled();
+    const region = page.getByRole("region", { name: "Openingstijden" });
+    await region.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(() => region.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
+    await expectNoSeriousA11yViolations(page);
   },
 );
