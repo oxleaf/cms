@@ -7,14 +7,15 @@ use laravel::storage::Bytes;
 use url::Url;
 
 use super::http::{Endpoint, Failure};
-use super::save::{at, at_mut};
+use super::save::{at, at_mut, embeds, embeds_mut, video_of};
 use super::{SNAPSHOT_TTL, Snapshot, cache_key, snapshot_lock};
 use crate::action::{Actor, Dispatcher, Error, ErrorKind, Handle, Principal, ReadRegistry, Source};
 use crate::asset::{CreateAsset, stage_upload};
 use crate::auth::{Access, Capability};
 use crate::editorial::{LeafGet, UpdateLeaf};
 use crate::id::LeafId;
-use crate::schema::{FieldPath, Fields, embed::Parsed, embed::parse};
+use crate::schema::embed::Parsed;
+use crate::schema::{FieldPath, Fields};
 
 /// The saved video and its fields. The worker reauthorizes the original actor, re-reads
 /// the draft, and only writes back to the same video without a custom poster.
@@ -56,6 +57,16 @@ impl CopyEmbedPoster {
 }
 
 impl CopyEmbedPoster {
+    /// The video of an embed that this poster is for: the same video with the same metadata and
+    /// without a custom poster.
+    fn waiting(&self, embed: &serde_json::Value) -> Option<Parsed> {
+        let video = video_of(embed)?;
+        let waits = embed["poster"]["source"] != "custom"
+            && embed["fetched_at"] == self.fetched_at
+            && cache_key(&video) == self.key;
+        waits.then_some(video)
+    }
+
     async fn copy(&self) -> Result<(), Error> {
         let principal = match (self.actor, self.source) {
             (Actor::User { user }, Source::Admin) => Principal::admin(user),
@@ -89,24 +100,15 @@ impl CopyEmbedPoster {
         let mut matched = Vec::new();
         let mut target = None;
         for path in &self.paths {
-            let Some(value) = at(&fields, path) else {
-                continue;
-            };
-            if value["poster"]["source"] == "custom" || value["fetched_at"] != self.fetched_at {
-                continue;
+            let found = at(&fields, path)
+                .map(embeds)
+                .unwrap_or_default()
+                .into_iter()
+                .find_map(|embed| self.waiting(embed));
+            if found.is_some() {
+                matched.push(path);
+                target = found;
             }
-            let Some(video) = value
-                .get("url")
-                .and_then(serde_json::Value::as_str)
-                .and_then(parse)
-            else {
-                continue;
-            };
-            if cache_key(&video) != self.key {
-                continue;
-            }
-            matched.push(path);
-            target = Some(video);
         }
         let Some(video) = target else { return Ok(()) };
         let access = laravel::resolve::<Access>()
@@ -152,7 +154,11 @@ impl CopyEmbedPoster {
             let top = path.segments().next().ok_or_else(Error::internal)?;
             input.entry(top).or_insert_with(|| fields[top].clone());
             let value = at_mut(&mut input, path).ok_or_else(Error::internal)?;
-            value["poster"] = serde_json::json!({"asset": asset, "source":"provider"});
+            for embed in embeds_mut(value) {
+                if self.waiting(embed).is_some() {
+                    embed["poster"] = serde_json::json!({"asset": asset, "source": "provider"});
+                }
+            }
         }
         // Use the ordinary draft action. A concurrent edit wins the version check.
         dispatcher

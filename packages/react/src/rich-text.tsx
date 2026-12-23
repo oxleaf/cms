@@ -1,5 +1,6 @@
 import {
   toRichTextTree,
+  type EmbedValue,
   type RichTextDoc,
   type RichTextMarkType,
   type RichTextNodeType,
@@ -13,6 +14,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
+import { OxleafEmbed, type OxleafEmbedProps } from "./embed.js";
 import { useOxleafContext, type RichTextComponents } from "./provider.js";
 
 type Nodes = NonNullable<RichTextComponents["nodes"]>;
@@ -129,6 +131,19 @@ function nodeElement(
     }
     case "image":
       return createElement("img", { key, ...imageProps(attrs["asset"], imageTransform) });
+    case "embed": {
+      const embed = attrs["embed"] as EmbedValue;
+      const player: OxleafEmbedProps = { embed };
+      if (imageTransform !== undefined) player.transform = imageTransform;
+      const caption = text(embed.caption);
+      if (caption === "") return createElement(OxleafEmbed, { key, ...player });
+      return createElement(
+        "figure",
+        { key },
+        createElement(OxleafEmbed, player),
+        createElement("figcaption", null, caption),
+      );
+    }
   }
 }
 
@@ -190,7 +205,8 @@ export interface RichTextProps extends RichTextComponents {
  * Renders a rich text document inside `as`, from a fixed map of elements, with `className` and
  * with `data-oxleaf-field` when `field` is given. `nodes` and `marks`, then the provider's maps,
  * name components that render a node or mark type instead: they get the prop `node` or `mark` and
- * the children. Images use the transform `imageTransform` when the asset has it.
+ * the children. Images and the posters of videos use the transform `imageTransform` when the asset
+ * has it; a video is the player of `OxleafEmbed`.
  */
 export function RichText({
   doc,

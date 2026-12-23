@@ -13,6 +13,7 @@ import { pickLabel, t } from "../i18n";
 import { formatDate, formatDateTime, formatNumber } from "../i18n/format";
 import { equal } from "../lib/equal";
 import { blockSummary, itemSummary, richTextPlain } from "./blocks/summary";
+import { embedLink, embedOf } from "./embed";
 import type { RefStore } from "./refs";
 import type { Fields, StoredBlock, StoredItem } from "./types";
 
@@ -164,6 +165,12 @@ function formatted(
         typeof value["text"] === "string" && value["text"] !== "" ? ` (${value["text"]})` : "";
       const tab = value["new_tab"] === true ? ` · ${t("link.newTab")}` : "";
       return `${target}${text}${tab}`;
+    }
+    case "embed": {
+      const embed = embedOf(value);
+      if (embed === null) return "";
+      const poster = embed.poster?.source === "custom" ? assetName(embed.poster.asset, refs) : "";
+      return [embed.title, embedLink(embed), embed.caption, poster].filter(Boolean).join(" · ");
     }
     default:
       return typeof value === "string" ? value : JSON.stringify(value);

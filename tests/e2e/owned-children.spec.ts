@@ -10,7 +10,7 @@ import {
   type Page,
 } from "./fixture.ts";
 
-test.use({ ownedChildren: true });
+test.use({ variant: "ux-owned" });
 
 const owner = ids["leaf.catProduct"];
 const ownerPath = (site = "demo-en") => `/admin/sites/${site}/leaves/${owner}`;

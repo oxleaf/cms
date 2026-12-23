@@ -87,6 +87,19 @@ pub(super) fn configure_owned(ox: &mut Oxleaf) {
     transforms(ox);
 }
 
+/// The same UX seed with a video on an article and videos allowed in its text.
+pub(super) fn configure_video(ox: &mut Oxleaf) {
+    ox.content_type::<Page>();
+    ox.content_type::<schema::ArticleWithVideo>();
+    ox.content_type::<Category>();
+    ox.content_type::<Menu>();
+    ox.content_type::<Settings>();
+    site_groups(ox);
+    roles(ox);
+    asset_settings(ox);
+    transforms(ox);
+}
+
 /// The image transforms of the UX fixture, each a crop: `card` 600 × 400, `square` 400 × 400 and
 /// `wide` 1200 × 500.
 pub fn transforms(ox: &mut Oxleaf) {

@@ -2,8 +2,9 @@
 import { afterEach, expect, test } from "vitest";
 import { createApp, createSSRApp, h, type App } from "vue";
 import { renderToString } from "vue/server-renderer";
-import { RichText, type RichTextDoc } from "@oxleaf/vue";
-import { richTextCases } from "../../core/test/fixtures/vectors.ts";
+import { OxleafEmbed, RichText, type RichTextDoc } from "@oxleaf/vue";
+import { richTextHtmlCases } from "../../core/test/fixtures/vectors.ts";
+import { video } from "../../core/test/fixtures/embeds.ts";
 import { hostileDoc, imageAsset } from "../../core/test/fixtures/props.ts";
 import { TestImage, TestLink, received } from "./fixtures/components.ts";
 
@@ -30,7 +31,7 @@ function parse(html: string): Node[] {
 }
 
 test("AC-VUE-05 RichText renders the DOM of the HTML of every vector", () => {
-  for (const vector of richTextCases) {
+  for (const vector of richTextHtmlCases) {
     const container = mount({
       doc: vector.resolved,
       imageTransform: vector.image_transform ?? undefined,
@@ -110,4 +111,27 @@ test("AC-VUE-08 a hostile document renders without unsafe elements or attributes
   );
   expect(unsafe(parse(html)[0] as Element)).toEqual([]);
   expect(html).not.toMatch(/<(iframe|script|a)[\s>]/);
+});
+
+test("AC-VUE-20 a video is the player of OxleafEmbed, in a figure when it has a caption", () => {
+  const plain = { ...video, caption: null };
+  const doc: RichTextDoc = {
+    type: "doc",
+    content: [
+      { type: "embed", attrs: { embed: plain } },
+      { type: "embed", attrs: { embed: { ...video, caption: "On stage" } } },
+      { type: "embed", attrs: { embed: { ...video, id: "short", caption: "Nothing" } } },
+    ],
+  };
+
+  const wrapper = mount({ doc, imageTransform: "card" }).firstElementChild as HTMLElement;
+
+  const player = document.createElement("div");
+  const app = createApp({ render: () => h(OxleafEmbed, { embed: plain, transform: "card" }) });
+  apps.push(app);
+  app.mount(player);
+  expect(wrapper.innerHTML).toBe(
+    `${player.innerHTML}<figure>${player.innerHTML}<figcaption>On stage</figcaption></figure>`,
+  );
+  expect(wrapper.querySelector("iframe")).toBeNull();
 });

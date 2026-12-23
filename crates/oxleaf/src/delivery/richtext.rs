@@ -1,6 +1,6 @@
 //! Rich text for a page: [`resolve`] turns a stored value into a [`RichText`] with known nodes,
-//! marks and attributes only, internal links and images resolved for the site; [`RichText::to_html`]
-//! renders it for a server-side renderer.
+//! marks and attributes only, internal links, images and videos resolved for the site;
+//! [`RichText::to_html`] renders it for a server-side renderer.
 //!
 //! The resolution never fails: what it cannot use is dropped. It does not depend on a field's rich
 //! text profile, so it works for stored documents and for unsaved preview state alike.
@@ -8,7 +8,7 @@
 use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 
-use super::plan::{ResolvedRefs, page_href, tel_href};
+use super::plan::{ResolvedRefs, embed_props, page_href, tel_href};
 use super::props::LinkedAsset;
 use super::url::{UrlPolicy, sanitize_url};
 use crate::asset::AssetKind;
@@ -17,7 +17,7 @@ use crate::id::{AssetId, LeafId};
 /// The deepest level below `doc` a node may sit at; a deeper node is dropped with its subtree.
 pub const RICH_TEXT_MAX_DEPTH: usize = 32;
 
-const NODE_TYPES: [&str; 14] = [
+const NODE_TYPES: [&str; 15] = [
     "paragraph",
     "heading",
     "blockquote",
@@ -28,6 +28,7 @@ const NODE_TYPES: [&str; 14] = [
     "horizontalRule",
     "hardBreak",
     "image",
+    "embed",
     "table",
     "tableRow",
     "tableHeader",
@@ -36,7 +37,7 @@ const NODE_TYPES: [&str; 14] = [
 
 const MARK_TYPES: [&str; 6] = ["bold", "italic", "underline", "strike", "code", "link"];
 
-const BLOCK_CHILDREN: [&str; 9] = [
+const BLOCK_CHILDREN: [&str; 10] = [
     "paragraph",
     "heading",
     "blockquote",
@@ -46,6 +47,7 @@ const BLOCK_CHILDREN: [&str; 9] = [
     "horizontalRule",
     "table",
     "image",
+    "embed",
 ];
 
 /// A resolved rich text document: the ProseMirror shape with Tiptap's node and mark names. Its
@@ -69,8 +71,9 @@ pub struct RenderOptions {
 }
 
 /// Resolves a stored rich text value for one site: `None` for a value that is not a document.
-/// Page and asset links and images are looked up in `refs`; a link that does not resolve loses its
-/// mark, an image that does not resolve to an image asset is dropped.
+/// Page and asset links, images and the posters of videos are looked up in `refs`; a link that does
+/// not resolve loses its mark, an image that does not resolve to an image asset is dropped, and so
+/// is an embed that names no video.
 #[must_use]
 pub fn resolve(stored: &Value, refs: &ResolvedRefs) -> Option<RichText> {
     let object = stored.as_object()?;
@@ -115,10 +118,22 @@ impl RichText {
     /// The output is safe for a document that did not pass [`resolve`]: a link renders only with
     /// an `href` that [`sanitize_url`] allows, image sizes only as integers, and nothing deeper
     /// than [`RICH_TEXT_MAX_DEPTH`].
+    ///
+    /// A video is a link to its page at the provider: a player needs more than markup.
     #[must_use]
     pub fn to_html(&self, options: &RenderOptions) -> String {
+        self.to_html_with(options, &video_link)
+    }
+
+    /// [`RichText::to_html`] with the player of a renderer: `player` gives the markup of an embed's
+    /// props, or the empty string for one that names no video.
+    pub(crate) fn to_html_with(
+        &self,
+        options: &RenderOptions,
+        player: &dyn Fn(&Value) -> String,
+    ) -> String {
         let mut html = String::new();
-        Html { options }.blocks(content(&self.doc), 1, &mut html);
+        Html { options, player }.blocks(content(&self.doc), 1, &mut html);
         html
     }
 }
@@ -203,6 +218,17 @@ impl Resolver<'_> {
                 };
                 let attrs = Value::Object(Map::from_iter([("asset".to_owned(), asset)]));
                 new_node(&[("type", "image".into()), ("attrs", attrs)], None, marks)
+            }
+            "embed" => {
+                let Some(embed) = self.embed(object.get("attrs")) else {
+                    return;
+                };
+                let attrs = Value::Object(Map::from_iter([("embed".to_owned(), embed)]));
+                new_node(
+                    &[("type", "embed".into()), ("attrs", attrs)],
+                    None,
+                    Vec::new(),
+                )
             }
             "horizontalRule" => new_node(&[("type", "horizontalRule".into())], None, Vec::new()),
             _ => {
@@ -302,6 +328,11 @@ impl Resolver<'_> {
             return None;
         }
         serde_json::to_value(asset).ok()
+    }
+
+    /// The JSON form of the video an embed node names, as an embed field's props carry it.
+    fn embed(&self, attrs: Option<&Value>) -> Option<Value> {
+        serde_json::to_value(embed_props(attrs?, self.refs)?).ok()
     }
 }
 
@@ -444,6 +475,7 @@ fn attr<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
 
 struct Html<'a> {
     options: &'a RenderOptions,
+    player: &'a dyn Fn(&Value) -> String,
 }
 
 impl Html<'_> {
@@ -515,6 +547,7 @@ impl Html<'_> {
                 self.wrapped_blocks(tag, &attrs, node, depth, html);
             }
             "image" => self.image(node, html),
+            "embed" => self.embed(node, html),
             "text" | "hardBreak" => self.inline(std::slice::from_ref(node), depth, html),
             _ => {}
         }
@@ -624,6 +657,41 @@ impl Html<'_> {
         }
         html.push_str(&format!(" alt=\"{alt}\" loading=\"lazy\">"));
     }
+
+    /// The player, in a `figure` when the video has a caption.
+    fn embed(&self, node: &Value, html: &mut String) {
+        let Some(embed) = attr(node, "embed") else {
+            return;
+        };
+        let player = (self.player)(embed);
+        let caption = embed
+            .get("caption")
+            .and_then(Value::as_str)
+            .filter(|caption| !caption.is_empty());
+        match caption {
+            Some(caption) if !player.is_empty() => html.push_str(&format!(
+                "<figure>{player}<figcaption>{}</figcaption></figure>",
+                escape_text(caption)
+            )),
+            _ => html.push_str(&player),
+        }
+    }
+}
+
+/// An embed as a link to the video's page, with the title or else the URL as its text.
+fn video_link(embed: &Value) -> String {
+    let text = |name: &str| embed.get(name).and_then(Value::as_str);
+    let Some(url) = text("url").and_then(|url| sanitize_url(url, UrlPolicy::Web)) else {
+        return String::new();
+    };
+    let label = text("title")
+        .filter(|title| !title.is_empty())
+        .unwrap_or(&url);
+    format!(
+        "<p><a href=\"{}\">{}</a></p>",
+        escape_attr(&url),
+        escape_text(label)
+    )
 }
 
 /// An image size: the digits of an integer, else the empty string.

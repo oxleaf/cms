@@ -11,7 +11,8 @@
 //! 2. the field's profile allows it (`node_not_allowed`);
 //! 3. its `content`, and for a text node its `marks`, are arrays when present (`invalid_content`
 //!    at the node);
-//! 4. its attributes (`invalid_attr`);
+//! 4. its attributes (`invalid_attr`; for an `embed` also `validation.embedProvider`,
+//!    `validation.maxLength` and `validation.controlCharacter`, as for an embed field);
 //! 5. for a text node, its marks one by one (`unknown_mark`, `mark_not_allowed`, for a `link` the
 //!    link object (`invalid_attr`), `validation.linkType` and the URL, email and phone rules), then
 //!    `code` with another mark or a mark inside `codeBlock` (`invalid_marks`);
@@ -19,8 +20,8 @@
 //!    `validation.controlCharacter`);
 //! 7. the depth limit (`too_deep`);
 //! 8. the lookups: a `page` link mark to a leaf `refs` knows as non-routable
-//!    (`validation.targetType`), an `image` whose asset `refs` knows as not an image
-//!    (`validation.assetType`);
+//!    (`validation.targetType`), an `image` or the poster of an `embed` whose asset `refs` knows
+//!    as not an image (`validation.assetType`);
 //! 9. each child, walked completely, in order;
 //! 10. only then the node's content expression against its children (`invalid_content`, `at` the
 //!     first child that does not fit, or the node itself when a required child is missing).
@@ -33,23 +34,29 @@
 //! not list, a missing attribute that has a default, duplicate marks, marks on a node that is not
 //! `text` (dropped without being checked), a `doc` without content, and empty text nodes (they are
 //! left out when a content expression is matched).
+//!
+//! The publish tier adds one rule: every `embed` has a title (`validation.embedTitle`, once per
+//! value).
 
 use serde_json::{Map, Value};
 
 use super::apply::{Check, has_control_character};
 use super::canonical::canonical;
 use super::read;
-use super::references::{LinkInput, parse_link, target_problem, type_of};
+use super::references::{
+    LinkInput, embed_value, holds_control_character, parse_link, poster_input, target_problem,
+    too_long, type_of,
+};
 use super::refs::{RefTarget, RefVia};
 use crate::id::AssetId;
 use crate::schema::description::AssetKind;
 use crate::schema::messages::{
-    ASSET_TYPE, CONTROL_CHARACTER, LINK_TYPE, RICH_TEXT, TARGET_TYPE, TYPE,
+    ASSET_TYPE, CONTROL_CHARACTER, EMBED_TITLE, LINK_TYPE, RICH_TEXT, TARGET_TYPE, TYPE,
 };
 use crate::schema::path::FieldPath;
 use crate::schema::problem::{Problem, Tier};
 use crate::schema::rich_text::RichTextProfile;
-use crate::schema::values::{Link, RichText};
+use crate::schema::values::{Embed, Link, RichText};
 
 /// The deepest level a node may have below `doc`, which is level 0.
 pub(crate) const MAX_DEPTH: usize = 32;
@@ -87,6 +94,7 @@ pub(crate) enum Node {
     CodeBlock,
     HorizontalRule,
     Image,
+    Embed,
     HardBreak,
     Text,
 }
@@ -121,7 +129,7 @@ pub(crate) enum Content {
 }
 
 impl Node {
-    pub(crate) const ALL: [Node; 12] = [
+    pub(crate) const ALL: [Node; 13] = [
         Node::Doc,
         Node::Paragraph,
         Node::Heading,
@@ -132,6 +140,7 @@ impl Node {
         Node::CodeBlock,
         Node::HorizontalRule,
         Node::Image,
+        Node::Embed,
         Node::HardBreak,
         Node::Text,
     ];
@@ -149,6 +158,7 @@ impl Node {
             Node::CodeBlock => "codeBlock",
             Node::HorizontalRule => "horizontalRule",
             Node::Image => "image",
+            Node::Embed => "embed",
             Node::HardBreak => "hardBreak",
             Node::Text => "text",
         }
@@ -176,7 +186,8 @@ impl Node {
             | Node::Blockquote
             | Node::CodeBlock
             | Node::HorizontalRule
-            | Node::Image => Group::Block,
+            | Node::Image
+            | Node::Embed => Group::Block,
             Node::HardBreak | Node::Text => Group::Inline,
             Node::Doc | Node::ListItem => Group::None,
         }
@@ -190,7 +201,9 @@ impl Node {
             Node::ListItem => Content::ParagraphThenBlocks,
             Node::Blockquote => Content::Blocks,
             Node::CodeBlock => Content::Texts,
-            Node::HorizontalRule | Node::Image | Node::HardBreak | Node::Text => Content::Nothing,
+            Node::HorizontalRule | Node::Image | Node::Embed | Node::HardBreak | Node::Text => {
+                Content::Nothing
+            }
         }
     }
 
@@ -317,8 +330,8 @@ impl Check<'_> {
         }
         .document(input)
         .err();
-        match violation {
-            None => Some(canonical(input, mark_order)),
+        let value = match violation {
+            None => canonical(input, mark_order),
             Some(Violation::Structure {
                 reason,
                 at,
@@ -331,14 +344,24 @@ impl Check<'_> {
                     problem = problem.with("allowed", allowed);
                 }
                 self.report(problem);
-                None
+                return None;
             }
-            Some(Violation::Rule(key)) => {
-                let value = canonical(input, mark_order);
-                self.invalid(path, key);
-                Some(value)
+            Some(Violation::Rule { key, max }) => {
+                let mut problem = Problem::new(path.clone(), key, Tier::Save);
+                if let Some(max) = max {
+                    problem = problem.with("max", max);
+                }
+                self.report(problem);
+                canonical(input, mark_order)
             }
+        };
+        let untitled = embeds(&value)
+            .iter()
+            .any(|embed| embed.get("title").and_then(Value::as_str) == Some(""));
+        if untitled {
+            self.report(Problem::new(path.clone(), EMBED_TITLE, Tier::Publish));
         }
+        Some(value)
     }
 }
 
@@ -352,10 +375,19 @@ enum Violation {
         at: String,
         allowed: Option<String>,
     },
-    /// Another key, without arguments: `validation.controlCharacter`, `validation.linkType`,
-    /// `validation.url`, `validation.urlSuffix`, `validation.email`, `validation.phone`,
-    /// `validation.targetType`, `validation.assetType`.
-    Rule(&'static str),
+    /// Another key: `validation.controlCharacter`, `validation.linkType`, `validation.url`,
+    /// `validation.urlSuffix`, `validation.email`, `validation.phone`, `validation.targetType`,
+    /// `validation.assetType`, `validation.embedProvider`, and with its `max`
+    /// `validation.maxLength`.
+    Rule {
+        key: &'static str,
+        max: Option<usize>,
+    },
+}
+
+/// The violation of a rule whose key has no arguments.
+fn rule(key: &'static str) -> Violation {
+    Violation::Rule { key, max: None }
 }
 
 fn structure(reason: &'static str, at: &str) -> Violation {
@@ -428,7 +460,7 @@ impl Walk<'_, '_> {
             match object.get("text") {
                 Some(Value::String(text)) => {
                     if has_control_character(text) {
-                        return Err(Violation::Rule(CONTROL_CHARACTER));
+                        return Err(rule(CONTROL_CHARACTER));
                     }
                 }
                 _ => return Err(structure(reason::INVALID_TEXT, at)),
@@ -451,8 +483,9 @@ impl Walk<'_, '_> {
 
     /// The attributes of a node: `level` of a `heading` (an integer in the profile's heading
     /// levels), `start` of an `orderedList` (an integer from 1 to 99,999, or missing), `language`
-    /// of a `codeBlock` (`null`, a string matching `^[a-z0-9-]{1,32}$`, or missing) and `asset` of
-    /// an `image` (a UUID string). A node type without attributes ignores `attrs` (canonicalization
+    /// of a `codeBlock` (`null`, a string matching `^[a-z0-9-]{1,32}$`, or missing), `asset` of
+    /// an `image` (a UUID string), and those of an `embed`, which are an embed object (its rules
+    /// are those of an embed field). A node type without attributes ignores `attrs` (canonicalization
     /// drops them); on a node type with attributes, `attrs` must be an object when it is present.
     /// Attributes the table does not list are dropped, never checked.
     fn attributes(
@@ -461,6 +494,22 @@ impl Walk<'_, '_> {
         object: &Map<String, Value>,
         at: &str,
     ) -> Result<(), Violation> {
+        if node == Node::Embed {
+            let embed = embed_of(object).map_err(|key| match key {
+                TYPE => structure(reason::INVALID_ATTR, at),
+                key => rule(key),
+            })?;
+            if let Some((key, max)) = too_long(&embed).next() {
+                return Err(Violation::Rule {
+                    key,
+                    max: Some(max),
+                });
+            }
+            if holds_control_character(&embed) {
+                return Err(rule(CONTROL_CHARACTER));
+            }
+            return Ok(());
+        }
         let attrs = match object.get("attrs") {
             None => None,
             Some(Value::Object(attrs)) => Some(attrs),
@@ -523,10 +572,10 @@ impl Walk<'_, '_> {
                     return Err(structure(reason::INVALID_ATTR, at));
                 };
                 if !self.profile.link_types.contains(&type_of(&link)) {
-                    return Err(Violation::Rule(LINK_TYPE));
+                    return Err(rule(LINK_TYPE));
                 }
                 if let Some(key) = target_problem(&link) {
-                    return Err(Violation::Rule(key));
+                    return Err(rule(key));
                 }
             }
             if !types.contains(&kind) {
@@ -557,7 +606,7 @@ impl Walk<'_, '_> {
                     if let Some(Link::Page { leaf, .. }) = mark_link(mark)
                         && self.check.non_routable(leaf)
                     {
-                        return Err(Violation::Rule(TARGET_TYPE));
+                        return Err(rule(TARGET_TYPE));
                     }
                 }
             }
@@ -574,8 +623,13 @@ impl Walk<'_, '_> {
                         .asset(asset)
                         .is_some_and(|facts| facts.kind != AssetKind::Image)
                 {
-                    return Err(Violation::Rule(ASSET_TYPE));
+                    return Err(rule(ASSET_TYPE));
                 }
+            }
+            Node::Embed
+                if embed_of(object).is_ok_and(|embed| self.check.poster_is_no_image(&embed)) =>
+            {
+                return Err(rule(ASSET_TYPE));
             }
             _ => {}
         }
@@ -658,6 +712,51 @@ impl Walk<'_, '_> {
     }
 }
 
+/// The embed of an `embed` node, or the key of the rule its attributes break.
+fn embed_of(node: &Map<String, Value>) -> Result<Embed, &'static str> {
+    node.get("attrs")
+        .and_then(Value::as_object)
+        .ok_or(TYPE)
+        .and_then(embed_value)
+}
+
+/// The attributes of every `embed` node of a rich text value, in document order.
+pub(crate) fn embeds(node: &Value) -> Vec<&Value> {
+    let mut found = Vec::new();
+    collect_embeds(node, &mut found);
+    found
+}
+
+fn collect_embeds<'v>(node: &'v Value, found: &mut Vec<&'v Value>) {
+    if Node::of(node) == Some(Node::Embed) {
+        found.extend(node.get("attrs"));
+    }
+    let children = node.get("content").and_then(Value::as_array);
+    for child in children.into_iter().flatten() {
+        collect_embeds(child, found);
+    }
+}
+
+/// The attributes of every `embed` node of a rich text value, to change them in place.
+pub(crate) fn embeds_mut(node: &mut Value) -> Vec<&mut Value> {
+    let embed = Node::of(node) == Some(Node::Embed);
+    let Some(object) = node.as_object_mut() else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for (name, member) in object {
+        match name.as_str() {
+            "attrs" if embed => found.push(member),
+            "content" => {
+                let children = member.as_array_mut().into_iter().flatten();
+                found.extend(children.flat_map(embeds_mut));
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
 /// The array member `name` of a node: empty when it is missing, `None` when it is present and not
 /// an array (`null` included).
 fn array<'v>(object: &'v Map<String, Value>, name: &str) -> Option<&'v [Value]> {
@@ -674,8 +773,8 @@ pub(crate) fn is_empty_text(node: &Value) -> bool {
 }
 
 /// The references of a rich text value in document order: the target of every page or asset link
-/// mark (`rich-text-link`) and the asset of every `image` node (`rich-text-image`). Nothing is
-/// looked up.
+/// mark (`rich-text-link`), the asset of every `image` node and the poster of every `embed` node
+/// (`rich-text-image`). Nothing is looked up.
 pub(crate) fn references<F: FnMut(RefTarget, RefVia)>(node: &Value, found: &mut F) {
     match Node::of(node) {
         Some(Node::Image) => {
@@ -686,6 +785,15 @@ pub(crate) fn references<F: FnMut(RefTarget, RefVia)>(node: &Value, found: &mut 
                 .and_then(|asset| AssetId::from_uuid(asset).ok())
             {
                 found(RefTarget::Asset(asset), RefVia::RichTextImage);
+            }
+        }
+        Some(Node::Embed) => {
+            if let Some(poster) = node
+                .get("attrs")
+                .and_then(|attrs| attrs.get("poster"))
+                .and_then(poster_input)
+            {
+                found(RefTarget::Asset(poster.asset), RefVia::RichTextImage);
             }
         }
         Some(Node::Text) => {

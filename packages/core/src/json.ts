@@ -23,6 +23,12 @@ export function string(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+/** A text with at least one character. */
+export function nonEmpty(value: unknown): string | undefined {
+  const text = string(value);
+  return text === "" ? undefined : text;
+}
+
 export function deepEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (Array.isArray(a)) {

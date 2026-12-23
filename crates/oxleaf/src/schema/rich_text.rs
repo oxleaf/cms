@@ -5,7 +5,7 @@ use serde_json::Value;
 use super::LinkType;
 
 /// The optional nodes in catalogue order: the order of `nodes` in a profile.
-pub(crate) const NODE_ORDER: [&str; 9] = [
+pub(crate) const NODE_ORDER: [&str; 10] = [
     "heading",
     "bulletList",
     "orderedList",
@@ -14,6 +14,7 @@ pub(crate) const NODE_ORDER: [&str; 9] = [
     "codeBlock",
     "horizontalRule",
     "image",
+    "embed",
     "hardBreak",
 ];
 
@@ -24,7 +25,7 @@ pub(crate) const MARK_ORDER: [&str; 6] = ["link", "bold", "italic", "underline",
 pub(crate) const URL_SCHEMES: [&str; 2] = ["http", "https"];
 
 /// The features `allow(...)` and `deny(...)` name, each with whether the default profile has it.
-pub(crate) const FEATURES: [(&str, bool); 14] = [
+pub(crate) const FEATURES: [(&str, bool); 15] = [
     ("bold", true),
     ("italic", true),
     ("link", true),
@@ -39,6 +40,7 @@ pub(crate) const FEATURES: [(&str, bool); 14] = [
     ("code_block", false),
     ("horizontal_rule", false),
     ("image", false),
+    ("embed", false),
 ];
 
 /// The heading levels of the default profile.
@@ -86,6 +88,7 @@ impl RichTextProfile {
             "codeBlock" => on("code_block"),
             "horizontalRule" => on("horizontal_rule"),
             "image" => on("image"),
+            "embed" => on("embed"),
             "hardBreak" => on("hard_break"),
             _ => false,
         };
@@ -210,10 +213,10 @@ pub fn rich_text_plain(value: &Value) -> String {
 }
 
 /// True when the value has a `text` node with a character other than U+0009, U+000A, U+000D and
-/// U+0020, or an `image` node: the opposite of empty.
+/// U+0020, or an `image` or `embed` node: the opposite of empty.
 pub(crate) fn has_content(node: &Value) -> bool {
     match node_type(node) {
-        Some("image") => true,
+        Some("image" | "embed") => true,
         Some("text") => node
             .get("text")
             .and_then(Value::as_str)

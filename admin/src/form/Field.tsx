@@ -72,6 +72,7 @@ const GROUP_TYPES: ReadonlySet<string> = new Set([
   "struct",
   "multi-select",
   "link",
+  "embed",
   "blocks",
   "list",
   "relation",

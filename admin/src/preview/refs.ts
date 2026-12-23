@@ -33,8 +33,8 @@ function ids(value: unknown): unknown[] {
 
 /**
  * The references of `fields`, a document of `contentType`: relation and asset fields, links of
- * type `page` or `asset`, embed posters, and links and images inside rich text, in blocks, structs
- * and lists at any depth.
+ * type `page` or `asset`, embed posters, and links, images and videos inside rich text, in blocks,
+ * structs and lists at any depth.
  */
 export function extractReferences(
   fields: Fields,

@@ -17,8 +17,10 @@ import { Strike } from "@tiptap/extension-strike";
 import { Text } from "@tiptap/extension-text";
 import { Underline } from "@tiptap/extension-underline";
 import { Dropcursor, Gapcursor, UndoRedo } from "@tiptap/extensions";
+import { embedOf, newEmbed, PROVIDER_NAMES, type Embed, type Provider } from "../form/embed";
 import { CODE_LANGUAGE } from "../form/validation/richtext";
 import { validUrl } from "../form/validation/rules";
+import { t } from "../i18n";
 import { linkOfMark } from "./normalize";
 import type { RichTextProfile } from "./profile";
 
@@ -122,7 +124,7 @@ export const OxleafCodeBlock = CodeBlock.extend({
   },
 });
 
-/** What the editor shows for an image's asset: its thumbnail and alt text, from the form. */
+/** What the editor shows for an image or poster: its thumbnail and alt text, from the form. */
 export interface ImageThumbnail {
   /** The asset's thumbnail and alt text as the form's reference store holds them now. */
   of: (asset: string) => { src: string | null; alt: string };
@@ -203,6 +205,110 @@ export const OxleafImage = Node.create<{ thumbnail: ImageThumbnail | null }>({
   },
 });
 
+/** The members of an embed with the value each has when the document lacks it. */
+const EMBED_DEFAULTS = {
+  ...newEmbed({ provider: "youtube", id: "", hash: null, start: null, url: "" }),
+  provider: null,
+  id: null,
+  url: null,
+};
+
+/**
+ * The `embed` node: a video, whose attributes are the value of an embed field. It enters through
+ * the "Video" dialog, or as the `figure[data-oxleaf-embed]` this node renders, pasted from an Oxleaf
+ * editor; a pasted `iframe` is dropped. The editor shows its image, title and provider, never the
+ * provider's player.
+ */
+export const OxleafEmbed = Node.create<{ thumbnail: ImageThumbnail | null }>({
+  name: "embed",
+  group: "block",
+  atom: true,
+  draggable: true,
+
+  addOptions() {
+    return { thumbnail: null };
+  },
+
+  addAttributes() {
+    return Object.fromEntries(
+      Object.entries(EMBED_DEFAULTS).map(([name, value]) => [
+        name,
+        { default: value, rendered: false },
+      ]),
+    );
+  },
+
+  parseHTML() {
+    return [
+      {
+        tag: "figure[data-oxleaf-embed]",
+        getAttrs: (element) => {
+          try {
+            const embed = embedOf(JSON.parse(element.getAttribute("data-oxleaf-embed") ?? ""));
+            return embed === null ? false : { ...embed };
+          } catch {
+            return false;
+          }
+        },
+      },
+    ];
+  },
+
+  renderHTML({ node }) {
+    return ["figure", { "data-oxleaf-embed": JSON.stringify(node.attrs) }];
+  },
+
+  addNodeView() {
+    const thumbnail = this.options.thumbnail;
+    return ({ node }) => {
+      let embed = node.attrs as Embed;
+      const dom = document.createElement("figure");
+      dom.className =
+        "my-2 flex max-w-md items-center gap-3 overflow-hidden rounded-md border border-border-default bg-surface-sunken p-2 text-sm";
+      dom.contentEditable = "false";
+      const image = document.createElement("span");
+      image.className = "flex h-9 w-16 shrink-0 overflow-hidden rounded-sm bg-overlay";
+      const texts = dom.appendChild(document.createElement("span"));
+      texts.className = "flex min-w-0 flex-col";
+      dom.prepend(image);
+      const title = texts.appendChild(document.createElement("span"));
+      const provider = texts.appendChild(document.createElement("span"));
+      provider.className = "text-muted";
+      const draw = () => {
+        const untitled = embed.title.trim() === "";
+        title.textContent = untitled ? t("validation.embedTitle") : embed.title;
+        title.className = untitled ? "text-warning" : "truncate font-medium text-text";
+        provider.textContent = PROVIDER_NAMES[embed.provider as Provider];
+        const poster = embed.poster === null ? undefined : thumbnail?.of(embed.poster.asset);
+        const current = image.querySelector("img");
+        if (poster?.src === null || poster?.src === undefined) {
+          current?.remove();
+          return;
+        }
+        const img = current ?? image.appendChild(document.createElement("img"));
+        if (img.getAttribute("src") !== poster.src) img.src = poster.src;
+        // The title beside it names the video.
+        img.alt = "";
+        img.className = "h-full w-full object-cover";
+      };
+      draw();
+      const stop = thumbnail?.subscribe(draw);
+      return {
+        dom,
+        update: (next) => {
+          if (next.type.name !== "embed") return false;
+          embed = next.attrs as Embed;
+          draw();
+          return true;
+        },
+        destroy: () => {
+          stop?.();
+        },
+      };
+    };
+  },
+});
+
 /**
  * The extensions of an editor for `profile`. Mark priorities follow `markOrder` (its first mark
  * the highest), so the editor lists a text node's marks in that order.
@@ -245,6 +351,7 @@ export function buildExtensions(
   if (nodes.has("codeBlock")) extensions.push(OxleafCodeBlock);
   if (nodes.has("horizontalRule")) extensions.push(HorizontalRule);
   if (nodes.has("image")) extensions.push(OxleafImage.configure({ thumbnail }));
+  if (nodes.has("embed")) extensions.push(OxleafEmbed.configure({ thumbnail }));
   if (nodes.has("hardBreak")) extensions.push(HardBreak);
   return extensions;
 }

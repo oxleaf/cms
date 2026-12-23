@@ -23,7 +23,7 @@
 //! | `oxleaf_t("cta.read_more", name=value)` | A translated interface string rendered as ordinary escaped text |
 //! | `oxleaf_blocks(value)` | every block of a blocks field, each through the view `blocks.{type}` with the page's variables, `block` and `attrs` |
 //! | `oxleaf_block_attrs(block)` | `data-oxleaf-uid="…" data-oxleaf-block="…"`, for a block's root element |
-//! | `value\|oxleaf_richtext` | the HTML of a rich text value; `image_transform="…"` renders its images with a transform |
+//! | `value\|oxleaf_richtext` | the HTML of a rich text value; `image_transform="…"` renders its images and posters with a transform, `consent_url="…"` is that of `oxleaf_embed` for its videos |
 //! | `oxleaf_route(leaf, "name", param=value)` | the link to a route of a leaf on the current site; `""` when it has no such route |
 //! | `oxleaf_image(asset, transform=none, sizes=none, class=none, loading="lazy")` | an `img`, in a `picture` when the transform has several formats |
 //! | `oxleaf_image_url(asset, transform=none)` | the URL of the transform, or of the original |

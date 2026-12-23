@@ -12,7 +12,8 @@ import { equal } from "../lib/equal";
 import { BACKUP_INTERVAL_MS } from "../lib/timing";
 import type { BackupKey, BackupRecord, BackupStore } from "./backup";
 import { newUid } from "./blocks/ops";
-import { knownFields } from "./known";
+import { writtenFields } from "./known";
+import { awaitsPoster, forgottenVideos, withPosters } from "./posters";
 import { formatFieldPath, isSlugPath, parseFieldPath, toFormName } from "./paths";
 import { addToRefStore, createRefStore, type RefSeed, type RefStore } from "./refs";
 import type { FieldPath, LeafFormValues, Problem, Tier } from "./types";
@@ -137,6 +138,11 @@ export interface LeafFormOptions {
   reauthenticate?: () => Promise<ReauthChoice>;
   /** The conflict flow, after a write answered `stale_version`. */
   onStale?: (error: AdminError) => void;
+  /**
+   * Takes in a newer version that holds nothing but the images of the form's videos, after a write
+   * answered `stale_version`; resolves `true` when it did, and the write runs again.
+   */
+  absorbNewer?: () => Promise<boolean>;
   /** The conflict flow's banner, after an autosave answered `stale_version`. */
   onStaleAutosave?: (error: AdminError) => void;
   /** The trashed dialog, after a write answered `trashed`. */
@@ -242,6 +248,13 @@ export interface LeafForm {
   saveThen(action: (baseVersion: number) => Promise<void>): Promise<boolean>;
   /** A newer version was loaded: `values = base = loaded`, the save state `idle`. */
   loadDocument(values: LeafFormValues, version: number): void;
+  /** Whether a newer version may hold nothing but the image of one of the form's videos. */
+  awaitsPoster(): boolean;
+  /**
+   * Takes in a newer version that holds nothing but the images of the form's videos, and keeps
+   * the user's edits; `false` for any other version, which changes nothing.
+   */
+  takePosters(theirs: LeafFormValues, version: number): boolean;
   /** "Merge changes": the merged values over their document, which becomes the base. */
   mergeWith(values: LeafFormValues, theirs: LeafFormValues, version: number): void;
   /** "Overwrite with mine": their document becomes the base, then the values are saved. */
@@ -530,14 +543,12 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
   /**
    * The input of the write; keys the schema description does not know are left out while it is
    * current (5.1 rule 2). A stale one may lack keys the server knows, which a block or list item
-   * would then lose, so the values go as they are.
+   * would then lose, so they stay in.
    */
   const toSaveInput = () => {
     const values = api.state.values;
-    const fields =
-      options.schemaStale?.() === true
-        ? values.fields
-        : knownFields(options.schema, options.contentType, values.fields);
+    const stale = options.schemaStale?.() === true;
+    const fields = writtenFields(options.schema, options.contentType, values.fields, stale);
     if (leaf === null) {
       const input: Record<string, unknown> & { fields: Record<string, unknown>; slug?: string } = {
         site: options.site,
@@ -594,13 +605,33 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
   };
 
   /**
-   * Dispatches the save of the current values; resolves `true` on success. `run` makes it an
-   * autosave of that run: no toast, and the run identifier goes with the input.
+   * Whether the form took in the newer version that refused a write sent at `sentVersion`: now, or
+   * already, by a poll that ran beside the write.
    */
-  const dispatchSave = async (retried = false, run: string | null = null): Promise<boolean> => {
+  const tookNewer = async (sentVersion: number | null): Promise<boolean> =>
+    baseVersion !== sentVersion || (await options.absorbNewer?.()) === true;
+
+  /**
+   * Dispatches the save of the current values; resolves `true` on success. `run` makes it an
+   * autosave of that run: no toast, and the run identifier goes with the input. `absorbed` tells
+   * that the save runs again over a newer version that `absorbNewer` took in.
+   */
+  const dispatchSave = async (
+    retried = false,
+    run: string | null = null,
+    absorbed = false,
+  ): Promise<boolean> => {
     const data = options.data;
     if (data === null || data === undefined) return false;
+    const forgotten = forgottenVideos(options, base, api.state.values, now());
+    if (forgotten.length > 0) {
+      update({ save: { phase: "saving", automatic: run !== null } });
+      // Without an answer the video is saved as one whose details nobody asked for.
+      await Promise.allSettled(forgotten.map((url) => data.read("embed_resolve", { url })));
+      flushAll();
+    }
     const sent = api.state.values;
+    const sentVersion = baseVersion;
     const input: Record<string, unknown> = toSaveInput();
     if (run !== null) input["autosave_run"] = run;
     update({ save: { phase: "saving", automatic: run !== null }, epoch: state.epoch + 1 });
@@ -616,6 +647,9 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
     } catch (error) {
       const failure =
         error instanceof AdminError ? error : new AdminError("internal", 0, String(error));
+      if (failure.kind === "stale_version" && !absorbed && (await tookNewer(sentVersion))) {
+        return dispatchSave(retried, run, true);
+      }
       return saveFailed(failure, retried, run);
     }
     server = [];
@@ -810,13 +844,20 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
       const target = leaf ?? created?.leaf ?? null;
       if (data === null || data === undefined || baseVersion === null || target === null)
         return false;
-      let output: Readonly<Record<string, unknown>>;
-      try {
-        output = (await data.dispatch("leaf_publish", {
+      const publishNow = async () =>
+        (await data.dispatch("leaf_publish", {
           leaf: target,
           site: options.site,
-          base_version: baseVersion,
+          base_version: baseVersion ?? 0,
         })) as unknown as Readonly<Record<string, unknown>>;
+      const sentVersion = baseVersion;
+      let output: Readonly<Record<string, unknown>>;
+      try {
+        output = await publishNow().catch(async (error: unknown) => {
+          const stale = error instanceof AdminError && error.kind === "stale_version";
+          if (stale && (await tookNewer(sentVersion))) return publishNow();
+          throw error;
+        });
       } catch (error) {
         const failure =
           error instanceof AdminError ? error : new AdminError("internal", 0, String(error));
@@ -893,6 +934,19 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
       });
       syncBackupTimer();
       void form.resolveRefs();
+    },
+    awaitsPoster() {
+      return awaitsPoster(options, base);
+    },
+    takePosters(theirs, version) {
+      flushAll();
+      const mine = api.state.values;
+      const next = withPosters(options, base, mine, theirs);
+      if (next === null) return false;
+      setBase(theirs, version);
+      setValues(next);
+      void form.resolveRefs();
+      return true;
     },
     mergeWith(values, theirs, version) {
       autosaveRun = null;

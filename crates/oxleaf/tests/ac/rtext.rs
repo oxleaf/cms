@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::schemas::describe;
 use crate::schemas::kitchen::{A_DOC, A_IMAGE, A_IMAGE2, Kitchen, L_KITCHEN, L_PERSON, L_UNKNOWN};
+use crate::schemas::media;
 use crate::schemas::rich::{self, L_RICH, Rich, RichLookup};
 
 /// The JSON object of a test, as a document.
@@ -2006,4 +2007,170 @@ async fn ac_rtext_29_an_unknown_node_or_mark_names_the_types_the_field_allows() 
             BASIC_MARKS
         )]
     );
+}
+
+/// The description of the content type `story`, whose `body` allows videos.
+async fn story() -> std::sync::Arc<SchemaDescription> {
+    describe(|ox| {
+        ox.content_type::<media::Story>();
+        crate::schemas::main_group(ox);
+    })
+    .await
+}
+
+fn apply_story(description: &SchemaDescription, body: Value) -> Result<Applied, ApplyError> {
+    description.apply("story", None, &doc(json!({ "body": body })), &RichLookup)
+}
+
+fn embed(attrs: Value) -> Value {
+    json!({ "type": "embed", "attrs": attrs })
+}
+
+const VIDEO: &str = "https://youtu.be/dQw4w9WgXcQ?t=90";
+
+/// The attributes of [`VIDEO`] with the title "Launch", as stored.
+fn stored_video() -> Value {
+    json!({
+        "provider": "youtube", "id": "dQw4w9WgXcQ",
+        "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "start": 90, "hash": null,
+        "title": "Launch", "caption": null, "aspect_ratio": "16/9", "duration": null,
+        "poster": null, "status": "pending", "fetched_at": null
+    })
+}
+
+#[laravel::test]
+async fn ac_rtext_30_an_embed_is_stored_as_the_value_of_an_embed_field() {
+    let description = story().await;
+    let input = json!({ "url": VIDEO, "title": " Launch ", "poster": A_IMAGE, "width": 640 });
+
+    let written = applied(apply_story(
+        &description,
+        rich(vec![p(vec![t("a")]), embed(input)]),
+    ));
+    let again = description
+        .apply(
+            "story",
+            Some(&written.document),
+            &doc(json!({ "body": written.document["body"] })),
+            &RichLookup,
+        )
+        .expect("applied");
+
+    let mut attrs = stored_video();
+    attrs["poster"] = json!({ "asset": A_IMAGE, "source": "custom" });
+    let body = &written.document["body"];
+    assert_eq!(body["content"][1], embed(attrs));
+    assert!(again.changed.is_empty(), "{:?}", again.changed);
+    assert_eq!(
+        description
+            .references("story", &written.document)
+            .expect("story is known"),
+        [reference("body", asset(A_IMAGE), RefVia::RichTextImage)]
+    );
+    // A video is content, but no text.
+    assert_eq!(rich_text_plain(body), "a");
+    assert_eq!(
+        description.content_type("story").expect("story").fields[1]
+            .kind
+            .options()["nodes"],
+        json!([
+            "heading",
+            "bulletList",
+            "orderedList",
+            "listItem",
+            "blockquote",
+            "embed",
+            "hardBreak"
+        ])
+    );
+}
+
+#[laravel::test]
+async fn ac_rtext_31_an_embed_node_is_refused_for_what_an_embed_field_refuses() {
+    let description = story().await;
+    let problem = |key: &str, args: Value| json!({ "path": "body", "key": key, "args": args, "tier": "save" });
+    for (attrs, expected) in [
+        (json!(null), structure("body", "invalid_attr", "/content/0")),
+        (
+            json!({ "url": 5 }),
+            structure("body", "invalid_attr", "/content/0"),
+        ),
+        (
+            json!({ "url": VIDEO, "poster": "x" }),
+            structure("body", "invalid_attr", "/content/0"),
+        ),
+        (
+            json!({ "url": "https://example.com/video" }),
+            save("body", "validation.embedProvider"),
+        ),
+        (
+            json!({ "url": VIDEO, "title": "a".repeat(201) }),
+            problem("validation.maxLength", json!({ "max": 200 })),
+        ),
+        (
+            json!({ "url": VIDEO, "caption": "a".repeat(501) }),
+            problem("validation.maxLength", json!({ "max": 500 })),
+        ),
+        (
+            json!({ "url": VIDEO, "title": "a\u{1}" }),
+            save("body", "validation.controlCharacter"),
+        ),
+        (
+            json!({ "url": VIDEO, "poster": A_DOC }),
+            save("body", "validation.assetType"),
+        ),
+    ] {
+        let problems = refused(apply_story(&description, rich(vec![embed(attrs.clone())])));
+        assert_eq!(problems, [expected], "{attrs}");
+    }
+
+    let elsewhere = describe(rich::configure).await;
+    let not_allowed = refused(apply(
+        &elsewhere,
+        input("full", rich(vec![embed(json!({ "url": VIDEO }))])),
+    ));
+    assert_eq!(
+        not_allowed,
+        [structure("full", "node_not_allowed", "/content/0")]
+    );
+}
+
+#[laravel::test]
+async fn ac_rtext_32_a_video_without_a_title_is_not_published_and_one_without_a_video_is_not_read()
+{
+    let description = story().await;
+    let untitled = applied(apply_story(
+        &description,
+        rich(vec![
+            embed(json!({ "url": VIDEO })),
+            embed(json!({ "url": VIDEO, "title": "  " })),
+        ]),
+    ));
+
+    let problems = description
+        .publish_problems("story", &untitled.document)
+        .expect("story is known");
+    let mut odd = stored_video();
+    odd["aspect_ratio"] = json!("wide");
+    odd["html"] = json!("<iframe>");
+    let read = description
+        .read(
+            "story",
+            &doc(json!({ "body": rich(vec![
+                embed(odd),
+                embed(json!({ "provider": "dailymotion", "id": "x", "url": "https://x.test" })),
+                json!({ "type": "embed" })
+            ]) })),
+        )
+        .expect("story is known");
+
+    let title: Vec<Value> = as_json(&problems)
+        .into_iter()
+        .filter(|problem| problem["path"] == "body")
+        .collect();
+    assert_eq!(
+        title,
+        [json!({ "path": "body", "key": "validation.embedTitle", "args": {}, "tier": "publish" })]
+    );
+    assert_eq!(read["body"], rich(vec![embed(stored_video())]));
 }

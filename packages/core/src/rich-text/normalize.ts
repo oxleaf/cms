@@ -14,6 +14,7 @@ const NODE_TYPES = new Set([
   "horizontalRule",
   "hardBreak",
   "image",
+  "embed",
   "table",
   "tableRow",
   "tableHeader",
@@ -32,14 +33,17 @@ const BLOCK_CHILDREN = new Set([
   "horizontalRule",
   "table",
   "image",
+  "embed",
 ]);
 
-/** How link marks and images are read: from the stored forms, or from resolved ones. */
+/** How link marks, images and videos are read: from the stored forms, or from resolved ones. */
 export interface Readers {
   /** The attributes of a link mark that stays, or undefined. */
   link(attrs: unknown): JsonObject | undefined;
   /** The asset of an image node that stays, or undefined. */
   image(attrs: unknown): unknown;
+  /** The video of an embed node that stays, or undefined. */
+  embed(attrs: unknown): unknown;
 }
 
 function allows(parent: string, child: string): boolean {
@@ -172,6 +176,11 @@ class Normalizer {
         if (asset === undefined) return;
         const marks = inline ? this.marks(own(node, "marks")) : [];
         placed.push(newNode({ type: "image", attrs: { asset } }, undefined, marks));
+        return;
+      }
+      case "embed": {
+        const embed = this.readers.embed(own(node, "attrs"));
+        if (embed !== undefined) placed.push({ type: "embed", attrs: { embed } });
         return;
       }
       case "horizontalRule":

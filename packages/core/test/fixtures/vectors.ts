@@ -20,7 +20,8 @@ export interface RichTextCase {
   refs: import("@oxleaf/core").PreviewRefs;
   resolved: import("@oxleaf/core").RichTextDoc | null;
   image_transform: string | null;
-  html: string;
+  /** Null for a document with a video, whose player is each renderer's own. */
+  html: string | null;
 }
 
 export interface UrlCase {
@@ -45,6 +46,10 @@ export interface EmbedCase {
 
 export const propsCases = props as unknown as PropsCase[];
 export const richTextCases = richText as unknown as RichTextCase[];
+/** The cases that every renderer gives the same HTML for. */
+export const richTextHtmlCases = richTextCases.filter(
+  (vector): vector is RichTextCase & { html: string } => vector.html !== null,
+);
 export const urlCases = urls as unknown as UrlCase[];
 export const headCases = head as unknown as HeadCase[];
 export const embedCases = embeds as EmbedCase[];

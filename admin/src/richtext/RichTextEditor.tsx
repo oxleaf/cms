@@ -25,16 +25,19 @@ import {
   List,
   ListOrdered,
   Minus,
+  SquarePlay,
   Strikethrough,
   TextQuote,
   Underline,
   type LucideIcon,
 } from "lucide-react";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { embedOf, type Embed } from "../form/embed";
 import { CODE_LANGUAGE } from "../form/validation/richtext";
 import { t, type MessageKey } from "../i18n";
 import { Icon } from "../ui/Icon";
 import { Toolbar, ToolbarToggle } from "../ui/Toolbar";
+import { EmbedDialog } from "./EmbedDialog";
 import { buildExtensions, type ImageThumbnail } from "./extensions";
 import { LinkEditorContext, type LinkAnswer } from "./linkEditor";
 import { LinkPopover } from "./LinkPopover";
@@ -67,7 +70,7 @@ export interface RichTextEditorProps {
   registerFlush?: (flush: () => void) => () => void;
   /** "Image": opens the asset picker for images; resolves with the chosen asset, or `null`. */
   onPickImage?: () => Promise<string | null>;
-  /** What an image node shows for its asset. */
+  /** What an image node or a video's poster shows for its asset. */
   imageThumbnail?: ImageThumbnail;
 }
 
@@ -92,6 +95,7 @@ const CONTROLS: Readonly<Record<ControlName, { key: MessageKey; icon: LucideIcon
     blockquote: { key: "richtext.quote", icon: TextQuote, name: "text-quote" },
     link: { key: "richtext.link", icon: Link, name: "link" },
     image: { key: "richtext.image", icon: Image, name: "image" },
+    embed: { key: "richtext.embed", icon: SquarePlay, name: "square-play" },
   };
 
 function isDocument(value: unknown): value is JSONContent {
@@ -293,6 +297,16 @@ export default function RichTextEditor(props: RichTextEditorProps) {
   const [linkCurrent, setLinkCurrent] = useState<Record<string, unknown> | null>(null);
   const [linkButton, setLinkButton] = useState<HTMLButtonElement | null>(null);
 
+  // The "Video" dialog: the selected video, or `null` for a new one.
+  const [embedDialog, setEmbedDialog] = useState<{ current: Embed | null } | null>(null);
+  const answerEmbed = (embed: Embed | null) => {
+    const selected = embedDialog?.current ?? null;
+    setEmbedDialog(null);
+    if (embed === null) return;
+    if (selected === null) editor.commands.insertContent({ type: "embed", attrs: embed });
+    else editor.commands.updateAttributes("embed", embed);
+  };
+
   const answer = (reply: LinkAnswer) => {
     setLinkOpen(false);
     if (reply.action === "apply") {
@@ -370,6 +384,11 @@ export default function RichTextEditor(props: RichTextEditorProps) {
         });
         break;
       }
+      case "embed":
+        setEmbedDialog({
+          current: editor.isActive("embed") ? embedOf(editor.getAttributes("embed")) : null,
+        });
+        break;
     }
   };
 
@@ -437,6 +456,15 @@ export default function RichTextEditor(props: RichTextEditorProps) {
         schemes={schemes}
         onAnswer={answer}
       />
+      {controls.includes("embed") ? (
+        <EmbedDialog
+          id={`${props.id}-embed`}
+          open={embedDialog !== null}
+          current={embedDialog?.current ?? null}
+          onAnswer={answerEmbed}
+          finalFocus={() => editor.view.dom}
+        />
+      ) : null}
     </div>
   );
 }

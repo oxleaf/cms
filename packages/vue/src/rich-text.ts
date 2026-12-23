@@ -1,5 +1,6 @@
 import {
   toRichTextTree,
+  type EmbedValue,
   type RichTextDoc,
   type RichTextMarkType,
   type RichTextNodeType,
@@ -17,6 +18,7 @@ import {
   type VNode,
   type VNodeChild,
 } from "vue";
+import { OxleafEmbed } from "./embed.js";
 import { oxleafContext } from "./plugin.js";
 
 type Nodes = Partial<Record<RichTextNodeType, Component>>;
@@ -122,6 +124,13 @@ function nodeElement(
     }
     case "image":
       return h("img", { key, ...imageAttrs(attrs["asset"], imageTransform) });
+    case "embed": {
+      const embed = attrs["embed"] as EmbedValue;
+      const player = { embed, transform: imageTransform };
+      const caption = text(embed.caption);
+      if (caption === "") return h(OxleafEmbed, { key, ...player });
+      return h("figure", { key }, [h(OxleafEmbed, player), h("figcaption", caption)]);
+    }
   }
 }
 
@@ -168,7 +177,8 @@ function render(
  * Renders a rich text document inside `tag`, from a fixed map of elements, with
  * `data-oxleaf-field` when `field` is given. `nodes` and `marks`, then the plugin's maps, name
  * components that render a node or mark type instead: they get the prop `node` or `mark` and the
- * children as their default slot. Images use the transform `imageTransform` when the asset has it.
+ * children as their default slot. Images and the posters of videos use the transform
+ * `imageTransform` when the asset has it; a video is the player of `OxleafEmbed`.
  */
 export const RichText = defineComponent({
   name: "RichText",

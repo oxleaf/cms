@@ -243,7 +243,8 @@ export type RichTextBlock =
   | { type: "codeBlock"; attrs: { language: string | null }; content?: RichTextText[] }
   | { type: "horizontalRule" }
   | { type: "table"; content?: RichTextTableRow[] }
-  | RichTextImage;
+  | RichTextImage
+  | RichTextEmbed;
 
 export interface RichTextListItem {
   type: "listItem";
@@ -277,6 +278,12 @@ export interface RichTextImage {
   marks?: RichTextMark[];
 }
 
+/** A video, with the value an embed field has. */
+export interface RichTextEmbed {
+  type: "embed";
+  attrs: { embed: EmbedValue };
+}
+
 export type RichTextMark =
   | { type: "bold" | "italic" | "underline" | "strike" | "code" }
   | {
@@ -295,6 +302,7 @@ export type RichTextNodeType =
   | "horizontalRule"
   | "hardBreak"
   | "image"
+  | "embed"
   | "table"
   | "tableRow"
   | "tableHeader"

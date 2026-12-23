@@ -1,6 +1,8 @@
 // The rules of a rich text value on write, in the browser: its structure against the node table and
 // the field's profile, and the values of its link marks.
 
+import type { Problem } from "../types";
+import { checkEmbed } from "./embed";
 import { linkTargetProblem, parseLink } from "./link";
 import { hasControlCharacter, identifier, integer } from "./rules";
 
@@ -18,7 +20,7 @@ export interface RichTextProfile {
  */
 export type RichTextViolation =
   | { kind: "structure"; reason: string; at: string; allowed?: string }
-  | { kind: "rule"; key: string };
+  | { kind: "rule"; key: string; args?: Problem["args"] };
 
 type Group = "block" | "inline" | "none";
 type Content =
@@ -35,6 +37,7 @@ const NODES: Readonly<Record<string, { group: Group; content: Content }>> = {
   codeBlock: { group: "block", content: "texts" },
   horizontalRule: { group: "block", content: "nothing" },
   image: { group: "block", content: "nothing" },
+  embed: { group: "block", content: "nothing" },
   hardBreak: { group: "inline", content: "nothing" },
   text: { group: "inline", content: "nothing" },
 };
@@ -102,6 +105,13 @@ export function richTextViolation(
 
   const attributes = (type: string, object: Json, at: string): RichTextViolation | null => {
     const raw = object["attrs"];
+    if (type === "embed") {
+      const checked = isObject(raw) ? checkEmbed(raw) : "malformed";
+      if (checked === "malformed") return structure("invalid_attr", at);
+      if (checked === "provider") return { kind: "rule", key: "validation.embedProvider" };
+      const [problem] = checked.problems;
+      return problem === undefined ? null : { kind: "rule", ...problem };
+    }
     const withAttrs =
       type === "heading" || type === "orderedList" || type === "codeBlock" || type === "image";
     if (raw !== undefined && !isObject(raw))
@@ -250,11 +260,19 @@ export function richTextViolation(
   return node(value, "", 0, null);
 }
 
-/** Whether a rich text value is empty: no text node with a non-blank character and no image. */
+/** The attributes of every `embed` node of a rich text value, in document order. */
+export function richTextEmbeds(value: unknown): Json[] {
+  if (!isObject(value)) return [];
+  if (value["type"] === "embed") return isObject(value["attrs"]) ? [value["attrs"]] : [];
+  const children = value["content"];
+  return Array.isArray(children) ? children.flatMap(richTextEmbeds) : [];
+}
+
+/** Whether a rich text value is empty: no text node with a non-blank character, image or video. */
 export function richTextIsEmpty(value: unknown): boolean {
   const visit = (node: unknown): boolean => {
     if (!isObject(node)) return true;
-    if (node["type"] === "image") return false;
+    if (node["type"] === "image" || node["type"] === "embed") return false;
     if (
       node["type"] === "text" &&
       typeof node["text"] === "string" &&
@@ -268,7 +286,7 @@ export function richTextIsEmpty(value: unknown): boolean {
   return visit(value);
 }
 
-/** The page and asset link marks and image nodes of a rich text value. */
+/** The page and asset link marks, image nodes and posters of videos of a rich text value. */
 export function richTextReferences(value: unknown): { leaves: string[]; assets: string[] } {
   const leaves: string[] = [];
   const assets: string[] = [];
@@ -277,6 +295,11 @@ export function richTextReferences(value: unknown): { leaves: string[]; assets: 
     if (node["type"] === "image" && isObject(node["attrs"])) {
       const asset = identifier(node["attrs"]["asset"]);
       if (asset !== null && !assets.includes(asset)) assets.push(asset);
+    }
+    if (node["type"] === "embed" && isObject(node["attrs"])) {
+      const checked = checkEmbed(node["attrs"]);
+      const poster = typeof checked === "object" ? checked.poster : null;
+      if (poster !== null && !assets.includes(poster)) assets.push(poster);
     }
     const marks = node["marks"];
     if (Array.isArray(marks)) {

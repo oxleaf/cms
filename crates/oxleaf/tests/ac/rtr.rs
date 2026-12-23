@@ -468,6 +468,7 @@ fn ac_rtr_20_resolve_and_to_html_give_the_shared_vectors() {
             "attribute-coercion",
             "escaping",
             "empty-doc",
+            "embed",
         ],
     );
     for case in &cases {
@@ -479,6 +480,10 @@ fn ac_rtr_20_resolve_and_to_html_give_the_shared_vectors() {
         };
 
         assert_eq!(json_of(&doc), case["resolved"], "case {}", case["name"]);
+        // A video: each renderer has its own player.
+        if case["html"].is_null() {
+            continue;
+        }
         assert_eq!(
             doc.to_html(&options),
             case["html"].as_str().unwrap_or_default(),
@@ -542,4 +547,31 @@ async fn ac_rtr_15_an_image_of_a_trashed_asset_or_a_document_is_dropped() {
         .collect();
     assert_eq!(images.len(), 1, "{resolved:#}");
     assert_eq!(images[0]["attrs"]["asset"]["id"], id("asset.teamAda"));
+}
+
+#[test]
+fn ac_rtr_22_a_video_without_a_player_is_a_link_to_its_page() {
+    let embed = |members: Value| {
+        let mut embed = json!({
+            "provider": "vimeo", "id": "76979871", "url": "https://vimeo.com/76979871", "title": ""
+        });
+        for (name, value) in members.as_object().expect("members") {
+            embed[name] = value.clone();
+        }
+        json!({ "type": "embed", "attrs": embed })
+    };
+    let stored = doc(json!([
+        embed(json!({ "title": "A <b>", "caption": "C & D" })),
+        embed(json!({})),
+        embed(json!({ "url": "javascript:alert(1)" }))
+    ]));
+
+    let html = resolve(&stored).to_html(&RenderOptions::default());
+
+    assert_eq!(
+        html,
+        "<figure><p><a href=\"https://vimeo.com/76979871\">A &lt;b&gt;</a></p>\
+         <figcaption>C &amp; D</figcaption></figure>\
+         <p><a href=\"https://vimeo.com/76979871\">https://vimeo.com/76979871</a></p>"
+    );
 }

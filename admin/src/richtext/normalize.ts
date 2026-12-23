@@ -1,6 +1,7 @@
 // The canonical form of a rich text document, as the server writes it, for comparing two values;
 // and the link of a `link` mark reduced to the members of its type. Pure: no editor code.
 
+import { embedOf } from "../form/embed";
 import { DEFAULT_MARK_ORDER } from "./profile";
 
 type Json = Record<string, unknown>;
@@ -88,6 +89,8 @@ function attributes(type: string, attrs: unknown): Json | null {
           typeof asset === "string" && UUID.test(asset) ? asset.toLowerCase() : (asset ?? null),
       };
     }
+    case "embed":
+      return { ...(embedOf(raw) ?? raw) };
     default:
       return null;
   }
@@ -213,13 +216,13 @@ export function withLinkObjects<T>(doc: T): T {
   return visit(doc) as T;
 }
 
-/** Whether a document has no text and no leaf node (an image, a hard break, a rule). */
+/** Whether a document has no text and no leaf node (an image, a video, a hard break, a rule). */
 export function isBlankDoc(doc: unknown): boolean {
   const visit = (value: unknown): boolean => {
     if (!isObject(value)) return true;
     const type = value["type"];
     if (type === "text") return typeof value["text"] !== "string" || value["text"] === "";
-    if (type === "image" || type === "hardBreak" || type === "horizontalRule") return false;
+    if (["image", "embed", "hardBreak", "horizontalRule"].includes(String(type))) return false;
     const children = value["content"];
     return Array.isArray(children) ? (children as unknown[]).every(visit) : true;
   };

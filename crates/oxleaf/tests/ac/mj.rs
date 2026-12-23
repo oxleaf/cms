@@ -525,9 +525,12 @@ impl PropsExtension for EmbedExtension {
                 "transforms": { "card": { "src": "/c.jpg", "width": 600, "height": 338,
                     "sources": [{ "type": "image/jpeg", "srcset": "/c.jpg 600w" }] } }
             });
+            let mut captioned = poster.clone();
+            captioned["caption"] = json!("On <stage>");
             Ok(Map::from_iter([
                 ("players".to_owned(), Value::Array(embeds)),
                 ("poster".to_owned(), poster),
+                ("captioned".to_owned(), captioned),
             ]))
         })
     }
@@ -621,6 +624,31 @@ async fn ac_mj_20_the_embed_helper_shows_the_poster_and_the_title_in_its_frame()
         document.ends_with("</svg><span>Launch &quot;day&quot;</span></a>"),
         "{document}"
     );
+}
+
+#[laravel::test]
+async fn ac_mj_22_a_video_in_rich_text_is_the_player_with_its_caption() {
+    let doc = "{% set doc = {'type': 'doc', 'content': [\
+        {'type': 'embed', 'attrs': {'embed': data.poster}},\
+        {'type': 'embed', 'attrs': {'embed': data.captioned}},\
+        {'type': 'embed', 'attrs': {'embed': {'provider': 'x'}}}]} %}";
+    let player = "{{ oxleaf_embed(data.poster, transform=\"card\") }}";
+    let expected = embed_page(player).await;
+    let html = embed_page(&format!(
+        "{doc}{{{{ doc|oxleaf_richtext(image_transform=\"card\") }}}}"
+    ))
+    .await;
+    let asked = embed_page(&format!(
+        "{doc}{{{{ doc|oxleaf_richtext(consent_url=\"/cookies\") }}}}"
+    ))
+    .await;
+
+    assert_eq!(
+        html,
+        format!("{expected}<figure>{expected}<figcaption>On &lt;stage&gt;</figcaption></figure>")
+    );
+    assert!(!asked.contains("youtube-nocookie"), "{asked}");
+    assert_eq!(asked.matches("/cookies").count(), 2, "{asked}");
 }
 
 #[laravel::test]

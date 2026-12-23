@@ -1,7 +1,7 @@
-//! Merge a recent resolution into a write at known embed fields only. Other objects,
-//! including rich text and arbitrary JSON, are never interpreted as video URLs.
+//! Merge a recent resolution into a write at known embeds only: embed fields and the `embed` nodes
+//! of rich text. Other objects, including arbitrary JSON, are never interpreted as video URLs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use laravel::cache;
 use serde_json::{Value, json};
@@ -10,48 +10,80 @@ use super::{CopyEmbedPoster, Snapshot, cache_key};
 use crate::action::{ActionCx, Error, Handle};
 use crate::auth::Capability;
 use crate::id::LeafId;
-use crate::schema::{FieldPath, Fields, PosterSource, embed::parse};
+use crate::schema::document::refs::EmbedField;
+use crate::schema::document::rich_text;
+use crate::schema::embed::{Parsed, parse};
+use crate::schema::{FieldPath, Fields, PosterSource};
+
+/// The members a write may change. Everything else about a video comes from its resolution.
+const WRITABLE: [&str; 5] = ["url", "start", "title", "caption", "poster"];
 
 /// One copy per video in a draft, even if several blocks use it.
 #[derive(Default)]
 pub(crate) struct Posters(BTreeMap<(String, String), Vec<FieldPath>>);
 
 impl Posters {
+    /// `fields` are the fields with videos of `input`, `stored_fields` those of `stored`.
     pub(crate) async fn prepare(
         &mut self,
         input: &mut Fields,
+        fields: &[EmbedField],
         stored: Option<&Fields>,
-        paths: &[FieldPath],
+        stored_fields: &[EmbedField],
     ) -> Result<(), Error> {
-        let mut videos = BTreeMap::new();
-        for path in paths {
-            let Some(value) = at(input, path) else {
-                continue;
-            };
-            if let Some(video) = value.get("url").and_then(Value::as_str).and_then(parse) {
-                videos
-                    .entry(cache_key(&video))
-                    .or_insert_with(Vec::new)
-                    .push(path);
-            }
-        }
+        let videos: BTreeSet<String> = fields
+            .iter()
+            .flat_map(|field| embeds_at(input, field))
+            .filter_map(video_of)
+            .map(|video| cache_key(&video))
+            .collect();
         if videos.is_empty() {
             return Ok(());
         }
         // An unavailable cache leaves the same offline defaults as an unresolved video.
-        let results: Vec<Option<Snapshot>> = cache::many(videos.keys()).await.unwrap_or_default();
-        for (index, (key, paths)) in videos.into_iter().enumerate() {
-            let snapshot = results.get(index).and_then(Option::as_ref);
-            for path in paths {
-                let previous = stored.and_then(|fields| at(fields, path));
-                let Some(raw) = at_mut(input, path) else {
+        let results: Vec<Option<Snapshot>> = cache::many(videos.iter()).await.unwrap_or_default();
+        let snapshots: BTreeMap<String, Snapshot> = videos
+            .into_iter()
+            .zip(results)
+            .filter_map(|(key, snapshot)| Some((key, snapshot?)))
+            .collect();
+        let everywhere: Vec<&Value> = stored.map_or_else(Vec::new, |stored| {
+            stored_fields
+                .iter()
+                .flat_map(|field| embeds_at(stored, field))
+                .collect()
+        });
+        for field in fields {
+            let mut before = stored
+                .map(|stored| embeds_at(stored, field))
+                .unwrap_or_default();
+            let Some(value) = at_mut(input, &field.path) else {
+                continue;
+            };
+            let given = if field.rich_text {
+                rich_text::embeds_mut(value)
+            } else {
+                vec![value]
+            };
+            // A repeated video stays the one it was, so that a new one cannot take its place.
+            let (repeated, given): (Vec<_>, Vec<_>) =
+                given.into_iter().partition(|raw| before.contains(&&**raw));
+            before.retain(|old| !repeated.iter().any(|raw| *old == &**raw));
+            for raw in given {
+                let Some(video) = video_of(raw) else {
                     continue;
                 };
-                if let Some(fetched_at) = prepare_value(raw, previous, snapshot)? {
-                    self.0
-                        .entry((key.clone(), fetched_at))
-                        .or_default()
-                        .push(path.clone());
+                let previous = same_video(raw, &video, &before).map(|index| before.remove(index));
+                let known = previous.or_else(|| {
+                    same_video(raw, &video, &everywhere).map(|index| everywhere[index])
+                });
+                let key = cache_key(&video);
+                let snapshot = snapshots.get(&key);
+                if let Some(fetched_at) = prepare_value(raw, &video, previous, known, snapshot)? {
+                    let paths = self.0.entry((key, fetched_at)).or_default();
+                    if !paths.contains(&field.path) {
+                        paths.push(field.path.clone());
+                    }
                 }
             }
         }
@@ -110,86 +142,154 @@ impl Posters {
     }
 }
 
-/// A repeated read form can carry unchanged server members. Only the URL, title and
-/// poster are writable. In particular, changing the URL cannot carry over an old video's data.
+/// The embeds a field of a document holds.
+fn embeds_at<'f>(fields: &'f Fields, field: &EmbedField) -> Vec<&'f Value> {
+    match at(fields, &field.path) {
+        Some(value) if field.rich_text => rich_text::embeds(value),
+        Some(value) => vec![value],
+        None => Vec::new(),
+    }
+}
+
+/// The embeds a stored field's value holds: the value of an embed field, or the attributes of the
+/// `embed` nodes of a rich text. Only for a stored value, whose form tells the two apart.
+pub(super) fn embeds(value: &Value) -> Vec<&Value> {
+    if is_rich_text(value) {
+        rich_text::embeds(value)
+    } else {
+        vec![value]
+    }
+}
+
+pub(super) fn embeds_mut(value: &mut Value) -> Vec<&mut Value> {
+    if is_rich_text(value) {
+        rich_text::embeds_mut(value)
+    } else {
+        vec![value]
+    }
+}
+
+fn is_rich_text(value: &Value) -> bool {
+    value.get("type").and_then(Value::as_str) == Some("doc")
+}
+
+pub(super) fn video_of(embed: &Value) -> Option<Parsed> {
+    embed.get("url").and_then(Value::as_str).and_then(parse)
+}
+
+/// The place among `stored` of the same video: the one with the metadata that the write names, else
+/// the first.
+fn same_video(raw: &Value, video: &Parsed, stored: &[&Value]) -> Option<usize> {
+    let url = video.url();
+    let find = |named: bool| {
+        stored
+            .iter()
+            .position(|old| old["url"] == url && (!named || old["fetched_at"] == raw["fetched_at"]))
+    };
+    find(true).or_else(|| find(false))
+}
+
+/// A repeated read form can carry unchanged server members. Only the [`WRITABLE`] ones can change.
+/// In particular, changing the URL cannot carry over an old video's data. `fetched_at` says which
+/// metadata the write is based on: the stored one stays when the write repeats it, and any other
+/// write takes the latest resolution.
+///
+/// `previous` is the stored video in this place, whose title, caption, start and poster stay when
+/// the write leaves them out. `known` is that one or else the same video elsewhere in the document:
+/// a video that moved or was copied keeps its metadata, also when its resolution has expired.
 fn prepare_value(
     raw: &mut Value,
+    video: &Parsed,
     previous: Option<&Value>,
+    known: Option<&Value>,
     snapshot: Option<&Snapshot>,
 ) -> Result<Option<String>, Error> {
-    if previous == Some(raw) {
-        return Ok(None);
-    }
-    let Some(video) = raw.get("url").and_then(Value::as_str).and_then(parse) else {
-        return Ok(None);
-    };
-    let previous = previous.filter(|old| old["url"] == video.url());
     let Some(object) = raw.as_object() else {
         return Ok(None);
     };
     for (name, value) in object {
-        if !matches!(name.as_str(), "url" | "title" | "poster")
-            && previous.and_then(|v| v.get(name)) != Some(value)
+        if !WRITABLE.contains(&name.as_str())
+            && name != "fetched_at"
+            && known.and_then(|old| old.get(name)) != Some(value)
         {
             return Err(Error::invalid_input(
                 "/fields",
                 "read_only",
-                "Write only the video url, title and poster.",
+                "Write only the video url, start, title, caption and poster.",
             ));
         }
     }
-    let old = previous.and_then(|v| crate::schema::document::read::embed(v).flatten());
-    let info = snapshot.and_then(|s| s.info.as_ref());
-    let mut value = snapshot
-        .map(|s| s.value(&video).write())
-        .or_else(|| previous.cloned())
-        .unwrap_or_else(|| json!({}));
+    let old = previous.and_then(|old| crate::schema::document::read::embed(old).flatten());
+    // Giving up a custom poster asks for the provider's, which only a resolution has.
+    let drops_custom = object.get("poster").is_some_and(Value::is_null)
+        && old
+            .as_ref()
+            .and_then(|old| old.poster)
+            .is_some_and(|poster| poster.source == PosterSource::Custom);
+    let repeats = known
+        .map(|old| &old["fetched_at"])
+        .is_some_and(|at| !at.is_null() && object.get("fetched_at") == Some(at));
+    let snapshot = snapshot.filter(|_| !repeats || drops_custom);
+    let mut value = match (snapshot, known) {
+        (Some(snapshot), _) => snapshot.value(video).write(),
+        (None, Some(known)) => {
+            let mut value = known.clone();
+            value["title"] = json!("");
+            value["caption"] = Value::Null;
+            value
+        }
+        (None, None) => json!({}),
+    };
     value["url"] = object["url"].clone();
     if let Some(stored) = &old {
         value["caption"] = json!(stored.caption);
-        value["start"] = json!(video.start.or(stored.start));
         value["title"] = json!(stored.title);
     }
-    if let Some(title) = object.get("title") {
-        value["title"] = title.clone();
-    }
-    let old_poster = old.and_then(|v| v.poster);
-    let custom = old_poster.filter(|p| p.source == PosterSource::Custom);
-    let copied = snapshot.and_then(|s| s.poster);
-    let supplied = object.get("poster");
-    match supplied {
-        Some(poster) if poster.get("source").and_then(Value::as_str) == Some("provider") => {
-            let trusted = crate::schema::document::references::poster_input(poster)
-                .is_some_and(|p| Some(p) == old_poster || Some(p.asset) == copied);
-            if !trusted {
-                return Err(Error::invalid_input(
-                    "/fields",
-                    "read_only",
-                    "Use an image asset ID for a custom poster.",
-                ));
-            }
-            // The import applies only the new local reference. A second editor may
-            // have refreshed the provider metadata since this particular draft was saved.
-            if let Some(old) = previous
-                && old.get("poster") != Some(poster)
-            {
-                value = old.clone();
-            }
-            value["poster"] = poster.clone();
+    for name in ["title", "caption"] {
+        if let Some(given) = object.get(name) {
+            value[name] = given.clone();
         }
-        Some(poster) => value["poster"] = poster.clone(),
-        None if custom.is_some() => value["poster"] = json!(custom),
-        None if copied.is_none() => value["poster"] = json!(old_poster),
-        None => {}
     }
-    let has_custom = !value["poster"].is_null() && value["poster"]["source"] != "provider";
-    let pending = snapshot.filter(|_| {
-        !has_custom
+    // A start in the URL wins over a repeated one, not over another one.
+    let given = object.get("start").filter(|start| {
+        video.start.is_none() || previous.and_then(|v| v.get("start")) != Some(start)
+    });
+    value["start"] = given.cloned().unwrap_or_else(|| {
+        let stored = old.as_ref().and_then(|stored| stored.start);
+        json!(video.start.or(stored))
+    });
+
+    let stored_poster = old.and_then(|stored| stored.poster);
+    let copied = snapshot.and_then(|snapshot| snapshot.poster);
+    let given = object.get("poster");
+    match given {
+        Some(poster) if !poster.is_null() => value["poster"] = poster.clone(),
+        // Without a poster of its own the video has the provider's; `null` drops a custom one.
+        _ => {
+            let kept = stored_poster.filter(|poster| match poster.source {
+                PosterSource::Custom => given.is_none(),
+                PosterSource::Provider => copied.is_none(),
+            });
+            if let Some(kept) = kept {
+                value["poster"] = json!(kept);
+            } else if copied.is_none() {
+                value["poster"] = Value::Null;
+            }
+        }
+    }
+    let poster = &value["poster"];
+    // A copy of another item's video brings its provider poster along: nothing to import.
+    let has_own = !poster.is_null() && (poster["source"] != "provider" || previous.is_none());
+    let pending = snapshot.filter(|snapshot| {
+        !has_own
             && copied.is_none()
-            && info.is_some_and(|v| video.provider == "youtube" || v.thumbnail.is_some())
+            && snapshot
+                .info
+                .as_ref()
+                .is_some_and(|info| video.provider == "youtube" || info.thumbnail.is_some())
     });
     *raw = value;
-    Ok(pending.map(|s| crate::time::wire(s.fetched_at)))
+    Ok(pending.map(|snapshot| crate::time::wire(snapshot.fetched_at)))
 }
 
 /// A block or list item is located by UID, so reordering it never retargets a job.

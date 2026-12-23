@@ -29,7 +29,7 @@ use crate::attr::{FieldAttrs, Number};
 use crate::message;
 
 /// The features that `allow(...)` and `deny(...)` name.
-pub(crate) const FEATURES: [&str; 14] = [
+pub(crate) const FEATURES: [&str; 15] = [
     "bold",
     "italic",
     "link",
@@ -44,6 +44,7 @@ pub(crate) const FEATURES: [&str; 14] = [
     "code_block",
     "horizontal_rule",
     "image",
+    "embed",
 ];
 
 /// The derive a field belongs to.

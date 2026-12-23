@@ -77,6 +77,7 @@ export type ControlName =
   | (typeof HEADINGS)[number]
   | "link"
   | "image"
+  | "embed"
   | "hardBreak";
 
 /** List items are created with their list. Every configurable feature has a control. */
@@ -90,6 +91,7 @@ export function controlsOf(profile: RichTextProfile): ControlName[] {
   controls.push(...NODES.filter((node) => profile.nodes.includes(node)));
   if (profile.marks.includes("link")) controls.push("link");
   if (profile.nodes.includes("image")) controls.push("image");
+  if (profile.nodes.includes("embed")) controls.push("embed");
   if (profile.nodes.includes("hardBreak")) controls.push("hardBreak");
   return controls;
 }
