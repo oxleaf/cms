@@ -1,4 +1,4 @@
-import { idKey, isObject, own, string, type JsonObject } from "../json.js";
+import { idKey, isObject, nonEmpty, own, string, type JsonObject } from "../json.js";
 import type { LinkedAsset, PreviewRefs, RichTextDoc } from "../types.js";
 import { pageHref, sanitizeUrl, telHref } from "../url.js";
 import { normalizeDoc } from "./normalize.js";
@@ -56,6 +56,52 @@ export function assetLink(
   return href === null || asset === undefined ? undefined : { href, asset };
 }
 
+/** `width/height`, two whole numbers from 1 to 10,000 without leading zeros. */
+function isAspectRatio(text: string): boolean {
+  const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(text);
+  return match !== null && Number(match[1]) <= 10_000 && Number(match[2]) <= 10_000;
+}
+
+/**
+ * The props of a stored embed, of a field or of an embed node: its read form with the poster from
+ * `refs`, as the server maps it.
+ */
+export function embedValue(refs: PreviewRefs, value: unknown): JsonObject | undefined {
+  if (!isObject(value)) return undefined;
+  const text = (key: string) => string(own(value, key));
+  const count = (key: string): number | null => {
+    const number = own(value, key);
+    return typeof number === "number" &&
+      Number.isInteger(number) &&
+      number >= 0 &&
+      number <= 4_294_967_295
+      ? number
+      : null;
+  };
+  const provider = text("provider");
+  const id = nonEmpty(text("id"));
+  const url = nonEmpty(text("url"));
+  if ((provider !== "youtube" && provider !== "vimeo") || id === undefined || url === undefined) {
+    return undefined;
+  }
+  const ratio = text("aspect_ratio");
+  const status = text("status");
+  const poster = own(value, "poster");
+  return {
+    provider,
+    id,
+    url,
+    start: count("start"),
+    hash: nonEmpty(text("hash")) ?? null,
+    title: text("title") ?? "",
+    caption: nonEmpty(text("caption")) ?? null,
+    aspect_ratio: ratio !== undefined && isAspectRatio(ratio) ? ratio : "16/9",
+    duration: count("duration"),
+    poster: isObject(poster) ? (refAsset(refs, own(poster, "asset")) ?? null) : null,
+    status: status === "ok" || status === "unavailable" ? status : "pending",
+  };
+}
+
 function link(refs: PreviewRefs, attrs: unknown): JsonObject | undefined {
   if (!isObject(attrs)) return undefined;
   const text = (key: string) => string(own(attrs, key));
@@ -101,9 +147,10 @@ function link(refs: PreviewRefs, attrs: unknown): JsonObject | undefined {
 
 /**
  * Resolves a stored rich text value with the given references, as the server does: known nodes,
- * marks and attributes only, page and asset links and images looked up in `refs`. A link that does
- * not resolve loses its mark and keeps its text; an image that does not resolve to an image asset
- * is dropped. A value that is not a document gives null. It never throws.
+ * marks and attributes only, page and asset links, images and the posters of videos looked up in
+ * `refs`. A link that does not resolve loses its mark and keeps its text; an image that does not
+ * resolve to an image asset is dropped, and so is an embed that names no video. A value that is
+ * not a document gives null. It never throws.
  */
 export function resolveRichText(stored: unknown, refs: PreviewRefs): RichTextDoc | null {
   const doc = normalizeDoc(stored, {
@@ -112,6 +159,7 @@ export function resolveRichText(stored: unknown, refs: PreviewRefs): RichTextDoc
       const asset = refAsset(refs, own(attrs, "asset"));
       return own(asset, "kind") === "image" ? asset : undefined;
     },
+    embed: (attrs) => embedValue(refs, attrs),
   });
   return (doc as RichTextDoc | undefined) ?? null;
 }

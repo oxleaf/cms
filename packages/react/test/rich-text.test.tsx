@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test } from "vitest";
 import { renderToString } from "react-dom/server";
-import { RichText, type RichTextDoc } from "@oxleaf/react";
-import { richTextCases } from "../../core/test/fixtures/vectors.ts";
+import { OxleafEmbed, RichText, type RichTextDoc } from "@oxleaf/react";
+import { richTextHtmlCases } from "../../core/test/fixtures/vectors.ts";
+import { video } from "../../core/test/fixtures/embeds.ts";
 import { hostileDoc, imageAsset } from "../../core/test/fixtures/props.ts";
 import { TestImage, TestLink, received } from "./fixtures/components.tsx";
 import { cleanup, render } from "./fixtures/render.tsx";
@@ -20,8 +21,8 @@ function parse(html: string): Node[] {
 }
 
 test("AC-REACT-05 RichText renders the DOM of the HTML of every vector", () => {
-  expect(richTextCases.length).toBeGreaterThan(0);
-  for (const vector of richTextCases) {
+  expect(richTextHtmlCases.length).toBeGreaterThan(0);
+  for (const vector of richTextHtmlCases) {
     const { container } = render(
       <RichText doc={vector.resolved} imageTransform={vector.image_transform ?? undefined} />,
     );
@@ -103,4 +104,24 @@ test("AC-REACT-08 a hostile document renders without unsafe elements or attribut
   expect(html).toContain("Title");
   expect(unsafe(parse(html)[0] as Element)).toEqual([]);
   expect(html).not.toMatch(/<(iframe|script|a)[\s>]/);
+});
+
+test("AC-REACT-21 a video is the player of OxleafEmbed, in a figure when it has a caption", () => {
+  const plain = { ...video, caption: null };
+  const doc: RichTextDoc = {
+    type: "doc",
+    content: [
+      { type: "embed", attrs: { embed: plain } },
+      { type: "embed", attrs: { embed: { ...video, caption: "On stage" } } },
+      { type: "embed", attrs: { embed: { ...video, id: "short", caption: "Nothing" } } },
+    ],
+  };
+
+  const { container } = render(<RichText doc={doc} imageTransform="card" />);
+  const player = render(<OxleafEmbed embed={plain} transform="card" />).container.innerHTML;
+
+  expect(container.firstElementChild?.innerHTML).toBe(
+    `${player}<figure>${player}<figcaption>On stage</figcaption></figure>`,
+  );
+  expect(container.querySelector("iframe")).toBeNull();
 });

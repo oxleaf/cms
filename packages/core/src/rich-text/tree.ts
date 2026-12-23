@@ -1,5 +1,7 @@
+import { embedMarkup } from "../embed.js";
 import { deepEqual, isObject, own, string, type JsonObject } from "../json.js";
 import type {
+  EmbedValue,
   RichTextDoc,
   RichTextMarkType,
   RichTextNodeType,
@@ -101,8 +103,8 @@ class TreeBuilder {
  * The element structure of a rich text document as a tree, for a renderer that creates elements
  * from it. Marks wrap their run as tree nodes, nested the way an HTML serializer nests them, and
  * every node carries a stable key. The document is checked again on the way: unknown or misplaced
- * nodes, unknown marks and attributes, link marks whose `href` is not a safe link and images
- * without an image asset are left out. A value that is not a document gives `[]`. It never throws
+ * nodes, unknown marks and attributes, link marks whose `href` is not a safe link, images without
+ * an image asset and embeds without a video are left out. A value that is not a document gives `[]`. It never throws
  * and does not resolve references.
  */
 export function toRichTextTree(doc: RichTextDoc | null | undefined): RichTextTreeNode[] {
@@ -112,6 +114,10 @@ export function toRichTextTree(doc: RichTextDoc | null | undefined): RichTextTre
       image: (attrs) => {
         const asset = own(attrs, "asset");
         return own(asset, "kind") === "image" ? asset : undefined;
+      },
+      embed: (attrs) => {
+        const embed = own(attrs, "embed");
+        return embedMarkup(embed as EmbedValue) === null ? undefined : embed;
       },
     });
     if (normalized === undefined) return [];

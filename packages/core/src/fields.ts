@@ -1,6 +1,13 @@
 import { deriveSeo } from "./head.js";
-import { define, isObject, own, string, uidText, type JsonObject } from "./json.js";
-import { assetLink, refAsset, refFullLeaf, refLeaf, resolveRichText } from "./rich-text/resolve.js";
+import { define, isObject, nonEmpty, own, string, uidText, type JsonObject } from "./json.js";
+import {
+  assetLink,
+  embedValue,
+  refAsset,
+  refFullLeaf,
+  refLeaf,
+  resolveRichText,
+} from "./rich-text/resolve.js";
 import type {
   FieldPlan,
   LeafData,
@@ -13,17 +20,6 @@ import { pageHref, sanitizeUrl, telHref, validSuffix } from "./url.js";
 
 function elements(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
-}
-
-function nonEmpty(value: unknown): string | undefined {
-  const text = string(value);
-  return text === undefined || text === "" ? undefined : text;
-}
-
-/** `width/height`, two whole numbers from 1 to 10,000 without leading zeros. */
-function isAspectRatio(text: string): boolean {
-  const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(text);
-  return match !== null && Number(match[1]) <= 10_000 && Number(match[2]) <= 10_000;
 }
 
 class Mapper {
@@ -66,7 +62,7 @@ class Mapper {
       case "link":
         return this.link(value) ?? null;
       case "embed":
-        return this.embed(value) ?? null;
+        return embedValue(this.refs, value) ?? null;
       case "rich-text":
         return value === undefined ? null : resolveRichText(value, this.refs);
       case "blocks":
@@ -97,43 +93,6 @@ class Mapper {
     const plans = own(this.plan.blocks, type);
     if (!Array.isArray(plans)) return undefined;
     return { _uid: uid, _type: type, ...this.map(plans as FieldPlan[], block) };
-  }
-
-  /** An embed's props: its read form with the poster from `refs`, as `map_fields` maps it. */
-  private embed(value: unknown): JsonObject | undefined {
-    if (!isObject(value)) return undefined;
-    const text = (key: string) => string(own(value, key));
-    const count = (key: string): number | null => {
-      const number = own(value, key);
-      return typeof number === "number" &&
-        Number.isInteger(number) &&
-        number >= 0 &&
-        number <= 4_294_967_295
-        ? number
-        : null;
-    };
-    const provider = text("provider");
-    const id = nonEmpty(text("id"));
-    const url = nonEmpty(text("url"));
-    if ((provider !== "youtube" && provider !== "vimeo") || id === undefined || url === undefined) {
-      return undefined;
-    }
-    const ratio = text("aspect_ratio");
-    const status = text("status");
-    const poster = own(value, "poster");
-    return {
-      provider,
-      id,
-      url,
-      start: count("start"),
-      hash: nonEmpty(text("hash")) ?? null,
-      title: text("title") ?? "",
-      caption: nonEmpty(text("caption")) ?? null,
-      aspect_ratio: ratio !== undefined && isAspectRatio(ratio) ? ratio : "16/9",
-      duration: count("duration"),
-      poster: isObject(poster) ? (refAsset(this.refs, own(poster, "asset")) ?? null) : null,
-      status: status === "ok" || status === "unavailable" ? status : "pending",
-    };
   }
 
   private link(value: unknown): JsonObject | undefined {

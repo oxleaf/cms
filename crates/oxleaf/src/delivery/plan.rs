@@ -218,6 +218,27 @@ pub fn map_fields(plan: &PropsPlan, fields: &Map<String, Value>, refs: &Resolved
     Mapper { plan, refs }.map(&plan.root, fields)
 }
 
+/// The props of a stored embed, of a field or of an `embed` node in rich text: its read form with
+/// the poster from `refs`; `None` when it does not read.
+pub(super) fn embed_props(value: &Value, refs: &ResolvedRefs) -> Option<EmbedProps> {
+    let embed = crate::schema::document::read::embed(value)??;
+    Some(EmbedProps {
+        poster: embed
+            .poster
+            .and_then(|poster| refs.assets.get(&poster.asset).cloned()),
+        status: embed.status.wire().to_owned(),
+        provider: embed.provider,
+        id: embed.id,
+        url: embed.url,
+        start: embed.start,
+        hash: embed.hash,
+        title: embed.title,
+        caption: embed.caption,
+        aspect_ratio: embed.aspect_ratio,
+        duration: embed.duration,
+    })
+}
+
 struct Mapper<'a> {
     plan: &'a PropsPlan,
     refs: &'a ResolvedRefs,
@@ -263,7 +284,8 @@ impl Mapper<'_> {
             FieldType::Asset => PropValue::Asset(value.and_then(|id| self.asset(id)).cloned()),
             FieldType::Link => PropValue::Link(value.and_then(|link| self.link(link))),
             FieldType::Embed => {
-                PropValue::Embed(value.and_then(|embed| self.embed(embed)).map(Box::new))
+                let embed = value.and_then(|embed| embed_props(embed, self.refs));
+                PropValue::Embed(embed.map(Box::new))
             }
             FieldType::RichText => {
                 PropValue::RichText(value.and_then(|doc| richtext::resolve(doc, self.refs)))
@@ -304,26 +326,6 @@ impl Mapper<'_> {
     fn asset(&self, id: &Value) -> Option<&AssetRef> {
         let id: AssetId = id.as_str()?.parse().ok()?;
         self.refs.assets.get(&id)
-    }
-
-    /// An embed's props: its read form with the poster from `refs`; `None` when it does not read.
-    fn embed(&self, value: &Value) -> Option<EmbedProps> {
-        let embed = crate::schema::document::read::embed(value)??;
-        Some(EmbedProps {
-            poster: embed
-                .poster
-                .and_then(|poster| self.refs.assets.get(&poster.asset).cloned()),
-            status: embed.status.wire().to_owned(),
-            provider: embed.provider,
-            id: embed.id,
-            url: embed.url,
-            start: embed.start,
-            hash: embed.hash,
-            title: embed.title,
-            caption: embed.caption,
-            aspect_ratio: embed.aspect_ratio,
-            duration: embed.duration,
-        })
     }
 
     fn struct_plan(&self, field: &FieldPlan) -> &[FieldPlan] {

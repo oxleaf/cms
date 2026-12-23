@@ -2197,5 +2197,138 @@
     },
     "image_transform": null,
     "html": "<p><a href=\"/files/prices.pdf\" target=\"_blank\" rel=\"noopener noreferrer\">Price list</a><a href=\"/nl/contact#prices\" target=\"_blank\" rel=\"noopener noreferrer\">Details</a><a href=\"#top\">Top</a>Missing</p>"
+  },
+  {
+    "name": "embed",
+    "stored": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "embed",
+          "attrs": {
+            "provider": "youtube",
+            "id": "dQw4w9WgXcQ",
+            "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "start": 90,
+            "hash": null,
+            "title": "Launch",
+            "caption": "On stage",
+            "aspect_ratio": "16/9",
+            "duration": 212,
+            "poster": {
+              "asset": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+              "source": "provider"
+            },
+            "status": "ok",
+            "fetched_at": "2026-12-02T09:00:00Z"
+          }
+        },
+        {
+          "type": "embed",
+          "attrs": {
+            "provider": "dailymotion",
+            "id": "x",
+            "url": "https://x.test"
+          }
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "embed",
+              "attrs": {
+                "provider": "youtube",
+                "id": "dQw4w9WgXcQ",
+                "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                "start": 90,
+                "hash": null,
+                "title": "Launch",
+                "caption": "On stage",
+                "aspect_ratio": "16/9",
+                "duration": 212,
+                "poster": {
+                  "asset": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                  "source": "provider"
+                },
+                "status": "ok",
+                "fetched_at": "2026-12-02T09:00:00Z"
+              }
+            },
+            {
+              "type": "text",
+              "text": "a"
+            }
+          ]
+        }
+      ]
+    },
+    "refs": {
+      "leaves": {},
+      "assets": {
+        "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb": {
+          "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "filename": "stage.jpg",
+          "media_type": "image/jpeg",
+          "size": 1024,
+          "title": "",
+          "kind": "image",
+          "url": "/files/stage.jpg",
+          "width": 1280,
+          "height": 720,
+          "alt": "A stage",
+          "credit": "",
+          "focal_point": null,
+          "transforms": {}
+        }
+      }
+    },
+    "resolved": {
+      "type": "doc",
+      "content": [
+        {
+          "type": "embed",
+          "attrs": {
+            "embed": {
+              "provider": "youtube",
+              "id": "dQw4w9WgXcQ",
+              "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+              "start": 90,
+              "hash": null,
+              "title": "Launch",
+              "caption": "On stage",
+              "aspect_ratio": "16/9",
+              "duration": 212,
+              "poster": {
+                "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+                "filename": "stage.jpg",
+                "media_type": "image/jpeg",
+                "size": 1024,
+                "title": "",
+                "kind": "image",
+                "url": "/files/stage.jpg",
+                "width": 1280,
+                "height": 720,
+                "alt": "A stage",
+                "credit": "",
+                "focal_point": null,
+                "transforms": {}
+              },
+              "status": "ok"
+            }
+          }
+        },
+        {
+          "type": "paragraph",
+          "content": [
+            {
+              "type": "text",
+              "text": "a"
+            }
+          ]
+        }
+      ]
+    },
+    "image_transform": null,
+    "html": null
   }
 ]

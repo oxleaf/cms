@@ -133,17 +133,28 @@ fn block_attrs(block: &Json) -> String {
     }
 }
 
-/// `value|oxleaf_richtext`, `value|oxleaf_richtext(image_transform="card")`: the HTML of a rich text
-/// value.
+/// `value|oxleaf_richtext`, `value|oxleaf_richtext(image_transform="card", consent_url=none)`: the
+/// HTML of a rich text value. A video in it is the player of `oxleaf_embed`, whose poster has the
+/// images' transform and whose `consent_url` is the one given here.
 #[allow(
     clippy::needless_pass_by_value,
     reason = "minijinja passes keyword arguments by value"
 )]
 fn richtext(value: Value, image_transform: Option<String>, kwargs: Kwargs) -> Result<Value, Error> {
     let image_transform = keyword(&kwargs, "image_transform", image_transform)?;
+    let player = EmbedOptions {
+        transform: image_transform.clone(),
+        consent_url: keyword(&kwargs, "consent_url", None)?,
+        nonce: laravel::view::csp_nonce(),
+        ..EmbedOptions::default()
+    };
     kwargs.assert_all_used()?;
     let html = RichText::from_resolved(&json(&value))
-        .map(|doc| doc.to_html(&RenderOptions { image_transform }))
+        .map(|doc| {
+            doc.to_html_with(&RenderOptions { image_transform }, &|embed| {
+                embed_markup(embed, &player)
+            })
+        })
         .unwrap_or_default();
     Ok(Value::from_safe_string(html))
 }

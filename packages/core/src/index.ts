@@ -32,6 +32,7 @@ export type {
   RichTextTableCell,
   RichTextInline,
   RichTextText,
+  RichTextEmbed,
   RichTextImage,
   RichTextMark,
   RichTextNodeType,
