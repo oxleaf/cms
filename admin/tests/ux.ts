@@ -35,6 +35,61 @@ export const videoSchema: SchemaDescription = (() => {
   return schema;
 })();
 
+/**
+ * The UX schema with a table: the settings have the list "Opening hours", whose group has a field
+ * of each type that fits a cell.
+ */
+export const tableSchema: SchemaDescription = (() => {
+  const schema = structuredClone(uxSchema);
+  const settings = contentTypeOf(schema, "settings")?.fields as FieldDescription[];
+  const list = settings.find((field) => field.handle === "social_links") as FieldDescription;
+  settings.push({
+    ...list,
+    handle: "opening_hours",
+    label: { en: "Opening hours", nl: "Openingstijden" },
+    options: { group: "opening-hours", min: null, max: 3, table: true },
+  });
+  const cell = (
+    handle: string,
+    type: string,
+    label: string,
+    options: Record<string, unknown>,
+    rest: Partial<FieldDescription> = {},
+  ): FieldDescription => ({
+    ...list,
+    handle,
+    type,
+    label: { en: label },
+    help: null,
+    default: null,
+    options,
+    ...rest,
+  });
+  const audience = [
+    { value: "everyone", label: { en: "Everyone" } },
+    { value: "members", label: { en: "Members" } },
+  ];
+  (schema.schema.groups as unknown[]).push({
+    handle: "opening-hours",
+    label: { en: "Opening hours" },
+    fields: [
+      cell("day", "text", "Day", { multiline: false, max: 5 }, { required: true, default: "" }),
+      cell("places", "number", "Places", { integer: true, min: 1, max: 9, nullable: true }),
+      cell("audience", "select", "Open to", { options: audience, nullable: true }),
+      cell(
+        "since",
+        "date-time",
+        "Since",
+        { precision: "date-time" },
+        { help: { en: "First day" } },
+      ),
+      cell("email", "email", "Email", {}),
+      cell("closed", "boolean", "Closed", {}, { default: false }),
+    ],
+  });
+  return schema;
+})();
+
 /** The symbolic names of the seed with their UUIDs: `ids["leaf.about"]`. */
 export const ids: Readonly<Record<string, string>> = fixtureIds;
 

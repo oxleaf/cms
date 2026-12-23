@@ -143,9 +143,10 @@ function logTail(file: string): string {
 
 /**
  * A registration that serves the UX seed with another content model: `ux-owned` lets categories own
- * records, `ux-video` gives articles a video and videos in their text.
+ * records, `ux-video` gives articles a video and videos in their text, `ux-table` gives the
+ * settings opening hours in a table.
  */
-export type FixtureVariant = "ux-owned" | "ux-video";
+export type FixtureVariant = "ux-owned" | "ux-video" | "ux-table";
 
 /** A started app: its process, its `APP_URL` and the directory it was given. */
 interface StartedApp {
