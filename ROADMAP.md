@@ -35,9 +35,10 @@ was built. It describes the plan, not dates.
 - A small site scales to zero on Laravel Cloud: it sleeps while nobody visits, and scheduled
   content still goes live on time. Public pages set no session cookie.
 
-**Built since:** the video editor in the admin, and video in rich text.
+**Built since:** the video editor in the admin, video in rich text, and a table editor for
+repeatable rows.
 
-**After the beta:** a table editor for repeatable rows, fields for colours, countries and prices,
+**After the beta:** fields for colours, countries and prices,
 developer guides and a documentation site, forms with spam protection, approval workflows beyond
 draft and publish, a public headless read API, private assets, extension field types, video
 transcoding and a global `oxleaf` binary.
