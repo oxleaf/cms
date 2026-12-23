@@ -915,7 +915,7 @@ async fn the_reads_of_the_slice_are_in_the_registry_with_their_meta() {
             ("token_list", true, true, false),
             ("trash_list", false, true, false),
             ("tree_list", false, true, true),
-            ("upload_url", false, true, false),
+            ("upload_url", false, true, true),
             ("user_get", true, true, false),
             ("user_list", true, true, false),
         ]
@@ -5947,7 +5947,7 @@ const FLAGS: [FlagRow; 34] = [
     ("DeleteLeaf", &["delete"], false, true, true, true),
     ("RestoreLeaf", &["delete"], false, true, true, false),
     ("EmptyTrash", &["trash.empty"], true, true, true, true),
-    ("CreateAsset", &["assets.upload"], false, true, false, false),
+    ("CreateAsset", &["assets.upload"], false, true, true, false),
     ("UpdateAsset", &["assets.edit"], false, true, true, false),
     ("MoveAsset", &["assets.edit"], false, true, true, false),
     ("DeleteAsset", &["assets.delete"], false, true, true, true),
@@ -6048,9 +6048,7 @@ async fn ac_action_37_the_flags_of_every_action_follow_the_listing_table() {
     };
     assert_eq!(count(|meta| meta.user_only).len(), 10);
     assert_eq!(count(|meta| !meta.cli), ["ChangePassword"]);
-    let mut without_tool = count(|meta| !meta.mcp);
-    without_tool.sort_unstable();
-    assert_eq!(without_tool, ["ChangePassword", "CreateAsset"]);
+    assert_eq!(count(|meta| !meta.mcp), ["ChangePassword"]);
 }
 
 #[laravel::test]
@@ -6147,6 +6145,7 @@ async fn ac_action_44_the_read_registry_holds_exactly_the_declared_reads() {
             "schema_describe",
             "strings_missing",
             "tree_list",
+            "upload_url",
         ]
     );
     assert_eq!(

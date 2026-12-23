@@ -1081,7 +1081,7 @@ async fn create_asset_and_upload_url_are_in_the_registries_with_their_meta() {
     );
     assert_eq!(
         [meta.user_only, meta.cli, meta.mcp, meta.destructive],
-        [false, true, false, false]
+        [false, true, true, false]
     );
     assert_eq!(create.input_schema["required"], json!(["upload"]));
     assert_eq!(
@@ -1092,7 +1092,7 @@ async fn create_asset_and_upload_url_are_in_the_registries_with_their_meta() {
             .collect::<Vec<_>>(),
         ["upload"]
     );
-    assert_eq!([upload_url.meta.cli, upload_url.meta.mcp], [true, false]);
+    assert_eq!([upload_url.meta.cli, upload_url.meta.mcp], [true, true]);
     let mut required: Vec<&str> = upload_url.input_schema["required"]
         .as_array()
         .expect("required")

@@ -34,7 +34,7 @@ export namespace ActionAccountUpdateOutput {
 
 export namespace ActionAssetCreateInput {
   /**
-   * Finalizes an upload into an asset of the library: the upload that upload_url answered, after its PUT. Needs the capability assets.upload.
+   * The last of three steps to upload a file. Finalizes an upload into an asset of the library: the upload that upload_url answered, after the PUT of the file's bytes to its url. Needs the capability assets.upload.
    */
   export interface Root {
   /**
@@ -6859,7 +6859,7 @@ export namespace ReadTreeListOutput {
 
 export namespace ReadUploadUrlInput {
   /**
-   * Checks a file's name, size and folder and answers with the signed URL to send its bytes to with one PUT, valid for 60 minutes; dispatch asset_create with the returned upload afterwards. Needs the capability assets.upload.
+   * The first of three steps to upload a file. Checks a file's name, its exact size in bytes and its folder, and answers with upload, url and media_type. Second, send the file's raw bytes to url with one HTTP PUT within 60 minutes, with the header Content-Type set to media_type; the URL is signed, so the PUT needs no token, and it answers 204. Third, call asset_create with upload. Needs the capability assets.upload.
    */
   export interface Root {
   /**

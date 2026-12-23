@@ -75,12 +75,13 @@ impl Action for CreateAsset {
         audit_code: "asset_uploaded",
         event: "AssetCreated",
         title: "Create an asset",
-        description: "Finalizes an upload into an asset of the library: the upload that \
-                      upload_url answered, after its PUT. Needs the capability assets.upload.",
+        description: "The last of three steps to upload a file. Finalizes an upload into an asset \
+                      of the library: the upload that upload_url answered, after the PUT of the \
+                      file's bytes to its url. Needs the capability assets.upload.",
         needs: &[Permission::Capability(Capability::AssetsUpload)],
         user_only: false,
         cli: true,
-        mcp: false,
+        mcp: true,
         destructive: false,
     };
 
