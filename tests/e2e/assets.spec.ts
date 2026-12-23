@@ -416,13 +416,15 @@ test("AC-ASSET-19 Upload works with the keyboard alone", async ({ page }) => {
   await loginAs(page, "ada");
   await openLibrary(page, "?folder=images");
   const button = page.getByRole("button", { name: "Upload", exact: true });
+  // Playwright starts intercepting the file chooser without waiting for the browser's answer, so an
+  // Enter sent right after it can open the chooser first. The steps below give it time to answer.
+  const chooser = page.waitForEvent("filechooser");
 
   for (let step = 0; step < 60; step += 1) {
     if (await button.evaluate((element) => element === document.activeElement)) break;
     await page.keyboard.press("Tab");
   }
   await expect(button).toBeFocused();
-  const chooser = page.waitForEvent("filechooser");
   await page.keyboard.press("Enter");
   await (await chooser).setFiles([pngFile("a.png")]);
 
