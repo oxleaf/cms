@@ -23,7 +23,7 @@ was built. It describes the plan, not dates.
 - Routes on a page: extra paths such as pagination or a quote form, and page logic that can
   redirect or answer not found, with the same caching and preview as any page.
 - Video from YouTube and Vimeo as a field, with a player that contacts the provider only after a
-  click. In the beta the field is filled through the CLI or MCP; its editor in the admin comes after.
+  click. In `0.1.0-beta.1` the field is filled through the CLI or MCP.
 - Batched reads for pages that show many records, such as the variants of every product on an
   overview, with query counts that tests keep in check.
 - A CLI and an MCP server that use the same actions, validation, permissions and audit log as the
@@ -35,10 +35,12 @@ was built. It describes the plan, not dates.
 - A small site scales to zero on Laravel Cloud: it sleeps while nobody visits, and scheduled
   content still goes live on time. Public pages set no session cookie.
 
-**After the beta:** the video editor in the admin and video in rich text, a table editor for
-repeatable rows, fields for colours, countries and prices, developer guides and a documentation
-site, forms with spam protection, approval workflows beyond draft and publish, a public headless
-read API, private assets, extension field types, video transcoding and a global `oxleaf` binary.
+**Built since:** the video editor in the admin, and video in rich text.
+
+**After the beta:** a table editor for repeatable rows, fields for colours, countries and prices,
+developer guides and a documentation site, forms with spam protection, approval workflows beyond
+draft and publish, a public headless read API, private assets, extension field types, video
+transcoding and a global `oxleaf` binary.
 
 ## Build order
 

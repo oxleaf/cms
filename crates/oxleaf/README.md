@@ -106,8 +106,11 @@ tool `strings_missing`. Both return translator context and fallback details in p
 
 ## Resolve a video
 
-Declare a video field as `pub video: Option<Embed>`. Resolve the original YouTube or Vimeo
-URL before adding it. Use the full link for an unlisted Vimeo video.
+Declare a video field as `pub video: Option<Embed>`. To allow videos in a rich text field, add
+`#[field(allow(embed))]`. In the admin, editors paste a link and Oxleaf fetches the details.
+
+In the CLI and over MCP, resolve the original YouTube or Vimeo URL before adding it. Use the
+full link for an unlisted Vimeo video.
 
 ```sh
 cargo run -- oxleaf:embed:resolve --url 'https://youtu.be/dQw4w9WgXcQ?t=90' --as editor@example.org
@@ -115,8 +118,8 @@ cargo run -- oxleaf:embed:resolve --url 'https://youtu.be/dQw4w9WgXcQ?t=90' --as
 
 The admin read and MCP tool `embed_resolve` take the same `url`. You need permission to edit
 or translate. The result includes a suggested title, aspect ratio, duration when available
-and fetch time. Save the original URL to retain the start offset. Override the title or
-supply an image asset ID in `poster` if needed.
+and fetch time. Save the original URL to retain the start offset. Set `title`, `caption` or
+`start` yourself, or supply an image asset ID in `poster`, if needed.
 
 ```json
 {
@@ -124,9 +127,16 @@ supply an image asset ID in `poster` if needed.
 }
 ```
 
+In rich text, the same members are the attributes of a node of its own:
+
+```json
+{ "type": "embed", "attrs": { "url": "https://youtu.be/dQw4w9WgXcQ?t=90", "title": "Launch" } }
+```
+
 Resolution caches metadata for 24 hours. An unresolved video can be saved offline as
 `pending`. Saving and rendering never contact the provider. To refresh, resolve the URL
-again and save the field. A custom poster survives a refresh.
+again and save the field. A custom poster survives a refresh; a `poster` of `null` gives the
+provider's image back.
 
 For automatic posters, use a shared cache and run a queue worker. With `assets.upload`,
 saving a resolved video queues a copy of the thumbnail into the asset library. The worker
@@ -153,6 +163,10 @@ after the visitor presses play. YouTube videos play from `youtube-nocookie.com`.
 Import `OxleafEmbed` from `@oxleaf/vue` or `@oxleaf/react`. The player does not show the
 caption: place `video.caption` where your design needs it.
 
+A video in rich text needs no code: `RichText` and `oxleaf_richtext` render the same player, in
+a `figure` with a `figcaption` when the video has a caption. Its poster uses the transform of
+the text's images. For other markup, map the node type `embed` to a component of your own.
+
 To ask for consent first, pass `embedConsent` to `oxleafInertia`, `OxleafInertia`,
 `createOxleaf` or `OxleafProvider`, or `consent` to one player. The function gets the video
 and returns `true`, or a promise of it, to load the player.
@@ -165,14 +179,15 @@ In a template, pass `consent_url` until the visitor agreed. Play then opens that
 
 ```jinja
 {{ oxleaf_embed(fields.video, consent_url="/cookies") }}
+{{ fields.body|oxleaf_richtext(consent_url="/cookies") }}
 ```
 
 ### Content Security Policy
 
 Oxleaf sets no policy of its own for frames. When the site has a `Content-Security-Policy` that
 limits them, with `frame-src`, `child-src` or `default-src`, and a content type, block or field
-group has an `Embed` field, Oxleaf adds the two players to it on every page. This covers a
-policy set by the renderer or by a middleware you append to the `web` group.
+group has an `Embed` field or a rich text field that allows videos, Oxleaf adds the two players
+to it on every page. This covers a policy set by the renderer or by a middleware you append to the `web` group.
 
 A policy that a global middleware sets is not changed. Add `https://www.youtube-nocookie.com`
 and `https://player.vimeo.com` to its `frame-src` yourself.
