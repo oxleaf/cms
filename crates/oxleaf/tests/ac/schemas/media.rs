@@ -14,6 +14,15 @@ pub struct Episode {
     pub extra: Option<Embed>,
 }
 
+/// `story`: routable, with a text in which videos may stand. Not part of `Media`: a test registers
+/// it.
+#[derive(ContentType)]
+pub struct Story {
+    pub title: String,
+    #[field(allow(embed))]
+    pub body: RichText,
+}
+
 /// The registration of `Media`.
 pub fn configure(ox: &mut Oxleaf) {
     ox.content_type::<Episode>();

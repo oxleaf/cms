@@ -1,4 +1,4 @@
-//! The input rules of the reference field types: relation, asset and link.
+//! The input rules of the reference field types: relation, asset, link and embed.
 //!
 //! Each normalizer returns the canonical stored value, the shape `read` returns (identifiers in
 //! lowercase, a link with only the members of its type), or `None` when the input does not have the
@@ -8,7 +8,8 @@
 //!
 //! The link object (`parse_link`), the URL rule (`valid_url`), the phone rule (`valid_phone`) and
 //! the target rules (`target_problem`, `Check::non_routable`) are crate-private so that the link
-//! marks of rich text use the same code: a link field and a link mark can never disagree.
+//! marks of rich text use the same code: a link field and a link mark can never disagree. The same
+//! goes for an embed field and an `embed` node (`embed_value` and the checks after it).
 
 use std::collections::HashSet;
 
@@ -233,64 +234,34 @@ impl Check<'_> {
                 return None;
             }
         };
-        let Some(input) = read_embed_input(object) else {
-            self.invalid(path, TYPE);
-            return None;
+        let embed = match embed_value(object) {
+            Ok(embed) => embed,
+            Err(key) => {
+                self.invalid(path, key);
+                return None;
+            }
         };
-        let Some(parsed) = crate::schema::embed::parse(&input.url) else {
-            self.invalid(path, EMBED_PROVIDER);
-            return None;
-        };
-        if input.title.chars().count() > MAX_EMBED_TITLE {
-            self.report(
-                Problem::new(path.clone(), MAX_LENGTH, Tier::Save).with("max", MAX_EMBED_TITLE),
-            );
+        for (key, max) in too_long(&embed) {
+            self.report(Problem::new(path.clone(), key, Tier::Save).with("max", max));
         }
-        if input
-            .caption
-            .as_ref()
-            .is_some_and(|caption| caption.chars().count() > MAX_EMBED_CAPTION)
-        {
-            self.report(
-                Problem::new(path.clone(), MAX_LENGTH, Tier::Save).with("max", MAX_EMBED_CAPTION),
-            );
-        }
-        if let Some(poster) = input.poster
-            && self
-                .refs
-                .asset(poster.asset)
-                .is_some_and(|facts| facts.kind != AssetKind::Image)
-        {
+        if self.poster_is_no_image(&embed) {
             self.invalid(path, ASSET_TYPE);
         }
-        if [Some(input.title.as_str()), input.caption.as_deref()]
-            .into_iter()
-            .flatten()
-            .any(has_control_character)
-        {
+        if holds_control_character(&embed) {
             self.invalid(path, CONTROL_CHARACTER);
         }
-        if input.title.is_empty() {
+        if embed.title.is_empty() {
             self.report(Problem::new(path.clone(), EMBED_TITLE, Tier::Publish));
         }
-        let url = parsed.url();
-        Some(
-            Embed {
-                provider: parsed.provider.to_owned(),
-                id: parsed.id,
-                url,
-                start: input.start.or(parsed.start),
-                hash: parsed.hash,
-                title: input.title,
-                caption: input.caption,
-                aspect_ratio: input.aspect_ratio,
-                duration: input.duration,
-                poster: input.poster,
-                status: input.status,
-                fetched_at: input.fetched_at,
-            }
-            .write(),
-        )
+        Some(embed.write())
+    }
+
+    /// Whether the embed's poster is an asset `refs` knows as something else than an image.
+    pub(crate) fn poster_is_no_image(&self, embed: &Embed) -> bool {
+        embed
+            .poster
+            .and_then(|poster| self.refs.asset(poster.asset))
+            .is_some_and(|facts| facts.kind != AssetKind::Image)
     }
 
     /// Whether `refs` knows the leaf and the description knows its content type as non-routable: a
@@ -310,70 +281,101 @@ pub(crate) const MAX_EMBED_TITLE: usize = 200;
 /// The most characters of an embed's caption.
 const MAX_EMBED_CAPTION: usize = 500;
 
-/// The members of an embed input, each read by its rule; `url` before parsing.
-struct EmbedInput {
-    url: String,
-    title: String,
-    caption: Option<String>,
-    start: Option<u32>,
-    aspect_ratio: String,
-    duration: Option<u32>,
-    poster: Option<Poster>,
-    status: EmbedStatus,
-    fetched_at: Option<laravel::time::Timestamp>,
-}
-
-/// Reads an embed input object; `None` when a member has the wrong JSON type or form.
-fn read_embed_input(object: &Map<String, Value>) -> Option<EmbedInput> {
+/// The embed that an input object names, in its canonical form: the value of an embed field and the
+/// attributes of an `embed` node in rich text.
+///
+/// # Errors
+///
+/// The message key of the save-tier rule that leaves no canonical form: `validation.type` for a
+/// member of the wrong JSON type or form, `validation.embedProvider` for a URL that names no video
+/// of a known provider.
+pub(crate) fn embed_value(object: &Map<String, Value>) -> Result<Embed, &'static str> {
     let given = |member: &str| object.get(member).filter(|value| !value.is_null());
-    let text = |member: &str| -> Option<Option<String>> {
+    let text = |member: &str| -> Result<Option<String>, &'static str> {
         match given(member) {
-            None => Some(None),
-            Some(Value::String(text)) => Some(Some(read::trim_blank(text).to_owned())),
-            Some(_) => None,
+            None => Ok(None),
+            Some(Value::String(text)) => Ok(Some(read::trim_blank(text).to_owned())),
+            Some(_) => Err(TYPE),
         }
     };
-    let count = |member: &str, max: u32| -> Option<Option<u32>> {
-        match given(member) {
-            None => Some(None),
-            Some(value) => value
-                .as_u64()
-                .and_then(|value| u32::try_from(value).ok())
-                .filter(|value| *value <= max)
-                .map(Some),
-        }
+    let count = |member: &str, max: u32| -> Result<Option<u32>, &'static str> {
+        given(member)
+            .map(|value| {
+                value
+                    .as_u64()
+                    .and_then(|value| u32::try_from(value).ok())
+                    .filter(|value| *value <= max)
+                    .ok_or(TYPE)
+            })
+            .transpose()
     };
-    let url = text("url")?
-        .filter(|url| !url.is_empty())
-        .unwrap_or_default();
+    let url = text("url")?.unwrap_or_default();
+    let title = text("title")?.unwrap_or_default();
+    let caption = text("caption")?.filter(|caption| !caption.is_empty());
+    let start = count("start", crate::schema::embed::MAX_START)?;
+    let duration = count("duration", u32::MAX)?;
     let aspect_ratio = match text("aspect_ratio")? {
         None => read::DEFAULT_ASPECT_RATIO.to_owned(),
         Some(ratio) if read::aspect_ratio(&ratio) => ratio,
-        Some(_) => return None,
+        Some(_) => return Err(TYPE),
     };
-    let poster = match given("poster") {
-        None => None,
-        Some(poster) => Some(poster_input(poster)?),
-    };
-    let status = match text("status")? {
-        None => EmbedStatus::Pending,
-        Some(status) => EmbedStatus::from_wire(&status)?,
-    };
-    let fetched_at = match text("fetched_at")? {
-        None => None,
-        Some(at) => Some(crate::time::parse(&at).ok()?),
-    };
-    Some(EmbedInput {
-        url,
-        title: text("title")?.unwrap_or_default(),
-        caption: text("caption")?.filter(|caption| !caption.is_empty()),
-        start: count("start", crate::schema::embed::MAX_START)?,
+    let poster = given("poster")
+        .map(|poster| poster_input(poster).ok_or(TYPE))
+        .transpose()?;
+    let status = text("status")?
+        .map(|status| EmbedStatus::from_wire(&status).ok_or(TYPE))
+        .transpose()?
+        .unwrap_or(EmbedStatus::Pending);
+    let fetched_at = text("fetched_at")?
+        .map(|at| crate::time::parse(&at).map_err(|_| TYPE))
+        .transpose()?;
+    // The last rule: a value of the wrong form gets only `validation.type`.
+    let video = crate::schema::embed::parse(&url).ok_or(EMBED_PROVIDER)?;
+    Ok(Embed {
+        provider: video.provider.to_owned(),
+        url: video.url(),
+        start: start.or(video.start),
+        id: video.id,
+        hash: video.hash,
+        title,
+        caption,
         aspect_ratio,
-        duration: count("duration", u32::MAX)?,
+        duration,
         poster,
         status,
         fetched_at,
     })
+}
+
+/// The texts of an embed over their maximum: the message key and the maximum, title first.
+pub(crate) fn too_long(embed: &Embed) -> impl Iterator<Item = (&'static str, usize)> {
+    [
+        (embed.title.chars().count(), MAX_EMBED_TITLE),
+        (
+            embed
+                .caption
+                .as_deref()
+                .map_or(0, |caption| caption.chars().count()),
+            MAX_EMBED_CAPTION,
+        ),
+    ]
+    .into_iter()
+    .filter(|(length, max)| length > max)
+    .map(|(_, max)| (MAX_LENGTH, max))
+}
+
+/// Whether the title or caption of an embed holds a character the string rule forbids.
+pub(crate) fn holds_control_character(embed: &Embed) -> bool {
+    has_control_character(&embed.title)
+        || embed.caption.as_deref().is_some_and(has_control_character)
+}
+
+/// The read form of the embed that a stored `embed` node holds; `None` for one that a write would
+/// refuse.
+pub(crate) fn stored_embed(stored: &Value) -> Option<Embed> {
+    let embed = embed_value(read::embed(stored)??.write().as_object()?).ok()?;
+    let valid = too_long(&embed).next().is_none() && !holds_control_character(&embed);
+    valid.then_some(embed)
 }
 
 /// The `poster` of an embed input that is not `null`: an asset identifier (the editor's own

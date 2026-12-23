@@ -402,10 +402,7 @@ async fn ac_ftype_70_a_save_is_offline_and_takes_only_editor_input() {
         "duration",
         "provider",
         "id",
-        "start",
-        "caption",
         "status",
-        "fetched_at",
         "html",
     ] {
         let mut video = json!({"url": YOUTUBE});
@@ -970,6 +967,169 @@ async fn a_refresh_during_the_queue_wait_does_not_strand_the_first_draft() {
     http.assert_sent_count(3);
 }
 
+/// `leaf_update` of `fields` on the working draft.
+async fn update(app: &TestApp, leaf: &Value, fields: Value) -> Value {
+    let version = draft(app, leaf).await["version"].clone();
+    app.as_user("uma")
+        .dispatch_json(
+            "leaf_update",
+            json!({ "leaf": leaf, "site": "lab-en", "base_version": version, "fields": fields }),
+        )
+        .await
+        .expect("update");
+    draft(app, leaf).await["fields"].clone()
+}
+
+#[laravel::test]
+async fn ac_ftype_72_a_write_changes_the_start_and_the_caption_and_keeps_the_metadata_it_names() {
+    let app = lab().await;
+    let _http = provider(&app).await;
+    let first = offline(resolve(&app, YOUTUBE)).await.expect("metadata");
+    let created = create(&app, json!({ "url": YOUTUBE }))
+        .await
+        .expect("create");
+    let leaf = &created["leaf"];
+    app.clock().advance(std::time::Duration::from_secs(10));
+    let second = offline(resolve(&app, YOUTUBE)).await.expect("refresh");
+
+    let url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+    let mut write = json!({
+        "url": url, "start": null, "title": "Mine", "caption": " On stage ", "poster": null,
+        "fetched_at": first["fetched_at"]
+    });
+    let edited = update(&app, leaf, json!({ "video": write })).await["video"].clone();
+    write["fetched_at"] = second["fetched_at"].clone();
+    let refreshed = update(&app, leaf, json!({ "video": write })).await["video"].clone();
+    let restarted = update(&app, leaf, json!({ "video": { "url": YOUTUBE } })).await;
+
+    assert_eq!(edited["start"], json!(null), "{edited}");
+    assert_eq!(edited["title"], "Mine");
+    assert_eq!(edited["caption"], "On stage");
+    assert_eq!(edited["fetched_at"], first["fetched_at"]);
+    assert_eq!(refreshed["fetched_at"], second["fetched_at"]);
+    assert_eq!(restarted["video"]["start"], 90);
+    assert_eq!(restarted["video"]["caption"], "On stage");
+}
+
+#[laravel::test]
+async fn ac_ast_88_no_poster_of_its_own_gives_a_video_the_image_of_its_provider() {
+    let app = lab().await;
+    let http = provider(&app).await;
+    let custom = uploads(&app, &app.as_user("uma"), "quad.png", "")
+        .await
+        .expect("custom image");
+    offline(resolve(&app, YOUTUBE)).await.expect("metadata");
+    let created = create(&app, json!({ "url": YOUTUBE, "poster": custom.id() }))
+        .await
+        .expect("create");
+    let leaf = &created["leaf"];
+    assert_eq!(offline(app.run_queue()).await, 0);
+
+    update(
+        &app,
+        leaf,
+        json!({ "video": { "url": YOUTUBE, "poster": null } }),
+    )
+    .await;
+    offline(app.run_queue()).await;
+    let video = draft(&app, leaf).await["fields"]["video"].clone();
+    // The same video elsewhere, as "Duplicate" and a paste bring it along: nothing to fetch.
+    let copy = json!({ "url": YOUTUBE, "title": "Copy", "poster": video["poster"] });
+    let fields = update(&app, leaf, json!({ "extra": copy })).await;
+
+    assert_eq!(video["poster"]["source"], "provider", "{video}");
+    assert_eq!(fields["extra"]["poster"], video["poster"]);
+    assert_eq!(offline(app.run_queue()).await, 0);
+    http.assert_sent_count(2);
+}
+
+async fn story_lab() -> TestApp {
+    asset_lab::with(|ox| {
+        asset_lab::configure(ox);
+        ox.content_type::<media::Story>();
+    })
+    .build()
+    .await
+}
+
+fn embed_node(attrs: Value) -> Value {
+    json!({ "type": "embed", "attrs": attrs })
+}
+
+#[laravel::test]
+async fn ac_embed_15_a_video_in_rich_text_takes_its_metadata_and_poster_like_a_field() {
+    let app = story_lab().await;
+    let http = provider(&app).await;
+    let custom = uploads(&app, &app.as_user("uma"), "quad.png", "")
+        .await
+        .expect("custom image");
+    let found = offline(resolve(&app, YOUTUBE)).await.expect("metadata");
+    let body = json!({ "type": "doc", "content": [
+        embed_node(json!({ "url": YOUTUBE })),
+        { "type": "blockquote", "content": [
+            embed_node(json!({ "url": YOUTUBE, "title": "Again" })),
+            embed_node(json!({ "url": YOUTUBE, "title": "Mine", "poster": custom.id() })),
+            embed_node(json!({ "url": VIMEO, "title": "Other" }))
+        ] }
+    ] });
+    let created = app
+        .as_user("uma")
+        .dispatch_json(
+            "leaf_create",
+            json!({
+                "site": "lab-en", "content_type": "story",
+                "fields": { "title": "Story", "body": body }
+            }),
+        )
+        .await
+        .expect("create story");
+    let leaf = &created["leaf"];
+    let saved = draft(&app, leaf).await["fields"]["body"]["content"].clone();
+    assert_eq!(saved[0]["attrs"], found);
+
+    offline(app.run_queue()).await;
+
+    let body = draft(&app, leaf).await["fields"]["body"].clone();
+    let first = &body["content"][0]["attrs"];
+    let quoted = &body["content"][1]["content"];
+    assert_eq!(first["poster"]["source"], "provider", "{body}");
+    assert_eq!(quoted[0]["attrs"]["poster"], first["poster"]);
+    assert_eq!(quoted[0]["attrs"]["title"], "Again");
+    assert_eq!(
+        quoted[1]["attrs"]["poster"],
+        json!({ "asset": custom.id(), "source": "custom" })
+    );
+    assert_eq!(quoted[2]["attrs"]["status"], "pending");
+    assert!(quoted[2]["attrs"]["poster"].is_null());
+    http.assert_sent_count(2);
+    let usages = app
+        .as_user("uma")
+        .read_json("asset_usages", json!({ "asset": first["poster"]["asset"] }))
+        .await
+        .expect("poster usage");
+    assert_eq!(usages["total"], 1, "{usages}");
+
+    // An unchanged echo is no change, and nobody can invent metadata here either.
+    assert_eq!(
+        update(&app, leaf, json!({ "body": body })).await["body"],
+        body
+    );
+    let forged = app
+        .as_user("uma")
+        .dispatch_json(
+            "leaf_create",
+            json!({
+                "site": "lab-en", "content_type": "story",
+                "fields": { "title": "Forged", "body": { "type": "doc", "content": [
+                    embed_node(json!({ "url": VIMEO, "duration": 5 }))
+                ] } }
+            }),
+        )
+        .await
+        .expect_err("forged metadata");
+    assert_eq!(forged.kind, ErrorKind::InvalidInput);
+}
+
 const PLAYERS: &str = "https://www.youtube-nocookie.com https://player.vimeo.com";
 
 /// The asset lab with an episode type, whose renderer answers HTML.
@@ -1097,6 +1257,29 @@ async fn ac_route_36_the_players_join_a_policy_that_limits_frames() {
     let json = props.request("GET", "/").send().await;
     assert_eq!(json.status, 200, "{}", json.text());
     assert_eq!(policies(&json), ["default-src 'self'"]);
+}
+
+#[laravel::test]
+async fn ac_route_37_a_text_that_allows_videos_lets_the_players_in() {
+    let app = asset_lab::with(|ox| {
+        asset_lab::configure(ox);
+        ox.content_type::<media::Story>();
+    })
+    .renderer(
+        PropsJsonRenderer::new()
+            .head_page()
+            .header("Content-Security-Policy", "default-src 'self'"),
+    )
+    .build()
+    .await;
+    publish_doc(&app).await;
+
+    let page = app.request("GET", "/").send().await;
+
+    assert_eq!(
+        policies(&page),
+        [format!("default-src 'self'; frame-src 'self' {PLAYERS}")]
+    );
 }
 
 #[laravel::test]

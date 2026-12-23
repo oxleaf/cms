@@ -5,7 +5,7 @@ use laravel::http::{HeaderMap, HeaderValue, Next, Request, Response, header, mid
 
 use super::handler::is_site_fallback;
 use crate::schema::embed::PLAYER_ORIGINS;
-use crate::schema::{FieldType, SchemaDescription};
+use crate::schema::{FieldKind, SchemaDescription};
 
 const FRAME_SRC: &str = "frame-src";
 
@@ -13,7 +13,7 @@ const FRAME_SRC: &str = "frame-src";
 const FALLBACKS: [&str; 2] = ["child-src", "default-src"];
 
 /// Whether a page of this schema can hold an embed: a content type, block or field group has an
-/// embed field.
+/// embed field, or a rich text field that allows videos.
 pub(super) fn can_embed(schema: &SchemaDescription) -> bool {
     let types = schema.content_types.iter().map(|def| &def.fields);
     let blocks = schema.blocks.iter().map(|def| &def.fields);
@@ -22,7 +22,11 @@ pub(super) fn can_embed(schema: &SchemaDescription) -> bool {
         .chain(blocks)
         .chain(groups)
         .flatten()
-        .any(|field| field.kind.field_type() == FieldType::Embed)
+        .any(|field| match &field.kind {
+            FieldKind::Embed => true,
+            FieldKind::RichText(profile) => profile.nodes.iter().any(|node| node == "embed"),
+            _ => false,
+        })
 }
 
 /// Adds the players of the embed providers to the policy of every HTML answer of the site

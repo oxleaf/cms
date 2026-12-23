@@ -9,7 +9,7 @@
 //! 3. `attrs` is present exactly when the node or mark type has attributes, and holds exactly
 //!    those: a missing attribute with a default gets it (`orderedList.start` 1,
 //!    `codeBlock.language` `null`), other attributes are dropped. A `link` mark's attributes are
-//!    normalized as a link without `text`.
+//!    normalized as a link without `text`, those of an `embed` node as the value of an embed field.
 //! 4. `content` and `marks` are present exactly when they are not empty.
 //! 5. Marks on a node that is not `text` are dropped.
 //! 6. A mark set is sorted by the catalogue's `mark_order`; of two marks of the same type the
@@ -24,6 +24,7 @@
 use serde_json::{Map, Value};
 
 use super::read;
+use super::references::embed_value;
 use super::rich_text::{Mark, Node, mark_link};
 use crate::schema::values::RichText;
 
@@ -112,6 +113,15 @@ fn text_of(node: &Map<String, Value>) -> &str {
 /// The attributes of a node type that has any, exactly those, with their defaults; `None` for a
 /// node type without attributes.
 fn attributes(node: Node, attrs: Option<&Value>) -> Option<Value> {
+    if node == Node::Embed {
+        let embed = attrs
+            .and_then(Value::as_object)
+            .and_then(|attrs| embed_value(attrs).ok());
+        return Some(match embed {
+            Some(embed) => embed.write(),
+            None => attrs.cloned().unwrap_or(Value::Null),
+        });
+    }
     let attr = |name: &str| attrs.and_then(|attrs| attrs.get(name));
     let (name, value) = match node {
         Node::Heading => ("level", whole(attr("level"))),

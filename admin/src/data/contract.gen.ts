@@ -3992,7 +3992,7 @@ export namespace ReadAuditListOutput {
 
 export namespace ReadEmbedResolveInput {
   /**
-   * Fetches YouTube or Vimeo metadata before inserting a video. Use the original url and optional title and poster asset ID when writing the field. A save uses the latest resolution and never accepts provider HTML.
+   * Fetches YouTube or Vimeo metadata before inserting a video. Then write the original url, with an optional title, caption and poster asset ID, to an embed field or as the attrs of an embed node in rich text. A save uses the latest resolution and never accepts provider HTML.
    */
   export interface Root {
   /**

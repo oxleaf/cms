@@ -11,8 +11,8 @@
 //!    the text stays. A `code` mark removes the other marks of its text node.
 //! 4. A `heading` whose level the profile does not allow gets the nearest allowed level (on a tie
 //!    the higher number); when `heading` is off, rule 6 applies.
-//! 5. An attribute with an invalid value gets its default; an `image` without a valid `asset` is
-//!    dropped. Unknown attributes are dropped.
+//! 5. An attribute with an invalid value gets its default; an `image` without a valid `asset` and
+//!    an `embed` that names no video are dropped. Unknown attributes are dropped.
 //! 6. A node that is unknown or not allowed by the profile is replaced: by a `paragraph` with its
 //!    inline children when its children are inline nodes (a `heading` or `codeBlock` that is off;
 //!    content from a `codeBlock` loses its marks), by its children when they are block nodes or
@@ -51,7 +51,7 @@ use serde_json::{Map, Value, json};
 use super::apply::is_control_character;
 use super::canonical::canonical;
 use super::read;
-use super::references::{target_problem, type_of};
+use super::references::{stored_embed, target_problem, type_of};
 use super::rich_text::{Group, MAX_DEPTH, MAX_LIST_START, Mark, Node, mark_link, valid_language};
 use crate::schema::rich_text::RichTextProfile;
 use crate::schema::values::RichText;
@@ -164,8 +164,8 @@ impl Sanitizer<'_> {
     }
 
     /// A node the profile allows, with its attributes (rules 4 and 5) and its children fitted to
-    /// its content expression (rule 7). A list or blockquote without children, and an image
-    /// without a valid asset, is nothing.
+    /// its content expression (rule 7). A list or blockquote without children, an image without a
+    /// valid asset, and an embed without a video, is nothing.
     fn allowed_node(&self, node: Node, object: &Map<String, Value>) -> Vec<Value> {
         let attrs = object.get("attrs").and_then(Value::as_object);
         let attr = |name: &str| attrs.and_then(|attrs| attrs.get(name));
@@ -220,6 +220,10 @@ impl Sanitizer<'_> {
                     Some(json!({ "asset": read::identifier_value(&asset) })),
                     Vec::new(),
                 ),
+                None => return Vec::new(),
+            },
+            Node::Embed => match object.get("attrs").and_then(stored_embed) {
+                Some(embed) => element(node, Some(embed.write()), Vec::new()),
                 None => return Vec::new(),
             },
             // Their children, if any, are dropped: they take no content.

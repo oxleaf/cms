@@ -37,7 +37,7 @@ pub enum RefVia {
     Link,
     /// A `page` or `asset` link mark in rich text.
     RichTextLink,
-    /// An `image` node in rich text.
+    /// An `image` node in rich text, or the poster of an `embed` node there.
     RichTextImage,
 }
 
@@ -83,9 +83,10 @@ impl Link {
 impl SchemaDescription {
     /// The references of a stored document, found on its read form, in document order: every
     /// leaf of a relation field, every asset of an asset field, a `page` or `asset` link field,
-    /// the poster of an embed field, and in rich text the target of every such link mark and the
-    /// asset of every `image` node, at any depth of blocks, lists and embedded structs, one entry
-    /// per distinct pair of field path and target. Nothing is looked up: a reference to a target
+    /// the poster of an embed field, and in rich text the target of every such link mark, the
+    /// asset of every `image` node and the poster of every `embed` node, at any depth of blocks,
+    /// lists and embedded structs, one entry per distinct pair of field path and target. Nothing
+    /// is looked up: a reference to a target
     /// that no longer exists is still returned.
     ///
     /// # Errors
@@ -100,9 +101,10 @@ impl SchemaDescription {
         Ok(self.collect(&def.fields, document, false).references)
     }
 
-    /// The input for [`apply`](Self::apply), its references and the paths of its embeds. New items need their identifiers
-    /// before the read form can see them. An embed's poster comes from the input itself, in either
-    /// shape (an asset identifier or `{ asset, source }`), even for a URL without a provider and id.
+    /// The input for [`apply`](Self::apply), its references and the paths of its embed fields and
+    /// of its rich text fields with an `embed` node. New items need their identifiers before the
+    /// read form can see them. An embed's poster comes from the input itself, in either shape (an
+    /// asset identifier or `{ asset, source }`), even for a URL without a provider and id.
     pub(crate) fn prepare_input<'i>(
         &self,
         def: &ContentTypeDef,
@@ -233,11 +235,28 @@ impl SchemaDescription {
                         self.references_in(at.fields, at.object, given, &path, &at.schema, found);
                     }
                 }
-                // Every page or asset link mark and every image node, at the rich text field's path.
+                // Every page or asset link mark, image node and poster, at the rich text field's
+                // path. As above, the read form does not take an input's `embed` node.
                 FieldKind::RichText(_) => {
                     rich_text::references(value, &mut |target, via| {
                         found.add(&path, &schema, target, via);
                     });
+                    let embeds = given.map(rich_text::embeds).unwrap_or_default();
+                    if !embeds.is_empty() {
+                        found.embeds.push(path.clone());
+                    }
+                    for poster in embeds
+                        .into_iter()
+                        .filter_map(|embed| embed.get("poster"))
+                        .filter_map(super::references::poster_input)
+                    {
+                        found.add(
+                            &path,
+                            &schema,
+                            RefTarget::Asset(poster.asset),
+                            RefVia::RichTextImage,
+                        );
+                    }
                 }
                 FieldKind::Text { .. }
                 | FieldKind::Number { .. }
@@ -328,7 +347,7 @@ struct ItemAt<'d> {
 #[derive(Default)]
 struct Found {
     references: Vec<Reference>,
-    /// Input embeds, including the ones without a poster yet.
+    /// The fields with input embeds, including the ones without a poster yet.
     embeds: Vec<FieldPath>,
     seen: HashSet<(FieldPath, RefTarget)>,
 }
