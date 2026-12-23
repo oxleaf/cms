@@ -13,7 +13,8 @@ import type { FieldPath, Fields } from "../types";
 
 /**
  * One label per segment of `path` in `fields`: the field's label for a field segment, the block
- * type's label for a `_uid` inside a blocks field, nothing for a `_uid` inside a list of structs.
+ * type's label for a `_uid` inside a blocks field, "Row 2" for a `_uid` inside a list shown as a table,
+ * whose rows are numbered, and nothing for one inside another list of structs.
  * A `_uid` that is not in the values yields the text of `relation.missing`.
  */
 export function pathLabels(
@@ -52,8 +53,10 @@ export function pathLabels(
       labels.push(t("relation.missing"));
       return labels;
     }
+    const row = Array.isArray(value) ? value.indexOf(item) + 1 : 0;
     value = item;
     if (field?.type === "list") {
+      if (field.options["table"] === true) labels.push(t("table.rowNumber", { n: row }));
       available = groupOf(schema, stringOption(field, "group"))?.fields ?? [];
       continue;
     }

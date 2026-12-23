@@ -718,6 +718,7 @@
   "table.cell": "{label}, rij {n}",
   "table.reorder": "Rij {n} verplaatsen",
   "table.row": "Rij",
+  "table.rowNumber": "Rij {n}",
   "theme.dark": "Donker",
   "theme.light": "Licht",
   "theme.system": "Systeem",

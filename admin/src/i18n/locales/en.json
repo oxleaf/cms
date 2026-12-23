@@ -718,6 +718,7 @@
   "table.cell": "{label}, row {n}",
   "table.reorder": "Reorder row {n}",
   "table.row": "Row",
+  "table.rowNumber": "Row {n}",
   "theme.dark": "Dark",
   "theme.light": "Light",
   "theme.system": "System",
