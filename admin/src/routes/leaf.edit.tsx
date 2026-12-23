@@ -360,13 +360,14 @@ function Editor({
   }, [preview]);
 
   // Props read again (after a save or another write) that show another version than the form's:
-  // someone wrote in between. A reload during a save is checked once the save settled.
+  // someone wrote in between. A reload during a save is checked once the save settled, and may
+  // then be older than what was saved.
   const savePhase = useFormState(form, (state) => state.save.phase);
   const checkedVersion = useRef(doc.version);
   useEffect(() => {
     if (savePhase === "saving" || doc.version === checkedVersion.current) return;
     checkedVersion.current = doc.version;
-    if (doc.version !== null && doc.version !== form.baseVersion) {
+    if (doc.version !== null && doc.version > (form.baseVersion ?? 0)) {
       void conflict.newerVersion({
         actor: doc.draft?.updated_by ?? null,
         at: doc.draft?.updated_at ?? null,

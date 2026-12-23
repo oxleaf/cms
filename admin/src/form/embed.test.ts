@@ -190,3 +190,28 @@ test("a version that only brought images goes under the user's edits, any other 
   });
   expect(withPosters(type, base, retitled, elsewhere)).toBeNull();
 });
+
+test("only a provider's image goes into a video, and never over the user's choice", () => {
+  const type = { schema: videoSchema, contentType: "article" };
+  const own = { asset: id("asset.teamAda"), source: "custom" as const };
+  const renewed = { asset: id("asset.office"), source: "provider" as const };
+  const mine = (values: ReturnType<typeof articleWith>, video: unknown) => ({
+    ...values,
+    fields: { ...values.fields, video },
+  });
+
+  // The user gave up the custom image while another video's image arrived.
+  const custom = articleWith({ ...VIDEO, poster: own }, textWith(VIDEO));
+  const arrived = articleWith({ ...VIDEO, poster: own }, textWith({ ...VIDEO, poster: POSTER }));
+  const reset = withPosters(type, custom, mine(custom, VIDEO), arrived);
+  // A refresh renews the provider's image.
+  const before = articleWith({ ...VIDEO, poster: POSTER });
+  const after = articleWith({ ...VIDEO, poster: renewed });
+  const retitled = mine(before, { ...VIDEO, title: "Mine", poster: POSTER });
+
+  expect(reset?.fields["video"]).toMatchObject({ poster: POSTER });
+  expect(withPosters(type, before, retitled, after)?.fields["video"]).toMatchObject({
+    title: "Mine",
+    poster: renewed,
+  });
+});

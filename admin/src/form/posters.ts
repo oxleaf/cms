@@ -29,9 +29,9 @@ function embedsOf({ schema, contentType }: DocumentType, values: LeafFormValues)
   return found;
 }
 
-/** Whether a video still has no image, so that one may be on its way. */
+/** Whether an image may be on its way: a video has none, or its provider's, which a refresh renews. */
 export function awaitsPoster(type: DocumentType, values: LeafFormValues): boolean {
-  return embedsOf(type, values).some((embed) => embed.poster === null);
+  return embedsOf(type, values).some((embed) => embed.poster?.source !== "custom");
 }
 
 /** An embed without what the server alone decides. */
@@ -70,11 +70,17 @@ export function withPosters(
 ): LeafFormValues | null {
   if (!equal(comparable(type, base), comparable(type, theirs))) return null;
   if (mine === base || equal(mine, base)) return theirs;
-  const posters = new Map(embedsOf(type, theirs).map((embed) => [embed.url, embed.poster]));
+  // Only the provider's images: a custom one belongs to the video it was chosen for.
+  const posters = new Map(
+    embedsOf(type, theirs).flatMap(({ url, poster }) =>
+      poster?.source === "provider" ? [[url, poster] as const] : [],
+    ),
+  );
   const fields = mapFields(type.schema, type.contentType, mine.fields, (field, value) => {
     const embed = field.type === "embed" ? embedOf(value) : null;
-    const poster = embed?.poster === null ? posters.get(embed.url) : undefined;
-    return embed === null || !poster ? value : { ...embed, poster };
+    if (embed === null || embed.poster?.source === "custom") return value;
+    const poster = posters.get(embed.url);
+    return poster === undefined ? value : { ...embed, poster };
   });
   return merge({ ...mine, fields }, theirs, classify(base, mine, theirs));
 }

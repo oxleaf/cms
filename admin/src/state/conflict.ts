@@ -342,7 +342,8 @@ export function createConflict<T extends Theirs>(options: ConflictOptions<T>): F
         // The flow that asked reads again and says what is wrong.
         return false;
       }
-      if (theirs.version === form.baseVersion || form.absorb?.(theirs) !== true) return false;
+      // A save beside the read can have made this version an old one.
+      if (theirs.version <= (form.baseVersion ?? 0) || form.absorb?.(theirs) !== true) return false;
       update({ banner: null });
       options.onLoaded?.();
       return true;

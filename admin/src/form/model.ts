@@ -605,6 +605,13 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
   };
 
   /**
+   * Whether the form took in the newer version that refused a write sent at `sentVersion`: now, or
+   * already, by a poll that ran beside the write.
+   */
+  const tookNewer = async (sentVersion: number | null): Promise<boolean> =>
+    baseVersion !== sentVersion || (await options.absorbNewer?.()) === true;
+
+  /**
    * Dispatches the save of the current values; resolves `true` on success. `run` makes it an
    * autosave of that run: no toast, and the run identifier goes with the input. `absorbed` tells
    * that the save runs again over a newer version that `absorbNewer` took in.
@@ -617,6 +624,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
     const data = options.data;
     if (data === null || data === undefined) return false;
     const sent = api.state.values;
+    const sentVersion = baseVersion;
     const input: Record<string, unknown> = toSaveInput();
     if (run !== null) input["autosave_run"] = run;
     update({ save: { phase: "saving", automatic: run !== null }, epoch: state.epoch + 1 });
@@ -632,7 +640,7 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
     } catch (error) {
       const failure =
         error instanceof AdminError ? error : new AdminError("internal", 0, String(error));
-      if (failure.kind === "stale_version" && !absorbed && (await options.absorbNewer?.())) {
+      if (failure.kind === "stale_version" && !absorbed && (await tookNewer(sentVersion))) {
         return dispatchSave(retried, run, true);
       }
       return saveFailed(failure, retried, run);
@@ -835,11 +843,12 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
           site: options.site,
           base_version: baseVersion ?? 0,
         })) as unknown as Readonly<Record<string, unknown>>;
+      const sentVersion = baseVersion;
       let output: Readonly<Record<string, unknown>>;
       try {
         output = await publishNow().catch(async (error: unknown) => {
           const stale = error instanceof AdminError && error.kind === "stale_version";
-          if (stale && (await options.absorbNewer?.())) return publishNow();
+          if (stale && (await tookNewer(sentVersion))) return publishNow();
           throw error;
         });
       } catch (error) {

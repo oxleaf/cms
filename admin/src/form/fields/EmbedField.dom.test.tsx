@@ -235,3 +235,39 @@ test("AC-ASTATE-34 the image that arrives after a save goes in without a word, a
   expect(video(form)).toMatchObject({ poster: POSTER });
   expect(toasts.requested.map(({ text }) => text)).toEqual(["Changes saved", "Changes saved"]);
 });
+
+test("a renewed image that a poll took in beside a save lets the save run again", async () => {
+  const renewed = { asset: id("asset.office"), source: "provider" };
+  const reads: ((doc: unknown) => void)[] = [];
+  const refusals: ((error: Error) => void)[] = [];
+  const sent: number[] = [];
+  const { form, conflict, doc } = renderVideo(
+    { ...FOUND, poster: POSTER },
+    {
+      leaf_get: () => new Promise((resolve) => reads.push(resolve)),
+      leaf_update: (input) => {
+        sent.push((input as { base_version: number }).base_version);
+        return sent.length === 1
+          ? new Promise((_, reject) => refusals.push(reject))
+          : Promise.resolve({ version: 100 });
+      },
+    },
+  );
+  form.setValue("fields.summary", "Still typing");
+
+  const polled = conflict.newerVersion({ actor: null, at: null });
+  const saved = form.saveNow();
+  reads[0]?.({
+    ...doc,
+    version: doc.version + 1,
+    fields: { ...doc.fields, video: { ...FOUND, poster: renewed } },
+  });
+  await polled;
+  refusals[0]?.(new AdminError("stale_version", 409, "", { current_version: doc.version + 1 }));
+
+  expect(await saved).toBe(true);
+  expect(sent).toEqual([doc.version, doc.version + 1]);
+  expect(conflict.getState()).toMatchObject({ dialog: null, banner: null });
+  expect(form.getValue("fields.summary")).toBe("Still typing");
+  expect(video(form)).toMatchObject({ poster: renewed });
+});
