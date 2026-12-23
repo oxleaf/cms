@@ -126,7 +126,8 @@ pub struct Product {
 ```
 
 The group may hold single-line text, numbers, switches, dates, email addresses and selects of one
-option; any other field is a compile error. Only the editor changes: the stored values and what
+option; any other field is a compile error. All rows are open at once, so give the list a `max`
+and keep cards for long lists. Only the editor changes: the stored values and what
 your templates get stay the same, so you can turn `table` on or off without a migration.
 
 ## Resolve a video

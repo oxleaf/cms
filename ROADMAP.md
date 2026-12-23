@@ -38,10 +38,9 @@ was built. It describes the plan, not dates.
 **Built since:** the video editor in the admin, video in rich text, and a table editor for
 repeatable rows.
 
-**After the beta:** fields for colours, countries and prices,
-developer guides and a documentation site, forms with spam protection, approval workflows beyond
-draft and publish, a public headless read API, private assets, extension field types, video
-transcoding and a global `oxleaf` binary.
+**After the beta:** fields for colours, countries and prices, developer guides and a documentation
+site, forms with spam protection, approval workflows beyond draft and publish, a public headless
+read API, private assets, extension field types, video transcoding and a global `oxleaf` binary.
 
 ## Build order
 

@@ -1,6 +1,6 @@
 // expect: `table` needs a field group with only
 //
-// AC-SCHEMA-78: every field of a table's rows fits a cell.
+// AC-SCHEMA-78: a table's rows have fields, and each fits a cell.
 
 use oxleaf::prelude::*;
 
@@ -17,6 +17,9 @@ pub struct Note {
     pub text: String,
 }
 
+#[derive(FieldGroup)]
+pub struct Empty {}
+
 #[derive(ContentType)]
 pub struct Page {
     pub title: String,
@@ -24,6 +27,8 @@ pub struct Page {
     pub links: List<Row>,
     #[field(table)]
     pub notes: List<Note>,
+    #[field(table)]
+    pub nothing: List<Empty>,
 }
 
 fn main() {}

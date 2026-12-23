@@ -693,7 +693,8 @@ pub(crate) fn field_group(input: &DeriveInput) -> syn::Result<TokenStream> {
     let own_keyed = fields
         .iter()
         .any(|field| field.attrs.shared.is_some() || field.attrs.indexed.is_some());
-    let single_line = fields.iter().all(|field| field.attrs.multiline.is_none());
+    let single_line =
+        !fields.is_empty() && fields.iter().all(|field| field.attrs.multiline.is_none());
     let field_types = fields.iter().map(|field| field.field_type.sealed("TYPE"));
     let nested_keyed = fields.iter().map(|field| field.field_type.sealed("KEYED"));
 
