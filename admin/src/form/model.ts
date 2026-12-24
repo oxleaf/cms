@@ -565,7 +565,9 @@ export function createLeafForm(options: LeafFormOptions): LeafForm {
       base_version: baseVersion,
       fields,
     };
-    if (values.slug !== "") input.slug = values.slug;
+    // A cleared slug is sent, so the server refuses it. One that was empty already (the home page)
+    // is left out.
+    if (values.slug !== "" || base.slug !== "") input.slug = values.slug;
     return input;
   };
 
