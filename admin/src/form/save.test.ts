@@ -13,7 +13,14 @@ import {
   uxSchema,
   vectors,
 } from "../../tests/ux";
-import { createLeafForm, summaryProblems, type SaveState } from "./model";
+import {
+  SLUG_PATH,
+  createLeafForm,
+  isVisible,
+  summaryProblems,
+  type LeafForm,
+  type SaveState,
+} from "./model";
 import { formatFieldPath } from "./paths";
 import { slugify } from "./slug";
 
@@ -125,6 +132,75 @@ test("AC-AFORM-23 a failed save keeps the values and offers Try again", async ()
     .map((entry) => entry.input);
   expect(inputs).toHaveLength(2);
   expect(inputs[1]).toEqual(inputs[0]);
+  form.destroy();
+});
+
+/** A server that refuses an empty slug, as `leaf_update` does for a leaf other than home. */
+function refusingEmptySlug() {
+  return createDataStub({
+    leaf_update: (input) =>
+      (input as { slug?: string }).slug === ""
+        ? Promise.reject(
+            new AdminError("validation_failed", 422, "invalid", {
+              problems: [{ path: "@slug", key: "validation.slug.required", args: {} }],
+            }),
+          )
+        : Promise.resolve({ version: 9 }),
+  });
+}
+
+test("a cleared slug of an existing page is refused on the slug field by every way to save", async () => {
+  const ways: ((form: LeafForm) => Promise<unknown>)[] = [
+    (form) => form.saveNow(),
+    (form) => form.publish(),
+    (form) => form.autosave(),
+    (form) => form.overwriteWith(form.base, (form.baseVersion ?? 0) + 1),
+  ];
+  for (const save of ways) {
+    const data = refusingEmptySlug();
+    const toasts = createToastStub();
+    const form = leafForm("leaf.services@demo-en", { data, toasts, texts: formTexts(t) });
+    const slug = form.values.slug;
+    form.setSlug("");
+    expect([false, "failed"]).toContain(await save(form));
+    expect(data.calls.map((call) => call.name)).toEqual(["leaf_update"]);
+    expect(toasts.requested).toEqual([]);
+    expect(form.save.phase).toBe("failed");
+    expect(form.dirty).toBe(true);
+    expect(form.base.slug).toBe(slug);
+    const shown = form.problems.filter((problem) => isVisible(form.getState(), problem));
+    expect(shown.map((problem) => [formatFieldPath(problem.path), problem.key])).toEqual([
+      [formatFieldPath(SLUG_PATH), "validation.slug.required"],
+    ]);
+
+    form.setSlug("what-we-do");
+    expect(form.problems).toEqual([]);
+    expect(await form.saveNow()).toBe(true);
+    expect(form.dirty).toBe(false);
+    form.destroy();
+  }
+});
+
+test("the home page, an item without a URL and a new page save as before", async () => {
+  // An item without a URL has a slug, but no field to clear it in.
+  for (const [name, slug] of [
+    ["leaf.home@demo-en", undefined],
+    ["leaf.mainMenu@demo-en", "main-menu"],
+  ] as const) {
+    const data = createDataStub({ leaf_update: () => Promise.resolve({ version: 9 }) });
+    const form = leafForm(name, { data });
+    form.setValue("fields.title", "Changed");
+    expect(await form.saveNow()).toBe(true);
+    expect((data.calls[0]?.input as { slug?: string } | undefined)?.slug).toBe(slug);
+    form.destroy();
+  }
+
+  const data = createDataStub({ leaf_create: () => Promise.resolve({ leaf: "new", version: 1 }) });
+  const form = createForm("article", id("leaf.news"), "demo-en", { data });
+  form.setValue("fields.title", "Design news");
+  form.setSlug("");
+  expect(await form.saveNow()).toBe(true);
+  expect(data.calls[0]?.input).not.toHaveProperty("slug");
   form.destroy();
 });
 
