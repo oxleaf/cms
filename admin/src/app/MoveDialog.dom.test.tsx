@@ -10,7 +10,7 @@ import { createDataStub, type Answer } from "../../tests/stubs/data";
 import { FormProviders } from "../../tests/stubs/providers";
 import { createRouterStub } from "../../tests/stubs/router";
 import { id } from "../../tests/ux";
-import { MoveDialog, type TreeLeaf } from "./MoveDialog";
+import { MoveDialog, type MoveStart, type TreeLeaf } from "./MoveDialog";
 
 beforeAll(() => {
   setMessages("en", english);
@@ -43,8 +43,15 @@ const TEAM: TreeLeaf = {
   parent: ABOUT.leaf,
 };
 
-/** The move dialog of "Team", opened by a drop onto "Home" (the impact step); closing unmounts it. */
-function renderDialog(answers: Record<string, Answer>, session?: SessionStore) {
+/**
+ * The move dialog of "Team", opened by a drop onto "Home" (the impact step), or without a `start`
+ * at the choice of a parent; closing unmounts it.
+ */
+function renderDialog(
+  answers: Record<string, Answer>,
+  session?: SessionStore,
+  start: MoveStart | null = { parent: HOME, position: "last" },
+) {
   const data = createDataStub(answers);
   const router = createRouterStub();
   const onMoved = vi.fn();
@@ -60,7 +67,7 @@ function renderDialog(answers: Record<string, Answer>, session?: SessionStore) {
         site="demo-en"
         panel="pages"
         candidates={[HOME, ABOUT, TEAM]}
-        start={{ parent: HOME, position: "last" }}
+        start={start}
         onMoved={onMoved}
       />
     ) : null;
@@ -256,3 +263,122 @@ test("a URL that is too long names the path per site", async () => {
       .map((item) => item.textContent),
   ).toEqual([`English: ${long}`, `Nederlands: ${long}`]);
 });
+
+const NEWS: TreeLeaf = {
+  leaf: id("leaf.news"),
+  title: "News",
+  content_type: "page",
+  path: "/news",
+  parent: HOME.leaf,
+};
+const NEWSROOM: TreeLeaf = { ...NEWS, leaf: "leaf-newsroom", title: "Newsroom" };
+
+const offline = () => Promise.reject(new AdminError("network", 0, "offline"));
+const searches = (data: ReturnType<typeof createDataStub>) =>
+  data.calls
+    .filter((call) => call.name === "tree_list")
+    .map((call) => (call.input as { q: string }).q);
+
+/** An answer that the test gives later. */
+function deferred() {
+  let resolve!: (value: unknown) => void;
+  let reject!: (error: AdminError) => void;
+  const promise = new Promise<unknown>((onResolve, onReject) => {
+    resolve = onResolve;
+    reject = onReject;
+  });
+  return { promise, resolve, reject };
+}
+
+/** The dialog at the choice of a parent, with `text` typed into the parent field. */
+async function searchParent(text: string, treeList: Answer) {
+  const { data } = renderDialog({ tree_list: treeList }, undefined, null);
+  const user = userEvent.setup();
+  const field = await screen.findByRole("combobox", { name: "New parent" });
+  await user.type(field, text);
+  return { data, user, field };
+}
+
+test("a failed parent search shows the load error, and Try again searches the same text again", async () => {
+  const second = deferred();
+  let reads = 0;
+  const { data, user, field } = await searchParent("News", () => {
+    reads += 1;
+    return reads === 1 ? offline() : second.promise;
+  });
+
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Something went wrong. Try again.");
+  expect(screen.queryByText("No matching items")).toBeNull();
+  expect(screen.queryAllByRole("option")).toHaveLength(0);
+
+  await user.click(within(alert).getByRole("button", { name: "Try again" }));
+
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText("No matching items")).toBeNull();
+  expect(document.activeElement).toBe(field);
+  second.resolve({ items: [NEWS] });
+  expect(await screen.findByRole("option", { name: /News/ })).toBeTruthy();
+  expect(field).toHaveProperty("value", "News");
+  expect(searches(data)).toEqual(["News", "News"]);
+});
+
+test("Try again after a failed parent search is reached and pressed with the keyboard", async () => {
+  let reads = 0;
+  const { user } = await searchParent("News", () => {
+    reads += 1;
+    return reads === 1 ? offline() : Promise.resolve({ items: [NEWS] });
+  });
+  const alert = await screen.findByRole("alert");
+
+  await user.tab();
+  expect(document.activeElement).toBe(within(alert).getByRole("button", { name: "Try again" }));
+  await user.keyboard("{Enter}");
+
+  expect(await screen.findByRole("option", { name: /News/ })).toBeTruthy();
+});
+
+test("typing on after a failed parent search clears the error and searches again", async () => {
+  const { data, user, field } = await searchParent("News", (input) =>
+    (input as { q: string }).q === "News" ? offline() : Promise.resolve({ items: [] }),
+  );
+  await screen.findByRole("alert");
+
+  await user.type(field, "x");
+
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText("No matching items")).toBeNull();
+  // This search worked and found nothing.
+  expect(await screen.findByText("No matching items")).toBeTruthy();
+  expect(searches(data)).toEqual(["News", "Newsx"]);
+});
+
+test.each(["failure", "result"])(
+  "a late %s of an older parent search does not replace a newer search",
+  async (outcome) => {
+    const older = deferred();
+    const { data, user, field } = await searchParent("News", (input) =>
+      (input as { q: string }).q === "News"
+        ? older.promise
+        : Promise.resolve({ items: [NEWSROOM] }),
+    );
+    await vi.waitFor(() => {
+      expect(searches(data)).toEqual(["News"]);
+    });
+
+    // The older search answers while the newer one still waits for its debounce.
+    await user.type(field, "room");
+    if (outcome === "failure") older.reject(new AdminError("network", 0, "offline"));
+    else older.resolve({ items: [NEWS] });
+    await new Promise((resolve) => {
+      setTimeout(resolve);
+    });
+
+    expect(searches(data)).toEqual(["News"]);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText("No matching items")).toBeNull();
+    expect(screen.queryByRole("option", { name: /^News\b/ })).toBeNull();
+    expect(await screen.findByRole("option", { name: /Newsroom/ })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  },
+);

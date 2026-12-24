@@ -87,6 +87,9 @@ export function MoveDialog({
   const [position, setPosition] = useState<Position>(start?.position ?? "last");
   const [found, setFound] = useState<readonly TreeLeaf[] | null>(null);
   const [searching, setSearching] = useState(false);
+  const [searchFailure, setSearchFailure] = useState<{ query: string; error: unknown } | null>(
+    null,
+  );
   const [preview, setPreview] = useState<Preview | null>(null);
   const [step, setStep] = useState<"choose" | "impact">(
     start === undefined || start === null ? "choose" : "impact",
@@ -94,6 +97,7 @@ export function MoveDialog({
   const [busy, setBusy] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchSeq = useRef(0);
+  const parentRef = useRef<HTMLInputElement>(null);
   const impactRef = useRef<HTMLDivElement>(null);
 
   useEffect(
@@ -134,35 +138,47 @@ export function MoveDialog({
     return isUnderData(row.path) === isUnderData(leaf.path);
   };
 
-  const source = found ?? candidates;
+  const source = searchFailure !== null ? [] : (found ?? candidates);
   const options: ComboboxOption[] = source.filter(mayParent).map((row) => ({
     value: row.leaf,
     label: row.title === "" ? t("common.untitled") : row.title,
     detail: row.path ?? "",
   }));
 
+  const runSearch = (query: string) => {
+    const seq = ++searchSeq.current;
+    setSearchFailure(null);
+    setSearching(true);
+    data
+      .read("tree_list", { site, panel, q: query, per_page: 50, move_of: leaf.leaf })
+      .then((page) => {
+        if (seq !== searchSeq.current) return;
+        setFound(page.items.filter((row) => row.matched !== false));
+      })
+      .catch((error: unknown) => {
+        if (seq !== searchSeq.current) return;
+        afterReadFailure(data, session, error);
+        setFound(null);
+        setSearchFailure({ query, error });
+      })
+      .finally(() => {
+        if (seq === searchSeq.current) setSearching(false);
+      });
+  };
   const search = (text: string) => {
     if (timer.current !== null) clearTimeout(timer.current);
+    // The text changed: the answer to an older search no longer counts.
+    searchSeq.current += 1;
+    setSearchFailure(null);
     const query = text.trim();
     if (query === "" || (parent !== null && query === parent.title)) {
+      setSearching(false);
       if (query === "") setFound(null);
       return;
     }
+    setSearching(true);
     timer.current = setTimeout(() => {
-      const seq = ++searchSeq.current;
-      setSearching(true);
-      data
-        .read("tree_list", { site, panel, q: query, per_page: 50, move_of: leaf.leaf })
-        .then((page) => {
-          if (seq !== searchSeq.current) return;
-          setFound(page.items.filter((row) => row.matched !== false));
-        })
-        .catch(() => {
-          if (seq === searchSeq.current) setFound([]);
-        })
-        .finally(() => {
-          if (seq === searchSeq.current) setSearching(false);
-        });
+      runSearch(query);
     }, PICKER_SEARCH_DEBOUNCE_MS);
   };
 
@@ -309,7 +325,21 @@ export function MoveDialog({
             options={options}
             value={selected}
             busy={searching}
-            emptyText={t("move.noOptions")}
+            inputRef={parentRef}
+            emptyText={
+              searchFailure !== null ? (
+                <ReadFailureAlert
+                  failure={readFailure(searchFailure.error)}
+                  onRetry={() => {
+                    // The button goes away with the error: the focus returns to the field.
+                    parentRef.current?.focus();
+                    runSearch(searchFailure.query);
+                  }}
+                />
+              ) : searching ? null : (
+                t("move.noOptions")
+              )
+            }
             onInputValueChange={search}
             onValueChange={(option) => {
               setParent(option === null ? null : (known.get(option.value) ?? null));
