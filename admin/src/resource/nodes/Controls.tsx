@@ -178,37 +178,36 @@ function FormDialog({
     onClose();
   };
   return (
-    <>
-      <Dialog
-        open={open}
-        onOpenChange={(next) => {
-          if (!next) close();
-        }}
-        title={title}
-      >
-        {result ?? (
-          <ResourceForm
-            form={form}
-            resource={resource}
-            scope={scope}
-            input={{ ...input, ...fixed }}
-            hidden={Object.keys(fixed)}
-            record={record}
-            source={source ?? null}
-            idPrefix={idPrefix}
-            onForm={(made) => {
-              formRef.current = made;
-            }}
-            onDone={onDone}
-            onError={onError}
-            actions={
-              <Button type="button" variant="secondary" onClick={close}>
-                {t("common.cancel")}
-              </Button>
-            }
-          />
-        )}
-      </Dialog>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) close();
+      }}
+      title={title}
+    >
+      {result ?? (
+        <ResourceForm
+          form={form}
+          resource={resource}
+          scope={scope}
+          input={{ ...input, ...fixed }}
+          hidden={Object.keys(fixed)}
+          record={record}
+          source={source ?? null}
+          idPrefix={idPrefix}
+          onForm={(made) => {
+            formRef.current = made;
+          }}
+          onDone={onDone}
+          onError={onError}
+          actions={
+            <Button type="button" variant="secondary" onClick={close}>
+              {t("common.cancel")}
+            </Button>
+          }
+        />
+      )}
+      {/* Inside the dialog: it returns focus to its opener only when focus is in its own tree. */}
       <AlertDialog
         open={asking}
         onOpenChange={(next) => {
@@ -239,7 +238,7 @@ function FormDialog({
           {t("discard.discard")}
         </Button>
       </AlertDialog>
-    </>
+    </Dialog>
   );
 }
 

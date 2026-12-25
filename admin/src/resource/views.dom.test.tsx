@@ -1152,6 +1152,25 @@ test("AC-AVIEW-34 a link field of a resource form holds the target alone", () =>
   }
 });
 
+test("discarding a changed form opened from a row menu returns focus to the menu button", async () => {
+  renderIndex(redirectsResource(), page([redirectRow("r1", "/old-contact", { url: "/contact" })]), {
+    params: { site: "demo-en" },
+  });
+  const user = userEvent.setup();
+  const menu = screen.getByRole("button", { name: "Actions for /old-contact" });
+  await user.click(menu);
+  await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+  const dialog = await screen.findByRole("dialog", { name: "Edit redirect" });
+  await user.type(within(dialog).getByRole("textbox", { name: "URL" }), "-us");
+  await user.keyboard("{Escape}");
+  const ask = await screen.findByRole("alertdialog", { name: "Discard changes?" });
+  await user.click(within(ask).getByRole("button", { name: "Discard" }));
+  await waitFor(() => {
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(menu);
+  });
+});
+
 test("AC-AVIEW-35 Edit on a manual redirect starts from its target and sends the target alone", async () => {
   const { data, router } = renderIndex(
     redirectsResource(),
