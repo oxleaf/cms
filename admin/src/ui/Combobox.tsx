@@ -1,5 +1,5 @@
 import { Combobox as Base } from "@base-ui/react/combobox";
-import { useId, type ReactNode } from "react";
+import { useId, useRef, type ReactNode, type Ref } from "react";
 
 export interface ComboboxOption {
   value: string;
@@ -21,6 +21,7 @@ export function Combobox({
   onInputValueChange,
   emptyText,
   busy = false,
+  inputRef,
 }: {
   label: string;
   options: readonly ComboboxOption[];
@@ -28,12 +29,15 @@ export function Combobox({
   onValueChange: (value: ComboboxOption | null) => void;
   placeholder?: string;
   onInputValueChange?: (text: string) => void;
-  /** Shown when no option matches. */
+  /** Shown when no option matches. Tab moves from the input to a button in it. */
   emptyText?: ReactNode;
   /** The options are loading. */
   busy?: boolean;
+  /** The text input, for a caller that moves the focus to it. */
+  inputRef?: Ref<HTMLInputElement>;
 }) {
   const id = useId();
+  const emptyRef = useRef<HTMLDivElement>(null);
   return (
     <Base.Root
       items={options}
@@ -60,8 +64,16 @@ export function Combobox({
           {label}
         </label>
         <Base.Input
+          ref={inputRef}
           id={id}
           placeholder={placeholder}
+          onKeyDown={(event) => {
+            // The popup is a portal: without this, Tab skips it and closes it.
+            const button = emptyRef.current?.querySelector("button");
+            if (event.key !== "Tab" || event.shiftKey || !button) return;
+            event.preventDefault();
+            button.focus();
+          }}
           className="h-8 rounded-md border border-border-strong bg-surface px-2.5 text-base text-text"
         />
       </div>
@@ -72,7 +84,16 @@ export function Combobox({
             className="max-h-72 min-w-(--anchor-width) overflow-y-auto rounded-lg border border-border-default bg-surface-raised py-1 text-text shadow-overlay"
           >
             {emptyText === undefined ? null : (
-              <Base.Empty className="px-2.5 py-1.5 text-base text-muted empty:hidden">
+              <Base.Empty
+                ref={emptyRef}
+                onKeyDown={(event) => {
+                  // The button goes away with the popup: leave from the input, so the focus stays.
+                  if (event.key === "Escape" || (event.key === "Tab" && !event.shiftKey)) {
+                    document.getElementById(id)?.focus();
+                  }
+                }}
+                className="px-2.5 py-1.5 text-base text-muted empty:hidden"
+              >
                 {emptyText}
               </Base.Empty>
             )}
