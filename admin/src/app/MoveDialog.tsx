@@ -138,7 +138,7 @@ export function MoveDialog({
     return isUnderData(row.path) === isUnderData(leaf.path);
   };
 
-  const source = searchFailure !== null ? [] : (found ?? candidates);
+  const source = found ?? candidates;
   const options: ComboboxOption[] = source.filter(mayParent).map((row) => ({
     value: row.leaf,
     label: row.title === "" ? t("common.untitled") : row.title,
@@ -158,7 +158,7 @@ export function MoveDialog({
       .catch((error: unknown) => {
         if (seq !== searchSeq.current) return;
         afterReadFailure(data, session, error);
-        setFound(null);
+        setFound([]);
         setSearchFailure({ query, error });
       })
       .finally(() => {
@@ -173,7 +173,7 @@ export function MoveDialog({
     const query = text.trim();
     if (query === "" || (parent !== null && query === parent.title)) {
       setSearching(false);
-      if (query === "") setFound(null);
+      setFound(null);
       return;
     }
     setSearching(true);

@@ -2,6 +2,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { userEvent as realEvent } from "vitest/browser";
 import { AdminError } from "../data/errors";
 import { createSessionStore, type SessionStore } from "../data/session";
 import { setMessages } from "../i18n";
@@ -338,6 +339,35 @@ test("Try again after a failed parent search is reached and pressed with the key
   expect(await screen.findByRole("option", { name: /News/ })).toBeTruthy();
 });
 
+test("Escape and Tab on Try again keep the focus in the dialog", async () => {
+  const { user, field } = await searchParent("News", offline);
+  await screen.findByRole("alert");
+
+  await user.tab();
+  await realEvent.keyboard("{Escape}");
+  await vi.waitFor(() => {
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+  expect(document.activeElement).toBe(field);
+
+  await user.type(field, "News");
+  await screen.findByRole("alert");
+  await user.tab();
+  await realEvent.keyboard("{Tab}");
+  expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Position" }));
+});
+
+test("clearing the parent field during a search offers the loaded pages again", async () => {
+  const { user, field } = await searchParent("News", () => deferred().promise);
+  expect(document.querySelector("[aria-busy=true]")).not.toBeNull();
+
+  await user.clear(field);
+  await user.click(field);
+
+  expect(await screen.findByRole("option", { name: /About us/ })).toBeTruthy();
+  expect(document.querySelector("[aria-busy=true]")).toBeNull();
+});
+
 test("typing on after a failed parent search clears the error and searches again", async () => {
   const { data, user, field } = await searchParent("News", (input) =>
     (input as { q: string }).q === "News" ? offline() : Promise.resolve({ items: [] }),
@@ -348,6 +378,8 @@ test("typing on after a failed parent search clears the error and searches again
 
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByText("No matching items")).toBeNull();
+  // The loaded pages do not match the text: Enter must not pick one of them.
+  expect(screen.queryAllByRole("option")).toHaveLength(0);
   // This search worked and found nothing.
   expect(await screen.findByText("No matching items")).toBeTruthy();
   expect(searches(data)).toEqual(["News", "Newsx"]);

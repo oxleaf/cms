@@ -86,6 +86,12 @@ export function Combobox({
             {emptyText === undefined ? null : (
               <Base.Empty
                 ref={emptyRef}
+                onKeyDown={(event) => {
+                  // The button goes away with the popup: leave from the input, so the focus stays.
+                  if (event.key === "Escape" || (event.key === "Tab" && !event.shiftKey)) {
+                    document.getElementById(id)?.focus();
+                  }
+                }}
                 className="px-2.5 py-1.5 text-base text-muted empty:hidden"
               >
                 {emptyText}
