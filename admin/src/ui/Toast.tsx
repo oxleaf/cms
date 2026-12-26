@@ -79,7 +79,7 @@ export function ToastRegion() {
     <Base.Portal>
       <Base.Viewport
         aria-label={t("toast.region")}
-        className="fixed right-4 bottom-4 z-40 flex w-90 max-w-[calc(100vw-2rem)] flex-col gap-2"
+        className="fixed right-4 bottom-[calc(var(--spacing-dock)+1rem)] z-40 flex w-90 max-w-[calc(100vw-2rem)] flex-col gap-2"
       >
         {toasts.map((toast) => {
           const kind: Kind = toast.type === "error" ? "error" : "success";

@@ -64,8 +64,8 @@ export function LeafRow({
     );
   }
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-3">
-      <div className="flex min-w-0 flex-1 flex-col">{body}</div>
+    <div className="flex min-w-0 flex-1 items-center gap-3 max-md:flex-wrap max-md:gap-y-1">
+      <div className="flex min-w-0 flex-1 flex-col max-md:basis-40">{body}</div>
       {status === null || summary === null ? null : <StatusBadge status={status} />}
       {children}
     </div>

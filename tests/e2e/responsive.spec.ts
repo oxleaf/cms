@@ -39,27 +39,56 @@ test.describe("at the minimum supported viewport", () => {
     );
   });
 
-  test("AC-RESP-02 the Details aside sits below the form in two columns and Save is in view", async ({
-    page,
-  }) => {
+  test("AC-RESP-02 Details opens over the form and gives the focus back", async ({ page }) => {
     await loginAs(page, "ada");
     await page.goto(HELLO);
     await expect(heading(page)).toHaveText("Hello Oxleaf");
-
-    const title = await page.getByRole("textbox", { name: "Title" }).boundingBox();
-    const aside = await page.getByRole("complementary", { name: "Details" }).boundingBox();
-    expect(title).not.toBeNull();
-    expect(aside).not.toBeNull();
-    expect(aside?.y ?? 0).toBeGreaterThan((title?.y ?? 0) + (title?.height ?? 0));
-    // The aside's sections stand in two columns: Sites to the right of Status.
-    const details = page.getByRole("complementary", { name: "Details" });
-    const status = await details.locator('[data-section="status"]').boundingBox();
-    const sites = await details.locator('[data-section="sites"]').boundingBox();
-    expect(sites?.x ?? 0).toBeGreaterThanOrEqual((status?.x ?? 0) + (status?.width ?? 0));
-    expect(await page.evaluate(() => window.scrollY)).toBe(0);
     await expect(page.getByRole("button", { name: "Save", exact: true })).toBeInViewport({
       ratio: 1,
     });
+    const open = page.getByRole("button", { name: "Details", exact: true });
+    await expect(page.locator('[data-section="sites"]')).toBeHidden();
+
+    await open.click();
+    const details = page.getByRole("dialog", { name: "Details" });
+    await expect(details.getByRole("button", { name: "Close" })).toBeFocused();
+    for (const section of ["status", "url", "sites", "history"])
+      await expect(details.locator(`[data-section="${section}"]`)).toBeVisible();
+    // The form under it takes no focus and no press.
+    const title = page.getByRole("textbox", { name: "Title" });
+    await expect(title.locator("xpath=ancestor::*[@inert]")).toHaveCount(1);
+    await expectNoSeriousA11yViolations(page);
+
+    // The slug is part of the form: Mod+S saves it from here.
+    await details.getByRole("textbox", { name: "Slug" }).fill("hello-again");
+    await page.keyboard.press("ControlOrMeta+KeyS");
+    await expect(page.getByRole("status").filter({ hasText: "Changes saved" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(details).toHaveCount(0);
+    await expect(open).toBeFocused();
+
+    await open.click();
+    await expect(details).toBeVisible();
+    await page.mouse.click(300, 400);
+    await expect(details).toHaveCount(0);
+  });
+
+  test("AC-RESP-11 a slug problem in the summary opens Details at the slug", async ({ page }) => {
+    await loginAs(page, "ada");
+    await page.goto(HELLO);
+    await expect(heading(page)).toHaveText("Hello Oxleaf");
+    await page.getByRole("button", { name: "Details", exact: true }).click();
+    const slug = page.getByRole("textbox", { name: "Slug" });
+    await slug.fill("");
+    // Saved from Details, which makes way for the summary.
+    await page.keyboard.press("ControlOrMeta+KeyS");
+
+    const summary = page.getByRole("region", { name: "1 problem to fix" });
+    await expect(summary).toBeFocused();
+    await summary.getByRole("link", { name: /^Slug: / }).click();
+
+    await expect(page.getByRole("dialog", { name: "Details" })).toBeVisible();
+    await expect(slug).toBeFocused();
   });
 });
 
@@ -224,4 +253,135 @@ test.describe("the navigation on a phone", () => {
     await header.getByRole("link", { name: "News" }).click();
     await expect(heading(page)).toHaveText("News");
   });
+});
+
+test.describe("the editor on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  /** The bar with the actions, pinned to the bottom. */
+  const save = (page: Page) => page.getByRole("button", { name: "Save", exact: true });
+
+  test("AC-RESP-09 the actions stay at the bottom and the preview covers the screen", async ({
+    page,
+  }) => {
+    await loginAs(page, "ada");
+    await page.goto(HELLO);
+    await expect(heading(page)).toHaveText("Hello Oxleaf");
+    const title = page.getByRole("textbox", { name: "Title" });
+    const field = await title.boundingBox();
+    await title.press("End");
+    await title.pressSequentially(" again");
+    await expect(page.getByRole("status").filter({ hasText: "Unsaved changes" })).toBeVisible();
+    // The save state and "Save and publish" do not move the field under the caret.
+    expect(await title.boundingBox()).toEqual(field);
+
+    await page.evaluate(() => {
+      window.scrollTo(0, 300);
+    });
+    for (const button of [save(page), page.getByRole("button", { name: "Save and publish" })])
+      await expect(button).toBeInViewport({ ratio: 1 });
+
+    const preview = page.getByRole("button", { name: "Preview", exact: true });
+    await preview.click();
+    const pane = page.getByRole("dialog", { name: "Preview", exact: true });
+    await expect(pane.getByRole("button", { name: "Close preview" })).toBeFocused();
+    expect(await pane.boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 844 });
+    await expect(pane.locator("iframe").contentFrame().locator("h1")).toHaveText(
+      "Hello Oxleaf again",
+    );
+    await expectNoSeriousA11yViolations(page);
+    await page.keyboard.press("Escape");
+
+    await expect(pane).toHaveCount(0);
+    await expect(preview).toBeFocused();
+    expect(await page.evaluate(() => window.scrollY)).toBe(300);
+    await expect(title).toHaveValue("Hello Oxleaf again");
+
+    // A preview left open does not cover the next item.
+    await preview.click();
+    await expect(pane).toBeVisible();
+    await page.goto(HELLO);
+    await expect(heading(page)).toHaveText("Hello Oxleaf");
+    await expect(pane).toHaveCount(0);
+  });
+
+  for (const width of [360, 320]) {
+    test(`AC-RESP-10 at ${String(width)} px Preview and Details are in More actions`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 792 });
+      await loginAs(page, "ada");
+      await page.goto(HELLO);
+      await expect(heading(page)).toHaveText("Hello Oxleaf");
+      await page.getByRole("textbox", { name: "Title" }).fill("Hello again");
+      await expect(save(page)).toBeInViewport({ ratio: 1 });
+      const publish = page.getByRole("button", { name: "Save and publish" });
+      await expect(publish).toBeInViewport({ ratio: 1 });
+      await expect(publish).toHaveText("Save and publish");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      );
+      const more = page.getByRole("button", { name: "More actions" });
+
+      for (const name of ["Details", "Preview"]) {
+        await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
+        await more.click();
+        await page.getByRole("menuitem", { name, exact: true }).click();
+        const layer = page.getByRole("dialog", { name, exact: true });
+        await expect(layer.getByRole("button", { name: /^Close/ })).toBeFocused();
+        await page.keyboard.press("Escape");
+        await expect(layer).toHaveCount(0);
+        await expect(more).toBeFocused();
+      }
+      await expect(page.getByRole("textbox", { name: "Title" })).toHaveValue("Hello again");
+    });
+  }
+
+  test("AC-RESP-12 a reader keeps Preview and Details, and has no Save", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 792 });
+    await loginAs(page, "tess");
+    await page.goto(HELLO);
+    await expect(heading(page)).toHaveText("Hello Oxleaf");
+
+    await expect(page.getByRole("button", { name: "Voorbeeld", exact: true })).toBeInViewport();
+    await expect(page.getByRole("button", { name: "Opslaan", exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Details", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "Details" })).toBeVisible();
+  });
+});
+
+test("AC-RESP-13 an edit, its selection and its open slug survive a change of the width", async ({
+  page,
+}) => {
+  await loginAs(page, "ada");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(HELLO);
+  await expect(heading(page)).toHaveText("Hello Oxleaf");
+  const title = page.getByRole("textbox", { name: "Title" });
+  await title.fill("Hello wide world");
+  await title.evaluate((input: HTMLInputElement) => {
+    input.dataset["kept"] = "yes";
+    input.setSelectionRange(6, 10);
+  });
+
+  for (const width of [1024, 390, 320, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(title).toBeFocused();
+    await expect(title).toHaveAttribute("data-kept", "yes");
+    expect(
+      await title.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd]),
+    ).toEqual([6, 10]);
+  }
+  await expect(title).toHaveValue("Hello wide world");
+
+  // Details is one part of the screen, over it on a tablet and beside the form on a desktop.
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await page.getByRole("button", { name: "Details", exact: true }).click();
+  const slug = page.getByRole("textbox", { name: "Slug" });
+  await slug.fill("hello-wide");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.getByRole("complementary", { name: "Details" })).toBeVisible();
+  await expect(slug).toBeFocused();
+  await expect(slug).toHaveValue("hello-wide");
+  await expect(title).toBeVisible();
 });

@@ -4,6 +4,7 @@
 // shows its error with "Try again", and its controls never touch the leaf's form.
 
 import { useId, useState } from "react";
+import { DETAILS_HEADING, DETAILS_SECTION } from "../app/DetailsSection";
 import { useSchema } from "../data/schema";
 import { useSession } from "../data/session";
 import { t } from "../i18n";
@@ -85,11 +86,8 @@ export default function LeafSlot({
   if (!card) return body;
   const textScope = { ...scope, resource, schema };
   return (
-    <section
-      aria-labelledby={headingId}
-      className="flex flex-col gap-3 border-b border-border-default px-6 pt-5 pb-[22px]"
-    >
-      <h2 id={headingId} tabIndex={-1} className="text-sm font-medium text-muted">
+    <section aria-labelledby={headingId} className={DETAILS_SECTION}>
+      <h2 id={headingId} tabIndex={-1} className={DETAILS_HEADING}>
         {textOf(slot.label, textScope)}
       </h2>
       {body}

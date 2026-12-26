@@ -298,7 +298,7 @@ export function AlsoHere({ presence }: { presence: Presence | null }) {
           role="img"
           aria-label={user.name}
           title={user.name}
-          className="inline-flex size-7 items-center justify-center rounded-full border-2 border-bg bg-accent-subtle text-xs font-semibold text-text"
+          className="inline-flex size-6.5 items-center justify-center rounded-full border-2 border-surface bg-accent-subtle text-xs max-xl:size-5.5 max-xl:border font-semibold text-text"
         >
           {initials(user.name)}
         </span>

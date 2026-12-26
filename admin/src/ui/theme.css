@@ -9,6 +9,7 @@
   --ox-bg: oklch(0.961 0.004 91);
   --ox-nav: oklch(0.961 0.004 91);
   --ox-surface: oklch(1 0 0);
+  --ox-surface-subtle: oklch(0.982 0.002 85);
   --ox-surface-sunken: oklch(0.937 0.007 89);
   --ox-surface-raised: oklch(1 0 0);
   --ox-border: oklch(0.905 0.01 82);
@@ -50,6 +51,7 @@
   --ox-bg: oklch(0.204 0.002 107);
   --ox-nav: oklch(0.222 0.002 107);
   --ox-surface: oklch(0.243 0.002 107);
+  --ox-surface-subtle: oklch(0.222 0.002 107);
   --ox-surface-sunken: oklch(0.32 0.003 107);
   --ox-surface-raised: oklch(0.276 0.002 107);
   --ox-border: oklch(0.32 0.003 107);
@@ -94,6 +96,7 @@
   --color-bg: var(--ox-bg);
   --color-nav: var(--ox-nav);
   --color-surface: var(--ox-surface);
+  --color-surface-subtle: var(--ox-surface-subtle);
   --color-surface-sunken: var(--ox-surface-sunken);
   --color-surface-raised: var(--ox-surface-raised);
   --color-border-default: var(--ox-border);
@@ -166,6 +169,9 @@
   --spacing-header: 3.75rem; /* 60px: the header and the brand row; 56px on a phone */
   --spacing-bar: 5rem; /* 80px: the action bar */
   --spacing-gutter: 2rem; /* 32px: the sides of a screen; 24px below 1280px, 20px on a phone */
+  --spacing-dock: 0rem; /* 73px: the actions pinned to the bottom of a phone, where a screen has them */
+
+  --breakpoint-xs: 22.5625rem; /* 361px: a phone with room for four actions beside each other */
 
   --radius-sm: 0.125rem; /* 2px: badges, chips, checkboxes, tree rows */
   --radius-md: 0.125rem; /* 2px: inputs, buttons, icon buttons */
@@ -235,6 +241,12 @@ body {
     --text-field--line-height: 1.5rem;
     --text-xl: 1.5rem;
     --text-xl--line-height: 1.875rem;
+  }
+
+  /* A focused field scrolls clear of the pinned actions. */
+  :root:has([data-dock]) {
+    --spacing-dock: 4.5625rem;
+    scroll-padding-bottom: var(--spacing-dock);
   }
 }
 

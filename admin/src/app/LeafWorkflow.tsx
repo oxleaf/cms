@@ -1,11 +1,12 @@
 // The editorial workflow of the edit screen: the publish split button, the unpublish and schedule
 // dialogs, and the status card.
 
-import { ChevronDown } from "lucide-react";
+import { CalendarClock, CalendarX2, ChevronDown, EyeOff, Globe } from "lucide-react";
 import { useRef, useState } from "react";
 import { fromLocalInput, toLocalInput } from "../form/fields/DateTimeField";
 import { t } from "../i18n";
 import { formatDateTime } from "../i18n/format";
+import { useMediaQuery } from "../lib/media";
 import { AlertDialog } from "../ui/AlertDialog";
 import { Button, buttonClass } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
@@ -26,7 +27,8 @@ export function publishMenuButton(): HTMLElement | null {
  * "Publish" (or "Save and publish" while dirty) and the menu "More publish options" with
  * "Schedule…" (or "Save and schedule…"), "Unpublish" when the leaf is live, "Cancel schedule"
  * when something is scheduled, and "Publish on sites…" when the user may publish the leaf on at
- * least two sites of the group (`onPublishOnSites`).
+ * least two sites of the group (`onPublishOnSites`). Where a phone has no room beside the other
+ * actions, "Save and publish" shows as "Publish" and keeps its name.
  */
 export function PublishControls({
   doc,
@@ -45,22 +47,38 @@ export function PublishControls({
   onCancelSchedule: () => void;
   onPublishOnSites?: () => void;
 }) {
+  const full = useMediaQuery(FULL_LABEL);
   const items: MenuItem[] = [
-    { label: dirty ? t("leaf.saveAndSchedule") : t("leaf.schedule"), onSelect: onSchedule },
+    {
+      label: dirty ? t("leaf.saveAndSchedule") : t("leaf.schedule"),
+      icon: CalendarClock,
+      onSelect: onSchedule,
+    },
   ];
-  if (doc.live !== null)
-    items.push({ label: t("leaf.unpublish"), onSelect: onUnpublish, danger: true });
   if (doc.schedule !== null)
-    items.push({ label: t("leaf.cancelSchedule"), onSelect: onCancelSchedule });
+    items.push({ label: t("leaf.cancelSchedule"), icon: CalendarX2, onSelect: onCancelSchedule });
   if (onPublishOnSites !== undefined)
-    items.push({ label: t("sites.publishOn"), onSelect: onPublishOnSites });
+    items.push({ label: t("sites.publishOn"), icon: Globe, onSelect: onPublishOnSites });
+  if (doc.live !== null) {
+    items.push({
+      label: t("leaf.unpublish"),
+      icon: EyeOff,
+      onSelect: onUnpublish,
+      danger: true,
+      startsGroup: true,
+    });
+  }
   return (
     <div className="inline-flex items-center">
-      <Button variant="primary" className="rounded-r-none" onClick={onPublish}>
-        {dirty ? t("leaf.saveAndPublish") : t("leaf.publish")}
-      </Button>
+      <Button
+        variant="primary"
+        className="rounded-r-none"
+        onClick={onPublish}
+        {...(dirty ? saveAndPublish(full) : { children: t("leaf.publish") })}
+      />
       <Menu
         label={t("leaf.morePublish")}
+        sheetTitle={t("leaf.publishOptions")}
         triggerId={PUBLISH_MENU_ID}
         triggerClassName={buttonClass(
           "primary",
@@ -71,6 +89,16 @@ export function PublishControls({
       />
     </div>
   );
+}
+
+/** The widths at which the publish button of an edited leaf has room for "Save and publish". */
+const FULL_LABEL = "(width < 22.5625rem) or (28rem <= width < 48rem) or (width >= 64rem)";
+
+/** The text and the name of a button "Save and publish", which shows as "Publish" without room. */
+export function saveAndPublish(full: boolean): { children: string; "aria-label"?: string } {
+  return full
+    ? { children: t("leaf.saveAndPublish") }
+    : { children: t("leaf.publish"), "aria-label": t("leaf.saveAndPublish") };
 }
 
 /** "Unpublish {title} on {site}?" */

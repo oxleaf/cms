@@ -354,13 +354,20 @@ test("AC-PREV-13 on a narrow viewport the preview covers the form", async ({ pag
   await openEditor(page, ABOUT, "About us");
   const title = page.getByRole("textbox", { name: "Title" });
   await expect(title).toBeInViewport();
+  const scrolled = () => page.evaluate(() => window.scrollY);
+  await page.evaluate(() => {
+    window.scrollTo(0, 120);
+  });
 
   await previewToggle(page).click();
   await expect(pane(page)).toBeVisible();
-  await expect(title).not.toBeInViewport();
+  await expect(title).toBeHidden();
+  await expect.poll(scrolled).toBe(0);
 
   await pane(page).getByRole("button", { name: "Close preview" }).click();
-  await expect(title).toBeInViewport();
+  await expect(title).toBeVisible();
+  // The form is where it was.
+  expect(await scrolled()).toBe(120);
 });
 
 test("on a narrow viewport a refused publish closes the preview and shows the problems", async ({
@@ -397,7 +404,8 @@ test("AC-PREV-15 Skip to preview moves focus to the frame", async ({ page }) => 
   await openEditor(page, ABOUT, "About us");
   await openPreview(page);
 
-  await page.getByRole("link", { name: "Skip to preview" }).click();
+  // The link shows once it has the focus.
+  await page.getByRole("link", { name: "Skip to preview" }).press("Enter");
 
   await expect(iframe(page)).toBeFocused();
 });

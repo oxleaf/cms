@@ -150,6 +150,8 @@ export interface LeafFormViewProps extends Omit<FormContextValue, "form"> {
   /** The selected tab; the first when absent or unknown. */
   tab?: string | null;
   onTabChange?: (tab: string) => void;
+  /** The summary opens the slug, which lies outside this form: its place must show it. */
+  onRevealSlug?: () => void;
   /**
    * Tabs after the content type's own: the leaf slots. Without own tabs a first tab "Content" holds
    * the whole form.
@@ -164,6 +166,7 @@ export function LeafFormView({
   form,
   tab,
   onTabChange,
+  onRevealSlug,
   slots = [],
   title,
   readOnly,
@@ -230,11 +233,14 @@ export function LeafFormView({
     const target = ownTabs.length === 0 && tabs.length > 0 ? CONTENT_TAB : tabOf(fields, path);
     if (target !== null && target !== selected) select(target);
     form.revealPath(path);
+    if (isSlugPath(path)) onRevealSlug?.();
     pendingFocus.current = isSlugPath(path) ? SLUG_PATH : path;
     setFocusRequest((n) => n + 1);
   };
 
-  const required = fields.some((field) => field.required);
+  const legend = fields.some((field) => field.required) ? (
+    <p className="shrink-0 text-sm text-muted">{t("form.requiredLegend")}</p>
+  ) : null;
   const countOf = (handle: string): number => {
     const found = counts.split(",").find((part) => part.startsWith(`${handle}:`));
     return found === undefined ? 0 : Number(found.slice(handle.length + 1));
@@ -244,12 +250,15 @@ export function LeafFormView({
     <FormContext.Provider value={contextValue}>
       <div className="flex flex-col gap-4">
         <ErrorSummary form={form} title={title} onOpen={open} idPrefix={idPrefix} />
-        {required ? <p className="text-sm text-muted">{t("form.requiredLegend")}</p> : null}
+        {tabs.length === 0 ? legend : null}
         {tabs.length === 0 || selected === null ? (
           <FieldList fields={fields} />
         ) : (
           <Tabs
             label={t("leaf.sections")}
+            // The row of tabs brings its own room above it.
+            className="first:-mt-4"
+            aside={legend}
             value={selected}
             onValueChange={select}
             tabs={[

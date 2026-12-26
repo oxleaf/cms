@@ -1,7 +1,7 @@
 import { Menu as Base } from "@base-ui/react/menu";
 import { clsx } from "clsx";
 import { Check, ChevronRight, type LucideIcon } from "lucide-react";
-import { useId, type ReactNode } from "react";
+import { Fragment, useId, type ReactNode } from "react";
 import { Icon } from "./Icon";
 
 export interface MenuItem {
@@ -17,6 +17,8 @@ export interface MenuItem {
   children?: readonly MenuItem[];
   /** The item destroys or takes something away: its text is `danger` (admin-visual.md 5). */
   danger?: boolean;
+  /** The item starts a group: a rule divides it from the item above. */
+  startsGroup?: boolean;
 }
 
 const TRIGGER =
@@ -43,51 +45,53 @@ function SheetTitle({ children }: { children: string }) {
 
 function Items({ items }: { items: readonly MenuItem[] }) {
   const baseId = useId();
-  return items.map((item, index) =>
-    item.children === undefined ? (
-      <Base.Item
-        key={item.label}
-        disabled={item.disabled}
-        onClick={item.onSelect}
-        aria-describedby={item.description === undefined ? undefined : `${baseId}-${String(index)}`}
-        className={clsx(ITEM, item.danger === true && "text-danger data-disabled:text-muted")}
-      >
-        {item.description === undefined ? (
-          item.icon === undefined ? (
-            item.label
-          ) : (
-            <span className="flex items-center gap-2.5">
+  return items.map((item, index) => (
+    <Fragment key={item.label}>
+      {item.startsGroup === true ? (
+        <Base.Separator className="mx-[5px] my-px h-px bg-border-default max-md:my-1.5" />
+      ) : null}
+      {item.children === undefined ? (
+        <Base.Item
+          disabled={item.disabled}
+          onClick={item.onSelect}
+          aria-describedby={
+            item.description === undefined ? undefined : `${baseId}-${String(index)}`
+          }
+          className={clsx(ITEM, item.danger === true && "text-danger data-disabled:text-muted")}
+        >
+          <span className="flex items-center gap-2.5">
+            {item.icon === undefined ? null : (
               <span className={item.danger === true ? undefined : "text-muted"}>
                 <Icon icon={item.icon} name="item" />
               </span>
+            )}
+            <span className="flex flex-col">
               {item.label}
-            </span>
-          )
-        ) : (
-          <span className="flex flex-col">
-            {item.label}
-            <span id={`${baseId}-${String(index)}`} aria-hidden="true" className="text-sm">
-              {item.description}
+              {item.description === undefined ? null : (
+                <span id={`${baseId}-${String(index)}`} aria-hidden="true" className="text-sm">
+                  {item.description}
+                </span>
+              )}
             </span>
           </span>
-        )}
-      </Base.Item>
-    ) : (
-      <Base.SubmenuRoot key={item.label}>
-        <Base.SubmenuTrigger disabled={item.disabled} className={ITEM}>
-          {item.label}
-          <Icon icon={ChevronRight} name="chevron-right" />
-        </Base.SubmenuTrigger>
-        <Base.Portal>
-          <Base.Positioner sideOffset={4} className="z-50">
-            <Base.Popup className={POPUP}>
-              <Items items={item.children} />
-            </Base.Popup>
-          </Base.Positioner>
-        </Base.Portal>
-      </Base.SubmenuRoot>
-    ),
-  );
+        </Base.Item>
+      ) : (
+        <Base.SubmenuRoot>
+          <Base.SubmenuTrigger disabled={item.disabled} className={ITEM}>
+            {item.label}
+            <Icon icon={ChevronRight} name="chevron-right" />
+          </Base.SubmenuTrigger>
+          <Base.Portal>
+            <Base.Positioner sideOffset={4} className="z-50">
+              <Base.Popup className={POPUP}>
+                <Items items={item.children} />
+              </Base.Popup>
+            </Base.Positioner>
+          </Base.Portal>
+        </Base.SubmenuRoot>
+      )}
+    </Fragment>
+  ));
 }
 
 /**

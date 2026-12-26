@@ -1,4 +1,4 @@
-import { ActionBar } from "../app/ActionBar";
+import { ActionBar, EditorBar, UNDER_BAR } from "../app/ActionBar";
 import { clsx } from "clsx";
 import {
   lazy,
@@ -6,16 +6,29 @@ import {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
 } from "react";
-import { Ellipsis, Eye, Globe } from "lucide-react";
+import {
+  Activity,
+  Check,
+  Copy,
+  Ellipsis,
+  Eye,
+  FolderInput,
+  Globe,
+  History as HistoryIcon,
+  PanelRight,
+  Trash2,
+} from "lucide-react";
 import { hasCapability } from "../app/access";
 import { useAdminRouter } from "../app/adminRouter";
 import { useCurrentSite } from "../app/currentSite";
 import { CopyFromSiteDialog } from "../app/CopyFromSiteDialog";
 import { DeleteLeafDialog } from "../app/DeleteLeafDialog";
+import { DetailsPanel } from "../app/DetailsPanel";
 import { DetailsSection } from "../app/DetailsSection";
 import { failureHandler } from "../app/failure";
 import { HistorySection } from "../app/HistorySection";
@@ -53,7 +66,7 @@ import { SlugField } from "../form/SlugField";
 import type { RefSeed } from "../form/refs";
 import { pickLabel, t, tMessage, useLanguage } from "../i18n";
 import { formatTime } from "../i18n/format";
-import { useMediaQuery, WIDE } from "../lib/media";
+import { DOCK, RAIL, useMediaQuery, WIDE } from "../lib/media";
 import { isShortcut, modalOpen } from "../lib/shortcuts";
 import { createPreviewController } from "../preview/controller";
 import {
@@ -86,6 +99,11 @@ function refsOf(value: unknown): RefSeed {
   return typeof value === "object" && value !== null ? value : {};
 }
 
+/** The controls that open the preview and Details, for the focus when these close. */
+const PREVIEW_ID = "leaf-preview";
+const DETAILS_ID = "leaf-details";
+const MORE_ID = "leaf-more";
+
 /** The save state text: empty on a clean load. */
 function SaveStateText({ form }: { form: LeafForm }) {
   const save = useFormState(form, (state) => state.save);
@@ -94,8 +112,23 @@ function SaveStateText({ form }: { form: LeafForm }) {
   else if (save.phase === "saving") text = t("leaf.state.saving");
   else if (save.phase === "saved") text = t("leaf.state.saved", { time: formatTime(save.at) });
   else if (save.phase === "failed") text = t("leaf.state.failed");
+  // On the smallest phones it has a line of its own, there before the text is, so that the form
+  // does not move under the first key.
   return (
-    <span role="status" className="text-base text-muted">
+    <span
+      role="status"
+      className="inline-flex items-center gap-1.5 text-sm text-muted max-xs:min-h-4.5 max-xs:w-full xs:ml-auto"
+    >
+      {save.phase === "saved" ? <Icon icon={Check} name="check" /> : null}
+      {save.phase === "dirty" || save.phase === "failed" ? (
+        <span
+          aria-hidden="true"
+          className={clsx(
+            "size-1.5 shrink-0 rounded-full",
+            save.phase === "failed" ? "bg-danger" : "bg-warning",
+          )}
+        />
+      ) : null}
       {text}
     </span>
   );
@@ -423,12 +456,17 @@ function Editor({
     const query = params.toString();
     return `/admin/sites/${site}/leaves/${doc.leaf}${query === "" ? "" : `?${query}`}`;
   };
+  const wide = useMediaQuery(WIDE);
+  const phone = !useMediaQuery(RAIL);
+  const compact = !useMediaQuery(DOCK);
   const [pane, setPane] = useState(() => {
     const stored = readPaneState(user);
     return {
-      open: availability === "ok" && (screen.query["preview"] === "1" || stored.open),
+      // On a phone the preview covers the whole editor, so only its URL opens it there.
+      open: availability === "ok" && (screen.query["preview"] === "1" || (stored.open && !phone)),
       width: stored.width,
       device: deviceOf(screen.query["device"]),
+      formScroll: null as number | null,
     };
   });
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -446,11 +484,22 @@ function Editor({
     else preview.close();
   }, [preview, pane.open]);
 
+  // From 768 to 1279 px the preview takes the form's place in the screen, which then has another
+  // height: closing it scrolls back to where the form was.
+  useLayoutEffect(() => {
+    if (!pane.open && pane.formScroll !== null) window.scrollTo(0, pane.formScroll);
+  }, [pane.open, pane.formScroll]);
+
   const setPreviewOpen = (open: boolean) => {
     if (open && availability !== "ok") return;
-    setPane((current) => ({ ...current, open }));
-    if (!open) setDetailsOpen(false);
-    writePaneState(user, { open, width: pane.width });
+    const formScroll = window.scrollY;
+    setPane((current) => ({
+      ...current,
+      open,
+      ...(open ? { formScroll: wide ? null : formScroll } : {}),
+    }));
+    setDetailsOpen(false);
+    if (!phone) writePaneState(user, { open, width: pane.width });
     void router.navigate(previewHref(open, pane.device), { replace: true });
   };
   const resizePreview = (width: number) => {
@@ -462,19 +511,20 @@ function Editor({
     void router.navigate(previewHref(true, device), { replace: true });
   };
 
-  // Below 1280 px the preview covers the form. A refused save or publish lists its problems there,
-  // so the preview makes way in the same render, before the summary takes focus. The user's own
-  // choice to keep the preview open stays stored.
-  const wide = useMediaQuery(WIDE);
+  // Below 1280 px the preview covers the form, and Details may lie over it at any width. A refused
+  // save or publish lists its problems there, so these make way in the same render, before the
+  // summary takes focus. The user's own choice to keep the preview open stays stored.
   const summaryFocus = useFormState(form, (state) => state.summaryFocus);
   const [seenSummary, setSeenSummary] = useState(0);
   const [uncovered, setUncovered] = useState(0);
   if (summaryFocus !== seenSummary) {
     setSeenSummary(summaryFocus);
-    if (summaryFocus > seenSummary && pane.open && !wide) {
-      setPane({ ...pane, open: false });
+    if (summaryFocus > seenSummary) {
       setDetailsOpen(false);
-      setUncovered(summaryFocus);
+      if (pane.open && !wide) {
+        setPane({ ...pane, open: false, formScroll: null });
+        setUncovered(summaryFocus);
+      }
     }
   }
   const showForm = useRef(() => {});
@@ -486,6 +536,16 @@ function Editor({
   useEffect(() => {
     if (uncovered > 0) showForm.current();
   }, [uncovered]);
+
+  // Details stands beside the form when there is room, and otherwise opens over the screen.
+  const detailsColumn = wide && !pane.open;
+  if (detailsColumn && detailsOpen) setDetailsOpen(false);
+  const closeDetails = () => {
+    setDetailsOpen(false);
+  };
+  // What a phone's bar leaves out is in the menu "More actions", whose button then gets the focus.
+  const layerOpener = (id: string) => () =>
+    document.getElementById(id) ?? document.getElementById(MORE_ID);
 
   // Mod+Alt+P opens and closes the preview.
   const togglePreview = useRef(() => {});
@@ -658,28 +718,57 @@ function Editor({
     }
   };
 
-  const moreItems: MenuItem[] = [
-    {
-      label: t("leaf.history"),
-      onSelect: () => {
-        void router.navigate(`/admin/sites/${site}/leaves/${doc.leaf}/revisions`);
-      },
+  const previewReason =
+    availability === "ok"
+      ? undefined
+      : t(availability === "no-target" ? "preview.noTarget" : "leaf.create.previewReason");
+  // The smallest phones have no room for these beside "Save" and "Publish".
+  const inMenu = compact && !readOnly;
+  const moreItems: MenuItem[] = inMenu
+    ? [
+        {
+          label: t("leaf.preview"),
+          icon: Eye,
+          onSelect: () => {
+            setPreviewOpen(true);
+          },
+          ...(previewReason === undefined ? {} : { disabled: true, description: previewReason }),
+        },
+        {
+          label: t("leaf.details"),
+          icon: PanelRight,
+          onSelect: () => {
+            setDetailsOpen(true);
+          },
+        },
+      ]
+    : [];
+  moreItems.push({
+    label: t("leaf.history"),
+    icon: HistoryIcon,
+    onSelect: () => {
+      void router.navigate(`/admin/sites/${site}/leaves/${doc.leaf}/revisions`);
     },
-  ];
+    startsGroup: inMenu,
+  });
   if (hasCapability(session, "audit.view")) {
     moreItems.push({
       label: t("leaf.activity"),
+      icon: Activity,
       onSelect: () => {
         void router.navigate(`/admin/audit?leaf=${doc.leaf}`);
       },
     });
   }
-  if ((mayEdit || mayTranslate) && sources.length > 0) {
+  const mayCopy = (mayEdit || mayTranslate) && sources.length > 0;
+  if (mayCopy) {
     moreItems.push({
       label: t("sites.copyFrom"),
+      icon: Copy,
       onSelect: () => {
         setCopying(true);
       },
+      startsGroup: true,
     });
   }
   // A leaf of a tree panel moves in that panel's tree; the home leaf never moves.
@@ -687,117 +776,151 @@ function Editor({
   if (mayMove && treePanel !== null && doc.parent !== null) {
     moreItems.push({
       label: t("tree.move"),
+      icon: FolderInput,
       onSelect: () => {
         setMoving(true);
       },
+      startsGroup: !mayCopy,
     });
   }
   if (mayDelete) {
     moreItems.push({
       label: t("leaf.delete"),
+      icon: Trash2,
       onSelect: () => {
         setDeleting(true);
       },
       danger: true,
+      startsGroup: true,
     });
   }
 
+  // The bar pinned to the bottom of a phone shows icons, and the names too when they stand alone.
+  const dockLabel = readOnly ? undefined : "max-md:sr-only";
+  const dockButton = clsx(
+    "max-md:border-border-strong max-md:bg-surface",
+    readOnly ? "max-md:flex-1" : "max-md:w-control max-md:px-0",
+  );
+
   return (
     <section data-view="leaf.edit" data-loaded="yes" className="flex flex-col">
-      <ActionBar sticky role="group" aria-labelledby={headingId}>
-        {pane.open ? (
-          <a
-            href="#preview"
-            className="text-base text-accent underline-offset-2 hover:underline"
-            onClick={(event) => {
-              event.preventDefault();
-              frameRef.current?.focus();
-            }}
-          >
-            {t("preview.skip")}
-          </a>
-        ) : null}
-        <ScreenHeading id={headingId} title={title} />
-        <StatusBadge status={doc.status} />
-        <span className="inline-flex items-center gap-1.5 text-base text-muted">
-          <Icon icon={Globe} name="globe" />
-          {siteName}
-        </span>
-        <AlsoHere presence={presence} />
-        <span className="flex-1" />
-        <SaveStateText form={form} />
-        <Button
-          variant="ghost"
-          className="aria-pressed:bg-surface-sunken"
-          aria-pressed={availability === "ok" ? pane.open : undefined}
-          aria-disabled={availability === "ok" ? undefined : true}
-          aria-describedby={availability === "ok" ? undefined : previewReasonId}
-          onClick={() => {
-            if (availability === "ok") setPreviewOpen(!pane.open);
-          }}
-        >
-          <Icon icon={Eye} name="eye" />
-          {t("leaf.preview")}
-        </Button>
-        {availability === "ok" ? null : (
-          <span id={previewReasonId} className="sr-only">
-            {t(availability === "no-target" ? "preview.noTarget" : "leaf.create.previewReason")}
-          </span>
-        )}
-        {pane.open ? (
-          <Button
-            aria-expanded={detailsOpen}
-            onClick={() => {
-              setDetailsOpen((open) => !open);
-            }}
-          >
-            {t("leaf.details")}
-          </Button>
-        ) : null}
-        {readOnly ? null : (
-          <Button
-            variant={mayPublish ? "secondary" : "primary"}
-            onClick={() => {
-              void form.saveNow();
-            }}
-          >
-            {t("leaf.save")}
-          </Button>
-        )}
-        {mayPublish && !readOnly ? (
-          <PublishControls
-            doc={doc}
-            dirty={dirty}
-            onPublish={publish}
-            onSchedule={() => {
-              openSchedule("menu");
-            }}
-            onUnpublish={() => {
-              setWorkflowDialog("unpublish");
-            }}
-            onCancelSchedule={() => {
-              void cancelSchedule();
-            }}
-            {...(publishSites.length >= 2
-              ? {
-                  onPublishOnSites: () => {
-                    setPublishingOnSites(true);
-                  },
-                }
-              : {})}
+      <EditorBar
+        title={title}
+        headingId={headingId}
+        lead={
+          pane.open ? (
+            <a
+              href="#preview"
+              className="sr-only rounded-md bg-surface px-3 py-2 text-base text-accent focus:not-sr-only focus:absolute focus:left-gutter focus:z-10"
+              onClick={(event) => {
+                event.preventDefault();
+                frameRef.current?.focus();
+              }}
+            >
+              {t("preview.skip")}
+            </a>
+          ) : null
+        }
+        meta={
+          <>
+            <StatusBadge status={doc.status} />
+            <span className="inline-flex items-center gap-2 text-sm font-medium text-muted">
+              <Icon icon={Globe} name="globe" />
+              {siteName}
+            </span>
+            <AlsoHere presence={presence} />
+            <SaveStateText form={form} />
+          </>
+        }
+        actions={
+          <>
+            {inMenu ? null : (
+              <Button
+                id={PREVIEW_ID}
+                variant="ghost"
+                className={clsx("aria-pressed:bg-surface-sunken", dockButton)}
+                aria-pressed={availability === "ok" ? pane.open : undefined}
+                aria-disabled={availability === "ok" ? undefined : true}
+                aria-describedby={availability === "ok" ? undefined : previewReasonId}
+                onClick={() => {
+                  if (availability === "ok") setPreviewOpen(!pane.open);
+                }}
+              >
+                <Icon icon={Eye} name="eye" />
+                <span className={dockLabel}>{t("leaf.preview")}</span>
+              </Button>
+            )}
+            {inMenu || previewReason === undefined ? null : (
+              <span id={previewReasonId} className="sr-only">
+                {previewReason}
+              </span>
+            )}
+            {inMenu || detailsColumn ? null : (
+              <Button
+                id={DETAILS_ID}
+                className={readOnly ? "max-md:flex-1 md:w-control md:px-0" : "w-control px-0"}
+                title={t("leaf.details")}
+                aria-haspopup="dialog"
+                aria-expanded={detailsOpen}
+                onClick={() => {
+                  setDetailsOpen(true);
+                }}
+              >
+                <Icon icon={PanelRight} name="panel-right" />
+                <span className={readOnly ? "md:sr-only" : "sr-only"}>{t("leaf.details")}</span>
+              </Button>
+            )}
+            {readOnly ? null : (
+              <Button
+                variant={mayPublish ? "secondary" : "primary"}
+                className="max-md:flex-1"
+                onClick={() => {
+                  void form.saveNow();
+                }}
+              >
+                {t("leaf.save")}
+              </Button>
+            )}
+            {mayPublish && !readOnly ? (
+              <PublishControls
+                doc={doc}
+                dirty={dirty}
+                onPublish={publish}
+                onSchedule={() => {
+                  openSchedule("menu");
+                }}
+                onUnpublish={() => {
+                  setWorkflowDialog("unpublish");
+                }}
+                onCancelSchedule={() => {
+                  void cancelSchedule();
+                }}
+                {...(publishSites.length >= 2
+                  ? {
+                      onPublishOnSites: () => {
+                        setPublishingOnSites(true);
+                      },
+                    }
+                  : {})}
+              />
+            ) : null}
+          </>
+        }
+        menu={
+          <Menu
+            label={t("leaf.more")}
+            triggerId={MORE_ID}
+            triggerClassName={buttonClass(
+              "ghost",
+              "w-control px-0! data-popup-open:bg-surface-sunken",
+            )}
+            trigger={<Icon icon={Ellipsis} name="ellipsis" size={20} />}
+            items={moreItems}
+            sheetTitle={t("leaf.more")}
           />
-        ) : null}
-        <Menu
-          label={t("leaf.more")}
-          triggerClassName={buttonClass(
-            "ghost",
-            "w-control px-0! data-popup-open:bg-surface-sunken",
-          )}
-          trigger={<Icon icon={Ellipsis} name="ellipsis" />}
-          items={moreItems}
-        />
-      </ActionBar>
-      <div className="mt-4 flex flex-col gap-4 empty:hidden">
+        }
+      />
+      <div className="peer my-4 flex flex-col gap-4 empty:hidden">
         {readOnly ? <Banner>{t("leaf.readOnly", { site: siteName })}</Banner> : null}
         <BackupBanner form={form} />
         <ConflictBanner conflict={conflict} />
@@ -805,40 +928,43 @@ function Editor({
       <div
         ref={splitRef}
         className={clsx(
-          "flex",
-          pane.open
-            ? "mt-4 items-start"
-            : // The aside runs from the action bar to the bottom of the screen, at the right edge.
-              "-mb-gutter flex-col xl:-mr-gutter xl:min-h-[calc(100dvh-var(--spacing-header)-var(--spacing-bar))] xl:flex-row",
+          "-mx-gutter -mb-gutter flex items-start border-border-default pb-dock peer-[:not(:empty)]:border-t",
+          UNDER_BAR.minHeight,
         )}
       >
         <div
           className={clsx(
-            "flex min-w-0 flex-1 flex-col",
-            pane.open ? "max-xl:hidden xl:pr-3" : "max-w-3xl pt-4 pb-6 xl:pr-6",
+            "min-w-0 flex-1 px-gutter pt-4 pb-6",
+            // A phone keeps the form as it is under the preview, which covers the screen.
+            pane.open && "md:max-xl:hidden",
           )}
         >
-          <LeafFormView
-            form={form}
-            tab={tab}
-            onTabChange={onTabChange}
-            slots={slots
-              .filter((slot) => slot.kind === "tab")
-              .map((slot) => ({
-                value: slot.handle,
-                label: "text" in slot.label ? slot.label.text : "",
-                panel: slotView(slot),
-              }))}
-            title={title}
-            readOnly={readOnly}
-            editShared={mayEdit}
-            groupName={place?.group.name ?? ""}
-            leaf={doc.leaf}
-            follow={follow}
-          />
-          {owned === undefined ? null : (
-            <OwnedChildren records={owned} parent={doc.leaf} site={site} schema={schema} />
-          )}
+          <div className={clsx(!pane.open && "mx-auto max-w-209")}>
+            <LeafFormView
+              form={form}
+              tab={tab}
+              onTabChange={onTabChange}
+              onRevealSlug={() => {
+                if (!detailsColumn) setDetailsOpen(true);
+              }}
+              slots={slots
+                .filter((slot) => slot.kind === "tab")
+                .map((slot) => ({
+                  value: slot.handle,
+                  label: "text" in slot.label ? slot.label.text : "",
+                  panel: slotView(slot),
+                }))}
+              title={title}
+              readOnly={readOnly}
+              editShared={mayEdit}
+              groupName={place?.group.name ?? ""}
+              leaf={doc.leaf}
+              follow={follow}
+            />
+            {owned === undefined ? null : (
+              <OwnedChildren records={owned} parent={doc.leaf} site={site} schema={schema} />
+            )}
+          </div>
         </div>
         {pane.open ? (
           <>
@@ -846,7 +972,7 @@ function Editor({
               width={pane.width}
               container={splitRef}
               onResize={resizePreview}
-              className="sticky top-[calc(var(--spacing-header)+var(--spacing-bar)+1rem)] h-[calc(100dvh-var(--spacing-header)-var(--spacing-bar)-2rem)] max-xl:hidden"
+              className={clsx("sticky max-xl:hidden", UNDER_BAR.top, UNDER_BAR.height)}
             />
             <PreviewPane
               controller={preview}
@@ -861,91 +987,82 @@ function Editor({
               onClose={() => {
                 setPreviewOpen(false);
               }}
+              fallbackFocus={layerOpener(PREVIEW_ID)}
               frameRef={frameRef}
-              className="sticky top-[calc(var(--spacing-header)+var(--spacing-bar)+1rem)] h-[calc(100dvh-var(--spacing-header)-var(--spacing-bar)-2rem)] w-full flex-none xl:ml-3 xl:w-(--preview-width)"
+              className={
+                phone
+                  ? "fixed inset-0 z-40"
+                  : clsx(
+                      "sticky w-full flex-none xl:w-(--preview-width)",
+                      UNDER_BAR.top,
+                      UNDER_BAR.height,
+                    )
+              }
               style={{ "--preview-width": `${String(pane.width)}%` } as CSSProperties}
             />
           </>
         ) : null}
-        <aside
-          aria-label={t("leaf.details")}
-          className={clsx(
-            "bg-surface",
-            // From 1024 to 1279 px the aside sits below the form in two columns: Status and URL
-            // on the left, Sites and History on the right (admin-ux.md 6.8).
-            // A slot's section spans both columns there.
-            !pane.open &&
-              "-mx-gutter grid grid-cols-2 border-t border-border-default xl:mx-0 xl:ml-auto xl:flex xl:w-80 xl:shrink-0 xl:flex-col xl:border-t-0 xl:border-l max-xl:[&>section]:col-span-2",
-            pane.open &&
-              (detailsOpen
-                ? "fixed top-[calc(var(--spacing-header)+var(--spacing-bar)+1rem)] right-gutter bottom-gutter z-20 flex w-80 flex-col overflow-y-auto rounded-lg border border-border-default shadow-modal"
-                : "hidden"),
-          )}
+        <DetailsPanel
+          column={detailsColumn}
+          open={detailsOpen}
+          onClose={closeDetails}
+          fallbackFocus={layerOpener(DETAILS_ID)}
         >
-          <div className="flex flex-col">
-            <StatusSection
-              doc={doc}
-              siteName={siteName}
-              mayPublish={mayPublish}
-              readOnly={readOnly}
-              onChangeSchedule={() => {
-                openSchedule("card");
-              }}
-              onCancelSchedule={() => {
-                void cancelSchedule();
-              }}
-              onUpdateScheduled={() => {
-                void updateScheduled();
-              }}
-            />
-            {routable ? (
-              <DetailsSection title={t("details.url")} data-section="url">
-                <SlugField
-                  form={form}
-                  parentPath={parentPath}
-                  clash={
-                    doc.route_clash && doc.slug !== null
-                      ? { slug: doc.slug, route: doc.route_clash }
-                      : undefined
-                  }
-                  disabled={readOnly}
-                  action={
-                    doc.url !== null && (doc.status === "published" || doc.status === "changed") ? (
-                      <DocumentLink
-                        href={doc.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex min-h-6 items-center text-base font-medium"
-                      >
-                        {t("leaf.viewLive")}
-                      </DocumentLink>
-                    ) : undefined
-                  }
-                />
-              </DetailsSection>
-            ) : null}
-          </div>
-          <div
-            className={clsx(
-              "flex flex-col",
-              !pane.open && "max-xl:border-l max-xl:border-border-default",
-            )}
-          >
-            <SitesSection
-              site={site}
-              access={access}
-              hasProblems={hasProblems}
-              dirty={dirty}
-              options={{ doc, title, data, toasts, schema, onError: onFailure }}
-            />
-            <HistorySection
-              count={revisionCount}
-              revisions={recentRevisions}
-              href={`/admin/sites/${site}/leaves/${doc.leaf}/revisions`}
-            />
-          </div>
+          <StatusSection
+            doc={doc}
+            siteName={siteName}
+            mayPublish={mayPublish}
+            readOnly={readOnly}
+            onChangeSchedule={() => {
+              openSchedule("card");
+            }}
+            onCancelSchedule={() => {
+              void cancelSchedule();
+            }}
+            onUpdateScheduled={() => {
+              void updateScheduled();
+            }}
+          />
+          {routable ? (
+            <DetailsSection title={t("details.url")} data-section="url">
+              <SlugField
+                form={form}
+                parentPath={parentPath}
+                clash={
+                  doc.route_clash && doc.slug !== null
+                    ? { slug: doc.slug, route: doc.route_clash }
+                    : undefined
+                }
+                disabled={readOnly}
+                action={
+                  doc.url !== null && (doc.status === "published" || doc.status === "changed") ? (
+                    <DocumentLink
+                      href={doc.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex min-h-6 items-center text-base font-medium"
+                    >
+                      {t("leaf.viewLive")}
+                    </DocumentLink>
+                  ) : undefined
+                }
+              />
+            </DetailsSection>
+          ) : null}
+          <SitesSection
+            site={site}
+            access={access}
+            hasProblems={hasProblems}
+            dirty={dirty}
+            options={{ doc, title, data, toasts, schema, onError: onFailure }}
+          />
+          <HistorySection
+            count={revisionCount}
+            revisions={recentRevisions}
+            href={`/admin/sites/${site}/leaves/${doc.leaf}/revisions`}
+          />
           {slots.filter((slot) => slot.kind === "card").map(slotView)}
-        </aside>
+        </DetailsPanel>
       </div>
       <Guard form={form} title={title} />
       <LeafConflictDialogs

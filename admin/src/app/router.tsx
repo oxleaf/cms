@@ -26,7 +26,7 @@ import { AdminError } from "../data/errors";
 import type { ScreenFetcher, ScreenResult } from "../data/screens";
 import type { VersionWatcher } from "../data/version";
 import type { AdminRouter, ScreenState } from "./adminRouter";
-import { createNavigator, type LocationLike } from "./navigate";
+import { createNavigator, viewStateOnly, type LocationLike } from "./navigate";
 import { useDelayedFlag } from "./pending";
 import { mergeReloads, reloadAfter, type Reload } from "./reloads";
 
@@ -308,7 +308,13 @@ export function createAppRouter(options: AppRouterOptions) {
     location: options.location,
     // The navigator asked the guard already, so the history blocker does not ask again.
     routerNavigate: async (to, opts) => {
-      await router.navigate({ href: to, replace: opts.replace === true, ignoreBlocker: true });
+      await router.navigate({
+        href: to,
+        replace: opts.replace === true,
+        ignoreBlocker: true,
+        // Another tab, or the preview opened or closed: the screen stays where it is.
+        resetScroll: !viewStateOnly(router.history.location.href, to),
+      });
     },
     current: () => router.history.location.href,
   });

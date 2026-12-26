@@ -1,11 +1,15 @@
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup as Base } from "@base-ui/react/radio-group";
 import { clsx } from "clsx";
+import type { LucideIcon } from "lucide-react";
 import { useId } from "react";
+import { Icon } from "./Icon";
 
 export interface RadioOption<V extends string> {
   value: V;
   label: string;
+  /** Stands for the label in a segmented control, where the label is a tooltip. */
+  icon?: LucideIcon;
 }
 
 /**
@@ -53,12 +57,20 @@ export function RadioGroup<V extends string>({
             <Radio.Root
               key={option.value}
               value={option.value}
+              title={option.icon === undefined ? undefined : option.label}
               className={clsx(
-                "h-[calc(var(--spacing-control)-7px)] rounded-sm px-[11px] text-sm whitespace-nowrap text-muted hover:text-text",
+                "inline-flex items-center justify-center h-[calc(var(--spacing-control)-7px)] rounded-sm px-[11px] text-sm whitespace-nowrap text-muted hover:text-text",
                 "data-checked:bg-surface data-checked:font-medium data-checked:text-text",
               )}
             >
-              {option.label}
+              {option.icon === undefined ? (
+                option.label
+              ) : (
+                <>
+                  <Icon icon={option.icon} name="option" />
+                  <span className="sr-only">{option.label}</span>
+                </>
+              )}
             </Radio.Root>
           ) : (
             <label
