@@ -3,23 +3,29 @@ import type { ReactNode, TdHTMLAttributes, ThHTMLAttributes } from "react";
 import { VisuallyHidden } from "./VisuallyHidden";
 
 /**
- * A native table with a visually hidden caption, on a white box with a hairline outline. List
- * panels have 40 px rows; `rows="resource"` gives the 48 px rows of resource tables
- * (admin-visual.md 3.7). Links in cells use the text colour, not the accent.
+ * A native table with a visually hidden caption and 48 px rows. Links in cells use the text colour,
+ * not the accent. It stands in a box with a hairline outline; `layout="list"` joins it to the
+ * toolbar above and runs it to the sides of the screen, and on a phone makes a block of it, whose rows the caller lays out. CSS takes the
+ * roles from a table that is not laid out as one, so its parts then name them (`role`).
  */
 export function Table({
   caption,
-  rows = "list",
+  layout = "box",
   children,
 }: {
   caption: string;
-  rows?: "list" | "resource";
+  layout?: "box" | "list";
   children: ReactNode;
 }) {
   return (
     <table
-      data-rows={rows}
-      className="w-full border-collapse border border-border-default bg-surface text-base [&_td_a]:text-text [&_thead_th]:bg-bg"
+      {...(layout === "list" ? { role: "table", "aria-label": caption } : {})}
+      className={clsx(
+        "border-collapse bg-surface text-base [&_td_a]:text-text [&_thead_th]:bg-bg",
+        layout === "box"
+          ? "w-full border border-border-default"
+          : "-mx-gutter -mt-4 w-[calc(100%+2*var(--spacing-gutter))] max-md:mx-0 max-md:block max-md:w-full md:border-t md:border-border-default md:[&_:is(th,td):first-child]:pl-[calc(var(--spacing-gutter)+1rem)] md:[&_:is(th,td):last-child]:pr-[calc(var(--spacing-gutter)+1rem)]",
+      )}
     >
       <caption>
         <VisuallyHidden>{caption}</VisuallyHidden>
@@ -48,13 +54,7 @@ export function Th({ className, children, ...rest }: ThHTMLAttributes<HTMLTableC
 /** A body cell. */
 export function Td({ className, children, ...rest }: TdHTMLAttributes<HTMLTableCellElement>) {
   return (
-    <td
-      className={clsx(
-        "h-10 border-b border-border-default px-3 in-data-[rows=resource]:h-12",
-        className,
-      )}
-      {...rest}
-    >
+    <td className={clsx("h-12 border-b border-border-default px-3", className)} {...rest}>
       {children}
     </td>
   );

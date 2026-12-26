@@ -1,6 +1,10 @@
 import { Dialog as Base } from "@base-ui/react/dialog";
 import { clsx } from "clsx";
+import { X } from "lucide-react";
 import type { KeyboardEvent, ReactNode, RefObject } from "react";
+import { t } from "../i18n";
+import { buttonClass } from "./Button";
+import { Icon } from "./Icon";
 
 /** Why a dialog asks to close: Escape, a press outside it, or anything else (a close button). */
 export type CloseReason = "escape" | "outside" | "other";
@@ -29,6 +33,7 @@ export function Dialog({
   variant = "center",
   size = "md",
   titleHidden = false,
+  closeButton = false,
   onKeyDown,
   children,
 }: {
@@ -44,6 +49,8 @@ export function Dialog({
   size?: "md" | "lg" | "palette";
   /** The title names the dialog but is not shown. */
   titleHidden?: boolean;
+  /** A button "Close" beside the title, for a dialog whose own buttons do not cancel. */
+  closeButton?: boolean;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
   children: ReactNode;
 }) {
@@ -73,14 +80,29 @@ export function Dialog({
               ? "fixed top-0 right-0 h-full w-full max-w-xl border-l p-6"
               : clsx(
                   "fixed top-[45%] left-1/2 max-h-[85vh] w-full -translate-x-1/2 -translate-y-1/2 border",
+                  // On a phone a dialog is a sheet at the bottom of the screen.
+                  size !== "palette" &&
+                    "max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:max-w-none max-md:translate-none max-md:border-x-0 max-md:border-b-0",
                   size === "palette" ? "max-w-[640px] overflow-hidden" : "p-6",
                   size === "lg" ? "max-w-2xl" : size === "md" ? "max-w-md" : null,
                 ),
           )}
         >
-          <Base.Title className={titleHidden ? "sr-only" : "text-dialog font-semibold"}>
+          <Base.Title
+            className={
+              titleHidden ? "sr-only" : clsx("text-dialog font-semibold", closeButton && "pr-12")
+            }
+          >
             {title}
           </Base.Title>
+          {closeButton ? (
+            <Base.Close
+              aria-label={t("common.close")}
+              className={buttonClass("ghost", "absolute top-4 right-4 w-control px-0!")}
+            >
+              <Icon icon={X} name="x" />
+            </Base.Close>
+          ) : null}
           {description === undefined ? null : (
             <Base.Description className="mt-2 text-base text-muted">{description}</Base.Description>
           )}

@@ -1,11 +1,18 @@
 import type { Locator, Page } from "./fixture.ts";
-import { clearFaults, expect, loginAs, setFault, test } from "./fixture.ts";
+import {
+  clearFaults,
+  expect,
+  expectNoSeriousA11yViolations,
+  loginAs,
+  setFault,
+  test,
+} from "./fixture.ts";
 
 const NEWS = "/admin/sites/demo-en/panels/news";
 
-/** The body rows of the panel's table. */
+/** The body rows of the panel's table: its last row group, and on a phone its only one. */
 function bodyRows(page: Page): Locator {
-  return page.getByRole("table").getByRole("rowgroup").nth(1).getByRole("row");
+  return page.getByRole("table").getByRole("rowgroup").last().getByRole("row");
 }
 
 /** The body row whose title link is `title`. */
@@ -317,4 +324,94 @@ test("AC-LIST-17 bulk delete moves the free items to the trash and keeps the use
   const cells = (await row.getByRole("cell").allTextContents()).map((cell) => cell.trim());
   expect(cells[0]).toBe("Generated article 22");
   expect(cells[3]).toBe("Paula Publisher");
+});
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  for (const width of [320, 390]) {
+    test(`AC-LIST-20 the rows fit ${String(width)} px and show the title, the status and the date`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await loginAs(page, "ada");
+      await openNews(page);
+
+      await expect(bodyRows(page)).toHaveCount(20);
+      const hello = row(page, "Hello Oxleaf");
+      await expect(hello.getByText("Changed")).toBeVisible();
+      await expect(hello.getByText("21 Nov 2026, 09:30")).toBeVisible();
+      await expect(hello.getByText("Product")).toBeHidden();
+      await expect(page.getByText("1–20 of 25")).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      await expectNoSeriousA11yViolations(page);
+
+      // The whole row opens the article, apart from its checkbox.
+      const box = await hello.boundingBox();
+      await page.mouse.click((box?.x ?? 0) + width - 60, (box?.y ?? 0) + (box?.height ?? 0) - 8);
+      await expect(page.getByRole("heading", { level: 1, name: "Hello Oxleaf" })).toBeVisible();
+    });
+  }
+
+  test("AC-LIST-21 the filters and the sort apply together, with a button", async ({ page }) => {
+    await loginAs(page, "ada");
+    await openNews(page, "?page=2");
+
+    await page.getByRole("button", { name: "Filter and sort", exact: true }).click();
+    const sheet = page.getByRole("dialog", { name: "Filter and sort" });
+    await expect(sheet.getByRole("button", { name: "Clear filters" })).toHaveCount(0);
+    await choose(page, "Category", "Product");
+    await choose(page, "Sort by", "Title");
+    await choose(page, "Order", "Z to A");
+    await expectNoSeriousA11yViolations(page);
+    // Nothing applies before the button, and closing the sheet drops the choices.
+    await expect(page).toHaveURL(/\/panels\/news\?page=2$/);
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await expect(page).toHaveURL(/\/panels\/news\?page=2$/);
+
+    await page.getByRole("button", { name: "Filter and sort", exact: true }).click();
+    await choose(page, "Category", "Product");
+    await choose(page, "Sort by", "Title");
+    await choose(page, "Order", "Z to A");
+    await sheet.getByRole("button", { name: "Apply filters" }).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(bodyRows(page)).toHaveCount(2);
+    expect(await titles(page)).toEqual(["Winter sale", "Hello Oxleaf"]);
+    await expect(page).toHaveURL(/[?&]sort=-title/);
+    await expect(page).not.toHaveURL(/page=/);
+
+    await page.getByRole("button", { name: "Filter and sort, 1 filter active" }).click();
+    await sheet.getByRole("button", { name: "Clear filters" }).click();
+    await expect(bodyRows(page)).toHaveCount(20);
+    await expect(page).toHaveURL(/[?&]sort=-title/);
+  });
+
+  test("AC-LIST-22 the bulk actions are in a menu, with the selection of the page", async ({
+    page,
+  }) => {
+    await loginAs(page, "ada");
+    await openNews(page);
+
+    await page.getByRole("checkbox", { name: "Select Hello Oxleaf" }).check();
+    await expect(page).toHaveURL(/\/panels\/news$/);
+    const bar = page.getByRole("toolbar", { name: "Bulk actions" });
+    await bar.getByRole("button", { name: "Actions" }).click();
+    await expect(page.getByRole("menuitem")).toHaveText([
+      "Select all on this page",
+      "Publish",
+      "Unpublish",
+      "Delete",
+    ]);
+    await page.getByRole("menuitem", { name: "Select all on this page" }).click();
+    await expect(bar).toContainText("20 selected");
+    await bar.getByRole("button", { name: "Actions" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await expect(
+      page.getByRole("alertdialog", { name: "Move 20 items to the trash?" }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await bar.getByRole("button", { name: "Clear selection" }).click();
+    await expect(bar).toHaveCount(0);
+  });
 });

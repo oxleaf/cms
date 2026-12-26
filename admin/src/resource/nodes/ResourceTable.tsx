@@ -380,7 +380,7 @@ export function ResourceTable(props: ResourceTableProps) {
     );
   } else {
     content = (
-      <Table caption={textOf(table.caption, textScope)} rows="resource">
+      <Table caption={textOf(table.caption, textScope)}>
         <thead>
           <tr>
             {table.columns.map((column, index) => {

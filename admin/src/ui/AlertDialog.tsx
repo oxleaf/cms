@@ -41,7 +41,7 @@ export function AlertDialog({
           data-modal=""
           {...(initialFocus === undefined ? {} : { initialFocus })}
           {...(finalFocus === undefined ? {} : { finalFocus: () => finalFocus() ?? true })}
-          className="fixed top-[45%] left-1/2 z-40 max-h-[85vh] w-full max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto border border-border-default bg-surface-raised p-6 text-text shadow-modal"
+          className="fixed top-[45%] left-1/2 z-40 max-h-[85vh] w-full max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto border border-border-default max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:max-w-none max-md:translate-none max-md:border-x-0 max-md:border-b-0 bg-surface-raised p-6 text-text shadow-modal"
         >
           <Base.Title className="text-dialog font-semibold">{title}</Base.Title>
           {description === undefined ? null : (

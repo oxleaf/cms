@@ -1,7 +1,21 @@
 import { ListEmptyDrawing } from "../ui/drawings/ListEmptyDrawing";
 import { EmptyState } from "../ui/EmptyState";
 import { ActionBar, ScreenToolbar } from "../app/ActionBar";
-import { ArrowDown, ArrowUp, ArrowUpDown, Plus } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronsUpDown,
+  EyeOff,
+  Plus,
+  SlidersHorizontal,
+  Trash2,
+  X,
+  type LucideIcon,
+} from "lucide-react";
+import { clsx } from "clsx";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { mayInPanel } from "../app/access";
 import { addPlace, createUrl as createUrlAt } from "../app/addPlace";
@@ -13,6 +27,7 @@ import {
   type BulkRow,
 } from "../app/BulkDialogs";
 import { useCurrentSite } from "../app/currentSite";
+import { ListFilterSheet, type ListFilter, type SortKind } from "../app/ListFilterSheet";
 import { rememberPanelQuery, searchOf } from "../app/panelQuery";
 import { ScreenHeading } from "../app/ScreenHeading";
 import type { ViewProps } from "../app/views";
@@ -28,11 +43,13 @@ import {
 import { useSession } from "../data/session";
 import { formatDate, formatDateTime, formatNumber } from "../i18n/format";
 import { pickLabel, t, useLanguage, type Language } from "../i18n";
+import { RAIL, useMediaQuery } from "../lib/media";
 import { PICKER_SEARCH_DEBOUNCE_MS } from "../lib/timing";
-import { Button } from "../ui/Button";
+import { Button, buttonClass, IconButton } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { Icon } from "../ui/Icon";
 import { Link } from "../ui/Link";
+import { Menu, type MenuItem } from "../ui/Menu";
 import { Pagination } from "../ui/Pagination";
 import { SearchInput } from "../ui/SearchInput";
 import { Select, type SelectOption } from "../ui/Select";
@@ -151,6 +168,21 @@ function cellText(
   }
 }
 
+/** How the directions of a sort on this column read. */
+function sortKind(column: string, type: ContentTypeDescription | null): SortKind {
+  const field = column === "title" ? null : fieldOf(type, column);
+  if (field === null || field.type === "text" || field.type === "email") return "text";
+  return field.type === "date-time" ? "date" : "other";
+}
+
+/**
+ * The cells of a row on a phone: the checkbox, then the title above the status and the first other
+ * column. The rest of the columns show from 768 px.
+ */
+const PHONE_CELL = "max-md:block max-md:h-auto max-md:border-0 max-md:p-0";
+const PHONE_ROW =
+  "max-md:relative max-md:grid max-md:min-h-[70px] max-md:grid-cols-[2.25rem_auto_minmax(0,1fr)_1.5rem] max-md:content-center max-md:items-center max-md:gap-y-[5px] max-md:border-b max-md:border-border-default max-md:px-1 max-md:py-2.5";
+
 /** The view `panel.list`: one content type under one path, with search, filters and paging. */
 export default function View({ props }: ViewProps) {
   const router = useAdminRouter();
@@ -160,6 +192,7 @@ export default function View({ props }: ViewProps) {
   const language = useLanguage();
   const place = useCurrentSite();
   const data = useContext(DataContext);
+  const phone = !useMediaQuery(RAIL);
   const site = screen.params["site"] ?? "";
   const handle = screen.params["panel"] ?? "";
   const query = screen.query;
@@ -237,6 +270,7 @@ export default function View({ props }: ViewProps) {
     kind: "publish" | "unpublish" | "trash";
     rows: readonly BulkRow[];
   } | null>(null);
+  const [filtering, setFiltering] = useState(false);
 
   const navigate = (next: Record<string, string>) => {
     void router.navigate(`/admin/sites/${site}/panels/${handle}${searchOf(next)}`, {
@@ -329,6 +363,7 @@ export default function View({ props }: ViewProps) {
   const pages = Math.max(1, Math.ceil(rows.total / Math.max(1, rows.per_page)));
   const from = rows.total === 0 ? 0 : (rows.page - 1) * rows.per_page + 1;
   const to = from === 0 ? 0 : from + rows.items.length - 1;
+  const rangeText = t("list.range", { from, to, total: rows.total });
   const goToPage = (page: number) => {
     const next = { ...query };
     if (page <= 1) delete next["page"];
@@ -353,10 +388,69 @@ export default function View({ props }: ViewProps) {
   const selectedRows: BulkRow[] = rows.items
     .filter((row) => selected.has(row.leaf))
     .map((row) => ({ leaf: row.leaf, title: row.title, content_type: row.content_type }));
-  const statusOptions: SelectOption<string>[] = [
-    { value: ALL, label: t("list.allStatuses") },
-    ...STATUSES.map((status) => ({ value: status, label: t(`status.${status}`) })),
+  const listFilters: ListFilter[] = [
+    {
+      name: "status",
+      label: t("list.status"),
+      value: query["status"] !== undefined && query["status"] !== "" ? query["status"] : ALL,
+      options: [
+        { value: ALL, label: t("list.allStatuses") },
+        ...STATUSES.map((status) => ({ value: status, label: t(`status.${status}`) })),
+      ],
+    },
+    ...filterFields.map((field): ListFilter => {
+      let options: SelectOption<string>[];
+      let allLabel: string;
+      if (field.type === "relation") {
+        const target =
+          schema === null
+            ? null
+            : contentTypeOf(schema, (field.options["to"] as readonly string[] | undefined)?.[0]);
+        allLabel = t("list.filterAll", {
+          plural:
+            target === null
+              ? pickLabel(field.label, language)
+              : pickLabel(target.label_plural, language),
+        });
+        options = (filterOptions[field.handle]?.items ?? []).map((row) => ({
+          value: row.leaf,
+          label: row.title === "" ? t("common.untitled") : row.title,
+        }));
+      } else {
+        allLabel = t("list.filterAllOptions");
+        options = ((field.options["options"] as readonly OptionDef[] | undefined) ?? []).map(
+          (option) => ({ value: option.value, label: pickLabel(option.label, language) }),
+        );
+      }
+      const value = query[field.handle];
+      return {
+        name: field.handle,
+        label: pickLabel(field.label, language),
+        value: value !== undefined && value !== "" ? value : ALL,
+        options: [{ value: ALL, label: allLabel }, ...options],
+      };
+    }),
   ];
+  const activeFilters = listFilters.filter((filter) => filter.value !== ALL).length;
+  const selectAll = () => {
+    setSelected(new Set(rows.items.map((row) => row.leaf)));
+  };
+  const openDialog = (kind: "publish" | "unpublish" | "trash") => () => {
+    setDialog({ kind, rows: selectedRows });
+  };
+  const bulkActions: (MenuItem & { icon: LucideIcon })[] = [
+    ...(mayPublish
+      ? [
+          { label: t("leaf.publish"), icon: Check, onSelect: openDialog("publish") },
+          { label: t("leaf.unpublish"), icon: EyeOff, onSelect: openDialog("unpublish") },
+        ]
+      : []),
+    ...(mayDelete
+      ? [{ label: t("leaf.delete"), icon: Trash2, onSelect: openDialog("trash"), danger: true }]
+      : []),
+  ];
+  // What a phone shows beside the status: the panel's first other column.
+  const second = columns.find((column) => column !== "title" && column !== "status");
   const siteName = place?.site.name ?? site;
   const groupName = place?.group.name ?? "";
 
@@ -386,72 +480,58 @@ export default function View({ props }: ViewProps) {
         </EmptyState>
       ) : (
         <>
-          <ScreenToolbar>
+          <ScreenToolbar className="border-b-0! max-md:flex-nowrap">
             <SearchInput
+              wide={phone}
               label={t("list.search", { panel: panelName })}
               value={text}
               onChange={(event) => {
                 onSearch(event.target.value);
               }}
             />
-            <Select
-              hideLabel
-              label={t("list.status")}
-              value={
-                query["status"] !== undefined && query["status"] !== "" ? query["status"] : ALL
-              }
-              options={statusOptions}
-              onValueChange={(value) => {
-                setFilter("status", value === ALL ? null : value);
-              }}
-            />
-            {filterFields.map((field) => {
-              let options: SelectOption<string>[];
-              let allLabel: string;
-              if (field.type === "relation") {
-                const target =
-                  schema === null
-                    ? null
-                    : contentTypeOf(
-                        schema,
-                        (field.options["to"] as readonly string[] | undefined)?.[0],
-                      );
-                allLabel = t("list.filterAll", {
-                  plural:
-                    target === null
-                      ? pickLabel(field.label, language)
-                      : pickLabel(target.label_plural, language),
-                });
-                options = (filterOptions[field.handle]?.items ?? []).map((row) => ({
-                  value: row.leaf,
-                  label: row.title === "" ? t("common.untitled") : row.title,
-                }));
-              } else {
-                allLabel = t("list.filterAllOptions");
-                options = (
-                  (field.options["options"] as readonly OptionDef[] | undefined) ?? []
-                ).map((option) => ({
-                  value: option.value,
-                  label: pickLabel(option.label, language),
-                }));
-              }
-              const value = query[field.handle];
-              return (
+            {phone ? (
+              <IconButton
+                variant="secondary"
+                label={
+                  activeFilters === 0
+                    ? t("list.filterAndSort")
+                    : t("list.filterAndSortActive", { n: activeFilters })
+                }
+                className="relative"
+                onClick={() => {
+                  setFiltering(true);
+                }}
+              >
+                <Icon icon={SlidersHorizontal} name="sliders-horizontal" />
+                {activeFilters === 0 ? null : (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-1 -right-1 size-3 rounded-full border-2 border-surface bg-accent"
+                  />
+                )}
+              </IconButton>
+            ) : (
+              listFilters.map((filter) => (
                 <Select
                   hideLabel
-                  key={field.handle}
-                  label={pickLabel(field.label, language)}
-                  value={value !== undefined && value !== "" ? value : ALL}
-                  options={[{ value: ALL, label: allLabel }, ...options]}
-                  onValueChange={(next) => {
-                    setFilter(field.handle, next === ALL ? null : next);
+                  key={filter.name}
+                  label={filter.label}
+                  value={filter.value}
+                  options={filter.options}
+                  onValueChange={(value) => {
+                    setFilter(filter.name, value === ALL ? null : value);
                   }}
                 />
-              );
-            })}
-            {filtered && rows.total > 0 ? (
-              <Button onClick={clearFilters}>{t("list.clearFilters")}</Button>
+              ))
+            )}
+            {!phone && filtered && rows.total > 0 ? (
+              <Button variant="ghost" onClick={clearFilters}>
+                {t("list.clearFilters")}
+              </Button>
             ) : null}
+            {phone || rows.items.length === 0 ? null : (
+              <span className="ml-auto text-sm text-muted">{rangeText}</span>
+            )}
           </ScreenToolbar>
 
           <div role="status" className="sr-only">
@@ -469,57 +549,60 @@ export default function View({ props }: ViewProps) {
             </div>
           ) : (
             <>
-              <p className="text-base text-muted">
-                {t("list.range", { from, to, total: rows.total })}
-              </p>
               {selected.size > 0 ? (
                 <div
                   role="toolbar"
                   aria-label={t("list.bulkActions")}
-                  className="flex items-center gap-2 rounded-md border border-border-default bg-surface px-3 py-2"
+                  className="-mt-4 mb-3 flex min-h-12 items-center gap-1.5 rounded-md bg-accent-subtle pr-1.5 pl-4 max-md:min-h-13"
                 >
-                  <span className="mr-2 text-base font-medium text-text">
+                  <span className="text-base font-medium text-accent md:mr-2 md:border-r md:border-border-raised md:pr-3.5">
                     {t("list.selected", { n: selected.size })}
                   </span>
-                  {mayPublish ? (
-                    <>
+                  {bulkActions.length === 0 ? null : phone ? (
+                    <Menu
+                      label={t("list.actions")}
+                      sheetTitle={t("list.selected", { n: selected.size })}
+                      triggerClassName={buttonClass("secondary", "ml-auto")}
+                      trigger={
+                        <>
+                          {t("list.actions")}
+                          <Icon icon={ChevronDown} name="chevron-down" />
+                        </>
+                      }
+                      items={[
+                        // The header's checkbox does not show on a phone.
+                        ...(allSelected
+                          ? []
+                          : [{ label: t("list.selectAll"), onSelect: selectAll }]),
+                        ...bulkActions,
+                      ]}
+                    />
+                  ) : (
+                    bulkActions.map((action) => (
                       <Button
-                        onClick={() => {
-                          setDialog({ kind: "publish", rows: selectedRows });
-                        }}
+                        key={action.label}
+                        variant="ghost"
+                        className={action.danger === true ? "text-danger!" : undefined}
+                        onClick={action.onSelect}
                       >
-                        {t("leaf.publish")}
+                        <Icon icon={action.icon} name="action" />
+                        {action.label}
                       </Button>
-                      <Button
-                        onClick={() => {
-                          setDialog({ kind: "unpublish", rows: selectedRows });
-                        }}
-                      >
-                        {t("leaf.unpublish")}
-                      </Button>
-                    </>
-                  ) : null}
-                  {mayDelete ? (
-                    <Button
-                      onClick={() => {
-                        setDialog({ kind: "trash", rows: selectedRows });
-                      }}
-                    >
-                      {t("leaf.delete")}
-                    </Button>
-                  ) : null}
-                  <Button
-                    variant="ghost"
+                    ))
+                  )}
+                  <IconButton
+                    label={t("list.clearSelection")}
+                    className={phone && bulkActions.length > 0 ? undefined : "ml-auto"}
                     onClick={() => {
                       setSelected(new Set());
                     }}
                   >
-                    {t("list.clearSelection")}
-                  </Button>
+                    <Icon icon={X} name="x" />
+                  </IconButton>
                 </div>
               ) : null}
-              <Table caption={panelName}>
-                <thead>
+              <Table caption={panelName} layout="list">
+                <thead className="max-md:hidden">
                   <tr>
                     <Th className="w-10">
                       <Checkbox
@@ -527,9 +610,8 @@ export default function View({ props }: ViewProps) {
                         checked={allSelected}
                         indeterminate={someSelected && !allSelected}
                         onCheckedChange={(checked) => {
-                          setSelected(
-                            checked ? new Set(rows.items.map((row) => row.leaf)) : new Set(),
-                          );
+                          if (checked) selectAll();
+                          else setSelected(new Set());
                         }}
                       />
                     </Th>
@@ -547,11 +629,11 @@ export default function View({ props }: ViewProps) {
                             onClick={() => {
                               toggleSort(column);
                             }}
-                            className="inline-flex items-center gap-1 rounded-sm text-sm font-medium text-muted hover:text-text"
+                            className="inline-flex items-center gap-[5px] rounded-sm text-sm font-medium text-body hover:text-text [&>svg]:size-3.5"
                           >
                             {label}
                             <Icon
-                              icon={active ? (descending ? ArrowDown : ArrowUp) : ArrowUpDown}
+                              icon={active ? (descending ? ArrowDown : ArrowUp) : ChevronsUpDown}
                               name="sort"
                             />
                           </button>
@@ -560,12 +642,23 @@ export default function View({ props }: ViewProps) {
                     })}
                   </tr>
                 </thead>
-                <tbody>
+                <tbody role="rowgroup" className="max-md:block">
                   {rows.items.map((row) => {
                     const title = row.title === "" ? t("common.untitled") : row.title;
                     return (
-                      <tr key={row.leaf}>
-                        <Td>
+                      <tr
+                        key={row.leaf}
+                        role="row"
+                        className={clsx(PHONE_ROW, selected.has(row.leaf) && "bg-accent-subtle")}
+                      >
+                        <Td
+                          role="cell"
+                          className={clsx(
+                            PHONE_CELL,
+                            // Above the title's link, with a target of 45 px.
+                            "max-md:z-10 max-md:row-span-2 max-md:[&>*]:relative max-md:[&>*]:after:absolute max-md:[&>*]:after:-inset-3.5",
+                          )}
+                        >
                           <Checkbox
                             label={t("list.selectRow", { title })}
                             checked={selected.has(row.leaf)}
@@ -580,29 +673,43 @@ export default function View({ props }: ViewProps) {
                         {columns.map((column) => {
                           if (column === "title") {
                             return (
-                              <Td key={column}>
+                              <Td
+                                key={column}
+                                role="cell"
+                                className={clsx(
+                                  PHONE_CELL,
+                                  "max-md:col-span-2 max-md:col-start-2 max-md:row-start-1",
+                                )}
+                              >
+                                {/* On a phone the link covers the row, which a chevron ends. */}
                                 <Link
                                   to={`/admin/sites/${site}/leaves/${row.leaf}`}
-                                  className={row.status === "disabled" ? "text-muted" : "text-text"}
+                                  className={clsx(
+                                    "font-medium max-md:block max-md:truncate max-md:text-md max-md:after:absolute max-md:after:inset-0",
+                                    row.status === "disabled" ? "text-muted!" : "text-text",
+                                  )}
                                 >
                                   {title}
                                 </Link>
+                                <span className="absolute top-1/2 right-1 -translate-y-1/2 text-muted md:hidden">
+                                  <Icon icon={ChevronRight} name="chevron-right" />
+                                </span>
                               </Td>
                             );
                           }
                           if (column === "status") {
                             return (
-                              <Td key={column}>
-                                <span className="inline-flex flex-wrap items-center gap-1">
-                                  <StatusBadge status={row.status} />
-                                  {row.status === "scheduled" && row.publish_at !== null ? (
-                                    <span className="text-xs text-muted">
-                                      · {formatDateTime(row.publish_at)}
-                                    </span>
-                                  ) : null}
+                              <Td
+                                key={column}
+                                role="cell"
+                                // On a phone the badge and the line below it are cells of the grid.
+                                className="max-md:contents"
+                              >
+                                <span className="flex max-md:col-start-2 max-md:row-start-2 max-md:pr-2">
+                                  <StatusBadge status={row.status} scheduledFor={row.publish_at} />
                                 </span>
                                 {row.unpublish_at !== null ? (
-                                  <span className="block text-xs text-muted">
+                                  <span className="block text-xs text-muted max-md:col-span-2 max-md:col-start-2 max-md:row-start-3">
                                     {t("status.unpublishes", {
                                       date: formatDateTime(row.unpublish_at),
                                     })}
@@ -612,7 +719,19 @@ export default function View({ props }: ViewProps) {
                             );
                           }
                           return (
-                            <Td key={column} className="text-text">
+                            <Td
+                              key={column}
+                              role="cell"
+                              className={clsx(
+                                "text-body",
+                                column === second
+                                  ? [
+                                      PHONE_CELL,
+                                      "max-md:col-start-3 max-md:row-start-2 max-md:truncate max-md:text-sm max-md:text-muted",
+                                    ]
+                                  : "max-md:hidden",
+                              )}
+                            >
                               {cellText(
                                 fieldOf(type, column),
                                 row.columns[column],
@@ -631,6 +750,7 @@ export default function View({ props }: ViewProps) {
                 label={t("list.pagination")}
                 previousLabel={t("list.previousPage")}
                 nextLabel={t("list.nextPage")}
+                rangeText={phone ? rangeText : undefined}
                 pageText={t("list.pageOf", { page: rows.page, pages })}
                 hasPrevious={rows.page > 1}
                 hasNext={rows.page < pages}
@@ -646,6 +766,48 @@ export default function View({ props }: ViewProps) {
         </>
       )}
 
+      {phone && filtering ? (
+        <ListFilterSheet
+          filters={listFilters}
+          columns={columns
+            .filter((column) => isSortable(column, type))
+            .map((column) => ({
+              value: column,
+              label: header(column),
+              kind: sortKind(column, type),
+            }))}
+          sort={{ column: sortKey, descending }}
+          onClose={() => {
+            setFiltering(false);
+          }}
+          {...(filtered
+            ? {
+                onClear: () => {
+                  setFiltering(false);
+                  clearFilters();
+                },
+              }
+            : {})}
+          onApply={(values, order) => {
+            setFiltering(false);
+            const next: Record<string, string> = { ...query };
+            for (const [name, value] of Object.entries(values)) {
+              next[name] = value === ALL ? "" : value;
+            }
+            if (order.column !== sortKey || order.descending !== descending) {
+              next["sort"] = `${order.descending ? "-" : ""}${order.column}`;
+            }
+            // An empty filter and the page leave the query, as with one filter at a time.
+            navigate(
+              Object.fromEntries(
+                Object.entries(next).filter(
+                  ([name, value]) => name !== "page" && (!(name in values) || value !== ""),
+                ),
+              ),
+            );
+          }}
+        />
+      ) : null}
       {dialog?.kind === "publish" ? (
         <BulkPublishDialog
           open
