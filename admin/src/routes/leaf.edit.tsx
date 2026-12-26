@@ -809,7 +809,7 @@ function Editor({
           pane.open
             ? "mt-4 items-start"
             : // The aside runs from the action bar to the bottom of the screen, at the right edge.
-              "-mb-6 flex-col xl:-mr-6 xl:min-h-[calc(100vh-7.75rem)] xl:flex-row",
+              "-mb-gutter flex-col xl:-mr-gutter xl:min-h-[calc(100dvh-var(--spacing-header)-var(--spacing-bar))] xl:flex-row",
         )}
       >
         <div
@@ -846,7 +846,7 @@ function Editor({
               width={pane.width}
               container={splitRef}
               onResize={resizePreview}
-              className="sticky top-24 h-[calc(100vh-8rem)] max-xl:hidden"
+              className="sticky top-[calc(var(--spacing-header)+var(--spacing-bar)+1rem)] h-[calc(100dvh-var(--spacing-header)-var(--spacing-bar)-2rem)] max-xl:hidden"
             />
             <PreviewPane
               controller={preview}
@@ -862,7 +862,7 @@ function Editor({
                 setPreviewOpen(false);
               }}
               frameRef={frameRef}
-              className="sticky top-24 h-[calc(100vh-8rem)] w-full flex-none xl:ml-3 xl:w-(--preview-width)"
+              className="sticky top-[calc(var(--spacing-header)+var(--spacing-bar)+1rem)] h-[calc(100dvh-var(--spacing-header)-var(--spacing-bar)-2rem)] w-full flex-none xl:ml-3 xl:w-(--preview-width)"
               style={{ "--preview-width": `${String(pane.width)}%` } as CSSProperties}
             />
           </>
@@ -875,10 +875,10 @@ function Editor({
             // on the left, Sites and History on the right (admin-ux.md 6.8).
             // A slot's section spans both columns there.
             !pane.open &&
-              "-mx-6 grid grid-cols-2 border-t border-border-default xl:mx-0 xl:ml-auto xl:flex xl:w-80 xl:shrink-0 xl:flex-col xl:border-t-0 xl:border-l max-xl:[&>section]:col-span-2",
+              "-mx-gutter grid grid-cols-2 border-t border-border-default xl:mx-0 xl:ml-auto xl:flex xl:w-80 xl:shrink-0 xl:flex-col xl:border-t-0 xl:border-l max-xl:[&>section]:col-span-2",
             pane.open &&
               (detailsOpen
-                ? "fixed top-24 right-6 bottom-6 z-20 flex w-80 flex-col overflow-y-auto rounded-lg border border-border-default shadow-modal"
+                ? "fixed top-[calc(var(--spacing-header)+var(--spacing-bar)+1rem)] right-gutter bottom-gutter z-20 flex w-80 flex-col overflow-y-auto rounded-lg border border-border-default shadow-modal"
                 : "hidden"),
           )}
         >

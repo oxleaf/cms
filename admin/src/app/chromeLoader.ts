@@ -5,13 +5,15 @@
 // place.
 
 import { createElement, useEffect, useState, type ComponentType } from "react";
+import type { HeaderProps } from "./Chrome";
 import { Crash } from "./ErrorBoundary";
 import { DOCUMENT_PAGE, loadChunk } from "./chunks";
+import type { SidebarProps } from "./Sidebar";
 
 /** What the chrome's chunk provides. */
 export interface ChromeModule {
-  Sidebar: ComponentType;
-  Header: ComponentType;
+  Sidebar: ComponentType<SidebarProps>;
+  Header: ComponentType<HeaderProps>;
 }
 
 /** How the chrome's chunk is imported; tests replace `load`. */

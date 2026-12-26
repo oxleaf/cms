@@ -166,7 +166,7 @@ function Creator({
           </Button>
         ) : null}
       </ActionBar>
-      <div className="-mb-6 flex flex-col xl:-mr-6 xl:min-h-[calc(100vh-7.75rem)] xl:flex-row">
+      <div className="-mb-gutter flex flex-col xl:-mr-gutter xl:min-h-[calc(100dvh-var(--spacing-header)-var(--spacing-bar))] xl:flex-row">
         <div className="flex max-w-3xl min-w-0 flex-1 flex-col pt-4 pb-6 xl:pr-6">
           <LeafFormView
             form={form}
@@ -179,7 +179,7 @@ function Creator({
         </div>
         <aside
           aria-label={t("leaf.details")}
-          className="-mx-6 grid grid-cols-2 border-t border-border-default bg-surface xl:mx-0 xl:ml-auto xl:flex xl:w-80 xl:shrink-0 xl:flex-col xl:border-t-0 xl:border-l"
+          className="-mx-gutter grid grid-cols-2 border-t border-border-default bg-surface xl:mx-0 xl:ml-auto xl:flex xl:w-80 xl:shrink-0 xl:flex-col xl:border-t-0 xl:border-l"
         >
           <DetailsSection title={t("details.status")} data-section="status">
             <p className="text-base text-muted">{t("leaf.notSaved")}</p>

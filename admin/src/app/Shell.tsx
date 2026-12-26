@@ -1,9 +1,15 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { screenErrorView } from "../data/errors";
 import { t } from "../i18n";
-import { SUPPORTED, useMediaQuery } from "../lib/media";
-import { Banner } from "../ui/Banner";
-import { Button } from "../ui/Button";
+import { useMediaQuery, WIDE } from "../lib/media";
 import { useAdminRouter, type ScreenState } from "./adminRouter";
 import { useChrome } from "./chromeLoader";
 import { Crash, ErrorBoundary } from "./ErrorBoundary";
@@ -24,25 +30,6 @@ const ERROR_VIEWS = {
   not_allowed: "error.not_allowed",
   load: "error.load",
 } as const;
-
-/** Below the narrowest supported viewport: a note that the admin is made for wider screens. */
-function NarrowScreenBanner() {
-  const supported = useMediaQuery(SUPPORTED);
-  const [dismissed, setDismissed] = useState(false);
-  if (supported || dismissed) return null;
-  return (
-    <Banner>
-      <span className="flex-1">{t("nav.narrowScreen")}</span>
-      <Button
-        onClick={() => {
-          setDismissed(true);
-        }}
-      >
-        {t("common.dismiss")}
-      </Button>
-    </Banner>
-  );
-}
 
 /** The public screens: no sidebar and no header. */
 function isPublic(screen: string | null): boolean {
@@ -82,7 +69,8 @@ function useNavigationCount(screen: ScreenState): number {
 /**
  * The global layout: the skip link, the main navigation, the header with the breadcrumbs, the
  * search button and the user menu, and `main`, which holds the current screen. The public sign-in
- * screens get `main` alone. The navigation and the header load as a chunk of their own.
+ * screens get `main` alone. The navigation and the header load as a chunk of their own. While the
+ * navigation lies over the screen, everything beside it is inert.
  */
 export function Shell() {
   const router = useAdminRouter();
@@ -91,6 +79,18 @@ export function Shell() {
   const seq = useNavigationCount(screen);
   const publicScreen = isPublic(screen.screen) && screen.error === null;
   const chrome = useChrome(!publicScreen);
+  // Below 1280 px the navigation lies over the screen it was opened on: another screen closes it.
+  const wide = useMediaQuery(WIDE);
+  const [navOn, setNavOn] = useState<ScreenState | null>(null);
+  if (wide && navOn !== null) setNavOn(null);
+  const navOpen = !wide && navOn === screen;
+  const setNavOpen = useCallback(
+    (open: boolean) => {
+      setNavOn(open ? screen : null);
+    },
+    [screen],
+  );
+  const menuButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (screen.screen !== null) recordScreen(window.location.pathname + window.location.search);
   }, [screen]);
@@ -119,7 +119,6 @@ export function Shell() {
         tabIndex={-1}
         className="flex min-h-screen flex-col items-center justify-center gap-4 overflow-hidden bg-bg p-4"
       >
-        <NarrowScreenBanner />
         {content}
       </main>
     );
@@ -127,9 +126,10 @@ export function Shell() {
 
   return (
     <NavigationContext.Provider value={seq}>
-      <div className="flex min-h-screen bg-bg text-text">
+      <div className="flex min-h-dvh bg-surface text-text">
         <a
           href="#main"
+          inert={navOpen}
           onClick={(event) => {
             // Focus moves without a change of the URL, which the router would treat as a visit.
             event.preventDefault();
@@ -139,13 +139,19 @@ export function Shell() {
         >
           {t("nav.skip")}
         </a>
-        {chrome === null ? null : <chrome.Sidebar />}
-        <div className="flex min-w-0 flex-1 flex-col">
-          {chrome === null ? null : <chrome.Header />}
-          <main id="main" tabIndex={-1} className="flex-1 p-6 outline-none">
-            <div className="mb-4 empty:hidden">
-              <NarrowScreenBanner />
-            </div>
+        {chrome === null ? null : (
+          <chrome.Sidebar open={navOpen} onOpenChange={setNavOpen} menuButton={menuButton} />
+        )}
+        <div inert={navOpen} className="flex min-w-0 flex-1 flex-col">
+          {chrome === null ? null : (
+            <chrome.Header
+              onMenu={() => {
+                setNavOpen(true);
+              }}
+              menuButton={menuButton}
+            />
+          )}
+          <main id="main" tabIndex={-1} className="flex-1 p-gutter outline-none">
             {content}
           </main>
         </div>

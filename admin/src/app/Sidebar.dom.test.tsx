@@ -39,7 +39,7 @@ test("the site switcher's group initials are text hidden from assistive technolo
   });
   render(
     <FormProviders session={session}>
-      <Sidebar />
+      <Sidebar open={false} onOpenChange={() => {}} menuButton={{ current: null }} />
     </FormProviders>,
   );
 

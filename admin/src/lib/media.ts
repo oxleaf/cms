@@ -1,8 +1,12 @@
 import { useSyncExternalStore } from "react";
 
-/** The viewport widths of the admin's layouts. */
-export const WIDE = "(min-width: 1280px)";
-export const SUPPORTED = "(min-width: 1024px)";
+/**
+ * The viewport widths of the admin's layouts, in the unit and at the values of Tailwind's `xl` and
+ * `md`, so a script and a class switch at the same width: from `WIDE` the sidebar stands open,
+ * from `RAIL` it is a rail, and below it is a menu.
+ */
+export const WIDE = "(min-width: 80rem)";
+export const RAIL = "(min-width: 48rem)";
 
 /** Whether a media query matches, kept current as the viewport changes. */
 export function useMediaQuery(query: string): boolean {

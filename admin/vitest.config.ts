@@ -85,6 +85,8 @@ export default defineConfig({
             headless: true,
             screenshotFailures: false,
             provider: playwright(),
+            // The width of the end-to-end tests: the default of 414 px is a phone.
+            viewport: { width: 1440, height: 900 },
             instances: [{ browser: "chromium" }],
           },
         },

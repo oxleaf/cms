@@ -7,6 +7,7 @@
 :root,
 [data-theme="light"] {
   --ox-bg: oklch(0.961 0.004 91);
+  --ox-nav: oklch(0.961 0.004 91);
   --ox-surface: oklch(1 0 0);
   --ox-surface-sunken: oklch(0.937 0.007 89);
   --ox-surface-raised: oklch(1 0 0);
@@ -47,6 +48,7 @@
 
 [data-theme="dark"] {
   --ox-bg: oklch(0.204 0.002 107);
+  --ox-nav: oklch(0.222 0.002 107);
   --ox-surface: oklch(0.243 0.002 107);
   --ox-surface-sunken: oklch(0.32 0.003 107);
   --ox-surface-raised: oklch(0.276 0.002 107);
@@ -90,6 +92,7 @@
 
 @theme inline {
   --color-bg: var(--ox-bg);
+  --color-nav: var(--ox-nav);
   --color-surface: var(--ox-surface);
   --color-surface-sunken: var(--ox-surface-sunken);
   --color-surface-raised: var(--ox-surface-raised);
@@ -160,6 +163,9 @@
   --spacing: 0.25rem; /* Tailwind default scale: 1 = 4px */
   --spacing-control: 2.25rem; /* 36px: buttons, menu items, toolbar inputs; 44px on a phone */
   --spacing-field: 2.5rem; /* 40px: the inputs of a form; 46px on a phone */
+  --spacing-header: 3.75rem; /* 60px: the header and the brand row; 56px on a phone */
+  --spacing-bar: 5rem; /* 80px: the action bar */
+  --spacing-gutter: 2rem; /* 32px: the sides of a screen; 24px below 1280px, 20px on a phone */
 
   --radius-sm: 0.125rem; /* 2px: badges, chips, checkboxes, tree rows */
   --radius-md: 0.125rem; /* 2px: inputs, buttons, icon buttons */
@@ -212,11 +218,19 @@ body {
   outline-offset: -2px;
 }
 
+@media (width < 80rem) {
+  :root {
+    --spacing-gutter: 1.5rem;
+  }
+}
+
 /* A phone: controls are touch targets, and 16px input text keeps the browser from zooming in. */
 @media (width < 48rem) {
   :root {
     --spacing-control: 2.75rem;
     --spacing-field: 2.875rem;
+    --spacing-header: 3.5rem;
+    --spacing-gutter: 1.25rem;
     --text-field: 1rem;
     --text-field--line-height: 1.5rem;
     --text-xl: 1.5rem;

@@ -24,7 +24,7 @@ export function UploadsPanel({
 }: {
   queue: UploadQueue;
   rows: readonly UploadRow[];
-  /** Fixed at the bottom left of the window, as the library shows it. */
+  /** Fixed at the bottom of the window where the screen starts, clear of the sidebar. */
   floating?: boolean;
 }) {
   const schema = useSchema();
@@ -34,8 +34,8 @@ export function UploadsPanel({
     <section
       aria-label={t("assets.uploads")}
       className={clsx(
-        "flex w-80 flex-col gap-2 rounded-lg border border-border-default bg-surface-raised p-3 text-text shadow-overlay",
-        floating ? "fixed bottom-4 left-4 z-30" : "",
+        "flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2 border border-border-default bg-surface-raised p-3 text-text shadow-overlay",
+        floating ? "fixed bottom-4 z-20" : "",
       )}
       role="region"
     >

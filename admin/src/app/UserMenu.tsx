@@ -1,5 +1,5 @@
 import { clsx } from "clsx";
-import { Settings } from "lucide-react";
+import { Keyboard, LogOut, Settings } from "lucide-react";
 import { useContext, useId } from "react";
 import { DataContext } from "../data/context";
 import { AdminError } from "../data/errors";
@@ -44,17 +44,21 @@ export function useSignOut(location: SignOutTarget = window.location): () => Pro
 
 /**
  * The user menu at the bottom of the sidebar: account settings, the keyboard shortcuts and sign
- * out. Its button shows the user's initials, name and email; collapsed, the initials only.
+ * out. Its button shows the user's initials, name and email; collapsed, in the rail and in a
+ * phone's header, the initials only.
  * `onShortcuts` opens the shortcuts dialog, which returns focus to the menu's button.
  */
 export function UserMenu({
   location = window.location,
   onShortcuts,
   collapsed = false,
+  inHeader = false,
 }: {
   location?: SignOutTarget;
   onShortcuts?: (opener: () => HTMLElement | null) => void;
   collapsed?: boolean;
+  /** A touch target in the header of a phone. */
+  inHeader?: boolean;
 }) {
   const session = useSession();
   const router = useAdminRouter();
@@ -66,10 +70,12 @@ export function UserMenu({
     <Menu
       label={t("nav.userMenu", { name })}
       triggerId={triggerId}
-      align="start"
+      align={inHeader ? "end" : "start"}
+      sheetTitle={name}
       triggerClassName={clsx(
-        "flex h-16 w-full items-center gap-2.5 text-left hover:bg-surface-sunken data-popup-open:bg-surface-sunken",
-        collapsed ? "justify-center px-0" : "px-4",
+        "flex h-[71px] w-full items-center gap-2.5 text-left hover:bg-surface-sunken data-popup-open:bg-surface-sunken",
+        collapsed ? "justify-center px-0" : "px-5",
+        inHeader && "h-11! w-11! shrink-0",
       )}
       trigger={
         <>
@@ -89,6 +95,7 @@ export function UserMenu({
       items={[
         {
           label: t("nav.account"),
+          icon: Settings,
           onSelect: () => {
             void router.navigate("/admin/account");
           },
@@ -98,6 +105,7 @@ export function UserMenu({
           : [
               {
                 label: t("nav.shortcuts"),
+                icon: Keyboard,
                 onSelect: () => {
                   onShortcuts(() => document.getElementById(triggerId));
                 },
@@ -105,6 +113,7 @@ export function UserMenu({
             ]),
         {
           label: t("nav.signOut"),
+          icon: LogOut,
           onSelect: () => {
             void signOut();
           },

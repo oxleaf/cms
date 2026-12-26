@@ -16,8 +16,8 @@ export function ActionBar({
     <div
       {...rest}
       className={clsx(
-        "-mx-6 -mt-6 flex min-h-[76px] flex-wrap items-center gap-x-3 gap-y-2 border-b border-border-default bg-surface px-6 py-4",
-        sticky && "sticky top-12 z-10",
+        "-mx-gutter -mt-gutter flex min-h-bar flex-wrap items-center gap-x-3 gap-y-2 border-b border-border-default bg-surface px-gutter py-4",
+        sticky && "sticky top-header z-10",
         className,
       )}
     >
@@ -40,7 +40,7 @@ export function ScreenToolbar({
   return (
     <div
       className={clsx(
-        "-mx-6 -mt-4 flex min-h-[52px] flex-wrap items-center gap-2.5 border-b border-border-default px-6 py-2.5",
+        "-mx-gutter -mt-4 flex min-h-18 flex-wrap items-center gap-2.5 border-b border-border-default px-gutter py-[17px] max-md:py-3.5",
         className,
       )}
     >
