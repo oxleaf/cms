@@ -35,10 +35,11 @@ it was built. It describes the plan, not dates.
 - A small site scales to zero on Laravel Cloud: it sleeps while nobody visits, and scheduled
   content still goes live on time. Public pages set no session cookie.
 
-**After the beta:** a table editor for repeatable rows, fields for colours, countries and prices,
-developer guides and a documentation site, forms with spam protection, approval workflows beyond
-draft and publish, a public headless read API, private assets, extension field types, video
-transcoding and a global `oxleaf` binary.
+**Built since:** a table editor for repeatable rows.
+
+**After the beta:** fields for colours, countries and prices, developer guides and a documentation
+site, forms with spam protection, approval workflows beyond draft and publish, a public headless
+read API, private assets, extension field types, video transcoding and a global `oxleaf` binary.
 
 ## Build order
 

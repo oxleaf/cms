@@ -323,6 +323,27 @@ pub const fn keyed_list(field: FieldInfo) -> bool {
     field.item_keyed
 }
 
+/// A `list` field.
+#[must_use]
+pub const fn is_list(field: FieldInfo) -> bool {
+    matches!(field.ty, FieldType::List)
+}
+
+/// A field type whose control fits a cell of the admin's table editor. A text must also be
+/// single-line, which the derive reads from the field's options.
+#[must_use]
+pub const fn fits_cell(ty: FieldType) -> bool {
+    matches!(
+        ty,
+        FieldType::Text
+            | FieldType::Number
+            | FieldType::Boolean
+            | FieldType::DateTime
+            | FieldType::Email
+            | FieldType::Select
+    )
+}
+
 /// The field type of a field group used as an embedded struct.
 pub fn group_field<G: FieldGroup>(builder: &mut SchemaBuilder) -> FieldDescription {
     let group = builder.group::<G>();

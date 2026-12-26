@@ -5,23 +5,22 @@ import {
   PointerSensor,
   useSensor,
   useSensors,
-  type Announcements,
   type DragEndEvent,
-  type UniqueIdentifier,
 } from "@dnd-kit/core";
 import {
   SortableContext,
   sortableKeyboardCoordinates,
-  useSortable,
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { groupOf, type GroupDescription, stringOption } from "../../data/schema";
 import { pickLabel, t, useLanguage } from "../../i18n";
+import { focusWhenPresent } from "../../lib/focus";
 import { Button } from "../../ui/Button";
 import { cloneWithNewUids, insertAt, moveTo, newItem, removeByUid } from "../blocks/ops";
 import { ItemCard } from "../blocks/ItemCard";
+import { ItemTable, scrollsInDrag, TableRow, withinRows } from "../blocks/ItemTable";
+import { SortableItem, useReorderAnnouncements } from "../blocks/sortable";
 import { takeExpand, useExpandOnReveal } from "../blocks/reveal";
 import { itemSummary } from "../blocks/summary";
 import {
@@ -55,35 +54,11 @@ function itemsOf(value: unknown): StoredItem[] {
     : [];
 }
 
-function SortableItem({
-  uid,
-  disabled,
-  children,
-}: {
-  uid: string;
-  disabled: boolean;
-  children: (handle: {
-    nodeRef: (node: HTMLElement | null) => void;
-    style: CSSProperties;
-    handle: { ref: (node: HTMLElement | null) => void; props: Record<string, unknown> } | null;
-  }) => ReactNode;
-}) {
-  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition } =
-    useSortable({
-      id: uid,
-      disabled,
-    });
-  return children({
-    nodeRef: setNodeRef,
-    style: { transform: CSS.Transform.toString(transform), transition },
-    handle: disabled ? null : { ref: setActivatorNodeRef, props: { ...attributes, ...listeners } },
-  });
-}
-
 /**
  * List of structs: each item a collapsible card with the group's fields, a summary, a drag handle,
  * an actions menu, and "Add {label}" below; the count against the maximum. Writes the items in list
- * order; new and duplicated items get new `_uid`s.
+ * order; new and duplicated items get new `_uid`s. A list declared `table` shows its items as the
+ * rows of a table instead, always open.
  */
 export function ListField(props: FieldProps) {
   useRenderProbe(props.name, "ListField");
@@ -109,29 +84,17 @@ export function ListField(props: FieldProps) {
     setCollapsed((previous) => ({ ...previous, ...expanded(list) }));
   });
   const focusItem = useRef<string | null>(null);
-  const moved = useRef(false);
   const editable = !props.disabled;
+  const table = props.field.options["table"] === true;
 
   const sensors = useSensors(
     useSensor(PointerSensor),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
-  const position = (id: UniqueIdentifier) => items.findIndex((item) => item["_uid"] === id) + 1;
-  const announcements: Announcements = {
-    onDragStart: ({ active }) => {
-      moved.current = false;
-      return t("field.lifted", { label, i: position(active.id), n: items.length });
-    },
-    onDragOver: ({ active, over }) => {
-      // Picking an item up puts it over itself: that is no move yet.
-      if (over === null || (over.id === active.id && !moved.current)) return undefined;
-      moved.current = true;
-      return t("field.movedTo", { label, i: position(over.id), n: items.length });
-    },
-    onDragEnd: ({ active, over }) =>
-      t("field.dropped", { label, i: position(over?.id ?? active.id), n: items.length }),
-    onDragCancel: ({ active }) => t("field.reorderCancelled", { label, i: position(active.id) }),
-  };
+  const announcements = useReorderAnnouncements(
+    items.map((item) => item["_uid"]),
+    () => label,
+  );
 
   const firstFieldId = (path: FieldPath): string | null => {
     const first = group?.fields[0];
@@ -168,7 +131,109 @@ export function ListField(props: FieldProps) {
     focusItem.current = item["_uid"];
   };
 
+  // Removing an item takes its menu button away, so focus goes to the next item's handle, else to
+  // "Add"; the closing menu then leaves it there.
+  const ownFocus = useRef(false);
+  const menuFinalFocus = () => {
+    const own = ownFocus.current;
+    ownFocus.current = false;
+    return !own;
+  };
+  const addId = `${props.id}-add`;
+  const handleIdOf = (uid: string) =>
+    `${controlId(childPath(props.path, { uid }), idPrefix ?? "")}-handle`;
+  const remove = (uid: string) => {
+    const { list, index } = removeByUid(current(), uid);
+    setValue(list);
+    const next = list[index] ?? list[index - 1];
+    ownFocus.current = true;
+    focusWhenPresent(next === undefined ? addId : handleIdOf(next["_uid"]));
+  };
+
   const maxId = `${props.id}-max`;
+  const caption = pickLabel(props.field.label, language);
+  const rows = items.map((item, index) => {
+    const path = childPath(props.path, { uid: item["_uid"] });
+    const isCollapsed = collapsed[item["_uid"]] ?? items.length > EXPANDED_UP_TO;
+    const actions = editable
+      ? [
+          {
+            label: t("blocks.moveUp"),
+            disabled: index === 0,
+            onSelect: () => {
+              setValue(moveTo(current(), item["_uid"], index - 1));
+            },
+          },
+          {
+            label: t("blocks.moveDown"),
+            disabled: index === items.length - 1,
+            onSelect: () => {
+              setValue(moveTo(current(), item["_uid"], index + 1));
+            },
+          },
+          {
+            label: t("blocks.duplicate"),
+            disabled: atMax,
+            onSelect: () => {
+              const copy = cloneWithNewUids(item);
+              setValue(insertAt(current(), copy, index + 1));
+            },
+          },
+          {
+            label: t("blocks.remove"),
+            onSelect: () => {
+              remove(item["_uid"]);
+            },
+          },
+        ]
+      : [];
+    return (
+      <SortableItem key={item["_uid"]} uid={item["_uid"]} disabled={!editable}>
+        {({ nodeRef, style, handle }) =>
+          table && group !== null ? (
+            <TableRow
+              id={props.id}
+              group={group}
+              name={`${props.name}[${String(index)}]`}
+              path={path}
+              row={index + 1}
+              actions={actions}
+              handle={handle}
+              nodeRef={nodeRef}
+              style={style}
+              handleId={handleIdOf(item["_uid"])}
+              menuFinalFocus={menuFinalFocus}
+            />
+          ) : (
+            <ItemCard
+              label={label}
+              summary={group === null ? "" : itemSummary(item, group)}
+              path={path}
+              collapsed={isCollapsed}
+              onToggle={() => {
+                setCollapsed((previous) => ({ ...previous, [item["_uid"]]: !isCollapsed }));
+              }}
+              actions={actions}
+              handle={handle}
+              nodeRef={nodeRef}
+              style={style}
+              handleId={handleIdOf(item["_uid"])}
+              menuFinalFocus={menuFinalFocus}
+            >
+              {(group?.fields ?? []).map((field) => (
+                <Field
+                  key={field.handle}
+                  field={field}
+                  name={`${props.name}[${String(index)}].${field.handle}`}
+                  path={childPath(path, { field: field.handle })}
+                />
+              ))}
+            </ItemCard>
+          )
+        }
+      </SortableItem>
+    );
+  });
   return (
     <div id={props.id} tabIndex={-1} className="flex flex-col gap-2">
       <p className="text-sm text-muted">
@@ -181,80 +246,25 @@ export function ListField(props: FieldProps) {
         collisionDetection={closestCenter}
         onDragEnd={onDragEnd}
         accessibility={{ announcements }}
+        {...(table ? { modifiers: [withinRows], autoScroll: { canScroll: scrollsInDrag } } : {})}
       >
         <SortableContext
           items={items.map((item) => item["_uid"])}
           strategy={verticalListSortingStrategy}
         >
-          {items.map((item, index) => {
-            const path = childPath(props.path, { uid: item["_uid"] });
-            const isCollapsed = collapsed[item["_uid"]] ?? items.length > EXPANDED_UP_TO;
-            const actions = editable
-              ? [
-                  {
-                    label: t("blocks.moveUp"),
-                    disabled: index === 0,
-                    onSelect: () => {
-                      setValue(moveTo(current(), item["_uid"], index - 1));
-                    },
-                  },
-                  {
-                    label: t("blocks.moveDown"),
-                    disabled: index === items.length - 1,
-                    onSelect: () => {
-                      setValue(moveTo(current(), item["_uid"], index + 1));
-                    },
-                  },
-                  {
-                    label: t("blocks.duplicate"),
-                    disabled: atMax,
-                    onSelect: () => {
-                      const copy = cloneWithNewUids(item);
-                      setValue(insertAt(current(), copy, index + 1));
-                    },
-                  },
-                  {
-                    label: t("blocks.remove"),
-                    onSelect: () => {
-                      setValue(removeByUid(current(), item["_uid"]).list);
-                    },
-                  },
-                ]
-              : [];
-            return (
-              <SortableItem key={item["_uid"]} uid={item["_uid"]} disabled={!editable}>
-                {({ nodeRef, style, handle }) => (
-                  <ItemCard
-                    label={label}
-                    summary={group === null ? "" : itemSummary(item, group)}
-                    path={path}
-                    collapsed={isCollapsed}
-                    onToggle={() => {
-                      setCollapsed((previous) => ({ ...previous, [item["_uid"]]: !isCollapsed }));
-                    }}
-                    actions={actions}
-                    handle={handle}
-                    nodeRef={nodeRef}
-                    style={style}
-                  >
-                    {(group?.fields ?? []).map((field) => (
-                      <Field
-                        key={field.handle}
-                        field={field}
-                        name={`${props.name}[${String(index)}].${field.handle}`}
-                        path={childPath(path, { field: field.handle })}
-                      />
-                    ))}
-                  </ItemCard>
-                )}
-              </SortableItem>
-            );
-          })}
+          {table && group !== null && items.length > 0 ? (
+            <ItemTable id={props.id} caption={caption} group={group} editable={editable}>
+              {rows}
+            </ItemTable>
+          ) : (
+            rows
+          )}
         </SortableContext>
       </DndContext>
       {editable && group !== null ? (
         <div className="flex flex-col items-start gap-1">
           <Button
+            id={addId}
             aria-disabled={atMax ? true : undefined}
             aria-describedby={atMax ? maxId : undefined}
             onClick={add}

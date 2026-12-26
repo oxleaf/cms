@@ -525,9 +525,16 @@ fn kind_changes(old: &FieldKind, new: &FieldKind) -> KindChanges {
                 group: old_group,
                 min: old_min,
                 max: old_max,
+                table: old_table,
             },
-            FieldKind::List { group, min, max },
+            FieldKind::List {
+                group,
+                min,
+                max,
+                table,
+            },
         ) => {
+            found.meta = old_table != table;
             if old_group != group {
                 found.shape = true;
             }

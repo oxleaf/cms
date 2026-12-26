@@ -1,4 +1,5 @@
 import { Select as Base } from "@base-ui/react/select";
+import { clsx } from "clsx";
 import { Check, ChevronDown } from "lucide-react";
 import { Icon } from "./Icon";
 
@@ -66,7 +67,9 @@ export function SelectControl({
         onBlur={onBlur}
         className="flex h-8 w-full max-w-sm items-center justify-between gap-3 rounded-md border border-border-strong bg-surface px-2.5 text-base text-text aria-invalid:border-danger data-disabled:bg-surface-sunken"
       >
-        <span className={selected === undefined ? "text-muted" : undefined}>
+        <span
+          className={clsx("min-w-0 truncate text-left", selected === undefined && "text-muted")}
+        >
           {selected?.label ?? (value === null ? empty?.label : undefined) ?? placeholder ?? ""}
         </span>
         <Base.Icon>

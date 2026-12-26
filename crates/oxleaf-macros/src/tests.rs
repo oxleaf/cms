@@ -705,3 +705,16 @@ fn monospace_needs_multiline() {
         "`monospace` requires `multiline` on a text field"
     );
 }
+
+#[test]
+fn table_takes_no_value() {
+    assert_eq!(
+        content_type(parse_quote!(
+            struct Page {
+                #[field(table = true)]
+                rows: List<Row>,
+            }
+        )),
+        "`table` takes no value"
+    );
+}

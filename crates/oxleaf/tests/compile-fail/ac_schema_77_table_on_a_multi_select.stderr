@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: `table` is not allowed on this field type
+  --> tests/compile-fail/ac_schema_77_table_on_a_multi_select.rs:10:13
+   |
+10 |     #[field(table)]
+   |             ^^^^^ evaluation of `_` failed here

@@ -109,6 +109,8 @@ export function useFieldValue(props: FieldProps): {
 
 /** The `aria-*` wiring and blur handling of a field's control. */
 interface ControlWiring {
+  /** The control stands in a cell of a table, whose column header holds the help text. */
+  inCell: boolean;
   describedBy: string | undefined;
   invalid: boolean;
   required: boolean;
@@ -116,6 +118,11 @@ interface ControlWiring {
 }
 
 const ControlContext = createContext<ControlWiring | null>(null);
+
+/** Whether the field is a cell of a table (see {@link TableCell}). */
+export function useInCell(): boolean {
+  return useContext(ControlContext)?.inCell === true;
+}
 
 /** The props a component spreads on its control: id, `aria-*`, disabled and blur. */
 export function useControlProps(props: FieldProps): {
@@ -178,17 +185,31 @@ function Counter({
   );
 }
 
+/** The place of a field in a table of items. */
+export interface TableCell {
+  /** The number of the row, from 1: part of the control's name. */
+  row: number;
+  /** The DOM id of the column's help text, if it has one. */
+  helpId: string | null;
+}
+
 interface FieldShellProps {
   field: FieldDescription;
   name: string;
   path: FieldPath;
+  /** Set for a field in a table: the column header shows its label and help text. */
+  cell?: TableCell;
 }
 
 /** One field: its shell and the registered component of its type. */
 export const Field = memo(
   FieldShell,
   (a, b) =>
-    a.field === b.field && a.name === b.name && formatFieldPath(a.path) === formatFieldPath(b.path),
+    a.field === b.field &&
+    a.name === b.name &&
+    a.cell?.row === b.cell?.row &&
+    a.cell?.helpId === b.cell?.helpId &&
+    formatFieldPath(a.path) === formatFieldPath(b.path),
 );
 
 /**
@@ -237,7 +258,7 @@ function UseSource({
   );
 }
 
-function FieldShell({ field, name, path }: FieldShellProps) {
+function FieldShell({ field, name, path, cell }: FieldShellProps) {
   const context = useFormContext();
   const { form } = context;
   const follow = context.follow ?? null;
@@ -258,8 +279,11 @@ function FieldShell({ field, name, path }: FieldShellProps) {
 
   const label = pickLabel(field.label, language);
   const help = field.help === null ? null : pickLabel(field.help, language);
+  // A cell shows no counter; a text that is too long still shows its problem.
   const max =
-    field.type === "text" && typeof field.options["max"] === "number" ? field.options["max"] : null;
+    cell === undefined && field.type === "text" && typeof field.options["max"] === "number"
+      ? field.options["max"]
+      : null;
   const group = GROUP_TYPES.has(field.type);
   // `aria-required` fits an input, not a group of buttons, checkboxes or fields; such a group says
   // it in its description. The rich text editor is a textbox and carries `aria-required` itself.
@@ -284,15 +308,21 @@ function FieldShell({ field, name, path }: FieldShellProps) {
       requiredText ? `${id}-required` : null,
       markText === null ? null : `${id}-follow`,
       sharedHelp === null ? null : `${id}-shared`,
-      help === null ? null : `${id}-help`,
+      cell === undefined ? (help === null ? null : `${id}-help`) : cell.helpId,
       max === null ? null : `${id}-count`,
       errors.length === 0 ? null : `${id}-error`,
     ]
       .filter((part): part is string => part !== null)
       .join(" ") || undefined;
   const wiring = useMemo<ControlWiring>(
-    () => ({ describedBy, invalid: errors.length > 0, required: field.required, onBlur }),
-    [describedBy, errors.length, field.required, onBlur],
+    () => ({
+      inCell: cell !== undefined,
+      describedBy,
+      invalid: errors.length > 0,
+      required: field.required,
+      onBlur,
+    }),
+    [cell, describedBy, errors.length, field.required, onBlur],
   );
   const control = (
     <Component
@@ -355,6 +385,26 @@ function FieldShell({ field, name, path }: FieldShellProps) {
       )}
     </>
   );
+
+  if (cell !== undefined) {
+    return (
+      <ControlContext.Provider value={wiring}>
+        <div
+          data-field={pathKey}
+          className="flex min-w-0 flex-col gap-1 [&_[role=switch]]:my-1 [&_svg]:shrink-0"
+        >
+          <VisuallyHidden>
+            <label id={`${id}-label`} htmlFor={id}>
+              {t("table.cell", { label, n: cell.row })}
+            </label>
+          </VisuallyHidden>
+          {control}
+          {followMarker}
+          {problems}
+        </div>
+      </ControlContext.Provider>
+    );
+  }
 
   return (
     <ControlContext.Provider value={wiring}>

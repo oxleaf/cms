@@ -58,6 +58,10 @@ pub trait SealedFieldValue: Sized + Send + Sync + 'static {
     const KEYED: bool = false;
     /// A list whose item group is [`KEYED`](Self::KEYED).
     const ITEM_KEYED: bool = false;
+    /// A field group whose fields each fit a cell of the admin's table editor.
+    const CELLS: bool = false;
+    /// A list whose item group has only [`CELLS`](Self::CELLS).
+    const ITEM_CELLS: bool = false;
     /// A relation declared with `Rel<T>` for a content type `T`, not with `Rel` (`AnyLeaf`).
     const TYPED_RELATION: bool = false;
     /// All of the above, for the compile-time checks of the derives.
@@ -68,6 +72,7 @@ pub trait SealedFieldValue: Sized + Send + Sync + 'static {
         multiple: Self::MULTIPLE,
         keyed: Self::KEYED,
         item_keyed: Self::ITEM_KEYED,
+        item_cells: Self::ITEM_CELLS,
         typed_relation: Self::TYPED_RELATION,
     };
 
@@ -111,6 +116,7 @@ pub struct FieldInfo {
     pub multiple: bool,
     pub keyed: bool,
     pub item_keyed: bool,
+    pub item_cells: bool,
     pub typed_relation: bool,
 }
 
@@ -127,6 +133,8 @@ pub struct FieldAttrs<'a> {
     pub monospace: bool,
     /// `full` on a relation: its targets resolve with all their fields in props.
     pub full: bool,
+    /// `table` on a list: the admin edits it as a table.
+    pub table: bool,
     pub min: Option<f64>,
     pub max: Option<f64>,
     /// The handles of `to(A, B)`.
@@ -144,6 +152,7 @@ impl FieldAttrs<'static> {
         multiline: false,
         monospace: false,
         full: false,
+        table: false,
         min: None,
         max: None,
         to: &[],

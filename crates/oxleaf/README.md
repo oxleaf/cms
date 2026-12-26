@@ -104,6 +104,32 @@ To see the strings missing for one site, use
 `cargo run -- oxleaf:strings:missing --site shop-nl --as editor@example.org` or the read-only MCP
 tool `strings_missing`. Both return translator context and fallback details in pages of 50.
 
+## Edit a list as a table
+
+Editors fill in a `List<G>` as cards that fold open. For short rows, such as specifications or
+opening hours, `table` gives a table with a row per item and a column per field:
+
+```rust
+#[derive(FieldGroup)]
+pub struct Spec {
+    #[field(required, max = 60)]
+    pub label: String,
+    pub value: String,
+}
+
+#[derive(ContentType)]
+pub struct Product {
+    pub title: String,
+    #[field(table, max = 50)]
+    pub specs: List<Spec>,
+}
+```
+
+The group may hold single-line text, numbers, switches, dates, email addresses and selects of one
+option; any other field is a compile error. All rows are open at once, so give the list a `max`
+and keep cards for long lists. Only the editor changes: the stored values and what
+your templates get stay the same, so you can turn `table` on or off without a migration.
+
 ## Resolve a video
 
 Declare a video field as `pub video: Option<Embed>`. To allow videos in a rich text field, add

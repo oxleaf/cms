@@ -1288,6 +1288,7 @@ impl<G: FieldGroup + FieldValue> FieldValue for List<G> {}
 impl<G: FieldGroup + FieldValue> SealedFieldValue for List<G> {
     const TYPE: FieldType = FieldType::List;
     const ITEM_KEYED: bool = G::KEYED;
+    const ITEM_CELLS: bool = G::CELLS;
     type DefaultArg = NoDefault;
 
     fn __describe(builder: &mut SchemaBuilder, attrs: &FieldAttrs<'_>) -> FieldDescription {
@@ -1297,6 +1298,7 @@ impl<G: FieldGroup + FieldValue> SealedFieldValue for List<G> {
                 group,
                 min: count(attrs.min),
                 max: count(attrs.max),
+                table: attrs.table,
             },
             Value::Array(Vec::new()),
         )

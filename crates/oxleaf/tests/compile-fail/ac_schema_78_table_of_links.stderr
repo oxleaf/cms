@@ -1,0 +1,17 @@
+error[E0080]: evaluation panicked: `table` needs a field group with only single-line text, number, boolean, date, email and select fields
+  --> tests/compile-fail/ac_schema_78_table_of_links.rs:26:13
+   |
+26 |     #[field(table)]
+   |             ^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `table` needs a field group with only single-line text, number, boolean, date, email and select fields
+  --> tests/compile-fail/ac_schema_78_table_of_links.rs:28:13
+   |
+28 |     #[field(table)]
+   |             ^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `table` needs a field group with only single-line text, number, boolean, date, email and select fields
+  --> tests/compile-fail/ac_schema_78_table_of_links.rs:30:13
+   |
+30 |     #[field(table)]
+   |             ^^^^^ evaluation of `_` failed here

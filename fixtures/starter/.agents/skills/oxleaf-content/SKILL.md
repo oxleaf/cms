@@ -37,7 +37,7 @@ Choose the branch that owns the change. A new field is a schema change. Filling 
 | Blocks from a `#[derive(BlockSet)]` enum | `Blocks<PageBlock>` |
 | YouTube or Vimeo video | `Option<Embed>` |
 
-`Timestamp` comes from `laravel::time` and `Date` from `laravel::time::civil`; the rest is in `oxleaf::prelude`. Options go in `#[field(...)]`: `required`, `min`, `max`, `multiline`, `default = Tone::Info`, and `full` on a relation whose page needs every field of its targets. A rich text field takes more than its default formatting with `allow(...)`, such as `allow(image, embed, code_block)`; `embed` is a video in the text. The alternative text of an image belongs to the asset, per language, so it needs no field.
+`Timestamp` comes from `laravel::time` and `Date` from `laravel::time::civil`; the rest is in `oxleaf::prelude`. Options go in `#[field(...)]`: `required`, `min`, `max`, `multiline`, `default = Tone::Info`, `full` on a relation whose page needs every field of its targets, and `table` on a `List` that editors fill in as a table (its group may then hold only single-line text, number, switch, date, email and one-option fields). A rich text field takes more than its default formatting with `allow(...)`, such as `allow(image, embed, code_block)`; `embed` is a video in the text. The alternative text of an image belongs to the asset, per language, so it needs no field.
 
 ## Change content
 
