@@ -83,8 +83,9 @@ function useNavigationCount(screen: ScreenState): number {
  * The global layout: the skip link, the main navigation, the header with the breadcrumbs, the
  * search button and the user menu, and `main`, which holds the current screen. The public sign-in
  * screens get `main` alone. The navigation and the header load as a chunk of their own.
+ * `loadError` takes the place of every screen but the public ones.
  */
-export function Shell() {
+export function Shell({ loadError = null }: { loadError?: ReactNode }) {
   const router = useAdminRouter();
   const screen = router.useScreen();
   const pending = router.usePending();
@@ -96,7 +97,9 @@ export function Shell() {
   }, [screen]);
 
   let content: ReactNode;
-  if (pending) {
+  if (loadError !== null && !publicScreen) {
+    content = loadError;
+  } else if (pending) {
     content = <div aria-busy="true" className="flex flex-col gap-3" />;
   } else if (screen.error !== null) {
     content = <LazyView view={ERROR_VIEWS[screenErrorView(screen.error.kind)]} props={{}} />;

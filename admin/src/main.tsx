@@ -84,10 +84,12 @@ const client = createDataClient({
 });
 data = client;
 // With a session, the schema description is read before the first screen renders: every panel,
-// label and column comes from it. Without it the shell still renders, without panels. A failed
+// label and column comes from it. When that read fails, `App` shows a load error whose "Try again"
+// reads it again. Without a session there is no schema, and the sign-in screens need none. A failed
 // `resource_describe` keeps `EMPTY_DESCRIPTION`, which a resource screen shows as a load error
 // whose "Try again" reads it again.
 let schema: SchemaDescription | null = null;
+let schemaFailed = false;
 let description = EMPTY_DESCRIPTION;
 if (session.get() !== null) {
   // Both descriptions and the chrome's chunk arrive before the first authenticated screen
@@ -98,7 +100,8 @@ if (session.get() !== null) {
     client.read("resource_describe", {}),
     loadChrome(),
   ]);
-  schema = schemaOutput.status === "fulfilled" ? toSchema(schemaOutput.value) : null;
+  if (schemaOutput.status === "fulfilled") schema = toSchema(schemaOutput.value);
+  else schemaFailed = true;
   if (describeOutput.status === "fulfilled") {
     description = describeOutput.value as unknown as ResourceDescription;
     setExtensionMessages(description.labels.messages);
@@ -116,6 +119,7 @@ if (root !== null) {
         session={session}
         reauth={reauth}
         schema={schema}
+        schemaFailed={schemaFailed}
         description={description}
         watcher={watcher}
         loadView={createViewLoader(DOCUMENT_PAGE)}
