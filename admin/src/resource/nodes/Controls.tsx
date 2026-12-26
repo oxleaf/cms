@@ -21,6 +21,7 @@ import { t } from "../../i18n";
 import { AlertDialog } from "../../ui/AlertDialog";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
+import { FIELD } from "../../ui/field";
 import { Icon } from "../../ui/Icon";
 import { Menu } from "../../ui/Menu";
 import { useToasts } from "../../ui/Toast";
@@ -267,7 +268,7 @@ function ShowOnceView({
         id={fieldId}
         readOnly
         value={value}
-        className="h-8 rounded-md border border-border-strong bg-surface-sunken px-2.5 font-mono"
+        className={`${FIELD} h-field font-mono read-only:bg-surface-sunken`}
       />
       <div className="flex gap-2">
         <Button

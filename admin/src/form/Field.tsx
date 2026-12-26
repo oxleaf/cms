@@ -5,7 +5,6 @@
 
 import { useSelector } from "@tanstack/react-form";
 import { clsx } from "clsx";
-import { AlertCircle } from "lucide-react";
 import {
   createContext,
   memo,
@@ -19,7 +18,7 @@ import type { FieldDescription, SchemaDescription } from "../data/schema";
 import { pickLabel, t, tMessage, useLanguage } from "../i18n";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
-import { Icon } from "../ui/Icon";
+import { FieldError } from "../ui/FieldError";
 import { VisuallyHidden } from "../ui/VisuallyHidden";
 import { followMark, type FollowContext } from "./follow";
 import { isVisible, useFormState, valueAt, type LeafForm } from "./model";
@@ -346,10 +345,7 @@ function FieldShell({ field, name, path }: FieldShellProps) {
       {errors.length === 0 ? null : (
         <div id={`${id}-error`} className="flex flex-col gap-0.5">
           {errors.map((message) => (
-            <p key={message} className="flex items-center gap-1 text-sm text-danger">
-              <Icon icon={AlertCircle} name="alert-circle" />
-              {message}
-            </p>
+            <FieldError key={message}>{message}</FieldError>
           ))}
         </div>
       )}

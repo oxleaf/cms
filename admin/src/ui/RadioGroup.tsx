@@ -30,7 +30,7 @@ export function RadioGroup<V extends string>({
   const labelId = useId();
   const segmented = variant === "segmented";
   return (
-    <div className={segmented ? "inline-flex shrink-0" : "flex flex-col gap-1"}>
+    <div className={segmented ? "inline-flex shrink-0" : "flex flex-col gap-[7px]"}>
       <span id={labelId} className={segmented ? "sr-only" : "text-base font-medium text-text"}>
         {label}
       </span>
@@ -44,7 +44,7 @@ export function RadioGroup<V extends string>({
         }}
         className={
           segmented
-            ? "inline-flex gap-0.5 rounded-md border border-border-default bg-surface-sunken p-0.5"
+            ? "inline-flex gap-px rounded-md bg-surface-sunken p-[3px]"
             : "flex flex-wrap gap-4"
         }
       >
@@ -54,8 +54,8 @@ export function RadioGroup<V extends string>({
               key={option.value}
               value={option.value}
               className={clsx(
-                "h-6 rounded-sm border border-transparent px-2 text-sm whitespace-nowrap text-muted",
-                "data-checked:border-border-default data-checked:bg-surface data-checked:font-medium data-checked:text-text",
+                "h-[calc(var(--spacing-control)-7px)] rounded-sm px-[11px] text-sm whitespace-nowrap text-muted hover:text-text",
+                "data-checked:bg-surface data-checked:font-medium data-checked:text-text",
               )}
             >
               {option.label}
@@ -67,7 +67,7 @@ export function RadioGroup<V extends string>({
             >
               <Radio.Root
                 value={option.value}
-                className="flex size-4 items-center justify-center rounded-full border border-border-strong bg-surface data-checked:border-accent"
+                className="flex size-[17px] items-center justify-center rounded-full border border-border-strong bg-surface data-checked:border-accent"
               >
                 <Radio.Indicator className="size-2 rounded-full bg-accent data-unchecked:hidden" />
               </Radio.Root>

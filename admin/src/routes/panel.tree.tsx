@@ -25,7 +25,7 @@ import { allowsChild, contentTypeOf, panelOf, useSchema } from "../data/schema";
 import { useSession, useSessionStore } from "../data/session";
 import { pickLabel, t, useLanguage } from "../i18n";
 import { PICKER_SEARCH_DEBOUNCE_MS } from "../lib/timing";
-import { Button } from "../ui/Button";
+import { Button, buttonClass } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Menu, type MenuItem } from "../ui/Menu";
 import { SearchInput } from "../ui/SearchInput";
@@ -639,7 +639,7 @@ export default function View({ props }: ViewProps) {
     ) : (
       <Menu
         label={addLabel}
-        triggerClassName="inline-flex h-8 items-center gap-2 rounded-md border border-transparent bg-accent px-3 text-base font-medium text-on-accent hover:bg-accent-hover"
+        triggerClassName={buttonClass("primary")}
         trigger={
           <>
             <Icon icon={Plus} name="plus" />

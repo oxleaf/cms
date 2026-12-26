@@ -11,6 +11,7 @@ import { useSession } from "../../data/session";
 import { t } from "../../i18n";
 import { PICKER_SEARCH_DEBOUNCE_MS } from "../../lib/timing";
 import { Button } from "../../ui/Button";
+import { FIELD } from "../../ui/field";
 import { Combobox, type ComboboxOption } from "../../ui/Combobox";
 import { Pagination } from "../../ui/Pagination";
 import { RadioGroup } from "../../ui/RadioGroup";
@@ -197,7 +198,7 @@ function FilterControl({
           <input
             type="date"
             value={shown}
-            className="h-8 rounded-md border border-border-strong bg-surface px-2.5"
+            className={`${FIELD} h-control`}
             onChange={(event) => {
               const date = event.target.value;
               const instant =

@@ -2,6 +2,7 @@ import { useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../i18n";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
+import { DialogActions } from "../ui/DialogActions";
 import { TextInput } from "../ui/TextInput";
 import type { Reauth, ReauthProblem } from "./reauth";
 
@@ -54,7 +55,7 @@ export default function ReauthDialog({ reauth, email }: { reauth: Reauth; email:
             setPassword(event.target.value);
           }}
         />
-        <div className="flex flex-wrap justify-end gap-2">
+        <DialogActions>
           <Button
             variant="ghost"
             onClick={() => {
@@ -66,7 +67,7 @@ export default function ReauthDialog({ reauth, email }: { reauth: Reauth; email:
           <Button type="submit" variant="primary" busy={state.busy}>
             {t("auth.signIn.submit")}
           </Button>
-        </div>
+        </DialogActions>
       </form>
     </Dialog>
   );

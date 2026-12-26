@@ -5,6 +5,7 @@ import { siteOf, type SchemaDescription } from "../data/schema";
 import { t } from "../i18n";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
+import { DialogActions } from "../ui/DialogActions";
 import { ProgressBar } from "../ui/ProgressBar";
 import { RadioGroup } from "../ui/RadioGroup";
 import { Select } from "../ui/Select";
@@ -120,18 +121,18 @@ export function CopyFromSiteDialog({
           <p className="text-base text-text">
             {t("copy.result", { f: phase.fields, b: phase.blocks, site: sourceName })}
           </p>
-          <div className="flex justify-end">
+          <DialogActions>
             <Button variant="primary" onClick={close}>
               {t("common.close")}
             </Button>
-          </div>
+          </DialogActions>
         </div>
       ) : phase.kind === "failed" ? (
         <div className="flex flex-col gap-4">
           <p role="alert" className="text-base text-danger">
             {t("copy.failed")}
           </p>
-          <div className="flex flex-wrap justify-end gap-2">
+          <DialogActions>
             <Button onClick={close}>{t("common.close")}</Button>
             <Button
               variant="primary"
@@ -141,7 +142,7 @@ export function CopyFromSiteDialog({
             >
               {t("common.tryAgain")}
             </Button>
-          </div>
+          </DialogActions>
         </div>
       ) : (
         <div className="flex flex-col gap-4">
@@ -163,7 +164,7 @@ export function CopyFromSiteDialog({
               { value: "replace", label: t("copy.replace") },
             ]}
           />
-          <div className="flex flex-wrap items-center justify-end gap-2">
+          <DialogActions>
             {dirty ? (
               <span id={reasonId} className="text-sm text-muted">
                 {t("copy.saveFirst")}
@@ -180,7 +181,7 @@ export function CopyFromSiteDialog({
             >
               {t("copy.submit")}
             </Button>
-          </div>
+          </DialogActions>
         </div>
       )}
     </Dialog>

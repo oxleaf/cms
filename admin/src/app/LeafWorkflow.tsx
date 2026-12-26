@@ -7,8 +7,9 @@ import { fromLocalInput, toLocalInput } from "../form/fields/DateTimeField";
 import { t } from "../i18n";
 import { formatDateTime } from "../i18n/format";
 import { AlertDialog } from "../ui/AlertDialog";
-import { Button } from "../ui/Button";
+import { Button, buttonClass } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
+import { DialogActions } from "../ui/DialogActions";
 import { Icon } from "../ui/Icon";
 import { Menu, type MenuItem } from "../ui/Menu";
 import { StatusBadge } from "../ui/StatusBadge";
@@ -61,7 +62,10 @@ export function PublishControls({
       <Menu
         label={t("leaf.morePublish")}
         triggerId={PUBLISH_MENU_ID}
-        triggerClassName="inline-flex h-8 items-center rounded-r-md border border-l-0 border-transparent bg-accent px-2 text-on-accent hover:bg-accent-hover"
+        triggerClassName={buttonClass(
+          "primary",
+          "w-control rounded-l-none border-l-on-accent/30! px-0!",
+        )}
         trigger={<Icon icon={ChevronDown} name="chevron-down" />}
         items={items}
       />
@@ -237,12 +241,12 @@ export function ScheduleDialog({
           }}
         />
         <p className="text-sm text-muted">{t("schedule.timeZone", { zone: timeZone() })}</p>
-        <div className="flex flex-wrap justify-end gap-2">
+        <DialogActions>
           <Button onClick={onClose}>{t("common.cancel")}</Button>
           <Button type="submit" variant="primary" busy={busy}>
             {t("schedule.submit")}
           </Button>
-        </div>
+        </DialogActions>
       </form>
     </Dialog>
   );

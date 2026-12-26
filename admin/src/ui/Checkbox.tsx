@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { Icon } from "./Icon";
 
 const BOX =
-  "flex size-4 shrink-0 items-center justify-center rounded-sm border border-border-strong bg-surface data-checked:border-accent data-checked:bg-accent data-checked:text-on-accent data-indeterminate:border-accent data-indeterminate:bg-accent data-indeterminate:text-on-accent";
+  "flex size-[17px] shrink-0 items-center justify-center rounded-sm border border-border-strong bg-surface data-checked:border-accent data-checked:bg-accent data-checked:text-on-accent data-indeterminate:border-accent data-indeterminate:bg-accent data-indeterminate:text-on-accent";
 
 /**
  * A checkbox with its visible label (`children`), or, with `label` instead, a checkbox whose
@@ -40,7 +40,7 @@ export function Checkbox({
       disabled={disabled}
       className={BOX}
     >
-      <Base.Indicator>
+      <Base.Indicator className="[&>svg]:size-3.5 [&>svg]:stroke-[2.4]">
         <Icon
           icon={indeterminate === true ? Minus : Check}
           name={indeterminate === true ? "minus" : "check"}

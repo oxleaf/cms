@@ -234,7 +234,7 @@ function Body({
                   onKeyDown={(event) => {
                     onOptionKey(event, index);
                   }}
-                  className="flex cursor-default items-start gap-2 rounded-md px-2 py-1.5 outline-none hover:bg-surface-sunken focus:bg-accent-subtle"
+                  className="flex cursor-default items-start gap-2 rounded-md px-2 py-1.5 outline-none hover:bg-surface-sunken focus:bg-surface-sunken"
                 >
                   <span className="mt-0.5 text-muted">
                     <Icon icon={Blocks} name={block.icon ?? "blocks"} />

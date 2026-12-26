@@ -70,7 +70,7 @@ import { AlsoHere, ConflictBanner, LeafConflictDialogs } from "../state/Conflict
 import { createLeafPresence } from "../state/presence";
 import { AlertDialog } from "../ui/AlertDialog";
 import { Banner } from "../ui/Banner";
-import { Button } from "../ui/Button";
+import { Button, buttonClass } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { DocumentLink, Link } from "../ui/Link";
 import { Menu, type MenuItem } from "../ui/Menu";
@@ -789,7 +789,10 @@ function Editor({
         ) : null}
         <Menu
           label={t("leaf.more")}
-          triggerClassName="inline-flex size-8 items-center justify-center rounded-md text-text hover:bg-surface-sunken data-popup-open:bg-surface-sunken"
+          triggerClassName={buttonClass(
+            "ghost",
+            "w-control px-0! data-popup-open:bg-surface-sunken",
+          )}
           trigger={<Icon icon={Ellipsis} name="ellipsis" />}
           items={moreItems}
         />

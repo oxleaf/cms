@@ -155,7 +155,7 @@ export function FolderTree({
       <div
         className={clsx(
           "flex h-8 items-center gap-1 rounded-md pr-1 hover:bg-surface-sunken",
-          node.selected === true ? "bg-accent-subtle" : "",
+          node.selected === true ? "bg-accent-subtle font-medium" : "",
           dropTarget === node.id ? "ring-2 ring-accent" : "",
         )}
         style={{ paddingLeft: `${String((node.level - 1) * 16 + 4)}px` }}

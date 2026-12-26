@@ -9,7 +9,6 @@ const BRAND_TOKENS: readonly [token: string, theme: Theme, hex: string][] = [
   ["text-inverse", "light", "#F3F2EF"],
   ["on-accent", "light", "#F3F2EF"],
   ["accent", "light", "#A9481E"],
-  ["surface", "dark", "#2B1A12"],
 ];
 
 /** A colour channel from 0 to 1 as a whole number from 0 to 255. */

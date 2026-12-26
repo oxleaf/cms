@@ -16,7 +16,7 @@ export function Popover({
       <Base.Trigger render={trigger} />
       <Base.Portal>
         <Base.Positioner sideOffset={8} className="z-20">
-          <Base.Popup className="rounded-lg border border-border-default bg-surface-raised p-4 text-text shadow-overlay">
+          <Base.Popup className="border border-border-default bg-surface-raised p-4 text-text shadow-overlay">
             {title === undefined ? null : (
               <Base.Title className="text-base font-semibold">{title}</Base.Title>
             )}
@@ -76,7 +76,7 @@ export function AnchoredPopover({
             {...(finalFocus === undefined ? {} : { finalFocus: () => finalFocus() ?? true })}
             className={
               className ??
-              "w-80 rounded-lg border border-border-default bg-surface-raised p-3 text-text shadow-overlay"
+              "w-80 border border-border-default bg-surface-raised p-3 text-text shadow-overlay"
             }
           >
             <Base.Title className={hideTitle ? "sr-only" : "mb-2 text-base font-semibold"}>

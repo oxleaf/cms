@@ -8,6 +8,7 @@ import { PICKER_SEARCH_DEBOUNCE_MS } from "../lib/timing";
 import { Button } from "../ui/Button";
 import { Combobox, type ComboboxOption } from "../ui/Combobox";
 import { Dialog } from "../ui/Dialog";
+import { DialogActions } from "../ui/DialogActions";
 import { Select } from "../ui/Select";
 import { useToasts } from "../ui/Toast";
 import { afterReadFailure, readFailure, runAction } from "./actions";
@@ -357,7 +358,7 @@ export function MoveDialog({
             }}
           />
           {failure}
-          <div className="flex flex-wrap justify-end gap-2">
+          <DialogActions>
             <Button onClick={onClose}>{t("common.cancel")}</Button>
             <Button
               variant="primary"
@@ -372,7 +373,7 @@ export function MoveDialog({
                 ? t("move.submit")
                 : t("move.continue")}
             </Button>
-          </div>
+          </DialogActions>
         </div>
       ) : (
         <div className="flex flex-col gap-4">
@@ -400,7 +401,7 @@ export function MoveDialog({
             )}
           </div>
           {failure}
-          <div className="flex flex-wrap justify-end gap-2">
+          <DialogActions>
             <Button
               variant="primary"
               busy={busy}
@@ -419,7 +420,7 @@ export function MoveDialog({
             >
               {t("move.back")}
             </Button>
-          </div>
+          </DialogActions>
         </div>
       )}
     </Dialog>

@@ -1,6 +1,9 @@
 import { Toast as Base } from "@base-ui/react/toast";
+import { clsx } from "clsx";
+import { CircleAlert, CircleCheck } from "lucide-react";
 import type { ReactNode } from "react";
 import { t } from "../i18n";
+import { Icon } from "./Icon";
 
 /** A button of a toast ("View redirects", "View trash"). */
 export interface ToastAction {
@@ -76,7 +79,7 @@ export function ToastRegion() {
     <Base.Portal>
       <Base.Viewport
         aria-label={t("toast.region")}
-        className="fixed right-4 bottom-4 z-40 flex w-90 flex-col gap-2"
+        className="fixed right-4 bottom-4 z-40 flex w-90 max-w-[calc(100vw-2rem)] flex-col gap-2"
       >
         {toasts.map((toast) => {
           const kind: Kind = toast.type === "error" ? "error" : "success";
@@ -88,16 +91,28 @@ export function ToastRegion() {
               // Base UI marks its default dialog role non-modal; a status or an alert takes no
               // `aria-modal`.
               aria-modal={undefined}
-              className="rounded-lg border border-border-default bg-surface-raised px-3.5 py-3 text-base text-text shadow-overlay data-limited:hidden"
+              className="border border-border-default bg-surface-raised px-4 py-3 text-base text-text shadow-overlay data-limited:hidden"
             >
-              <Base.Content className="flex items-start gap-3">
+              <Base.Content className="flex items-start gap-2.5">
+                <span
+                  className={clsx(
+                    "mt-px shrink-0 [&>svg]:size-[18px]",
+                    kind === "error" ? "text-danger" : "text-success",
+                  )}
+                >
+                  {kind === "error" ? (
+                    <Icon icon={CircleAlert} name="circle-alert" />
+                  ) : (
+                    <Icon icon={CircleCheck} name="circle-check" />
+                  )}
+                </span>
                 <Base.Description className="flex-1" />
                 {/* Plain buttons: Base UI hides its own action and close buttons from assistive
                     technology while the stack is collapsed, and these must stay reachable. */}
                 {toast.actionProps === undefined ? null : (
                   <button
                     type="button"
-                    className="text-base font-medium text-accent"
+                    className="text-sm leading-5 font-medium text-accent"
                     onClick={(event) => {
                       toast.actionProps?.onClick?.(event);
                       close(toast.id);
@@ -109,7 +124,7 @@ export function ToastRegion() {
                 {kind === "error" ? (
                   <button
                     type="button"
-                    className="text-base font-medium text-muted"
+                    className="text-sm leading-5 font-medium text-muted"
                     onClick={() => {
                       close(toast.id);
                     }}

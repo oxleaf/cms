@@ -19,11 +19,11 @@ export interface MenuItem {
 }
 
 const TRIGGER =
-  "inline-flex h-8 items-center gap-2 rounded-md px-2 text-base text-text hover:bg-surface-sunken data-popup-open:bg-surface-sunken";
+  "inline-flex h-control items-center gap-2 rounded-md px-2.5 text-base text-text hover:bg-surface-sunken data-popup-open:bg-surface-sunken";
 const POPUP =
-  "min-w-48 rounded-lg border border-border-default bg-surface-raised py-1 text-text shadow-overlay outline-none";
+  "min-w-56 border border-border-default bg-surface-raised p-[5px] text-text shadow-overlay outline-none";
 const ITEM =
-  "flex cursor-default items-center justify-between gap-3 px-3 py-1.5 text-base outline-none data-disabled:text-muted data-highlighted:bg-accent-subtle";
+  "flex min-h-control cursor-default items-center justify-between gap-3 rounded-sm px-[11px] py-1.5 text-base outline-none data-disabled:text-muted data-highlighted:bg-surface-sunken";
 
 function Items({ items }: { items: readonly MenuItem[] }) {
   const baseId = useId();
@@ -166,7 +166,7 @@ export function RadioMenu({
           >
             {groups.map((group) => (
               <Base.Group key={group.label} className="py-1">
-                <Base.GroupLabel className="px-3 py-1 text-xs font-medium text-muted">
+                <Base.GroupLabel className="px-[11px] py-1 text-xs font-medium text-muted">
                   {group.label}
                 </Base.GroupLabel>
                 <Base.RadioGroup

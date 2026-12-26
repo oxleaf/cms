@@ -10,6 +10,7 @@ import { AlertDialog } from "../ui/AlertDialog";
 import { Button } from "../ui/Button";
 import { Combobox, type ComboboxOption } from "../ui/Combobox";
 import { Dialog } from "../ui/Dialog";
+import { DialogActions } from "../ui/DialogActions";
 import { TextInput } from "../ui/TextInput";
 import { useToasts } from "../ui/Toast";
 import { afterReadFailure, readFailure, type ReadFailure } from "./actions";
@@ -138,14 +139,14 @@ function NewFolderForm({
           setError(null);
         }}
       />
-      <div className="flex flex-wrap justify-end gap-2">
+      <DialogActions>
         <Button type="button" variant="ghost" onClick={onClose}>
           {t("common.cancel")}
         </Button>
         <Button type="submit" variant="primary" busy={busy}>
           {t("assets.create")}
         </Button>
-      </div>
+      </DialogActions>
     </form>
   );
 }
@@ -205,7 +206,7 @@ export function MoveAssetsDialog({
           value={target}
           onValueChange={setTarget}
         />
-        <div className="flex flex-wrap justify-end gap-2">
+        <DialogActions>
           <Button variant="ghost" onClick={onClose}>
             {t("common.cancel")}
           </Button>
@@ -219,7 +220,7 @@ export function MoveAssetsDialog({
           >
             {t("assets.move.confirm")}
           </Button>
-        </div>
+        </DialogActions>
       </div>
     </Dialog>
   );

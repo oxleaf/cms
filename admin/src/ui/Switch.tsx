@@ -21,14 +21,14 @@ export function Switch({
           onCheckedChange(next);
         }}
         disabled={disabled}
-        // A 36 × 20 track inside a 24 px tall target (AC-A11Y-03).
+        // A 36 × 22 track inside a 24 px tall target (AC-A11Y-03).
         className="group relative inline-flex h-6 w-9 items-center rounded-full"
       >
         <span
           aria-hidden="true"
-          className="absolute inset-x-0 top-0.5 h-5 rounded-full border border-border-strong bg-surface-sunken transition-colors duration-(--duration-fast) group-data-checked:border-accent group-data-checked:bg-accent"
+          className="absolute inset-x-0 top-px h-[22px] rounded-full bg-border-strong transition-colors duration-(--duration-fast) group-data-checked:bg-accent"
         />
-        <Base.Thumb className="relative size-3.5 translate-x-[3px] rounded-full bg-surface shadow-raised transition-transform duration-(--duration-fast) data-checked:translate-x-[19px]" />
+        <Base.Thumb className="relative size-4 translate-x-[3px] rounded-full bg-surface transition-transform duration-(--duration-fast) data-checked:translate-x-[17px]" />
       </Base.Root>
       {children}
     </label>

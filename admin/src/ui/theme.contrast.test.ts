@@ -19,6 +19,7 @@ function ratio(foreground: string, background: string): number {
 
 const TEXT_TOKENS = [
   "text",
+  "text-body",
   "muted",
   "accent",
   "danger",
@@ -46,6 +47,13 @@ test("AC-ATHEME-02 the token pairs reach their WCAG contrast in both themes", ()
     for (const fg of TEXT_TOKENS)
       for (const bg of ["bg", "surface", "surface-raised"]) check(fg, bg, 4.5);
     check("on-accent", "accent", 4.5);
+    check("on-accent", "danger", 4.5);
+    // What stands on a tinted fill: a banner, a tone badge, a disabled button, a highlighted item.
+    for (const tone of ["danger", "warning", "success", "info", "accent"]) {
+      check(tone, `${tone}-subtle`, 4.5);
+      check("text", `${tone}-subtle`, 4.5);
+    }
+    check("muted", "surface-sunken", 4.5);
     for (const fg of ["border-strong", "focus"])
       for (const bg of ["bg", "surface"]) check(fg, bg, 3);
   }

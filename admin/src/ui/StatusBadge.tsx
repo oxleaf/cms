@@ -37,7 +37,7 @@ export function StatusBadge({ status, textId }: { status: Status; textId?: strin
   return (
     <span
       className={clsx(
-        "inline-flex h-[22px] w-fit shrink-0 items-center gap-[5px] rounded-sm border border-current px-[7px] text-xs font-medium whitespace-nowrap [&>svg]:size-3",
+        "inline-flex h-[22px] w-fit shrink-0 items-center gap-[5px] rounded-sm border border-current px-[7px] text-xs font-medium whitespace-nowrap [&>svg]:size-3 [&>svg]:stroke-2",
         look.className,
       )}
     >

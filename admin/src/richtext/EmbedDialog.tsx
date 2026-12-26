@@ -7,6 +7,7 @@ import { EmbedEditor } from "../form/references/EmbedEditor";
 import { t } from "../i18n";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
+import { DialogActions } from "../ui/DialogActions";
 
 interface EmbedDialogProps {
   id: string;
@@ -56,7 +57,7 @@ function Body({ id, current, onAnswer }: EmbedDialogProps) {
           {problem}
         </p>
       )}
-      <div className="flex flex-wrap justify-end gap-2">
+      <DialogActions>
         <Button
           onClick={() => {
             onAnswer(null);
@@ -75,7 +76,7 @@ function Body({ id, current, onAnswer }: EmbedDialogProps) {
         >
           {current === null ? t("embed.insert") : t("link.apply")}
         </Button>
-      </div>
+      </DialogActions>
     </div>
   );
 }

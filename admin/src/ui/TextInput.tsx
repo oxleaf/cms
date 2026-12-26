@@ -1,8 +1,7 @@
 import { clsx } from "clsx";
 import { forwardRef, useId, type InputHTMLAttributes, type TextareaHTMLAttributes } from "react";
-
-const CONTROL =
-  "w-full rounded-md border border-border-strong bg-surface px-2.5 text-base text-text placeholder:text-muted aria-invalid:border-danger disabled:bg-surface-sunken";
+import { FIELD } from "./field";
+import { FieldError } from "./FieldError";
 
 interface FieldTexts {
   /** The visible label, above the control. */
@@ -25,7 +24,7 @@ function Field({
   const errorId = error === undefined || error === null ? undefined : `${id}-error`;
   const described = [descriptionId, errorId].filter(Boolean).join(" ") || undefined;
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-[7px]">
       <label htmlFor={id} className="text-base font-medium text-text">
         {label}
       </label>
@@ -35,11 +34,7 @@ function Field({
         </p>
       )}
       {children(described)}
-      {errorId === undefined ? null : (
-        <p id={errorId} className="text-sm text-danger">
-          {error}
-        </p>
-      )}
+      {errorId === undefined ? null : <FieldError id={errorId}>{error}</FieldError>}
     </div>
   );
 }
@@ -59,7 +54,7 @@ export const TextInput = forwardRef<
           id={id}
           aria-describedby={described}
           aria-invalid={invalid ? true : undefined}
-          className={clsx(CONTROL, "h-8", className)}
+          className={clsx(FIELD, "h-field w-full", className)}
           {...rest}
         />
       )}
@@ -82,7 +77,7 @@ export const Textarea = forwardRef<
           id={id}
           aria-describedby={described}
           aria-invalid={invalid ? true : undefined}
-          className={clsx(CONTROL, "min-h-20 py-1.5", className)}
+          className={clsx(FIELD, "min-h-20 w-full py-2.5", className)}
           {...rest}
         />
       )}

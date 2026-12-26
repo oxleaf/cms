@@ -22,6 +22,7 @@ export function Icon({
       data-icon={name}
       width={size}
       height={size}
+      strokeWidth={1.8}
       fill={filled ? "currentColor" : "none"}
       aria-hidden={label === undefined ? true : undefined}
       aria-label={label}

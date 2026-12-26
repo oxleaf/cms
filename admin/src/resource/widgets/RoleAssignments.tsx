@@ -8,6 +8,7 @@ import { useSchema } from "../../data/schema";
 import { useSession, type SessionData } from "../../data/session";
 import { currentLanguage, pickLabel, t } from "../../i18n";
 import { Button } from "../../ui/Button";
+import { FIELD } from "../../ui/field";
 import { Checkbox } from "../../ui/Checkbox";
 import { Fieldset } from "../../ui/Fieldset";
 import { InlineError } from "../../ui/InlineError";
@@ -229,8 +230,7 @@ export function assignmentsProblem(value: unknown, required: boolean): string | 
   return null;
 }
 
-const SELECT =
-  "h-8 min-w-48 rounded-md border border-border-strong bg-surface px-2.5 text-base text-text";
+const SELECT = `${FIELD} h-field min-w-48`;
 
 /** The editor of role assignments. */
 export function RoleAssignmentsEditor({

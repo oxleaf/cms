@@ -16,6 +16,7 @@ import { t, tMessage, useLanguage } from "../i18n";
 import { Button } from "../ui/Button";
 import { Checkbox } from "../ui/Checkbox";
 import { Dialog } from "../ui/Dialog";
+import { DialogActions } from "../ui/DialogActions";
 import { StatusBadge } from "../ui/StatusBadge";
 import { useToasts } from "../ui/Toast";
 import { readFailure, type ReadFailure } from "./actions";
@@ -305,7 +306,7 @@ export default function PublishOnSitesDialog({
           );
         })}
       </ul>
-      <div className="mt-6 flex flex-wrap items-center justify-end gap-2">
+      <DialogActions>
         {dirty ? (
           <span id={reasonId} className="text-sm text-muted">
             {t("copy.saveFirst")}
@@ -323,7 +324,7 @@ export default function PublishOnSitesDialog({
         >
           {t("sites.publishOn.submit", { k })}
         </Button>
-      </div>
+      </DialogActions>
     </Dialog>
   );
 }

@@ -10,6 +10,7 @@ import { t } from "../i18n";
 import { AlertDialog } from "../ui/AlertDialog";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
+import { DialogActions } from "../ui/DialogActions";
 import { Icon } from "../ui/Icon";
 import { Link } from "../ui/Link";
 import { RadioGroup } from "../ui/RadioGroup";
@@ -143,7 +144,7 @@ export function EnableDialog({
             options={sources.map((entry) => ({ value: entry, label: siteName(schema, entry) }))}
           />
         ) : null}
-        <div className="flex flex-wrap justify-end gap-2">
+        <DialogActions>
           <Button onClick={onClose}>{t("common.cancel")}</Button>
           <Button
             variant="primary"
@@ -154,7 +155,7 @@ export function EnableDialog({
           >
             {t("sites.enable.confirm")}
           </Button>
-        </div>
+        </DialogActions>
       </div>
     </Dialog>
   );

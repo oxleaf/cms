@@ -1,5 +1,6 @@
 import { Combobox as Base } from "@base-ui/react/combobox";
 import { useId, useRef, type ReactNode, type Ref } from "react";
+import { FIELD } from "./field";
 
 export interface ComboboxOption {
   value: string;
@@ -59,7 +60,7 @@ export function Combobox({
             },
           })}
     >
-      <div className="flex flex-col gap-1">
+      <div className="flex flex-col gap-[7px]">
         <label htmlFor={id} className="text-base font-medium text-text">
           {label}
         </label>
@@ -74,14 +75,14 @@ export function Combobox({
             event.preventDefault();
             button.focus();
           }}
-          className="h-8 rounded-md border border-border-strong bg-surface px-2.5 text-base text-text"
+          className={`${FIELD} h-field`}
         />
       </div>
       <Base.Portal>
         <Base.Positioner sideOffset={4} className="z-50">
           <Base.Popup
             aria-busy={busy ? true : undefined}
-            className="max-h-72 min-w-(--anchor-width) overflow-y-auto rounded-lg border border-border-default bg-surface-raised py-1 text-text shadow-overlay"
+            className="max-h-72 min-w-(--anchor-width) overflow-y-auto border border-border-default bg-surface-raised p-[5px] text-text shadow-overlay"
           >
             {emptyText === undefined ? null : (
               <Base.Empty
@@ -102,7 +103,7 @@ export function Combobox({
                 <Base.Item
                   key={item.value}
                   value={item}
-                  className="flex cursor-default items-baseline gap-2 px-2.5 py-1.5 text-base data-highlighted:bg-accent-subtle"
+                  className="flex min-h-control cursor-default items-center gap-2 rounded-sm px-2.5 py-1.5 text-base data-highlighted:bg-surface-sunken"
                 >
                   <span>{item.label}</span>
                   {item.detail === undefined ? null : (

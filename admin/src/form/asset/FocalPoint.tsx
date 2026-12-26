@@ -2,6 +2,7 @@ import { useId, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { t } from "../../i18n";
 import { formatDimensions } from "../../i18n/format";
 import { Button } from "../../ui/Button";
+import { FIELD } from "../../ui/field";
 import type { FocalPoint } from "./model";
 
 /** A named transform as the crop previews show it: its handle and declared size. */
@@ -90,7 +91,7 @@ export function FocalPointEditor({
           if (axis === "x") set(parsed, value.y);
           else set(value.x, parsed);
         }}
-        className="h-8 w-24 rounded-md border border-border-strong bg-surface px-2.5 text-base text-text"
+        className={`${FIELD} h-field w-24`}
       />
     </div>
   );

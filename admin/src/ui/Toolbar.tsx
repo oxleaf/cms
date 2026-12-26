@@ -51,7 +51,7 @@ export const ToolbarToggle = forwardRef<
       onClick={onPress}
       className={clsx(
         "inline-flex size-8 items-center justify-center rounded-sm text-text hover:bg-surface-sunken data-disabled:text-muted",
-        pressed ? "bg-accent-subtle" : null,
+        pressed ? "bg-accent-subtle text-accent" : null,
       )}
     >
       {children}

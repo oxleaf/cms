@@ -12,6 +12,7 @@ import { pickLabel, t, tMessage, useLanguage } from "../i18n";
 import { AlertDialog } from "../ui/AlertDialog";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Dialog";
+import { DialogActions } from "../ui/DialogActions";
 import { useToasts } from "../ui/Toast";
 import { afterReadFailure, readFailure, type ReadFailure } from "./actions";
 import { useAdminRouter } from "./adminRouter";
@@ -133,7 +134,7 @@ export function BulkPublishDialog({
           </li>
         ))}
       </ul>
-      <div className="mt-6 flex flex-wrap justify-end gap-2">
+      <DialogActions>
         <Button onClick={onClose}>{t("common.cancel")}</Button>
         <Button
           variant="primary"
@@ -145,7 +146,7 @@ export function BulkPublishDialog({
         >
           {t("list.bulkPublish.submit", { k: ready.length })}
         </Button>
-      </div>
+      </DialogActions>
     </Dialog>
   );
 }
@@ -197,7 +198,7 @@ export function BulkUnpublishDialog({
       }}
       title={t("list.bulkUnpublish.title", { n: rows.length, site: siteName })}
     >
-      <div className="mt-2 flex flex-wrap justify-end gap-2">
+      <DialogActions>
         <Button onClick={onClose}>{t("common.cancel")}</Button>
         <Button
           variant="primary"
@@ -208,7 +209,7 @@ export function BulkUnpublishDialog({
         >
           {t("leaf.unpublish")}
         </Button>
-      </div>
+      </DialogActions>
     </Dialog>
   );
 }

@@ -1,5 +1,6 @@
 import { Select as Base } from "@base-ui/react/select";
 import { Check, ChevronDown } from "lucide-react";
+import { FIELD } from "./field";
 import { Icon } from "./Icon";
 
 export interface SelectControlOption {
@@ -64,24 +65,24 @@ export function SelectControl({
         aria-invalid={invalid === true ? true : undefined}
         aria-required={required === true ? true : undefined}
         onBlur={onBlur}
-        className="flex h-8 w-full max-w-sm items-center justify-between gap-3 rounded-md border border-border-strong bg-surface px-2.5 text-base text-text aria-invalid:border-danger data-disabled:bg-surface-sunken"
+        className={`${FIELD} flex h-field w-full max-w-sm items-center justify-between gap-3`}
       >
         <span className={selected === undefined ? "text-muted" : undefined}>
           {selected?.label ?? (value === null ? empty?.label : undefined) ?? placeholder ?? ""}
         </span>
-        <Base.Icon>
+        <Base.Icon className="text-muted">
           <Icon icon={ChevronDown} name="chevron-down" />
         </Base.Icon>
       </Base.Trigger>
       <Base.Portal>
         <Base.Positioner sideOffset={4} className="z-50">
-          <Base.Popup className="min-w-(--anchor-width) rounded-lg border border-border-default bg-surface-raised py-1 text-text shadow-overlay">
+          <Base.Popup className="min-w-(--anchor-width) border border-border-default bg-surface-raised p-[5px] text-text shadow-overlay">
             <Base.List>
               {items.map((option) => (
                 <Base.Item
                   key={option.value === null ? "empty" : `option-${option.value}`}
                   value={option.value}
-                  className="grid cursor-default grid-cols-[1rem_1fr] items-center gap-2 px-2.5 py-1.5 text-base data-highlighted:bg-accent-subtle"
+                  className="grid cursor-default grid-cols-[1rem_1fr] min-h-control items-center gap-2 rounded-sm px-2.5 py-1.5 text-base data-highlighted:bg-surface-sunken"
                 >
                   <Base.ItemIndicator>
                     <Icon icon={Check} name="check" />

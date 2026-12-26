@@ -1,8 +1,7 @@
 import { useSelector } from "@tanstack/react-form";
-import { AlertCircle } from "lucide-react";
 import type { ReactNode } from "react";
 import { t, tMessage } from "../i18n";
-import { Icon } from "../ui/Icon";
+import { FieldError } from "../ui/FieldError";
 import { argsOf, controlId } from "./Field";
 import { isVisible, useFormState, type LeafForm } from "./model";
 import { isSlugPath } from "./paths";
@@ -67,10 +66,7 @@ export function SlugField({
       {errors.length === 0 ? null : (
         <div id={`${id}-error`}>
           {errors.map((message) => (
-            <p key={message} className="flex items-center gap-1 text-sm text-danger">
-              <Icon icon={AlertCircle} name="alert-circle" />
-              {message}
-            </p>
+            <FieldError key={message}>{message}</FieldError>
           ))}
         </div>
       )}

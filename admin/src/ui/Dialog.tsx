@@ -72,13 +72,13 @@ export function Dialog({
             variant === "sheet"
               ? "fixed top-0 right-0 h-full w-full max-w-xl border-l p-6"
               : clsx(
-                  "fixed top-[45%] left-1/2 max-h-[85vh] w-full -translate-x-1/2 -translate-y-1/2 rounded-xl border",
+                  "fixed top-[45%] left-1/2 max-h-[85vh] w-full -translate-x-1/2 -translate-y-1/2 border",
                   size === "palette" ? "max-w-[640px] overflow-hidden" : "p-6",
                   size === "lg" ? "max-w-2xl" : size === "md" ? "max-w-md" : null,
                 ),
           )}
         >
-          <Base.Title className={titleHidden ? "sr-only" : "text-lg font-semibold"}>
+          <Base.Title className={titleHidden ? "sr-only" : "text-dialog font-semibold"}>
             {title}
           </Base.Title>
           {description === undefined ? null : (

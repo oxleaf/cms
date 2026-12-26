@@ -13,10 +13,10 @@ export function Banner({
     <div
       role={tone === "danger" ? "alert" : "status"}
       className={clsx(
-        "flex items-center gap-3 rounded-lg border px-3 py-2 text-base text-text",
-        tone === "info" && "border-border-default bg-accent-subtle",
-        tone === "warning" && "border-warning bg-warning-subtle",
-        tone === "danger" && "border-danger bg-danger-subtle",
+        "flex items-center gap-3 rounded-md px-[15px] py-2 text-base text-text",
+        tone === "info" && "bg-info-subtle",
+        tone === "warning" && "bg-warning-subtle",
+        tone === "danger" && "bg-danger-subtle",
       )}
     >
       {children}

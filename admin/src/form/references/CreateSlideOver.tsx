@@ -11,6 +11,7 @@ import { isShortcut, ownKey } from "../../lib/shortcuts";
 import { AlertDialog } from "../../ui/AlertDialog";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
+import { DialogActions } from "../../ui/DialogActions";
 import { useToasts } from "../../ui/Toast";
 import { blankFields } from "../blank";
 import { controlId } from "../Field";
@@ -223,7 +224,7 @@ function SlideOverForm({
       {type.routable ? (
         <SlugField form={form} parentPath={null} disabled={false} idPrefix={ID_PREFIX} />
       ) : null}
-      <div className="flex flex-wrap justify-end gap-2">
+      <DialogActions>
         <Button onClick={onCancel}>{t("common.cancel")}</Button>
         <Button
           variant="primary"
@@ -234,7 +235,7 @@ function SlideOverForm({
         >
           {t("relation.createAndSelect")}
         </Button>
-      </div>
+      </DialogActions>
     </div>
   );
 }
