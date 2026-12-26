@@ -2,8 +2,11 @@
 // group, sorted by title, with search, a content type filter, paging, and "Create new".
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { afterReadFailure, readFailure } from "../../app/actions";
+import { ReadFailureAlert } from "../../app/ReadFailureAlert";
 import { useData } from "../../data/context";
 import { contentTypeOf, useSchema, type ContentTypeDescription } from "../../data/schema";
+import { useSessionStore } from "../../data/session";
 import { pickLabel, t, useLanguage } from "../../i18n";
 import { PICKER_SEARCH_DEBOUNCE_MS } from "../../lib/timing";
 import { Button } from "../../ui/Button";
@@ -97,6 +100,7 @@ function PickerBody({
   searchRef,
 }: RelationPickerProps & { searchRef: React.RefObject<HTMLInputElement | null> }) {
   const data = useData();
+  const sessionStore = useSessionStore();
   const schema = useSchema();
   const language = useLanguage();
   const baseId = useId();
@@ -105,6 +109,7 @@ function PickerBody({
   const [page, setPage] = useState<Page | null>(null);
   const [chosen, setChosen] = useState<PickedLeaf[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ error: unknown; retry: () => void } | null>(null);
   const [creating, setCreating] = useState(false);
   const [active, setActive] = useState(0);
   const request = useRef(0);
@@ -114,6 +119,7 @@ function PickerBody({
   // An older answer never replaces a newer one: each load numbers its request.
   const load = async (q: string, filter: string, pageNumber: number, append: boolean) => {
     const mine = (request.current += 1);
+    setFailed(null);
     try {
       const out = await data.read("leaf_search", {
         site,
@@ -132,9 +138,17 @@ function PickerBody({
         page: pageNumber,
       }));
       if (!append) setActive(0);
-    } catch {
-      if (mine === request.current)
-        setPage((previous) => previous ?? { rows: [], total: 0, page: 1 });
+    } catch (error) {
+      if (mine !== request.current) return;
+      afterReadFailure(data, sessionStore, error);
+      // Rows of another search do not answer this one; a failed "Show more" keeps its rows.
+      if (!append) setPage(null);
+      setFailed({
+        error,
+        retry: () => {
+          void load(q, filter, pageNumber, append);
+        },
+      });
     }
   };
 
@@ -282,7 +296,7 @@ function PickerBody({
         role="listbox"
         aria-label={title}
         aria-multiselectable={multiple ? true : undefined}
-        aria-busy={page === null ? true : undefined}
+        aria-busy={page === null && failed === null ? true : undefined}
         className="flex max-h-96 flex-col overflow-y-auto rounded-md border border-border-default"
       >
         {rows.map((row, index) => {
@@ -331,6 +345,16 @@ function PickerBody({
           <p className="px-3 py-2 text-base text-muted">{t("relation.noResults")}</p>
         ) : null}
       </div>
+      {failed === null ? null : (
+        <ReadFailureAlert
+          failure={readFailure(failed.error)}
+          onRetry={() => {
+            // The button goes away with the error: the focus returns to the field.
+            searchRef.current?.focus();
+            failed.retry();
+          }}
+        />
+      )}
       <p role="status" className="text-sm text-muted">
         {notice}
       </p>
