@@ -412,6 +412,35 @@ test("AC-AVIEW-16 Escape on a dirty create dialog asks before it discards", asyn
   expect(data.calls.filter((call) => call.kind === "dispatch")).toHaveLength(0);
 });
 
+test("discarding a changed form returns focus to the button that opened it", async () => {
+  const user = userEvent.setup();
+  for (const how of ["keyboard", "pointer"] as const) {
+    const { dialog } = await openCreate(user);
+    await user.type(within(dialog).getByRole("textbox", { name: /^SKU/ }), "HO-RED");
+    await user.keyboard("{Escape}");
+    const ask = await screen.findByRole("alertdialog", { name: "Discard changes?" });
+    const discard = within(ask).getByRole("button", { name: "Discard" });
+    if (how === "keyboard") {
+      await waitFor(() => {
+        expect(document.activeElement).toBe(
+          within(ask).getByRole("button", { name: "Keep editing" }),
+        );
+      });
+      await user.tab();
+      expect(document.activeElement).toBe(discard);
+      await user.keyboard("{Enter}");
+    } else {
+      await user.click(discard);
+    }
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add variant" }));
+    });
+    cleanup();
+  }
+});
+
 /** A stale save: the server answers `stale_version` with Eddie's change. */
 const stale = () =>
   Promise.reject(
