@@ -1330,6 +1330,103 @@ test("AC-ASTATE-22 the user form's conflict offers Reload and Cancel, and Reload
   expect(data.calls.find((call) => call.name === "user_get")?.input).toEqual({ user: "u-paula" });
 });
 
+/** Paula's roles, with a `show` that hands the screen a newer record, as a reload does. */
+function renderPaulasRoles() {
+  const paula = {
+    id: "u-paula",
+    name: "Paula Publisher",
+    email: "paula@oxleaf.test",
+    status: "active",
+    admin_language: "en",
+    assignments: [{ id: "a1", role: "publisher", scope: { site_group: "demo" }, panels: "all" }],
+    version: 2,
+  };
+  const users = usersResource();
+  const router = createRouterStub({
+    screen: "resource.detail",
+    view: "resource.detail",
+    params: { userId: "u-paula" },
+    query: { tab: "roles" },
+  });
+  const data = createDataStub({ user_update: () => Promise.resolve({ user: "u-paula" }) });
+  const ui = (record: unknown) => (
+    <ResourceProviders data={data} router={router.router} description={description([users])}>
+      <main>
+        <Detail
+          props={{
+            resource: users.handle,
+            data: { record, options: { roles: ROLES }, related: {} },
+          }}
+        />
+      </main>
+    </ResourceProviders>
+  );
+  const view = render(ui(paula));
+  return {
+    paula,
+    show: (record: unknown) => {
+      view.rerender(ui(record));
+    },
+    sentVersions: () =>
+      data.calls
+        .filter((call) => call.name === "user_update")
+        .map((call) => (call.input as { base_version: number }).base_version),
+  };
+}
+
+const roleSelect = () => screen.getByRole<HTMLSelectElement>("combobox", { name: "Role" });
+
+test("a form with edits keeps the version it started from when the record is read again", async () => {
+  const { paula, show, sentVersions } = renderPaulasRoles();
+  const user = userEvent.setup();
+  await user.selectOptions(roleSelect(), "editor");
+
+  // Someone else saved the user; another control of the screen then read the record again.
+  show({ ...paula, name: "Paula P.", version: 3 });
+  expect(roleSelect().value).toBe("editor");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+
+  // The server can see that the edits are based on the older version.
+  await waitFor(() => {
+    expect(sentVersions()).toEqual([2]);
+  });
+});
+
+test("a form without edits takes in the record that is read again", async () => {
+  const { paula, show, sentVersions } = renderPaulasRoles();
+  const user = userEvent.setup();
+  show({ ...paula, assignments: [{ ...paula.assignments[0], role: "editor" }], version: 3 });
+  await waitFor(() => {
+    expect(roleSelect().value).toBe("editor");
+  });
+
+  await user.selectOptions(roleSelect(), "publisher");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => {
+    expect(sentVersions()).toEqual([3]);
+  });
+});
+
+test("a second save goes on from the version of the first, whenever its record arrives", async () => {
+  const { paula, show, sentVersions } = renderPaulasRoles();
+  const user = userEvent.setup();
+  await user.selectOptions(roleSelect(), "editor");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => {
+    expect(sentVersions()).toEqual([2]);
+  });
+
+  // The user goes on typing before the saved record is on the screen.
+  const name = screen.getByRole<HTMLInputElement>("textbox", { name: /Name/ });
+  await user.type(name, "!");
+  show({ ...paula, assignments: [{ ...paula.assignments[0], role: "editor" }], version: 3 });
+  expect(name.value).toBe("Paula Publisher!");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => {
+    expect(sentVersions()).toEqual([2, 3]);
+  });
+});
+
 /** The core `trash` description of the snapshot. */
 function trashDescription(): ResourceJson {
   const found = resourcesSnapshot.resources.find((entry) => entry.handle === "trash");

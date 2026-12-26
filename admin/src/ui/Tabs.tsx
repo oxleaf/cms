@@ -1,5 +1,5 @@
 import { Tabs as Base } from "@base-ui/react/tabs";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 export interface Tab<V extends string> {
   value: V;
@@ -11,18 +11,25 @@ export interface Tab<V extends string> {
   badge?: ReactNode;
 }
 
-/** Tabs with their panels. */
+/**
+ * Tabs with their panels. With `keepVisited` a panel stays mounted, hidden, once it was selected, so
+ * a form in it keeps its edits.
+ */
 export function Tabs<V extends string>({
   label,
   value,
   tabs,
   onValueChange,
+  keepVisited = false,
 }: {
   label: string;
   value: V;
   tabs: readonly Tab<V>[];
   onValueChange: (value: V) => void;
+  keepVisited?: boolean;
 }) {
+  const [visited, setVisited] = useState<readonly V[]>([value]);
+  if (!visited.includes(value)) setVisited([...visited, value]);
   return (
     <Base.Root
       value={value}
@@ -55,7 +62,12 @@ export function Tabs<V extends string>({
         ))}
       </Base.List>
       {tabs.map((tab) => (
-        <Base.Panel key={tab.value} value={tab.value} className="pt-4">
+        <Base.Panel
+          key={tab.value}
+          value={tab.value}
+          keepMounted={keepVisited && visited.includes(tab.value)}
+          className="pt-4"
+        >
           {tab.panel}
         </Base.Panel>
       ))}

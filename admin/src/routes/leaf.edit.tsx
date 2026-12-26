@@ -53,6 +53,7 @@ import { SlugField } from "../form/SlugField";
 import type { RefSeed } from "../form/refs";
 import { pickLabel, t, tMessage, useLanguage } from "../i18n";
 import { formatTime } from "../i18n/format";
+import { useMediaQuery, WIDE } from "../lib/media";
 import { isShortcut, modalOpen } from "../lib/shortcuts";
 import { createPreviewController } from "../preview/controller";
 import {
@@ -460,6 +461,31 @@ function Editor({
     setPane((current) => ({ ...current, device }));
     void router.navigate(previewHref(true, device), { replace: true });
   };
+
+  // Below 1280 px the preview covers the form. A refused save or publish lists its problems there,
+  // so the preview makes way in the same render, before the summary takes focus. The user's own
+  // choice to keep the preview open stays stored.
+  const wide = useMediaQuery(WIDE);
+  const summaryFocus = useFormState(form, (state) => state.summaryFocus);
+  const [seenSummary, setSeenSummary] = useState(0);
+  const [uncovered, setUncovered] = useState(0);
+  if (summaryFocus !== seenSummary) {
+    setSeenSummary(summaryFocus);
+    if (summaryFocus > seenSummary && pane.open && !wide) {
+      setPane({ ...pane, open: false });
+      setDetailsOpen(false);
+      setUncovered(summaryFocus);
+    }
+  }
+  const showForm = useRef(() => {});
+  useEffect(() => {
+    showForm.current = () => {
+      void router.navigate(previewHref(false, pane.device), { replace: true });
+    };
+  });
+  useEffect(() => {
+    if (uncovered > 0) showForm.current();
+  }, [uncovered]);
 
   // Mod+Alt+P opens and closes the preview.
   const togglePreview = useRef(() => {});

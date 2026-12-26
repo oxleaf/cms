@@ -274,6 +274,24 @@ test("AC-USER-10 the last administrator keeps her role", async ({ page }) => {
   expect(chosen.sort()).toEqual(["All sites in Brand B", "All sites in Oxleaf Demo"]);
 });
 
+test("unsaved role assignments survive a look at another tab", async ({ page }) => {
+  await loginAs(page, "ada");
+  await openDetail(page, "eddie", "Eddie Editor");
+  await page.getByRole("tab", { name: "Roles" }).click();
+  const all = assignments(page).getByRole("checkbox", { name: "All panels" });
+  await all.uncheck();
+
+  await page.getByRole("tab", { name: "Tokens" }).click();
+  await expect(all).toBeHidden();
+  await page.getByRole("tab", { name: "Roles" }).click();
+
+  await expect(all).not.toBeChecked();
+  // The edit still counts as unsaved while its tab is hidden.
+  await page.getByRole("tab", { name: "Tokens" }).click();
+  await page.getByRole("link", { name: "News", exact: true }).click();
+  await expect(page.getByRole("alertdialog", { name: "Leave without saving?" })).toBeVisible();
+});
+
 test("AC-USER-11 limiting an editor to one panel denies him the others", async ({
   page,
   browser,

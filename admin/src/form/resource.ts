@@ -65,8 +65,12 @@ export function createResourceForm(options: ResourceFormOptions): LeafForm {
   });
 }
 
-/** A resource form for a component: made on the first render, destroyed when the component unmounts. */
+/**
+ * A resource form for a component: made on the first render, destroyed when the component unmounts.
+ * It keeps the values of the first render; `loadDocument` gives it others.
+ */
 export function useResourceForm(options: ResourceFormOptions): LeafForm {
+  const [first] = useState(() => ({ slug: "", fields: { ...options.values } }));
   const api = useForm<
     LeafFormValues,
     undefined,
@@ -80,12 +84,12 @@ export function useResourceForm(options: ResourceFormOptions): LeafForm {
     undefined,
     undefined,
     unknown
-  >({ defaultValues: { slug: "", fields: { ...options.values } } });
+  >({ defaultValues: first });
   const [form] = useState(() =>
     createLeafForm({
       schema: withForm(options),
       contentType: RESOURCE_FORM_TYPE,
-      values: { slug: "", fields: { ...options.values } },
+      values: first,
       baseVersion: null,
       site: options.site,
       data: options.data ?? null,

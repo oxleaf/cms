@@ -3,14 +3,16 @@
 
 import { useEffect, useId, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { hasCapability } from "../../app/access";
+import { afterReadFailure, readFailure } from "../../app/actions";
 import { AssetThumb } from "../../app/AssetThumb";
 import { FolderTree, foldersOf, type FolderRow } from "../../app/FolderTree";
+import { ReadFailureAlert } from "../../app/ReadFailureAlert";
 import { useUploadQueue } from "../../app/uploads";
 import { UploadsPanel } from "../../app/UploadsPanel";
 import { useData } from "../../data/context";
 import type { ReadAssetListInput, ReadAssetListOutput } from "../../data/contract.gen";
 import { useSchema } from "../../data/schema";
-import { useSession } from "../../data/session";
+import { useSession, useSessionStore } from "../../data/session";
 import type { UploadedAsset } from "../../data/upload";
 import { t } from "../../i18n";
 import { PICKER_SEARCH_DEBOUNCE_MS } from "../../lib/timing";
@@ -87,6 +89,7 @@ function PickerBody({
   const data = useData();
   const schema = useSchema();
   const session = useSession();
+  const sessionStore = useSessionStore();
   const baseId = useId();
   const accepted =
     accept === null || accept.length === 0 ? KINDS : KINDS.filter((kind) => accept.includes(kind));
@@ -98,6 +101,7 @@ function PickerBody({
   const [page, setPage] = useState<Page | null>(null);
   const [chosen, setChosen] = useState<PickedAsset[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ error: unknown; retry: () => void } | null>(null);
   const [active, setActive] = useState(0);
   const [dragging, setDragging] = useState(false);
   const request = useRef(0);
@@ -113,6 +117,7 @@ function PickerBody({
     append: boolean,
   ): Promise<PickedAsset[]> => {
     const mine = (request.current += 1);
+    setFailed(null);
     const input: ReadAssetListInput.Root = { page: pageNumber, per_page: PER_PAGE };
     if (filters.folder !== null) input.folder = filters.folder;
     if (filters.q !== "") input.q = filters.q;
@@ -134,9 +139,17 @@ function PickerBody({
       }));
       if (!append) setActive(0);
       return rows;
-    } catch {
-      if (mine === request.current)
-        setPage((previous) => previous ?? { rows: [], total: 0, page: 1 });
+    } catch (error) {
+      if (mine !== request.current) return [];
+      afterReadFailure(data, sessionStore, error);
+      // Assets of another search do not answer this one; a failed "Show more" keeps its assets.
+      if (!append) setPage(null);
+      setFailed({
+        error,
+        retry: () => {
+          void load(filters, pageNumber, append);
+        },
+      });
       return [];
     }
   };
@@ -317,7 +330,7 @@ function PickerBody({
             role="listbox"
             aria-label={title}
             aria-multiselectable={multiple ? true : undefined}
-            aria-busy={page === null ? true : undefined}
+            aria-busy={page === null && failed === null ? true : undefined}
             className="grid max-h-80 grid-cols-[repeat(auto-fill,minmax(7rem,1fr))] gap-2 overflow-y-auto p-1"
           >
             {rows.map((row, index) => {
@@ -368,6 +381,16 @@ function PickerBody({
               </p>
             ) : null}
           </div>
+          {failed === null ? null : (
+            <ReadFailureAlert
+              failure={readFailure(failed.error)}
+              onRetry={() => {
+                // The button goes away with the error: the focus returns to the field.
+                searchRef.current?.focus();
+                failed.retry();
+              }}
+            />
+          )}
           <p role="status" className="text-sm text-muted">
             {notice}
           </p>

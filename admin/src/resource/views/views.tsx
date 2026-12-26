@@ -239,6 +239,8 @@ export function DetailView({ props }: { props: Record<string, unknown> }) {
         <Tabs
           label={textOf(resource.singular, textScope)}
           value={tab}
+          // A tab switch asks no guard (UX 3.2), so a form with unsaved changes must survive it.
+          keepVisited
           onValueChange={(next) => {
             const search = new URLSearchParams({ ...query, tab: next }).toString();
             void router

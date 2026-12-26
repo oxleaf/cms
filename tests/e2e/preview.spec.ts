@@ -363,6 +363,25 @@ test("AC-PREV-13 on a narrow viewport the preview covers the form", async ({ pag
   await expect(title).toBeInViewport();
 });
 
+test("on a narrow viewport a refused publish closes the preview and shows the problems", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await loginAs(page, "ada");
+  await openEditor(page, ABOUT, "About us");
+  await page.getByRole("textbox", { name: "Title" }).fill("");
+  await previewToggle(page).click();
+  await expect(pane(page)).toBeVisible();
+
+  await page.getByRole("button", { name: "Save and publish" }).click();
+
+  await expect(pane(page)).toHaveCount(0);
+  await expect(page).not.toHaveURL(/preview=1/);
+  const summary = page.getByRole("region", { name: "Fix 1 problem before publishing" });
+  await expect(summary).toBeInViewport();
+  await expect(summary).toBeFocused();
+});
+
 test("AC-PREV-14 the Dutch preview shows the Dutch page at its Dutch path", async ({ page }) => {
   await loginAs(page, "ada");
   await openEditor(page, HELLO_NL, "Hallo Oxleaf");

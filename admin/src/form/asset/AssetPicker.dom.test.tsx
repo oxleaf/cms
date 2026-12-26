@@ -1,6 +1,7 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, expect, test } from "vitest";
+import { AdminError } from "../../data/errors";
 import { createSessionStore, SessionContext } from "../../data/session";
 import { setMessages } from "../../i18n";
 import english from "../../i18n/locales/en.json";
@@ -114,4 +115,62 @@ test("the picker of a field that accepts images and videos lists those kinds onl
     { page: 1, per_page: 48, types: ["image", "video"] },
     { page: 2, per_page: 48, types: ["image", "video"] },
   ]);
+});
+
+test("a failed read shows the error and Try again, never an empty library", async () => {
+  let fail = true;
+  const data = createDataStub({
+    asset_list: (input) =>
+      fail ? Promise.reject(new AdminError("network", 0, "offline")) : assetList(input),
+    folder_list: () => Promise.resolve({ items: [] }),
+  });
+  render(
+    <FormProviders data={data} session={createSessionStore(ADA)}>
+      <AssetPicker
+        open
+        onClose={() => {}}
+        title="Choose image"
+        site="demo-en"
+        accept={["image"]}
+        multiple={false}
+        capacity={null}
+        onPick={() => {}}
+      />
+    </FormProviders>,
+  );
+  const user = userEvent.setup();
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(screen.getByRole("alert").textContent).toContain("Something went wrong. Try again.");
+  expect(screen.queryByText("Nothing found.")).toBeNull();
+
+  fail = false;
+  await user.click(retry);
+  await screen.findByRole("option", { name: "photo-0.jpg" });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("searchbox"));
+});
+
+test("a refused read says so without Try again and reads the user's access again", async () => {
+  const data = createDataStub({
+    asset_list: () => Promise.reject(new AdminError("permission_denied", 403, "denied")),
+    folder_list: () => Promise.resolve({ items: [] }),
+    session_get: () => Promise.resolve(ADA),
+  });
+  render(
+    <FormProviders data={data} session={createSessionStore(ADA)}>
+      <AssetPicker
+        open
+        onClose={() => {}}
+        title="Choose image"
+        site="demo-en"
+        accept={["image"]}
+        multiple={false}
+        capacity={null}
+        onPick={() => {}}
+      />
+    </FormProviders>,
+  );
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(data.calls.filter((call) => call.name === "session_get")).toHaveLength(1);
 });
